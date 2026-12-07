@@ -6,16 +6,18 @@ use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirectio
 use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
 
-const HEADER_HEIGHT: f32 = 30.0;
-const PIN_TOP: f32 = 48.0;
-const PIN_GAP: f32 = 24.0;
-const WIRE_MIN_SEGMENTS: usize = 24;
-const WIRE_MAX_SEGMENTS: usize = 96;
-const WIRE_TARGET_SEGMENT_LENGTH: f32 = 10.0;
-const WIRE_CORE_WIDTH: f32 = 2.05;
-const WIRE_FEATHER_WIDTH: f32 = 2.75;
-const WIRE_FEATHER_ALPHA_SCALE: f32 = 0.42;
-const WIRE_RING_WIDTH: f32 = 2.0;
+use crate::blueprint_theme::BlueprintCanvasTheme;
+
+const HEADER_HEIGHT: f32 = BlueprintCanvasTheme::DEFAULT.node_header_height;
+const PIN_TOP: f32 = BlueprintCanvasTheme::DEFAULT.node_pin_top;
+const PIN_GAP: f32 = BlueprintCanvasTheme::DEFAULT.node_pin_gap;
+const WIRE_MIN_SEGMENTS: usize = BlueprintCanvasTheme::DEFAULT.wire_min_segments;
+const WIRE_MAX_SEGMENTS: usize = BlueprintCanvasTheme::DEFAULT.wire_max_segments;
+const WIRE_TARGET_SEGMENT_LENGTH: f32 = BlueprintCanvasTheme::DEFAULT.wire_target_segment_length;
+const WIRE_CORE_WIDTH: f32 = BlueprintCanvasTheme::DEFAULT.wire_core_width;
+const WIRE_FEATHER_WIDTH: f32 = BlueprintCanvasTheme::DEFAULT.wire_feather_width;
+const WIRE_FEATHER_ALPHA_SCALE: f32 = BlueprintCanvasTheme::DEFAULT.wire_feather_alpha_scale;
+const WIRE_RING_WIDTH: f32 = BlueprintCanvasTheme::DEFAULT.wire_ring_width;
 
 /// 基于距离的形状融合及拖动/释放动画可见连接颈反馈。
 pub(crate) struct WireFusion {
@@ -57,9 +59,10 @@ pub struct BlueprintPaint;
 
 impl BlueprintPaint {
     /// 方法边界卡片的标题与端口行几何；绘制、命中和跨边界连线共用。
-    pub(crate) const INTERFACE_HEADER_HEIGHT: f32 = 54.0;
-    pub(crate) const INTERFACE_PIN_TOP: f32 = 76.0;
-    pub(crate) const INTERFACE_PIN_GAP: f32 = 28.0;
+    pub(crate) const INTERFACE_HEADER_HEIGHT: f32 =
+        BlueprintCanvasTheme::DEFAULT.interface_header_height;
+    pub(crate) const INTERFACE_PIN_TOP: f32 = BlueprintCanvasTheme::DEFAULT.interface_pin_top;
+    pub(crate) const INTERFACE_PIN_GAP: f32 = BlueprintCanvasTheme::DEFAULT.interface_pin_gap;
 
     pub(crate) fn is_method_boundary(template: NodeTemplate) -> bool {
         matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)

@@ -1,0 +1,2945 @@
+use super::*;
+
+#[cfg(test)]
+mod debug_projection_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    fn fixture() -> (BlueprintViews, View, NodeId, BlueprintDebugContext) {
+        let mut document = BlueprintEditor::new();
+        let node = document.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(80., 100.));
+        let views = BlueprintViews::new();
+        views.sync(Some(Arc::new(document)), Some(node), String::new());
+        views.set_edit_context(None, true, false);
+        let context = BlueprintDebugContext {
+            project: SystemIdGenerator.generate(),
+            asset: SystemIdGenerator.generate(),
+            definition: SystemIdGenerator.generate(),
+            graph: SystemIdGenerator.generate(),
+            source: None,
+            session_generation: 4,
+            config_generation: 7,
+        };
+        views.set_debug_context(Some(context));
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(800., 600.));
+        (views, view, node, context)
+    }
+
+    fn choose(views: &BlueprintViews, lease: DebugMenuLease, item: eui::MenuItemId) {
+        let mut action = UiAction::new(lease.menu, UiActionKind::SelectionChanged);
+        action.value = UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(item)),
+        };
+        views.handle_action(&action);
+    }
+
+    #[test]
+    fn readonly_canvas_enqueues_without_author_context_or_geometry() {
+        let (views, mut view, node, context) = fixture();
+        assert_eq!(views.debug_canvas_widget(), Some(view.id));
+        assert!(views.canvas_geometry().is_none());
+        assert!(views.request_toggle_selected_breakpoint());
+        assert_eq!(
+            views.take_debug_request(),
+            Some(BlueprintDebugRequest {
+                context,
+                node,
+                action: BlueprintDebugAction::Toggle,
+            })
+        );
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        assert!(lease.valid(&views.state.borrow()));
+        choose(&views, lease, lease.toggle_or_remove);
+        assert_eq!(
+            views.take_debug_request().unwrap().action,
+            BlueprintDebugAction::Toggle
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn stale_menu_and_missing_nodes_cannot_enqueue() {
+        let (views, mut view, node, context) = fixture();
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        views.set_debug_context(Some(BlueprintDebugContext {
+            config_generation: context.config_generation + 1,
+            ..context
+        }));
+        choose(&views, lease, lease.toggle_or_remove);
+        assert!(views.take_debug_request().is_none());
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        views.sync(
+            Some(Arc::new(BlueprintEditor::new())),
+            Some(node),
+            String::new(),
+        );
+        choose(&views, lease, lease.toggle_or_remove);
+        assert!(views.take_debug_request().is_none());
+        assert!(!views.request_toggle_selected_breakpoint());
+        assert!(!view.open_event_once_menu(SystemIdGenerator.generate(), Vec2::ZERO));
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn cursor_only_marker_is_not_a_disabled_breakpoint_and_preserves_author_epoch() {
+        let (views, mut view, node, _) = fixture();
+        let epoch = views.state.borrow().epoch;
+        let marker = BlueprintBreakpointMarker {
+            node,
+            configured: false,
+            enabled: false,
+            bound: false,
+            current: true,
+        };
+        views.set_debug_markers(vec![marker]);
+        let debug_epoch = views.state.borrow().debug.epoch;
+        views.set_debug_markers(vec![marker]);
+        assert_eq!(views.state.borrow().debug.epoch, debug_epoch);
+        assert_eq!(views.state.borrow().epoch, epoch);
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        assert!(!lease.remove);
+        assert!(lease.enabled.is_none());
+        views.set_debug_markers(vec![BlueprintBreakpointMarker {
+            configured: true,
+            ..marker
+        }]);
+        assert!(!view.event_once_menu_valid());
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        assert!(lease.remove);
+        let (item, enabled) = lease.enabled.unwrap();
+        assert!(enabled);
+        choose(&views, lease, item);
+        assert_eq!(
+            views.take_debug_request().unwrap().action,
+            BlueprintDebugAction::SetEnabled(true)
+        );
+    }
+
+    #[test]
+    fn focus_node_centers_below_fixed_canvas_toolbar() {
+        let (views, view, node, _) = fixture();
+        let id = view.id;
+        let mut scene = eui::UiScene::new(view);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        assert!(views.focus_node(&mut scene, node));
+        scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<View>().unwrap();
+                let state = view.state.borrow();
+                let document = state.document.as_ref().unwrap();
+                let (origin, scale) = view.transform(document);
+                let rect = view.node_rect(document.node(node).unwrap(), origin, scale);
+                let top = view.bounds.min.y + view.canvas_toolbar_offset().y;
+                let expected = (top + view.bounds.max.y) * 0.5;
+                assert!(((rect.min.y + rect.max.y) * 0.5 - expected).abs() < 0.01);
+                assert!(
+                    rect.min.y >= top,
+                    "focused node header must not hide behind the toolbar"
+                );
+            })
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui::PointerEventKind;
+    #[test]
+    fn late_author_epoch_after_paint_survives_mark_clean_without_layout() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        // Web 交付可发生在 CPU 绘制后、其完成结果被消费前；清理旧帧不能确认新工作。
+        views.state.borrow_mut().epoch += 1;
+        scene.root_mut().mark_clean();
+        assert_eq!(scene.root().invalidation(), eui::WidgetInvalidation::Paint);
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        scene.root_mut().mark_clean();
+        assert_eq!(scene.root().invalidation(), eui::WidgetInvalidation::Clean);
+    }
+
+    #[test]
+    fn run_gate_observes_inline_text_and_ime_without_treating_focus_or_pending_as_drafts() {
+        let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().context.unwrap();
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field = Some(FieldLease {
+                context,
+                node,
+                field: Field::Title,
+            });
+            view.field_input
+                .set_text(graph.node(node).unwrap().title.clone());
+            view.field_input.set_enabled(true);
+        }
+        assert!(!views.has_unconfirmed_draft(&scene));
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field_input.update_interaction(eui::EventState {
+                focus: true,
+                text_edit: Some(eui::TextEditState {
+                    preedit: Some("拼音".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        assert!(views.has_unconfirmed_draft(&scene));
+        assert!(views.cancel_input_drafts(&mut scene));
+        assert!(!views.has_unconfirmed_draft(&scene));
+        assert!(views.take_edit_actions().is_empty());
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field = Some(FieldLease {
+                context,
+                node,
+                field: Field::Title,
+            });
+            view.field_input.set_text("Changed");
+        }
+        assert!(views.has_unconfirmed_draft(&scene));
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            assert!(view.commit_field());
+        }
+        assert!(!views.has_unconfirmed_draft(&scene));
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        views.move_submission_result(&edits[0], true);
+        views.cancel_input_drafts(&mut scene);
+        assert_eq!(
+            views.inspector_snapshot().unwrap().pending,
+            Some((Field::Title, "Changed".into()))
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+    fn graph_target(byte: u8) -> blueprint_editor::GraphTarget {
+        blueprint_editor::GraphTarget::Definition {
+            definition: blueprint_editor::DefinitionId::from_bytes([77; 16]).unwrap(),
+            graph: blueprint_editor::GraphId::from_bytes([byte; 16]).unwrap(),
+        }
+    }
+    #[test]
+    fn graph_identity_switch_retires_submitted_overlays_zoom_and_old_receipts() {
+        let (views, mut scene, graph, node, second) = editable_fixture(Kind::Canvas);
+        let mut a = views.state.borrow().context.unwrap();
+        a.graph = graph_target(11);
+        views.set_edit_context(Some(a), false, false);
+        views.sync_author_snapshot(graph.clone(), a, Some(node), "a".into());
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let old_geometry = views.canvas_geometry().unwrap();
+        assert!(views.set_zoom_factor(2.));
+        let move_kind = BlueprintEditKind::Move {
+            node,
+            position: Vec2::new(50., 50.),
+        };
+        let field_kind = parse_field(graph.node(node).unwrap(), Field::Title, "draft").unwrap();
+        {
+            let mut state = views.state.borrow_mut();
+            state.pending_move = PendingMove::from_kind(a, &move_kind);
+            state.pending_move.as_mut().unwrap().accepted = true;
+            state.pending_field = Some(PendingField {
+                lease: FieldLease {
+                    context: a,
+                    node,
+                    field: Field::Title,
+                },
+                kind: field_kind,
+                value: "draft".into(),
+                accepted: true,
+                terminal_accepted: false,
+                view_generation: 0,
+                draft_generation: 0,
+                submission: None,
+            });
+            let output = graph.node(node).unwrap().pin_id(0).unwrap();
+            let input = graph.node(second).unwrap().pin_id(0).unwrap();
+            state.pending_wire = Some(PendingWire {
+                context: a,
+                kind: BlueprintEditKind::Connect {
+                    from_node: node,
+                    from_pin: output,
+                    to_node: second,
+                    to_pin: input,
+                },
+                accepted: true,
+            });
+        }
+        let b = BlueprintEditContext {
+            graph: graph_target(12),
+            ..a
+        };
+        // Busy 可临时隐藏命令上下文，且作者交付可能先于上下文恢复。
+        views.set_edit_context(None, false, true);
+        views.sync_author_snapshot(graph.clone(), b, Some(node), "b".into());
+        views.set_edit_context(Some(b), false, false);
+        views.move_submission_result(
+            &BlueprintEditAction {
+                context: a,
+                kind: move_kind,
+            },
+            true,
+        );
+        views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+            before: a,
+            after: BlueprintEditContext {
+                document_revision: a.document_revision + 1,
+                ..a
+            },
+        }));
+        assert!(views.state.borrow().applied_receipt.is_none());
+        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending_field.is_none());
+        assert!(views.state.borrow().pending_wire.is_none());
+        assert!(views.state.borrow().pointer_submission_ack.is_none());
+        assert!(views.state.borrow().requested_zoom.is_none());
+        assert!(views.state.borrow().painted_canvas.is_none());
+        assert_eq!(views.state.borrow().author_context, Some(b));
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        assert_ne!(
+            views.canvas_geometry().unwrap().context,
+            old_geometry.context
+        );
+        assert_eq!(graph.node(node).unwrap().position, Vec2::new(40., 40.));
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn graph_identity_switch_cancels_pointer_and_restores_independent_navigation() {
+        let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);
+        let mut a = views.state.borrow().context.unwrap();
+        a.graph = graph_target(13);
+        views.set_edit_context(Some(a), false, false);
+        views.sync_author_snapshot(graph.clone(), a, Some(node), "a".into());
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.pan = Vec2::new(25., 18.);
+            view.zoom = 1.7;
+            view.publish_geometry();
+        });
+        let geometry = views.canvas_geometry().unwrap();
+        let down = geometry.origin
+            + (graph.node(node).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, down, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            down + Vec2::splat(20.),
+            PointerEventKind::Move,
+            false,
+        );
+        let b = BlueprintEditContext {
+            graph: graph_target(14),
+            ..a
+        };
+        views.set_edit_context(Some(b), false, false);
+        views.sync_author_snapshot(graph.clone(), b, Some(node), "b".into());
+        pointer_event(
+            &mut scene,
+            down + Vec2::splat(30.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!((view.pan, view.zoom), (Vec2::ZERO, 1.));
+        assert!(view.gesture.is_none());
+        views.set_edit_context(Some(a), false, false);
+        views.sync_author_snapshot(graph, a, Some(node), "a".into());
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!((view.pan, view.zoom), (Vec2::new(25., 18.), 1.7));
+    }
+    #[test]
+    fn wire_culling_includes_the_visible_feather_at_viewport_edges() {
+        let mut view = View::new(Kind::Canvas, Default::default());
+        view.bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        assert!(view.wire_visible(Vec2::new(20., -2.), Vec2::new(80., -2.)));
+        assert!(!view.wire_visible(Vec2::new(20., -4.), Vec2::new(80., -4.)));
+    }
+
+    #[test]
+    fn later_node_body_occludes_lower_pin_in_dynamic_overlay() {
+        let mut graph = BlueprintEditor::new();
+        let lower = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let lower_node = graph.node(lower).unwrap().clone();
+        let pin_bounds =
+            BlueprintPaint::pin_screen_bounds(&lower_node, lower_node.position, 0, Vec2::ZERO, 1.0)
+                .unwrap();
+        let upper = graph.add_node(
+            blueprint_editor::NodeTemplate::Float,
+            pin_bounds.min - Vec2::splat(4.0),
+        );
+        let view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
+        assert!(view.pin_is_covered_by_later_node(
+            &graph,
+            0,
+            &lower_node,
+            lower_node.position,
+            0,
+            (Vec2::ZERO, 1.0)
+        ));
+
+        graph.node_mut(upper).unwrap().position = pin_bounds.max + Vec2::splat(40.0);
+        assert!(!view.pin_is_covered_by_later_node(
+            &graph,
+            0,
+            &lower_node,
+            lower_node.position,
+            0,
+            (Vec2::ZERO, 1.0)
+        ));
+    }
+    fn edit_context() -> BlueprintEditContext {
+        use cell_id::IdGeneratorExt;
+        BlueprintEditContext {
+            graph: crate::test_support::current_graph(&BlueprintEditor::new()),
+            project: cell_id::SystemIdGenerator.generate(),
+            asset: cell_id::SystemIdGenerator.generate(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        }
+    }
+    fn editable_fixture(
+        kind: Kind,
+    ) -> (
+        BlueprintViews,
+        eui::UiScene,
+        Arc<BlueprintEditor>,
+        NodeId,
+        NodeId,
+    ) {
+        let mut graph = BlueprintEditor::new();
+        let first = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        let second = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.set_input_actions(BlueprintInputActions {
+            disconnect_modifiers: Some(input::UiModifiers {
+                alt: true,
+                control: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        views.sync(Some(graph.clone()), Some(first), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(kind, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        (views, scene, graph, first, second)
+    }
+    fn pointer_event(scene: &mut eui::UiScene, position: Vec2, kind: PointerEventKind, alt: bool) {
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            eui::UiInput::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind,
+                button: eui::PointerButton::Primary,
+                position,
+                pressed: !matches!(kind, PointerEventKind::Up | PointerEventKind::Cancel),
+                modifiers: input::UiModifiers {
+                    alt,
+                    ..Default::default()
+                },
+            }),
+        );
+    }
+    fn key_event(scene: &mut eui::UiScene, key: eui::UiKey) {
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Key(eui::UiKeyEvent {
+                key,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+    }
+    #[test]
+    fn canvas_modifier_selection_is_transient_and_managed_delete_does_not_double_dispatch() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let click = |scene: &mut eui::UiScene, node: NodeId, modifiers: input::UiModifiers| {
+            let point = geometry.origin
+                + (graph.node(node).unwrap().position + Vec2::new(60., 14.)) * geometry.scale;
+            for kind in [PointerEventKind::Down, PointerEventKind::Up] {
+                scene.update_with_event(
+                    Vec2::new(800., 600.),
+                    Default::default(),
+                    UiEventKind::Pointer(eui::PointerEvent {
+                        kind,
+                        button: eui::PointerButton::Primary,
+                        position: point,
+                        pressed: kind == PointerEventKind::Down,
+                        modifiers,
+                    }),
+                );
+            }
+        };
+        click(
+            &mut scene,
+            second,
+            input::UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        let selected = views.take_selection_actions();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0.len(), 2);
+        assert!(selected[0].0.contains(&first) && selected[0].0.contains(&second));
+        assert_eq!(selected[0].1, Some(second));
+        assert!(views.take_actions().is_empty());
+        assert!(views.take_edit_actions().is_empty());
+        // Control 在 Pin/连线上仍表示断开，在节点主体上表示切换选择。
+        click(
+            &mut scene,
+            second,
+            input::UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            views.take_selection_actions(),
+            vec![(vec![first], Some(first))]
+        );
+        click(
+            &mut scene,
+            second,
+            input::UiModifiers {
+                command: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(views.take_selection_actions()[0].0.len(), 2);
+        views.set_input_actions(BlueprintInputActions {
+            author_shortcuts_managed: true,
+            delete: true,
+            ..Default::default()
+        });
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+        views.set_input_actions(BlueprintInputActions {
+            delete: true,
+            ..Default::default()
+        });
+        key_event(&mut scene, eui::UiKey::Delete);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(&actions[0].kind, BlueprintEditKind::DeleteMany { nodes } if nodes.len() == 2)
+        );
+        assert_eq!(graph.nodes.len(), 2);
+    }
+
+    #[test]
+    fn canvas_rename_uses_inline_field_and_selection_change_cancels_draft() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        assert!(views.begin_rename(&mut scene));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        assert!(views.has_active_interaction(&scene));
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            assert_eq!(view.field.unwrap().field, Field::Title);
+            view.field_input.set_text("Renamed node");
+        });
+        key_event(&mut scene, eui::UiKey::Enter);
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        assert!(
+            matches!(&edits[0].kind, BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Text(value) }
+            if *node == first && name == "blueprint.title" && value == "Renamed node")
+        );
+        assert_eq!(graph.node(first).unwrap().title, "浮点常量");
+        // 已分派字段不是新的作者基线；开始第二次改名前先确认第一次结果，与真实文档 Host 一致。
+        assert!(!views.begin_rename(&mut scene));
+        views.move_submission_result(&edits[0], true);
+        let mut context = edits[0].context;
+        context.project_revision =
+            cell_project::ProjectRevision::new(context.project_revision.value() + 1);
+        context.document_revision += 1;
+        let mut confirmed = (*graph).clone();
+        confirmed.node_mut(first).unwrap().title = "Renamed node".into();
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(
+            Arc::new(confirmed),
+            context,
+            Some(first),
+            "confirmed".into(),
+        );
+        views.invalidate_changed_views(&mut scene);
+        assert!(views.begin_rename(&mut scene));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        views.set_selections(&[first, second], Some(first));
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(!views.has_active_interaction(&scene));
+    }
+
+    #[test]
+    fn secondary_selection_change_cancels_a_node_draft_without_a_command() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(60., 14.)) * geometry.scale;
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(30., 20.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.has_active_interaction(&scene));
+        views.set_selections(&[first, second], Some(first));
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(30., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(!views.has_active_interaction(&scene));
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+    }
+    #[test]
+    fn released_wire_and_ball_share_one_endpoint_before_and_after_author_snapshot() {
+        for reverse in [false, true] {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let g = views.canvas_geometry().unwrap();
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let from = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+            let to = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+            let (fixed, destination) = if reverse { (to, from) } else { (from, to) };
+            let pointer = destination + Vec2::new(20., 0.);
+            pointer_event(&mut scene, fixed, PointerEventKind::Down, false);
+            pointer_event(&mut scene, pointer, PointerEventKind::Move, false);
+            pointer_event(&mut scene, pointer, PointerEventKind::Up, false);
+            assert_eq!(views.take_edit_actions().len(), 1);
+            let mut font = eui::FontAtlas::default();
+            for published in [false, true] {
+                if published {
+                    let mut connected = (*graph).clone();
+                    connected.connect(first, 0, second, 0).unwrap();
+                    let mut context = g.context;
+                    context.document_revision += 1;
+                    views.set_edit_context(Some(context), false, false);
+                    views.sync_author_snapshot(
+                        Arc::new(connected),
+                        context,
+                        Some(first),
+                        "connected".into(),
+                    );
+                }
+                for elapsed in [0., 0.11, ReleasedFusion::MERGE] {
+                    scene.with_widget_mut(g.widget, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<View>()
+                            .unwrap()
+                            .released_fusion
+                            .as_mut()
+                            .unwrap()
+                            .elapsed = elapsed;
+                    });
+                    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                    let effect = view.released_fusion.unwrap();
+                    assert!(view.released_fusion_valid(effect));
+                    let (start, end) = effect.wire_ends();
+                    assert_eq!(if reverse { start } else { end }, effect.position());
+                    if elapsed == 0. {
+                        assert_eq!(effect.position(), pointer);
+                    }
+                    if elapsed == ReleasedFusion::MERGE {
+                        assert_eq!(effect.position(), destination);
+                    }
+                    let mut r = Renderer::new(&mut font, None);
+                    view.render(&mut r);
+                    let actual = r.into_mesh();
+                    let expected = |font: &mut eui::FontAtlas, a, b| {
+                        let mut r = Renderer::new(font, None);
+                        r.push_clip(g.bounds);
+                        BlueprintPaint::draw_wire(&mut r, a, b, effect.data_type, 1.);
+                        r.into_mesh()
+                    };
+                    let animated = expected(&mut font, start, end);
+                    let count = actual
+                        .vertices
+                        .windows(animated.vertices.len())
+                        .filter(|v| *v == animated.vertices.as_slice())
+                        .count();
+                    assert_eq!(count, 1, "exactly one animated wire even after publishing");
+                    if elapsed < ReleasedFusion::MERGE {
+                        let final_wire = expected(&mut font, from, to);
+                        assert!(
+                            !actual
+                                .vertices
+                                .windows(final_wire.vertices.len())
+                                .any(|v| v == final_wire.vertices.as_slice()),
+                            "no prematurely landed wire may be painted"
+                        );
+                    }
+                }
+            }
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn disconnect_wire_preserves_sibling_and_modifier_cursor_resets() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let mut connected = (*graph).clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        connected.connect(first, 0, second, 1).unwrap();
+        let graph = Arc::new(connected);
+        views.sync(Some(graph.clone()), Some(first), "branches".into());
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let g = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+        let end = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+        let curve = BlueprintPaint::wire_points(start, end);
+        let point = curve[curve.len() / 2];
+        assert_eq!(
+            view.hit_wire(&graph, point, g.origin, g.scale),
+            Some((second, 0))
+        );
+        views.set_input_actions(BlueprintInputActions {
+            disconnect: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            views.update_disconnect_cursor(Some(point)),
+            Some(eui::CursorIcon::Hidden)
+        );
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Disconnect {node,pin}
+            if node==second && pin==graph.node(second).unwrap().pin_id(0).unwrap())
+        );
+        let mut result = (*graph).clone();
+        result.disconnect_pin(second, 0).unwrap();
+        assert_eq!(result.connections.len(), 1);
+        assert_eq!(result.connections[0].to_pin, 1);
+        // 先完成首条命令，再开始新的捕获编辑；已提交墓碑有意阻止第二个未确认命令。
+        views.move_submission_result(&actions[0], true);
+        let confirmed = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(
+                actions[0].context.project_revision.value() + 1,
+            ),
+            document_revision: actions[0].context.document_revision + 1,
+            ..actions[0].context
+        };
+        views.set_edit_context(Some(confirmed), false, false);
+        views.sync_author_snapshot(
+            Arc::new(result),
+            confirmed,
+            Some(first),
+            "confirmed cut".into(),
+        );
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        // 点击输出 Pin 仍表示断开该 Pin 的全部连接。
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(&mut scene, start, PointerEventKind::Up, false);
+        assert!(
+            matches!(views.take_edit_actions()[0].kind,BlueprintEditKind::Disconnect {node,..} if node==first)
+        );
+        views.set_input_actions(Default::default());
+        assert_eq!(
+            views.update_disconnect_cursor(Some(point)),
+            Some(eui::CursorIcon::Default)
+        );
+        assert_eq!(views.update_disconnect_cursor(Some(point)), None);
+    }
+
+    #[test]
+    fn released_move_survives_old_snapshots_busy_and_context_gap_until_new_graph() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        views.move_submission_result(&action, true);
+        for context in [Some(action.context), None, Some(action.context)] {
+            views.set_edit_context(context, false, true);
+            for _ in 0..3 {
+                views.sync_author_snapshot(
+                    Arc::new(graph.as_ref().clone()),
+                    action.context,
+                    Some(first),
+                    "busy".into(),
+                );
+                views.invalidate_changed_views(&mut scene);
+                assert_presented_position(&scene, &graph, first, position);
+                assert!(views.take_edit_actions().is_empty());
+            }
+        }
+        // Busy 结束不能证明异步作者查询已经到达。
+        views.set_edit_context(Some(action.context), false, false);
+        assert_presented_position(&scene, &graph, first, position);
+        let mut next = action.context;
+        next.document_revision += 1;
+        next.project_revision = cell_project::ProjectRevision::new(2);
+        views.set_edit_context(Some(next), false, false);
+        views.sync_author_snapshot(graph.clone(), action.context, Some(first), "old".into());
+        assert_presented_position(&scene, &graph, first, position);
+        let mut committed = graph.as_ref().clone();
+        assert!(committed.move_node(first, position));
+        let committed = Arc::new(committed);
+        views.sync_author_snapshot(committed.clone(), next, Some(first), "applied".into());
+        assert!(views.state.borrow().pending_move.is_none());
+        assert_presented_position(&scene, &committed, first, position);
+        // Undo 发布包含原坐标的新修订。
+        next.document_revision += 1;
+        next.project_revision = cell_project::ProjectRevision::new(3);
+        views.set_edit_context(Some(next), false, false);
+        views.sync_author_snapshot(graph.clone(), next, Some(first), "undo".into());
+        assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    fn release_move(
+        views: &BlueprintViews,
+        scene: &mut eui::UiScene,
+        graph: &BlueprintEditor,
+        node: NodeId,
+    ) -> BlueprintEditAction {
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(node).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        let original = graph.node(node).unwrap().position;
+        pointer_event(scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            scene,
+            start + Vec2::new(20., 10.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        let end = start + Vec2::new(60., 30.);
+        pointer_event(scene, end, PointerEventKind::Up, false);
+        let mut actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        let action = actions.remove(0);
+        let final_position = original + (end - start) / geometry.scale;
+        assert!(
+            matches!(action.kind, BlueprintEditKind::Move { node: id, position }
+            if id == node && position == final_position)
+        );
+        assert_presented_position(scene, graph, node, final_position);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(view.gesture.is_none());
+        assert!(view.gesture_geometry.is_none());
+        assert!(view.drag.is_none());
+        assert_eq!(graph.node(node).unwrap().position, original);
+        pointer_event(scene, end, PointerEventKind::Up, false);
+        assert!(views.take_edit_actions().is_empty());
+        action
+    }
+
+    fn assert_presented_position(
+        scene: &eui::UiScene,
+        graph: &BlueprintEditor,
+        node: NodeId,
+        expected: Vec2,
+    ) {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(view.node_position(graph.node(node).unwrap()), expected);
+    }
+
+    #[test]
+    fn terminal_failure_with_unchanged_revision_retires_without_resurrection() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.reject_submitted_move();
+        views.set_edit_context(Some(action.context), false, false);
+        for _ in 0..3 {
+            views.sync_author_snapshot(graph.clone(), action.context, Some(first), "failed".into());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn immediate_rejection_is_matched_to_the_submitted_move() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        let other = BlueprintEditAction {
+            context: action.context,
+            kind: BlueprintEditKind::Move {
+                node: second,
+                position: Vec2::ZERO,
+            },
+        };
+        views.move_submission_result(&other, false);
+        assert!(views.state.borrow().pending_move.is_some());
+        views.move_submission_result(&action, false);
+        assert!(views.state.borrow().pending_move.is_none());
+        assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+    }
+
+    #[test]
+    fn pending_move_retires_on_selection_identity_and_readonly_changes() {
+        for change in 0..4 {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let action = release_move(&views, &mut scene, &graph, first);
+            let mut context = action.context;
+            match change {
+                0 => views.sync(Some(graph.clone()), Some(second), "selection".into()),
+                1 => {
+                    context.asset = edit_context().asset;
+                    views.set_edit_context(Some(context), false, true);
+                }
+                2 => {
+                    context.project = edit_context().project;
+                    views.set_edit_context(Some(context), false, true);
+                }
+                _ => views.set_edit_context(Some(context), true, true),
+            }
+            assert!(views.state.borrow().pending_move.is_none());
+            views.set_edit_context(Some(action.context), false, false);
+            views.sync_author_snapshot(graph.clone(), action.context, Some(first), "return".into());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn connected_wire_endpoint_and_node_rect_follow_frozen_release_position() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().context.unwrap();
+        let mut connected = graph.as_ref().clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        let graph = Arc::new(connected);
+        views.sync_author_snapshot(graph.clone(), context, Some(first), "connected".into());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let action = release_move(&views, &mut scene, &graph, first);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.invalidate_changed_views(&mut scene);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let connection = &graph.connections[0];
+        let (origin, scale) = view.transform(&graph);
+        let from = graph.node(connection.from_node).unwrap();
+        let to = graph.node(connection.to_node).unwrap();
+        assert_eq!(
+            view.node_rect(from, origin, scale).min,
+            origin + position * scale
+        );
+        assert_eq!(
+            view.pin_position(from, connection.from_pin, origin, scale),
+            BlueprintPaint::pin_screen_position(from, position, connection.from_pin, origin, scale)
+                .unwrap(),
+        );
+        assert_eq!(
+            view.pin_position(to, connection.to_pin, origin, scale),
+            BlueprintPaint::pin_screen_position(to, to.position, connection.to_pin, origin, scale)
+                .unwrap(),
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+    }
+
+    #[test]
+    fn queued_move_invalidation_and_accepted_move_author_input_gate() {
+        for change in 0..4 {
+            let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, false);
+            pointer_event(
+                &mut scene,
+                start + Vec2::new(60., 30.),
+                PointerEventKind::Up,
+                false,
+            );
+            let action = {
+                let s = views.state.borrow();
+                assert_eq!(s.edits.len(), 1);
+                assert!(!s.pending_move.as_ref().unwrap().accepted);
+                s.edits[0].clone()
+            };
+            let mut next = action.context;
+            next.document_revision += 1;
+            match change {
+                0 => views.set_edit_context(None, false, true),
+                1 => views.set_edit_context(Some(action.context), false, true),
+                2 => views.set_edit_context(Some(next), false, false),
+                _ => views.set_edit_context(Some(action.context), true, false),
+            }
+            assert!(views.take_edit_actions().is_empty());
+            assert!(views.state.borrow().pending_move.is_none());
+            // 队列失效后到达的确认回执不能复活该队列项。
+            views.move_submission_result(&action, true);
+            views.set_edit_context(Some(action.context), false, false);
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.set_edit_context(Some(action.context), false, false);
+        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin + (position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+        // 允许下一次指针预览，但其作者写入仍等待回执。
+        assert_presented_position(
+            &scene,
+            &graph,
+            first,
+            position + Vec2::new(40., 20.) / geometry.scale,
+        );
+        assert_eq!(
+            views.state.borrow().pending_move.as_ref().unwrap().position,
+            position
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+
+        views.sync_author_snapshot(graph.clone(), action.context, Some(first), "ready".into());
+        assert_eq!(views.inspector_identity(), Some((action.context, first)));
+        assert_eq!(
+            views.submit_inspector_field(action.context, first, Field::Title, "标题".into()),
+            Ok(false)
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+    }
+
+    #[test]
+    fn cancelled_drag_and_click_never_create_pending_presentation_or_command() {
+        for cancel in [true, false] {
+            let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, false);
+            if cancel {
+                pointer_event(
+                    &mut scene,
+                    start + Vec2::new(50., 30.),
+                    PointerEventKind::Move,
+                    false,
+                );
+                pointer_event(&mut scene, start, PointerEventKind::Cancel, false);
+            }
+            pointer_event(&mut scene, start, PointerEventKind::Up, false);
+            assert!(views.state.borrow().pending_move.is_none());
+            assert!(views.take_edit_actions().is_empty());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+    }
+
+    #[test]
+    fn node_drag_emits_only_at_release_and_cancel_restores_snapshot() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(42., 16.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_ne!(
+            view.node_position(graph.node(first).unwrap()),
+            graph.node(first).unwrap().position
+        );
+        assert_eq!(
+            view.canvas_cache.borrow().rebuilds,
+            1,
+            "the ordinary UI drag path must capture the static canvas once"
+        );
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(42., 16.),
+            PointerEventKind::Up,
+            false,
+        );
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Move { node, position } if node == first && (position - (Vec2::new(40.,40.) + Vec2::new(42.,16.) / geometry.scale)).length() < 0.01)
+        );
+        views.move_submission_result(&actions[0], false);
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(90., 0.),
+            PointerEventKind::Move,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Escape);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(90., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_position(graph.node(first).unwrap()),
+            Vec2::new(40., 40.)
+        );
+    }
+
+    #[test]
+    fn dense_node_drag_reuses_static_wires_and_node_meshes() {
+        let mut graph = BlueprintEditor::new();
+        let mut first = None;
+        for index in 0..96 {
+            let row = index / 12;
+            let column = index % 12;
+            let source = graph.add_node(
+                blueprint_editor::NodeTemplate::Float,
+                Vec2::new(column as f32 * 280., row as f32 * 180.),
+            );
+            let target = graph.add_node(
+                blueprint_editor::NodeTemplate::Add,
+                Vec2::new(column as f32 * 280. + 150., row as f32 * 180. + 42.),
+            );
+            graph.connect(source, 0, target, 0).unwrap();
+            first.get_or_insert(source);
+        }
+        let first = first.unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(first), "dense".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.gesture = Some(Gesture::Node {
+                context: geometry.context,
+                node: first,
+                start: graph.node(first).unwrap().position,
+                position: graph.node(first).unwrap().position + Vec2::new(24., 12.),
+                others: Default::default(),
+                pointer: start,
+                origin: geometry.origin,
+                scale: geometry.scale,
+                dragging: false,
+                value_click: None,
+            });
+            view.gesture_geometry = Some(geometry);
+            view.dirty = true;
+        });
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        let first_cache = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .canvas_cache
+            .borrow();
+        assert_eq!(first_cache.rebuilds, 1);
+        assert!(!first_cache.static_wires.is_empty());
+        assert!(!first_cache.nodes_after_moving.is_empty());
+        drop(first_cache);
+        for delta in [
+            Vec2::new(42., 20.),
+            Vec2::new(60., 28.),
+            Vec2::new(78., 36.),
+        ] {
+            scene.with_widget_mut(geometry.widget, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let Some(Gesture::Node { position, .. }) = &mut view.gesture else {
+                    panic!("node Draft must remain active");
+                };
+                *position = graph.node(first).unwrap().position + delta / geometry.scale;
+                view.dirty = true;
+            });
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+        }
+        let cache = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .canvas_cache
+            .borrow();
+        assert_eq!(
+            cache.rebuilds, 1,
+            "static graph must not repaint per drag update"
+        );
+        assert!(
+            cache.hits >= 3,
+            "later drag frames must replay cached mesh slices"
+        );
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "Draft moves do not write author data"
+        );
+    }
+    #[test]
+    fn committed_positions_keep_the_drop_transform_and_zero_bounds_are_not_targets() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let before = views.canvas_geometry().unwrap();
+        let mut committed = graph.as_ref().clone();
+        committed.move_node(first, Vec2::new(-900., 1200.));
+        views.sync(Some(Arc::new(committed)), Some(first), "committed".into());
+        let mut context = before.context;
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        eui::UiRuntime::new(scene).render(Vec2::new(800., 600.));
+        let after = views.canvas_geometry().unwrap();
+        assert_eq!((after.origin, after.scale), (before.origin, before.scale));
+        assert_ne!(after.context, before.context);
+        let point = after.origin + Vec2::new(100., 100.) * after.scale;
+        assert_eq!(
+            views.canvas_hit(point).unwrap().screen_to_document(point),
+            Some(Vec2::new(100., 100.))
+        );
+        let zero = CanvasGeometry {
+            bounds: Rect::from_min_max(point, point),
+            ..after
+        };
+        assert!(zero.screen_to_document(point).is_none());
+    }
+    #[test]
+    fn deletion_is_an_intent_and_inspector_old_revision_cannot_submit() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let p = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, p, PointerEventKind::Down, false);
+        pointer_event(&mut scene, p, PointerEventKind::Up, false);
+        key_event(&mut scene, eui::UiKey::Delete);
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        assert!(matches!(edits[0].kind,BlueprintEditKind::Delete { node } if node==first));
+        assert!(graph.node(first).is_some());
+        let before = views.state.borrow().context.unwrap();
+        views.sync_author_snapshot(graph.clone(), before, Some(first), "ready".into());
+        assert!(views.inspector_snapshot().unwrap().editable);
+        let mut context = before;
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        assert_eq!(
+            views.submit_inspector_field(before, first, Field::Title, "旧修订的标题".into()),
+            Ok(false)
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn provisional_layout_preserves_lease_and_drag_but_presented_resize_cancels() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let original = views.canvas_geometry().unwrap();
+        let point = original.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * original.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        scene.with_widget_mut(original.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+            let _measurement_transform = view.transform(&graph);
+            assert_eq!(views.canvas_geometry(), Some(original));
+            assert!(view.gesture.is_some());
+            view.arrange_in_slot(original.bounds);
+            view.publish_geometry(); // 与最终绘制开始时使用同一调用。
+        });
+        assert_eq!(views.canvas_geometry(), Some(original));
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(30., 20.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(30., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(
+            matches!(views.take_edit_actions().as_slice(), [BlueprintEditAction { kind: BlueprintEditKind::Move { node, .. }, .. }] if *node==first)
+        );
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        scene.with_widget_mut(original.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.arrange_in_slot(Rect::from_min_max(
+                original.bounds.min,
+                original.bounds.max - Vec2::new(90., 0.),
+            ));
+            view.publish_geometry();
+        });
+        assert_ne!(views.canvas_geometry().unwrap().lease, original.lease);
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(30., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+    }
+    #[test]
+    fn semantic_navigation_anchors_zoom_preserves_document_and_suppresses_duplicate_wheel() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        let anchor = geometry.screen_to_document(point).unwrap();
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(views.navigate_canvas(&mut scene, point, Vec2::ZERO, 1.25, true));
+        let transform = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .transform(&graph)
+        };
+        let (origin, scale) = transform(&scene);
+        assert!((origin + anchor * scale - point).length() < 0.001);
+        assert!((scale / geometry.scale - 1.25).abs() < 0.001);
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Wheel(eui::UiWheelEvent {
+                position: point,
+                delta: Vec2::new(0., 120.),
+            }),
+        );
+        assert_eq!(transform(&scene), (origin, scale));
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(80., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        views.begin_navigation_frame();
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Wheel(eui::UiWheelEvent {
+                position: point,
+                delta: Vec2::new(0., 120.),
+            }),
+        );
+        assert!(
+            transform(&scene).1 > scale,
+            "standalone EUI wheel fallback remains available next frame"
+        );
+    }
+    fn present_zoom(views: &BlueprintViews, scene: &mut eui::UiScene) {
+        views.invalidate_changed_views(scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+    }
+
+    #[test]
+    fn titlebar_zoom_absolute_scale_reaches_one_to_one_after_large_graph_fit() {
+        let (views, mut scene, original, first, second) = editable_fixture(Kind::Canvas);
+        let mut large = (*original).clone();
+        assert!(large.move_node(second, Vec2::new(20000., 10000.)));
+        let large = Arc::new(large);
+        let context = views.state.borrow().context.unwrap();
+        views.sync_author_snapshot(large.clone(), context, Some(first), String::new());
+        let display = views.state.borrow().document.clone().unwrap();
+        assert!(!Arc::ptr_eq(&display, &large));
+        views.fit_canvas(&mut scene);
+        present_zoom(&views, &mut scene);
+        let fitted = views.canvas_geometry().unwrap();
+        assert!(fitted.scale < MIN_CANVAS_ZOOM, "fit may show less than 10%");
+        assert!(!views.zoom_by(1.));
+        let center = (fitted.bounds.min + fitted.bounds.max) * 0.5;
+        assert!(views.navigate_canvas(&mut scene, center, Vec2::new(18., -6.), 1., true));
+        present_zoom(&views, &mut scene);
+        let before = views.canvas_geometry().unwrap();
+        assert_eq!(
+            before.scale, fitted.scale,
+            "pan does not clamp a fitted view's scale"
+        );
+        assert_eq!(views.zoom_factor(), before.scale);
+        let center = (before.bounds.min + before.bounds.max) * 0.5;
+        let anchor = before.screen_to_document(center).unwrap();
+        assert!(views.set_zoom_factor(1.));
+        assert_eq!(views.requested_zoom_factor(), Some(1.));
+        assert_eq!(
+            views.zoom_factor(),
+            before.scale,
+            "pending intent is not yet painted"
+        );
+        present_zoom(&views, &mut scene);
+        let after = views.canvas_geometry().unwrap();
+        assert!((views.zoom_factor() - 1.).abs() < 0.0001);
+        assert!((after.origin + anchor * after.scale - center).length() < 0.01);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert!(Arc::ptr_eq(
+            views.state.borrow().document.as_ref().unwrap(),
+            &display
+        ));
+        assert_eq!(views.state.borrow().context, Some(context));
+        assert_eq!(
+            large.node(first).unwrap().position,
+            original.node(first).unwrap().position
+        );
+        assert_eq!(
+            large.node(second).unwrap().position,
+            Vec2::new(20000., 10000.)
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.take_selection_actions().is_empty());
+        views.fit_canvas(&mut scene);
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - before.scale).abs() < 0.0001);
+    }
+
+    #[test]
+    fn titlebar_zoom_limits_invalid_values_and_composes_requests_without_author_edits() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        assert!(views.set_zoom_factor(8.));
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 8.).abs() < 0.0001);
+        assert!(!views.set_zoom_factor(99.));
+        assert!(!views.zoom_by(2.));
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0., -1.] {
+            assert!(!views.set_zoom_factor(invalid));
+            assert!(!views.zoom_by(invalid));
+        }
+        assert!(views.set_zoom_factor(0.01));
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 0.1).abs() < 0.0001);
+        assert!(!views.zoom_by(0.5));
+        assert!(views.set_zoom_factor(1.));
+        assert!(views.zoom_by(1.5));
+        assert!(views.zoom_by(0.5));
+        assert_eq!(views.requested_zoom_factor(), Some(0.75));
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 0.75).abs() < 0.0001);
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn titlebar_zoom_cancels_pointer_draft_and_matches_device_navigation() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let down = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, down, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            down + Vec2::new(30., 20.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.set_zoom_factor(1.5));
+        pointer_event(
+            &mut scene,
+            down + Vec2::new(50., 30.),
+            PointerEventKind::Up,
+            false,
+        );
+        present_zoom(&views, &mut scene);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        let after = views.canvas_geometry().unwrap();
+        let (device_views, mut device_scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let device_before = device_views.canvas_geometry().unwrap();
+        let center = (device_before.bounds.min + device_before.bounds.max) * 0.5;
+        assert!(device_views.navigate_canvas(
+            &mut device_scene,
+            center,
+            Vec2::ZERO,
+            1.5 / device_before.scale,
+            true
+        ));
+        present_zoom(&device_views, &mut device_scene);
+        let device_after = device_views.canvas_geometry().unwrap();
+        assert!((after.scale - device_after.scale).abs() < 0.0001);
+        assert!((after.origin - device_after.origin).length() < 0.001);
+    }
+
+    #[test]
+    fn titlebar_zoom_noop_is_constant_time_and_stale_requests_do_not_retarget() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        assert!(views.set_zoom_factor(2.));
+        present_zoom(&views, &mut scene);
+        scene.root_mut().mark_clean();
+        let epoch = views.state.borrow().epoch;
+        for _ in 0..10000 {
+            assert!(!views.set_zoom_factor(2.));
+            assert!(!views.zoom_by(1.));
+        }
+        assert_eq!(views.state.borrow().epoch, epoch);
+        assert!(!scene.root().is_dirty());
+        assert!(views.set_zoom_factor(3.));
+        let mut context = views.state.borrow().context.unwrap();
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 2.).abs() < 0.0001);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn titlebar_zoom_projects_before_immediate_host_render_and_pending_work_needs_a_frame() {
+        let (views, mut scene, graph, _, _) = editable_fixture(Kind::Canvas);
+        let size = Vec2::new(800., 600.);
+        scene.render(size);
+        let before = views.zoom_factor();
+        let context = views.state.borrow().context;
+        assert!(views.set_zoom_factor(1.75));
+        assert_eq!(views.requested_zoom_factor(), Some(1.75));
+        assert!(scene.root().needs_frame());
+        // 模拟 CellEditor 动作处理：先使视图失效，再立即绘制；请求与绘制之间故意不调用 scene.update。
+        views.invalidate_changed_views(&mut scene);
+        scene.render(size);
+        assert!((views.zoom_factor() - 1.75).abs() < 0.0001);
+        assert_ne!(views.zoom_factor(), before);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert!(!scene.root().needs_frame());
+
+        assert!(views.set_zoom_factor(2.));
+        // 仅清理绘制状态不能抹去尚未处理的导航。
+        scene.root_mut().mark_clean();
+        assert!(scene.root().needs_frame());
+        scene.update(size, Default::default());
+        scene.render(size);
+        assert!((views.zoom_factor() - 2.).abs() < 0.0001);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert_eq!(views.state.borrow().context, context);
+        assert!(Arc::ptr_eq(
+            views.state.borrow().document.as_ref().unwrap(),
+            &graph
+        ));
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn semantic_pan_is_transient_and_navigation_rejects_nonvisible_canvas() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.bounds.min + Vec2::new(200., 200.);
+        let pan = Vec2::new(18., -24.);
+        assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
+        let (origin, scale) = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .transform(&graph);
+        assert_eq!(origin, geometry.origin + pan);
+        assert_eq!(scale, geometry.scale);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        assert!(views.state.borrow().suppress_wheel);
+        let mut context = geometry.context;
+        context.project_revision = cell_project::ProjectRevision::new(2);
+        views.set_edit_context(Some(context), false, false);
+        assert!(!views.state.borrow().suppress_wheel);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            widget.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO))
+        });
+        assert!(!views.navigate_canvas(&mut scene, point, pan, 1.2, true));
+        assert!(!views.navigate_canvas(&mut scene, point, pan, f32::NAN, true));
+    }
+
+    #[test]
+    fn stationary_and_noncanvas_pan_ticks_preserve_idle_mesh() {
+        let size = Vec2::new(800., 600.);
+        for kind in [Kind::Canvas, Kind::Hierarchy] {
+            let (views, mut scene, _, _, _) = editable_fixture(kind);
+            if !matches!(kind, Kind::Canvas) {
+                // 已注册的非画布视图不能当作相机驱动。
+                scene.with_widget_mut_preserving_structure(scene.root().id(), |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<View>()
+                        .unwrap()
+                        .pan_inertia
+                        .push(Vec2::new(10., 5.), 1. / 60.);
+                });
+            }
+            for _ in 0..3 {
+                scene.update(size, Default::default());
+            }
+            for _ in 0..8 {
+                views.tick_pan_inertia(&mut scene, 1. / 60.);
+                let frame = scene.update(size, Default::default());
+                assert!(!frame.mesh_changed);
+                assert!(frame.timings.base_mesh_reused);
+                assert_eq!(frame.timings.layout_passes, 0);
+                assert!(!views.pan_inertia_active());
+            }
+        }
+    }
+
+    #[test]
+    fn active_pan_ticks_advance_then_return_to_clean_idle() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let size = Vec2::new(800., 600.);
+        assert!(views.navigate_canvas(
+            &mut scene,
+            Vec2::new(200., 200.),
+            Vec2::new(18., -24.),
+            1.,
+            true
+        ));
+        scene.update(size, Default::default());
+        let before = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        views.tick_pan_inertia(&mut scene, 0.);
+        assert!(views.pan_inertia_active());
+        assert!(!scene.update(size, Default::default()).mesh_changed);
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let frame = scene.update(size, Default::default());
+        let after = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        assert!(after.x > before.x && after.y < before.y);
+        assert!(frame.mesh_changed);
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(views.pan_inertia_active());
+        for _ in 0..30 {
+            views.tick_pan_inertia(&mut scene, 0.1);
+        }
+        assert!(!views.pan_inertia_active());
+        scene.update(size, Default::default());
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let frame = scene.update(size, Default::default());
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn semantic_pan_keeps_gliding_after_navigation_input_stops() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let point = Vec2::new(200., 200.);
+        let pan = Vec2::new(18., -24.);
+        assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
+        let direct = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let after_release = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        assert!(after_release.x > direct.x && after_release.y < direct.y);
+    }
+    #[test]
+    fn execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(blueprint_editor::NodeTemplate::Branch, Vec2::new(30., 40.));
+        let node = graph.node(id).unwrap();
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(2000., 1600.)));
+        let origin = Vec2::new(80., 120.);
+        for scale in [0.5, 1., 2.] {
+            let expected = [
+                Vec2::new(0., 48.),
+                Vec2::new(0., 72.),
+                Vec2::new(node.size.x, 48.),
+                Vec2::new(node.size.x, 72.),
+            ];
+            for (index, offset) in expected.into_iter().enumerate() {
+                let point = origin + (node.position + offset) * scale;
+                assert_eq!(view.pin_position(node, index, origin, scale), point);
+                assert_eq!(
+                    view.hit_pin(&graph, point, origin, scale),
+                    Some((id, index))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wire_candidate_reports_type_fit_and_allows_release_snap() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let text = graph.add_node(blueprint_editor::NodeTemplate::String, Vec2::new(30., 40.));
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(360., 40.),
+        );
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(1000., 800.)));
+        let origin = Vec2::new(80., 80.);
+        let scale = 1.;
+        let string_pin = view.pin_position(graph.node(print).unwrap(), 1, origin, scale);
+        let candidate = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                string_pin + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby String input should be a candidate");
+        assert_eq!(candidate.node, print);
+        assert_eq!(candidate.pin, 1);
+        assert!(candidate.compatible);
+
+        let bool_pin = view.pin_position(graph.node(print).unwrap(), 2, origin, scale);
+        let candidate = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                bool_pin + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby Boolean input should be visible as an invalid candidate");
+        assert_eq!(candidate.node, print);
+        assert_eq!(candidate.pin, 2);
+        assert!(!candidate.compatible);
+    }
+
+    #[test]
+    fn short_wire_drag_at_print_to_screen_pin_stays_between_the_endpoints() {
+        let mut graph = BlueprintEditor::new();
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(360., 160.),
+        );
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(print), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let print = graph.node(print).unwrap();
+        let pin = 2;
+        let definition = print.pin(pin).unwrap();
+        assert_eq!(definition.data_type, blueprint_editor::PinType::Boolean);
+        let fixed = view.pin_position(print, pin, geometry.origin, geometry.scale);
+        let wire_color = crate::blueprint_paint::pin_color(definition.data_type).with_alpha(230);
+
+        pointer_event(&mut scene, fixed, PointerEventKind::Down, false);
+        assert!(matches!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture,
+            Some(Gesture::Wire { pin: 2, .. })
+        ));
+        let mut font = eui::FontAtlas::default();
+        for offset in [
+            Vec2::ZERO,
+            Vec2::new(-2., 0.),
+            Vec2::new(2., 0.),
+            Vec2::new(-2., 3.),
+            Vec2::new(0., 3.),
+        ] {
+            let pointer = fixed + offset;
+            if offset != Vec2::ZERO {
+                pointer_event(&mut scene, pointer, PointerEventKind::Move, false);
+            }
+            let mut painter = Renderer::new(&mut font, None);
+            scene.root().render(&mut painter);
+            let mesh = painter.into_mesh();
+            let vertices: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.color == wire_color && v.mode == 0.)
+                .collect();
+            assert_eq!(vertices.is_empty(), offset == Vec2::ZERO);
+            let bounds = Rect::from_center_size(
+                fixed.lerp(pointer, 0.5),
+                Vec2::new(offset.x.abs(), offset.y.abs()) + Vec2::splat(4.),
+            );
+            assert!(vertices.iter().all(|vertex| contains(bounds, vertex.pos)));
+        }
+        pointer_event(&mut scene, fixed, PointerEventKind::Up, false);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn wire_release_inside_snap_radius_commits_the_compatible_connection() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(
+            graph.node(first).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        let target = view.pin_position(
+            graph.node(second).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        let near_target = target + Vec2::new(20., 0.);
+        pointer_event(&mut scene, near_target, PointerEventKind::Move, false);
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "drag updates never submit"
+        );
+        assert!(graph.connections.is_empty());
+        // 检查实际绘制输出：预览贝塞尔曲线终止于光标。
+        let mut font = eui::FontAtlas::default();
+        let mut painter = eui::Renderer::new(&mut font, None);
+        scene.root().render(&mut painter);
+        let actual = painter.into_mesh();
+        let mut expected = eui::Renderer::new(&mut font, None);
+        expected.push_clip(geometry.bounds);
+        BlueprintPaint::draw_wire_drag(
+            &mut expected,
+            start,
+            near_target,
+            graph.node(first).unwrap().pin(0).unwrap().data_type,
+        );
+        let wire = expected.into_mesh();
+        assert!(
+            actual
+                .vertices
+                .windows(wire.vertices.len())
+                .any(|vertices| vertices == wire.vertices.as_slice()),
+            "preview must follow the pointer through fusion"
+        );
+        assert!(actual.vertices.iter().any(|v| v.mode < -3.5));
+        pointer_event(&mut scene, near_target, PointerEventKind::Up, false);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::Connect { from_node, to_node, .. },
+                ..
+            }] if *from_node == first && *to_node == second
+        ));
+    }
+
+    #[test]
+    fn wire_sensed_release_keeps_feedback_until_fully_merged() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let g = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+        let destination = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+        let end = destination - Vec2::new(40., 0.);
+        let candidate = view
+            .wire_candidate(&graph, first, 0, end, g.origin, g.scale)
+            .unwrap();
+        assert!(candidate.compatible);
+        assert!(!crate::blueprint_paint::WireFusion::at(candidate.distance, g.scale).connected);
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(&mut scene, end, PointerEventKind::Move, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, end, PointerEventKind::Up, false);
+        assert_eq!(views.take_edit_actions().len(), 1);
+        assert!(graph.connections.is_empty());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let effect = view
+            .released_fusion
+            .expect("release feedback must survive pointer Up");
+        assert_eq!(effect.position(), end);
+        assert!(view.needs_frame());
+        scene.with_widget_mut(g.widget, |w| {
+            let view = w.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.11, eui::MotionTheme::default());
+            let effect = view.released_fusion.unwrap();
+            assert!(effect.position().distance(destination) < end.distance(destination));
+            assert_eq!(effect.opacity(), 1.);
+            view.update_frame(0.11, eui::MotionTheme::default());
+            let effect = view.released_fusion.unwrap();
+            assert_eq!(effect.position(), destination);
+            assert_eq!(effect.opacity(), 1., "must finish merging before fading");
+            view.update_frame(0.15, eui::MotionTheme::default());
+            assert!(view.released_fusion.is_none());
+            assert!(!view.needs_frame());
+            view.released_fusion = Some(effect);
+            view.update_frame(0., eui::MotionTheme::disabled());
+            assert!(view.released_fusion.is_none());
+            view.released_fusion = Some(effect);
+            view.state.borrow_mut().context = None;
+            view.update_frame(0., eui::MotionTheme::default());
+            assert!(
+                view.released_fusion.is_none(),
+                "old document feedback must not return"
+            );
+        });
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "animation must never reissue a Command"
+        );
+    }
+
+    #[test]
+    fn wire_release_without_a_candidate_cancels_without_a_command() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(
+            graph.node(first).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max - Vec2::new(24., 24.),
+            PointerEventKind::Move,
+            false,
+        );
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max - Vec2::new(24., 24.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+    }
+    #[test]
+    fn inactive_canvas_keeps_painted_grid_geometry_without_an_edit_lease() {
+        let (views, scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let painted = views.state.borrow().painted_canvas.unwrap();
+        views.set_edit_context(None, true, false);
+        assert!(views.canvas_geometry().is_none());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        assert_eq!(views.state.borrow().painted_canvas, Some(painted));
+        assert!(
+            views
+                .canvas_hit((painted.bounds.min + painted.bounds.max) * 0.5)
+                .is_none()
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn hierarchy_focus_centers_and_selects_existing_node_without_editing_it() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let first_position = graph.node(first).unwrap().position;
+        let second_position = graph.node(second).unwrap().position;
+        assert!(views.focus_node(&mut scene, second));
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let (origin, scale) = view.transform(&graph);
+        let node = graph.node(second).unwrap();
+        let projected = origin + (node.position + node.size * 0.5) * scale;
+        let visible_center =
+            (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+        assert!((projected - visible_center).length() < 0.001);
+        assert_eq!(views.take_actions(), vec![Some(second)]);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, first_position);
+        assert_eq!(graph.node(second).unwrap().position, second_position);
+    }
+
+    #[test]
+    fn inline_value_editor_keeps_screen_size_filters_types_and_commits_on_focus_loss() {
+        assert_eq!(
+            sanitize_field_text(FieldEditorKind::Integer, "-12.3abc"),
+            "-123"
+        );
+        assert_eq!(
+            sanitize_field_text(FieldEditorKind::Decimal, "-12.3.4abc"),
+            "-12.34"
+        );
+        assert_eq!(
+            sanitize_field_text(FieldEditorKind::NumericList, "1, x-2.5, 3"),
+            "1, -2.5, 3"
+        );
+
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let anchor = BlueprintPaint::value_rect(
+            graph.node(first).unwrap(),
+            graph.node(first).unwrap().position,
+            geometry.origin,
+            0.12,
+        )
+        .unwrap();
+        let context = views.state.borrow().context.unwrap();
+        let field_id = scene
+            .with_widget_mut(geometry.widget, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let id = view.activate_field(
+                    FieldLease {
+                        context,
+                        node: first,
+                        field: Field::Value,
+                    },
+                    "1".into(),
+                    anchor,
+                );
+                assert_eq!(view.field_input.bounds().width(), 184.);
+                assert_eq!(view.field_input.bounds().height(), 32.);
+                view.field_input.set_text("2.5.7x");
+                view.validate_field_draft();
+                assert_eq!(view.field_input.text(), "2.57");
+                assert!(view.field_error.is_some());
+                id
+            })
+            .unwrap();
+        scene.request_focus(field_id);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.with_widget_mut(field_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("2.5");
+        });
+        scene.request_focus(geometry.widget);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::SetProperty {
+                    node,
+                    name,
+                    value: cell_semantics::SemanticValue::Number(value),
+                },
+                ..
+            }] if *node == first && name == "blueprint.value" && *value == 2.5
+        ));
+    }
+
+    #[test]
+    fn continuous_zoom_then_inline_edit_stays_bounded_and_commits() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let point = Vec2::new(420., 260.);
+        for _ in 0..240 {
+            assert!(views.navigate_canvas(&mut scene, point, Vec2::ZERO, 1.02, false));
+            scene.update(Vec2::new(800., 600.), Default::default());
+        }
+        let geometry = views.canvas_geometry().unwrap();
+        let anchor = BlueprintPaint::value_rect(
+            graph.node(first).unwrap(),
+            graph.node(first).unwrap().position,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        let context = views.state.borrow().context.unwrap();
+        let field_id = scene
+            .with_widget_mut(geometry.widget, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let id = view.activate_field(
+                    FieldLease {
+                        context,
+                        node: first,
+                        field: Field::Value,
+                    },
+                    "1".into(),
+                    anchor,
+                );
+                assert_eq!(view.field_input.bounds().size(), Vec2::new(184., 32.));
+                id
+            })
+            .unwrap();
+        scene.request_focus(field_id);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.with_widget_mut(field_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("4.25");
+        });
+        scene.request_focus(geometry.widget);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let (_, atlas_height) = scene.font_atlas().borrow().texture_dimensions();
+        assert!(atlas_height <= 8192, "glyph atlas grew to {atlas_height}px");
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::SetProperty {
+                    node,
+                    name,
+                    value: cell_semantics::SemanticValue::Number(value),
+                },
+                ..
+            }] if *node == first && name == "blueprint.value" && *value == 4.25
+        ));
+    }
+
+    #[test]
+    fn inline_print_color_accepts_the_full_rgba_value() {
+        let mut graph = BlueprintEditor::new();
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(40., 40.),
+        );
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph), Some(print), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.)));
+        let context = views.state.borrow().context.unwrap();
+        let focus = view.activate_field(
+            FieldLease {
+                context,
+                node: print,
+                field: Field::PrintColor,
+            },
+            "0.1, 0.2, 0.3, 0.4".into(),
+            Rect::from_min_max(Vec2::new(80., 80.), Vec2::new(100., 84.)),
+        );
+        assert_eq!(focus, view.field_input.id());
+        assert_eq!(view.field_input.text(), "0.1, 0.2, 0.3, 0.4");
+    }
+
+    #[test]
+    fn print_fields_report_their_native_editor_kinds() {
+        let mut graph = BlueprintEditor::new();
+        let boolean = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(40., 40.),
+        );
+        let print_node = graph.node(print).unwrap();
+        assert_eq!(
+            field_editor_kind(graph.node(boolean).unwrap(), Field::Value),
+            FieldEditorKind::Boolean
+        );
+        assert_eq!(
+            field_editor_kind(print_node, Field::PrintScreen),
+            FieldEditorKind::Boolean
+        );
+        assert_eq!(
+            field_editor_kind(print_node, Field::PrintColor),
+            FieldEditorKind::Color
+        );
+    }
+
+    #[test]
+    fn idle_node_pin_and_wire_hover_are_distinct_and_leave_clears_feedback() {
+        let mut graph = BlueprintEditor::new();
+        let value = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let add = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(420., 60.));
+        graph.connect(value, 0, add, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(value), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let geometry = views.canvas_geometry().unwrap();
+        let body = geometry.origin
+            + (graph.node(value).unwrap().position + Vec2::new(70., 18.)) * geometry.scale;
+        pointer_event(&mut scene, body, PointerEventKind::Move, false);
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .hovered_node,
+            Some(value)
+        );
+        let pin = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .pin_position(
+                graph.node(value).unwrap(),
+                0,
+                geometry.origin,
+                geometry.scale,
+            );
+        pointer_event(&mut scene, pin, PointerEventKind::Move, false);
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .hovered_pin,
+            Some((value, 0))
+        );
+        let destination = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .pin_position(graph.node(add).unwrap(), 0, geometry.origin, geometry.scale);
+        let points = BlueprintPaint::wire_points(pin, destination);
+        pointer_event(
+            &mut scene,
+            points[points.len() / 2],
+            PointerEventKind::Move,
+            false,
+        );
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .hovered_wire,
+            Some((add, 0))
+        );
+        let wire_point = points[points.len() / 2];
+        pointer_event(&mut scene, wire_point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, wire_point, PointerEventKind::Up, false);
+        assert!(views.has_selected_wire());
+        assert!(matches!(
+            views.selected_wire_delete_action(),
+            Some(BlueprintEditAction {
+                kind: BlueprintEditKind::Disconnect { node, .. },
+                ..
+            }) if node == add
+        ));
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max + Vec2::splat(10.),
+            PointerEventKind::Leave,
+            false,
+        );
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(
+            (
+                view.hovered_node,
+                view.hovered_value,
+                view.hovered_pin,
+                view.hovered_wire,
+            ),
+            (None, None, None, None)
+        );
+        assert!(
+            views.has_selected_wire(),
+            "leaving clears hover, not selection"
+        );
+    }
+    #[test]
+    fn stale_revision_and_readonly_cannot_commit_node_gestures() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        let mut context = geometry.context;
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        views.set_edit_context(Some(context), true, false);
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn pin_drag_and_alt_disconnect_emit_stable_pin_identities_on_release() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let (a, b) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            (
+                view.pin_position(graph.node(first).unwrap(), 0, origin, scale),
+                view.pin_position(graph.node(second).unwrap(), 0, origin, scale),
+            )
+        };
+        pointer_event(&mut scene, a, PointerEventKind::Down, false);
+        pointer_event(&mut scene, b, PointerEventKind::Move, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, b, PointerEventKind::Up, false);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Connect { from_node,from_pin,to_node,to_pin } if from_node==first && to_node==second && from_pin==graph.node(first).unwrap().pin_id(0).unwrap() && to_pin==graph.node(second).unwrap().pin_id(0).unwrap())
+        );
+        assert!(graph.connections.is_empty());
+        // 第二次写入不能越过尚未确认的连接操作。
+        pointer_event(&mut scene, a, PointerEventKind::Down, true);
+        pointer_event(&mut scene, a, PointerEventKind::Up, true);
+        assert!(views.take_edit_actions().is_empty());
+        views.move_submission_result(&actions[0], true);
+        let mut connected = (*graph).clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        let confirmed = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(
+                actions[0].context.project_revision.value() + 1,
+            ),
+            document_revision: actions[0].context.document_revision + 1,
+            ..actions[0].context
+        };
+        views.set_edit_context(Some(confirmed), false, false);
+        views.sync_author_snapshot(
+            Arc::new(connected),
+            confirmed,
+            Some(first),
+            "confirmed connection".into(),
+        );
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        pointer_event(&mut scene, a, PointerEventKind::Down, true);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, a, PointerEventKind::Up, true);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Disconnect { node,pin } if node==first && pin==graph.node(first).unwrap().pin_id(0).unwrap())
+        );
+    }
+    #[test]
+    fn canvas_value_double_click_edits_a_float_through_the_shared_field_contract() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let value_rect = BlueprintPaint::value_rect(
+            graph.node(first).unwrap(),
+            graph.node(first).unwrap().position,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        let point = (value_rect.min + value_rect.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert_eq!(views.state.borrow().selected, Some(first));
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        // 确定性场景测试在重建文字资源时可能超过真实双击间隔；保留首击，并在配置间隔内模拟第二击。
+        scene.with_widget_mut(geometry.widget, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap()
+                .last_value_click = Some((first, Instant::now(), point));
+        });
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .field
+                .is_some()
+        );
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let input = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .field_input
+            .id();
+        assert_eq!(scene.focused_widget(), Some(input));
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent { text: "2.5".into() }),
+        );
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Number(value) }, .. }]
+                if *node == first && name == "blueprint.value" && *value == 2.5
+        ));
+        assert!(matches!(
+            graph.node(first).unwrap().property,
+            blueprint_editor::NodeProperty::Float(1.0)
+        ));
+    }
+    #[test]
+    fn print_string_inline_editor_sits_below_key_and_submits_the_text_field() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(40., 150.),
+        );
+        let graph = Arc::new(graph);
+        let node = graph.node(id).unwrap();
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(id), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(800., 600.);
+        scene.update(size, Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let key_index = (0..node.pin_count())
+            .find(|&index| node.pin(index).unwrap().id == "key")
+            .unwrap();
+        let value =
+            BlueprintPaint::value_rect(node, node.position, geometry.origin, geometry.scale)
+                .unwrap();
+        let point = (value.min + value.max) * 0.5;
+        for scale in [0.5, 1.0, geometry.scale, 2.0] {
+            let rect =
+                BlueprintPaint::value_rect(node, node.position, geometry.origin, scale).unwrap();
+            let key = BlueprintPaint::pin_screen_position(
+                node,
+                node.position,
+                key_index,
+                geometry.origin,
+                scale,
+            )
+            .unwrap();
+            let key_y = key.y;
+            assert!(rect.min.y - key_y >= 17.0 * scale - 0.001);
+            assert!(rect.max.y < geometry.origin.y + (node.position.y + node.size.y) * scale);
+        }
+
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap()
+                .last_value_click = Some((id, Instant::now(), point));
+        });
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.update(size, Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(view.field.unwrap().field, Field::PrintText);
+        let key = BlueprintPaint::pin_screen_position(
+            node,
+            node.position,
+            key_index,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        assert!(view.field_input.bounds().min.y > key.y);
+        assert!(view.field_input.bounds().min.y <= value.max.y);
+        assert_eq!(scene.focused_widget(), Some(view.field_input.id()));
+        assert!(views.take_edit_actions().is_empty());
+        scene.update_with_event(
+            size,
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent {
+                text: "Updated print text".into(),
+            }),
+        );
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Text(text) }, .. }]
+                if *node == id && name == "blueprint.value" && text == "Updated print text"
+        ));
+    }
+
+    #[test]
+    fn canvas_boolean_value_uses_checkbox_and_emits_the_same_property_edit() {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::new(40., 40.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(node), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let value_rect = BlueprintPaint::value_rect(
+            graph.node(node).unwrap(),
+            graph.node(node).unwrap().position,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        let point = (value_rect.min + value_rect.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let checkbox = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .field_checkbox
+            .id();
+        let (checkbox_enabled, select_enabled, checkbox_checked, checkbox_point) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            (
+                view.field_checkbox.is_enabled(),
+                view.field_select.is_enabled(),
+                view.field_checkbox.is_checked(),
+                view.field_checkbox.bounds().min + Vec2::splat(8.),
+            )
+        };
+        assert!(checkbox_enabled);
+        assert!(!select_enabled);
+        assert!(checkbox_checked);
+        assert_eq!(scene.focused_widget(), Some(checkbox));
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Down,
+                button: eui::PointerButton::Primary,
+                position: checkbox_point,
+                pressed: true,
+                modifiers: Default::default(),
+            }),
+        );
+        let frame = scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Up,
+                button: eui::PointerButton::Primary,
+                position: checkbox_point,
+                pressed: false,
+                modifiers: Default::default(),
+            }),
+        );
+        let action = frame
+            .actions
+            .iter()
+            .find(|action| {
+                action.source == checkbox
+                    && action.kind == eui::UiActionKind::ValueChanged
+                    && action.value == eui::UiActionValue::Bool(false)
+            })
+            .expect("checkbox click must emit one semantic bool action");
+        assert!(views.handle_action(action));
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node: changed, name, value: cell_semantics::SemanticValue::Bool(false) }, .. }]
+                if *changed == node && name == "blueprint.value"
+        ));
+    }
+    #[test]
+    fn field_validation_rejects_nonfinite_numbers_and_maps_advanced_fields() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        assert!(parse_field(graph.node(id).unwrap(), Field::Value, "NaN").is_err());
+        assert!(parse_field(graph.node(id).unwrap(), Field::Value, "2.5").is_ok());
+        let integer = graph.add_node(blueprint_editor::NodeTemplate::Integer, Vec2::ZERO);
+        assert!(parse_field(graph.node(integer).unwrap(), Field::Value, "2.5").is_err());
+        let string = graph.add_node(blueprint_editor::NodeTemplate::String, Vec2::ZERO);
+        assert!(matches!(
+            parse_field(graph.node(string).unwrap(), Field::Title, "玩家名称").unwrap(),
+            BlueprintEditKind::SetProperty { name, value: cell_semantics::SemanticValue::Text(value), .. }
+                if name == "blueprint.title" && value == "玩家名称"
+        ));
+        assert!(parse_field(graph.node(id).unwrap(), Field::X, "1e100").is_err());
+        let print = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::ZERO);
+        assert!(
+            matches!(parse_field(graph.node(print).unwrap(), Field::PrintColor, "Yellow").unwrap(), BlueprintEditKind::SetProperty { name, value:cell_semantics::SemanticValue::Text(value), .. } if name=="blueprint.text_color" && value=="yellow")
+        );
+        let format = graph.add_node(blueprint_editor::NodeTemplate::FormatText, Vec2::ZERO);
+        assert!(parse_field(graph.node(format).unwrap(), Field::Arguments, "9").is_err());
+        assert!(parse_field(graph.node(format).unwrap(), Field::Arguments, "2").is_ok());
+    }
+    #[test]
+    fn replacing_document_discards_previous_document_selection_actions() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        views.sync(Some(Arc::new(graph)), Some(node), "loaded".into());
+        views.state.borrow_mut().actions.push(Some(node));
+        views.sync(Some(Arc::new(BlueprintEditor::new())), None, "empty".into());
+        assert!(views.take_actions().is_empty());
+        assert!(
+            views
+                .state
+                .borrow()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .is_empty()
+        );
+        assert_eq!(views.state.borrow().selected, None);
+    }
+    #[test]
+    fn canvas_fits_off_origin_author_nodes_without_mutating_positions() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(
+            blueprint_editor::NodeTemplate::Float,
+            Vec2::new(-1400., 800.),
+        );
+        let mut view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
+        view.arrange_in_slot(Rect::from_min_max(
+            Vec2::new(150., 70.),
+            Vec2::new(950., 670.),
+        ));
+        let (origin, scale) = view.transform(&graph);
+        let node = graph.node(id).unwrap();
+        let rect = view.node_rect(node, origin, scale);
+        assert!(contains(view.bounds, rect.min));
+        assert!(contains(view.bounds, rect.max));
+        assert_eq!(node.position, Vec2::new(-1400., 800.));
+    }
+    #[test]
+    fn document_canvas_zoom_isolated_and_pointer_anchored() {
+        let a = BlueprintViews::new();
+        let b = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(300., 200.));
+        let graph = Arc::new(graph);
+        a.sync(Some(graph.clone()), None, String::new());
+        b.sync(Some(graph.clone()), None, String::new());
+        let mut wa = a.canvas_widget();
+        let mut wb = b.canvas_widget();
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.));
+        wa.arrange_in_slot(rect);
+        wb.arrange_in_slot(rect);
+        let va = wa.as_any_mut().downcast_mut::<View>().unwrap();
+        let vb = wb.as_any_mut().downcast_mut::<View>().unwrap();
+        let point = Vec2::new(200., 150.);
+        let (origin, scale) = va.transform(&graph);
+        let anchor = (point - origin) / scale;
+        let b_before = vb.transform(&graph);
+        va.zoom_at(point, 200., &graph);
+        let (new_origin, new_scale) = va.transform(&graph);
+        let projected = new_origin + anchor * new_scale;
+        assert!((projected.x - point.x).abs() < 0.001 && (projected.y - point.y).abs() < 0.001);
+        assert!(new_scale > scale);
+        assert_eq!(vb.transform(&graph), b_before);
+        assert_eq!(graph.nodes[0].position, Vec2::new(300., 200.));
+    }
+    #[test]
+    fn sidebar_rebind_clears_stale_actions_but_preserves_document_and_selection() {
+        let a = BlueprintViews::new();
+        let b = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let graph = Arc::new(graph);
+        b.sync(Some(graph.clone()), Some(node), String::new());
+        a.state.borrow_mut().actions.push(None);
+        b.state.borrow_mut().actions.push(Some(node));
+        let mut sidebar = View::new(Kind::Hierarchy, a.state.clone());
+        sidebar.scroll = 100.;
+        sidebar.rebind(b.state.clone());
+        assert!(Rc::ptr_eq(&sidebar.state, &b.state));
+        assert_eq!(sidebar.scroll, 0.);
+        assert!(a.take_actions().is_empty());
+        assert!(b.take_actions().is_empty());
+        assert!(Arc::ptr_eq(
+            b.state.borrow().document.as_ref().unwrap(),
+            &graph
+        ));
+        assert_eq!(b.state.borrow().selected, Some(node));
+        sidebar.scroll = 28.;
+        sidebar.rebind(b.state.clone());
+        assert_eq!(sidebar.scroll, 28.);
+    }
+}
+
+#[cfg(test)]
+#[path = "blueprint_pending_move_selection_tests.rs"]
+mod pending_move_selection_tests;
+
+#[cfg(test)]
+#[path = "blueprint_immediate_drag_tests.rs"]
+mod immediate_drag_tests;
+
+#[cfg(test)]
+#[path = "blueprint_press_drag_tests.rs"]
+mod press_drag_tests;
+
+#[cfg(test)]
+#[path = "blueprint_drag_admission_tests.rs"]
+mod drag_admission_tests;
+
+#[cfg(test)]
+#[path = "blueprint_pointer_intent_tests.rs"]
+mod pointer_intent_tests;
+
+#[cfg(test)]
+#[path = "blueprint_group_edit_tests.rs"]
+mod group_edit_tests;
+
+#[cfg(test)]
+#[path = "blueprint_event_once_tests.rs"]
+mod event_once_tests;
+
+#[cfg(test)]
+mod canvas_lifecycle_tests {
+    use super::*;
+    #[test]
+    fn closing_last_canvas_releases_snapshot_while_sidebar_observers_remain() {
+        let (canvas, document) = crate::document::BlueprintDocument::new();
+        let views = document.views;
+        let source = Arc::new(BlueprintEditor::new());
+        let weak = Arc::downgrade(&source);
+        views.sync(Some(source), None, "loaded".into());
+        let sidebar = View::new(Kind::Hierarchy, views.state.clone());
+        drop(canvas);
+        assert!(
+            weak.upgrade().is_none(),
+            "a closed document retained its author snapshot through sidebar handles"
+        );
+        assert_eq!(views.state.borrow().view_ids, vec![sidebar.id]);
+    }
+    #[test]
+    fn shared_and_embedded_canvases_retain_the_source_until_each_real_owner_closes() {
+        let (first, document) = crate::document::BlueprintDocument::new();
+        let shared = document.views;
+        let (other, document) = crate::document::BlueprintDocument::new();
+        let embedded = document.views;
+        let source = Arc::new(BlueprintEditor::new());
+        let weak = Arc::downgrade(&source);
+        shared.sync(Some(source.clone()), None, "shared".into());
+        embedded.sync(Some(source), None, "embedded".into());
+        let second = View::new(Kind::Canvas, shared.state.clone());
+        drop(first);
+        assert!(shared.state.borrow().document.is_some());
+        drop(second);
+        assert!(
+            embedded.state.borrow().document.is_some(),
+            "closing standalone split views must not retire the embedded frontend"
+        );
+        assert!(weak.upgrade().is_some());
+        drop(other);
+        assert!(
+            weak.upgrade().is_none(),
+            "the last embedded document canvas must also release its snapshot"
+        );
+    }
+    #[test]
+    fn a_retired_document_canvas_can_be_recreated_with_a_fresh_authorized_source() {
+        let (root, document) = crate::document::BlueprintDocument::new();
+        let views = document.views;
+        let source = Arc::new(BlueprintEditor::new());
+        let old = Arc::downgrade(&source);
+        views.sync(Some(source), None, "first".into());
+        drop(root);
+        assert!(old.upgrade().is_none());
+        let canvas = View::new(Kind::Canvas, views.state.clone());
+        assert!(
+            views.state.borrow().document.is_none(),
+            "recreation cannot restore retired authority"
+        );
+        let source = Arc::new(BlueprintEditor::new());
+        let fresh = Arc::downgrade(&source);
+        views.sync(Some(source), None, "fresh authorized source".into());
+        assert!(fresh.upgrade().is_some());
+        drop(canvas);
+        assert!(fresh.upgrade().is_none());
+    }
+    #[test]
+    fn generic_sidebar_only_views_keep_their_explicit_source_lifetime() {
+        let views = BlueprintViews::new();
+        let source = Arc::new(BlueprintEditor::new());
+        let weak = Arc::downgrade(&source);
+        views.sync(Some(source), None, "sidebar only".into());
+        let sidebar = View::new(Kind::Hierarchy, views.state.clone());
+        let canvas = View::new(Kind::Canvas, views.state.clone());
+        drop(canvas);
+        assert!(
+            weak.upgrade().is_some(),
+            "general Views must not inherit document close semantics"
+        );
+        assert_eq!(views.state.borrow().view_ids, vec![sidebar.id]);
+        views.sync(None, None, String::new());
+        assert!(weak.upgrade().is_none());
+    }
+}
+
+#[cfg(test)]
+mod inspector_identity_tests {
+    use super::*;
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn identity_requires_the_single_current_author_selection() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let first = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let second = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let context = BlueprintEditContext {
+            graph: crate::test_support::current_graph(&graph),
+            project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+            asset: db::AssetId::from_bytes([2; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(Arc::new(graph), context, Some(first), String::new());
+        views.set_selections(&[first], Some(first));
+        assert_eq!(views.inspector_identity(), Some((context, first)));
+        views.set_selections(&[first, second], Some(first));
+        assert!(views.inspector_identity().is_none());
+        views.set_selections(&[], None);
+        assert!(views.inspector_identity().is_none());
+        views.set_selections(&[first], Some(first));
+        assert_eq!(views.inspector_identity(), Some((context, first)));
+        let mut next = context;
+        next.document_revision += 1;
+        views.set_edit_context(Some(next), false, false);
+        assert!(views.inspector_identity().is_none());
+    }
+}

@@ -15,6 +15,7 @@ pub mod blueprint_palette;
 pub mod blueprint_pan_cache;
 pub mod blueprint_pan_gpu;
 pub mod blueprint_surface;
+pub mod blueprint_theme;
 pub mod content_receipt;
 pub mod debugger;
 pub mod debugger_inspection;
@@ -31,6 +32,7 @@ mod library_type_test_support;
 mod node_color_preview;
 pub mod organization_view;
 pub mod slot_inspector;
+pub mod spatial_index;
 
 /// 声明式蓝图属性槽；节点族字段规则仍归领域层。
 pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(

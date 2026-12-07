@@ -1051,53 +1051,6 @@ fn m4b_direct_vm_host_const_event_and_task_resume_use_receiver_sources_before_ca
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn m4b_legacy_graph_only_context_rejects_library_even_without_collection_node() {
-    use blueprint_definition::function_library::{LibraryIdentity, LibraryTarget};
-    let source = LibraryTypeSource::new(
-        LibraryIdentity {
-            id: "test.legacy".into(),
-            namespace: cell_id::SystemIdGenerator.next_raw(),
-            version: "1.0.0".into(),
-        },
-        "1".into(),
-        format!("sha256:{}", "a".repeat(64)),
-        LibraryTypePublication::Builtin {
-            release: "legacy-1".into(),
-            targets: vec![LibraryTarget::Native],
-        },
-        None,
-    )
-    .unwrap();
-    let key = TypeKey {
-        source: TypeSource::Library(source),
-        id: cell_id::SystemIdGenerator.generate(),
-    };
-    let variant = cell_id::SystemIdGenerator.generate();
-    let table = TypeTable::from([(
-        key.clone(),
-        CompiledTypeDeclaration::Enum {
-            variants: BTreeMap::from([(variant, "tag".into())]),
-        },
-    )]);
-    let value = Value::Enum(TypedEnumValue::new(&table, key.clone(), variant).unwrap());
-    let mut graph = Graph::new();
-    graph.add_node(Node::new(
-        "input",
-        NodeKind::Input {
-            name: "input".into(),
-            ty: ValueType::Typed(key),
-        },
-    ));
-    let mut ctx = ExecutionContext::new();
-    ctx.inputs.insert("input".into(), value);
-    let error = Executor::new(&graph)
-        .eval_node(&"input".into(), &mut ctx)
-        .unwrap_err();
-    assert!(error.contains("Graph-only"));
-    assert!(ctx.cache.is_empty());
-}
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn m4c_vm_numeric_constructor_reserves_normalization_scratch_before_first_clone() {
     use blueprint_definition::{
         NumericContract,

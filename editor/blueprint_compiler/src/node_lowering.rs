@@ -74,7 +74,7 @@ pub fn runtime_kind_for_node(node: &NodeData) -> Result<RuntimeNodeKind, Compile
         NodeTemplate::Multiply => RuntimeNodeKind::Mul,
         NodeTemplate::PrintString => match &node.property {
             NodeProperty::PrintString(settings)
-                if blueprint::execution::checked_duration(settings.duration).is_ok() =>
+                if blueprint::checked_duration(settings.duration).is_ok() =>
             {
                 RuntimeNodeKind::PrintString
             }

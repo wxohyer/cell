@@ -657,35 +657,16 @@ fn prepared_host_catalog_lookup_preserves_frozen_version_and_node_signature_chec
     assert!(!plan.accepts_host_spec(&stale));
 }
 #[test]
-fn prepared_shared_value_computation_matches_legacy_values_steps_and_messages() {
-    for kind in [
-        NodeKind::Add,
-        NodeKind::Mul,
-        NodeKind::Subtract,
-        NodeKind::Divide,
-        NodeKind::Equal,
-        NodeKind::Less,
+fn prepared_shared_value_computation_matches_expected_values_and_steps() {
+    for (kind, expected) in [
+        (NodeKind::Add, Value::Int(10)),
+        (NodeKind::Mul, Value::Int(16)),
+        (NodeKind::Subtract, Value::Int(6)),
+        (NodeKind::Divide, Value::Float(4.0)),
+        (NodeKind::Equal, Value::Bool(false)),
+        (NodeKind::Less, Value::Bool(false)),
     ] {
-        let mut graph = Graph::new();
-        graph.add_node(Node::new(
-            "lhs",
-            NodeKind::Const {
-                value: Value::Int(8),
-            },
-        ));
-        graph.add_node(Node::new(
-            "rhs",
-            NodeKind::Const {
-                value: Value::Int(2),
-            },
-        ));
         let node = Node::new("compute", kind);
-        graph.add_node(node.clone());
-        graph.connect("lhs", "out", "compute", "lhs").unwrap();
-        graph.connect("rhs", "out", "compute", "rhs").unwrap();
-        let legacy = crate::Executor::new(&graph)
-            .eval_node(&"compute".into(), &mut crate::ExecutionContext::default())
-            .unwrap();
         let mut values = FrameValues::default();
         let budget = RunBudget::default();
         let computed = crate::value_compute::compute_resolved(
@@ -695,7 +676,7 @@ fn prepared_shared_value_computation_matches_legacy_values_steps_and_messages() 
             &HashMap::from([("lhs".into(), Value::Int(8)), ("rhs".into(), Value::Int(2))]),
         )
         .unwrap();
-        assert_eq!(computed, legacy);
+        assert_eq!(computed, expected);
         assert_eq!(budget.remaining_steps(), 100_000);
     }
     let node = Node::new("format", NodeKind::FormatText { arguments: 2 });

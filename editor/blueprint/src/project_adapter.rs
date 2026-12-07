@@ -1550,7 +1550,7 @@ fn apply_scoped_reducer(
                                 SemanticValue::Number(n) => *n,
                                 _ => return Err(invalid_request("duration must be a number")),
                             };
-                            blueprint::execution::checked_duration(duration)
+                            blueprint::checked_duration(duration)
                                 .map_err(|_| invalid_request("invalid duration"))?;
                             settings.duration = duration;
                         }

@@ -89,35 +89,150 @@ fn compile(
     })
 }
 
+#[derive(Default)]
+struct MessageCaptureHost {
+    console_messages: Vec<String>,
+    screen_colors: Vec<[f32; 4]>,
+}
+impl blueprint::Host for MessageCaptureHost {
+    fn state_epoch(&self, _: &blueprint::InvocationScope) -> u64 {
+        0
+    }
+    fn variable_get(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: VariableId,
+    ) -> Result<blueprint::Value, String> {
+        Err("unused".into())
+    }
+    fn variable_set(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: VariableId,
+        _: blueprint::Value,
+    ) -> Result<(), String> {
+        Err("unused".into())
+    }
+    fn self_value(&mut self, _: &blueprint::InvocationScope) -> Result<blueprint::Value, String> {
+        Err("unused".into())
+    }
+    fn operation_spec(
+        &self,
+        _: blueprint_definition::HostOperation,
+    ) -> Option<blueprint::HostOperationSpec> {
+        None
+    }
+    fn emit_event(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: EventId,
+        _: blueprint::InstanceHandle,
+        _: blueprint::NamedValues,
+    ) -> Result<(), String> {
+        Err("unused".into())
+    }
+    fn query(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: blueprint_definition::HostOperation,
+        _: blueprint::HostValues,
+    ) -> Result<blueprint::HostValues, String> {
+        Err("unused".into())
+    }
+    fn command(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: blueprint_definition::HostOperation,
+        _: blueprint::HostValues,
+    ) -> Result<blueprint::HostValues, String> {
+        Err("unused".into())
+    }
+    fn begin_task(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: blueprint_definition::HostOperation,
+        _: blueprint::HostValues,
+    ) -> Result<blueprint::HostTaskHandle, String> {
+        Err("unused".into())
+    }
+    fn publish_messages(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        messages: Vec<blueprint::RuntimeMessage>,
+    ) -> Result<(), String> {
+        for message in messages {
+            match message.channel {
+                blueprint::RuntimeMessageChannel::Console => {
+                    self.console_messages.push(message.text);
+                }
+                blueprint::RuntimeMessageChannel::Screen => {
+                    self.screen_colors.push(message.color);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn run_startup_vm(
+    program: blueprint::CompiledProgram,
+) -> (blueprint::StepResult, MessageCaptureHost) {
+    let mut ids = SequenceIdGenerator::new(98_500_000);
+    let run = ids.generate();
+    let owner = blueprint::OwnerHandle {
+        run,
+        owner: ids.generate(),
+        generation: 1,
+    };
+    let instance = blueprint::InstanceHandle {
+        owner,
+        instance: ids.generate(),
+        generation: 1,
+    };
+    let scope = blueprint::InvocationScope {
+        run,
+        owner,
+        instance,
+        invocation: ids.generate(),
+        task: ids.generate(),
+    };
+    let entry = program.startup[0];
+    let mut vm = blueprint::ProgramInvocation::new(
+        std::sync::Arc::new(program),
+        entry,
+        scope,
+        blueprint::NamedValues::new(),
+        blueprint::ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = MessageCaptureHost::default();
+    let result = vm.step(&mut host, 1024);
+    (result, host)
+}
+
 #[test]
 fn pure_compiler_emits_executable_startup_without_author_mutation() {
-    use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus, Value};
     let (definition, owner, source) = fixture();
     let original = definition.clone();
     let program = compile(&definition, owner, source).unwrap();
     assert_eq!(definition, original);
     assert_eq!(program.startup.len(), 1);
-    let entry = &program.entries[&program.startup[0]];
-    let mut context = ExecutionContext::default();
-    let result = Executor::new(&program.graphs[&entry.graph])
-        .advance_flow(
-            &mut FlowExecution::new(&entry.node),
-            &mut context,
-            std::time::Duration::ZERO,
-        )
-        .unwrap();
-    assert_eq!(
-        result,
-        FlowStatus::Complete(Value::Str("pure compiler output".into()))
-    );
-    assert_eq!(context.console_messages, ["pure compiler output"]);
-    assert_eq!(context.screen_messages[0].color, PRINT_COLOR);
+    let (result, host) = run_startup_vm(program);
+    assert!(matches!(
+        result.state,
+        blueprint::InvocationState::Completed(_)
+    ));
+    assert_eq!(host.console_messages, ["pure compiler output"]);
+    assert_eq!(host.screen_colors, [PRINT_COLOR]);
 }
 
 #[test]
 fn full_and_trial_execution_use_defaults_when_a_connected_source_is_disabled() {
-    use blueprint::{ExecutionContext, Executor, FlowExecution};
-
     let (mut definition, owner, source) = fixture();
     let graph = definition.main_event_graph.unwrap();
     let mut ids = SequenceIdGenerator::new(98_400_000);
@@ -138,17 +253,13 @@ fn full_and_trial_execution_use_defaults_when_a_connected_source_is_disabled() {
         let trial = trial_definition(&definition, graph, None).unwrap();
         for (mode, input) in [("full", &definition), ("trial", &trial)] {
             let program = compile(input, owner, source).unwrap();
-            let entry = &program.entries[&program.startup[0]];
-            let mut context = ExecutionContext::default();
-            Executor::new(&program.graphs[&entry.graph])
-                .advance_flow(
-                    &mut FlowExecution::new(&entry.node),
-                    &mut context,
-                    std::time::Duration::ZERO,
-                )
-                .unwrap();
+            let (result, host) = run_startup_vm(program);
+            assert!(
+                matches!(result.state, blueprint::InvocationState::Completed(_)),
+                "{mode}, enabled={enabled}"
+            );
             assert_eq!(
-                context.console_messages,
+                host.console_messages,
                 [expected],
                 "{mode}, enabled={enabled}"
             );

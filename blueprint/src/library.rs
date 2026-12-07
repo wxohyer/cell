@@ -810,7 +810,7 @@ impl CompiledLibraryCall {
         }
         if values
             .values()
-            .map(crate::execution::value_bytes)
+            .map(crate::run_support::value_bytes)
             .fold(0usize, usize::saturating_add)
             > 16 * 1024 * 1024
         {
@@ -904,7 +904,7 @@ impl CompiledLibraryCall {
         }
         let mut logical_bytes = 0usize;
         for (id, value) in &mut values {
-            if crate::execution::value_bytes(value) > limit {
+            if crate::run_support::value_bytes(value) > limit {
                 return Err(LibraryCallError::new(
                     LibraryCallErrorKind::Budget,
                     "cell.library.value_budget",

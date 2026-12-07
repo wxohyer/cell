@@ -67,7 +67,6 @@ struct RunBudgetInner {
 #[derive(Clone, Debug)]
 pub struct RunBudget {
     inner: Arc<RunBudgetInner>,
-    pub(crate) depth: usize,
 }
 impl Default for RunBudget {
     fn default() -> Self {
@@ -81,7 +80,6 @@ impl Default for RunBudget {
                 initialization: AtomicUsize::new(MAX_SYNC_INITIALIZATION_WORK),
                 cancelled: AtomicBool::new(false),
             }),
-            depth: 0,
         }
     }
 }
@@ -105,7 +103,6 @@ impl RunBudget {
                 ),
                 cancelled: AtomicBool::new(false),
             }),
-            depth: 0,
         }
     }
     pub fn remaining_steps(&self) -> usize {

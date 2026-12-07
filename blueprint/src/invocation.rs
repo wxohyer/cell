@@ -1777,7 +1777,7 @@ impl ProgramInvocation {
                 if self.frames[index].function {
                     return Err("function cannot suspend on Delay".into());
                 }
-                let duration = crate::execution::checked_duration(
+                let duration = crate::run_support::checked_duration(
                     evaluation.inputs["duration"]
                         .as_f64()
                         .ok_or("Delay expects numeric duration")?,

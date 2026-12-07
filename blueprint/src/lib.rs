@@ -12,7 +12,6 @@ mod library_projection;
 mod library_projection_tests;
 pub use library::*;
 pub use library_projection::{LibraryProjectionCost, LibraryProjectionLimits};
-pub mod execution;
 pub mod graph;
 pub mod host_catalog;
 pub mod invocation;
@@ -29,11 +28,8 @@ pub use controlled_value::*;
 pub mod value;
 pub use program::*;
 
-pub use execution::{
-    DebugDecision, Debugger, ExecutionContext, ExecutionRecord, Executor, FlowExecution,
-    FlowStatus, LiveValueListener, ScreenMessage, build_sample_graph,
-};
 pub use graph::{Graph, Node, NodeId, NodeKind};
+pub use run_support::{ScreenMessage, checked_duration};
 pub use value::{Value, ValueType};
 
 mod prepared_program;

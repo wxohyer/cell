@@ -691,8 +691,43 @@ pub fn compile_definition_with_types(
         library_imports: &library_sources,
     };
     let signatures = host_signatures_with_context(definition, host_specs, &context)?;
+
+    // Stage 1: resolve bindings, type tables, variables, locals, and events.
+    let mut program = stage1_resolve_declarations(&input, types, &library_sources, &context)?;
+    // Stage 2: lower each author graph's nodes, defaults, and connections.
+    stage2_lower_graphs(
+        &input,
+        &context,
+        &library_sources,
+        &signatures,
+        &mut program,
+    )?;
+    // Stage 3: register event handlers, callable entries, and public interfaces.
+    stage3_register_entries_and_public_interfaces(
+        &input,
+        &context,
+        &library_sources,
+        &mut program,
+    )?;
+    // Stage 4: verify sync call cycles, entry data closures, returns, and program invariants.
+    stage4_verify_program(definition, &program)?;
+    Ok(program)
+}
+
+fn stage1_resolve_declarations(
+    input: &CompileDefinitionInput<'_>,
+    types: &blueprint::TypeTable,
+    library_sources: &BTreeMap<crate::LibraryImportId, Arc<blueprint::LibraryTypeSource>>,
+    context: &crate::typed_compiler::ResolvedTypeContext<'_>,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    let CompileDefinitionInput {
+        owner,
+        definition,
+        library_catalog,
+        ..
+    } = *input;
     let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
-        crate::typed_compiler::resolve_author_type_with_context(&context, ty)
+        crate::typed_compiler::resolve_author_type_with_context(context, ty)
     };
     let mut program = CompiledProgram::new_with_source(owner, input.source).map_err(error)?;
     program.required_bindings = input.required_bindings.clone();
@@ -903,7 +938,7 @@ pub fn compile_definition_with_types(
         for local in &graph.locals {
             let default = crate::typed_compiler::compile_author_value_with_context(
                 definition,
-                &context,
+                context,
                 &program.types,
                 &local.default,
                 local.data_type,
@@ -954,7 +989,7 @@ pub fn compile_definition_with_types(
                 ty,
                 crate::typed_compiler::compile_author_value_with_context(
                     definition,
-                    &context,
+                    context,
                     &program.types,
                     value,
                     variable.data_type,
@@ -975,6 +1010,27 @@ pub fn compile_definition_with_types(
             program.public_events.insert(event);
         }
     }
+    Ok(program)
+}
+
+fn stage2_lower_graphs(
+    input: &CompileDefinitionInput<'_>,
+    context: &crate::typed_compiler::ResolvedTypeContext<'_>,
+    library_sources: &BTreeMap<crate::LibraryImportId, Arc<blueprint::LibraryTypeSource>>,
+    signatures: &[HostSignature],
+    program: &mut CompiledProgram,
+) -> Result<(), ProgramCompileError> {
+    let CompileDefinitionInput {
+        owner,
+        definition,
+        host_specs,
+        library_catalog,
+        module,
+        ..
+    } = *input;
+    let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
+        crate::typed_compiler::resolve_author_type_with_context(context, ty)
+    };
     for graph in &definition.graphs {
         let mut runtime = Graph::new();
         let nodes: BTreeMap<_, _> = graph.data.nodes.iter().map(|n| (n.id, n)).collect();
@@ -1020,7 +1076,7 @@ pub fn compile_definition_with_types(
                         definition,
                         node,
                         library_catalog,
-                        &library_sources,
+                        library_sources,
                     )
                     .map_err(|message| ProgramCompileError {
                         graph: Some(graph.id),
@@ -1337,6 +1393,24 @@ pub fn compile_definition_with_types(
         }
         program.graphs.insert(graph.id, Arc::new(runtime));
     }
+    Ok(())
+}
+
+fn stage3_register_entries_and_public_interfaces(
+    input: &CompileDefinitionInput<'_>,
+    context: &crate::typed_compiler::ResolvedTypeContext<'_>,
+    library_sources: &BTreeMap<crate::LibraryImportId, Arc<blueprint::LibraryTypeSource>>,
+    program: &mut CompiledProgram,
+) -> Result<(), ProgramCompileError> {
+    let CompileDefinitionInput {
+        owner,
+        definition,
+        module,
+        ..
+    } = *input;
+    let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
+        crate::typed_compiler::resolve_author_type_with_context(context, ty)
+    };
     for (order, handler) in definition.handlers.iter().enumerate() {
         if let Some(id) = handler.target {
             let Some(blueprint::CompiledBindingRequirement::Local { object_kind }) =
@@ -1350,7 +1424,9 @@ pub fn compile_definition_with_types(
                 return Err(error("handler target binding category mismatch"));
             }
         }
-        let graph = definition.graph(handler.graph).unwrap();
+        let graph = definition
+            .graph(handler.graph)
+            .ok_or_else(|| error("handler references a missing graph"))?;
         if !graph
             .nodes
             .iter()
@@ -1400,7 +1476,9 @@ pub fn compile_definition_with_types(
             let gid = export
                 .graph
                 .ok_or_else(|| error("interface graph is unselected"))?;
-            let graph = definition.graph(gid).unwrap();
+            let graph = definition
+                .graph(gid)
+                .ok_or_else(|| error("interface references a missing graph"))?;
             let entries: Vec<_> = graph
                 .nodes
                 .iter()
@@ -1474,15 +1552,14 @@ pub fn compile_definition_with_types(
                     inputs: entry_ports(&signature.inputs, &resolver)?,
                     outputs: entry_ports(&signature.outputs, &resolver)?,
                     type_sources: compiled_import_sources(input.imports)?,
-                    library_type_sources: compiled_library_sources(
-                        &library_sources,
-                        input.imports,
-                    )?,
+                    library_type_sources: compiled_library_sources(library_sources, input.imports)?,
                 },
             );
             let implementation = match export.kind {
                 InterfaceKind::Property => CompiledPublicImplementation::Property {
-                    variable: export.variable.unwrap(),
+                    variable: export
+                        .variable
+                        .ok_or_else(|| error("public property variable is unselected"))?,
                 },
                 InterfaceKind::Command | InterfaceKind::Function => {
                     CompiledPublicImplementation::Entry {
@@ -1494,7 +1571,7 @@ pub fn compile_definition_with_types(
                         .events
                         .iter()
                         .find(|e| Some(e.id) == export.event)
-                        .unwrap();
+                        .ok_or_else(|| error("public event references a missing event"))?;
                     CompiledPublicImplementation::Event {
                         event: event.id,
                         port_map: signature
@@ -1518,6 +1595,13 @@ pub fn compile_definition_with_types(
             );
         }
     }
+    Ok(())
+}
+
+fn stage4_verify_program(
+    definition: &BlueprintDefinition,
+    program: &CompiledProgram,
+) -> Result<(), ProgramCompileError> {
     validate_sync_entries(definition)?;
     for entry in program.entries.values() {
         let graph = &program.graphs[&entry.graph];
@@ -1539,12 +1623,12 @@ pub fn compile_definition_with_types(
         }
     }
 
-    validate_entry_returns(&program, definition)?;
+    validate_entry_returns(program, definition)?;
     program.validate().map_err(error)?;
     for graph in program.graphs.values() {
         graph.validate().map_err(error)?;
     }
-    Ok(program)
+    Ok(())
 }
 
 /// Execution follows only flow edges. Each executed node may additionally read

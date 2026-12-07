@@ -5487,7 +5487,7 @@ fn literal_property_keeps_binding_shape(
         (T::PrintString, P::PrintString(a), P::PrintString(b)) => {
             [a, b].into_iter().all(|settings| {
                 settings.color.has_valid_rgba()
-                    && ::blueprint::execution::checked_duration(settings.duration).is_ok()
+                    && ::blueprint::checked_duration(settings.duration).is_ok()
             })
         }
         _ => false,

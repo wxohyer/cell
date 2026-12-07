@@ -72,7 +72,7 @@ impl UiWidgetInspector {
     pub(super) fn present_sections(
         &self,
         ui: &mut DeclarativeUi,
-        selection_title: Option<&str>,
+        selection: Option<&(String, Option<eui::IconRef>)>,
         updates: &mut Updates,
     ) {
         let heading = self.schema.iter().find(|spec| spec.key == "slot.section");
@@ -80,7 +80,16 @@ impl UiWidgetInspector {
             ui,
             self.title,
             "selection",
-            selection_title.unwrap_or("请选择控件"),
+            selection.map_or("请选择控件", |(title, _)| title.as_str()),
+        );
+        let icon = selection.and_then(|(_, icon)| icon.as_ref());
+        updates.visibility(ui, self.type_icon_visible, "selection", icon.is_some());
+        updates.patch::<eui::Icon>(
+            ui,
+            self.type_icon,
+            "selection",
+            |widget| widget.icon_ref() != icon,
+            |widget| widget.set_ref(icon.cloned()),
         );
         for (id, field, visible) in [
             (self.slot_visible, "slot.section", heading.is_some()),
@@ -419,7 +428,15 @@ impl UiWidgetInspector {
         updates: &mut Updates,
     ) {
         let focused = ui.runtime().scene().focused_widget() == Some(id);
-        let focused = focused || key.variant == "formula-v1" && self.formula_draft.is_some();
+        let focused = focused
+            || key.variant == "formula-v1" && self.formula_draft.is_some()
+            || key.variant == "number-v1"
+                && ui.runtime().scene().with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::InputNumber>()
+                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
+                }) == Some(true);
         let display = if spec.mixed { "" } else { &spec.value };
         self.projected_values.insert(key.clone(), display.into());
         let mut accepted = false;
@@ -473,6 +490,32 @@ impl UiWidgetInspector {
             .or_else(|| {
                 ((!focused && !self.draft_leases.contains_key(key)) || accepted).then_some(display)
             });
+        if key.variant == "number-v1" {
+            let value = value.and_then(|value| value.parse::<f64>().ok());
+            updates.patch::<eui::InputNumber>(
+                ui,
+                id,
+                &key.field,
+                |input| {
+                    input.is_read_only() == editable
+                        || value.is_some_and(|value| input.value() != input.normalize_value(value))
+                        || rejected.is_some_and(|(_, error)| input.error() != Some(error))
+                        || accepted && input.error().is_some()
+                },
+                |input| {
+                    if let Some(value) = value {
+                        input.set_value(value);
+                    }
+                    if let Some((_, error)) = rejected {
+                        input.set_error(error);
+                    } else if accepted {
+                        input.clear_error();
+                    }
+                    input.set_read_only(!editable);
+                },
+            );
+            return;
+        }
         let placeholder = if spec.mixed {
             "多个值"
         } else if spec.key == "slot.item.margin" {

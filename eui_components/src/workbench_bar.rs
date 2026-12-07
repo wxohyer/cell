@@ -19,6 +19,12 @@ pub(crate) struct WorkbenchTitleBarControl {
     pub visible: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LayoutControlPlacement {
+    Leading,
+    Trailing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkbenchTitleBarStyle {
     pub background: Color32,
@@ -70,6 +76,7 @@ pub struct WorkbenchTitleBar {
     trailing: Option<WidgetRef>,
     command_text: String,
     controls: [WorkbenchTitleBarControl; 3],
+    control_placements: Vec<(usize, LayoutControlPlacement)>,
     controls_visible: bool,
     control_bounds: [Rect; 3],
     hovered_control: Option<usize>,
@@ -109,6 +116,11 @@ impl WorkbenchTitleBar {
                     visible: true,
                 },
             ],
+            control_placements: vec![
+                (0, LayoutControlPlacement::Leading),
+                (1, LayoutControlPlacement::Trailing),
+                (2, LayoutControlPlacement::Trailing),
+            ],
             controls_visible: true,
             control_bounds: [zero_rect(); 3],
             hovered_control: None,
@@ -134,6 +146,17 @@ impl WorkbenchTitleBar {
 
     pub fn set_trailing(&mut self, trailing: Option<WidgetRef>) {
         self.trailing = trailing;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub(crate) fn set_control_placements(
+        &mut self,
+        placements: Vec<(usize, LayoutControlPlacement)>,
+    ) {
+        self.control_placements = placements;
+        self.hovered_control = None;
+        self.pressed_control = None;
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -208,8 +231,15 @@ impl WorkbenchTitleBar {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn control_bounds(&self) -> &[Rect; 3] {
         &self.control_bounds
+    }
+
+    pub(crate) fn contains_layout_control(&self, position: Vec2) -> bool {
+        self.control_bounds
+            .iter()
+            .any(|bounds| rect_contains(*bounds, position))
     }
 
     pub(crate) fn has_pressed_control(&self) -> bool {
@@ -305,38 +335,39 @@ impl WorkbenchTitleBar {
 
     fn layout_slots(&mut self) {
         let height = self.bounds.height();
-        self.control_bounds = if self.controls_visible && height > 0.0 {
+        self.control_bounds = [zero_rect(); 3];
+        let leading_inset = self.style.leading_inset.max(0.0);
+        let mut slots_left = self.bounds.min.x + leading_inset + 12.0;
+        let mut controls_left = self.bounds.max.x - 8.0;
+        if self.controls_visible && height > 0.0 {
             let width = self.style.control_width.max(1.0);
             let gap = self.style.control_gap.max(0.0);
             let control_height = width.min((height - 8.0).max(0.0));
             let y = self.bounds.min.y + (height - control_height) * 0.5;
-            let right = self.bounds.max.x - 8.0;
-            let leading_inset = self.style.leading_inset.max(0.0);
-            let primary_x = if leading_inset > 0.0 {
+            let leading_x = if leading_inset > 0.0 {
                 // The native macOS buttons are spaced 23 logical pixels apart.
                 // Their last center is near x=62 at the standard 78px inset.
                 leading_inset - 5.0
             } else {
                 (self.style.activity_bar_width.max(width) - width) * 0.5
             };
-            [
-                rect_xywh(self.bounds.min.x + primary_x, y, width, control_height),
-                rect_xywh(right - width * 2.0 - gap, y, width, control_height),
-                rect_xywh(right - width, y, width, control_height),
-            ]
-        } else {
-            [zero_rect(); 3]
-        };
-        let controls_left = if self.controls_visible {
-            self.control_bounds[1].min.x - 8.0
-        } else {
-            self.bounds.max.x - 8.0
-        };
-        let slots_left = if self.controls_visible && height > 0.0 {
-            self.control_bounds[0].max.x + 8.0
-        } else {
-            self.bounds.min.x + self.style.leading_inset.max(0.0) + 12.0
-        };
+            let mut left = self.bounds.min.x + leading_x;
+            let mut right = controls_left;
+            for &(index, placement) in &self.control_placements {
+                if placement == LayoutControlPlacement::Leading {
+                    self.control_bounds[index] = rect_xywh(left, y, width, control_height);
+                    slots_left = left + width + 8.0;
+                    left += width + gap;
+                }
+            }
+            for &(index, placement) in self.control_placements.iter().rev() {
+                if placement == LayoutControlPlacement::Trailing {
+                    self.control_bounds[index] = rect_xywh(right - width, y, width, control_height);
+                    controls_left = right - width - 8.0;
+                    right -= width + gap;
+                }
+            }
+        }
         // Keep the legacy search presentation when no real center is supplied.
         // A real center uses the space remaining after both side slots are measured.
         let has_center = self.center.is_some();
@@ -449,16 +480,17 @@ impl Widget for WorkbenchTitleBar {
             renderer.render_widget(slot.as_ref());
         }
         if self.controls_visible {
-            for (index, bounds) in self.control_bounds.iter().enumerate() {
+            for &(index, _) in &self.control_placements {
+                let bounds = self.control_bounds[index];
                 if self.hovered_control == Some(index) || self.pressed_control == Some(index) {
                     renderer.draw_rounded_rect(
-                        *bounds,
+                        bounds,
                         CornerRadii::same(self.style.control_corner_radius.max(0.0)),
                         Some(self.style.control_hover_background),
                         None,
                     );
                 }
-                let icon = title_bar_control_icon_bounds(*bounds, self.style.control_inset);
+                let icon = title_bar_control_icon_bounds(bounds, self.style.control_inset);
                 render_layout_control_icon(
                     renderer,
                     layout_control_icon_geometry(

@@ -17,6 +17,8 @@ thread_local! {
     static TEXT: ParsedTemplate = parsed("text", include_str!("../../ui/inspector_text_row.eui.xml"));
     static PADDING: ParsedTemplate = parsed("padding", include_str!("../../ui/inspector_padding_row.eui.xml"));
     static MARGIN_SUMMARY: ParsedTemplate = parsed("margin-summary", include_str!("../../ui/inspector_margin_summary.eui.xml"));
+    static NUMBER: ParsedTemplate = parsed("number", include_str!("../../ui/inspector_text_row_number.eui.xml"));
+    static PADDING_NUMBER: ParsedTemplate = parsed("padding-number", include_str!("../../ui/inspector_padding_row_number.eui.xml"));
     static BOOLEAN: ParsedTemplate = parsed("boolean", include_str!("../../ui/inspector_boolean_row.eui.xml"));
     static CHOICE: ParsedTemplate = parsed("choice", include_str!("../../ui/inspector_choice_row.eui.xml"));
     static ALIGNMENT: ParsedTemplate = parsed("alignment", include_str!("../../ui/inspector_alignment_row.eui.xml"));
@@ -59,6 +61,10 @@ pub(super) fn build(
         "event-v1" => EVENT.with(|row| row.instantiate(&factories, &theme)),
         "toggle-v1" => TOGGLE.with(|row| row.instantiate(&factories, &theme)),
         "label-v1" => LABEL.with(|row| row.instantiate(&factories, &theme)),
+        "number-v1" if key.field.starts_with("slot.item.margin.") => {
+            PADDING_NUMBER.with(|row| row.instantiate(&factories, theme))
+        }
+        "number-v1" => NUMBER.with(|row| row.instantiate(&factories, theme)),
         _ if key.field == "slot.item.margin" => {
             MARGIN_SUMMARY.with(|row| row.instantiate(&factories, &theme))
         }
@@ -67,6 +73,31 @@ pub(super) fn build(
         }
         _ => TEXT.with(|row| row.instantiate(&factories, &theme)),
     }?;
+    if key.variant == "number-v1" {
+        let limits = match key.field.as_str() {
+            "container.columns" => (Some(1.), Some(65536.), 1.),
+            "slot.grid.row" | "slot.grid.column" => (Some(0.), Some(f64::from(u16::MAX)), 1.),
+            field
+                if field.ends_with(".point.at")
+                    || field.ends_with(".stretch.min")
+                    || field.ends_with(".stretch.max")
+                    || field.starts_with("slot.anchor.pivot.")
+                    || field == "slot.linear.grow" =>
+            {
+                (None, None, 0.01)
+            }
+            _ => (None, None, 1.),
+        };
+        // These fields use the common InspectorRow with a direct numeric child.
+        row.with_unmounted_root_mut(|root| {
+            root.visit_children_mut(&mut |child| {
+                if let Some(input) = child.as_any_mut().downcast_mut::<eui::InputNumber>() {
+                    input.set_bounds(limits.0, limits.1);
+                    input.set_step(limits.2);
+                }
+            });
+        });
+    }
     let sources = row.output().source_widgets().values().copied().collect();
     Ok(InspectorRow::new(row.take_root(), sources, row))
 }

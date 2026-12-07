@@ -79,6 +79,9 @@ impl UiWidgetInspector {
         }
         scene
             .with_widget(id, |widget| {
+                if let Some(input) = widget.as_any().downcast_ref::<eui::InputNumber>() {
+                    return input.has_unconfirmed_edit();
+                }
                 let Some(input) = widget.as_any().downcast_ref::<eui::TextInput>() else {
                     return false;
                 };
@@ -138,15 +141,9 @@ impl UiWidgetInspector {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1") || !self.current.contains(&key) {
-            return false;
-        }
-        // 颜色触发器也属于同一字段；只有源码 TextInput 才有可取消的文字缓冲。
-        if ui
-            .runtime()
-            .scene()
-            .with_widget(source, |widget| widget.as_any().is::<eui::TextInput>())
-            != Some(true)
+        if !matches!(key.variant.as_str(), "text-v1" | "color-v1" | "number-v1")
+            || !self.current.contains(&key)
+            || self.rows.row(&key).and_then(|row| row.id("ui-row-text")) != Some(source)
         {
             return false;
         }
@@ -173,6 +170,14 @@ impl UiWidgetInspector {
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(source, |widget| {
+                if let Some(input) = widget.as_any_mut().downcast_mut::<eui::InputNumber>() {
+                    if let Ok(value) = value.parse() {
+                        input.set_value(value);
+                    }
+                    input.cancel_edit();
+                    input.clear_error();
+                    return;
+                }
                 let input = widget
                     .as_any_mut()
                     .downcast_mut::<eui::TextInput>()
@@ -396,6 +401,33 @@ impl UiWidgetInspector {
         let Some(spec) = views.inspector_field(&key.field) else {
             return true;
         };
+        let numeric_confirmation;
+        let action = if key.variant == "number-v1" {
+            match (action.kind, &action.value) {
+                (UiActionKind::EditStarted | UiActionKind::ValueChanged, _) => {
+                    if let Some(submission) = self.submitted.get_mut(&key) {
+                        submission.rejected = None;
+                    }
+                    set_input_error(ui, action.source, None);
+                    self.draft_leases.entry(key.clone()).or_insert_with(|| {
+                        self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot))
+                    });
+                    return true;
+                }
+                (UiActionKind::EditCancelled, _) => {
+                    self.draft_leases.remove(&key);
+                    return true;
+                }
+                (UiActionKind::EditConfirmed, UiActionValue::Number(value)) => {
+                    numeric_confirmation = UiAction::new(action.source, UiActionKind::Submitted)
+                        .with_value(UiActionValue::Text(value.to_string()));
+                    &numeric_confirmation
+                }
+                _ => return true,
+            }
+        } else {
+            action
+        };
         let forwarded;
         let action = match self.handle_color_action(action, &key, &spec, &snapshot, views, ui) {
             color::ColorAction::Unhandled => action,
@@ -431,7 +463,10 @@ impl UiWidgetInspector {
         }
         let value = match (&action.kind, &action.value) {
             (UiActionKind::Submitted, UiActionValue::Text(value))
-                if matches!(key.variant.as_str(), "text-v1" | "color-v1" | "formula-v1") =>
+                if matches!(
+                    key.variant.as_str(),
+                    "text-v1" | "color-v1" | "formula-v1" | "number-v1"
+                ) =>
             {
                 value.clone()
             }
@@ -445,15 +480,7 @@ impl UiWidgetInspector {
                     self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot))
                 });
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TextInput>()
-                                .unwrap()
-                                .clear_error();
-                        });
+                    set_input_error(ui, id, None);
                 }
                 return true;
             }
@@ -526,7 +553,7 @@ impl UiWidgetInspector {
             {
                 value == spec.value
             } else {
-                value.trim() == spec.value.trim()
+                matches_field_value(&spec, &value) || value.trim() == spec.value.trim()
             };
             if unchanged
                 && self
@@ -540,15 +567,7 @@ impl UiWidgetInspector {
             }
             if self.submitted.len() >= MAX_SUBMISSION_FIELDS && !self.submitted.contains_key(&key) {
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TextInput>()
-                                .unwrap()
-                                .set_error("待处理字段数量超过预算；此字段尚未接受");
-                        });
+                    set_input_error(ui, id, Some("待处理字段数量超过预算；此字段尚未接受"));
                     ui.runtime_mut().scene_mut().request_focus(id);
                 }
                 return true;
@@ -572,15 +591,7 @@ impl UiWidgetInspector {
                     saw_busy: false,
                 });
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TextInput>()
-                                .unwrap()
-                                .clear_error();
-                        });
+                    set_input_error(ui, id, None);
                 }
             }
             result @ (Ok(false) | Err(_)) if action.kind == UiActionKind::Submitted => {
@@ -600,15 +611,7 @@ impl UiWidgetInspector {
                 self.submitted.entry(key.clone()).or_default().rejected =
                     Some((value.clone(), error.clone()));
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TextInput>()
-                                .unwrap()
-                                .set_error(error);
-                        });
+                    set_input_error(ui, id, Some(&error));
                     ui.runtime_mut().scene_mut().request_focus(id);
                 }
             }
@@ -616,6 +619,26 @@ impl UiWidgetInspector {
         }
         true
     }
+}
+
+fn set_input_error(ui: &mut DeclarativeUi, id: WidgetId, error: Option<&str>) {
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(id, |widget| {
+            if let Some(input) = widget.as_any_mut().downcast_mut::<eui::InputNumber>() {
+                if let Some(error) = error {
+                    input.set_error(error);
+                } else {
+                    input.clear_error();
+                }
+            } else if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
+                if let Some(error) = error {
+                    input.set_error(error);
+                } else {
+                    input.clear_error();
+                }
+            }
+        });
 }
 
 /// 使用同一个纯 Slot 解析器比较字段投影，统一单位、浮点格式和单值边距展开。
@@ -685,7 +708,7 @@ pub(super) fn lease(snapshot: &UiInspectorFrame) -> UiInspectorLease {
     }
 }
 
-pub(super) fn variant(field: &UiInspectorFieldSpec) -> &'static str {
+pub(super) fn variant(field: &UiInspectorFieldSpec, single_selection: bool) -> &'static str {
     match field.editor {
         UiInspectorEditorKind::Formula => "formula-v1",
         UiInspectorEditorKind::Color => "color-v1",
@@ -697,6 +720,7 @@ pub(super) fn variant(field: &UiInspectorFieldSpec) -> &'static str {
         | UiInspectorEditorKind::Unit => "choice-v1",
         UiInspectorEditorKind::Toggle => "toggle-v1",
         UiInspectorEditorKind::ReadOnly | UiInspectorEditorKind::Heading => "label-v1",
+        UiInspectorEditorKind::Number if single_selection => "number-v1",
         _ => "text-v1",
     }
 }

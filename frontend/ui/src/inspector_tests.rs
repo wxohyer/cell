@@ -89,6 +89,9 @@ fn text(ui: &DeclarativeUi, input: WidgetId) -> (String, Option<String>) {
     ui.runtime()
         .scene()
         .with_widget(input, |widget| {
+            if let Some(input) = widget.as_any().downcast_ref::<eui::InputNumber>() {
+                return (input.value().to_string(), input.error().map(str::to_owned));
+            }
             let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
             (input.text().to_owned(), input.error().map(str::to_owned))
         })
@@ -1247,6 +1250,69 @@ fn margin_header_edits_while_folded_without_toggling_and_uses_one_slot_intent() 
             .to_owned()),
         Some("1, 2, 3, 4".into())
     );
+}
+
+#[test]
+fn numeric_margin_side_confirms_one_edit() {
+    let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "slot.item.margin.left", "ui-row-text");
+    assert_eq!(
+        ui.runtime().scene().with_widget(input, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::InputNumber>()
+                .unwrap()
+                .drag_to_adjust()
+        }),
+        Some(true),
+    );
+    let value = 12.;
+    rows.handle_action(
+        &UiAction::new(input, UiActionKind::EditStarted),
+        &views,
+        &mut ui,
+    );
+    rows.handle_action(
+        &UiAction::new(input, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Number(f64::from(value))),
+        &views,
+        &mut ui,
+    );
+    assert!(
+        views.drain_actions().is_empty(),
+        "drag updates must stay local"
+    );
+    rows.handle_action(
+        &UiAction::new(input, UiActionKind::EditConfirmed)
+            .with_value(UiActionValue::Number(f64::from(value))),
+        &views,
+        &mut ui,
+    );
+    let actions = views.drain_actions();
+    let [
+        crate::author_view::UiAuthorAction::SetSlots {
+            edits, revision: 7, ..
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected one aggregate Slot intent")
+    };
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].1.item().unwrap().margin, [value, 0., 0., 0.]);
+    assert_eq!(
+        document.layout(node).unwrap().item().unwrap().margin,
+        [0.; 4]
+    );
+    let mut next = (*document).clone();
+    next.nodes.get_mut(&next.root).unwrap().children[0].slot = edits[0].1;
+    views.set_document(Some(Arc::new(next)), 8);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(
+        control(&mut rows, "slot.item.margin.left", "ui-row-text"),
+        input
+    );
+    assert_eq!(text(&ui, input).0, value.to_string());
 }
 
 #[test]
@@ -2803,6 +2869,30 @@ fn inspector_heading_shows_the_selected_widget_type() {
             })
             .unwrap()
     };
+    let icon_id = rows.type_icon;
+    let icon = |ui: &DeclarativeUi| {
+        ui.runtime()
+            .scene()
+            .with_widget(icon_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Icon>()
+                    .unwrap()
+                    .icon_ref()
+                    .cloned()
+            })
+            .flatten()
+    };
+    assert_eq!(
+        icon(&ui),
+        Some(crate::author_view::author_widget_icon("Button"))
+    );
+    let scene = ui.runtime().scene();
+    let icon_bounds = scene
+        .with_widget(icon_id, |widget| widget.bounds())
+        .unwrap();
+    let title_bounds = scene.with_widget(title, |widget| widget.bounds()).unwrap();
+    assert!(icon_bounds.width() > 0. && icon_bounds.max.x < title_bounds.min.x);
     assert_eq!(heading(&ui), "Button");
 
     let name = control(&mut rows, "widget.name", "ui-row-text");
@@ -2846,6 +2936,15 @@ fn inspector_heading_shows_the_selected_widget_type() {
     views.set_selections(Some(first), vec![first, label]);
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
     assert_eq!(heading(&ui), "多种控件");
+    assert_eq!(icon(&ui), None);
+
+    views.set_selection(Some(label));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "Label");
+    assert_eq!(
+        icon(&ui),
+        Some(crate::author_view::author_widget_icon("Label"))
+    );
 
     views.set_selection(Some(root));
     rows.sync(&mut ui, &views, Some(owner)).unwrap();

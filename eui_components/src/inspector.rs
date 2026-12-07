@@ -104,13 +104,21 @@ fn bind_field(widget: &mut dyn eui::Widget, name: eui::semantics::FieldLabel) {
 pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
     let mut descriptor = WidgetDescriptor::custom("InspectorRow");
     descriptor.child_policy = WidgetChildPolicy::Multiple;
-    descriptor.properties = vec!["stacked".into()];
+    descriptor.properties = vec!["stacked".into(), "label-width".into()];
     registry.register_composite_descriptor(descriptor, |context, element, _style| {
         let [label, editor] = element.children.as_slice() else {
             return Err(error("InspectorRow requires a label and an editor"));
         };
         let mut caption = SizeBox::new();
-        caption.set_width(Some(74.));
+        let label_width = match element.attribute("label-width") {
+            Some(source) => source
+                .parse::<f32>()
+                .ok()
+                .filter(|width| width.is_finite() && *width >= 0.)
+                .ok_or_else(|| error("InspectorRow label-width must be a non-negative number"))?,
+            None => 74.,
+        };
+        caption.set_width(Some(label_width));
         caption.set_padding(Vec2::ZERO);
         let mut label = context.build_widget(label)?;
         let mut field = context.build_widget(editor)?;

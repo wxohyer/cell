@@ -167,11 +167,17 @@ impl CellEditor {
                         right: seed.observer().basis().right,
                     })
             });
-        if self
-            .audio_preview
-            .tick(&self.audio_device, current, listener)
-        {
-            self.apply_project_outcome(crate::scene_ui::status("声音试听已结束"));
+        match self.audio_preview.tick(
+            &self.audio_device,
+            current,
+            (!self.application_run_ui.running())
+                .then(|| self.audio_asset_version())
+                .flatten(),
+            listener,
+        ) {
+            Ok(true) => self.set_status_left("声音试听已结束".into()),
+            Err(error) => self.set_status_left(error),
+            Ok(false) => {}
         }
     }
     pub(super) fn retire_scene_parameter_if_stale(&mut self) {

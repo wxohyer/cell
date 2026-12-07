@@ -111,7 +111,9 @@ impl super::CellEditor {
 
     pub(super) fn select_inspector_tab(&mut self) {
         use crate::editor_registry::EditorKind;
-        let key = if self.inspector_owner != InspectorOwner::Editor {
+        let key = if self.audio_asset_version().is_some() {
+            "audio-asset"
+        } else if self.inspector_owner != InspectorOwner::Editor {
             "other"
         } else if self.author_surface_is_blueprint() {
             "blueprint"

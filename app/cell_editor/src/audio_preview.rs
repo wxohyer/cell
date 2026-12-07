@@ -6,16 +6,32 @@ use cell_3d::{
 };
 use cell_audio::{ListenerPose, OwnerKey, SourceKey};
 use scene_editor::SceneResourceSnapshot;
-type Version = (
+pub(crate) type SceneVersion = (
     db::ProjectId,
     db::AssetId,
     cell_project::ProjectRevision,
     u64,
     SceneComponentId,
 );
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AssetVersion {
+    pub project: db::ProjectId,
+    pub asset: db::AssetId,
+    pub revision: cell_project::ProjectRevision,
+    pub binding: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Version {
+    Scene(SceneVersion),
+    Asset(AssetVersion),
+}
+
 #[derive(Default)]
 pub(crate) struct AudioPreview {
     target: Option<(Version, OwnerKey, SourceKey)>,
+    device_deadline: Option<web_time::Instant>,
 }
 impl AudioPreview {
     pub(crate) fn start(
@@ -25,13 +41,13 @@ impl AudioPreview {
         component: SceneComponentId,
         listener: ListenerPose,
     ) -> Result<(), String> {
-        let version = (
+        let version = Version::Scene((
             snapshot.project,
             snapshot.scene_asset,
             snapshot.project_revision,
             snapshot.author_revision,
             component,
-        );
+        ));
         if self
             .target
             .as_ref()
@@ -82,6 +98,46 @@ impl AudioPreview {
             .ok_or("声音源实体未启用或尚未呈现")?;
         let mut config = source_config(source);
         config.autoplay = false;
+        self.start_clip(
+            device,
+            version,
+            config,
+            clip,
+            entity.world.columns()[3],
+            listener,
+        )
+    }
+
+    pub(crate) fn start_asset(
+        &mut self,
+        device: &SharedAudioDevice,
+        version: AssetVersion,
+        clip: std::sync::Arc<cell_audio::AudioClip>,
+    ) -> Result<(), String> {
+        self.retire(device);
+        self.start_clip(
+            device,
+            Version::Asset(version),
+            cell_audio::SourceConfig {
+                spatial_mode: cell_audio::AudioSpatialMode::TwoD,
+                max_voices: 1,
+                ..Default::default()
+            },
+            clip,
+            [0.; 3],
+            ListenerPose::default(),
+        )
+    }
+
+    fn start_clip(
+        &mut self,
+        device: &SharedAudioDevice,
+        version: Version,
+        config: cell_audio::SourceConfig,
+        clip: std::sync::Arc<cell_audio::AudioClip>,
+        position: [f64; 3],
+        listener: ListenerPose,
+    ) -> Result<(), String> {
         let mut device = device.borrow_mut();
         let owner = OwnerKey(device.identity()?);
         let key = SourceKey(device.identity()?);
@@ -90,18 +146,29 @@ impl AudioPreview {
         engine.set_run_paused(false);
         engine.set_listener_enabled(true);
         engine.set_listener(listener)?;
-        engine.install_source(key, owner, config, clip, entity.world.columns()[3])?;
+        engine.install_source(key, owner, config, clip, position)?;
         if let Err(error) = engine.mount_owner(owner) {
             engine.retire_owner(owner);
             return Err(error);
         }
+        if matches!(version, Version::Asset(_))
+            && engine.device_status() == cell_audio::DeviceStatus::Locked
+        {
+            // WebAudio may finish resuming after the click handler returns.
+            self.device_deadline =
+                Some(web_time::Instant::now() + std::time::Duration::from_secs(2));
+        } else if let Err(error) = engine.play(key, false) {
+            engine.retire_owner(owner);
+            return Err(error);
+        }
         self.target = Some((version, owner, key));
-        engine.play(key, false).map(|_| ())
+        Ok(())
     }
     pub(crate) fn stop(&mut self, device: &SharedAudioDevice) {
         self.retire(device);
     }
     pub(crate) fn retire(&mut self, device: &SharedAudioDevice) {
+        self.device_deadline = None;
         if let Some((_, owner, _)) = self.target.take()
             && let Some(engine) = device.borrow_mut().existing()
         {
@@ -111,42 +178,72 @@ impl AudioPreview {
     pub(crate) fn tick(
         &mut self,
         device: &SharedAudioDevice,
-        current: Option<Version>,
+        scene: Option<SceneVersion>,
+        asset: Option<AssetVersion>,
         listener: Option<ListenerPose>,
-    ) -> bool {
-        if self
-            .target
-            .as_ref()
-            .is_some_and(|(old, _, _)| Some(*old) != current)
-        {
+    ) -> Result<bool, String> {
+        if self.target.as_ref().is_some_and(|(old, _, _)| match old {
+            Version::Scene(version) => Some(*version) != scene,
+            Version::Asset(version) => Some(*version) != asset,
+        }) {
             self.retire(device);
-            return false;
+            return Ok(false);
         }
         let mut finished = false;
-        if self.target.is_some()
+        let mut start_error = None;
+        if let Some((version, _, key)) = self.target
             && let Some(engine) = device.borrow_mut().existing()
         {
-            if let Some(listener) = listener {
+            if let Some(deadline) = self.device_deadline {
+                match engine.device_status() {
+                    cell_audio::DeviceStatus::Running => {
+                        self.device_deadline = None;
+                        start_error = engine.play(key, false).err();
+                    }
+                    cell_audio::DeviceStatus::Locked if web_time::Instant::now() < deadline => {
+                        return Ok(false);
+                    }
+                    cell_audio::DeviceStatus::Locked => {
+                        start_error = Some("声音设备尚未启动，请再次点击播放".into());
+                    }
+                    cell_audio::DeviceStatus::Failed(error) => start_error = Some(error),
+                }
+            }
+            if matches!(version, Version::Scene(_))
+                && let Some(listener) = listener
+            {
                 engine.set_listener_enabled(true);
                 let _ = engine.set_listener(listener);
             }
-            let key = self.target.unwrap().2;
             finished = engine.poll_events().iter().any(|event| event.key == key);
         }
-        if finished {
+        if finished || start_error.is_some() {
             self.retire(device);
         }
-        finished
+        start_error.map_or(Ok(finished), Err)
     }
     pub(crate) fn needs_frame(&self, device: &SharedAudioDevice) -> bool {
-        self.target.is_some_and(|(_, _, key)| {
-            device
-                .borrow_mut()
-                .existing()
-                .is_some_and(|engine| engine.is_playing(key))
-        })
+        // Keep polling asset audition until its end event clears the button,
+        // including clips that finish between two frames.
+        self.asset().is_some()
+            || self.target.is_some_and(|(_, _, key)| {
+                device
+                    .borrow_mut()
+                    .existing()
+                    .is_some_and(|engine| engine.is_playing(key))
+            })
     }
     pub(crate) fn component(&self) -> Option<SceneComponentId> {
-        self.target.map(|t| t.0.4)
+        match self.target?.0 {
+            Version::Scene(version) => Some(version.4),
+            Version::Asset(_) => None,
+        }
+    }
+
+    pub(crate) fn asset(&self) -> Option<AssetVersion> {
+        match self.target?.0 {
+            Version::Asset(version) => Some(version),
+            Version::Scene(_) => None,
+        }
     }
 }

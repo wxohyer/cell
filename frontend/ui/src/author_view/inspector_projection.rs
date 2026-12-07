@@ -481,7 +481,7 @@ impl UiAuthorViews {
         })
     }
 
-    pub(crate) fn inspector_selection_title(&self) -> Option<String> {
+    pub(crate) fn inspector_selection_title(&self) -> Option<(String, Option<eui::IconRef>)> {
         let state = self.state.borrow();
         let (document, selected) = state.inspector_selection()?;
         let tag = document.nodes.get(&selected)?.tag.as_str();
@@ -490,7 +490,11 @@ impl UiAuthorViews {
             .iter()
             .filter_map(|id| document.nodes.get(id))
             .any(|node| node.tag != tag);
-        Some(if mixed { "多种控件" } else { tag }.to_owned())
+        Some(if mixed {
+            ("多种控件".into(), None)
+        } else {
+            (tag.to_owned(), Some(super::author_widget_icon(tag)))
+        })
     }
 
     pub fn inspector_change(

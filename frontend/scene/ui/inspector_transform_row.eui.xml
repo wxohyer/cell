@@ -1,8 +1,8 @@
-<InspectorRow>
+<InspectorRow label-width="34">
   <Label id="scene-transform-label" class="inspector-label"/>
   <AxisTripleField class="ce-scene-axis-fields" labels="inside">
-    <X><InputNumber id="scene-transform-x" class="inspector-number ce-scene-axis-number" step="0.1" format="#.##"/></X>
-    <Y><InputNumber id="scene-transform-y" class="inspector-number ce-scene-axis-number" step="0.1" format="#.##"/></Y>
-    <Z><InputNumber id="scene-transform-z" class="inspector-number ce-scene-axis-number" step="0.1" format="#.##"/></Z>
+    <X><InputNumber id="scene-transform-x" class="inspector-number ce-scene-axis-number" step="0.1" format="#.##" drag-to-adjust="true"/></X>
+    <Y><InputNumber id="scene-transform-y" class="inspector-number ce-scene-axis-number" step="0.1" format="#.##" drag-to-adjust="true"/></Y>
+    <Z><InputNumber id="scene-transform-z" class="inspector-number ce-scene-axis-number" step="0.1" format="#.##" drag-to-adjust="true"/></Z>
   </AxisTripleField>
 </InspectorRow>

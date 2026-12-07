@@ -5,9 +5,7 @@
 //! the module's declared orthogonal `Capability` set.
 
 use crate::profile::{ModuleError, ModuleErrorKind, scalar_features};
-use cell_blueprint_function::node_v2::{
-    Capability, NodeContractV2, UNIFIED_NODE_V2_ABI_VERSION, UNIFIED_NODE_V2_PROFILE,
-};
+use cell_blueprint_function::node_v2::{Capability, NodeContractV2, UNIFIED_NODE_V2_PROFILE};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -339,7 +337,8 @@ impl ValidatedNodeV2Module {
 pub mod native_executor {
     use super::*;
     use cell_blueprint_function::node_v2::{
-        FrameLimits, FrameValue, NodeCallOutcome, decode_response_frame, encode_request_frame,
+        FrameLimits, FrameValue, NodeCallOutcome, UNIFIED_NODE_V2_ABI_VERSION,
+        decode_response_frame, encode_request_frame,
     };
     use wasmtime::{
         Caller, Engine, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
@@ -449,6 +448,81 @@ pub mod native_executor {
 
             let mut linker: Linker<StoreData<G>> = Linker::new(&self.engine);
             let caps = &module.manifest().capabilities;
+            if caps.contains(&Capability::Bytes) {
+                linker
+                    .func_wrap(
+                        "cell.cap.bytes",
+                        "read",
+                        |mut caller: Caller<'_, StoreData<G>>,
+                         handle: i32,
+                         offset: i32,
+                         len: i32,
+                         out_ptr: i32|
+                         -> i32 {
+                            let Some(mem) =
+                                caller.get_export("memory").and_then(|e| e.into_memory())
+                            else {
+                                return -1;
+                            };
+                            let (Ok(handle), Ok(offset), Ok(len), Ok(out_ptr)) = (
+                                u32::try_from(handle),
+                                u32::try_from(offset),
+                                u32::try_from(len),
+                                usize::try_from(out_ptr),
+                            ) else {
+                                return -1;
+                            };
+                            if len > 16 * 1024 * 1024 {
+                                return -1;
+                            }
+                            let Ok(bytes) =
+                                caller.data_mut().gate.on_bytes_read(handle, offset, len)
+                            else {
+                                return -1;
+                            };
+                            if bytes.len() > len as usize {
+                                return -1;
+                            }
+                            if mem.write(&mut caller, out_ptr, &bytes).is_err() {
+                                return -1;
+                            }
+                            i32::try_from(bytes.len()).unwrap_or(-1)
+                        },
+                    )
+                    .map_err(|e| UnifiedExecError(e.to_string()))?;
+                linker
+                    .func_wrap(
+                        "cell.cap.bytes",
+                        "write",
+                        |mut caller: Caller<'_, StoreData<G>>,
+                         data_ptr: i32,
+                         data_len: i32|
+                         -> i32 {
+                            let Some(mem) =
+                                caller.get_export("memory").and_then(|e| e.into_memory())
+                            else {
+                                return -1;
+                            };
+                            let (Ok(ptr), Ok(len)) =
+                                (usize::try_from(data_ptr), usize::try_from(data_len))
+                            else {
+                                return -1;
+                            };
+                            if len > 16 * 1024 * 1024 {
+                                return -1;
+                            }
+                            let mut buf = vec![0u8; len];
+                            if mem.read(&caller, ptr, &mut buf).is_err() {
+                                return -1;
+                            }
+                            let Ok(handle) = caller.data_mut().gate.on_bytes_write(&buf) else {
+                                return -1;
+                            };
+                            i32::try_from(handle).unwrap_or(-1)
+                        },
+                    )
+                    .map_err(|e| UnifiedExecError(e.to_string()))?;
+            }
             if caps.contains(&Capability::Progress) {
                 linker
                     .func_wrap(
@@ -640,7 +714,7 @@ mod tests {
     use super::*;
     use cell_blueprint_function::node_v2::{
         ExecutionMode, FrameLimits, FrameValue, NodeCallOutcome, PortDescriptor, PortValueKind,
-        encode_response_frame,
+        UNIFIED_NODE_V2_ABI_VERSION, encode_response_frame,
     };
     use wasm_encoder::{
         CodeSection, CustomSection, ExportKind, ExportSection, Function, FunctionSection,
@@ -1025,5 +1099,190 @@ mod tests {
             *calls.lock().unwrap(),
             vec![("animator.seek".into(), vec![FrameValue::Float(1.25)])]
         );
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+    #[test]
+    fn native_executor_wires_bytes_capability_gate_end_to_end() {
+        let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        struct BytesGate {
+            input: Vec<u8>,
+            written: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+        }
+        impl CapabilityGate for BytesGate {
+            fn on_bytes_read(
+                &mut self,
+                handle: u32,
+                offset: u32,
+                len: u32,
+            ) -> Result<Vec<u8>, String> {
+                if handle != 7 {
+                    return Err("unknown handle".into());
+                }
+                let start = offset as usize;
+                let end = start.saturating_add(len as usize).min(self.input.len());
+                Ok(self.input[start..end].to_vec())
+            }
+            fn on_bytes_write(&mut self, data: &[u8]) -> Result<u32, String> {
+                self.written.lock().unwrap().push(data.to_vec());
+                Ok(42)
+            }
+        }
+
+        let expected = NodeCallOutcome::Ok(vec![FrameValue::Int(42)]);
+        let canned = encode_response_frame(&expected, FrameLimits::default()).unwrap();
+
+        let mut module = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([], [ValType::I32]); // 0: abi_version
+        types.ty().function([ValType::I32], [ValType::I32]); // 1: alloc
+        types.ty().function(
+            [ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+            [ValType::I32],
+        ); // 2: invoke / bytes.read
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32], [ValType::I32]); // 3: bytes.write
+        module.section(&types);
+
+        let mut imports = ImportSection::new();
+        imports.import(
+            "cell.cap.bytes",
+            "read",
+            wasm_encoder::EntityType::Function(2),
+        );
+        imports.import(
+            "cell.cap.bytes",
+            "write",
+            wasm_encoder::EntityType::Function(3),
+        );
+        module.section(&imports);
+
+        let mut funcs = FunctionSection::new();
+        funcs.function(0); // func 2: abi_version
+        funcs.function(1); // func 3: alloc
+        funcs.function(2); // func 4: invoke
+        module.section(&funcs);
+
+        let mut memories = MemorySection::new();
+        memories.memory(MemoryType {
+            minimum: 1,
+            maximum: Some(4),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        module.section(&memories);
+
+        let mut exports = ExportSection::new();
+        exports.export("memory", ExportKind::Memory, 0);
+        exports.export("cell_node_v2_abi_version", ExportKind::Func, 2);
+        exports.export("cell_node_v2_alloc", ExportKind::Func, 3);
+        exports.export("cell_node_v2_invoke", ExportKind::Func, 4);
+        module.section(&exports);
+
+        let mut code = CodeSection::new();
+        let mut f0 = Function::new([]);
+        f0.instruction(&Instruction::I32Const(
+            cell_blueprint_function::node_v2::UNIFIED_NODE_V2_ABI_VERSION,
+        ));
+        f0.instruction(&Instruction::End);
+        code.function(&f0);
+
+        let mut f1 = Function::new([(1, ValType::I32)]);
+        f1.instruction(&Instruction::I32Const(0));
+        f1.instruction(&Instruction::I32Load(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f1.instruction(&Instruction::LocalTee(1));
+        f1.instruction(&Instruction::I32Eqz);
+        f1.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+        f1.instruction(&Instruction::I32Const(1024));
+        f1.instruction(&Instruction::LocalSet(1));
+        f1.instruction(&Instruction::End);
+        f1.instruction(&Instruction::I32Const(0));
+        f1.instruction(&Instruction::LocalGet(1));
+        f1.instruction(&Instruction::LocalGet(0));
+        f1.instruction(&Instruction::I32Add);
+        f1.instruction(&Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f1.instruction(&Instruction::LocalGet(1));
+        f1.instruction(&Instruction::End);
+        code.function(&f1);
+
+        let mut f2 = Function::new([]);
+        // bytes.read(handle=7, offset=0, len=4, out_ptr=256) -> func 0
+        f2.instruction(&Instruction::I32Const(7));
+        f2.instruction(&Instruction::I32Const(0));
+        f2.instruction(&Instruction::I32Const(4));
+        f2.instruction(&Instruction::I32Const(256));
+        f2.instruction(&Instruction::Call(0));
+        // bytes.write(data_ptr=256, data_len=read_len) -> func 1
+        f2.instruction(&Instruction::I32Const(256));
+        f2.instruction(&Instruction::I32Const(4));
+        f2.instruction(&Instruction::Call(1));
+        f2.instruction(&Instruction::Drop);
+        f2.instruction(&Instruction::Drop);
+
+        for (i, b) in canned.iter().enumerate() {
+            f2.instruction(&Instruction::I32Const(512 + i as i32));
+            f2.instruction(&Instruction::I32Const(*b as i32));
+            f2.instruction(&Instruction::I32Store8(wasm_encoder::MemArg {
+                offset: 0,
+                align: 0,
+                memory_index: 0,
+            }));
+        }
+        f2.instruction(&Instruction::LocalGet(3));
+        f2.instruction(&Instruction::I32Const(512));
+        f2.instruction(&Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f2.instruction(&Instruction::LocalGet(3));
+        f2.instruction(&Instruction::I32Const(canned.len() as i32));
+        f2.instruction(&Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 4,
+            align: 2,
+            memory_index: 0,
+        }));
+        f2.instruction(&Instruction::I32Const(0));
+        f2.instruction(&Instruction::End);
+        code.function(&f2);
+        module.section(&code);
+
+        let manifest = NodeModuleManifestV2 {
+            profile: UNIFIED_NODE_V2_PROFILE.into(),
+            capabilities: vec![Capability::Bytes],
+            nodes: vec![NodeContractV2 {
+                id: "com.acme.bytes_v2".into(),
+                category: "Data".into(),
+                mode: ExecutionMode::SyncPure,
+                capabilities: vec![Capability::Bytes],
+                inputs: vec![],
+                outputs: vec![PortDescriptor {
+                    name: "handle".into(),
+                    kind: PortValueKind::Int,
+                }],
+                error_codes: vec![],
+            }],
+        };
+        let sealed = seal_node_v2_module(&module.finish(), &manifest).unwrap();
+        let executor = native_executor::UnifiedV2Executor::new().unwrap();
+        let gate = BytesGate {
+            input: b"CELL".to_vec(),
+            written: std::sync::Arc::clone(&written),
+        };
+        let outcome = executor
+            .invoke_with_gate(&sealed, 0, &[], native_executor::DEFAULT_FUEL, gate)
+            .unwrap();
+        assert_eq!(outcome, expected);
+        assert_eq!(*written.lock().unwrap(), vec![b"CELL".to_vec()]);
     }
 }

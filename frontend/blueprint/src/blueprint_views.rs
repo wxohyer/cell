@@ -1572,6 +1572,7 @@ impl BlueprintViews {
                 let mut state = self.state.borrow_mut();
                 state.presentation_invalid = false;
                 if !state.presentation_suspended || !state.busy {
+                    state.cancel_queued_canvas_move();
                     state.presentation_suspended = true;
                     state.busy = true;
                     state.epoch = state.epoch.wrapping_add(1);
@@ -1599,6 +1600,11 @@ impl BlueprintViews {
         busy: bool,
     ) {
         let mut s = self.state.borrow_mut();
+        // Only moves still in the view's queue lose their admission with the old lease.
+        // Once handed off, the Host still owns the result.
+        if busy || read_only || s.context != context {
+            s.cancel_queued_canvas_move();
+        }
         s.presentation_invalid = false;
         if s.presentation_suspended {
             s.presentation_suspended = false;

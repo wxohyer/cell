@@ -200,6 +200,26 @@ impl State {
         self.pending_move = None;
     }
 
+    fn cancel_queued_canvas_move(&mut self) {
+        let Some(pending) = self
+            .pending_move
+            .as_ref()
+            .filter(|pending| !pending.accepted)
+        else {
+            return;
+        };
+        let queued = self.edits.iter().any(|action| {
+            pending.matches(action)
+                && !self.pending_field.as_ref().is_some_and(|field| {
+                    field.lease.context == action.context
+                        && field_feedback::same_field_edit(&field.kind, &action.kind)
+                })
+        });
+        if queued {
+            self.cancel_unsubmitted_move();
+        }
+    }
+
     fn select_target(&mut self, target: Option<NodeId>, intent: editor_input::SelectionIntent) {
         self.selected_wire = None;
         let mut nodes = self.selected_nodes.clone();

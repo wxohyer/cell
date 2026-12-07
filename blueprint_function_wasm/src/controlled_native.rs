@@ -5,7 +5,7 @@ use crate::{
     native::{NativeError, NativeErrorKind},
     process_protocol as p,
 };
-use cell_blueprint_function::{animator_host, host_task, public_number_host};
+use cell_blueprint_function::host_task;
 use std::io::{Read, Write};
 use wasmtime::{Instance, Module, Store, StoreLimitsBuilder};
 fn error(kind: NativeErrorKind, message: impl std::fmt::Display) -> NativeError {
@@ -70,16 +70,8 @@ pub(crate) fn run(
         .iter()
         .find(|f| f.id == binding.function_id)
         .ok_or_else(|| error(NativeErrorKind::Abi, "Host Task callable missing"))?;
-    let number_profile = module.section().profile == crate::section::PUBLIC_NUMBER_TASK_PROFILE;
-    let animator_profile = module.section().profile == crate::section::ANIMATOR_TASK_PROFILE;
-    if animator_profile {
-        animator_host::decode_request(spec, request, Default::default())
-    } else if number_profile {
-        public_number_host::decode_request(spec, request, Default::default())
-    } else {
-        host_task::decode_request(spec, request, Default::default())
-    }
-    .map_err(|e| error(NativeErrorKind::Wire, e))?;
+    host_task::decode_request(spec, request, Default::default())
+        .map_err(|e| error(NativeErrorKind::Wire, e))?;
     let engine = crate::wasmtime_engine::shared_controlled_task_engine()
         .map_err(|e| error(NativeErrorKind::Compile, e))?;
     let compiled = Module::new(&engine, module.bytes().as_ref())
@@ -136,8 +128,6 @@ pub(crate) fn run(
         .write(&mut store, request_range.start, request)
         .map_err(|e| error(NativeErrorKind::Abi, e))?;
     let mut session = host::Session::new(context);
-    let mut number_session = crate::controlled_number::Session::new(context, spec.clone());
-    let mut animator_session = crate::controlled_animator::Session::new(context, spec.clone());
     let mut reply_length = 0;
     loop {
         memory
@@ -177,95 +167,39 @@ pub(crate) fn run(
             ));
         }
         if status == 2 {
-            if animator_profile {
-                let request = animator_session
-                    .guest_request(&bytes[response_range])
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                p::write_frame(
-                    &mut *output,
-                    p::Kind::AnimatorRequest,
-                    nonce,
-                    &request.encode(),
-                )
+            let host_request = session
+                .guest_request(&bytes[response_range])
                 .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                let body = p::read_fixed::<{ crate::controlled_animator::REPLY_BYTES }>(
-                    &mut *input,
-                    p::Kind::AnimatorReply,
-                    nonce,
-                )
+            p::write_frame(
+                &mut *output,
+                p::Kind::HostRequest,
+                nonce,
+                &host_request.encode(),
+            )
+            .map_err(|e| error(NativeErrorKind::Abi, e))?;
+            // Cooperative yield: no guest instruction runs while waiting. The
+            // original C1 execution wall still runs and can kill/reap this child.
+            let body =
+                p::read_fixed::<{ host::REPLY_BYTES }>(&mut *input, p::Kind::HostReply, nonce)
+                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
+            let reply = host::Response::decode(&host_request, &body)
                 .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                let reply = crate::controlled_animator::Response::decode(&request, &body)
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                // Even a typed parent refusal reaches the real SDK state once.
-                // The parent retains its original failure through actual reap.
-                memory
-                    .write(&mut store, reply_range.start, reply.guest_bytes())
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-            } else if number_profile {
-                let request = number_session
-                    .guest_request(&bytes[response_range])
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                p::write_frame(
-                    &mut *output,
-                    p::Kind::NumberRequest,
-                    nonce,
-                    &request.encode(),
-                )
-                .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                let body = p::read_fixed::<{ crate::controlled_number::REPLY_BYTES }>(
-                    &mut *input,
-                    p::Kind::NumberReply,
-                    nonce,
-                )
-                .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                let reply = crate::controlled_number::Response::decode(&request, &body)
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                // Even a typed parent refusal reaches the real SDK state once.
-                // The parent retains its original failure through actual reap.
-                memory
-                    .write(&mut store, reply_range.start, reply.guest_bytes())
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-            } else {
-                let host_request = session
-                    .guest_request(&bytes[response_range])
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                p::write_frame(
-                    &mut *output,
-                    p::Kind::HostRequest,
-                    nonce,
-                    &host_request.encode(),
-                )
-                .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                // Cooperative yield: no guest instruction runs while waiting. The
-                // original C1 execution wall still runs and can kill/reap this child.
-                let body =
-                    p::read_fixed::<{ host::REPLY_BYTES }>(&mut *input, p::Kind::HostReply, nonce)
-                        .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                let reply = host::Response::decode(&host_request, &body)
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
-                if !reply
-                    .accepted()
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?
-                {
-                    return Err(error(
-                        NativeErrorKind::Abi,
-                        "parent denied progress request",
-                    ));
-                }
-                memory
-                    .write(&mut store, reply_range.start, reply.guest_bytes())
-                    .map_err(|e| error(NativeErrorKind::Abi, e))?;
+            if !reply
+                .accepted()
+                .map_err(|e| error(NativeErrorKind::Abi, e))?
+            {
+                return Err(error(
+                    NativeErrorKind::Abi,
+                    "parent denied progress request",
+                ));
             }
+            memory
+                .write(&mut store, reply_range.start, reply.guest_bytes())
+                .map_err(|e| error(NativeErrorKind::Abi, e))?;
             reply_length = 16;
         } else {
             let response = bytes[response_range].to_vec();
-            let checked = if animator_profile {
-                animator_host::decode_response(spec, status, &response, Default::default())
-            } else if number_profile {
-                public_number_host::decode_response(spec, status, &response, Default::default())
-            } else {
-                host_task::decode_response(spec, status, &response, Default::default())
-            };
+            let checked = host_task::decode_response(spec, status, &response, Default::default());
             match checked {
                 Ok(_) => {}
                 Err(e) if e.kind() == cell_blueprint_function::NodeErrorKind::Business => {}

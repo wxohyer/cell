@@ -12,7 +12,6 @@ pub(crate) fn guest_ptr_u32(ptr: *const u8) -> Option<u32> {
     u32::try_from(addr).ok()
 }
 
-pub mod animator_host;
 pub mod buffer;
 mod canonical;
 mod catalog;
@@ -22,7 +21,6 @@ pub mod guest;
 pub mod host_task;
 mod native;
 pub mod node_v2;
-pub mod public_number_host;
 mod scalar;
 mod static_author;
 #[cfg(target_arch = "wasm32")]

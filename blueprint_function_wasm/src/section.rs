@@ -10,10 +10,6 @@ pub const PROFILE: &str = blueprint_definition::function_library::SCALAR_WASM_PR
 pub const BUFFER_PROFILE: &str = blueprint_definition::function_library::BUFFER_WASM_PROFILE;
 pub const TYPED_PROFILE: &str = blueprint_definition::function_library::TYPED_WASM_PROFILE;
 pub const HOST_TASK_PROFILE: &str = blueprint_definition::function_library::HOST_TASK_WASM_PROFILE;
-pub const PUBLIC_NUMBER_TASK_PROFILE: &str =
-    blueprint_definition::function_library::PUBLIC_NUMBER_TASK_WASM_PROFILE;
-pub const ANIMATOR_TASK_PROFILE: &str =
-    blueprint_definition::function_library::ANIMATOR_TASK_WASM_PROFILE;
 pub const SYNC_NUMBER_PROFILE: &str =
     blueprint_definition::function_library::SYNC_NUMBER_WASM_PROFILE;
 pub const SYNC_NUMBER_ERRORS_PROFILE: &str =
@@ -28,8 +24,6 @@ pub fn supported_profile(profile: &str) -> bool {
             | BUFFER_PROFILE
             | TYPED_PROFILE
             | HOST_TASK_PROFILE
-            | PUBLIC_NUMBER_TASK_PROFILE
-            | ANIMATOR_TASK_PROFILE
             | SYNC_NUMBER_PROFILE
             | SYNC_NUMBER_ERRORS_PROFILE
     )
@@ -156,20 +150,10 @@ impl ModuleSection {
                 .ok_or_else(|| invalid("entry names an absent function".into()))?;
             if !is_sync_number_profile(&self.profile)
                 && (function.call_kind != CallableKind::Task
-                    || function.effect
-                        != if matches!(
-                            self.profile.as_str(),
-                            PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
-                        ) {
-                            CallableEffect::Write
-                        } else {
-                            CallableEffect::Compute
-                        }
+                    || function.effect != CallableEffect::Compute
                     || function.state_model != CallableStateModel::Invocation
-                    || (!matches!(
-                        self.profile.as_str(),
-                        HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
-                    ) && !function.capabilities.is_empty()))
+                    || (self.profile.as_str() != HOST_TASK_PROFILE
+                        && !function.capabilities.is_empty()))
             {
                 return Err(invalid(
                     "guest profile requires host-free compute Tasks with invocation state".into(),

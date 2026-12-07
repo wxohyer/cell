@@ -795,7 +795,9 @@ pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
             object_kind: HostContextObjectKind::Animator,
         })
     {
-        return crate::animator_host::task_spec(spec);
+        return Err(NodeError::invalid_contract(
+            "legacy animator_host task profile was removed; use cell.node.v2",
+        ));
     }
     if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
         if spec.effect == CallableEffect::Write

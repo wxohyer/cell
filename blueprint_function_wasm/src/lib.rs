@@ -5,9 +5,7 @@
 extern crate self as cell_blueprint_function_wasm;
 
 pub mod cli;
-pub mod controlled_animator;
 pub mod controlled_host;
-pub mod controlled_number;
 pub mod pack;
 pub mod package;
 pub mod profile;

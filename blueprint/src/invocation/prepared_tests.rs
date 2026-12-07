@@ -374,12 +374,12 @@ fn prepared_layout_growth_is_linear_and_many_invocations_do_not_rebuild_director
         let plan = PreparedProgram::prepare(program).unwrap();
         let graph = &plan.program().graphs[&graph_id];
         let layout = plan.graph_layout(graph).unwrap();
-        assert_eq!(layout.nodes.len(), count + 1);
+        assert_eq!(layout.len(), count + 1);
         assert_eq!(
             layout
-                .nodes
-                .values()
-                .map(|node| node.keys.len())
+                .indexed
+                .iter()
+                .map(|node| node.layout.keys.len())
                 .sum::<usize>(),
             count * 2
         );

@@ -46,8 +46,28 @@ pub(crate) struct NodeLayout {
     host_specs: Arc<[usize]>,
     pub public_arguments: HashMap<String, PortId>,
 }
+pub(crate) struct IndexedNode {
+    pub node: Arc<Node>,
+    pub layout: NodeLayout,
+}
 pub(crate) struct GraphLayout {
-    pub nodes: HashMap<NodeId, NodeLayout>,
+    pub indexed: Box<[IndexedNode]>,
+    pub indices: HashMap<NodeId, usize>,
+}
+impl GraphLayout {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.indexed.len()
+    }
+    #[inline]
+    pub(crate) fn index_of(&self, id: &str) -> Option<usize> {
+        self.indices.get(id).copied()
+    }
+    #[inline]
+    pub(crate) fn get(&self, id: &str) -> Option<(usize, &IndexedNode)> {
+        let index = self.index_of(id)?;
+        Some((index, &self.indexed[index]))
+    }
 }
 pub(crate) struct EntryDirectory {
     pub entry: Arc<CompiledEntry>,
@@ -187,9 +207,8 @@ impl PreparedProgram {
             record_validation_pass();
             graph.validate()?;
             budget.rows::<(usize, Arc<GraphLayout>)>(1, 0)?;
-            let mut layout = GraphLayout {
-                nodes: HashMap::new(),
-            };
+            let mut indexed = Vec::with_capacity(graph.nodes.len());
+            let mut indices = HashMap::with_capacity(graph.nodes.len());
             for (id, node) in &graph.nodes {
                 pins = pins
                     .saturating_add(node.input_types.len())
@@ -266,22 +285,30 @@ impl PreparedProgram {
                         }
                     }
                 }
-                layout.nodes.insert(
-                    id.clone(),
-                    NodeLayout {
+                let node_index = indexed.len();
+                indices.insert(id.clone(), node_index);
+                indexed.push(IndexedNode {
+                    node: Arc::new(node.clone()),
+                    layout: NodeLayout {
                         keys: keys.into(),
                         retained_bytes: crate::invocation::node_bytes(node),
                         host_specs: allowed_specs.into(),
                         public_arguments,
                     },
-                );
+                });
                 if let NodeKind::SubGraph { graph, .. } = &node.kind {
                     // Every queued handle is charged before growing the queue.
                     budget.rows::<Arc<Graph>>(1, 0)?;
                     pending.push(graph.clone());
                 }
             }
-            graphs.insert(identity, Arc::new(layout));
+            graphs.insert(
+                identity,
+                Arc::new(GraphLayout {
+                    indexed: indexed.into_boxed_slice(),
+                    indices,
+                }),
+            );
         }
         let mut entries = BTreeMap::new();
         let mut parameter_bindings = HashSet::new();
@@ -536,9 +563,11 @@ impl PreparedProgram {
     ) -> bool {
         self.graphs
             .get(&(Arc::as_ptr(graph) as usize))
-            .and_then(|layout| layout.nodes.get(node))
-            .is_some_and(|node| {
-                node.host_specs
+            .and_then(|layout| layout.get(node))
+            .is_some_and(|(_, indexed)| {
+                indexed
+                    .layout
+                    .host_specs
                     .iter()
                     .any(|index| &self.program.required_specs[*index] == spec)
             })

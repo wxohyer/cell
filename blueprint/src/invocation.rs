@@ -15,7 +15,8 @@ use std::{
 
 #[derive(Clone)]
 struct Evaluation {
-    node: Node,
+    node_idx: usize,
+    node: Arc<Node>,
     pin: String,
     keys: Arc<[String]>,
     index: usize,
@@ -28,8 +29,16 @@ struct Evaluation {
     trace_phases: u8,
 }
 impl Evaluation {
-    fn new(node: Node, pin: String, flow: bool, ordinal: u64, keys: Arc<[String]>) -> Self {
+    fn new(
+        node_idx: usize,
+        node: Arc<Node>,
+        pin: String,
+        flow: bool,
+        ordinal: u64,
+        keys: Arc<[String]>,
+    ) -> Self {
         Self {
+            node_idx,
             node,
             pin,
             keys,
@@ -64,6 +73,7 @@ struct Frame {
     next: Option<NodeId>,
     data_entry: bool,
     eval: Vec<Evaluation>,
+    eval_active: Vec<bool>,
     result: Option<Value>,
     effects: HashMap<NodeId, EffectResult>,
     cache: HashMap<(NodeId, String), Value>,
@@ -170,6 +180,7 @@ impl Frame {
             .ok_or_else(|| "compiled entry node is missing".to_owned())?;
         let data_entry =
             !node.kind.has_execution_input() && !matches!(node.kind, NodeKind::BeginPlay);
+        let node_count = layout.len();
         Ok(Self {
             id: cell_id::SystemIdGenerator.generate(),
             graph_id: entry.graph,
@@ -180,6 +191,7 @@ impl Frame {
             next: Some(entry.node.clone()),
             data_entry,
             eval: Vec::new(),
+            eval_active: vec![false; node_count],
             result: None,
             effects: HashMap::new(),
             cache: HashMap::new(),
@@ -196,6 +208,37 @@ impl Frame {
             local_epoch: 0,
             trace_visit: None,
         })
+    }
+
+    #[inline]
+    fn push_eval(&mut self, evaluation: Evaluation) {
+        if let Some(slot) = self.eval_active.get_mut(evaluation.node_idx) {
+            *slot = true;
+        }
+        self.eval.push(evaluation);
+    }
+
+    #[inline]
+    fn pop_eval(&mut self) -> Option<Evaluation> {
+        let evaluation = self.eval.pop()?;
+        if let Some(slot) = self.eval_active.get_mut(evaluation.node_idx) {
+            *slot = false;
+        }
+        Some(evaluation)
+    }
+
+    #[inline]
+    fn clear_eval(&mut self) {
+        for evaluation in self.eval.drain(..) {
+            if let Some(slot) = self.eval_active.get_mut(evaluation.node_idx) {
+                *slot = false;
+            }
+        }
+    }
+
+    #[inline]
+    fn is_eval_active(&self, node_idx: usize) -> bool {
+        self.eval_active.get(node_idx).copied().unwrap_or(false)
     }
 }
 fn cast(value: Value, ty: ValueType) -> Result<Value, String> {
@@ -1347,14 +1390,20 @@ impl ProgramInvocation {
             if let Some(frame) = self.frames.last_mut()
                 && let Some(root) = frame.eval.first().cloned().or(restart)
             {
-                frame.eval.clear();
+                frame.clear_eval();
                 frame.result = None;
                 let trace_phases = root.trace_phases;
-                let keys = frame.layout.nodes[&root.node.id].keys.clone();
-                let mut evaluation =
-                    Evaluation::new(root.node, root.pin, root.flow, root.ordinal, keys);
+                let keys = frame.layout.indexed[root.node_idx].layout.keys.clone();
+                let mut evaluation = Evaluation::new(
+                    root.node_idx,
+                    root.node,
+                    root.pin,
+                    root.flow,
+                    root.ordinal,
+                    keys,
+                );
                 evaluation.trace_phases = trace_phases;
-                frame.eval.push(evaluation);
+                frame.push_eval(evaluation);
             }
             self.host_epoch = Some(epoch);
         }
@@ -1441,14 +1490,14 @@ impl ProgramInvocation {
                 ) {
                     return Err(message.into());
                 }
-                let layout = frame
+                let (node_idx, indexed) = frame
                     .layout
-                    .nodes
                     .get(&id)
                     .ok_or("prepared node layout is missing")?;
+                let layout = &indexed.layout;
                 self.budget.retain(layout.retained_bytes)?;
                 let keys = layout.keys.clone();
-                let node = source.clone();
+                let node = Arc::clone(&indexed.node);
                 frame.ordinal = frame
                     .ordinal
                     .checked_add(1)
@@ -1458,13 +1507,14 @@ impl ProgramInvocation {
                     .first()
                     .cloned()
                     .unwrap_or_else(|| "out".into());
-                let mut evaluation = Evaluation::new(node, pin, true, frame.ordinal, keys);
+                let mut evaluation =
+                    Evaluation::new(node_idx, node, pin, true, frame.ordinal, keys);
                 if let Some((ordinal, phases)) = &frame.trace_visit
                     && *ordinal == evaluation.ordinal
                 {
                     evaluation.trace_phases = *phases;
                 }
-                frame.eval.push(evaluation);
+                frame.push_eval(evaluation);
                 return Ok(());
             }
             return self.complete_frame();
@@ -1563,25 +1613,18 @@ impl ProgramInvocation {
                 top.index += 1;
                 return Ok(());
             }
-            let definition = frame
-                .graph
-                .nodes
-                .get(&source)
-                .ok_or("input source is missing")?;
-            let layout = frame
-                .layout
-                .nodes
-                .get(&source)
-                .ok_or("prepared input node layout is missing")?;
+            let (upstream_idx, indexed) =
+                frame.layout.get(&source).ok_or("input source is missing")?;
+            let layout = &indexed.layout;
             self.budget.retain(layout.retained_bytes)?;
             let keys = layout.keys.clone();
-            let upstream = definition.clone();
+            let upstream = Arc::clone(&indexed.node);
             if upstream.kind.is_effect() {
                 return Err(format!(
                     "effect {source} must execute through flow before its data output is read"
                 ));
             }
-            if frame.eval.iter().any(|value| value.node.id == source) {
+            if frame.is_eval_active(upstream_idx) {
                 return Err("data evaluation cycle".into());
             }
             let top = frame.eval.last_mut().unwrap();
@@ -1590,7 +1633,8 @@ impl ProgramInvocation {
                 .ordinal
                 .checked_add(1)
                 .ok_or("execution ordinal overflow")?;
-            frame.eval.push(Evaluation::new(
+            frame.push_eval(Evaluation::new(
+                upstream_idx,
                 upstream,
                 output,
                 false,
@@ -1614,14 +1658,14 @@ impl ProgramInvocation {
         // Keep the owned evaluation until execution accepts its continuation. On
         // failure its real inputs remain inspectable without a diagnostic clone.
         let index = self.frames.len() - 1;
-        let mut evaluation = self.frames[index].eval.pop();
+        let mut evaluation = self.frames[index].pop_eval();
         match self.execute_evaluation(&mut evaluation, host) {
             Ok(()) => Ok(()),
             Err(error) => {
                 if let Some(evaluation) = evaluation
                     && let Some(frame) = self.frames.get_mut(index)
                 {
-                    frame.eval.push(evaluation);
+                    frame.push_eval(evaluation);
                 }
                 Err(error)
             }
@@ -1838,13 +1882,13 @@ impl ProgramInvocation {
                 if (self.frames[index].function || self.public_synchronous) && !synchronous {
                     return Err("function/public synchronous invocation cannot call a suspending public interface".into());
                 }
+                let public_arguments = &self.frames[index].layout.indexed[evaluation.node_idx]
+                    .layout
+                    .public_arguments;
                 for (name, value) in &evaluation.inputs {
                     if name != "target" {
                         validate_public_value(value)?;
-                        if !self.frames[index].layout.nodes[&node.id]
-                            .public_arguments
-                            .contains_key(name)
-                        {
+                        if !public_arguments.contains_key(name) {
                             return Err("public port must have stable PortId".into());
                         }
                     }
@@ -1865,7 +1909,11 @@ impl ProgramInvocation {
                     .inputs
                     .keys()
                     .filter(|name| name.as_str() != "target")
-                    .map(|name| self.frames[index].layout.nodes[&node.id].public_arguments[name])
+                    .map(|name| {
+                        self.frames[index].layout.indexed[evaluation.node_idx]
+                            .layout
+                            .public_arguments[name]
+                    })
                     .zip(args_values)
                     .collect();
                 host.invocation_retained_bytes(&self.scope, self.retained_bytes());

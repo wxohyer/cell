@@ -1,5 +1,6 @@
 //! 有序按下/拖动仲裁：不等待额外帧，值区域也不存在拖动死区。
 use super::*;
+use blueprint_editor::BlueprintConnection;
 use cell_id::IdGeneratorExt;
 use input::UiInputCollector;
 
@@ -308,30 +309,40 @@ fn escape_cancels_captured_drag_before_release_in_same_input_batch() {
 
 #[test]
 fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitted() {
+    assert_wire_replacement_drag(PinDirection::Input);
+}
+
+#[test]
+fn output_drag_to_connected_input_preserves_original_wire_until_one_replacement_is_submitted() {
+    assert_wire_replacement_drag(PinDirection::Output);
+}
+
+fn assert_wire_replacement_drag(start_direction: PinDirection) {
     let (views, mut runtime, graph, original_source) = fixture(true, 1.);
     let mut graph = (*graph).clone();
     let target = graph.nodes[1].id;
     let replacement = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 250.));
-    let incompatible = graph.add_node(
-        blueprint_editor::NodeTemplate::BeginPlay,
-        Vec2::new(40., 390.),
+    let branch = graph.add_node(
+        blueprint_editor::NodeTemplate::Branch,
+        Vec2::new(400., 300.),
     );
     graph.connect(original_source, 0, target, 0).unwrap();
+    let original_wire = graph.connections[0];
     let graph = Arc::new(graph);
     views.sync(Some(graph.clone()), Some(target), "wire test".into());
     runtime.update(SIZE);
     view(&runtime).publish_geometry();
     let geometry = views.canvas_geometry().unwrap();
-    let pin = |node| {
+    let pin = |node, index| {
         view(&runtime).pin_position(
             graph.node(node).unwrap(),
-            0,
+            index,
             geometry.origin,
             geometry.scale,
         )
     };
-    let start = (0..=8)
-        .map(|offset| pin(target) - Vec2::new(offset as f32, 0.))
+    let occupied_pin_overlap = (0..=8)
+        .map(|offset| pin(target, 0) - Vec2::new(offset as f32, 0.))
         .find(|&point| {
             view(&runtime).hit_pin(&graph, point, geometry.origin, geometry.scale)
                 == Some((target, 0))
@@ -339,21 +350,39 @@ fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitt
                     .hit_wire(&graph, point, geometry.origin, geometry.scale)
                     .is_some()
         })
-        .expect("the pressed position must hit both the occupied Pin and the old wire");
+        .expect("the occupied Pin must overlap the old wire");
+    let (start_node, start, compatible_end, incompatible_pin) = match start_direction {
+        PinDirection::Input => (target, occupied_pin_overlap, pin(replacement, 0), 2),
+        PinDirection::Output => (replacement, pin(replacement, 0), occupied_pin_overlap, 1),
+    };
     let end = [
-        pin(replacement),
+        compatible_end,
         geometry.bounds.max - Vec2::new(20., 20.),
-        pin(incompatible),
+        pin(branch, incompatible_pin),
     ];
     assert!(
         view(&runtime)
-            .wire_candidate(&graph, target, 0, end[0], geometry.origin, geometry.scale)
+            .wire_candidate(
+                &graph,
+                start_node,
+                0,
+                end[0],
+                geometry.origin,
+                geometry.scale
+            )
             .unwrap()
             .compatible
     );
     assert!(
         !view(&runtime)
-            .wire_candidate(&graph, target, 0, end[2], geometry.origin, geometry.scale)
+            .wire_candidate(
+                &graph,
+                start_node,
+                0,
+                end[2],
+                geometry.origin,
+                geometry.scale
+            )
             .unwrap()
             .compatible
     );
@@ -364,7 +393,12 @@ fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitt
         input.primary_pressed();
         input.pointer_moved(destination);
         frame(&mut runtime, &mut input);
-        assert!(matches!(view(&runtime).gesture, Some(Gesture::Wire { .. })));
+        assert!(
+            matches!(view(&runtime).gesture, Some(Gesture::Wire { node, pin: 0, .. }) if node == start_node)
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(view(&runtime).wire_preview(&graph).is_none());
+        assert_eq!(graph.connections, [original_wire]);
         if case == 0 {
             input.key_input(input::UiInputKey::Escape, true, false);
             input.key_input(input::UiInputKey::Escape, false, false);
@@ -379,8 +413,7 @@ fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitt
         }
         assert!(view(&runtime).gesture.is_none());
         assert!(views.take_edit_actions().is_empty(), "case {case}");
-        assert_eq!(graph.connections.len(), 1);
-        assert_eq!(graph.connections[0].from_node, original_source);
+        assert_eq!(graph.connections, [original_wire]);
         assert!(views.state.borrow().pending_wire.is_none());
     }
 
@@ -389,6 +422,7 @@ fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitt
     input.pointer_moved(end[0]);
     frame(&mut runtime, &mut input);
     assert!(views.take_edit_actions().is_empty());
+    assert_eq!(graph.connections, [original_wire]);
     input.primary_released();
     frame(&mut runtime, &mut input);
 
@@ -400,6 +434,16 @@ fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitt
         }] if *from_node == replacement && *from_pin == graph.node(replacement).unwrap().pin_id(0).unwrap()
             && *to_node == target && *to_pin == graph.node(target).unwrap().pin_id(0).unwrap()
     ));
-    assert_eq!(graph.connections.len(), 1);
-    assert_eq!(graph.connections[0].from_node, original_source);
+    assert_eq!(graph.connections, [original_wire]);
+    let preview = view(&runtime).wire_preview(&graph);
+    assert_eq!(
+        presented_edges(&graph, preview).collect::<Vec<_>>(),
+        [BlueprintConnection {
+            from_node: replacement,
+            ..original_wire
+        }]
+    );
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert!(views.take_edit_actions().is_empty());
 }

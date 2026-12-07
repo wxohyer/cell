@@ -1,9 +1,0 @@
-   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.77s
-     Running unittests src/lib.rs (target/debug/deps/cell_editor-1930085a7ee74ce4)
-
-running 1 test
-test ui::scene_tests::visual_payload_revision_installs_through_both_scene_document_sync_paths ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 707 filtered out; finished in 8.10s
-

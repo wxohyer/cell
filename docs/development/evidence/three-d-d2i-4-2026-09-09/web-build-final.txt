@@ -1,8 +1,0 @@
-   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
-   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
-   Compiling render v0.1.0 (/Volumes/App/Cell/render)
-   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
-   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
-   Compiling eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
-   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 45.49s

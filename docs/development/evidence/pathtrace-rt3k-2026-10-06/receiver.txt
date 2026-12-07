@@ -1,8 +1,0 @@
-Scene: 临时舞台：无舞台；灯组：影棚三灯。环境和材质自发光保留；原始模型与资源文件未改变。
-Scene: Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.
-Scene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.
-Snapshot written /Volumes/App/worktrees/ca75/Cell/target/qa/rt3k/receiver.json
-Apple M4 / Metal · 材质球 · Metallic / roughness · 64×64 · 16 SPP
-1/16 SPP · 0.13s
-16/16 SPP · 0.23s
-Saved /Volumes/App/worktrees/ca75/Cell/target/qa/rt3k/receiver.png · min/mean SPP 16/16.00 · 0.375s total (CPU + GPU + readback; not GPU timestamp)

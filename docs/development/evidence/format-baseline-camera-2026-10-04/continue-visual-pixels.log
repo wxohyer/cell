@@ -1,6 +1,0 @@
-Code baseline: main b81e103d; actual IAB 1280x900 screenshots.
-RGB screenshot comparison ROI: x=0..1280, y=40..900; JPEG input, not raw GPU texture.
-web-orbit-before.jpg -> web-orbit-after.jpg: changed_pixels=133403
-web-orbit-paused-before.jpg -> web-orbit-paused-after.jpg: changed_pixels=0
-web-planar-before.jpg -> web-planar-after.jpg: changed_pixels=127725
-web-fly-before.jpg -> web-fly-after.jpg: changed_pixels=132462

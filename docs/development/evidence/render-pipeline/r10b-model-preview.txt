@@ -1,9 +1,0 @@
-
-running 2 tests
-model viewer GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
-model viewer GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
-test model_preview::tests::gpu::model_fit_uses_current_pose_without_tracking_playback_or_floor ... ok
-test model_preview::tests::gpu::model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 485 filtered out; finished in 2.04s
-

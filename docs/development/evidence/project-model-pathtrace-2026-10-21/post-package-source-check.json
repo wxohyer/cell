@@ -1,6 +1,0 @@
-{
-  "changed": [
-    "app/cell_editor/src/ui/project_settings_tests.rs"
-  ],
-  "test_only": true
-}

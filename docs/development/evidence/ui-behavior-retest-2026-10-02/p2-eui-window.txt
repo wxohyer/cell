@@ -1,9 +1,0 @@
-
-running 4 tests
-test widgets::window::tests::constrained_window_shrinks_with_host_and_keeps_close_control_accessible ... ok
-test widgets::window::tests::position_remains_relative_to_parent_after_layout ... ok
-test widgets::window::tests::routed_capture_cancellation_ends_resize_and_a_new_gesture_can_start ... ok
-test widgets::window::tests::routed_shrink_then_outward_expand_keeps_capture_across_pointer_leave ... ok
-
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 609 filtered out; finished in 13.88s
-

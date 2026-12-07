@@ -1,6 +1,0 @@
-{
-  "bundle_binary": "/Volumes/App/cell_temp/project-settings-qa/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
-  "sha256": "be5f0731f726773dbbbd5337e4a454e51a0be4f5ad778a568e7b2e63dbc9e89a",
-  "bytes": 212617552,
-  "note": "Updated entry labels; running native QA instance keeps the earlier binary because the user has an unsaved entry Draft."
-}

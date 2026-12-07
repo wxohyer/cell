@@ -1,4 +1,0 @@
-    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/1c59/Cell/three_d)
-    Checking eui v0.1.0 (/Volumes/App/worktrees/1c59/Cell/eui)
-    Checking render v0.1.0 (/Volumes/App/worktrees/1c59/Cell/render)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 56.26s

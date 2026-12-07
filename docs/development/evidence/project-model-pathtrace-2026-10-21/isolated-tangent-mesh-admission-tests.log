@@ -1,8 +1,0 @@
-
-running 3 tests
-test pathtrace::prepare::mesh_admission_tests::mesh_triangle_cap_is_checked_with_filtered_prefix_and_existing_byte_limits ... ok
-test pathtrace::prepare::mesh_admission_tests::expanded_mesh_admission_keeps_cancel_and_invalid_geometry_checks ... ok
-test pathtrace::prepare::mesh_admission_tests::engine_sized_full_detail_mesh_keeps_every_triangle_and_source_ordinal ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 544 filtered out; finished in 25.96s
-

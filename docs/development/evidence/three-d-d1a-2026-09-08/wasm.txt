@@ -1,5 +1,0 @@
-    Blocking waiting for file lock on build directory
-    Checking cell_storage v0.1.0 (/Volumes/App/Cell/storage)
-    Checking db v0.1.0 (/Volumes/App/Cell/db)
-    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4m 52s

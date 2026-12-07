@@ -1,9 +1,0 @@
-    Checking render v0.1.0 (/Volumes/App/Cell/render)
-    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
-    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
-    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
-    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
-    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
-    Checking asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
-    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.33s

@@ -1,9 +1,0 @@
-{
-  "base_commit": "bae1bf03",
-  "rust": "rustc 1.99.0 (b940084d7 2026-09-28)",
-  "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
-  "passed": 4188,
-  "failed": 0,
-  "ignored": 64,
-  "cargo_lock_sha256": "edb311150f8f49a1bdb2012bd626fff8b7c9ba4c64a71f0954f50a6553e4bb21"
-}

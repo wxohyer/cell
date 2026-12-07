@@ -1,1 +1,0 @@
-Documentation checks passed (229 Markdown files).

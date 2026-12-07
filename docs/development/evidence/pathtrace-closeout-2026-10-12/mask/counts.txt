@@ -1,2 +1,0 @@
-original cutoff=.6 UV=.125 green subject pixels=1630
-all-masked floor/empty and both opaque-order background/front/coplanar comparisons passed; validation None

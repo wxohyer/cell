@@ -1,9 +1,0 @@
-   Compiling eui v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/eui)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.76s
-     Running tests/astra_property.rs (target/debug/deps/astra_property-56a794d7676cfb23)
-
-running 1 test
-test enabled_property_is_reversible_and_idempotent ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-

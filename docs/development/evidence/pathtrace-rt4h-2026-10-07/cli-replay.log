@@ -1,9 +1,0 @@
-Scene: 临时舞台：无舞台；灯组：经典三点柔光。环境和材质自发光保留；原始模型与资源文件未改变。
-Scene: Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.
-Scene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.
-Snapshot written /Volumes/App/codex/Cell-raytrace-qa/rt4h/cli-extended8-recipe.json
-Apple M4 / Metal · 材质球 · Metallic / roughness · 768×768 · 64 SPP
-1/64 SPP · 0.32s
-64/64 SPP · 10.35s
-Saved /Volumes/App/codex/Cell-raytrace-qa/rt4h/cli-extended8.png · min/mean SPP 64/64.00 · 10.416s total (CPU + GPU + readback; not GPU timestamp)
-Performance report written /Volumes/App/codex/Cell-raytrace-qa/rt4h/cli-extended8-performance.json

@@ -1,8 +1,0 @@
-{
-  "unix": 1788650000.01186,
-  "manual_review_required": [
-    "没有 copy/remove 同一文件",
-    "拒绝路径仍校验输入"
-  ],
-  "repair_sha256": "79e2193d931f7bbcd1695ea2e88b96f59f3deb24a91555f79c9a244550651ea1"
-}

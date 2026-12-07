@@ -1,8 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
-     Running unittests src/lib.rs (target/debug/deps/cell_editor-6fd652065feae5e2)
-
-running 1 test
-test ui::application_run_tests::application_control_runtime_diagnostic_survives_frames_and_retires_with_authorization ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 710 filtered out; finished in 7.90s
-

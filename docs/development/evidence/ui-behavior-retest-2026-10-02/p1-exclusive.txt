@@ -1,9 +1,0 @@
-
-running 4 tests
-test workbench::tests::exclusive_auxiliary_area_is_the_only_live_attachment_and_restores_original_dock ... ok
-test workbench::tests::exclusive_auxiliary_respects_side_and_panel_placement_without_using_maximized_state ... ok
-test workbench::tests::exclusive_body_keeps_title_above_maximized_panel_and_restores_maximization ... ok
-test workbench::tests::exclusive_body_suspends_layout_paint_and_active_tree_but_preserves_editor_identity ... ok
-
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 271 filtered out; finished in 9.49s
-

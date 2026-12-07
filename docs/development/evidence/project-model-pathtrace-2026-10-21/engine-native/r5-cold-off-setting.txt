@@ -1,2 +1,0 @@
-There has been no change in the accessibility tree for Window: "Cell Editor".
-The focused UI element is 119 container (selected) V3 • Sealed Engine / Reference Cutaway, Help: Model · Clean · Model, Secondary Actions: Pick

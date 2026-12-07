@@ -1,8 +1,0 @@
-    Blocking waiting for file lock on build directory
-    Checking cell_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/project)
-    Checking editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/editor)
-    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/scene_editor)
-    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/ui_editor)
-    Checking eui_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_project)
-    Checking cell_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.20s

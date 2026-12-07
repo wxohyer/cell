@@ -1,2 +1,0 @@
-There has been no change in the accessibility tree for Window: "Cell · Raytrace".
-The focused UI element is 62 button 导出 PNG

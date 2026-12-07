@@ -1,9 +1,0 @@
-{
-  "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/lib.rs",
-  "start_line": 3034,
-  "before_sha256": "42d04895ca5e7a4b0912368c37e91805f462cf5261015a4056ad0a3f0aabc57d",
-  "after_sha256": "84587dac8290fa7201da5ae54a9400dcf80fe0a298e927846f5f7a00c0074096",
-  "scope": "cfg(all(test, not(target_arch = wasm32))) mod tests::CompletionApp::process_frame",
-  "verification": "Removing only this exact added three-line method reproduces the original pre-run source SHA256; production source is unchanged.",
-  "app_dependency_compile_excludes_module": true
-}

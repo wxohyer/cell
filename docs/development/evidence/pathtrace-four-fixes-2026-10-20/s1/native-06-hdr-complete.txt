@@ -1,2 +1,0 @@
-There has been no change in the accessibility tree for Window: "Cell Editor".
-The focused UI element is 592 button 重新读取

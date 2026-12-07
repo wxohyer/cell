@@ -1,2 +1,0 @@
-    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 25s

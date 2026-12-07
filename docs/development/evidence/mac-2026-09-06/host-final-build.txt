@@ -1,6 +1,0 @@
-   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_winit)
-   Compiling cell_blueprint_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_blueprint_workbench)
-   Compiling cell_ui_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_ui_workbench)
-   Compiling cell_scene_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_scene_workbench)
-   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.90s

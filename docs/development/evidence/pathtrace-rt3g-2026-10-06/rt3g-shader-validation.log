@@ -1,9 +1,0 @@
-   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
-   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
-    Finished `test` profile [unoptimized] target(s) in 19.04s
-     Running tests/shader_validation.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/shader_validation-c5f3b0d3892fa92b)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
-

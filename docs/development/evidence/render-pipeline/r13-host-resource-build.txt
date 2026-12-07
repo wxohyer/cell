@@ -1,5 +1,0 @@
-   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/1c59/Cell/three_d)
-   Compiling render v0.1.0 (/Volumes/App/worktrees/1c59/Cell/render)
-   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/1c59/Cell/eui_winit)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 57.46s
-  Executable unittests src/lib.rs (/Volumes/App/Cell/target/debug/deps/eui_winit-937891341f7432cd)

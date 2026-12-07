@@ -1,6 +1,0 @@
-
-running 1 test
-test ui::scene_tests::visual_payload_revision_installs_through_both_scene_document_sync_paths ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 475 filtered out; finished in 15.57s
-

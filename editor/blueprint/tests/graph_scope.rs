@@ -157,10 +157,6 @@ fn current_program_roundtrip_and_compile_facade_keep_identity() {
     let data = editor.to_graph_data().unwrap();
     let projected = BlueprintEditor::from_graph_data(&data).unwrap();
     assert_eq!(projected.to_graph_data().unwrap(), data);
-    let direct = compile_graph_data(&data).unwrap();
-    let old = editor.compile_runtime_graph().unwrap();
-    assert_eq!(direct.graph, old.graph);
-    assert_eq!(direct.entry, old.entry);
     let mut ids = SequenceIdGenerator::new(92000);
     let graph = ids.generate();
     let definition = BlueprintDefinition {
@@ -181,11 +177,9 @@ fn current_program_roundtrip_and_compile_facade_keep_identity() {
             data,
         }],
     };
-    assert_eq!(
-        compile_definition_graph(&definition, graph).unwrap().graph,
-        old.graph
-    );
-    assert!(compile_definition_graph(&definition, ids.generate()).is_err());
+    definition.validate(DefinitionLimits::default()).unwrap();
+    assert!(definition.graph(graph).is_some());
+    assert!(definition.graph(ids.generate()).is_none());
 }
 
 #[test]

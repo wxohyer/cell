@@ -64,9 +64,9 @@ pub use fragment::{
 };
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
-    CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,
-    NodeProperty, NodeTemplate, NodeTemplateGeometry, PinDefinition, PinDirection, PinType,
-    PrintStringColor, PrintStringProperty, compile_definition_graph, compile_graph_data,
+    CanvasView, CompileError, ConnectionError, NodeCategory, NodeId, NodeProperty, NodeTemplate,
+    NodeTemplateGeometry, PinDefinition, PinDirection, PinType, PrintStringColor,
+    PrintStringProperty,
 };
 pub use project_adapter::{BlueprintProjectAdapter, apply_semantic_request_for_graph};
 pub use semantics::{

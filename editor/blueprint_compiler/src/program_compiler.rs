@@ -16,6 +16,89 @@ pub use host_signature_types::{
     host_signature_for_operation, host_signatures_for_definition, host_signatures_with_context,
 };
 pub use trial::trial_definition;
+struct HostEventParameterRule {
+    name: &'static str,
+    data_type: PinType,
+}
+struct HostEventRule {
+    host_event: &'static str,
+    requires_scene_or_prefab: bool,
+    required_target_kind: Option<blueprint::ObjectKind>,
+    parameters: &'static [HostEventParameterRule],
+}
+const HOST_EVENT_RULES: &[HostEventRule] = &[HostEventRule {
+    host_event: "audio.ended",
+    requires_scene_or_prefab: true,
+    required_target_kind: Some(blueprint::ObjectKind::AudioSource),
+    parameters: &[
+        HostEventParameterRule {
+            name: "serial",
+            data_type: PinType::Integer,
+        },
+        HostEventParameterRule {
+            name: "reason",
+            data_type: PinType::Text,
+        },
+    ],
+}];
+
+fn validate_host_event_rule(
+    module: CompileModuleKind,
+    handler: &EventHandlerDeclaration,
+    event: &EventDeclaration,
+    required_bindings: &BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
+) -> Result<(), ProgramCompileError> {
+    let Some(rule) = HOST_EVENT_RULES
+        .iter()
+        .find(|rule| rule.host_event == handler.host_event)
+    else {
+        return Ok(());
+    };
+    if rule.requires_scene_or_prefab
+        && !matches!(module, CompileModuleKind::Scene | CompileModuleKind::Prefab)
+    {
+        return Err(error(format!(
+            "{} requires a Scene or Prefab host",
+            rule.host_event
+        )));
+    }
+    if let Some(expected_kind) = rule.required_target_kind {
+        let target = handler.target.ok_or_else(|| {
+            error(format!(
+                "{} requires a {:?} target",
+                rule.host_event, expected_kind
+            ))
+        })?;
+        let actual_kind = match required_bindings.get(&target) {
+            Some(blueprint::CompiledBindingRequirement::Local { object_kind }) => {
+                Some(*object_kind)
+            }
+            _ => None,
+        };
+        if actual_kind != Some(expected_kind) {
+            return Err(error(format!(
+                "{} requires a {:?} target",
+                rule.host_event, expected_kind
+            )));
+        }
+    }
+    if event.parameters.len() != rule.parameters.len()
+        || event
+            .parameters
+            .iter()
+            .zip(rule.parameters)
+            .any(|(actual, expected)| {
+                actual.name != expected.name || actual.data_type != expected.data_type
+            })
+    {
+        return Err(error(format!(
+            "{} has mismatched host event parameter signature",
+            rule.host_event
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum CompileModuleKind {
     Blueprint { main_graph: GraphId },
@@ -1279,32 +1362,8 @@ pub fn compile_definition_with_types(
             .events
             .iter()
             .find(|e| e.id == handler.event)
-            .unwrap();
-        if handler.host_event == "audio.ended" {
-            if !matches!(module, CompileModuleKind::Scene | CompileModuleKind::Prefab) {
-                return Err(error("audio.ended requires a Scene or Prefab host"));
-            }
-            let target = handler
-                .target
-                .ok_or_else(|| error("audio.ended requires an AudioSource target"))?;
-            let target_kind = match program.required_bindings.get(&target) {
-                Some(blueprint::CompiledBindingRequirement::Local { object_kind }) => {
-                    Some(*object_kind)
-                }
-                _ => None,
-            };
-            if target_kind != Some(blueprint::ObjectKind::AudioSource)
-                || event.parameters.len() != 2
-                || event.parameters[0].name != "serial"
-                || event.parameters[0].data_type != PinType::Integer
-                || event.parameters[1].name != "reason"
-                || event.parameters[1].data_type != PinType::Text
-            {
-                return Err(error(
-                    "audio.ended requires an AudioSource target and serial: Integer / reason: Text",
-                ));
-            }
-        }
+            .ok_or_else(|| error("handler references an undeclared event"))?;
+        validate_host_event_rule(module, handler, event, &program.required_bindings)?;
         let key = EntryKey::Handler(handler.id);
         program.entries.insert(
             key,

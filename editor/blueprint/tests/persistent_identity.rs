@@ -16,7 +16,11 @@ fn data_only_blueprint_can_be_saved_and_reopened_before_it_can_run() {
     let reopened = adapter.decode(&bytes).unwrap();
     assert_eq!(reopened.nodes.len(), 1);
     assert_eq!(reopened.nodes[0].id, node);
-    assert!(reopened.compile_runtime_graph().is_err());
+    reopened
+        .to_graph_data()
+        .unwrap()
+        .validate(blueprint_editor::DefinitionLimits::default())
+        .unwrap();
 }
 
 #[test]

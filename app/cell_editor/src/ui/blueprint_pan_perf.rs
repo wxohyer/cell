@@ -86,8 +86,10 @@ pub(super) fn fixture() -> (tempfile::TempDir, CellEditor) {
             .unwrap();
     }
     graph
-        .compile_runtime_graph()
-        .expect("benchmark fixture must be a valid saved graph");
+        .to_graph_data()
+        .expect("benchmark fixture must encode to valid graph data")
+        .validate(blueprint_editor::DefinitionLimits::default())
+        .expect("benchmark fixture must pass definition validation");
     let project = app.project_controller.current_project_id().unwrap();
     let outcome = app.project_controller.handle(
         "project",

@@ -91,6 +91,7 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> *mut c_void;
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     fn objc_msgSend(receiver: *mut c_void, selector: *mut c_void) -> *mut c_void;
+    fn class_respondsToSelector(class: *mut c_void, selector: *mut c_void) -> NativeBool;
     fn class_addMethod(
         class: *mut c_void,
         selector: *mut c_void,
@@ -205,19 +206,32 @@ fn install_delegate_method() -> anyhow::Result<()> {
         // Winit 0.30.13 owns every existing lifecycle delegate method. Add only
         // the optional AppKit zoom decision, without replacing the delegate.
         let class = objc_getClass(c"WinitWindowDelegate".as_ptr());
+        if class.is_null() {
+            log::warn!(
+                "macOS title-bar zoom guard skipped: ObjC class WinitWindowDelegate not found (winit upgrade compatibility check)"
+            );
+            return false;
+        }
         let selector = sel_registerName(c"windowShouldZoom:toFrame:".as_ptr());
+        if selector.is_null() {
+            return false;
+        }
+        if native_bool_is_true(class_respondsToSelector(class, selector)) {
+            log::warn!(
+                "macOS title-bar zoom guard skipped: WinitWindowDelegate already implements windowShouldZoom:toFrame:"
+            );
+            return false;
+        }
         #[cfg(target_arch = "aarch64")]
         let types = c"B@:@{CGRect={CGPoint=dd}{CGSize=dd}}";
         #[cfg(not(target_arch = "aarch64"))]
         let types = c"c@:@{CGRect={CGPoint=dd}{CGSize=dd}}";
-        !class.is_null()
-            && !selector.is_null()
-            && native_bool_is_true(class_addMethod(
-                class,
-                selector,
-                should_zoom as *const c_void,
-                types.as_ptr(),
-            ))
+        native_bool_is_true(class_addMethod(
+            class,
+            selector,
+            should_zoom as *const c_void,
+            types.as_ptr(),
+        ))
     });
     anyhow::ensure!(*installed, "could not install macOS title-bar zoom guard");
     Ok(())

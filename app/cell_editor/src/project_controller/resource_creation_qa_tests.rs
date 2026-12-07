@@ -95,6 +95,57 @@ fn fixture() -> (tempfile::TempDir, ProjectController) {
 }
 
 #[test]
+fn resource_creation_qa_accepted_document_is_listed_before_directory_poll() {
+    let (_temporary, mut controller) = fixture();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while controller.document_directory.needs_poll() {
+        if let Some(outcome) = controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "initial directory did not settle"
+        );
+        std::thread::yield_now();
+    }
+    let source = controller.session.clone().unwrap();
+    let document = source.document_session().expect("document project");
+    let project = source.manifest().project_id;
+    for (name, staged) in [("Direct.eui", false), ("Prepared.eui", true)] {
+        let command = ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project { id: project },
+            name: name.into(),
+            kind: AssetKind::Custom("ui".into()),
+        };
+        let result = pollster::block_on(async {
+            if staged {
+                let revision = source.current_project_revision()?;
+                let prepared = source
+                    .prepare_command(command, "创建 UI".into(), revision)
+                    .await?;
+                source.apply_prepared(prepared).await
+            } else {
+                source.execute_command(command, "创建 UI".into()).await
+            }
+        })
+        .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
+        assert!(
+            source
+                .current_explorer_snapshot()
+                .unwrap()
+                .entries
+                .iter()
+                .any(|entry| entry
+                    .relative_path
+                    .as_ref()
+                    .is_some_and(|path| path.as_str() == name))
+        );
+        pollster::block_on(document.flush_document_recovery()).unwrap();
+    }
+}
+
+#[test]
 fn resource_creation_qa_browser_creates_renames_and_reopens_empty_directory() {
     let (temporary, mut controller) = fixture();
     let wait_for_recovery = |controller: &mut ProjectController| {

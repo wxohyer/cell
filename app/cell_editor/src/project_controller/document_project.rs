@@ -16,6 +16,14 @@ use db::{AssetPath, AssetRecord, ProjectManifest, ResourceCatalog};
 use std::{path::PathBuf, sync::Mutex};
 use ui_editor::layout_document::LayoutDocument;
 
+pub(super) struct PendingDocumentHistory {
+    source: ProjectSessionHandle,
+    baseline: ProjectDocumentBaseline,
+    command: ProjectCommand,
+    label: String,
+    effects: CommandCompletionEffects,
+}
+
 impl ProjectController {
     pub(super) fn open_recovered_main(
         &mut self,
@@ -104,10 +112,67 @@ impl ProjectController {
             Ok(snapshot) => snapshot.baseline,
             Err(cause) => return scene_port_outcome(cause),
         };
+        let state = match session.state() {
+            Ok(state) => state,
+            Err(cause) => return scene_port_outcome(cause),
+        };
+        let request = PendingDocumentHistory {
+            source: source.clone(),
+            baseline,
+            command,
+            label: label.to_owned(),
+            effects,
+        };
+        if state.recovery_synced < baseline.project_revision().value() || state.save_in_flight {
+            self.pending_document_history = Some(request);
+            self.request_document_recovery(source, state.author);
+            return outcome(format!("{label}…"));
+        }
+        self.dispatch_document_history(request)
+    }
+
+    pub(super) fn poll_pending_document_history(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.document_recovery.needs_poll() {
+            return None;
+        }
+        let request = self.pending_document_history.take()?;
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|source| !ProjectSessionHandle::ptr_eq(source, &request.source))
+        {
+            return Some(outcome("项目已切换，撤销或重做请求已结束"));
+        }
+        let session = request.source.document_session().expect("document project");
+        let state = match session.state() {
+            Ok(state) => state,
+            Err(cause) => return Some(scene_port_outcome(cause)),
+        };
+        if state.recovery_synced < request.baseline.project_revision().value()
+            || state.save_in_flight
+            || state.publication_uncertain
+        {
+            return Some(scene_controller_error(
+                ProjectSessionErrorCode::RecoveryRequired,
+                "文档恢复仍待确认，未执行撤销或重做",
+            ));
+        }
+        Some(self.dispatch_document_history(request))
+    }
+
+    fn dispatch_document_history(
+        &mut self,
+        request: PendingDocumentHistory,
+    ) -> ProjectControllerOutcome {
+        let PendingDocumentHistory {
+            source,
+            baseline,
+            command,
+            label,
+            effects,
+        } = request;
         let pending = format!("{label}…");
-        let label = label.to_owned();
-        // Capture the view at input time. A delayed worker cannot apply a click
-        // to a different tab or to a later opening of the same document.
+        // The frozen baseline keeps a queued click bound to its original view.
         self.dispatch_task(
             move || async move {
                 match source
@@ -670,6 +735,24 @@ impl SelectedDocumentPort {
             .lock()
             .map_err(|_| error(ProjectSessionErrorCode::Internal, "项目目录读取失败"))
     }
+
+    async fn project_created_entries(&self, result: &ProjectCommandResult) {
+        if result.status != ProjectCommandStatus::AcceptedInSession {
+            return;
+        }
+        for change in &result.diff.changes {
+            if let cell_project::ProjectChange::EntryCreated { entry } = change
+                && let ProjectEntryRef::Asset { id } = entry.key
+            {
+                // The accepted author record is resident while publication is pending.
+                // Seed only this entry so browser refresh can show it immediately.
+                // Projection failure leaves the accepted receipt and page refresh intact.
+                let _ = self
+                    .read_asset_metadata(self.manifest().project_id, id, result.revision)
+                    .await;
+            }
+        }
+    }
 }
 
 fn asset_entry(asset: AssetRecord) -> AuthorizedAssetEntry {
@@ -996,7 +1079,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         Box::pin(async move {
             use cell_project::{
                 ProjectEffectiveAssetCreationCapability, ProjectEffectiveCapabilities,
-                ProjectEffectiveOperationCapability,
+                ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
             };
             let current = self.session.state()?;
             let author = ProjectRevision::new(current.author);
@@ -1029,6 +1112,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                     reason: reason.map(str::to_owned),
                 });
             }
+            let mut commands = Vec::new();
             let mut domain_operations = Vec::new();
             if let Some(asset) = query.asset {
                 let document = self.exact(query.project, author, asset)?;
@@ -1042,6 +1126,17 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                     Some(ProjectSessionErrorCode::PermissionDenied) => Some("permission_denied"),
                     _ => return Err(failure.expect("failed capability")),
                 };
+                // Undo and Redo are document commands. History availability is
+                // checked separately against the active document's live stacks.
+                commands.extend(
+                    ["undo", "redo"].map(|tag| ProjectEffectiveCommandCapability {
+                        tag: tag.into(),
+                        implemented: true,
+                        authorized: failure.is_none(),
+                        supported: failure.is_none(),
+                        reason: reason.map(str::to_owned),
+                    }),
+                );
                 let schema = self
                     .session
                     .query_projected_document(
@@ -1081,7 +1176,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 .into(),
                 asset: query.asset,
                 normal_project_ready: false,
-                commands: Vec::new(),
+                commands,
                 domain_operations,
                 asset_creation,
                 settings_fields: Vec::new(),
@@ -1185,7 +1280,9 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
             if plan.is_document_project_command() {
-                return self.session.apply_prepared_project_command(plan).await;
+                let result = self.session.apply_prepared_project_command(plan).await?;
+                self.project_created_entries(&result).await;
+                return Ok(result);
             }
             let plan = plan.into_document().ok_or_else(|| {
                 error(
@@ -1227,10 +1324,12 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
             if is_project_command(&command) {
-                return self
+                let result = self
                     .session
                     .execute_project_command(revision, SystemIdGenerator.generate(), command)
-                    .await;
+                    .await?;
+                self.project_created_entries(&result).await;
+                return Ok(result);
             }
             let plan = self.prepare_command(command, label, revision).await?;
             self.apply_prepared(plan).await

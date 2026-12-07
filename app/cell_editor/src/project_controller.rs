@@ -164,6 +164,7 @@ pub struct ProjectController {
     document_open_frame: Option<saved_open::DocumentOpenFrame>,
     document_directory: document_project::DocumentDirectory,
     document_recovery: document_recovery::DocumentRecovery,
+    pending_document_history: Option<document_project::PendingDocumentHistory>,
     /// Disposable directory invalidation projection, derived from an already
     /// read Explorer snapshot. It never authorizes or resolves an implementation.
     function_package_stamp: Vec<(AssetId, String)>,
@@ -777,6 +778,7 @@ impl ProjectController {
                 open_preview_generation: 0,
                 document_open_frame: None,
                 document_directory: Default::default(),
+                pending_document_history: None,
                 document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -852,6 +854,7 @@ impl ProjectController {
                 access_presentation: Default::default(),
                 session_binding_generation: 0,
                 document_directory: Default::default(),
+                pending_document_history: None,
                 document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -1197,7 +1200,8 @@ impl ProjectController {
         if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
             return true;
         }
-        self.external_command_pending
+        self.pending_document_history.is_some()
+            || self.external_command_pending
             || self.recovery_pending
             || self.package_import_cleanup.is_some()
             || self.import_unknown.is_some()
@@ -1218,7 +1222,8 @@ impl ProjectController {
         if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
             return true;
         }
-        self.recovery_pending
+        self.pending_document_history.is_some()
+            || self.recovery_pending
             || self.package_import_cleanup.is_some()
             || self.import_unknown.is_some()
             || self.author_read_requested()
@@ -5615,6 +5620,9 @@ impl ProjectController {
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
         if let Some(outcome) = self.poll_document_recovery() {
+            return Some(outcome);
+        }
+        if let Some(outcome) = self.poll_pending_document_history() {
             return Some(outcome);
         }
         self.refresh_asset_creation_capabilities();

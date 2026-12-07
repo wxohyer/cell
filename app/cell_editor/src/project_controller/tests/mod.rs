@@ -643,6 +643,7 @@ fn browser_state_controller(
         document_open_frame: None,
         document_recovery: Default::default(),
         document_directory: Default::default(),
+        pending_document_history: None,
         function_package_stamp: Vec::new(),
         external_command_pending: false,
         recovery_pending: false,
@@ -1275,6 +1276,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         document_open_frame: None,
         document_recovery: Default::default(),
         document_directory: Default::default(),
+        pending_document_history: None,
         function_package_stamp: Vec::new(),
         external_command_pending: false,
         recovery_pending: false,
@@ -1898,6 +1900,16 @@ impl ProjectController {
     pub(crate) fn background_poll_observation_for_test(&self) -> BackgroundPollObservationForTest {
         let mut background_reasons = vec![
             ("recent", self.recent_projects.is_pending()),
+            ("document_recovery", self.document_recovery.needs_poll()),
+            ("document_directory", self.document_directory.needs_poll()),
+            (
+                "blueprint_capabilities",
+                self.blueprint_capabilities.needs_poll(),
+            ),
+            (
+                "asset_creation_capabilities",
+                self.asset_creation.needs_poll(),
+            ),
             ("tasks", self.tasks.is_pending()),
             ("publication", self.session_save_pending()),
             ("runtime_export", self.runtime_export_work_pending()),

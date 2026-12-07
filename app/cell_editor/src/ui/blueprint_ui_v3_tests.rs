@@ -100,6 +100,7 @@ fn reopen(
 ) -> CellEditor {
     let outcome = app.project_controller.save_project();
     settle(&mut app, Some(outcome));
+    wait_for_document_recovery(&mut app);
     let outcome = app.project_controller.close_project();
     settle(&mut app, Some(outcome));
     drop(app);
@@ -138,6 +139,52 @@ fn right_click(app: &mut CellEditor, point: Vec2) {
 fn history(app: &mut CellEditor, command: &str) {
     app.handle_blueprint_command(command);
     settle(app, None);
+}
+
+fn wait_for_document_recovery(app: &mut CellEditor) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.project_controller.project_open_recovery_pending() {
+        assert!(std::time::Instant::now() < deadline, "recovery timed out");
+        settle(app, None);
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn reference_ui_v3_move_undo_redo_via_editor_commands_and_reopen() {
+    let (temporary, mut app, asset) = fixture();
+    wait_for_document_recovery(&mut app);
+    let node = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .first()
+        .unwrap()
+        .id;
+    let original = graph(&app);
+    edit(
+        &mut app,
+        BlueprintEditKind::Move {
+            node,
+            position: Vec2::new(256., 119.),
+        },
+    );
+    let moved = graph(&app);
+    assert_ne!(moved, original);
+    assert!(app.project_controller.can_undo());
+    assert!(app.execute_command_id("edit.undo"));
+    let mut status = String::new();
+    app.with_workbench_mut(|workbench| status = workbench.chrome().status_left.clone());
+    settle(&mut app, None);
+    assert_eq!(graph(&app), original, "{status}");
+    assert!(app.execute_command_id("edit.redo"));
+    settle(&mut app, None);
+    assert_eq!(graph(&app), moved);
+    wait_for_document_recovery(&mut app);
+    let cold = reopen(&temporary, app, asset, "cold-history-user-state");
+    assert_eq!(graph(&cold), moved);
 }
 
 fn wait_for_available_create(app: &mut CellEditor) {

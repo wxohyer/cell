@@ -849,8 +849,8 @@ fn push_boundary(boundaries: &mut Vec<TextBoundary>, byte: usize, x: f32) -> Res
     if !x.is_finite() {
         return Err(BackendError::Invalid("nonfinite physical caret"));
     }
-    if boundaries.last().is_some_and(|last| last.byte == byte) {
-        boundaries.last_mut().unwrap().x = x;
+    if let Some(last) = boundaries.last_mut().filter(|last| last.byte == byte) {
+        last.x = x;
     } else {
         if boundaries
             .last()

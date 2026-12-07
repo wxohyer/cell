@@ -309,11 +309,9 @@ impl UiRuntime {
         actions.sort_by_key(|(position, _)| *position);
         let mut actions = actions.into_iter().peekable();
         for position in 0..=input.events().len() {
-            while actions
-                .peek()
-                .is_some_and(|(at, _)| (*at).min(input.events().len()) <= position)
+            while let Some((_, request)) =
+                actions.next_if(|(at, _)| (*at).min(input.events().len()) <= position)
             {
-                let (_, request) = actions.next().unwrap();
                 let mut transaction = self.idle_transaction();
                 transaction.accessibility = Some(request);
                 transactions.push(transaction);

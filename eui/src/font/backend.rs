@@ -669,17 +669,14 @@ impl BackendFace {
         }
         self.with_access(limits, |access, state| {
             access.validate_instance(instance)?;
-            if state.shaper.is_none() {
-                state.shaper = Some(ShaperData::new(&access.font));
+            let shaper_data = state.shaper.get_or_insert_with(|| {
                 state.stats.shaper_builds += 1;
-            }
+                ShaperData::new(&access.font)
+            });
             let coords = instance.location();
             let shape_instance =
                 harfrust::ShaperInstance::from_coords(&access.font, coords.iter().copied());
-            let shaper = state
-                .shaper
-                .as_ref()
-                .unwrap()
+            let shaper = shaper_data
                 .shaper(&access.font)
                 .instance(Some(&shape_instance))
                 .build();

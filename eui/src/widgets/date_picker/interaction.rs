@@ -56,10 +56,11 @@ impl DatePicker {
         self.max_date.map_or(value, |max| value.min(max))
     }
     pub(super) fn clamp_panel(&mut self) {
-        let date =
-            self.clamp_date(DateValue::from_ymd(self.panel_year, self.panel_month, 1).unwrap());
-        self.panel_year = date.year;
-        self.panel_month = date.month;
+        if let Some(first) = DateValue::from_ymd(self.panel_year, self.panel_month, 1) {
+            let date = self.clamp_date(first);
+            self.panel_year = date.year;
+            self.panel_month = date.month;
+        }
         self.cursor = self.clamp_date(self.cursor);
     }
     pub(super) fn panel_event(&self) -> DatePickerEvent {
@@ -118,13 +119,18 @@ impl DatePicker {
             },
             DatePanelMode::Date => return false,
         };
-        let first = DateValue::from_ymd(year, month, 1).unwrap();
+        let Some(first) = DateValue::from_ymd(year, month, 1) else {
+            return false;
+        };
         let last_month = if self.panel_mode == DatePanelMode::Year {
             12
         } else {
             month
         };
-        let last = DateValue::from_ymd(year, last_month, days_in_month(year, last_month)).unwrap();
+        let Some(last) = DateValue::from_ymd(year, last_month, days_in_month(year, last_month))
+        else {
+            return false;
+        };
         self.min_date.is_none_or(|min| last >= min) && self.max_date.is_none_or(|max| first <= max)
     }
     pub(super) fn choose_cell(&mut self, index: usize) -> DatePickerEvent {
@@ -140,7 +146,10 @@ impl DatePicker {
                 self.panel_event()
             }
             DatePanelMode::Year if self.panel_cell_enabled(index) => {
-                self.panel_year = self.cell_year(index).unwrap();
+                let Some(year) = self.cell_year(index) else {
+                    return DatePickerEvent::None;
+                };
+                self.panel_year = year;
                 self.panel_mode = DatePanelMode::Month;
                 self.clamp_panel();
                 self.align_cursor();
@@ -151,16 +160,15 @@ impl DatePicker {
         }
     }
     fn align_cursor(&mut self) {
-        self.cursor = self.clamp_date(
-            DateValue::from_ymd(
-                self.panel_year,
-                self.panel_month,
-                self.cursor
-                    .day
-                    .min(days_in_month(self.panel_year, self.panel_month)),
-            )
-            .unwrap(),
-        );
+        if let Some(date) = DateValue::from_ymd(
+            self.panel_year,
+            self.panel_month,
+            self.cursor
+                .day
+                .min(days_in_month(self.panel_year, self.panel_month)),
+        ) {
+            self.cursor = self.clamp_date(date);
+        }
     }
     /// 只接受范围内日期；更新浏览位置和草稿，未启用确认模式时立即沿 confirm 确认。
     pub(super) fn choose_date(&mut self, date: DateValue) -> DatePickerEvent {
@@ -377,7 +385,7 @@ fn shift_months(value: DateValue, delta: i32) -> DateValue {
         .clamp(0, u16::MAX as i32 * 12 - 1);
     let year = (total / 12 + 1) as u16;
     let month = (total % 12 + 1) as u8;
-    DateValue::from_ymd(year, month, value.day.min(days_in_month(year, month))).unwrap()
+    DateValue::from_ymd(year, month, value.day.min(days_in_month(year, month))).unwrap_or(value)
 }
 
 /// 匹配与 format_date 相同的令牌语法；分隔符按字面匹配。

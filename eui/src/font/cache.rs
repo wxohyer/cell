@@ -273,8 +273,9 @@ impl BackendFaceCache {
                 })
                 .min_by_key(|(_, entry)| entry.used)
                 .map(|(key, _)| *key);
-            let Some(key) = victim else { break };
-            let entry = state.entries.remove(&key).unwrap();
+            let Some(entry) = victim.and_then(|key| state.entries.remove(&key)) else {
+                break;
+            };
             if let Ok(face) = entry.value {
                 let stats = face.stats();
                 let resident = face.resident_stats();

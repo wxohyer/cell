@@ -881,8 +881,7 @@ impl Menu {
             depth: usize,
         ) -> Vec<crate::SemanticsNode> {
             let mut nodes = Vec::new();
-            while rows.peek().is_some_and(|(level, _)| *level >= depth) {
-                let (level, mut node) = rows.next().unwrap();
+            while let Some((level, mut node)) = rows.next_if(|(level, _)| *level >= depth) {
                 node.children = nest(rows, level + 1);
                 nodes.push(node);
             }

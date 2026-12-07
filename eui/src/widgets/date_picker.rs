@@ -507,7 +507,7 @@ impl DatePicker {
     }
 
     fn date_for_cell(&self, index: usize) -> Option<DateValue> {
-        let first = DateValue::from_ymd(self.panel_year, self.panel_month, 1).unwrap();
+        let first = DateValue::from_ymd(self.panel_year, self.panel_month, 1)?;
         let offset = weekday_monday_zero(first) as i32;
         add_days(first, index as i32 - offset)
     }

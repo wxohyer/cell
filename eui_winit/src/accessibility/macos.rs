@@ -25,6 +25,10 @@ const ROOT: NodeId = NodeId(0);
 type ActionQueue = Arc<Mutex<Vec<ActionRequest>>>;
 type InitialTree = Arc<Mutex<InitialState>>;
 
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 enum InitialSnapshot {
     Source(ConversionSnapshot),
     Converted(TreeUpdate),
@@ -111,7 +115,7 @@ struct HostWake {
 impl HostWake {
     fn request(&self, window: &Weak<Window>) {
         if let Some(window) = window.upgrade() {
-            if let Some(proxy) = self.proxy.lock().unwrap().as_ref() {
+            if let Some(proxy) = lock_or_recover(&self.proxy).as_ref() {
                 let _ = proxy.send_event(crate::HostUserEvent::Accessibility(window.id()));
             } else {
                 window.request_redraw();
@@ -129,7 +133,7 @@ impl ActivationHandler for Activation {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
         self.requested.store(true, Ordering::Release);
         self.wake.request(&self.window);
-        let tree = self.initial_tree.lock().unwrap().tree_for_activation();
+        let tree = lock_or_recover(&self.initial_tree).tree_for_activation();
         log::debug!(target: "cell_host_trace", "AX initial tree ready={} nodes={}", tree.is_some(), tree.as_ref().map_or(0, |tree| tree.nodes.len()));
         tree
     }
@@ -141,7 +145,7 @@ struct Actions {
 }
 impl ActionHandler for Actions {
     fn do_action(&mut self, request: ActionRequest) {
-        self.queue.lock().unwrap().push(request);
+        lock_or_recover(&self.queue).push(request);
         self.wake.request(&self.window);
     }
 }
@@ -197,10 +201,10 @@ impl MacAccessibility {
         })
     }
     pub fn set_event_loop_proxy(&self, proxy: EventLoopProxy<crate::HostUserEvent>) {
-        *self.wake.proxy.lock().unwrap() = Some(proxy);
+        *lock_or_recover(&self.wake.proxy) = Some(proxy);
     }
     pub fn needs_frame(&self) -> bool {
-        self.requested.load(Ordering::Acquire) || !self.actions.lock().unwrap().is_empty()
+        self.requested.load(Ordering::Acquire) || !lock_or_recover(&self.actions).is_empty()
     }
     pub fn observe_input(&mut self, event: &WindowEvent) {
         if let WindowEvent::Focused(focused) = event
@@ -210,11 +214,11 @@ impl MacAccessibility {
         }
     }
     pub fn take_actions(&mut self) -> Vec<SemanticsActionRequest> {
-        let actions = std::mem::take(&mut *self.actions.lock().unwrap());
+        let actions = std::mem::take(&mut *lock_or_recover(&self.actions));
         if actions.is_empty() {
             return Vec::new();
         }
-        let initial = self.initial_tree.lock().unwrap();
+        let initial = lock_or_recover(&self.initial_tree);
         actions
             .into_iter()
             .filter_map(|request| initial.mapping.action(request))
@@ -228,7 +232,7 @@ impl MacAccessibility {
         self.active |= full;
         let title = self.window.title();
         let scale = self.window.scale_factor();
-        let mut initial = self.initial_tree.lock().unwrap();
+        let mut initial = lock_or_recover(&self.initial_tree);
         if !self.active {
             // Keep the latest coherent semantics for the synchronous native
             // activation callback without converting and cloning a native tree

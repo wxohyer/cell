@@ -5,6 +5,10 @@ use winit::window::Window;
 
 type Completions = Arc<Mutex<Vec<ClipboardCompletion>>>;
 
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub(super) struct HostClipboard {
     completions: Completions,
     #[cfg(not(target_arch = "wasm32"))]
@@ -26,10 +30,10 @@ impl HostClipboard {
     }
 
     pub fn has_completions(&self) -> bool {
-        !self.completions.lock().unwrap().is_empty()
+        !lock_or_recover(&self.completions).is_empty()
     }
     pub fn take_completions(&mut self) -> Vec<ClipboardCompletion> {
-        std::mem::take(&mut *self.completions.lock().unwrap())
+        std::mem::take(&mut *lock_or_recover(&self.completions))
     }
     pub fn collect_commands(&mut self, input: &mut input::InputManager) {
         let _ = input;
@@ -74,19 +78,13 @@ impl HostClipboard {
                     }
                     .map_err(|error| ClipboardFailure::Platform(error.to_string()))
                 });
-            self.completions
-                .lock()
-                .unwrap()
-                .push(request.completion(result));
+            lock_or_recover(&self.completions).push(request.completion(result));
             window.request_redraw();
         }
         #[cfg(target_arch = "wasm32")]
         {
             if self.web.take_write_receipt(&request) {
-                self.completions
-                    .lock()
-                    .unwrap()
-                    .push(request.completion(Ok(None)));
+                lock_or_recover(&self.completions).push(request.completion(Ok(None)));
                 window.request_redraw();
             } else {
                 web::execute(request, window, &self.completions);
@@ -356,7 +354,7 @@ mod web {
                 Err(error) => Err(error),
             };
             if let (Some(queue), Some(window)) = (queue.upgrade(), window.upgrade()) {
-                queue.lock().unwrap().push(request.completion(result));
+                lock_or_recover(&queue).push(request.completion(result));
                 window.request_redraw();
             }
         });

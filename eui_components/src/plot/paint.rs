@@ -42,9 +42,9 @@ impl Plot {
         let ys = ticks(self.view.y, rect.height() as f64);
         r.push_clip(rect);
         for x in &xs {
-            let p = self
-                .world_to_screen(PlotPoint::new(*x, self.view.y[0]))
-                .unwrap();
+            let Some(p) = self.world_to_screen(PlotPoint::new(*x, self.view.y[0])) else {
+                continue;
+            };
             r.draw_polyline(
                 &[Vec2::new(p.x, rect.min.y), Vec2::new(p.x, rect.max.y)],
                 StrokeStyle::new(self.style.grid, 1.),
@@ -52,29 +52,27 @@ impl Plot {
             );
         }
         for y in &ys {
-            let p = self
-                .world_to_screen(PlotPoint::new(self.view.x[0], *y))
-                .unwrap();
+            let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], *y)) else {
+                continue;
+            };
             r.draw_polyline(
                 &[Vec2::new(rect.min.x, p.y), Vec2::new(rect.max.x, p.y)],
                 StrokeStyle::new(self.style.grid, 1.),
                 false,
             );
         }
-        if self.view.x[0] <= 0. && self.view.x[1] >= 0. {
-            let p = self
-                .world_to_screen(PlotPoint::new(0., self.view.y[0]))
-                .unwrap();
+        if self.view.x[0] <= 0. && self.view.x[1] >= 0.
+            && let Some(p) = self.world_to_screen(PlotPoint::new(0., self.view.y[0]))
+        {
             r.draw_polyline(
                 &[Vec2::new(p.x, rect.min.y), Vec2::new(p.x, rect.max.y)],
                 StrokeStyle::new(self.style.axis, 1.4),
                 false,
             );
         }
-        if self.view.y[0] <= 0. && self.view.y[1] >= 0. {
-            let p = self
-                .world_to_screen(PlotPoint::new(self.view.x[0], 0.))
-                .unwrap();
+        if self.view.y[0] <= 0. && self.view.y[1] >= 0.
+            && let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], 0.))
+        {
             r.draw_polyline(
                 &[Vec2::new(rect.min.x, p.y), Vec2::new(rect.max.x, p.y)],
                 StrokeStyle::new(self.style.axis, 1.4),
@@ -153,10 +151,10 @@ impl Plot {
                     }
                 }
                 PlotAnnotation::Vertical { x, label, color } => {
-                    if *x >= self.view.x[0] && *x <= self.view.x[1] {
-                        let p = self
-                            .world_to_screen(PlotPoint::new(*x, self.view.y[0]))
-                            .unwrap();
+                    if *x >= self.view.x[0]
+                        && *x <= self.view.x[1]
+                        && let Some(p) = self.world_to_screen(PlotPoint::new(*x, self.view.y[0]))
+                    {
                         r.draw_polyline(
                             &[Vec2::new(p.x, rect.min.y), Vec2::new(p.x, rect.max.y)],
                             StrokeStyle::new(color.with_alpha(130), 1.),
@@ -172,10 +170,10 @@ impl Plot {
                     }
                 }
                 PlotAnnotation::Horizontal { y, label, color } => {
-                    if *y >= self.view.y[0] && *y <= self.view.y[1] {
-                        let p = self
-                            .world_to_screen(PlotPoint::new(self.view.x[0], *y))
-                            .unwrap();
+                    if *y >= self.view.y[0]
+                        && *y <= self.view.y[1]
+                        && let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], *y))
+                    {
                         r.draw_polyline(
                             &[Vec2::new(rect.min.x, p.y), Vec2::new(rect.max.x, p.y)],
                             StrokeStyle::new(color.with_alpha(130), 1.),
@@ -215,13 +213,13 @@ impl Plot {
                 0f64.clamp(self.view.x[0], self.view.x[1]),
                 0f64.clamp(self.view.y[0], self.view.y[1]),
             ))
-            .unwrap();
+            .unwrap_or(Vec2::new(rect.min.x, rect.max.y));
         let tick_y = if on_axes { axis.y } else { rect.max.y };
         let tick_x = if on_axes { axis.x } else { rect.min.x };
         for x in xs {
-            let p = self
-                .world_to_screen(PlotPoint::new(x, self.view.y[0]))
-                .unwrap();
+            let Some(p) = self.world_to_screen(PlotPoint::new(x, self.view.y[0])) else {
+                continue;
+            };
             r.draw_polyline_aa(
                 &[Vec2::new(p.x, tick_y - 3.), Vec2::new(p.x, tick_y + 3.)],
                 StrokeStyle::new(self.style.axis, 1.),
@@ -255,9 +253,9 @@ impl Plot {
             {
                 continue;
             }
-            let p = self
-                .world_to_screen(PlotPoint::new(self.view.x[0], y))
-                .unwrap();
+            let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], y)) else {
+                continue;
+            };
             r.draw_polyline_aa(
                 &[Vec2::new(tick_x - 3., p.y), Vec2::new(tick_x + 3., p.y)],
                 StrokeStyle::new(self.style.axis, 1.),

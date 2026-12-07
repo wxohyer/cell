@@ -148,36 +148,28 @@ impl ViewportTools {
         self.overlay
             .children()
             .find(|widget| widget.id() == self.layer_id)
-            .unwrap()
-            .as_any()
-            .downcast_ref()
-            .unwrap()
+            .and_then(|widget| widget.as_any().downcast_ref())
+            .expect("ViewportTools invariant: owned tool AnchorPanel missing")
     }
     fn layer_mut(&mut self) -> &mut AnchorPanel {
         self.overlay
             .child_mut(self.layer_id)
-            .unwrap()
-            .as_any_mut()
-            .downcast_mut()
-            .unwrap()
+            .and_then(|widget| widget.as_any_mut().downcast_mut())
+            .expect("ViewportTools invariant: owned tool AnchorPanel missing")
     }
     pub fn panel(&self) -> &FloatingToolPanel {
         self.layer()
             .children()
             .find(|widget| widget.id() == self.panel_id)
-            .unwrap()
-            .as_any()
-            .downcast_ref()
-            .unwrap()
+            .and_then(|widget| widget.as_any().downcast_ref())
+            .expect("ViewportTools invariant: primary FloatingToolPanel missing")
     }
     pub fn panel_mut(&mut self) -> &mut FloatingToolPanel {
         let id = self.panel_id;
         self.layer_mut()
             .child_mut(id)
-            .unwrap()
-            .as_any_mut()
-            .downcast_mut()
-            .unwrap()
+            .and_then(|widget| widget.as_any_mut().downcast_mut())
+            .expect("ViewportTools invariant: primary FloatingToolPanel missing")
     }
     pub fn secondary_panel(&self, id: WidgetId) -> Option<&FloatingToolPanel> {
         if !self.secondary_panels.contains(&id) {
@@ -224,10 +216,9 @@ impl ViewportTools {
             // Existing bounds have already passed positioned-layout validation.
             let _ = self.panel_mut().set_viewport(content, bounds, generation);
             for id in self.secondary_panels.clone() {
-                let _ = self
-                    .secondary_panel_mut(id)
-                    .unwrap()
-                    .set_viewport(content, bounds, generation);
+                if let Some(panel) = self.secondary_panel_mut(id) {
+                    let _ = panel.set_viewport(content, bounds, generation);
+                }
             }
         }
     }
@@ -243,7 +234,9 @@ impl ViewportTools {
         let slot = panel.anchor_slot();
         self.layer_mut().set_slot(panel_id, slot)?;
         for id in self.secondary_panels.clone() {
-            let panel = self.secondary_panel_mut(id).unwrap();
+            let Some(panel) = self.secondary_panel_mut(id) else {
+                continue;
+            };
             panel.set_viewport(content_id, rect, generation)?;
             let slot = panel.anchor_slot();
             self.layer_mut().set_slot(id, slot)?;

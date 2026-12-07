@@ -124,3 +124,172 @@ pub fn item_state(state: ProjectEntryState) -> ProjectExplorerItemState {
         ProjectEntryState::Error => ProjectExplorerItemState::Error,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use cell_project::ProjectEntrySnapshot;
+    use db::{AssetId, AssetPath, ProjectId};
+
+    fn sample_entry(
+        key: ProjectEntryRef,
+        parent: Option<ProjectEntryRef>,
+        display_name: &str,
+        relative_path: Option<&str>,
+        kind: ProjectEntryKind,
+        state: ProjectEntryState,
+    ) -> ProjectEntrySnapshot {
+        ProjectEntrySnapshot {
+            key,
+            parent,
+            display_name: display_name.to_owned(),
+            relative_path: relative_path.map(|p| AssetPath::new(p).unwrap()),
+            kind,
+            state,
+        }
+    }
+
+    #[test]
+    fn entry_key_formats_project_folder_and_asset() {
+        let mut ids = SequenceIdGenerator::new(1);
+        let project_id = ids.generate::<ProjectId>();
+        let asset_id = ids.generate::<AssetId>();
+        assert_eq!(
+            entry_key(&ProjectEntryRef::Project { id: project_id }),
+            project_id.to_string()
+        );
+        assert_eq!(
+            entry_key(&ProjectEntryRef::Folder {
+                path: AssetPath::new("scenes/intro").unwrap(),
+            }),
+            "folder:scenes/intro"
+        );
+        assert_eq!(
+            entry_key(&ProjectEntryRef::Asset { id: asset_id }),
+            asset_id.to_string()
+        );
+    }
+
+    #[test]
+    fn item_kind_and_secondary_label_map_builtin_and_custom_assets() {
+        assert_eq!(
+            item_kind(&ProjectEntryKind::Asset {
+                asset_kind: AssetKind::Custom("ui".into()),
+            }),
+            ProjectExplorerItemKind::UiDocument
+        );
+        assert_eq!(
+            item_kind(&ProjectEntryKind::Asset {
+                asset_kind: AssetKind::Custom("code".into()),
+            }),
+            ProjectExplorerItemKind::Code
+        );
+        assert_eq!(
+            item_kind(&ProjectEntryKind::Asset {
+                asset_kind: AssetKind::Presentation,
+            }),
+            ProjectExplorerItemKind::Document
+        );
+        assert_eq!(
+            secondary_label(&ProjectEntryKind::Asset {
+                asset_kind: AssetKind::Custom("blueprint_function_package".into()),
+            }),
+            Some("函数包")
+        );
+        assert_eq!(
+            secondary_label(&ProjectEntryKind::Asset {
+                asset_kind: AssetKind::Custom("other".into()),
+            }),
+            Some("Custom")
+        );
+        assert_eq!(secondary_label(&ProjectEntryKind::Folder), None);
+    }
+
+    #[test]
+    fn explorer_model_enforces_writable_vs_readonly_capabilities_matrix() {
+        let mut ids = SequenceIdGenerator::new(10);
+        let project_id = ids.generate::<ProjectId>();
+        let root_ref = ProjectEntryRef::Project { id: project_id };
+        let folder_ref = ProjectEntryRef::Folder {
+            path: AssetPath::new("assets").unwrap(),
+        };
+        let writable_asset_ref = ProjectEntryRef::Asset {
+            id: ids.generate::<AssetId>(),
+        };
+        let readonly_asset_ref = ProjectEntryRef::Asset {
+            id: ids.generate::<AssetId>(),
+        };
+
+        let snapshot = ProjectExplorerSnapshot {
+            project_id,
+            generation: 7,
+            entries: vec![
+                sample_entry(
+                    root_ref.clone(),
+                    None,
+                    "Demo",
+                    None,
+                    ProjectEntryKind::ProjectRoot,
+                    ProjectEntryState::Clean,
+                ),
+                sample_entry(
+                    folder_ref.clone(),
+                    Some(root_ref.clone()),
+                    "assets",
+                    Some("assets"),
+                    ProjectEntryKind::Folder,
+                    ProjectEntryState::Clean,
+                ),
+                sample_entry(
+                    writable_asset_ref.clone(),
+                    Some(folder_ref.clone()),
+                    "main.scene",
+                    Some("assets/main.scene"),
+                    ProjectEntryKind::Asset {
+                        asset_kind: AssetKind::Scene,
+                    },
+                    ProjectEntryState::Dirty,
+                ),
+                sample_entry(
+                    readonly_asset_ref.clone(),
+                    Some(folder_ref.clone()),
+                    "locked.doc",
+                    Some("assets/locked.doc"),
+                    ProjectEntryKind::Asset {
+                        asset_kind: AssetKind::Document,
+                    },
+                    ProjectEntryState::ReadOnly,
+                ),
+            ],
+        };
+
+        let model = explorer_model(
+            &snapshot,
+            ProjectHistoryState {
+                can_undo: true,
+                can_redo: false,
+                undo_len: 1,
+                redo_len: 0,
+            },
+        );
+        assert_eq!(model.generation, 7);
+        assert!(model.can_undo);
+        assert!(!model.can_redo);
+        assert_eq!(model.items.len(), 4);
+
+        let root = &model.items[0].capabilities;
+        assert!(root.create && !root.rename && !root.delete && !root.duplicate && !root.open);
+
+        let folder = &model.items[1].capabilities;
+        assert!(folder.create && folder.rename && folder.delete && !folder.open && !folder.duplicate);
+
+        let asset = &model.items[2].capabilities;
+        assert!(!asset.create && asset.open && asset.rename && asset.duplicate && asset.delete);
+        assert_eq!(model.items[2].state, ProjectExplorerItemState::Dirty);
+
+        let ro = &model.items[3].capabilities;
+        assert!(ro.open && !ro.create && !ro.rename && !ro.duplicate && !ro.delete);
+        assert_eq!(model.items[3].state, ProjectExplorerItemState::ReadOnly);
+    }
+}

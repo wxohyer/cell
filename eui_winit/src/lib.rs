@@ -238,6 +238,7 @@ pub enum WindowTitleBarStyle {
 #[derive(Clone, Debug)]
 pub struct WindowSpec {
     pub title: String,
+    pub app_name: Option<String>,
     pub initial_size: (u32, u32),
     pub min_size: (u32, u32),
     pub position: Option<(i32, i32)>,
@@ -250,6 +251,7 @@ impl WindowSpec {
     pub fn new(title: impl Into<String>, initial_size: (u32, u32)) -> Self {
         Self {
             title: title.into(),
+            app_name: None,
             initial_size,
             min_size: (640, 480),
             position: None,
@@ -262,6 +264,26 @@ impl WindowSpec {
                 a: 1.0,
             },
         }
+    }
+
+    /// Sets the application display name used in native menus and startup diagnostics.
+    pub fn with_app_name(mut self, name: impl Into<String>) -> Self {
+        self.app_name = Some(name.into());
+        self
+    }
+
+    /// Returns the effective application display name, falling back to the window title.
+    pub fn effective_app_name(&self) -> &str {
+        if let Some(name) = self.app_name.as_deref().map(str::trim)
+            && !name.is_empty()
+        {
+            return name;
+        }
+        let title = self.title.trim();
+        if !title.is_empty() {
+            return title;
+        }
+        "Cell Workbench"
     }
 
     /// Sets a desktop window icon from unpremultiplied RGBA8 pixels.
@@ -832,6 +854,8 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         .accessibility
         .set_event_loop_proxy(accessibility_proxy.clone());
     #[cfg(target_os = "macos")]
+    let app_name = spec.effective_app_name().to_owned();
+    #[cfg(target_os = "macos")]
     let mut native_menu_groups = state.app.native_menu_groups();
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
@@ -922,7 +946,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             #[cfg(target_os = "macos")]
             with_live_native_menu(native_menu_retired, || {
                 if native_menu.is_none() && !native_menu_groups.is_empty() {
-                    match install_macos_menu(&native_menu_groups) {
+                    match install_macos_menu(&app_name, &native_menu_groups) {
                         Ok(menu) => native_menu = Some(menu),
                         Err(error) => log::error!("failed to install macOS application menu: {error}"),
                     }
@@ -973,7 +997,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     native_menu = if native_menu_groups.is_empty() {
                         None
                     } else {
-                        match install_macos_menu(&native_menu_groups) {
+                        match install_macos_menu(&app_name, &native_menu_groups) {
                             Ok(menu) => Some(menu),
                             Err(error) => {
                                 log::error!("failed to refresh macOS application menu: {error}");
@@ -1042,6 +1066,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             scheduler: FrameScheduler::default(),
         },
     )]);
+    #[cfg(target_os = "macos")]
+    let app_name = spec.effective_app_name().to_owned();
     #[cfg(target_os = "macos")]
     let mut native_menu_groups = windows
         .get(&primary_window)
@@ -1239,7 +1265,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             #[cfg(target_os = "macos")]
             with_live_native_menu(native_menu_retired, || {
                 if native_menu.is_none() && !native_menu_groups.is_empty() {
-                    match install_macos_menu(&native_menu_groups) {
+                    match install_macos_menu(&app_name, &native_menu_groups) {
                         Ok(menu) => native_menu = Some(menu),
                         Err(error) => log::error!("failed to install macOS application menu: {error}"),
                     }
@@ -1305,7 +1331,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                         native_menu = if native_menu_groups.is_empty() {
                             None
                         } else {
-                            match install_macos_menu(&native_menu_groups) {
+                            match install_macos_menu(&app_name, &native_menu_groups) {
                                 Ok(menu) => Some(menu),
                                 Err(error) => {
                                     log::error!("failed to refresh macOS application menu: {error}");
@@ -1393,11 +1419,14 @@ fn install_native_menu_event_handler(event_loop: &EventLoop<HostUserEvent>) {
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos_menu(groups: &[NativeMenuGroup]) -> anyhow::Result<muda::Menu> {
+fn install_macos_menu(
+    app_name: &str,
+    groups: &[NativeMenuGroup],
+) -> anyhow::Result<muda::Menu> {
     use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
     let menu = Menu::new();
-    let application = Submenu::new("Cell Workbench", true);
+    let application = Submenu::new(app_name, true);
     application.append(&PredefinedMenuItem::about(None, None))?;
     application.append(&PredefinedMenuItem::separator())?;
     application.append(&PredefinedMenuItem::services(None))?;
@@ -1948,6 +1977,7 @@ mod web {
 
             let slot = Rc::clone(&self.state);
             let clear_color = self.spec.clear_color;
+            let app_name = self.spec.effective_app_name().to_owned();
             let wake = application_waker(self.proxy.clone(), window.id());
             let disposed = Rc::clone(&self.disposed);
             let init_pending = Rc::clone(&self.init_pending);
@@ -1999,7 +2029,7 @@ mod web {
                     Err(error) => {
                         if !disposed.get() {
                             log::error!("failed to initialize EUI browser host: {error}");
-                            show_startup_error(&error);
+                            show_startup_error(&app_name, &error);
                         }
                     }
                 }
@@ -2279,9 +2309,9 @@ mod web {
         ))
     }
 
-    fn show_startup_error(error: &anyhow::Error) {
+    fn show_startup_error(app_name: &str, error: &anyhow::Error) {
         show_runtime_error(&format!(
-            "Cell Workbench Web initialization failed\n\n{error}\n\n\
+            "{app_name} Web initialization failed\n\n{error}\n\n\
              This browser must support WebGPU or WebGL2."
         ));
     }
@@ -5182,6 +5212,21 @@ mod tests {
         let spec = WindowSpec::new("Aux", (800, 600)).with_position(120, 80);
         assert_eq!(spec.position, Some((120, 80)));
         assert_eq!(spec.initial_size, (800, 600));
+    }
+
+    #[test]
+    fn window_spec_effective_app_name_falls_back_cleanly() {
+        let explicit = WindowSpec::new("Editor", (800, 600)).with_app_name("Custom Studio");
+        assert_eq!(explicit.effective_app_name(), "Custom Studio");
+
+        let from_title = WindowSpec::new("My Workbench", (800, 600));
+        assert_eq!(from_title.effective_app_name(), "My Workbench");
+
+        let blank_explicit = WindowSpec::new("My Workbench", (800, 600)).with_app_name("   ");
+        assert_eq!(blank_explicit.effective_app_name(), "My Workbench");
+
+        let fallback = WindowSpec::new("   ", (800, 600));
+        assert_eq!(fallback.effective_app_name(), "Cell Workbench");
     }
 
     #[test]

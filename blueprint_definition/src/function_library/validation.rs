@@ -774,8 +774,6 @@ impl ExactCallableRef {
                             | BUFFER_WASM_PROFILE
                             | TYPED_WASM_PROFILE
                             | HOST_TASK_WASM_PROFILE
-                            | PUBLIC_NUMBER_TASK_WASM_PROFILE
-                            | ANIMATOR_TASK_WASM_PROFILE
                             | SYNC_NUMBER_WASM_PROFILE
                             | SYNC_NUMBER_ERRORS_WASM_PROFILE
                     )
@@ -908,67 +906,6 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
             "named fields require a typed profile; scalar/buffer reject them",
         ));
     }
-    if profile == ANIMATOR_TASK_WASM_PROFILE {
-        let read = function.capabilities == ["animator.get_phase"]
-            && function.inputs.is_empty()
-            && function.outputs.len() == 1;
-        let seek = function.capabilities == ["animator.seek"]
-            && function.inputs.len() == 1
-            && function.outputs.is_empty();
-        if !(read || seek)
-            || function.call_kind != CallableKind::Task
-            || function.effect != CallableEffect::Write
-            || function.host_context
-                != Some(HostContextSpec::BoundObject {
-                    object_kind: HostContextObjectKind::Animator,
-                })
-            || function.query_epoch != QueryEpoch::None
-            || function.state_model != CallableStateModel::Invocation
-            || !function.parameters.is_empty()
-            || !function.errors.is_empty()
-            || function
-                .inputs
-                .iter()
-                .chain(&function.outputs)
-                .any(|p| p.value_type != ScalarType::Number)
-        {
-            return Err(reject(
-                LibraryErrorCode::InvalidImplementation,
-                "implementation.profile",
-                "Animator Task requires exact read or seek Number contract",
-            ));
-        }
-        return Ok(());
-    }
-    if profile == PUBLIC_NUMBER_TASK_WASM_PROFILE {
-        let read = function.capabilities == ["ui.public_property.read"]
-            && function.inputs.is_empty()
-            && function.outputs.len() == 1;
-        let write = function.capabilities == ["ui.public_property.write"]
-            && function.inputs.len() == 1
-            && function.outputs.is_empty();
-        if !(read || write)
-            || function.call_kind != CallableKind::Task
-            || function.effect != CallableEffect::Write
-            || function.query_epoch != QueryEpoch::None
-            || function.state_model != CallableStateModel::Invocation
-            || function.host_context != Some(HostContextSpec::UiPublicPropertyNumber)
-            || !function.parameters.is_empty()
-            || !function.errors.is_empty()
-            || function
-                .inputs
-                .iter()
-                .chain(&function.outputs)
-                .any(|p| p.value_type != ScalarType::Number)
-        {
-            return Err(reject(
-                LibraryErrorCode::InvalidImplementation,
-                "implementation.profile",
-                "public Number guest requires exact once-only read or write Task",
-            ));
-        }
-        return Ok(());
-    }
     if profile == HOST_TASK_WASM_PROFILE {
         if function.call_kind != CallableKind::Task
             || function.effect != CallableEffect::Compute
@@ -996,12 +933,7 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
     }
     if !matches!(
         profile,
-        SCALAR_WASM_PROFILE
-            | BUFFER_WASM_PROFILE
-            | TYPED_WASM_PROFILE
-            | HOST_TASK_WASM_PROFILE
-            | PUBLIC_NUMBER_TASK_WASM_PROFILE
-            | ANIMATOR_TASK_WASM_PROFILE
+        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE | HOST_TASK_WASM_PROFILE
     ) || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()

@@ -387,15 +387,8 @@ fn fixture_model_async(
                 contract_version: "1.0.0".into(),
                 contract_digest: digest.clone(),
             },
-            implementation: if asynchronous {
-                ImplementationRef::Wasm {
-                    package_digest: format!("sha256:{}", "c".repeat(64)),
-                    module_digest: format!("sha256:{}", "d".repeat(64)),
-                    entry_key: if id == "read" { 0 } else { 1 },
-                    abi_version: 1,
-                    profile: ANIMATOR_TASK_WASM_PROFILE.into(),
-                }
-            } else {
+            implementation: {
+                let _ = asynchronous;
                 ImplementationRef::Builtin {
                     implementation_release: "bound-runtime-test-1".into(),
                     targets: vec![LibraryTarget::Native, LibraryTarget::Web],
@@ -1888,6 +1881,3 @@ fn animator_context_shared_bound_stamp_is_reserved_as_a_combined_pair() {
         LibraryCallErrorKind::Budget
     );
 }
-
-#[path = "library_animator_task_tests.rs"]
-mod animator_task_tests;

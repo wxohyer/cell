@@ -235,28 +235,9 @@ impl CompiledLibraryCall {
                 && matches!(reference.implementation, ImplementationRef::Builtin { .. })
                 && spec.call_kind == CallableKind::Function
                 && matches!(spec.effect, CallableEffect::Query | CallableEffect::Write) => {}
-            (
-                Some(HostContextSpec::BoundObject {
-                    object_kind: HostContextObjectKind::Animator,
-                }),
-                Some(_),
-                None,
-            ) if type_source.is_none()
-                && spec.call_kind == CallableKind::Task
-                && spec.effect == CallableEffect::Write
-                && matches!(
-                    &reference.implementation,
-                    ImplementationRef::Wasm { profile, .. }
-                        if profile == ANIMATOR_TASK_WASM_PROFILE
-                ) => {}
             (Some(HostContextSpec::UiPublicPropertyNumber), None, Some(_))
                 if type_source.is_none()
-                    && (matches!(reference.implementation, ImplementationRef::Builtin { .. })
-                        || matches!(
-                            &reference.implementation,
-                            ImplementationRef::Wasm { profile, .. }
-                                if profile == PUBLIC_NUMBER_TASK_WASM_PROFILE
-                        )) => {}
+                    && matches!(reference.implementation, ImplementationRef::Builtin { .. }) => {}
             _ => {
                 return Err(bad(
                     "bound context requires one scalar Builtin Function target".into(),

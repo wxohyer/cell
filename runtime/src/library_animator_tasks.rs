@@ -2,9 +2,7 @@
 //! short borrowed object proof from the current registry/plan at a safe point.
 use crate::*;
 use blueprint::*;
-use blueprint_definition::function_library::{
-    ANIMATOR_TASK_WASM_PROFILE, HostContextObjectKind, HostContextSpec, ImplementationRef,
-};
+use blueprint_definition::function_library::{HostContextObjectKind, HostContextSpec};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -66,12 +64,12 @@ fn protocol(message: &'static str) -> LibraryCallError {
     )
 }
 fn allowed(binding: &CompiledLibraryCall) -> bool {
-    matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,abi_version:1,..} if profile==ANIMATOR_TASK_WASM_PROFILE)
-        && binding.spec().host_context
-            == Some(HostContextSpec::BoundObject {
-                object_kind: HostContextObjectKind::Animator,
-            })
-        && binding.is_task()
+    let _ = (
+        binding,
+        HostContextObjectKind::Animator,
+        HostContextSpec::UiPublicPropertyNumber,
+    );
+    false
 }
 fn same_plan(a: &InstanceBindingPlan, b: &InstanceBindingPlan) -> bool {
     a.binding_owner == b.binding_owner

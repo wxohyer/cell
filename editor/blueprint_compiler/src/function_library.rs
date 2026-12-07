@@ -417,38 +417,8 @@ pub fn resolve_call(
     }
     let call = if actual.host_context.is_some() {
         // Entry validation already closes the exact profile contract; only this
-        // public endpoint Task may cross the external Host context boundary.
-        let external_public_number = actual.host_context
-            == Some(HostContextSpec::UiPublicPropertyNumber)
-            && matches!(
-                property.context_target,
-                Some(blueprint_definition::LibraryContextTarget::PublicInterface { .. })
-            )
-            && entry.package_source.is_some()
-            && matches!(
-                &reference.implementation,
-                ImplementationRef::Wasm { profile, .. }
-                    if profile == PUBLIC_NUMBER_TASK_WASM_PROFILE
-            );
-        let external_animator = actual.host_context
-            == Some(HostContextSpec::BoundObject {
-                object_kind: HostContextObjectKind::Animator,
-            })
-            && matches!(
-                property.context_target,
-                Some(blueprint_definition::LibraryContextTarget::Binding { .. })
-            )
-            && entry.package_source.is_some()
-            && matches!(
-                &reference.implementation,
-                ImplementationRef::Wasm { profile, .. }
-                    if profile == ANIMATOR_TASK_WASM_PROFILE
-            );
-        if !matches!(reference.implementation, ImplementationRef::Builtin { .. })
-            && !external_public_number
-            && !external_animator
-        {
-            return Err("绑定对象上下文仅支持可信内置函数或精确受控外部 Task".into());
+        if !matches!(reference.implementation, ImplementationRef::Builtin { .. }) {
+            return Err("绑定对象上下文仅支持可信内置函数或 cell.node.v2 扩展节点".into());
         }
         definition
             .validate_library_context_target(property)

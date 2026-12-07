@@ -267,3 +267,41 @@ fn value_drag_cancel_and_stale_lease_never_commit() {
         assert!(view(&runtime).gesture.is_none());
     }
 }
+
+#[test]
+fn escape_cancels_captured_drag_before_release_in_same_input_batch() {
+    for split_key_frame in [false, true] {
+        let (views, mut runtime, graph, node) = fixture(true, 1.);
+        let original = graph.node(node).unwrap().position;
+        let point = value_point(&views, &graph, node);
+        let mut input = UiInputCollector::default();
+        input.pointer_moved(point);
+        input.primary_pressed();
+        frame(&mut runtime, &mut input);
+        input.pointer_moved(point + Vec2::new(50., 20.));
+        frame(&mut runtime, &mut input);
+        assert!(view(&runtime).escape_cancels_pointer_capture());
+
+        input.key_input(input::UiInputKey::Escape, true, false);
+        input.key_input(input::UiInputKey::Escape, false, false);
+        if !split_key_frame {
+            input.primary_released();
+        }
+        let output = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+        assert!(output.ui_events.iter().any(|record| matches!(
+            &record.event.kind,
+            UiEventKind::Pointer(pointer) if pointer.kind == eui::PointerEventKind::Cancel
+        )));
+        if split_key_frame {
+            input.primary_released();
+            frame(&mut runtime, &mut input);
+        }
+
+        assert!(!view(&runtime).escape_cancels_pointer_capture());
+        assert_eq!(
+            view(&runtime).node_position(graph.node(node).unwrap()),
+            original
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+}

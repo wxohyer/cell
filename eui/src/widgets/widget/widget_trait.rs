@@ -131,6 +131,11 @@ impl WidgetInvalidation {
 /// 具体控件拥有自身展示和临时交互状态；Scene 统一管理路径、焦点、捕获与浮层栈。
 /// 用户结果通过 UiAction 交付宿主，作品确认、历史与持久化不由 Widget 接管。
 pub trait Widget: Any {
+    /// Escape cancels this widget's active pointer capture before keyboard focus routing.
+    fn escape_cancels_pointer_capture(&self) -> bool {
+        false
+    }
+
     /// 返回具体 Rust 类型名，供诊断与导出节点命名。
     fn type_name(&self) -> &'static str {
         std::any::type_name::<Self>()

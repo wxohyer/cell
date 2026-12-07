@@ -2643,6 +2643,14 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
     r.draw_text(p, s, color(), size, None);
 }
 impl Widget for View {
+    fn escape_cancels_pointer_capture(&self) -> bool {
+        matches!(self.gesture, Some(Gesture::Node { .. }))
+            || self
+                .deferred_drag
+                .as_ref()
+                .is_some_and(|drag| !drag.released)
+    }
+
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.event_once_theme = *theme;
         self.event_once_menu.apply_theme(theme);

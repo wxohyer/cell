@@ -64,6 +64,19 @@ use organization_canvas::{
 mod node_search;
 use node_search::NodeSearch;
 
+#[path = "blueprint_surface_input.rs"]
+mod surface_input;
+pub use surface_input::BlueprintInputActions;
+use surface_input::{BlueprintKeyAction, key_action};
+
+#[path = "blueprint_surface_geometry.rs"]
+mod surface_geometry;
+pub use surface_geometry::CanvasGeometry;
+use surface_geometry::{
+    FieldLease, Gesture, NodeValueClick, PaintedCanvas, ReleasedFusion, field_editor_label,
+    sanitize_field_text,
+};
+
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 const MIN_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.min_canvas_zoom;
 const MAX_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.max_canvas_zoom;
@@ -646,78 +659,6 @@ impl State {
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
-}
-/// Host 输入路由提供的画布动作状态，用于接入通用作者快捷操作。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BlueprintInputActions {
-    /// 作者快捷键归应用管理，独立视图夹具保留本地路由。
-    pub author_shortcuts_managed: bool,
-    pub disconnect: bool,
-    /// Input 提供的无歧义修饰键配置；在窄适配器按当前指针事件求值。
-    pub disconnect_modifiers: Option<eui::UiModifiers>,
-    pub confirm: bool,
-    pub cancel: bool,
-    pub delete: bool,
-    pub navigate_up: bool,
-    pub navigate_down: bool,
-    pub navigate_home: bool,
-    pub navigate_end: bool,
-}
-#[derive(Clone, Copy)]
-enum BlueprintKeyAction {
-    Confirm,
-    Cancel,
-    Delete,
-    NavigateUp,
-    NavigateDown,
-    NavigateHome,
-    NavigateEnd,
-}
-fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
-    let Some(key) = editor_input::key(event) else {
-        return false;
-    };
-    let configured = match action {
-        BlueprintKeyAction::Confirm => s.input_actions.confirm,
-        BlueprintKeyAction::Cancel => s.input_actions.cancel,
-        BlueprintKeyAction::Delete => s.input_actions.delete,
-        BlueprintKeyAction::NavigateUp => s.input_actions.navigate_up,
-        BlueprintKeyAction::NavigateDown => s.input_actions.navigate_down,
-        BlueprintKeyAction::NavigateHome => s.input_actions.navigate_home,
-        BlueprintKeyAction::NavigateEnd => s.input_actions.navigate_end,
-    };
-    if configured {
-        return true;
-    }
-    #[cfg(test)]
-    return matches!(
-        (action, key),
-        (
-            BlueprintKeyAction::Confirm,
-            editor_input::KeyIntent::Confirm
-        ) | (BlueprintKeyAction::Cancel, editor_input::KeyIntent::Cancel)
-            | (BlueprintKeyAction::Delete, editor_input::KeyIntent::Delete)
-            | (
-                BlueprintKeyAction::NavigateUp,
-                editor_input::KeyIntent::NavigateUp
-            )
-            | (
-                BlueprintKeyAction::NavigateDown,
-                editor_input::KeyIntent::NavigateDown
-            )
-            | (
-                BlueprintKeyAction::NavigateHome,
-                editor_input::KeyIntent::NavigateHome
-            )
-            | (
-                BlueprintKeyAction::NavigateEnd,
-                editor_input::KeyIntent::NavigateEnd
-            )
-    );
-    #[cfg(not(test))]
-    let _ = key;
-    #[cfg(not(test))]
-    false
 }
 /// 共享蓝图展示状态的协调句柄，连接作者投影、画布、侧栏和意图队列，不直接写作品。
 impl State {
@@ -3094,209 +3035,6 @@ impl BlueprintViews {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 }
-/// 最近实际绘制的画布来源和相机，作为新手势捕获的屏幕基线。
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PaintedCanvas {
-    context: Option<BlueprintEditContext>,
-    widget: WidgetId,
-    bounds: Rect,
-    origin: Vec2,
-    scale: f32,
-}
-
-/// 绑定作者上下文与展示租约的画布边界、原点和缩放快照。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CanvasGeometry {
-    pub widget: WidgetId,
-    pub bounds: Rect,
-    pub origin: Vec2,
-    pub scale: f32,
-    pub context: BlueprintEditContext,
-    pub lease: u64,
-}
-impl CanvasGeometry {
-    pub fn screen_to_document(self, point: Vec2) -> Option<Vec2> {
-        (self.bounds.width() > 0.
-            && self.bounds.height() > 0.
-            && contains(self.bounds, point)
-            && self.scale.is_finite()
-            && self.scale > 0.)
-            .then(|| (point - self.origin) / self.scale)
-            .filter(|p| p.x.is_finite() && p.y.is_finite())
-    }
-}
-/// 释放反馈仅用于展示，不拥有或重复执行 Command。
-#[derive(Clone, Copy)]
-struct ReleasedFusion {
-    context: BlueprintEditContext,
-    node: NodeId,
-    pin: blueprint_editor::BlueprintPinId,
-    pointer: Vec2,
-    endpoint: Vec2,
-    origin: Vec2,
-    scale: f32,
-    bounds: Rect,
-    elapsed: f32,
-    data_type: blueprint_editor::PinType,
-    edge: (
-        NodeId,
-        blueprint_editor::BlueprintPinId,
-        NodeId,
-        blueprint_editor::BlueprintPinId,
-    ),
-    fixed: Vec2,
-    output_drag: bool,
-}
-impl ReleasedFusion {
-    const MERGE: f32 = 0.22;
-    const HOLD: f32 = 0.06;
-    const FADE: f32 = 0.08;
-    fn matches_edge(
-        self,
-        document: &BlueprintEditor,
-        connection: &blueprint_editor::BlueprintConnection,
-    ) -> bool {
-        connection.from_node == self.edge.0
-            && connection.to_node == self.edge.2
-            && document
-                .node(connection.from_node)
-                .and_then(|n| n.pin_id(connection.from_pin))
-                == Some(self.edge.1)
-            && document
-                .node(connection.to_node)
-                .and_then(|n| n.pin_id(connection.to_pin))
-                == Some(self.edge.3)
-    }
-    fn wire_ends(self) -> (Vec2, Vec2) {
-        if self.output_drag {
-            (self.fixed, self.position())
-        } else {
-            (self.position(), self.fixed)
-        }
-    }
-    fn position(self) -> Vec2 {
-        let t = (self.elapsed / Self::MERGE).clamp(0., 1.);
-        self.pointer.lerp(self.endpoint, 1. - (1. - t).powi(3))
-    }
-    fn opacity(self) -> f32 {
-        1. - ((self.elapsed - Self::MERGE - Self::HOLD) / Self::FADE).clamp(0., 1.)
-    }
-}
-
-/// 值点击在释放时判定，使快速第二次按下仍可转为拖动。
-#[derive(Clone, Copy, Debug)]
-struct NodeValueClick {
-    anchor: Rect,
-    double_click: bool,
-}
-
-#[derive(Clone, Debug)]
-enum Gesture {
-    Node {
-        context: BlueprintEditContext,
-        node: NodeId,
-        start: Vec2,
-        position: Vec2,
-        others: std::collections::BTreeMap<NodeId, Vec2>,
-        pointer: Vec2,
-        origin: Vec2,
-        scale: f32,
-        dragging: bool,
-        value_click: Option<NodeValueClick>,
-    },
-    Wire {
-        context: BlueprintEditContext,
-        node: NodeId,
-        pin: usize,
-        pointer: Vec2,
-        origin: Vec2,
-        scale: f32,
-    },
-    Disconnect {
-        context: BlueprintEditContext,
-        node: NodeId,
-        pin: usize,
-    },
-    DisconnectWire {
-        context: BlueprintEditContext,
-        node: NodeId,
-        pin: usize,
-    },
-}
-impl Gesture {
-    fn context(&self) -> BlueprintEditContext {
-        match self {
-            Self::Node { context, .. }
-            | Self::Wire { context, .. }
-            | Self::Disconnect { context, .. }
-            | Self::DisconnectWire { context, .. } => *context,
-        }
-    }
-}
-/// 单个行内属性编辑冻结的图、节点和字段身份。
-#[derive(Clone, Copy)]
-struct FieldLease {
-    context: BlueprintEditContext,
-    node: NodeId,
-    field: Field,
-}
-
-fn field_editor_label(kind: FieldEditorKind) -> &'static str {
-    match kind {
-        FieldEditorKind::Text => "文本",
-        FieldEditorKind::Integer => "整数",
-        FieldEditorKind::Decimal => "浮点数",
-        FieldEditorKind::NumericList => "数值列表",
-        FieldEditorKind::Color => "颜色 RGBA",
-        FieldEditorKind::Choice => "选择",
-        FieldEditorKind::Boolean => "布尔值",
-        FieldEditorKind::Reference => "声明引用",
-        FieldEditorKind::ReadOnly => "只读",
-        FieldEditorKind::AuthorValue => "结构化值",
-    }
-}
-
-fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
-    match kind {
-        FieldEditorKind::ReadOnly | FieldEditorKind::Reference | FieldEditorKind::AuthorValue => {
-            String::new()
-        }
-        FieldEditorKind::Text | FieldEditorKind::Choice | FieldEditorKind::Boolean => {
-            source.to_owned()
-        }
-        FieldEditorKind::Integer => source
-            .chars()
-            .enumerate()
-            .filter(|(index, character)| {
-                character.is_ascii_digit() || *index == 0 && *character == '-'
-            })
-            .map(|(_, character)| character)
-            .collect(),
-        FieldEditorKind::Decimal => {
-            let mut decimal = false;
-            source
-                .chars()
-                .enumerate()
-                .filter(|(index, character)| {
-                    if *character == '.' && !decimal {
-                        decimal = true;
-                        true
-                    } else {
-                        character.is_ascii_digit() || *index == 0 && *character == '-'
-                    }
-                })
-                .map(|(_, character)| character)
-                .collect()
-        }
-        FieldEditorKind::NumericList | FieldEditorKind::Color => source
-            .chars()
-            .filter(|character| {
-                character.is_ascii_digit()
-                    || matches!(character, '-' | '+' | '.' | ',' | ' ' | '\t')
-            })
-            .collect(),
-    }
-}
 #[derive(Clone, Copy)]
 enum Kind {
     Canvas,
@@ -4573,25 +4311,42 @@ impl View {
         let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
+        let scope = self.state.borrow().group_scope;
+        let cull_margin = (24.0 * scale).max(16.0);
+        let expanded_viewport = Rect::from_min_max(
+            self.bounds.min - Vec2::splat(cull_margin),
+            self.bounds.max + Vec2::splat(cull_margin),
+        );
+        let mut visible_indices: Vec<usize> = Vec::new();
+        let mut visible_rects: Vec<Rect> = Vec::new();
         for (index, node) in document.nodes.iter().enumerate() {
-            if !crate::organization_view::node_visible(
-                document,
-                self.state.borrow().group_scope,
-                node.id,
-            ) {
+            if !crate::organization_view::node_visible(document, scope, node.id) {
                 continue;
             }
+            let rect = self.node_rect(node, origin, scale);
+            if rects_overlap(rect, expanded_viewport) {
+                visible_indices.push(index);
+                visible_rects.push(rect);
+            }
+        }
+        if visible_indices.is_empty() {
+            return;
+        }
+        let spatial_index = crate::spatial_index::CanvasSpatialIndex::build(visible_rects);
+        for &index in &visible_indices {
+            let node = &document.nodes[index];
             let position = self.node_position(node);
             for pin_index in 0..node.pin_count() {
-                if self.pin_is_covered_by_later_node(
-                    document,
-                    index,
-                    node,
-                    position,
-                    pin_index,
-                    (origin, scale),
-                ) {
-                    continue;
+                if let Some(pin_bounds) =
+                    BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
+                {
+                    let covered = spatial_index
+                        .query_rect(pin_bounds)
+                        .into_iter()
+                        .any(|hit| visible_indices[hit] > index);
+                    if covered {
+                        continue;
+                    }
                 }
                 BlueprintPaint::draw_pin_with_pin_state(
                     renderer,

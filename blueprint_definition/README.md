@@ -39,7 +39,13 @@ Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求
 
 `BehaviorIdentityMap` 统一重写当前定义的图、节点、Pin、声明、类型、局部变量和内部引用。
 正常新建使用新身份；确定性映射用于一次完整复制及其镜像。外部资源和精确版本由 owning Adapter 映射。
-`NodeTemplate::BASIC_ALL` 保存当前 17 个基础模板；`ALL` 同时包含声明依赖与运行模板。
+`NodeTemplate::BASIC_ALL` 保存当前 28 个基础模板；`ALL` 同时包含声明依赖与运行模板。
+
+流程控制模板提供 Switch on Int、Switch on String、DoN、DoOnce、FlipFlop、ForLoop、
+ForLoopWithBreak、Gate、MultiGate、Sequence 和 WhileLoop。两个 Switch 可开关 Default；
+Int 按起始整数和输出顺序匹配，String 按区分大小写的完整字符串匹配。Switch、
+MultiGate、Sequence 的动态输出由 `FlowOutputLayout` 保存顺序与稳定 key，重命名或删除
+相邻分支时保留原连线身份。节点运行时的计数、开关、循环进度属于执行实例。
 
 函数库调用使用单一 `LibraryCall` 模板。`BlueprintDefinition.library_imports` 保存受预算的
 静态库合同与精确实现引用；缺少已安装实现仍能保留、复制和保存节点。节点端口只由

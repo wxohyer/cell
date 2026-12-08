@@ -25,6 +25,11 @@ impl NodeTemplate {
         matches!(
             self,
             Self::SetVariable
+                | Self::DoN
+                | Self::DoOnce
+                | Self::FlipFlop
+                | Self::Gate
+                | Self::MultiGate
                 | Self::PrintString
                 | Self::EmitEvent
                 | Self::HostCommand
@@ -269,10 +274,21 @@ pub enum NodeTemplate {
     GetPublicProperty,
     SetPublicProperty,
     SubscribePublicSignal,
+    SwitchOnInt,
+    SwitchOnString,
+    DoN,
+    DoOnce,
+    FlipFlop,
+    ForLoop,
+    ForLoopWithBreak,
+    Gate,
+    MultiGate,
+    Sequence,
+    WhileLoop,
 }
 
 impl NodeTemplate {
-    pub const BASIC_ALL: [Self; 17] = [
+    pub const BASIC_ALL: [Self; 28] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -290,9 +306,20 @@ impl NodeTemplate {
         Self::Delay,
         Self::FormatText,
         Self::Append,
+        Self::SwitchOnInt,
+        Self::SwitchOnString,
+        Self::DoN,
+        Self::DoOnce,
+        Self::FlipFlop,
+        Self::ForLoop,
+        Self::ForLoopWithBreak,
+        Self::Gate,
+        Self::MultiGate,
+        Self::Sequence,
+        Self::WhileLoop,
     ];
 
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 66] = [
         Self::BeginPlay,
         Self::InputEvent,
         Self::FunctionEntry,
@@ -348,6 +375,17 @@ impl NodeTemplate {
         Self::GetPublicProperty,
         Self::SetPublicProperty,
         Self::SubscribePublicSignal,
+        Self::SwitchOnInt,
+        Self::SwitchOnString,
+        Self::DoN,
+        Self::DoOnce,
+        Self::FlipFlop,
+        Self::ForLoop,
+        Self::ForLoopWithBreak,
+        Self::Gate,
+        Self::MultiGate,
+        Self::Sequence,
+        Self::WhileLoop,
     ];
     pub fn requires_definition_context(self) -> bool {
         !Self::BASIC_ALL.contains(&self)
@@ -359,6 +397,10 @@ impl NodeTemplate {
         matches!(
             self,
             Self::BeginPlay
+                | Self::SwitchOnInt
+                | Self::SwitchOnString
+                | Self::MultiGate
+                | Self::Sequence
                 | Self::FunctionEntry
                 | Self::GetVariable
                 | Self::ArrayMake
@@ -397,6 +439,17 @@ impl NodeTemplate {
             Self::InputEvent => "InputEvent",
             Self::FunctionEntry => "函数入口",
             Self::Branch => "分支",
+            Self::SwitchOnInt => "Switch on Int",
+            Self::SwitchOnString => "Switch on String",
+            Self::DoN => "DoN",
+            Self::DoOnce => "DoOnce",
+            Self::FlipFlop => "FlipFlop",
+            Self::ForLoop => "ForLoop",
+            Self::ForLoopWithBreak => "ForLoopWithBreak",
+            Self::Gate => "Gate",
+            Self::MultiGate => "MultiGate",
+            Self::Sequence => "Sequence",
+            Self::WhileLoop => "WhileLoop",
             Self::Boolean => "布尔常量",
             Self::Integer => "整数常量",
             Self::Float => "浮点常量",
@@ -457,6 +510,17 @@ impl NodeTemplate {
             Self::InputEvent => "键盘、鼠标或触控板手势开始、结束时触发",
             Self::FunctionEntry => "函数调用入口；输出当前调用的输入参数",
             Self::Branch => "根据布尔值选择执行路径",
+            Self::SwitchOnInt => "按整数值选择对应的执行引脚",
+            Self::SwitchOnString => "按字符串匹配自定义分支",
+            Self::DoN => "最多放行 N 次，重置后重新计数",
+            Self::DoOnce => "仅放行一次，重置后可再次触发",
+            Self::FlipFlop => "在每次触发时交替执行 A 和 B",
+            Self::ForLoop => "按首尾索引依次执行循环体，包含末尾索引",
+            Self::ForLoopWithBreak => "依次执行循环体，可从 Break 引脚提前结束",
+            Self::Gate => "按门的当前开关状态放行执行",
+            Self::MultiGate => "每次触发按顺序或随机选取一个尚未使用的输出",
+            Self::Sequence => "从上到下依次触发所有执行输出",
+            Self::WhileLoop => "每次先检查条件，条件为真时执行循环体",
             Self::Boolean => "提供 true 或 false",
             Self::Integer => "提供一个 64 位整数",
             Self::Float => "提供一个浮点数值",
@@ -522,6 +586,17 @@ impl NodeTemplate {
             Self::ForEach
             | Self::FunctionEntry
             | Self::Branch
+            | Self::SwitchOnInt
+            | Self::SwitchOnString
+            | Self::DoN
+            | Self::DoOnce
+            | Self::FlipFlop
+            | Self::ForLoop
+            | Self::ForLoopWithBreak
+            | Self::Gate
+            | Self::MultiGate
+            | Self::Sequence
+            | Self::WhileLoop
             | Self::SetVariable
             | Self::SetLocal
             | Self::Yield
@@ -576,6 +651,9 @@ impl NodeTemplate {
             Self::BeginPlay => [200.0, 80.0],
             Self::InputEvent => [200.0, 126.0],
             Self::Branch => [220.0, 166.0],
+            Self::Gate | Self::MultiGate => [250.0, 216.0],
+            Self::ForLoopWithBreak => [250.0, 190.0],
+            Self::ForLoop | Self::DoOnce | Self::DoN => [230.0, 164.0],
             Self::Boolean
             | Self::Integer
             | Self::Float
@@ -599,6 +677,17 @@ impl NodeTemplate {
             Self::BeginPlay | Self::FunctionEntry => &BEGIN_PLAY_PINS,
             Self::InputEvent => &INPUT_EVENT_PINS,
             Self::Branch => &BRANCH_PINS,
+            Self::SwitchOnInt => crate::flow_control::SWITCHONINT_PINS,
+            Self::SwitchOnString => crate::flow_control::SWITCHONSTRING_PINS,
+            Self::DoN => crate::flow_control::DON_PINS,
+            Self::DoOnce => crate::flow_control::DOONCE_PINS,
+            Self::FlipFlop => crate::flow_control::FLIPFLOP_PINS,
+            Self::ForLoop => crate::flow_control::FORLOOP_PINS,
+            Self::ForLoopWithBreak => crate::flow_control::FORLOOPWITHBREAK_PINS,
+            Self::Gate => crate::flow_control::GATE_PINS,
+            Self::MultiGate => crate::flow_control::MULTIGATE_PINS,
+            Self::Sequence => crate::flow_control::SEQUENCE_PINS,
+            Self::WhileLoop => crate::flow_control::WHILELOOP_PINS,
             Self::Boolean => &BOOLEAN_PINS,
             Self::Integer => &INTEGER_PINS,
             Self::Float => &FLOAT_PINS,
@@ -787,6 +876,7 @@ pub enum NodeProperty {
     LibraryCall(crate::LibraryCallProperty),
     PublicInterface(crate::PublicInterfaceProperty),
     None,
+    FlowOutputs(crate::FlowOutputLayout),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -925,6 +1015,9 @@ impl PrintStringProperty {
 impl NodeProperty {
     pub fn display_value(&self) -> String {
         match self {
+            Self::FlowOutputs(layout) => {
+                format!("{} 个输出", layout.outputs.len() + usize::from(layout.has_default))
+            }
             Self::Float(value) => value.to_string(),
             Self::Integer(value) => value.to_string(),
             Self::Text(value) => value.clone(),

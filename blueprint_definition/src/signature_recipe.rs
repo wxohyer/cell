@@ -457,6 +457,10 @@ pub(crate) enum SignatureFragment<'a> {
         direction: PinDirection,
     },
     LibraryErrors,
+    FlowOutputs {
+        template: NodeTemplate,
+        layout: &'a FlowOutputLayout,
+    },
 }
 impl<'a> From<SignaturePin<'a>> for SignatureFragment<'a> {
     fn from(v: SignaturePin<'a>) -> Self {
@@ -666,6 +670,27 @@ impl<'a> SignatureRecipe<'a> {
                         generated_work: u64::from(count),
                     })?;
                 }
+                FlowOutputs { template, layout } => {
+                    // 热路径只读取数量；键、索引和各个匹配文本在已预付的 emit 中处理。
+                    let count = layout.outputs.len();
+                    if count > MAX_FLOW_OUTPUTS {
+                        return Err(DefinitionError::Budget);
+                    }
+                    let count = count as u64;
+                    let label_bound = if template == NodeTemplate::SwitchOnString {
+                        MAX_FLOW_CASE_BYTES as u64
+                    } else {
+                        20
+                    };
+                    shape.add(SignatureShape {
+                        pins: count,
+                        inputs: 0,
+                        outputs: count,
+                        id_bytes: count * 15,
+                        label_bytes: count * label_bound,
+                        generated_work: count,
+                    })?;
+                }
                 LibraryErrors => {
                     shape.add_pin(PinDirection::Output, 6, "业务失败".len())?;
                     for label in ["错误代码", "错误消息", "错误字段"] {
@@ -791,6 +816,20 @@ impl<'a> SignatureRecipe<'a> {
                     for i in 0..count {
                         let id = format!("{prefix}{i}");
                         push(recipe_pin(id.as_str(), id.as_str(), ty, direction, None));
+                    }
+                }
+                FlowOutputs { template, layout } => {
+                    layout.validate(template)?;
+                    for (ordinal, output) in layout.outputs.iter().enumerate() {
+                        let id = output.role(template);
+                        let label = layout.pin_label(template, ordinal).ok_or(DefinitionError::InvalidValue)?;
+                        push(recipe_pin(
+                            id.as_str(),
+                            label.as_str(),
+                            PinType::Flow,
+                            PinDirection::Output,
+                            None,
+                        ));
                     }
                 }
                 LibraryErrors => {

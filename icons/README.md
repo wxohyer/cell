@@ -197,6 +197,13 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 参照本轮用户提供的UMG事件面板截图绘制。两者是纯图标操作状态，附带16px描边变体，
 由Inspector统一着色；事件本身仍使用已有 `cell/editor/event` 身份。
 
+## Blueprint 输入类型图标
+
+`cell/editor/input-keyboard`、`cell/editor/input-mouse`、`cell/editor/input-gesture`
+分别用键盘、鼠标和双点捏合表示输入类型，对应
+`builtin::editor::{INPUT_KEYBOARD, INPUT_MOUSE, INPUT_GESTURE}`。三个图标均为
+Cell-owned 原创 Symbolic SVG，采用 24 px 默认源和 16 px 独立尺寸源，颜色由消费者提供。
+
 ## 项目设置图标
 
 项目设置导航使用 `cell/editor/project-info`（折角资料页）和

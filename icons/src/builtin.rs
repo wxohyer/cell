@@ -60,6 +60,9 @@ pub mod editor {
     pub const FUNCTION_IMPURE: IconRef = IconRef::from_static("cell/editor/function-impure");
     pub const FUNCTION_PURE: IconRef = IconRef::from_static("cell/editor/function-pure");
     pub const HIERARCHY: IconRef = IconRef::from_static("cell/editor/hierarchy");
+    pub const INPUT_GESTURE: IconRef = IconRef::from_static("cell/editor/input-gesture");
+    pub const INPUT_KEYBOARD: IconRef = IconRef::from_static("cell/editor/input-keyboard");
+    pub const INPUT_MOUSE: IconRef = IconRef::from_static("cell/editor/input-mouse");
     pub const INSTANCE_VARIABLE: IconRef = IconRef::from_static("cell/editor/instance-variable");
     pub const MODEL_CONTROL: IconRef = IconRef::from_static("cell/editor/model-control");
     pub const MODEL_HIERARCHY: IconRef = IconRef::from_static("cell/editor/model-hierarchy");
@@ -430,6 +433,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/hierarchy.svg" => {
                 include_bytes!("../packs/cell/assets/editor/hierarchy.svg")
             }
+            // sha256: 26c7e078a5501421e2209083ff0a5673d93677dcab1071736267a90b79bdb2b5
+            "assets/editor/input-gesture.svg" => {
+                include_bytes!("../packs/cell/assets/editor/input-gesture.svg")
+            }
+            // sha256: c0a2a6ed2c1500cdeaed9816c1ce81c3770bd266edc2fd57124e52af3e77073c
+            "assets/editor/input-keyboard.svg" => {
+                include_bytes!("../packs/cell/assets/editor/input-keyboard.svg")
+            }
+            // sha256: 5c36fbf0ea14a07371a66e600ec875706cfd80cf8fc1b77f860248947e177191
+            "assets/editor/input-mouse.svg" => {
+                include_bytes!("../packs/cell/assets/editor/input-mouse.svg")
+            }
             // sha256: 6d78c82335c25d767f924b444ec72c0a3567036be9028adbd3487b91efeedfb6
             "assets/editor/instance-variable.svg" => {
                 include_bytes!("../packs/cell/assets/editor/instance-variable.svg")
@@ -633,6 +648,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 1b82fa40cd90045d7fdfff9d77e271603d680dc1701b6fe330091b5b6b8ae2d4
             "assets/editor/variants/16/function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/function.svg")
+            }
+            // sha256: f52c7372684f7d6228441139944152c709c28c92fb32b2946c31598eaf812625
+            "assets/editor/variants/16/input-gesture.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/input-gesture.svg")
+            }
+            // sha256: e880f30d2c3e94979b54afd65a55e7c9ec15520da966d3d1390853b788f82ec1
+            "assets/editor/variants/16/input-keyboard.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/input-keyboard.svg")
+            }
+            // sha256: 5f233962bf3297b927526b1d330b9e6a4a43495c5018a5af89aca831480c66b3
+            "assets/editor/variants/16/input-mouse.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/input-mouse.svg")
             }
             // sha256: 1c81716c2a03c4b71231ff22b2efa5cd4c2292c5a8b06b00fa49b949e5b1bd19
             "assets/editor/variants/16/instance-variable.svg" => {

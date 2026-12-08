@@ -4066,6 +4066,103 @@
       ]
     },
     {
+      "name": "editor/input-keyboard",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "input",
+        "keyboard"
+      ],
+      "description": "Keyboard input: a key row and space bar",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/input-keyboard.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/input-keyboard.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/input-mouse",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "input",
+        "mouse"
+      ],
+      "description": "Mouse input: a mouse with divided buttons",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/input-mouse.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/input-mouse.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/input-gesture",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "input",
+        "gesture",
+        "touch"
+      ],
+      "description": "Gesture input: two touch points and inward motion arrows",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/input-gesture.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/input-gesture.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/project-info",
       "category": "editor",
       "tags": [

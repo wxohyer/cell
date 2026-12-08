@@ -29,6 +29,7 @@ fn routes(kind: &NodeKind) -> Fallthrough<'_> {
             FlowControl::SwitchOnString {
                 has_default: true,
                 cases,
+                ..
             } => OneOf(
                 cases
                     .iter()

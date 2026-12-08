@@ -50,7 +50,9 @@ fn switch_routes_by_value_and_preserves_dynamic_output_order() {
         start_index: -1, has_default: true, cases: vec!["case_7".into(), "case_2".into()],
     });
     flow(&mut graph, "string", FlowControl::SwitchOnString {
-        has_default: true, cases: vec![("case_7".into(), "unused".into())],
+        has_default: true,
+        case_sensitive: false,
+        cases: vec![("case_7".into(), "unused".into())],
     });
     graph.connect_execution("int", "case_2", "match").unwrap();
     graph.connect_execution("int", "case_7", "wrong").unwrap();
@@ -60,6 +62,35 @@ fn switch_routes_by_value_and_preserves_dynamic_output_order() {
     let mut host = FakeHost::default();
     assert!(matches!(complete(&mut vm(graph, "seq"), &mut host, 1), InvocationState::Completed(_)));
     assert_eq!(messages(&host), ["match", "miss"]);
+}
+
+#[test]
+fn switch_on_string_honors_case_sensitivity_flag() {
+    let mut graph = Graph::new();
+    constant(&mut graph, "input", Value::Str("Start".into()));
+    for text in ["insensitive_hit", "sensitive_default", "wrong"] {
+        log_node(&mut graph, text, text);
+    }
+    flow(&mut graph, "insensitive", FlowControl::SwitchOnString {
+        has_default: true,
+        case_sensitive: false,
+        cases: vec![("case_0".into(), "start".into())],
+    });
+    flow(&mut graph, "sensitive", FlowControl::SwitchOnString {
+        has_default: true,
+        case_sensitive: true,
+        cases: vec![("case_0".into(), "start".into())],
+    });
+    graph.connect("input", "out", "insensitive", "selection").unwrap();
+    graph.connect("input", "out", "sensitive", "selection").unwrap();
+    graph.connect_execution("insensitive", "case_0", "insensitive_hit").unwrap();
+    graph.connect_execution("insensitive", "default", "wrong").unwrap();
+    graph.connect_execution("sensitive", "case_0", "wrong").unwrap();
+    graph.connect_execution("sensitive", "default", "sensitive_default").unwrap();
+    sequence(&mut graph, "seq", &[("insensitive", "exec"), ("sensitive", "exec")]);
+    let mut host = FakeHost::default();
+    assert!(matches!(complete(&mut vm(graph, "seq"), &mut host, 1), InvocationState::Completed(_)));
+    assert_eq!(messages(&host), ["insensitive_hit", "sensitive_default"]);
 }
 
 #[test]

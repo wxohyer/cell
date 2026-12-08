@@ -543,6 +543,8 @@ pub(crate) enum NodeKindData {
     },
     SwitchOnString {
         has_default: bool,
+        #[serde(default)]
+        case_sensitive: bool,
         cases: Vec<(String, String)>,
     },
     Sequence {
@@ -753,8 +755,13 @@ impl Codec for NodeKind {
                     has_default: *has_default,
                     cases: cases.encode(c)?,
                 },
-                FlowControl::SwitchOnString { has_default, cases } => NodeKindData::SwitchOnString {
+                FlowControl::SwitchOnString {
+                    has_default,
+                    case_sensitive,
+                    cases,
+                } => NodeKindData::SwitchOnString {
                     has_default: *has_default,
+                    case_sensitive: *case_sensitive,
                     cases: cases.encode(c)?,
                 },
                 FlowControl::Sequence { outputs } => NodeKindData::Sequence {
@@ -993,12 +1000,15 @@ impl Codec for NodeKind {
                 has_default,
                 cases: Vec::<String>::decode(cases, c)?,
             }),
-            NodeKindData::SwitchOnString { has_default, cases } => {
-                Self::FlowControl(FlowControl::SwitchOnString {
-                    has_default,
-                    cases: Vec::<(String, String)>::decode(cases, c)?,
-                })
-            }
+            NodeKindData::SwitchOnString {
+                has_default,
+                case_sensitive,
+                cases,
+            } => Self::FlowControl(FlowControl::SwitchOnString {
+                has_default,
+                case_sensitive,
+                cases: Vec::<(String, String)>::decode(cases, c)?,
+            }),
             NodeKindData::Sequence { outputs } => Self::FlowControl(FlowControl::Sequence {
                 outputs: Vec::<String>::decode(outputs, c)?,
             }),

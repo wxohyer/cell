@@ -19,6 +19,7 @@ pub enum Field {
     FlowCase(u32),
     FlowStart,
     FlowDefault,
+    FlowCaseSensitive,
     Value,
     PrintText,
     PrintScreen,
@@ -88,6 +89,7 @@ impl Field {
             Self::FlowCase(key) => return Cow::Owned(format!("flow.case.{key}")),
             Self::FlowStart => "flow.start_index",
             Self::FlowDefault => "flow.default",
+            Self::FlowCaseSensitive => "flow.case_sensitive",
             Self::Value => "value",
             Self::PrintText => "print.text",
             Self::PrintScreen => "print.screen",
@@ -178,7 +180,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         Field::PrintColor => FieldEditorKind::Color,
         Field::FlowAdd | Field::FlowRemove(_) => FieldEditorKind::Action,
         Field::FlowCase(_) => FieldEditorKind::Text,
-        Field::FlowDefault => FieldEditorKind::Boolean,
+        Field::FlowDefault | Field::FlowCaseSensitive => FieldEditorKind::Boolean,
         Field::FlowStart | Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::Width | Field::Height | Field::PrintDuration => {
             FieldEditorKind::Decimal
@@ -528,7 +530,8 @@ pub fn parse_field(
         | Field::FlowRemove(_)
         | Field::FlowCase(_)
         | Field::FlowStart
-        | Field::FlowDefault => {
+        | Field::FlowDefault
+        | Field::FlowCaseSensitive => {
             return flow_outputs::edit(node, field, value);
         }
         Field::LibraryInput(_)

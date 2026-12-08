@@ -553,7 +553,8 @@ fn program_inventory() -> Value {
                     "remove": {"flow.action": "remove", "flow.key": "integer"},
                     "rename": {"flow.action": "rename", "flow.key": "integer", "flow.value": "text (Switch on String)"},
                     "start_index": {"flow.action": "start_index", "flow.value": "integer (Switch on Int)"},
-                    "has_default": {"flow.action": "has_default", "flow.value": "bool (Switch)"}
+                    "has_default": {"flow.action": "has_default", "flow.value": "bool (Switch)"},
+                    "case_sensitive": {"flow.action": "case_sensitive", "flow.value": "bool (Switch on String)"}
                 },
                 "discovery": "从当前节点 blueprint.value 的 JSON 文本读取 value.outputs[].key。删除按稳定键选中引脚，同时移除该引脚上的连线。"
             })),

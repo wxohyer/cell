@@ -26,6 +26,13 @@ pub(super) fn rows(
     if node.template.is_flow_switch() {
         row!(Field::FlowDefault, "默认输出", layout.has_default.to_string());
     }
+    if node.template == NodeTemplate::SwitchOnString {
+        row!(
+            Field::FlowCaseSensitive,
+            "区分大小写",
+            layout.case_sensitive.to_string()
+        );
+    }
     if requested.is_none()
         || matches!(requested, Some(Field::FlowCase(_) | Field::FlowRemove(_)))
     {
@@ -62,6 +69,11 @@ pub(super) fn edit(
         Field::FlowCase(key) => ("rename", Some(key), Some(V::Text(text.into()))),
         Field::FlowDefault => (
             "has_default",
+            None,
+            Some(V::Bool(text.parse().map_err(|_| "需要布尔值")?)),
+        ),
+        Field::FlowCaseSensitive => (
+            "case_sensitive",
             None,
             Some(V::Bool(text.parse().map_err(|_| "需要布尔值")?)),
         ),

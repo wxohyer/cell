@@ -773,6 +773,7 @@ fn released_flow_nodes_preserve_order_roles_and_named_control_inputs() {
             "string",
             FlowControl::SwitchOnString {
                 has_default: true,
+                case_sensitive: true,
                 cases: vec![("case_9".into(), "设置".into())],
             },
         ),

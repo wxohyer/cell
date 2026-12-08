@@ -37,6 +37,7 @@ pub fn runtime_kind_for_node(node: &NodeData) -> Result<RuntimeNodeKind, Compile
                 },
                 NodeTemplate::SwitchOnString => FlowControl::SwitchOnString {
                     has_default: layout.has_default,
+                    case_sensitive: layout.case_sensitive,
                     cases: layout
                         .outputs
                         .iter()

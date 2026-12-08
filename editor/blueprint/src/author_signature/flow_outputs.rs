@@ -8,6 +8,7 @@ pub(super) enum Edit<'a> {
     Rename(u32, &'a str),
     StartIndex(i64),
     HasDefault(bool),
+    CaseSensitive(bool),
 }
 
 impl<'a> Edit<'a> {
@@ -45,6 +46,11 @@ impl<'a> Edit<'a> {
                     .ok_or_else(|| failure("默认引脚开关必须为布尔值"))?;
                 (Self::HasDefault(enabled), 2)
             }
+            "case_sensitive" if template == NodeTemplate::SwitchOnString => {
+                let enabled = field.and_then(SignatureArgument::boolean)
+                    .ok_or_else(|| failure("大小写敏感开关必须为布尔值"))?;
+                (Self::CaseSensitive(enabled), 2)
+            }
             _ => return Err(failure("该节点不支持此引脚操作")),
         };
         if value.fields().is_none_or(|args| args.len() != fields) {
@@ -76,6 +82,7 @@ pub(super) fn project(
         Edit::Rename(key, label) => layout.outputs[index(key)?].label = label.into(),
         Edit::StartIndex(start) => layout.start_index = start,
         Edit::HasDefault(enabled) => layout.has_default = enabled,
+        Edit::CaseSensitive(enabled) => layout.case_sensitive = enabled,
     }
     layout.validate(template).map_err(|e| failure(e.to_string()))?;
     Ok(NodeProperty::FlowOutputs(layout))

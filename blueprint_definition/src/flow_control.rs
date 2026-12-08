@@ -31,6 +31,9 @@ pub struct FlowOutputLayout {
     pub start_index: i64,
     pub has_default: bool,
     pub outputs: Vec<FlowOutput>,
+    /// 仅 Switch on String 使用；默认 false（忽略大小写），与 UE 5.5 行为一致。
+    #[serde(default)]
+    pub case_sensitive: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -38,6 +41,7 @@ pub struct FlowOutputLayoutRef<'a> {
     pub start_index: i64,
     pub has_default: bool,
     pub outputs: &'a [FlowOutput],
+    pub case_sensitive: bool,
 }
 
 static TWO_OUTPUTS: [FlowOutput; 2] = [
@@ -58,6 +62,7 @@ impl FlowOutputLayoutRef<'_> {
             start_index: 0,
             has_default: switch,
             outputs: if switch { &[] } else { &TWO_OUTPUTS },
+            case_sensitive: false,
         }
     }
 
@@ -66,6 +71,7 @@ impl FlowOutputLayoutRef<'_> {
             start_index: self.start_index,
             has_default: self.has_default,
             outputs: self.outputs.to_vec(),
+            case_sensitive: self.case_sensitive,
         }
     }
 }
@@ -80,6 +86,7 @@ impl FlowOutputLayout {
             start_index: self.start_index,
             has_default: self.has_default,
             outputs: &self.outputs,
+            case_sensitive: self.case_sensitive,
         }
     }
 
@@ -89,6 +96,7 @@ impl FlowOutputLayout {
             || self.outputs.len() > MAX_FLOW_OUTPUTS
             || (!template.is_flow_switch() && (self.outputs.is_empty() || self.has_default))
             || (template != NodeTemplate::SwitchOnInt && self.start_index != 0)
+            || (template != NodeTemplate::SwitchOnString && self.case_sensitive)
             || self
                 .start_index
                 .checked_add(self.outputs.len().saturating_sub(1) as i64)
@@ -101,7 +109,12 @@ impl FlowOutputLayout {
         for output in &self.outputs {
             let valid_label = match template {
                 NodeTemplate::SwitchOnString => {
-                    output.label.len() <= MAX_FLOW_CASE_BYTES && labels.insert(output.label.as_str())
+                    let normalized = if self.case_sensitive {
+                        output.label.clone()
+                    } else {
+                        output.label.to_lowercase()
+                    };
+                    output.label.len() <= MAX_FLOW_CASE_BYTES && labels.insert(normalized)
                 }
                 _ => output.label.is_empty(),
             };
@@ -331,7 +344,10 @@ mod tests {
             })
             .collect();
         assert!(layout.validate(NodeTemplate::SwitchOnString).is_err());
+        // 默认不区分大小写时，"Run" 与 "run" 视为冲突；开启区分大小写后合法。
         layout.outputs[1].label = "run".into();
+        assert!(layout.validate(NodeTemplate::SwitchOnString).is_err());
+        layout.case_sensitive = true;
         assert!(layout.validate(NodeTemplate::SwitchOnString).is_ok());
         layout.outputs[1].key = 0;
         assert!(layout.validate(NodeTemplate::SwitchOnString).is_err());

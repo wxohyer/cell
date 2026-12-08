@@ -57,7 +57,7 @@ impl LocalSignatureSummary {
                 self.outputs -= 1;
             }
             Edit::HasDefault(enabled) => self.has_default = enabled,
-            Edit::Rename(_, _) | Edit::StartIndex(_) => {}
+            Edit::Rename(_, _) | Edit::StartIndex(_) | Edit::CaseSensitive(_) => {}
             _ => return Err(failure("输出引脚数量超出允许范围")),
         }
         Ok(self)

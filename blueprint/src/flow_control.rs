@@ -12,6 +12,8 @@ pub enum FlowControl {
     },
     SwitchOnString {
         has_default: bool,
+        /// 是否区分大小写；默认 false，与 UE 5.5 行为一致。
+        case_sensitive: bool,
         /// 稳定引脚角色与匹配文本；重命名文本时连线仍指向该角色。
         cases: Vec<(String, String)>,
     },
@@ -35,18 +37,23 @@ impl FlowControl {
                 }
                 cases
             }
-            Self::SwitchOnString { cases, .. } => {
+            Self::SwitchOnString { case_sensitive, cases, .. } => {
                 if cases.len() > MAX_FLOW_OUTPUTS {
                     return Err("too many string switch cases".into());
                 }
                 let mut names = HashSet::new();
                 let mut roles = HashSet::new();
                 for (role, label) in cases {
+                    let normalized = if *case_sensitive {
+                        label.clone()
+                    } else {
+                        label.to_lowercase()
+                    };
                     if !role.starts_with("case_")
                         || role.len() > 1024
                         || label.len() > MAX_FLOW_CASE_BYTES
                         || !roles.insert(role)
-                        || !names.insert(label)
+                        || !names.insert(normalized)
                     {
                         return Err("invalid or duplicate string switch case".into());
                     }
@@ -155,7 +162,7 @@ impl FlowControl {
             Self::SwitchOnInt { cases, has_default, .. } => {
                 (*has_default && key == "default") || cases.iter().any(|role| role == key)
             }
-            Self::SwitchOnString { cases, has_default } => {
+            Self::SwitchOnString { cases, has_default, .. } => {
                 (*has_default && key == "default") || cases.iter().any(|(role, _)| role == key)
             }
             Self::Sequence { outputs } | Self::MultiGate { outputs } => {

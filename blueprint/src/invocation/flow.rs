@@ -95,12 +95,18 @@ impl ProgramInvocation {
                     .and_then(|i| cases.get(i))
                     .map_or("default", String::as_str)
             }
-            FlowControl::SwitchOnString { cases, .. } => {
+            FlowControl::SwitchOnString { case_sensitive, cases, .. } => {
                 let Some(Value::Str(selection)) = eval.inputs.get("selection") else {
                     return Err("missing string switch selection".into());
                 };
-                cases.iter()
-                    .find(|(_, name)| name == selection)
+                // 未开启区分大小写时按小写折叠匹配，与 UE 5.5 的 Switch on String 一致。
+                let folded = (!*case_sensitive).then(|| selection.to_lowercase());
+                cases
+                    .iter()
+                    .find(|(_, name)| match &folded {
+                        Some(target) => name.to_lowercase() == *target,
+                        None => name == selection,
+                    })
                     .map_or("default", |(role, _)| role.as_str())
             }
             FlowControl::Sequence { outputs } => {

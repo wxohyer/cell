@@ -120,11 +120,25 @@ pub fn node_visible(
             .is_some_and(|g| g.members.contains(&node))
     }) && group_for_node(document, scope, node).is_none()
 }
+
+/// 当前画布层级的真实节点，包含视口之外的节点。
+pub fn visible_node_ids(
+    document: &BlueprintEditor,
+    scope: Option<PresentationId>,
+) -> impl Iterator<Item = NodeId> + '_ {
+    document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .filter(move |&id| node_visible(document, scope, id))
+}
+
 pub fn group_rect(group: &CollapsedGroup, origin: Vec2, scale: f32) -> Rect {
     let p = Vec2::new(group.position[0], group.position[1]);
     let size = Vec2::new(group.size[0], group.size[1]);
     Rect::from_min_max(origin + p * scale, origin + (p + size) * scale)
 }
+
 pub fn connection_data(
     document: &BlueprintEditor,
     edge: &BlueprintConnection,
@@ -604,5 +618,54 @@ impl CommentResizeEdges {
         let extent = max - min;
         (min.x.is_finite() && min.y.is_finite() && extent.x.is_finite() && extent.y.is_finite())
             .then_some(([min.x, min.y], [extent.x, extent.y]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blueprint_editor::NodeTemplate;
+    use blueprint_editor::organization::{
+        OrganizationOperation, apply_organization, new_presentation_id,
+    };
+
+    #[test]
+    fn canvas_select_all_follows_the_current_collapsed_group_scope() {
+        let mut document = BlueprintEditor::new();
+        let root = document.add_node(NodeTemplate::Float, Vec2::ZERO);
+        let outer_member = document.add_node(NodeTemplate::Float, Vec2::new(300., 100.));
+        let inner_member = document.add_node(NodeTemplate::Float, Vec2::new(600., 100.));
+        let distant = document.add_node(NodeTemplate::Float, Vec2::splat(100_000.));
+        let inner = new_presentation_id();
+        let outer = new_presentation_id();
+        for (id, title, members) in [
+            (inner, "Inner", vec![inner_member]),
+            (outer, "Outer", vec![inner_member, outer_member]),
+        ] {
+            apply_organization(
+                &mut document,
+                &OrganizationOperation::Collapse {
+                    group: CollapsedGroup {
+                        id,
+                        title: title.into(),
+                        members,
+                        parent: None,
+                        position: [100., 100.],
+                        size: [240., 100.],
+                    },
+                },
+            )
+            .unwrap();
+        }
+        for (scope, expected) in [
+            (None, vec![root, distant]),
+            (Some(outer), vec![outer_member]),
+            (Some(inner), vec![inner_member]),
+        ] {
+            assert_eq!(
+                visible_node_ids(&document, scope).collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 }

@@ -725,7 +725,11 @@ impl Widget for View {
         if let Some(wheel) = editor_input::wheel(event) {
             self.cancel_organization_point();
             self.organization_menu.set_visible(false);
-            self.state.borrow_mut().organization_menu = None;
+            {
+                let mut state = self.state.borrow_mut();
+                state.organization_menu = None;
+                state.context_flow_pin = None;
+            }
             self.close_event_once_menu();
             if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
                 ctx.stop_propagation();
@@ -787,13 +791,22 @@ impl Widget for View {
                                 .contains_key(&node.id))
                 })
                 .map(|node| node.id);
-            if let Some(node) = node
-                && self.open_event_once_menu(node, position)
-            {
-                ctx.request_layout();
-                ctx.request_focus_for(self.event_once_menu.id());
-                ctx.stop_propagation();
-                return;
+            if let Some(node) = node {
+                let flow_pin = self
+                    .hit_pin(&document, position, origin, scale)
+                    .and_then(|(node_id, pin_index)| {
+                        let target = document.node(node_id)?;
+                        BlueprintPaint::removable_flow_output_pin(target, pin_index)
+                            .map(|(key, label)| (node_id, key, label))
+                    });
+                self.state.borrow_mut().context_flow_pin = flow_pin;
+                if self.open_event_once_menu(node, position) {
+                    ctx.request_layout();
+                    ctx.request_focus_for(self.event_once_menu.id());
+                    ctx.stop_propagation();
+                    return;
+                }
+                self.state.borrow_mut().context_flow_pin = None;
             }
             if self.blank_canvas_point(&document, position)
                 && !self.state.borrow().can_open_node_search()
@@ -1210,6 +1223,47 @@ impl Widget for View {
             ctx.request_paint();
             ctx.stop_propagation();
             return;
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            let (origin, scale) = self.transform(&document);
+            let scope = self.state.borrow().group_scope;
+            if let Some(node) = document
+                .nodes
+                .iter()
+                .rev()
+                .find(|node| {
+                    crate::organization_view::node_visible(&document, scope, node.id)
+                        && contains(self.node_rect(node, origin, scale), pointer.position)
+                })
+                .filter(|node| {
+                    BlueprintPaint::flow_add_pin_rect(node, self.node_position(node), origin, scale)
+                        .is_some_and(|rect| contains(rect, pointer.position))
+                })
+            {
+                let node_id = node.id;
+                let context = self.state.borrow().context.filter(|c| self.editable(*c));
+                if let Some(context) = context
+                    && let Ok(kind) = parse_field(node, Field::FlowAdd, "activate")
+                {
+                    let mut state = self.state.borrow_mut();
+                    state.select_target(Some(node_id), editor_input::SelectionIntent::Replace);
+                    if !state.deny_operation(operation_for_edit(&kind)) {
+                        state.edits.push(BlueprintEditAction { context, kind });
+                        state.epoch = state.epoch.wrapping_add(1);
+                    }
+                } else {
+                    self.state
+                        .borrow_mut()
+                        .select_target(Some(node_id), editor_input::SelectionIntent::Replace);
+                }
+                self.gesture = None;
+                self.drag = None;
+                self.dirty = true;
+                ctx.request_focus();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
         }
         let mut value_target = None;
         let mut value_click = None;

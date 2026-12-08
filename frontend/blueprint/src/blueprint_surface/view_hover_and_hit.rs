@@ -180,6 +180,7 @@ impl View {
         self.pin_hover.target = None;
         let changed = self.hovered_node.take().is_some()
             | self.hovered_value.take().is_some()
+            | self.hovered_flow_add.take().is_some()
             | self.hovered_pin.take().is_some()
             | self.hovered_wire.take().is_some();
         self.dirty |= changed;
@@ -228,15 +229,23 @@ impl View {
                 .filter(|rect| contains(*rect, point))
                 .map(|_| id)
         });
+        let flow_add = node.and_then(|id| {
+            let node = document.node(id)?;
+            BlueprintPaint::flow_add_pin_rect(node, self.node_position(node), origin, scale)
+                .filter(|rect| contains(*rect, point))
+                .map(|_| id)
+        });
         let changed = (
             self.hovered_node,
             self.hovered_value,
+            self.hovered_flow_add,
             self.hovered_pin,
             self.hovered_wire,
-        ) != (node, value, pin, wire);
+        ) != (node, value, flow_add, pin, wire);
         if changed {
             self.hovered_node = node;
             self.hovered_value = value;
+            self.hovered_flow_add = flow_add;
             self.hovered_pin = pin;
             self.hovered_wire = wire;
             self.dirty = true;
@@ -299,6 +308,20 @@ impl View {
                 rect,
                 (4. * scale).max(3.),
                 Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
+                Some(stroke(
+                    Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                    (1.4 * scale).max(1.),
+                )),
+            );
+        }
+        if let Some(node) = self.hovered_flow_add.and_then(|node| document.node(node))
+            && let Some(rect) =
+                BlueprintPaint::flow_add_pin_rect(node, self.node_position(node), origin, scale)
+        {
+            renderer.draw_rounded_rect(
+                rect,
+                (4. * scale).max(3.),
+                Some(Color32::from_rgba_unmultiplied(87, 166, 221, 32)),
                 Some(stroke(
                     Color32::from_rgba_unmultiplied(142, 211, 250, 230),
                     (1.4 * scale).max(1.),

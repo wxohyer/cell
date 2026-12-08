@@ -184,6 +184,8 @@ struct State {
     inspector_title_widget: Option<WidgetId>,
     event_once_menu: Option<EventOnceMenuLease>,
     event_once_requests: Vec<EventOnceRequest>,
+    /// 右键菜单命中的可移除动态流程输出引脚（节点 ID、分支键、显示标签）。
+    context_flow_pin: Option<(NodeId, u32, String)>,
     widget_reference_context: Option<BlueprintEditContext>,
     widget_reference_capabilities: std::collections::BTreeMap<NodeId, (bool, bool)>,
     widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
@@ -503,6 +505,7 @@ struct View {
     last_value_click: Option<(NodeId, Instant, Vec2)>,
     hovered_node: Option<NodeId>,
     hovered_value: Option<NodeId>,
+    hovered_flow_add: Option<NodeId>,
     hovered_pin: Option<(NodeId, usize)>,
     hovered_wire: Option<(NodeId, usize)>,
     pin_hover: PinHover,

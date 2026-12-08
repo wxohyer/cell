@@ -74,6 +74,7 @@ impl View {
             last_value_click: None,
             hovered_node: None,
             hovered_value: None,
+            hovered_flow_add: None,
             hovered_pin: None,
             hovered_wire: None,
             pin_hover: PinHover::default(),
@@ -436,6 +437,7 @@ impl View {
             .is_some_and(|lease| lease.menu == self.event_once_menu.id())
         {
             state.organization_menu = None;
+            state.context_flow_pin = None;
         }
         if state
             .debug_menu

@@ -1573,3 +1573,141 @@ fn fractional_group_region_handoff_uses_the_author_reducers_exact_final_coordina
         assert!(views.take_edit_actions().is_empty());
     }
 }
+
+#[test]
+fn canvas_flow_add_pin_button_and_secondary_remove_pin_queue_unified_property_edits() {
+    let mut document = BlueprintEditor::new();
+    let switch = document.add_node(NodeTemplate::SwitchOnString, Vec2::new(160., 120.));
+    let sequence = document.add_node(NodeTemplate::Sequence, Vec2::new(520., 120.));
+    let views = BlueprintViews::new();
+    views.sync(
+        Some(Arc::new(document)),
+        Some(switch),
+        "flow pin canvas test".into(),
+    );
+    views.set_edit_context(Some(context()), false, false);
+    views.set_selections(&[switch], Some(switch));
+    let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    {
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        view.sync_organization_controls();
+        view.publish_geometry();
+        view.publish_organization_controls();
+    }
+    scene.render(Vec2::new(1000., 700.));
+
+    // 1. 直接点击节点右下角的「+ 添加引脚」按钮，应通过统一的 blueprint.flow_outputs 命令入队。
+    let add_point = {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let doc = views.state.borrow().document.clone().unwrap();
+        let node = doc.node(switch).unwrap();
+        let (origin, scale) = view.transform(&doc);
+        let rect = BlueprintPaint::flow_add_pin_rect(node, node.position, origin, scale)
+            .expect("Switch on String 节点应具备添加引脚按钮");
+        (rect.min + rect.max) * 0.5
+    };
+    pointer(
+        &mut scene,
+        add_point,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Down,
+    );
+    pointer(
+        &mut scene,
+        add_point,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Up,
+    );
+    let add_edits = views.take_edit_actions();
+    assert_eq!(add_edits.len(), 1);
+    match &add_edits[0].kind {
+        BlueprintEditKind::SetProperty { node, name, value } => {
+            assert_eq!(*node, switch);
+            assert_eq!(name, "blueprint.flow_outputs");
+            let cell_semantics::SemanticValue::Object(map) = value else {
+                panic!("应输出结构化 flow_outputs 对象");
+            };
+            assert_eq!(
+                map.get("flow.action"),
+                Some(&cell_semantics::SemanticValue::Text("add".into()))
+            );
+        }
+        other => panic!("期望 SetProperty(blueprint.flow_outputs)，实际为 {other:?}"),
+    }
+
+    // 2. 右键点击 Sequence 的动态输出引脚，应展示「移除引脚」菜单项并在选择后入队 remove 命令。
+    let (pin_point, expected_key) = {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let doc = views.state.borrow().document.clone().unwrap();
+        let node = doc.node(sequence).unwrap();
+        let (origin, scale) = view.transform(&doc);
+        let (pin_index, (key, _)) = (0..node.pin_count())
+            .find_map(|index| {
+                BlueprintPaint::removable_flow_output_pin(node, index).map(|info| (index, info))
+            })
+            .expect("Sequence 节点默认应存在可移除动态输出引脚");
+        (view.pin_position(node, pin_index, origin, scale), key)
+    };
+    pointer(
+        &mut scene,
+        pin_point,
+        eui::PointerButton::Secondary,
+        eui::PointerEventKind::Down,
+    );
+    pointer(
+        &mut scene,
+        pin_point,
+        eui::PointerButton::Secondary,
+        eui::PointerEventKind::Up,
+    );
+    let lease = views
+        .state
+        .borrow()
+        .organization_menu
+        .clone()
+        .expect("右键动态输出引脚应打开上下文菜单");
+    let (index, (item, _)) = lease
+        .items
+        .iter()
+        .enumerate()
+        .find(|(_, (_, intent))| {
+            matches!(
+                intent,
+                OrganizationIntent::RemoveFlowPin { node, key }
+                    if *node == sequence && *key == expected_key
+            )
+        })
+        .expect("上下文菜单中应包含移除动态引脚项");
+    let action = UiAction::new(lease.menu, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index,
+            key: Some(UiSelectionKey::StableId(*item)),
+        },
+    );
+    views.handle_action(&action);
+    let remove_edits = views.take_edit_actions();
+    assert_eq!(remove_edits.len(), 1);
+    match &remove_edits[0].kind {
+        BlueprintEditKind::SetProperty { node, name, value } => {
+            assert_eq!(*node, sequence);
+            assert_eq!(name, "blueprint.flow_outputs");
+            let cell_semantics::SemanticValue::Object(map) = value else {
+                panic!("应输出结构化 flow_outputs 对象");
+            };
+            assert_eq!(
+                map.get("flow.action"),
+                Some(&cell_semantics::SemanticValue::Text("remove".into()))
+            );
+            assert_eq!(
+                map.get("flow.key"),
+                Some(&cell_semantics::SemanticValue::Integer(i64::from(expected_key)))
+            );
+        }
+        other => panic!("期望 SetProperty(blueprint.flow_outputs)，实际为 {other:?}"),
+    }
+}

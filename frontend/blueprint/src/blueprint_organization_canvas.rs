@@ -135,6 +135,11 @@ pub(super) enum OrganizationIntent {
         task: bool,
         pure: bool,
     },
+    /// 移除流程控制节点上的动态执行输出引脚。
+    RemoveFlowPin {
+        node: NodeId,
+        key: u32,
+    },
 }
 /// 一次组织菜单打开时冻结的作者、作用域、相机及菜单项映射。
 #[derive(Clone)]
@@ -203,6 +208,9 @@ impl State {
             OrganizationIntent::Extract { .. } => {
                 self.operation_reason("behavior.function_extract")
             }
+            OrganizationIntent::RemoveFlowPin { .. } => {
+                self.operation_reason("blueprint.property_set")
+            }
             _ => self.operation_reason("blueprint.organize"),
         }
     }
@@ -252,6 +260,27 @@ impl State {
                         pure,
                     },
                 });
+                self.epoch = self.epoch.wrapping_add(1);
+                true
+            }
+            OrganizationIntent::RemoveFlowPin { node, key } => {
+                if self.read_only
+                    || self.pending_move.is_some()
+                    || self.pending_field.is_some()
+                    || self.pending_wire.is_some()
+                    || !self.edits.is_empty()
+                {
+                    return false;
+                }
+                let Some(kind) = self
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.node(node))
+                    .and_then(|target| parse_field(target, Field::FlowRemove(key), "activate").ok())
+                else {
+                    return false;
+                };
+                self.edits.push(BlueprintEditAction { context, kind });
                 self.epoch = self.epoch.wrapping_add(1);
                 true
             }
@@ -390,6 +419,7 @@ impl BlueprintViews {
                     .is_some_and(|menu| menu.menu == action.source);
             if action.kind == UiActionKind::Dismissed {
                 state.organization_menu = None;
+                state.context_flow_pin = None;
                 return !combined;
             }
             if action.kind != UiActionKind::SelectionChanged {
@@ -403,6 +433,7 @@ impl BlueprintViews {
                 return false;
             };
             state.organization_menu = None;
+            state.context_flow_pin = None;
             let Some((_, intent)) = lease.items.into_iter().find(|(item, _)| item == id) else {
                 return !combined;
             };
@@ -758,12 +789,21 @@ impl View {
         if let Some(wire) = wire {
             self.state.borrow_mut().selected_wire = Some(wire);
         }
+        let flow_pin = self
+            .hit_pin(document, start, origin, scale)
+            .and_then(|(node_id, pin_index)| {
+                let target = document.node(node_id)?;
+                BlueprintPaint::removable_flow_output_pin(target, pin_index)
+                    .map(|(key, label)| (node_id, key, label))
+            });
+        self.state.borrow_mut().context_flow_pin = flow_pin;
         if self.open_organization_menu(start) {
             ctx.request_layout();
             ctx.request_focus_for(self.organization_menu.id());
             ctx.stop_propagation();
             return true;
         }
+        self.state.borrow_mut().context_flow_pin = None;
         false
     }
     pub(super) fn sync_organization_controls(&mut self) {
@@ -779,6 +819,7 @@ impl View {
             self.zoom = 1.;
             self.hovered_node = None;
             self.hovered_value = None;
+            self.hovered_flow_add = None;
             self.hovered_pin = None;
             self.hovered_wire = None;
             self.pin_hover = Default::default();
@@ -878,6 +919,7 @@ impl View {
                 "注释属性" => icons::COMMENT,
                 "命名连线" => icons::NAMED_REROUTE,
                 "恢复普通连线" => icons::REROUTE,
+                text if text.starts_with("移除引脚：") => icons::PIN_DISCONNECT,
                 _ => icons::FUNCTION,
             };
             let reason = state.organization_intent_denial(&intent);
@@ -891,6 +933,16 @@ impl View {
             items.push((item, intent));
         };
         let writable = !state.read_only;
+        if let Some((node_id, key, label)) = &state.context_flow_pin {
+            add(
+                &format!("移除引脚：{label}"),
+                writable,
+                OrganizationIntent::RemoveFlowPin {
+                    node: *node_id,
+                    key: *key,
+                },
+            );
+        }
         if let Some(id) = state.group_scope
             && let Some(group) = document.presentation.groups.get(&id)
         {

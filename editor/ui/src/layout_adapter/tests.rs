@@ -49,6 +49,20 @@ fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, NodeId) {
 }
 
 #[test]
+fn new_ui_layout_has_an_empty_main_blueprint() {
+    let adapter = UiProjectAdapter::new();
+    let asset = cell_id::NamespacedIdGenerator::new(cell_id::CellId::from_bytes([7; 16]).unwrap())
+        .derive("ui/test/asset");
+    let bytes = adapter.create_layout_document(asset).unwrap();
+    assert_eq!(bytes, adapter.create_layout_document(asset).unwrap());
+    let layout = adapter.decode_layout(&bytes).unwrap();
+    let definition = layout.attachment.as_ref().unwrap().inline_definition().unwrap();
+    assert_eq!(definition.graphs.len(), 1);
+    assert!(definition.graph(definition.main_event_graph.unwrap()).unwrap().nodes.is_empty());
+    assert!(definition.handlers.is_empty());
+}
+
+#[test]
 fn new_layout_documents_use_overlay_root_and_overlay_slots() {
     let adapter = UiProjectAdapter::new();
     let asset = SequenceIdGenerator::new(69).generate();

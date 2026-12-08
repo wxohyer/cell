@@ -70,14 +70,6 @@ fn new_project_cid_after_undo_reusing_semantic_request_never_reuses_ui_or_bluepr
             "same request ID with a new original Project CID cannot reuse the undone birth"
         );
 
-        action(
-            &s,
-            asset,
-            blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-            "behavior.ensure",
-            vec![],
-        )
-        .await;
         let (before_bytes, before) = author(&s, asset).await;
         let definition = before
             .attachment

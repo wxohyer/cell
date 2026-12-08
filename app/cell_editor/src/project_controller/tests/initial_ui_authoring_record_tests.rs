@@ -169,19 +169,8 @@ fn authoring_record_receipt_reloads_ui_and_blueprint_from_the_current_owner() {
     assert!(opened.error_code.is_none(), "{opened:?}");
     pump_until(&mut controller, |c| c.ui_snapshot().is_some());
     let source = controller.session.as_ref().unwrap().clone();
-    let ensured = accept(
-        &source,
-        asset,
-        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        "behavior.ensure",
-        BTreeMap::new(),
-    );
-    consume(&mut controller, &source, ensured.clone());
-    pump_until(&mut controller, |c| {
-        c.ui_snapshot()
-            .is_some_and(|s| s.edit_cursor == Some(ensured.to))
-    });
     let (_, before_doc) = author(&source, asset);
+    let initial_cursor = Some(source.edit_cursor().unwrap());
     let definition = before_doc
         .attachment
         .as_ref()
@@ -195,7 +184,7 @@ fn authoring_record_receipt_reloads_ui_and_blueprint_from_the_current_owner() {
     assert!(controller.select_blueprint_graph_target(graph));
     pump_until(&mut controller, |c| {
         c.blueprint_snapshot()
-            .is_some_and(|s| s.edit_cursor == Some(ensured.to))
+            .is_some_and(|s| s.edit_cursor == initial_cursor)
     });
     let before_blueprint = controller.blueprint_snapshot().unwrap().clone();
     let before_ui = controller.ui_snapshot().unwrap().clone();

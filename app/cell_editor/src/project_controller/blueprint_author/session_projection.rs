@@ -599,7 +599,7 @@ impl ProjectController {
     /// View-only request to discover the canonical graph from the complete owner body.
     /// Prefab reads its definition asset, never a projected Scene instance.
     pub fn request_owned_blueprint_graph(&mut self) {
-        if let Some((project, (asset, EditorKind::Scene | EditorKind::Prefab))) =
+        if let Some((project, (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))) =
             self.current_project_id().zip(self.active_document())
         {
             self.blueprint_author

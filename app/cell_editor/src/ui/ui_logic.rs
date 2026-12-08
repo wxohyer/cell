@@ -81,14 +81,15 @@ impl CellEditor {
         {
             return Err("UI 作者文档已切换，请重新操作".into());
         }
+        if surface == UiAuthorSurface::Logic {
+            self.project_controller.request_owned_blueprint_graph();
+        }
         self.basic_edits.retire_view_offers();
         self.inspector_owner = InspectorOwner::Editor;
         self.refresh_scene_ui();
         self.refresh_author_ui();
         self.refresh_inspector_binding();
-        // The same author tree remains reachable while creating control references in Logic.
-        // Blueprint graph navigation remains available through the existing sidebar page.
-        self.show_hierarchy(EditorKind::Ui);
+        self.show_author_hierarchy(EditorKind::Ui);
         let canvas = if surface == UiAuthorSurface::Logic {
             self.editor_documents
                 .active_blueprint_views()

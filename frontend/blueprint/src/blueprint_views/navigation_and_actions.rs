@@ -300,7 +300,8 @@ impl BlueprintViews {
         let center = target.position + target.size * 0.5;
         let mut focused = false;
         for id in ids {
-            scene.with_widget_mut_preserving_structure(id, |widget| {
+            // Focusing a node may expose or replace the group navigation controls.
+            scene.with_widget_mut(id, |widget| {
                 let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
                     return;
                 };

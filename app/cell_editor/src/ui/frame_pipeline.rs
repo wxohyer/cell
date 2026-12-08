@@ -920,6 +920,15 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
+            if let Some(trial) = &self.application_run_ui.graph_trial_canvas
+                && trial.views.handle_action(action)
+            {
+                trial
+                    .views
+                    .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                changed = true;
+                continue;
+            }
             if self.blueprint_views.handle_action(action) {
                 changed = true;
                 continue;

@@ -7,6 +7,8 @@ pub mod backend;
 pub mod batch;
 pub mod local;
 mod local_document;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod output;
 pub mod recipe;
 pub mod workflow;
@@ -17,10 +19,10 @@ mod project_folders_tests;
 
 use args::{CliArgs, Command, InputSource};
 use backend::{ReadRequest, Transport};
-use cell_editor::automation::{
+use cell_editor_host::automation::{
     BridgeError, OperationState, Reply, Request, protocol::MAX_MESSAGE_BYTES,
 };
-use cell_editor::publication_delivery::NativeOutput;
+use cell_editor_host::publication_delivery::NativeOutput;
 use output::CliOutcome;
 use serde_json::{Value, json};
 use std::io::Read;
@@ -110,7 +112,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     }
     match args.command {
         Command::AgentContract => {
-            let mut value = cell_editor::automation::agent_protocol::contract();
+            let mut value = cell_editor_host::automation::agent_protocol::contract();
             value["workflow_inputs"] = workflow::contract();
             value["run_observation_inputs"] = agent_runtime::contract();
             return Ok(value);
@@ -147,10 +149,11 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     }
 
     if args.command == Command::ProjectRecoverCreation && args.project.is_some() {
-        let request = cell_editor::project_lifecycle_service::decode_creation_recovery_request(
-            read_input(&args.input, stdin)?,
-        )
-        .map_err(|error| BridgeError::new("invalid_request", error))?;
+        let request =
+            cell_editor_host::project_lifecycle_service::decode_creation_recovery_request(
+                read_input(&args.input, stdin)?,
+            )
+            .map_err(|error| BridgeError::new("invalid_request", error))?;
         let target =
             cell_project::ProjectLocator::DesktopPath(args.project.clone().expect("closed target"));
         if request.context.target().locator != target {
@@ -348,7 +351,7 @@ fn decode_local_selection(value: Value) -> Result<Vec<cell_project::ProjectEntry
 }
 fn package_output(
     args: &CliArgs,
-) -> Result<cell_editor::resource_exchange_delivery::NativeOutput, BridgeError> {
+) -> Result<cell_editor_host::resource_exchange_delivery::NativeOutput, BridgeError> {
     let path = args
         .output
         .as_ref()
@@ -359,7 +362,7 @@ fn package_output(
                 "package export requires lossless UTF-8 --output ABS.cellpack",
             )
         })?;
-    let output = cell_editor::resource_exchange_delivery::NativeOutput {
+    let output = cell_editor_host::resource_exchange_delivery::NativeOutput {
         path: path.into(),
         overwrite: args.overwrite,
     };
@@ -456,7 +459,7 @@ fn decode_publication_input(args: &CliArgs, stdin: &mut dyn Read) -> Result<Requ
 pub(crate) fn select_target(
     args: &CliArgs,
     transport: &mut impl Transport,
-) -> Result<cell_editor::automation::Instance, BridgeError> {
+) -> Result<cell_editor_host::automation::Instance, BridgeError> {
     match args.session.as_deref() {
         Some(session) => transport.select_session(session),
         None => transport.select_instance(args.instance.as_deref()),
@@ -514,7 +517,7 @@ pub(crate) fn request_operation_hint(request: &Request) -> Option<&str> {
 /// `dispatched` records only the requested operation, not capability negotiation.
 pub(crate) fn execute_request(
     args: &CliArgs,
-    instance: &cell_editor::automation::Instance,
+    instance: &cell_editor_host::automation::Instance,
     request: ReadRequest,
     wait_only: bool,
     get_only: bool,
@@ -523,7 +526,7 @@ pub(crate) fn execute_request(
 ) -> Reply {
     validate_request_target(args, request.as_request())?;
     if is_headless_trial(request.as_request())
-        && instance.host_kind != cell_editor::automation::HostKind::HeadlessSession
+        && instance.host_kind != cell_editor_host::automation::HostKind::HeadlessSession
     {
         return Err(BridgeError::unsupported(
             "headless_graph_trial requires an actual Headless Host; no GUI context fallback is available",
@@ -567,8 +570,8 @@ pub(crate) fn execute_request(
         if let Request::Checked { request, .. } = request.as_request() {
             if let Request::Runtime {
                 intent:
-                    intent @ (cell_editor::automation::RuntimeIntent::Start { .. }
-                    | cell_editor::automation::RuntimeIntent::TestUi { .. }),
+                    intent @ (cell_editor_host::automation::RuntimeIntent::Start { .. }
+                    | cell_editor_host::automation::RuntimeIntent::TestUi { .. }),
             } = request.as_ref()
             {
                 if !capability["optional_checked_runtime"]
@@ -766,15 +769,17 @@ fn read_input_or_empty(
     if allow_empty && bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(json!({}));
     }
-    cell_editor::automation::editor_ui_protocol::transport_json_value(&bytes).map_err(|error| {
-        // A local syntax/depth budget is invalid CLI input. Host resource
-        // budget errors retain their separate definite-failure meaning.
-        if error.code == "budget_exceeded" {
-            BridgeError::new("invalid_request", error.message)
-        } else {
-            error
-        }
-    })
+    cell_editor_host::automation::editor_ui_protocol::transport_json_value(&bytes).map_err(
+        |error| {
+            // A local syntax/depth budget is invalid CLI input. Host resource
+            // budget errors retain their separate definite-failure meaning.
+            if error.code == "budget_exceeded" {
+                BridgeError::new("invalid_request", error.message)
+            } else {
+                error
+            }
+        },
+    )
 }
 
 pub(crate) fn decode_request_value(value: Value) -> Result<Request, BridgeError> {
@@ -948,7 +953,7 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
             "runtime and execution permission requests use original run/source leases, without expected_context or Checked wrappers",
         ));
     }
-    let request = cell_editor::automation::protocol::checked_request_value(value.clone())?;
+    let request = cell_editor_host::automation::protocol::checked_request_value(value.clone())?;
     normalize_checked_shape(&mut value);
     ReadRequest::try_from(request.clone())?;
     if let Request::Operation { operation } | Request::OperationAck { operation } = &request {
@@ -981,16 +986,18 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
                 destination,
                 label,
                 ..
-            } => {
-                cell_editor::automation::import_protocol::validate_source(path, destination, label)?
-            }
+            } => cell_editor_host::automation::import_protocol::validate_source(
+                path,
+                destination,
+                label,
+            )?,
             Request::FunctionPackagePrepare {
                 path,
                 destination,
                 resource_path,
                 display_name,
                 ..
-            } => cell_editor::automation::import_protocol::validate_function_source(
+            } => cell_editor_host::automation::import_protocol::validate_function_source(
                 path,
                 destination,
                 resource_path,
@@ -998,7 +1005,7 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
             )?,
             Request::ResourcePackagePrepare {
                 path, destination, ..
-            } => cell_editor::automation::import_protocol::validate_resource_package_source(
+            } => cell_editor_host::automation::import_protocol::validate_resource_package_source(
                 path,
                 destination,
             )?,
@@ -1106,7 +1113,7 @@ fn decode_runtime_input(command: &Command, mut value: Value) -> Result<Request, 
     };
     let request = decode_request_value(wire)?;
     if matches!(command, Command::RuntimeUi) {
-        use cell_editor::automation::RuntimeIntent;
+        use cell_editor_host::automation::RuntimeIntent;
         if !matches!(
             &request,
             Request::Runtime {

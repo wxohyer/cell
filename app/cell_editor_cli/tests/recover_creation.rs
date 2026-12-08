@@ -1,5 +1,5 @@
 //! CLI 消费者合同。Fake 只记录路由，不证明真实文件恢复或 GUI 验收。
-use cell_editor::automation::{BridgeError, Instance, Reply, protocol::HostKind};
+use cell_editor_host::automation::{BridgeError, Instance, Reply, protocol::HostKind};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},

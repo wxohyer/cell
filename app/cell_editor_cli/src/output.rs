@@ -1,13 +1,13 @@
 //! CLI presentation and process status. Host payloads are retained unchanged.
-use cell_editor::automation::BridgeError;
+use cell_editor_host::automation::BridgeError;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
 pub fn agent_intent(
     command: &crate::args::Command,
-) -> cell_editor::automation::agent_protocol::AgentIntent {
+) -> cell_editor_host::automation::agent_protocol::AgentIntent {
     use crate::args::Command;
-    use cell_editor::automation::agent_protocol::AgentIntent;
+    use cell_editor_host::automation::agent_protocol::AgentIntent;
     match command {
         Command::AgentEditPlan
         | Command::CommandPrepare
@@ -52,10 +52,10 @@ pub fn agent_intent(
 
 pub fn write_agent(
     outcome: &CliOutcome,
-    intent: cell_editor::automation::agent_protocol::AgentIntent,
+    intent: cell_editor_host::automation::agent_protocol::AgentIntent,
     writer: &mut impl Write,
 ) -> io::Result<()> {
-    let reply = cell_editor::automation::agent_protocol::AgentReply::from_original(
+    let reply = cell_editor_host::automation::agent_protocol::AgentReply::from_original(
         outcome.value.clone(),
         outcome.exit_code,
         intent,

@@ -3,11 +3,11 @@
 //! the only session/storage authority; format writes use its lifecycle Commands.
 use crate::args::ProjectSource;
 use crate::backend::{ReadRequest, Transport};
-use cell_editor::automation::protocol::{
+use cell_editor_host::automation::protocol::{
     AuthorContext, INSTANCE_SCHEMA_ID, MAX_RESULT_BYTES, PROTOCOL_VERSION, encode_bounded,
 };
-use cell_editor::automation::{BridgeError, Instance, Reply, Request};
-use cell_editor::{
+use cell_editor_host::automation::{BridgeError, Instance, Reply, Request};
+use cell_editor_host::{
     publication_delivery::{self, NativeOutput},
     publication_service::PublicationProfile,
 };
@@ -36,7 +36,7 @@ struct Binding {
 impl LocalTransport {
     pub fn new(path: impl Into<PathBuf>, source: ProjectSource) -> Self {
         let provider = DesktopProjectStoreProvider::new();
-        cell_editor::session_api::configure_product_provider(&provider)
+        cell_editor_host::session_api::configure_product_provider(&provider)
             .expect("fresh native provider accepts the formal product domain assembly");
         Self {
             path: path.into(),
@@ -57,7 +57,7 @@ impl LocalTransport {
                     .unwrap_or_default(),
                 build: env!("CARGO_PKG_VERSION").into(),
                 socket: String::new(),
-                host_kind: cell_editor::automation::protocol::HostKind::Gui,
+                host_kind: cell_editor_host::automation::protocol::HostKind::Gui,
                 project: None,
                 writable: None,
             },
@@ -90,7 +90,7 @@ impl LocalTransport {
                         .open_document_project(locator, ProjectAccessMode::ReadOnly),
                 )
                 .map_err(store_error)?;
-                pollster::block_on(cell_editor::session_api::mount_document_session_port(
+                pollster::block_on(cell_editor_host::session_api::mount_document_session_port(
                     doc_session,
                     Some(canonical_path.clone()),
                     doc_source,
@@ -102,7 +102,7 @@ impl LocalTransport {
                 )
                 .map_err(store_error)?;
                 require_read_only(&session)?;
-                cell_editor::session_api::configure_product_session(session.as_ref())?;
+                cell_editor_host::session_api::configure_product_session(session.as_ref())?;
                 session
             };
             require_read_only(&session)?;
@@ -158,7 +158,7 @@ impl LocalTransport {
             Request::Attach | Request::State => project_info(&context, &binding.canonical_path),
             Request::Capabilities => capabilities(session, source, &context)?,
             Request::AgentCapabilities => {
-                cell_editor::automation::agent_discovery::compact_capabilities(capabilities(
+                cell_editor_host::automation::agent_discovery::compact_capabilities(capabilities(
                     session, source, &context,
                 )?)
             }
@@ -168,7 +168,7 @@ impl LocalTransport {
                     ProjectSource::Saved => session.query_saved_projected_domain(query, projection),
                 })?;
                 check_result_source(view.project, view.project_revision, &context)?;
-                cell_editor::automation::agent_discovery::projected_value(view, true)?
+                cell_editor_host::automation::agent_discovery::projected_value(view, true)?
             }
             Request::ProjectSettings { query } => match source {
                 ProjectSource::Author => {
@@ -272,7 +272,7 @@ impl Transport for LocalTransport {
     fn local_resource_export(
         &mut self,
         selection: Vec<cell_project::ProjectEntryRef>,
-        output: cell_editor::resource_exchange_delivery::NativeOutput,
+        output: cell_editor_host::resource_exchange_delivery::NativeOutput,
     ) -> Reply {
         if self.source != ProjectSource::Saved {
             return Err(BridgeError::unsupported(
@@ -285,7 +285,7 @@ impl Transport for LocalTransport {
             .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
         let binding = self.open()?;
         require_read_only(&binding.session)?;
-        let value = cell_editor::resource_exchange_delivery::run_current_saved(
+        let value = cell_editor_host::resource_exchange_delivery::run_current_saved(
             &binding.session,
             &selection,
             Some(output),
@@ -313,7 +313,7 @@ impl Transport for LocalTransport {
             ));
         }
         let value = pollster::block_on(
-            cell_editor::project_lifecycle_service::recover_creation_closed(
+            cell_editor_host::project_lifecycle_service::recover_creation_closed(
                 &self.provider,
                 request,
             ),
@@ -327,7 +327,7 @@ impl Transport for LocalTransport {
     }
     fn local_create_with_profile(&mut self, name: String, profile: Option<String>) -> Reply {
         let value = pollster::block_on(
-            cell_editor::project_lifecycle_service::create_closed_with_profile(
+            cell_editor_host::project_lifecycle_service::create_closed_with_profile(
                 &self.provider,
                 cell_project::ProjectCreateRequest {
                     name,
@@ -606,7 +606,7 @@ fn effective_capabilities(
         });
     match result {
         Ok(core) => {
-            cell_editor::automation::agent_discovery::effective_capabilities(core, |_| false)
+            cell_editor_host::automation::agent_discovery::effective_capabilities(core, |_| false)
         }
         Err(error) => json!({
             "availability":"unavailable",
@@ -632,15 +632,15 @@ fn capabilities(
         "domains":session.registered_domain_names()?,
         "write_enabled":false,
         "normal_project_ready":false,
-        "recognized_prepare_commands":cell_editor::automation::schema::prepare_tags(),
+        "recognized_prepare_commands":cell_editor_host::automation::schema::prepare_tags(),
         "supported_prepare_commands":[],
         "effective_authoring":effective_capabilities(session, context, None),
         "strict_author_context":false,
         "query_sources":["author","saved"],
         "legacy_asset_list_saved":"published",
         "project_asset_paths":{"method":"project_asset_paths_source","sources":["author","selected_saved","published"],"coverage":"asset_paths_only","complete_saved_explorer":false,"source_token":"path_projection_only","catalog_token":"exact_source_raw_catalog"},
-        "project_asset_path_authoring":cell_editor::automation::schema::project_asset_path_authoring_profile(),
-        "project_asset_lifecycle_authoring":cell_editor::automation::schema::project_asset_lifecycle_authoring_profile(),
+        "project_asset_path_authoring":cell_editor_host::automation::schema::project_asset_path_authoring_profile(),
+        "project_asset_lifecycle_authoring":cell_editor_host::automation::schema::project_asset_lifecycle_authoring_profile(),
         "project_resource_archive":{"method":"project_resource_archive_source","sources":["author","selected_saved","published"],"coverage":"metadata_only","complete_archive":true,"complete_saved_explorer":false,"authorization":"current policy, any archived asset.view denial rejects the complete result"},
         "project_settings":{"available":true,"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"saved_supported":true,"published":"explicit_project_settings_source_request_only"},
         "project_folders":{"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"coverage":"folders_only","complete_saved_explorer":false,"published":"explicit_project_folders_source_request_only"},
@@ -652,7 +652,7 @@ fn capabilities(
             "accepts_historical_context":false,
         },
         "limits":{
-            "project_folders":cell_editor::automation::schema::project_folders_limits(),
+            "project_folders":cell_editor_host::automation::schema::project_folders_limits(),
             "response_bytes":MAX_RESULT_BYTES,
             "asset_query_bytes":cell_project::ASSET_QUERY_MAX_BYTES,
             "asset_query_limit":cell_project::ASSET_QUERY_MAX_LIMIT,

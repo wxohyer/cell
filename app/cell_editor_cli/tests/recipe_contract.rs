@@ -1,5 +1,5 @@
 //! The Recipe facade has a separate lifetime-owning boundary, not a transport RPC.
-use cell_editor::automation::{BridgeError, Instance, Reply};
+use cell_editor_host::automation::{BridgeError, Instance, Reply};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},

@@ -4,7 +4,7 @@ use crate::{
     backend::{ReadRequest, Transport},
     output::{self, CliOutcome},
 };
-use cell_editor::{
+use cell_editor_host::{
     automation::{BridgeError, Request},
     run_observation::{RunOutputRecord, RunOutputWindowSnapshot},
 };
@@ -135,7 +135,7 @@ fn parse(raw: Value, check: bool) -> Result<Input, BridgeError> {
     }
     let expected = m.get("expected_context").cloned();
     if let Some(e) = &expected {
-        let _: cell_editor::automation::protocol::AuthorContext =
+        let _: cell_editor_host::automation::protocol::AuthorContext =
             serde_json::from_value(e.clone()).map_err(|e| invalid(e.to_string()))?;
     }
     let budget = m.get("budget").cloned().unwrap_or_else(|| json!({}));
@@ -219,9 +219,9 @@ fn validate_assertion(a: &Value, run: &Value) -> Result<(), BridgeError> {
         }
         "public_value" => {
             fields(a, &["kind", "owner", "target", "field", "equals"])?;
-            let owner: cell_editor::automation::RuntimeOwnerRef =
+            let owner: cell_editor_host::automation::RuntimeOwnerRef =
                 serde_json::from_value(a["owner"].clone()).map_err(|e| invalid(e.to_string()))?;
-            let target: cell_editor::automation::RuntimeObjectRef =
+            let target: cell_editor_host::automation::RuntimeObjectRef =
                 serde_json::from_value(a["target"].clone()).map_err(|e| invalid(e.to_string()))?;
             if target.owner != owner || json!(owner.run) != *run || target.generation == 0 {
                 return Err(invalid(
@@ -260,7 +260,7 @@ fn validate_assertion(a: &Value, run: &Value) -> Result<(), BridgeError> {
 
 fn project(
     input: &Input,
-    instance: &cell_editor::automation::Instance,
+    instance: &cell_editor_host::automation::Instance,
     original: &Value,
     cursor: Option<&Value>,
 ) -> Result<Value, BridgeError> {
@@ -432,7 +432,7 @@ impl Collector {
     fn read(
         &mut self,
         args: &CliArgs,
-        instance: &cell_editor::automation::Instance,
+        instance: &cell_editor_host::automation::Instance,
         request: Request,
         transport: &mut impl Transport,
         limit: usize,
@@ -447,7 +447,7 @@ impl Collector {
         }
         if self
             .bytes
-            .saturating_add(cell_editor::automation::protocol::MAX_RESULT_BYTES + 131072)
+            .saturating_add(cell_editor_host::automation::protocol::MAX_RESULT_BYTES + 131072)
             > limit
         {
             return Err(BridgeError::new(
@@ -506,11 +506,12 @@ impl Collector {
             .get(primary)
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let original_profile = cell_editor::automation::agent_protocol::AgentReply::from_original(
-            value.clone(),
-            output::classify(&value),
-            cell_editor::automation::agent_protocol::AgentIntent::Observe,
-        );
+        let original_profile =
+            cell_editor_host::automation::agent_protocol::AgentReply::from_original(
+                value.clone(),
+                output::classify(&value),
+                cell_editor_host::automation::agent_protocol::AgentIntent::Observe,
+            );
         if let Some(m) = value.as_object_mut() {
             m.insert("operation_evidence".into(),json!({"completion":original_profile.completion,"effect":original_profile.effect,"delivery":original_profile.delivery,"exit_code":original_profile.exit_code,"operation":original_profile.operation,"scope":"original operation only; independent of task assertions"}));
             m.insert(

@@ -2,7 +2,7 @@
 
 //! CLI syntax only. Parsing never opens a file, connects to a Host, or executes a request.
 
-use cell_editor::{
+use cell_editor_host::{
     publication_delivery::NativeOutput, publication_service::PublicationProfile,
     resource_exchange_delivery::NativeOutput as PackageOutput,
 };
@@ -36,7 +36,6 @@ pub fn requests_agent_output(arguments: &[OsString]) -> bool {
     }
     false
 }
-
 
 mod help;
 mod parser;
@@ -100,6 +99,7 @@ pub enum InputSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Command {
     Help,
+    Mcp,
     AgentContract,
     AgentCapabilities,
     AgentSchema,
@@ -352,7 +352,6 @@ impl fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
-
 
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,945 @@
+//! Unified standard Model Context Protocol (MCP 2025-11-25) stdio server for `cell_editor_cli`.
+//!
+//! Supports all three CLI targets through one protocol transport (`cell_editor_protocol::mcp`):
+//! - `--instance ID` (or default auto-select single running GUI Editor)
+//! - `--session ID` (running windowless `session serve` Host)
+//! - `--project PATH [--source author|saved] [--write]` (direct local v3 document project, no GUI)
+//!
+//! Tool lists and resources dynamically reflect the active Host, session, source, and authorization.
+
+use crate::args::{CliArgs, Command, InputSource, ProjectSource};
+use crate::backend::{ReadRequest, Transport};
+use crate::local::LocalTransport;
+use cell_editor_host::automation::{
+    self, BridgeError, HostKind, Instance, Request,
+    mcp::{tool_request, tools as host_tools, wait_operation},
+};
+use cell_editor_protocol::mcp::{
+    McpBackend, McpResourceSpec, McpServerInfo, McpToolCallError, serve_stdio, tool_spec,
+};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+/// Run the standard MCP stdio loop for the parsed CLI target.
+/// stdout is strictly reserved for newline-delimited JSON-RPC 2.0 frames.
+pub fn run_stdio(
+    args: &CliArgs,
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+) -> Result<(), BridgeError> {
+    if let Some(path) = args.project.clone() {
+        let mut backend = LocalProjectMcpBackend::new(path, args.source, args.write);
+        return serve_stdio(&mut backend, reader, writer)
+            .map_err(|err| BridgeError::new("transport", err.to_string()));
+    }
+    let (selected, expected_kind) = match (&args.instance, &args.session) {
+        (Some(id), None) => (Some(id.clone()), Some(HostKind::Gui)),
+        (None, Some(id)) => (Some(id.clone()), Some(HostKind::HeadlessSession)),
+        _ => (None, None),
+    };
+    let mut backend = ConnectedMcpBackend::new(selected, expected_kind);
+    serve_stdio(&mut backend, reader, writer)
+        .map_err(|err| BridgeError::new("transport", err.to_string()))
+}
+
+fn bridge_to_mcp_error(error: BridgeError) -> McpToolCallError {
+    let mut out = McpToolCallError::new(error.code, error.message);
+    if let Some(operation) = error.operation {
+        out = out.with_operation(operation);
+    }
+    out
+}
+
+fn mcp_server_info(mode: &str) -> McpServerInfo {
+    McpServerInfo {
+        name: format!("cell-editor-cli-{mode}"),
+        version: env!("CARGO_PKG_VERSION").into(),
+    }
+}
+
+/// Connected MCP backend targeting a running GUI Editor (`--instance`) or
+/// windowless session Host (`--session`).
+pub struct ConnectedMcpBackend {
+    selected: Option<String>,
+    expected_kind: Option<HostKind>,
+}
+
+impl ConnectedMcpBackend {
+    pub fn new(selected: Option<String>, expected_kind: Option<HostKind>) -> Self {
+        Self {
+            selected,
+            expected_kind,
+        }
+    }
+
+    fn resolve_instance(&self) -> Result<Instance, BridgeError> {
+        let available = automation::instances()?;
+        let filtered: Vec<Instance> = match self.expected_kind {
+            Some(kind) => available
+                .into_iter()
+                .filter(|item| item.host_kind == kind)
+                .collect(),
+            None => available,
+        };
+        if let Some(id) = self.selected.as_deref() {
+            return filtered
+                .into_iter()
+                .find(|item| item.instance == id)
+                .ok_or_else(|| {
+                    BridgeError::new("instance_changed", "selected host startup is unavailable")
+                });
+        }
+        if filtered.len() == 1 {
+            Ok(filtered.into_iter().next().unwrap())
+        } else {
+            Err(BridgeError::new(
+                "invalid_request",
+                "select --instance or --session explicitly when zero or multiple hosts are running",
+            ))
+        }
+    }
+
+    fn fetch_capabilities(&self) -> Result<(Instance, Value), BridgeError> {
+        let instance = self.resolve_instance()?;
+        let value = automation::request(&instance, Request::Capabilities)?;
+        Ok((instance, value))
+    }
+}
+
+fn is_gui_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "editor.view_intent" | "preview.observe" | "preview.perform"
+    ) || name.starts_with("editor.ui.")
+        || name.starts_with("model.preview.")
+}
+
+fn is_always_read_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "editor.instances"
+            | "editor.attach"
+            | "editor.state"
+            | "editor.capabilities"
+            | "agent.capabilities"
+            | "capabilities.discover"
+            | "project.catalog"
+            | "document.query"
+            | "project.settings"
+            | "project.entrypoint"
+            | "operation.get"
+            | "operation.wait"
+            | "operation.ack"
+            | "function_package.catalog"
+    )
+}
+
+fn tool_allowed_by_capabilities(name: &str, instance: &Instance, caps: &Value) -> bool {
+    if is_always_read_tool(name) {
+        return true;
+    }
+    if is_gui_only_tool(name) && instance.host_kind != HostKind::Gui {
+        return false;
+    }
+    if let Some(grants) = caps.get("operation_grants").and_then(Value::as_object) {
+        if let Some(granted) = grants.get(name).and_then(Value::as_bool) {
+            return granted;
+        }
+    }
+    let write_enabled = caps
+        .pointer("/effective_authoring/write_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if matches!(
+        name,
+        "command.prepare"
+            | "command.apply"
+            | "command.cancel"
+            | "project.save_all"
+            | "document.save"
+            | "history.undo"
+            | "history.redo"
+    ) {
+        return write_enabled;
+    }
+    if name.starts_with("run.") {
+        return caps
+            .pointer("/headless_runtime/enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(instance.host_kind == HostKind::Gui);
+    }
+    true
+}
+
+impl McpBackend for ConnectedMcpBackend {
+    fn server_info(&self) -> McpServerInfo {
+        let mode = match self.expected_kind {
+            Some(HostKind::HeadlessSession) => "session",
+            Some(HostKind::Gui) => "instance",
+            None => "connected",
+        };
+        mcp_server_info(mode)
+    }
+
+    fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
+        let mut all = host_tools().as_array().cloned().unwrap_or_default();
+        all.push(tool_spec(
+            "agent.capabilities",
+            "Read compact agent-oriented capabilities for the connected Host, session, source, and authorization.",
+            json!({}),
+            &[],
+            true,
+            false,
+            true,
+        ));
+        let Ok((instance, caps)) = self.fetch_capabilities() else {
+            // No reachable Host yet: expose discovery & explicit attach only.
+            let discovery = all
+                .into_iter()
+                .filter(|tool| {
+                    matches!(
+                        tool.get("name").and_then(Value::as_str),
+                        Some("editor.instances" | "editor.attach")
+                    )
+                })
+                .collect();
+            return Ok(discovery);
+        };
+        Ok(all
+            .into_iter()
+            .filter(|tool| {
+                tool.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| tool_allowed_by_capabilities(name, &instance, &caps))
+            })
+            .collect())
+    }
+
+    fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError> {
+        let result = match name {
+            "editor.instances" => {
+                if !arguments.as_object().is_some_and(serde_json::Map::is_empty) {
+                    Err(BridgeError::new(
+                        "invalid_request",
+                        "editor.instances takes no arguments",
+                    ))
+                } else {
+                    automation::instances().map(|list| json!({"instances": list}))
+                }
+            }
+            "editor.attach" => {
+                let id = arguments
+                    .get("instance")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        McpToolCallError::new("invalid_request", "instance string is required")
+                    })?
+                    .to_owned();
+                let probe = Self::new(Some(id.clone()), self.expected_kind);
+                let instance = probe.resolve_instance().map_err(bridge_to_mcp_error)?;
+                let reply =
+                    automation::request(&instance, Request::Attach).map_err(bridge_to_mcp_error)?;
+                self.selected = Some(id);
+                Ok(reply)
+            }
+            "agent.capabilities" => {
+                let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
+                automation::request(&instance, Request::AgentCapabilities)
+            }
+            "operation.wait" => {
+                let operation = arguments
+                    .get("operation")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        McpToolCallError::new("invalid_request", "operation ID is required")
+                    })?;
+                let timeout_ms = arguments
+                    .get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5_000)
+                    .min(30_000);
+                let instance = match self.resolve_instance() {
+                    Ok(instance) => instance,
+                    Err(mut error) => {
+                        error.operation = Some(operation.to_owned());
+                        return Err(bridge_to_mcp_error(error));
+                    }
+                };
+                wait_operation(&instance, operation, timeout_ms)
+            }
+            _ => {
+                let request = tool_request(name, arguments).map_err(bridge_to_mcp_error)?;
+                let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
+                automation::request(&instance, request)
+            }
+        };
+        result.map_err(bridge_to_mcp_error)
+    }
+
+    fn list_resources(&mut self) -> Result<Vec<McpResourceSpec>, McpToolCallError> {
+        Ok(vec![
+            McpResourceSpec {
+                uri: "cell://capabilities".into(),
+                name: "Host Capabilities".into(),
+                description: Some(
+                    "Full capabilities, limits, and active grants for the connected Host.".into(),
+                ),
+                mime_type: Some("application/json".into()),
+            },
+            McpResourceSpec {
+                uri: "cell://agent/capabilities".into(),
+                name: "Compact Agent Capabilities".into(),
+                description: Some("Compact agent discovery profile for the connected Host.".into()),
+                mime_type: Some("application/json".into()),
+            },
+            McpResourceSpec {
+                uri: "cell://state".into(),
+                name: "Host State".into(),
+                description: Some("Current view/session observation of the connected Host.".into()),
+                mime_type: Some("application/json".into()),
+            },
+        ])
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Result<(String, String), McpToolCallError> {
+        let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
+        let request = match uri {
+            "cell://capabilities" => Request::Capabilities,
+            "cell://agent/capabilities" => Request::AgentCapabilities,
+            "cell://state" => Request::State,
+            _ => {
+                return Err(McpToolCallError::new(
+                    "not_found",
+                    format!("unknown MCP resource `{uri}`"),
+                ));
+            }
+        };
+        let value = automation::request(&instance, request).map_err(bridge_to_mcp_error)?;
+        let text = serde_json::to_string_pretty(&value)
+            .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;
+        Ok(("application/json".into(), text))
+    }
+}
+
+/// Direct local project MCP backend (`--project PATH [--source author|saved] [--write]`).
+/// Operates directly on local v3 document projects through the formal `ProjectDocumentSession`
+/// and `LocalTransport` without launching any GUI.
+pub struct LocalProjectMcpBackend {
+    path: PathBuf,
+    source: ProjectSource,
+    writable: bool,
+}
+
+impl LocalProjectMcpBackend {
+    pub fn new(path: PathBuf, source: ProjectSource, writable: bool) -> Self {
+        Self {
+            path,
+            source,
+            writable,
+        }
+    }
+
+    fn can_write(&self) -> bool {
+        self.writable && self.source == ProjectSource::Author
+    }
+
+    fn source_label(&self) -> &'static str {
+        match self.source {
+            ProjectSource::Author => "author",
+            ProjectSource::Saved => "saved",
+        }
+    }
+
+    fn local_cli_args(&self, command: Command, name: Option<String>) -> CliArgs {
+        CliArgs {
+            json: true,
+            agent: false,
+            instance: None,
+            session: None,
+            project: Some(self.path.clone()),
+            document_project: true,
+            write: self.writable,
+            source: self.source,
+            command,
+            input: InputSource::Stdin,
+            timeout_ms: crate::args::DEFAULT_TIMEOUT_MS,
+            no_wait: false,
+            profile: Default::default(),
+            output: None,
+            overwrite: false,
+            name,
+            creation_profile: None,
+            recipe: None,
+        }
+    }
+
+    fn run_document_command(
+        &self,
+        command: Command,
+        name: Option<String>,
+        input: Option<&Value>,
+    ) -> Result<Value, McpToolCallError> {
+        let cli_args = self.local_cli_args(command, name);
+        let bytes = match input {
+            Some(value) => serde_json::to_vec(value)
+                .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?,
+            None => Vec::new(),
+        };
+        let mut cursor = std::io::Cursor::new(bytes);
+        let execution = crate::run_local_document(&cli_args, &mut cursor);
+        if let Some(error) = execution.outcome.value.get("error") {
+            let code = error
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("internal");
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("local document command failed");
+            return Err(McpToolCallError::new(code, message));
+        }
+        let value = execution.outcome.value.clone();
+        execution
+            .acknowledge_output()
+            .map_err(bridge_to_mcp_error)?;
+        Ok(value)
+    }
+
+    fn run_local_read(&self, request: Request) -> Result<Value, McpToolCallError> {
+        let checked = ReadRequest::try_from(request).map_err(bridge_to_mcp_error)?;
+        let mut transport = LocalTransport::new(self.path.clone(), self.source);
+        let instance = transport
+            .select_instance(None)
+            .map_err(bridge_to_mcp_error)?;
+        transport
+            .request(&instance, checked)
+            .map_err(bridge_to_mcp_error)
+    }
+
+    fn capabilities_value(&self) -> Value {
+        let exists = self.path.exists();
+        let can_write = self.can_write();
+        let mut supported_tools = vec![
+            "editor.capabilities",
+            "agent.capabilities",
+            "project.info",
+            "asset.list",
+            "document.query",
+            "capabilities.discover",
+            "project.settings",
+            "project.entrypoint",
+        ];
+        if can_write {
+            supported_tools.extend([
+                "project.create",
+                "command.execute",
+                "project.save",
+                "command.result.get",
+                "command.result.ack",
+                "project.compact",
+            ]);
+        }
+        json!({
+            "host_kind": "local_project",
+            "project_path": self.path.to_string_lossy(),
+            "project_exists": exists,
+            "source": self.source_label(),
+            "writable": can_write,
+            "gui_required": false,
+            "supported_tools": supported_tools,
+            "authoring_authority": "ProjectDocumentSession",
+        })
+    }
+
+    fn agent_capabilities_value(&self) -> Value {
+        if self.path.exists() {
+            if let Ok(value) = self.run_local_read(Request::AgentCapabilities) {
+                let mut merged = value;
+                if let Some(obj) = merged.as_object_mut() {
+                    obj.insert("local_mcp_writable".into(), json!(self.can_write()));
+                    obj.insert("local_source".into(), json!(self.source_label()));
+                }
+                return merged;
+            }
+        }
+        self.capabilities_value()
+    }
+}
+
+impl McpBackend for LocalProjectMcpBackend {
+    fn server_info(&self) -> McpServerInfo {
+        mcp_server_info("local-project")
+    }
+
+    fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
+        let semantic_query = json!({
+            "type": "object",
+            "properties": {
+                "scope": {"type": ["object", "null"]},
+                "kinds": {"type": "array", "items": {"type": "string"}},
+                "include_descendants": {"type": "boolean"},
+                "cursor": {"type": ["string", "null"]},
+                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 4096}
+            },
+            "required": ["scope", "kinds", "include_descendants", "cursor", "limit"],
+            "additionalProperties": false
+        });
+        let domain_query = json!({
+            "type": "object",
+            "properties": {
+                "schema_version": {"type": "integer", "const": cell_semantics::SEMANTIC_SCHEMA_VERSION},
+                "asset": {"type": "string"},
+                "query": semantic_query
+            },
+            "required": ["schema_version", "asset", "query"],
+            "additionalProperties": false
+        });
+
+        let mut tools = vec![
+            tool_spec(
+                "editor.capabilities",
+                "Inspect local project Host capabilities, source (author/saved), and write authorization.",
+                json!({}),
+                &[],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "agent.capabilities",
+                "Read compact agent-oriented capabilities for the local project binding.",
+                json!({}),
+                &[],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "project.info",
+                "Read local project manifest, revision, source, and dirty status without launching GUI.",
+                json!({}),
+                &[],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "asset.list",
+                "List project assets with cursor pagination from the selected source (author or saved).",
+                json!({
+                    "after": {"type": ["string", "null"]},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 4096}
+                }),
+                &[],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "document.query",
+                "Run a bounded ProjectDomainQuery against the selected source (author or saved).",
+                json!({"query": domain_query}),
+                &["query"],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "capabilities.discover",
+                "Discover authorized domain schema and affordances for a target asset.",
+                json!({"query": domain_query}),
+                &["query"],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "project.settings",
+                "Read project settings at an exact revision.",
+                json!({
+                    "query": {
+                        "type": "object",
+                        "properties": {
+                            "project": {"type": "string"},
+                            "expected_revision": {"type": "integer", "minimum": 0}
+                        },
+                        "required": ["project", "expected_revision"],
+                        "additionalProperties": false
+                    }
+                }),
+                &["query"],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "project.entrypoint",
+                "Read one authorized project entrypoint at an exact revision.",
+                json!({
+                    "query": {
+                        "type": "object",
+                        "properties": {
+                            "project": {"type": "string"},
+                            "expected_revision": {"type": "integer", "minimum": 0},
+                            "role": {"type": "string"}
+                        },
+                        "required": ["project", "expected_revision", "role"],
+                        "additionalProperties": false
+                    }
+                }),
+                &["query"],
+                true,
+                false,
+                true,
+            ),
+        ];
+
+        if self.can_write() {
+            tools.extend([
+                tool_spec(
+                    "project.create",
+                    "Create a new local v3 document project at --project PATH without launching GUI.",
+                    json!({
+                        "name": {"type": "string", "minLength": 1, "maxLength": 256}
+                    }),
+                    &["name"],
+                    false,
+                    false,
+                    false,
+                ),
+                tool_spec(
+                    "command.execute",
+                    "Execute one revision-bound ProjectCommand with an explicit command_id through ProjectDocumentSession.",
+                    json!({
+                        "expected_revision": {"type": "integer", "minimum": 0},
+                        "command_id": {"type": "string"},
+                        "command": {"type": "object"}
+                    }),
+                    &["expected_revision", "command_id", "command"],
+                    false,
+                    true,
+                    false,
+                ),
+                tool_spec(
+                    "project.save",
+                    "Explicitly save author changes through ProjectDocumentSession.",
+                    json!({
+                        "expected_revision": {"type": "integer", "minimum": 0},
+                        "command_id": {"type": "string"}
+                    }),
+                    &["expected_revision", "command_id"],
+                    false,
+                    true,
+                    false,
+                ),
+                tool_spec(
+                    "command.result.get",
+                    "Look up an existing command result by ticket or original command without replaying writes.",
+                    json!({
+                        "request": {"type": "object"}
+                    }),
+                    &["request"],
+                    true,
+                    false,
+                    true,
+                ),
+                tool_spec(
+                    "command.result.ack",
+                    "Acknowledge a terminal observed command result.",
+                    json!({
+                        "confirmation": {"type": "object"}
+                    }),
+                    &["confirmation"],
+                    false,
+                    false,
+                    true,
+                ),
+                tool_spec(
+                    "project.compact",
+                    "Compact unreferenced segments in the local v3 document project.",
+                    json!({}),
+                    &[],
+                    false,
+                    true,
+                    false,
+                ),
+            ]);
+        }
+        Ok(tools)
+    }
+
+    fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError> {
+        let obj = arguments.as_object().ok_or_else(|| {
+            McpToolCallError::new("invalid_request", "tool arguments must be a JSON object")
+        })?;
+        match name {
+            "editor.capabilities" => Ok(self.capabilities_value()),
+            "agent.capabilities" => Ok(self.agent_capabilities_value()),
+            "project.info" => self.run_document_command(Command::ProjectInfo, None, None),
+            "asset.list" => self.run_document_command(Command::AssetList, None, Some(&arguments)),
+            "document.query" => {
+                let query = obj.get("query").ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`query` object is required")
+                })?;
+                self.run_document_command(Command::DocumentQuery, None, Some(query))
+            }
+            "capabilities.discover" => {
+                let query = obj.get("query").ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`query` object is required")
+                })?;
+                let parsed: cell_project::ProjectDomainQuery =
+                    serde_json::from_value(query.clone())
+                        .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                self.run_local_read(Request::Discover { query: parsed })
+            }
+            "project.settings" => {
+                let query = obj.get("query").ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`query` object is required")
+                })?;
+                let parsed = serde_json::from_value(query.clone())
+                    .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                self.run_local_read(Request::ProjectSettings { query: parsed })
+            }
+            "project.entrypoint" => {
+                let query = obj.get("query").ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`query` object is required")
+                })?;
+                let parsed = serde_json::from_value(query.clone())
+                    .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                self.run_local_read(Request::Entrypoint { query: parsed })
+            }
+            "project.create" | "command.execute" | "project.save" | "command.result.get"
+            | "command.result.ack" | "project.compact" => {
+                if !self.can_write() {
+                    return Err(McpToolCallError::new(
+                        "permission_denied",
+                        "local MCP write tools require --write with --source author",
+                    ));
+                }
+                match name {
+                    "project.create" => {
+                        let project_name = obj
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .ok_or_else(|| {
+                                McpToolCallError::new(
+                                    "invalid_request",
+                                    "`name` non-empty string is required",
+                                )
+                            })?
+                            .to_owned();
+                        self.run_document_command(Command::ProjectCreate, Some(project_name), None)
+                    }
+                    "command.execute" => {
+                        self.run_document_command(Command::DocumentExecute, None, Some(&arguments))
+                    }
+                    "project.save" => {
+                        self.run_document_command(Command::ProjectSave, None, Some(&arguments))
+                    }
+                    "command.result.get" => {
+                        let req = obj.get("request").ok_or_else(|| {
+                            McpToolCallError::new("invalid_request", "`request` object is required")
+                        })?;
+                        self.run_document_command(Command::DocumentResultGet, None, Some(req))
+                    }
+                    "command.result.ack" => {
+                        let conf = obj.get("confirmation").ok_or_else(|| {
+                            McpToolCallError::new(
+                                "invalid_request",
+                                "`confirmation` object is required",
+                            )
+                        })?;
+                        self.run_document_command(Command::DocumentResultAck, None, Some(conf))
+                    }
+                    "project.compact" => {
+                        self.run_document_command(Command::ProjectCompact, None, None)
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            _ => Err(McpToolCallError::new(
+                "unsupported",
+                format!("unknown or unavailable MCP tool `{name}`"),
+            )),
+        }
+    }
+
+    fn list_resources(&mut self) -> Result<Vec<McpResourceSpec>, McpToolCallError> {
+        Ok(vec![
+            McpResourceSpec {
+                uri: "cell://capabilities".into(),
+                name: "Local Project Capabilities".into(),
+                description: Some(
+                    "Capabilities, source (author/saved), and write authorization for this local project."
+                        .into(),
+                ),
+                mime_type: Some("application/json".into()),
+            },
+            McpResourceSpec {
+                uri: "cell://agent/capabilities".into(),
+                name: "Local Agent Capabilities".into(),
+                description: Some("Compact agent discovery profile for this local project.".into()),
+                mime_type: Some("application/json".into()),
+            },
+            McpResourceSpec {
+                uri: "cell://project/info".into(),
+                name: "Local Project Info".into(),
+                description: Some("Manifest, revision, and status of this local project.".into()),
+                mime_type: Some("application/json".into()),
+            },
+        ])
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Result<(String, String), McpToolCallError> {
+        let value = match uri {
+            "cell://capabilities" => self.capabilities_value(),
+            "cell://agent/capabilities" => self.agent_capabilities_value(),
+            "cell://project/info" => self.run_document_command(Command::ProjectInfo, None, None)?,
+            _ => {
+                return Err(McpToolCallError::new(
+                    "not_found",
+                    format!("unknown MCP resource `{uri}`"),
+                ));
+            }
+        };
+        let text = serde_json::to_string_pretty(&value)
+            .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;
+        Ok(("application/json".into(), text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_editor_protocol::mcp::{MCP_PROTOCOL_VERSION, handle_message};
+
+    fn unique_temp_project(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("cell-cli-mcp-{tag}-{}.cell", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn local_mcp_readonly_hides_and_blocks_write_tools_while_writable_creates_and_reads_project() {
+        let project_path = unique_temp_project("lifecycle");
+
+        // 1. Read-only MCP backend must NOT advertise write tools and must deny write calls.
+        let mut ro =
+            LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, false);
+        let init = handle_message(
+            &mut ro,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        )
+        .unwrap();
+        assert_eq!(init["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+
+        let ro_tools = handle_message(
+            &mut ro,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        )
+        .unwrap();
+        let ro_names: Vec<&str> = ro_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(ro_names.contains(&"editor.capabilities"));
+        assert!(ro_names.contains(&"project.info"));
+        assert!(ro_names.contains(&"document.query"));
+        assert!(!ro_names.contains(&"project.create"));
+        assert!(!ro_names.contains(&"command.execute"));
+        assert!(!ro_names.contains(&"project.save"));
+
+        let denied = handle_message(
+            &mut ro,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "project.create", "arguments": {"name": "Denied"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(denied["result"]["isError"], true);
+        assert_eq!(
+            denied["result"]["structuredContent"]["error"]["code"],
+            "permission_denied"
+        );
+
+        // 2. Writable MCP backend exposes write tools and creates/reads a real v3 document project without GUI.
+        let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+        let rw_tools = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}),
+        )
+        .unwrap();
+        let rw_names: Vec<&str> = rw_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(rw_names.contains(&"project.create"));
+        assert!(rw_names.contains(&"command.execute"));
+        assert!(rw_names.contains(&"project.save"));
+
+        let created = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "project.create", "arguments": {"name": "Headless MCP Demo"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+
+        let info = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "project.info", "arguments": {}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(info["result"]["isError"], false, "{info}");
+
+        let caps_res = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "resources/read",
+                "params": {"uri": "cell://capabilities"}
+            }),
+        )
+        .unwrap();
+        let caps_text = caps_res["result"]["contents"][0]["text"].as_str().unwrap();
+        let caps_json: Value = serde_json::from_str(caps_text).unwrap();
+        assert_eq!(caps_json["host_kind"], "local_project");
+        assert_eq!(caps_json["writable"], true);
+        assert_eq!(caps_json["project_exists"], true);
+
+        // 3. Saved source with --write still forbids writes (author-only writes).
+        let mut saved_rw =
+            LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Saved, true);
+        let saved_tools = handle_message(
+            &mut saved_rw,
+            json!({"jsonrpc": "2.0", "id": 8, "method": "tools/list"}),
+        )
+        .unwrap();
+        let saved_names: Vec<&str> = saved_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(!saved_names.contains(&"command.execute"));
+
+        let _ = std::fs::remove_dir_all(&project_path);
+    }
+}

@@ -6,7 +6,7 @@ use crate::{
     args::{Command, InputSource, ProjectSource},
     output::FAILURE,
 };
-use cell_editor::automation::BridgeError;
+use cell_editor_host::automation::BridgeError;
 use std::{io::Read, path::PathBuf};
 
 /// Keep this value alive through output and process termination. Enabled callers

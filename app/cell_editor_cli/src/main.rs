@@ -2,10 +2,10 @@ mod serve;
 
 use std::io::{IsTerminal, Write};
 
-use cell_editor::automation::BridgeError;
 use cell_editor_cli::{
     args, backend::NativeTransport, local::LocalTransport, output, run_with_transport,
 };
+use cell_editor_host::automation::BridgeError;
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -14,7 +14,7 @@ fn main() -> std::process::ExitCode {
     let json_requested = arguments.iter().any(|arg| arg == "--json");
     let agent_requested = args::requests_agent_output(&arguments);
     let mut agent_output = agent_requested;
-    let mut agent_intent = cell_editor::automation::agent_protocol::AgentIntent::Unknown;
+    let mut agent_intent = cell_editor_host::automation::agent_protocol::AgentIntent::Unknown;
     // This owner must outlive stdout/stderr, including output failure paths.
     // LocalTransport cannot own it: that match arm ends before output below.
     let mut recipe_execution: Option<cell_editor_cli::recipe::RecipeExecution> = None;
@@ -34,6 +34,36 @@ fn main() -> std::process::ExitCode {
                     | args::Command::AgentWorkflowRun
                     | args::Command::AgentWorkflowRecover
             );
+            if args.command == args::Command::Mcp {
+                #[cfg(feature = "mcp")]
+                {
+                    let mut stdin = std::io::stdin().lock();
+                    let mut stdout = std::io::stdout().lock();
+                    return match cell_editor_cli::mcp::run_stdio(&args, &mut stdin, &mut stdout) {
+                        Ok(()) => std::process::ExitCode::SUCCESS,
+                        Err(error) => {
+                            let _ = writeln!(
+                                std::io::stderr().lock(),
+                                "{}: {}",
+                                error.code,
+                                error.message
+                            );
+                            std::process::ExitCode::from(output::error_exit_code(&error))
+                        }
+                    };
+                }
+                #[cfg(not(feature = "mcp"))]
+                {
+                    let error = BridgeError::unsupported("mcp requires the CLI mcp feature");
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "{}: {}",
+                        error.code,
+                        error.message
+                    );
+                    return std::process::ExitCode::from(output::error_exit_code(&error));
+                }
+            }
             let outcome = if args.local_document_project() {
                 let execution = if std::io::stdin().is_terminal()
                     && matches!(

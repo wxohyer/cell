@@ -3,8 +3,8 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use cell_editor::automation::protocol::{MAX_RESULT_BYTES, encode_bounded};
-use cell_editor::automation::{BridgeError, Reply};
+use cell_editor_host::automation::protocol::{MAX_RESULT_BYTES, encode_bounded};
+use cell_editor_host::automation::{BridgeError, Reply};
 use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectCommand, ProjectCommandId,
     ProjectCommandResult, ProjectCommandStatus, ProjectCreateRequest,
@@ -132,7 +132,7 @@ pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read, delivery: &mut Option<De
         }
     };
     let provider = DesktopProjectStoreProvider::new();
-    cell_editor::session_api::configure_product_provider(&provider)
+    cell_editor_host::session_api::configure_product_provider(&provider)
         .map_err(document_store_error)?;
     let source = match args.source {
         ProjectSource::Author => ProjectDocumentSource::Author,
@@ -232,7 +232,7 @@ async fn execute(
             }
             let prepared = prepare_glb(&session, &request).await?;
             let (result, ticket) =
-                match cell_editor::session_api::execute_document_resource_command(
+                match cell_editor_host::session_api::execute_document_resource_command(
                     session.as_ref(),
                     request.expected_revision,
                     request.command_id,
@@ -318,10 +318,10 @@ async fn execute(
 async fn prepare_glb(
     session: &ProjectDocumentProjectHandle,
     request: &GlbImportRequest,
-) -> Result<cell_editor::session_api::PreparedDocumentGltfImport, BridgeError> {
-    cell_editor::session_api::prepare_native_document_glb_import(
+) -> Result<cell_editor_host::session_api::PreparedDocumentGltfImport, BridgeError> {
+    cell_editor_host::session_api::prepare_native_document_glb_import(
         &request.source_path,
-        cell_editor::session_api::DocumentGltfImportTarget {
+        cell_editor_host::session_api::DocumentGltfImportTarget {
             project: session.manifest().project_id,
             command: request.command_id,
             directory: request.destination.clone(),
@@ -385,7 +385,7 @@ fn parse_glb_request(input: Value) -> Result<GlbImportRequest, BridgeError> {
     })
 }
 
-fn glb_error(error: cell_editor::session_api::GltfImportError) -> BridgeError {
+fn glb_error(error: cell_editor_host::session_api::GltfImportError) -> BridgeError {
     cell_project::ProjectSessionPortError::new(
         error.error_code(),
         "convert GLB source",

@@ -1,5 +1,5 @@
 //! C5b transports formal intents and opaque plans; no source bytes enter this frontend.
-use cell_editor::{
+use cell_editor_host::{
     automation::{BridgeError, Instance, Reply, Request, protocol::HostKind},
     resource_exchange_delivery::NativeOutput,
 };

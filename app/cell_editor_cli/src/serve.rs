@@ -1,6 +1,6 @@
 //! Native foreground lifecycle only; author execution stays in the shared Host.
-use cell_editor::automation::BridgeError;
 use cell_editor_cli::{args::CliArgs, output::CliOutcome};
+use cell_editor_host::automation::BridgeError;
 
 pub fn run(args: &CliArgs) -> CliOutcome {
     match run_native(args) {
@@ -11,8 +11,9 @@ pub fn run(args: &CliArgs) -> CliOutcome {
 
 #[cfg(unix)]
 fn run_native(args: &CliArgs) -> Result<serde_json::Value, BridgeError> {
-    use cell_editor::headless::HeadlessHost;
     use cell_editor_cli::output;
+    #[cfg(not(feature = "runtime"))]
+    use cell_editor_host::headless::HeadlessHost;
     use std::io::Write;
     use std::sync::atomic::Ordering;
 
@@ -22,6 +23,9 @@ fn run_native(args: &CliArgs) -> Result<serde_json::Value, BridgeError> {
     let path = args.project.clone().ok_or_else(|| {
         BridgeError::new("invalid_request", "session serve requires --project PATH")
     })?;
+    #[cfg(feature = "runtime")]
+    let mut host = cell_editor::headless_runtime::open_headless_host_with_runtime(path)?;
+    #[cfg(not(feature = "runtime"))]
     let mut host = HeadlessHost::open(path)?;
     let started = CliOutcome::value(serde_json::json!({
         "event": "session_started",

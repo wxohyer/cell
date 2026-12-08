@@ -1,5 +1,5 @@
 //! Batch has one existing executor and immutable, explicitly referenced results.
-use cell_editor::automation::{BridgeError, Instance, Reply, Request, protocol::HostKind};
+use cell_editor_host::automation::{BridgeError, Instance, Reply, Request, protocol::HostKind};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},

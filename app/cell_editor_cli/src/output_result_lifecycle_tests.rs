@@ -1,7 +1,7 @@
 //! CLI presentation checks. Wire fixtures deliberately do not claim a real
 //! Core result query or spawned CLI process was exercised.
 use super::*;
-use cell_editor::automation::agent_protocol::{
+use cell_editor_host::automation::agent_protocol::{
     AgentDelivery, AgentEffect, AgentIntent, AgentReply,
 };
 

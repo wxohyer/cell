@@ -1,7 +1,7 @@
 //! Agent authoring is lowering/orchestration only: the original checked executor,
 //! receipts and unconsumed prepared handles remain authoritative. Fake transport
 //! tests do not prove Native/GUI persistence, permissions or domain execution.
-use cell_editor::automation::{BridgeError, HostKind, Instance, Reply, Request};
+use cell_editor_host::automation::{BridgeError, HostKind, Instance, Reply, Request};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},

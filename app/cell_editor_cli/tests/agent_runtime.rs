@@ -1,6 +1,6 @@
 //! Real CLI codecs/observer orchestration with an injected transport. These
 //! tests do not establish VM scheduling, pixels, audio or live Host behavior.
-use cell_editor::automation::{BridgeError, Instance, Reply};
+use cell_editor_host::automation::{BridgeError, Instance, Reply};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},
@@ -53,7 +53,7 @@ fn disabled_agent_observers_reject_before_stdin_target_selection_or_provider_io(
 #[cfg(feature = "runtime")]
 mod enabled {
     use super::*;
-    use cell_editor::automation::HostKind;
+    use cell_editor_host::automation::HostKind;
     use serde_json::{Value, json};
     use std::{collections::VecDeque, io::Cursor, time::Duration};
 

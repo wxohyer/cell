@@ -2,19 +2,23 @@
 name = "cell_editor_cli"
 version = "0.1.0"
 edition = "2024"
-description = "Context-checked Editor client and independent project session CLI"
+description = "Context-checked Editor client, independent project session CLI, and standard MCP server"
 
 [features]
-default = []
-runtime = ["cell_editor/headless-runtime"]
-pathtrace = ["cell_editor/pathtrace", "dep:cell_storage"]
+default = ["mcp"]
+mcp = []
+runtime = ["dep:cell_editor", "cell_editor/headless-runtime"]
+pathtrace = ["dep:cell_editor", "cell_editor/pathtrace", "dep:cell_storage"]
 oidn = ["pathtrace", "cell_editor/pathtrace-denoise-oidn"]
 
 [dependencies]
-cell_editor = { workspace = true }
+cell_editor_protocol = { workspace = true }
+cell_editor_host = { workspace = true }
+cell_editor = { workspace = true, optional = true }
 cell_storage = { workspace = true, optional = true }
 serde_json = { workspace = true }
 cell_project = { workspace = true }
+cell_semantics = { workspace = true }
 db = { workspace = true }
 pollster = { workspace = true }
 uuid = { workspace = true }

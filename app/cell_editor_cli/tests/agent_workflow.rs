@@ -1,6 +1,6 @@
 //! Policy tests over the real batch/checked executor. A Fake is not runtime,
 //! persistence, delivery-after-crash or GUI acceptance evidence.
-use cell_editor::automation::{BridgeError, HostKind, Instance, Reply, Request};
+use cell_editor_host::automation::{BridgeError, HostKind, Instance, Reply, Request};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},

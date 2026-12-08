@@ -1,6 +1,6 @@
 //! Thin CLI lowering only. Recording transport does not execute a Core query.
 use super::*;
-use cell_editor::automation::{HostKind, Instance};
+use cell_editor_host::automation::{HostKind, Instance};
 use cell_project::*;
 use std::ffi::OsString;
 #[derive(Default)]

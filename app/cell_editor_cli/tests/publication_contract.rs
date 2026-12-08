@@ -1,5 +1,5 @@
 //! Publication frontends preserve explicit connected sources; local is a trusted adapter.
-use cell_editor::{
+use cell_editor_host::{
     automation::{BridgeError, Instance, Reply, Request, protocol::HostKind},
     publication_delivery::NativeOutput,
     publication_service::PublicationProfile,

@@ -1,5 +1,5 @@
 //! Profile selection and offline discovery must never cause an extra Host request.
-use cell_editor::automation::{BridgeError, Instance, Reply};
+use cell_editor_host::automation::{BridgeError, Instance, Reply};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},
@@ -46,7 +46,7 @@ fn contract_is_offline_and_input_free() {
 
 #[test]
 fn explicit_query_contract_declares_the_original_codec_required_fields() {
-    use cell_editor::automation::agent_discovery::AgentQueryInput;
+    use cell_editor_host::automation::agent_discovery::AgentQueryInput;
     let args = args::parse(["agent", "contract"].map(OsString::from)).unwrap();
     let result = run_with_transport(args, &mut std::io::empty(), &mut NoHost);
     let query = &result.value["read_inputs"]["agent.query"]["properties"]["query"];
@@ -75,7 +75,7 @@ fn profile_retains_original_receipt_and_process_status() {
     let mut bytes = Vec::new();
     output::write_agent(
         &outcome,
-        cell_editor::automation::agent_protocol::AgentIntent::Save,
+        cell_editor_host::automation::agent_protocol::AgentIntent::Save,
         &mut bytes,
     )
     .unwrap();
@@ -117,13 +117,13 @@ fn stream_and_aggregate_profiles_are_not_silently_reinterpreted() {
 fn outer_save_body_omission_cannot_be_reported_as_complete_success() {
     let raw = json!({"operation":"original","receipt":{"state":"completed","result":{"command":{"command_id":"save","status":"applied"},"saved_through":{"seq":1},"result_body_omitted":true,"wire_error":"result_body_unavailable"}}});
     assert_eq!(output::classify(&raw), 1);
-    let reply = cell_editor::automation::agent_protocol::AgentReply::from_original(
+    let reply = cell_editor_host::automation::agent_protocol::AgentReply::from_original(
         raw,
         1,
-        cell_editor::automation::agent_protocol::AgentIntent::Save,
+        cell_editor_host::automation::agent_protocol::AgentIntent::Save,
     );
     assert_eq!(
         reply.delivery,
-        cell_editor::automation::agent_protocol::AgentDelivery::BodyUnavailable
+        cell_editor_host::automation::agent_protocol::AgentDelivery::BodyUnavailable
     );
 }

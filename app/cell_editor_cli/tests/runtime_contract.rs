@@ -1,5 +1,5 @@
 //! Runtime admission and original receipt/lease forwarding; no second runtime.
-use cell_editor::automation::{BridgeError, Instance, Reply};
+use cell_editor_host::automation::{BridgeError, Instance, Reply};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},
@@ -105,7 +105,7 @@ fn disabled_runtime_raw_and_batch_are_closed_before_selection() {
 #[cfg(feature = "runtime")]
 mod enabled {
     use super::*;
-    use cell_editor::automation::{HostKind, Request};
+    use cell_editor_host::automation::{HostKind, Request};
     use std::collections::VecDeque;
     const UUID: &str = "01a13a2a-0917-75e0-9d36-729bae92ca15";
     fn id(prefix: &str) -> String {
@@ -441,11 +441,11 @@ mod enabled {
     #[test]
     fn malformed_package_permission_and_unadvertised_internal_controls_fail_before_selection() {
         let selection = serde_json::from_value::<
-            cell_editor::automation::runtime_protocol::HeadlessTrialSelection,
+            cell_editor_host::automation::runtime_protocol::HeadlessTrialSelection,
         >(trial())
         .unwrap();
         let internal = Request::Runtime {
-            intent: cell_editor::automation::RuntimeIntent::HeadlessGraphTrial { selection },
+            intent: cell_editor_host::automation::RuntimeIntent::HeadlessGraphTrial { selection },
         };
         assert_eq!(
             ReadRequest::try_from(internal).unwrap_err().code,

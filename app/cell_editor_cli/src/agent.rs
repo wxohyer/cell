@@ -3,7 +3,7 @@ use crate::{
     args::{CliArgs, Command},
     backend::{ReadRequest, Transport},
 };
-use cell_editor::automation::{
+use cell_editor_host::automation::{
     BridgeError, Reply, Request,
     agent_discovery::{AgentQueryInput, AgentSchemaInput},
 };
@@ -115,7 +115,7 @@ pub fn run(args: &CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport)
             }
         }
         return Ok(
-            cell_editor::automation::agent_discovery::client_capabilities(
+            cell_editor_host::automation::agent_discovery::client_capabilities(
                 value,
                 cfg!(feature = "runtime"),
                 CLOSED_FEATURES,
@@ -298,7 +298,7 @@ fn validate_page(
     data: &Value,
     query: &ProjectDomainQuery,
     projection: &ProjectDomainProjection,
-    instance: &cell_editor::automation::Instance,
+    instance: &cell_editor_host::automation::Instance,
 ) -> Result<(ProjectDomainProjectedView, Value), BridgeError> {
     let invalid = || {
         BridgeError::new(
@@ -310,7 +310,7 @@ fn validate_page(
         return Err(invalid());
     }
     let context = data.get("context").cloned().ok_or_else(invalid)?;
-    let typed_context: cell_editor::automation::protocol::AuthorContext =
+    let typed_context: cell_editor_host::automation::protocol::AuthorContext =
         serde_json::from_value(context.clone()).map_err(|_| invalid())?;
     let view: ProjectDomainProjectedView =
         serde_json::from_value(data.clone()).map_err(|_| invalid())?;
@@ -425,8 +425,8 @@ fn input_error(error: serde_json::Error) -> BridgeError {
 
 /// Author intents are pure lowering into the same checked executor as legacy CLI.
 fn authoring(args: &CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> Reply {
-    use cell_editor::automation::agent_authoring as author;
-    use cell_editor::automation::protocol::AuthorContext;
+    use cell_editor_host::automation::agent_authoring as author;
+    use cell_editor_host::automation::protocol::AuthorContext;
     if args.project.is_some() {
         return Err(BridgeError::unsupported(
             "Agent authoring requires a connected writable Host; independent projects remain read-only",

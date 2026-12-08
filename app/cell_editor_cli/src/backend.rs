@@ -4,8 +4,10 @@
 //! request facade with a narrower independent read-only policy. The private
 //! request field admits only reads and context-bound author requests, including
 //! requests decoded from the raw `request` command. Legacy writes cannot cross it.
-use cell_editor::automation::{self, BridgeError, Instance, NativeClient, Reply, Request};
-use cell_editor::{publication_delivery::NativeOutput, publication_service::PublicationProfile};
+use cell_editor_host::automation::{self, BridgeError, Instance, NativeClient, Reply, Request};
+use cell_editor_host::{
+    publication_delivery::NativeOutput, publication_service::PublicationProfile,
+};
 
 #[derive(Clone, Debug)]
 pub struct CheckedRequest(Request);
@@ -161,7 +163,7 @@ pub trait Transport {
     fn local_resource_export(
         &mut self,
         _selection: Vec<cell_project::ProjectEntryRef>,
-        _output: cell_editor::resource_exchange_delivery::NativeOutput,
+        _output: cell_editor_host::resource_exchange_delivery::NativeOutput,
     ) -> Reply {
         Err(BridgeError::unsupported(
             "this transport has no trusted CurrentSaved resource export adapter",

@@ -1,5 +1,5 @@
 //! Agent pagination must preserve original pages and refuse mixed source evidence.
-use cell_editor::automation::{BridgeError, Instance, Reply, Request};
+use cell_editor_host::automation::{BridgeError, Instance, Reply, Request};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},
@@ -35,7 +35,7 @@ impl Transport for Fake {
             executable: "fixture".into(),
             build: "fixture".into(),
             socket: "fixture".into(),
-            host_kind: cell_editor::automation::HostKind::Gui,
+            host_kind: cell_editor_host::automation::HostKind::Gui,
             project: None,
             writable: None,
         })
@@ -314,8 +314,8 @@ fn visible_schema_cache_changes_with_readonly_facade_and_preserves_source_ref() 
     let data = schema_page()["receipt"]["result"].clone();
     let view: cell_project::ProjectDomainProjectedView = serde_json::from_value(data).unwrap();
     let writable =
-        cell_editor::automation::agent_discovery::projected_value(view.clone(), false).unwrap();
-    let readonly = cell_editor::automation::agent_discovery::projected_value(view, true).unwrap();
+        cell_editor_host::automation::agent_discovery::projected_value(view.clone(), false).unwrap();
+    let readonly = cell_editor_host::automation::agent_discovery::projected_value(view, true).unwrap();
     assert_eq!(writable["schema_ref"], readonly["schema_ref"]);
     assert_ne!(writable["schema_cache_key"], readonly["schema_cache_key"]);
     assert_ne!(

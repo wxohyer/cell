@@ -888,7 +888,10 @@ name = "cell_editor_cli"
 version = "0.1.0"
 dependencies = [
  "cell_editor",
+ "cell_editor_host",
+ "cell_editor_protocol",
  "cell_project",
+ "cell_semantics",
  "cell_storage",
  "db",
  "libc",

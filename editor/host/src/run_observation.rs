@@ -291,7 +291,7 @@ impl RunOutputWindow {
 }
 
 /// Describe the actual immutable freezer result, never the current author state.
-pub(crate) fn frozen_source(input: &crate::run_input::FrozenRunInput) -> Value {
+pub fn frozen_source(input: &crate::run_input::FrozenRunInput) -> Value {
     use crate::run_input::RunReadPolicy;
     let policy = match input.policy {
         RunReadPolicy::ConfirmedAuthor => "ConfirmedAuthor",
@@ -303,7 +303,7 @@ pub(crate) fn frozen_source(input: &crate::run_input::FrozenRunInput) -> Value {
 
 /// Existing stable diagnostics shared by GUI and Headless. Messages and fields
 /// remain redacted; no severity scale is invented from unrelated kernel states.
-pub(crate) fn diagnostic_value(error: &cell_runtime::RuntimeError) -> Value {
+pub fn diagnostic_value(error: &cell_runtime::RuntimeError) -> Value {
     use cell_runtime::RuntimeErrorKind;
     let kind = match error.kind {
         RuntimeErrorKind::InvalidLimits => "invalid_limits",
@@ -340,7 +340,7 @@ pub(crate) fn diagnostic_value(error: &cell_runtime::RuntimeError) -> Value {
 }
 
 /// Preserve the original GUI/raw spelling while exposing the shared typed kind.
-pub(crate) fn gui_diagnostic_value(error: &cell_runtime::RuntimeError) -> Value {
+pub fn gui_diagnostic_value(error: &cell_runtime::RuntimeError) -> Value {
     let mut value = diagnostic_value(error);
     value["typed_kind"] = value["kind"].clone();
     value["kind"] = json!(format!("{:?}", error.kind).to_lowercase());

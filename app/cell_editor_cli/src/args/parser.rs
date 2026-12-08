@@ -505,6 +505,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         return Err(ParseError::invalid(
             "document project command requires --project PATH",
         ));
+    } else if command == Command::Mcp {
+        if json || agent {
+            return Err(ParseError::invalid(
+                "mcp uses protocol-only JSON-RPC stdio and cannot be combined with --json or --agent",
+            ));
+        }
+        if write && (project.is_none() || source == Some(ProjectSource::Saved)) {
+            return Err(ParseError::invalid(
+                "mcp --write requires --project PATH with the author source",
+            ));
+        }
     } else if command == Command::SessionServe {
         if project.is_none() || !write {
             return Err(ParseError::invalid(
@@ -614,6 +625,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
     let command = match words.as_slice() {
         [] | ["help"] => Command::Help,
         ["version"] => Command::Version,
+        ["mcp"] => Command::Mcp,
         ["agent", "contract"] => Command::AgentContract,
         ["agent", "capabilities"] => Command::AgentCapabilities,
         ["agent", "schema"] => Command::AgentSchema,
@@ -731,7 +743,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["history", "undo"] => Command::HistoryUndo,
         ["history", "redo"] => Command::HistoryRedo,
         [
-            "session" | "headless" | "mcp" | "run" | "export" | "render" | "preview",
+            "session" | "headless" | "run" | "export" | "render" | "preview",
             ..,
         ]
         | [
@@ -767,4 +779,3 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
     };
     Ok(command)
 }
-

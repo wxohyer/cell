@@ -6,6 +6,7 @@ Usage:
   cell_editor_cli [--json] [--instance ID | --session ID | --project PATH [--source author|saved]] COMMAND [OPTIONS]
 
 Commands:
+  mcp                        Run standard MCP (2025-11-25) JSON-RPC stdio server (--instance, --session, or --project [--write])
   instances                  List running GUI Editor instances
   session list               List running headless author sessions
   session serve              Serve --project PATH --write in the foreground
@@ -215,4 +216,3 @@ explicit (also raw/batch operation_ack), needs no Checked context. The named ack
 command has no wait/no-wait controls. A wait timeout or --no-wait
 with a pending receipt returns the undetermined-result exit code (7).
 ";
-

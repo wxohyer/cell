@@ -4,7 +4,7 @@ use crate::{
     backend::{ReadRequest, Transport},
     output::{self, CliOutcome},
 };
-use cell_editor::automation::{
+use cell_editor_host::automation::{
     BridgeError, Instance, Request,
     protocol::{AuthorContext, MAX_MESSAGE_BYTES, MAX_RESULT_BYTES},
 };
@@ -535,7 +535,7 @@ fn materialize(step: &StepSpec, results: &[Value]) -> Result<Request, BridgeErro
     for (binding, source) in step.bindings.iter().zip(copies) {
         binding.destination.insert(&mut request, source.clone())?;
     }
-    let bytes = cell_editor::automation::protocol::encode_bounded(&request, MAX_MESSAGE_BYTES)
+    let bytes = cell_editor_host::automation::protocol::encode_bounded(&request, MAX_MESSAGE_BYTES)
         .map_err(|_| invalid("resolved batch request exceeds 4 MiB"))?;
     let value = crate::read_input(&InputSource::Stdin, &mut bytes.as_slice())?;
     crate::decode_request_value(value)
@@ -857,7 +857,7 @@ fn execute_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cell_editor::automation::protocol::HostKind;
+    use cell_editor_host::automation::protocol::HostKind;
     use std::ffi::OsString;
 
     fn envelope(steps: Vec<Value>) -> Value {
@@ -1011,7 +1011,7 @@ mod tests {
                 writable: None,
             })
         }
-        fn request(&mut self, _: &Instance, _: ReadRequest) -> cell_editor::automation::Reply {
+        fn request(&mut self, _: &Instance, _: ReadRequest) -> cell_editor_host::automation::Reply {
             self.dispatched += 1;
             Ok(json!({"original":"complete value must remain intact"}))
         }
@@ -1020,7 +1020,7 @@ mod tests {
             _: &Instance,
             _: &str,
             _: u64,
-        ) -> cell_editor::automation::Reply {
+        ) -> cell_editor_host::automation::Reply {
             panic!("must not wait")
         }
     }

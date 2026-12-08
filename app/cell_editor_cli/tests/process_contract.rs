@@ -55,10 +55,12 @@ fn syntax_errors_have_input_exit_and_one_reply() {
 #[test]
 fn unsupported_modes_and_legacy_aliases_fail_before_connecting() {
     for command in [
-        "prepare", "apply", "save", "undo", "redo", "mcp", "headless", "ack", "saveall",
+        "prepare", "apply", "save", "undo", "redo", "headless", "ack", "saveall",
     ] {
         assert_eq!(run(&["--json", command], b"").0, 5, "{command}");
     }
+    // `mcp` is protocol-only stdio and rejects --json.
+    assert_eq!(run(&["--json", "mcp"], b"").0, 2);
     assert_eq!(run(&["--json", "session", "serve", "--write"], b"").0, 2);
     assert_eq!(
         run(

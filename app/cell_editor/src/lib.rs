@@ -73,7 +73,7 @@ pub use cell_editor_host::resource_exchange_delivery;
 pub use cell_editor_host::resource_exchange_service;
 pub mod run_compile;
 pub mod run_input;
-pub mod run_observation;
+pub use cell_editor_host::run_observation;
 mod run_output;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod run_release;

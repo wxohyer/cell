@@ -4,7 +4,7 @@ use crate::{
     backend::{ReadRequest, Transport},
     output::{self, CliOutcome},
 };
-use cell_editor::automation::{
+use cell_editor_host::automation::{
     BridgeError, Request, RuntimeIntent,
     agent_protocol::{AgentCompletion, AgentDelivery, AgentIntent, AgentReply},
     protocol::AuthorContext,
@@ -129,7 +129,7 @@ impl Policy {
                 r
             };
             if matches!(inner, Request::Apply { .. }) {
-                self.context = cell_editor::automation::agent_authoring::continuation_context(
+                self.context = cell_editor_host::automation::agent_authoring::continuation_context(
                     &self.context,
                     &original,
                 )
@@ -461,7 +461,7 @@ fn recover(args: CliArgs, raw: Value, transport: &mut impl Transport) -> CliOutc
     let mut used = 128 * 1024usize;
     let total = ops.len();
     for op in ops {
-        if used.saturating_add(cell_editor::automation::protocol::MAX_RESULT_BYTES + 1024)
+        if used.saturating_add(cell_editor_host::automation::protocol::MAX_RESULT_BYTES + 1024)
             > crate::batch::MAX_BATCH_RESULT_BYTES
         {
             break;

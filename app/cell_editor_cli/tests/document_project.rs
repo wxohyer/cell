@@ -270,7 +270,7 @@ fn terminal_glb_import_reopens_all_resources_without_publishing_other_author_cha
             ProjectLocator, ProjectResourceBlobRequest, ProjectStoreProvider,
         };
         let provider = DesktopProjectStoreProvider::new();
-        cell_editor::session_api::configure_product_provider(&provider).unwrap();
+        cell_editor_host::session_api::configure_product_provider(&provider).unwrap();
         let session = provider
             .open_document_project(
                 ProjectLocator::DesktopPath(path.clone()),

@@ -212,11 +212,46 @@ mod tests {
 
     #[test]
     fn unavailable_modes_never_produce_dispatchable_arguments() {
-        for input in [vec!["preview", "perform"], vec!["mcp"]] {
+        for input in [vec!["preview", "perform"]] {
             let error = arguments(&input).unwrap_err();
             assert_eq!(error.kind, ParseErrorKind::Unavailable, "{input:?}");
             assert_eq!(error.exit_code(), 5);
         }
+    }
+
+    #[test]
+    fn mcp_mode_accepts_instance_session_or_local_project_and_enforces_write_rules() {
+        let bare = arguments(&["mcp"]).unwrap();
+        assert_eq!(bare.command, Command::Mcp);
+        let inst = arguments(&["--instance", "gui-1", "mcp"]).unwrap();
+        assert_eq!(inst.command, Command::Mcp);
+        assert_eq!(inst.instance.as_deref(), Some("gui-1"));
+        let sess = arguments(&["--session", "sess-1", "mcp"]).unwrap();
+        assert_eq!(sess.command, Command::Mcp);
+        assert_eq!(sess.session.as_deref(), Some("sess-1"));
+        let local_ro = arguments(&["--project", "/tmp/demo", "mcp"]).unwrap();
+        assert_eq!(local_ro.command, Command::Mcp);
+        assert!(!local_ro.write);
+        let local_rw = arguments(&["--project", "/tmp/demo", "--write", "mcp"]).unwrap();
+        assert_eq!(local_rw.command, Command::Mcp);
+        assert!(local_rw.write);
+        // Reject --json, --agent, --write without --project, and --write with --source saved.
+        assert_eq!(arguments(&["--json", "mcp"]).unwrap_err().exit_code(), 2);
+        assert_eq!(arguments(&["--agent", "mcp"]).unwrap_err().exit_code(), 2);
+        assert_eq!(arguments(&["--write", "mcp"]).unwrap_err().exit_code(), 2);
+        assert_eq!(
+            arguments(&[
+                "--project",
+                "/tmp/demo",
+                "--source",
+                "saved",
+                "--write",
+                "mcp"
+            ])
+            .unwrap_err()
+            .exit_code(),
+            2
+        );
     }
 
     #[test]

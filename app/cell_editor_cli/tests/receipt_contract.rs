@@ -1,5 +1,5 @@
 //! Adversarial transport responses prove dispatch and receipt lifecycle behavior.
-use cell_editor::automation::{BridgeError, Instance, Reply, Request};
+use cell_editor_host::automation::{BridgeError, Instance, Reply, Request};
 use cell_editor_cli::{
     args,
     backend::{ReadRequest, Transport},
@@ -40,7 +40,7 @@ fn instance() -> Instance {
         executable: "qa".into(),
         build: "qa".into(),
         socket: "unused".into(),
-        host_kind: cell_editor::automation::protocol::HostKind::Gui,
+        host_kind: cell_editor_host::automation::protocol::HostKind::Gui,
         project: None,
         writable: None,
     }

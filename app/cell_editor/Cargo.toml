@@ -34,10 +34,6 @@ path = "src/bin/read_scale_benchmark.rs"
 required-features = ["read-scale-benchmark"]
 
 [[bin]]
-name = "cell_editor_bridge"
-path = "src/bin/cell_editor_bridge.rs"
-
-[[bin]]
 name = "cell_render_recipe"
 path = "src/bin/cell_render_recipe.rs"
 required-features = ["pathtrace"]

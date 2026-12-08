@@ -545,6 +545,18 @@ fn program_inventory() -> Value {
                 "discovery":"Read blueprint.host_signature_schema then the referenced behavior.host_operations catalog. Select matching kind and exact operation/version.",
                 "example":{"kind":"object","value":{"blueprint.host_operation":{"kind":"text","value":"runtime.log"},"blueprint.host_version":{"kind":"integer","value":1}}}})),
             NodeTemplate::ArrayMake | NodeTemplate::ArrayGet | NodeTemplate::ArraySet | NodeTemplate::StructMake | NodeTemplate::StructGet | NodeTemplate::StructSet | NodeTemplate::EnumConst | NodeTemplate::EnumIs | NodeTemplate::ForEach => Some(json!({"properties":["blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count"],"discovery":"Use the node's formal parameter affordance and complete type/field/variant/entry references returned by query; selected member IDs and stable pins belong to the frozen type/graph. Refresh query after configuration; no raw UUID strings."})),
+            template if template.has_editable_flow_outputs() => Some(json!({
+                "property": "blueprint.flow_outputs",
+                "value_kind": "object",
+                "actions": {
+                    "add": {"flow.action": "add"},
+                    "remove": {"flow.action": "remove", "flow.key": "integer"},
+                    "rename": {"flow.action": "rename", "flow.key": "integer", "flow.value": "text (Switch on String)"},
+                    "start_index": {"flow.action": "start_index", "flow.value": "integer (Switch on Int)"},
+                    "has_default": {"flow.action": "has_default", "flow.value": "bool (Switch)"}
+                },
+                "discovery": "从当前节点 blueprint.value 的 JSON 文本读取 value.outputs[].key。删除按稳定键选中引脚，同时移除该引脚上的连线。"
+            })),
             NodeTemplate::Convert => Some(json!({"property":"blueprint.conversion_type", "value_kind":"text", "choices_property":"blueprint.conversion_choices"})),
             NodeTemplate::Compare => Some(json!({"property":"blueprint.comparison", "value_kind":"text", "choices_property":"blueprint.comparison_choices"})),
             NodeTemplate::Return => Some(json!({"discovery":"Output pins derive from the current entry interface. Query current node pins after interface changes."})),

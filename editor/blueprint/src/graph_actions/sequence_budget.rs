@@ -473,6 +473,7 @@ enum Subject {
 /// field source. Only inline projected signature fields survive to the next
 /// step of the paid quote.
 struct Header {
+    local: Option<crate::author_signature::LocalSignatureSummary>,
     template: NodeTemplate,
     original: Option<NodeId>,
     property: Option<NodeProperty>,
@@ -489,6 +490,21 @@ impl Header {
         // A selected portable callable can exist for the first time in this
         // batch. Its actual source already supplied the maximum capture-mode
         // signature; never look that unborn import up in the old Definition.
+        if let Some(summary) = self.local {
+            if crate::author_signature::signature_preserving_property(key) {
+                return Ok(None);
+            }
+            let updated = summary.project_typed(key, value)?;
+            self.local = Some(updated);
+            let shape = updated.shape()?;
+            let (record, family) = d.sequence_pin_fields_upper(shape)?;
+            return Ok(Some((
+                record,
+                family,
+                usize::try_from(shape.pins).map_err(|_| overflow())?,
+                shape,
+            )));
+        }
         if self.template == NodeTemplate::LibraryCall {
             return Ok(None);
         }
@@ -617,6 +633,10 @@ impl<'a> Forecast<'a> {
             self.headers.insert(
                 subject,
                 Header {
+                    local: crate::author_signature::LocalSignatureSummary::from_source(
+                        n.template,
+                        n.property.borrowed_source(),
+                    ),
                     template: n.template,
                     original: Some(id),
                     arguments: n.format_text_arguments,
@@ -768,6 +788,10 @@ impl<'a> Forecast<'a> {
                 self.headers.insert(
                     Subject::Born(self.step_index),
                     Header {
+                        local: crate::author_signature::LocalSignatureSummary::from_source(
+                            template,
+                            blueprint_definition::default_property_source(template),
+                        ),
                         template,
                         original: None,
                         property: None,
@@ -972,13 +996,8 @@ impl<'a> Forecast<'a> {
                 kernel = plus(kernel, pin.peak)?;
                 if signature
                     && field.is_some_and(|v| {
-                        !matches!(
-                            v,
-                            "blueprint.collection_count"
-                                | "blueprint.arguments"
-                                | "blueprint.comparison"
-                                | "blueprint.conversion_type"
-                        )
+                        !crate::author_signature::local_signature_value(v)
+                            && !matches!(v, "blueprint.comparison" | "blueprint.conversion_type")
                     })
                 {
                     // A selector can introduce a resolved external nominal

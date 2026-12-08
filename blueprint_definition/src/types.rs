@@ -677,17 +677,17 @@ impl NodeTemplate {
             Self::BeginPlay | Self::FunctionEntry => &BEGIN_PLAY_PINS,
             Self::InputEvent => &INPUT_EVENT_PINS,
             Self::Branch => &BRANCH_PINS,
-            Self::SwitchOnInt => crate::flow_control::SWITCHONINT_PINS,
-            Self::SwitchOnString => crate::flow_control::SWITCHONSTRING_PINS,
-            Self::DoN => crate::flow_control::DON_PINS,
-            Self::DoOnce => crate::flow_control::DOONCE_PINS,
-            Self::FlipFlop => crate::flow_control::FLIPFLOP_PINS,
-            Self::ForLoop => crate::flow_control::FORLOOP_PINS,
-            Self::ForLoopWithBreak => crate::flow_control::FORLOOPWITHBREAK_PINS,
+            Self::SwitchOnInt => crate::flow_control::SWITCH_ON_INT_PINS,
+            Self::SwitchOnString => crate::flow_control::SWITCH_ON_STRING_PINS,
+            Self::DoN => crate::flow_control::DO_N_PINS,
+            Self::DoOnce => crate::flow_control::DO_ONCE_PINS,
+            Self::FlipFlop => crate::flow_control::FLIP_FLOP_PINS,
+            Self::ForLoop => crate::flow_control::FOR_LOOP_PINS,
+            Self::ForLoopWithBreak => crate::flow_control::FOR_LOOP_WITH_BREAK_PINS,
             Self::Gate => crate::flow_control::GATE_PINS,
-            Self::MultiGate => crate::flow_control::MULTIGATE_PINS,
+            Self::MultiGate => crate::flow_control::MULTI_GATE_PINS,
             Self::Sequence => crate::flow_control::SEQUENCE_PINS,
-            Self::WhileLoop => crate::flow_control::WHILELOOP_PINS,
+            Self::WhileLoop => crate::flow_control::WHILE_LOOP_PINS,
             Self::Boolean => &BOOLEAN_PINS,
             Self::Integer => &INTEGER_PINS,
             Self::Float => &FLOAT_PINS,
@@ -1016,7 +1016,8 @@ impl NodeProperty {
     pub fn display_value(&self) -> String {
         match self {
             Self::FlowOutputs(layout) => {
-                format!("{} 个输出", layout.outputs.len() + usize::from(layout.has_default))
+                let count = layout.outputs.len() + usize::from(layout.has_default);
+                format!("{count} 个输出")
             }
             Self::Float(value) => value.to_string(),
             Self::Integer(value) => value.to_string(),

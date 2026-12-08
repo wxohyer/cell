@@ -613,7 +613,7 @@ impl Working {
                     .environment
                     .as_ref()
                     .ok_or_else(|| invalid("PinShape environment missing"))?;
-                if field != crate::inspector_schema::Field::CollectionCount {
+                if !field.accepts_free_signature_value() {
                     let matches = if self.headers.is_some() {
                         let lease = BlueprintWorkingDefinition {
                             state: Arc::new(self.clone()),

@@ -1497,6 +1497,14 @@ fn apply_scoped_reducer(
             let node = target_node(request)?;
             let property = argument_text(request, "blueprint.property_name")?;
             let value = argument(request, "blueprint.property_value")?;
+            if property == "blueprint.flow_outputs" {
+                return crate::author_signature::edit_graph_outputs(
+                    editor,
+                    node,
+                    value,
+                    &mut |slot| pin_identity.fresh_pin(request, slot),
+                );
+            }
             if property == "blueprint.arguments" {
                 let count = crate::author_signature::format_arguments(value)?;
                 let previous = editor

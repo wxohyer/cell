@@ -622,6 +622,7 @@ impl View {
                     | FieldEditorKind::Boolean
                     | FieldEditorKind::Reference
                     | FieldEditorKind::ReadOnly
+                    | FieldEditorKind::Action
                     | FieldEditorKind::AuthorValue => 184.,
                 }
             }

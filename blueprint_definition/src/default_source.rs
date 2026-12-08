@@ -412,9 +412,10 @@ fn default_property_heap(value: NodePropertyRef<'_>) -> Result<u64, DefinitionEr
     match value {
         NodePropertyRef::Text(v) | NodePropertyRef::Object(v) => text_heap(v),
         NodePropertyRef::PrintString(v) => plus(text_heap(v.text)?, text_heap(v.key)?),
-        NodePropertyRef::FlowOutputs(v) => {
-            times(v.outputs.len() as u64, (size_of::<FlowOutput>() + 32) as u64)
-        }
+        NodePropertyRef::FlowOutputs(v) => times(
+            v.outputs.len() as u64,
+            (size_of::<FlowOutput>() + 32) as u64,
+        ),
         NodePropertyRef::LibraryCall(v) => {
             if !v.input_overrides.is_empty() || !v.parameter_overrides.is_empty() {
                 return Err(DefinitionError::InvalidDeclaration(

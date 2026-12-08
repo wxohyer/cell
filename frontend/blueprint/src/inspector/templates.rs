@@ -25,6 +25,11 @@ thread_local! {
         include_str!("../../ui/inspector_color_row.eui.xml"),
         crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint color field");
+    static ACTION_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-action", 1,
+        include_str!("../../ui/inspector_action_row.eui.xml"),
+        crate::INSPECTOR_STYLES,
+    ).expect("有效的蓝图引脚操作控件");
     static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-text", 1,
         include_str!("../../ui/inspector_text_row.eui.xml"),
@@ -54,6 +59,7 @@ thread_local! {
 
 fn variant(kind: FieldEditorKind) -> &'static str {
     match kind {
+        FieldEditorKind::Action => "action-v1",
         FieldEditorKind::Color => "color-v1",
         FieldEditorKind::Boolean => "boolean-v1",
         FieldEditorKind::Choice => "choice-v1",
@@ -97,6 +103,7 @@ pub(super) fn build(
         "library-value-v1" => &LIBRARY_VALUE_ROW,
         "library-text-v1" => &LIBRARY_TEXT_ROW,
         "library-boolean-v1" => &LIBRARY_BOOLEAN_ROW,
+        "action-v1" => &ACTION_ROW,
         "color-v1" => &COLOR_ROW,
         "boolean-v1" => &BOOLEAN_ROW,
         "number-v1" if components.is_some() => &GEOMETRY_ROW,

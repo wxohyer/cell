@@ -44,6 +44,7 @@ pub(super) fn intent(intent: NodeIntent) -> &'static str {
     match intent {
         NodeIntent::Trigger => "blueprint.intent.trigger",
         NodeIntent::Decide => "blueprint.intent.decide",
+        NodeIntent::ControlFlow => "blueprint.intent.control_flow",
         NodeIntent::Provide => "blueprint.intent.provide",
         NodeIntent::Transform => "blueprint.intent.transform",
         NodeIntent::Wait => "blueprint.intent.wait",
@@ -79,6 +80,7 @@ pub(super) fn with_node_value<T>(
         }
         NodePropertyRef::None => visit(V::Null),
         NodePropertyRef::LibraryCall(_)
+        | NodePropertyRef::FlowOutputs(_)
         | NodePropertyRef::Collection(_)
         | NodePropertyRef::Local(_)
         | NodePropertyRef::Variable(_)
@@ -242,8 +244,10 @@ impl NodeRowSource<'_> {
         sink.property(
             "blueprint.value",
             S::NodeValue(node.property),
-            !matches!(node.property, NodePropertyRef::None)
-                && !node.template.requires_definition_context(),
+            !matches!(
+                node.property,
+                NodePropertyRef::None | NodePropertyRef::FlowOutputs(_)
+            ) && !node.template.requires_definition_context(),
         )?;
         sink.property(
             "blueprint.requires_definition_context",

@@ -310,6 +310,25 @@ impl BlueprintNodeInspector {
         {
             return handled;
         }
+        if spec.editor == FieldEditorKind::Action {
+            let button = self
+                .rows
+                .row(&key)
+                .and_then(|row| row.id("blueprint-row-action"));
+            if button == Some(action.source)
+                && action.kind == UiActionKind::Activated
+                && snapshot.editable
+                && views
+                    .submit_inspector_field(
+                        snapshot.context, snapshot.node, spec.field, "activate".into(),
+                    )
+                    .unwrap_or(false)
+            {
+                self.submitted_generation = views.inspector_draft_generation();
+                self.submitted = Some(key);
+            }
+            return true;
+        }
         let reset = self
             .rows
             .row(&key)

@@ -14,6 +14,11 @@ pub enum Field {
     Width,
     Height,
     Arguments,
+    FlowAdd,
+    FlowRemove(u32),
+    FlowCase(u32),
+    FlowStart,
+    FlowDefault,
     Value,
     PrintText,
     PrintScreen,
@@ -50,6 +55,11 @@ pub enum InputModifier {
 }
 
 impl Field {
+    /// 这些签名字段直接验证作者输入，不从声明候选列表中选择。
+    pub(crate) fn accepts_free_signature_value(self) -> bool {
+        matches!(self, Self::CollectionCount | Self::FlowAdd)
+    }
+
     /// Presentation only. Advanced rows keep the same author command and identity.
     pub const fn is_advanced(self) -> bool {
         self.is_geometry()
@@ -73,6 +83,11 @@ impl Field {
             Self::Width => "size.width",
             Self::Height => "size.height",
             Self::Arguments => "format.arguments",
+            Self::FlowAdd => "flow.add",
+            Self::FlowRemove(key) => return Cow::Owned(format!("flow.remove.{key}")),
+            Self::FlowCase(key) => return Cow::Owned(format!("flow.case.{key}")),
+            Self::FlowStart => "flow.start_index",
+            Self::FlowDefault => "flow.default",
             Self::Value => "value",
             Self::PrintText => "print.text",
             Self::PrintScreen => "print.screen",
@@ -109,6 +124,7 @@ impl Field {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldEditorKind {
+    Action,
     Text,
     Integer,
     Decimal,
@@ -160,7 +176,10 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
             FieldEditorKind::Boolean
         }
         Field::PrintColor => FieldEditorKind::Color,
-        Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
+        Field::FlowAdd | Field::FlowRemove(_) => FieldEditorKind::Action,
+        Field::FlowCase(_) => FieldEditorKind::Text,
+        Field::FlowDefault => FieldEditorKind::Boolean,
+        Field::FlowStart | Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::Width | Field::Height | Field::PrintDuration => {
             FieldEditorKind::Decimal
         }
@@ -182,7 +201,7 @@ pub fn fields(node: &BlueprintNode) -> Vec<FieldSpec> {
         .map(|(field, label, value)| FieldSpec {
             field,
             key: field.key(),
-            label: label.into(),
+            label,
             editor: if field_editor_kind(node, field) == FieldEditorKind::Reference {
                 FieldEditorKind::ReadOnly
             } else {
@@ -201,7 +220,7 @@ pub fn field(node: &BlueprintNode, requested: Field) -> Option<FieldSpec> {
         .map(|(field, label, value)| FieldSpec {
             field,
             key: field.key(),
-            label: label.into(),
+            label,
             editor: match field_editor_kind(node, field) {
                 FieldEditorKind::Reference => FieldEditorKind::ReadOnly,
                 editor => editor,
@@ -329,12 +348,12 @@ pub fn value_effects(before: &BlueprintNode, after: &BlueprintNode) -> Option<Ve
 fn field_values(
     node: &BlueprintNode,
     requested: Option<Field>,
-) -> Vec<(Field, &'static str, String)> {
+) -> Vec<(Field, Cow<'static, str>, String)> {
     let mut result = Vec::new();
     macro_rules! row {
         ($field:expr, $label:expr, $value:expr $(,)?) => {
             if requested.is_none_or(|requested| requested == $field) {
-                result.push(($field, $label, $value));
+                result.push(($field, Cow::Borrowed($label), $value));
             }
         };
     }
@@ -352,6 +371,7 @@ fn field_values(
         );
     }
     match &node.property {
+        crate::NodeProperty::FlowOutputs(_) => flow_outputs::rows(node, requested, &mut result),
         crate::NodeProperty::LibraryCall(call) => {
             row!(
                 Field::LibraryDiagnostic,
@@ -504,6 +524,13 @@ pub fn parse_field(
         Ok(V::List(parts.into_iter().map(V::Number).collect()))
     };
     let (name, value) = match field {
+        Field::FlowAdd
+        | Field::FlowRemove(_)
+        | Field::FlowCase(_)
+        | Field::FlowStart
+        | Field::FlowDefault => {
+            return flow_outputs::edit(node, field, value);
+        }
         Field::LibraryInput(_)
         | Field::LibraryParameter(_)
         | Field::LibraryErrorMode
@@ -619,6 +646,7 @@ pub fn parse_field(
     })
 }
 
+mod flow_outputs;
 mod choices_and_values;
 mod context_and_library;
 

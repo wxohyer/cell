@@ -1,4 +1,5 @@
 //! 流程控制节点的引脚和动态输出合同。作者顺序决定执行顺序，key 保持已连线输出的身份。
+use crate::PinType::{Boolean, Flow, Integer, String as StringPin};
 use crate::{AuthorValue, DefinitionError, NodeTemplate, PinDefinition, PinDirection, PinType};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -98,11 +99,13 @@ impl FlowOutputLayout {
         let mut keys = BTreeSet::new();
         let mut labels = BTreeSet::new();
         for output in &self.outputs {
-            if !keys.insert(output.key)
-                || output.label.len() > MAX_FLOW_CASE_BYTES
-                || (template == NodeTemplate::SwitchOnString && !labels.insert(output.label.as_str()))
-                || (template != NodeTemplate::SwitchOnString && !output.label.is_empty())
-            {
+            let valid_label = match template {
+                NodeTemplate::SwitchOnString => {
+                    output.label.len() <= MAX_FLOW_CASE_BYTES && labels.insert(output.label.as_str())
+                }
+                _ => output.label.is_empty(),
+            };
+            if !valid_label || !keys.insert(output.key) {
                 return Err(invalid());
             }
         }
@@ -112,7 +115,10 @@ impl FlowOutputLayout {
     pub fn pin_label(&self, template: NodeTemplate, ordinal: usize) -> Option<String> {
         let output = self.outputs.get(ordinal)?;
         Some(match template {
-            NodeTemplate::SwitchOnInt => self.start_index.checked_add(i64::try_from(ordinal).ok()?)?.to_string(),
+            NodeTemplate::SwitchOnInt => self
+                .start_index
+                .checked_add(i64::try_from(ordinal).ok()?)?
+                .to_string(),
             NodeTemplate::SwitchOnString => output.label.clone(),
             NodeTemplate::MultiGate => format!("Out {ordinal}"),
             NodeTemplate::Sequence => format!("Then {ordinal}"),
@@ -152,40 +158,46 @@ impl NodeTemplate {
 const fn input(id: &'static str, label: &'static str, ty: PinType) -> PinDefinition {
     PinDefinition::new(id, label, ty, PinDirection::Input)
 }
+
 const fn output(id: &'static str, label: &'static str, ty: PinType) -> PinDefinition {
     PinDefinition::new(id, label, ty, PinDirection::Output)
 }
-use PinType::{Boolean, Flow, Integer, String as StringPin};
-pub(crate) static SWITCHONINT_PINS: &[PinDefinition] = &[
+
+pub(crate) static SWITCH_ON_INT_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("selection", "Selection", Integer),
     output("default", "Default", Flow),
 ];
-pub(crate) static SWITCHONSTRING_PINS: &[PinDefinition] = &[
+
+pub(crate) static SWITCH_ON_STRING_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("selection", "Selection", StringPin),
     output("default", "Default", Flow),
 ];
-pub(crate) static DON_PINS: &[PinDefinition] = &[
+
+pub(crate) static DO_N_PINS: &[PinDefinition] = &[
     input("exec", "Enter", Flow),
     input("reset", "Reset", Flow),
     input("n", "N", Integer),
     output("exit", "Exit", Flow),
     output("counter", "Counter", Integer),
 ];
-pub(crate) static DOONCE_PINS: &[PinDefinition] = &[
+
+pub(crate) static DO_ONCE_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("reset", "Reset", Flow),
     input("start_closed", "Start Closed", Boolean),
     output("completed", "Completed", Flow),
 ];
-pub(crate) static FLIPFLOP_PINS: &[PinDefinition] = &[
+
+pub(crate) static FLIP_FLOP_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     output("a", "A", Flow),
     output("b", "B", Flow),
     output("is_a", "Is A", Boolean),
 ];
-pub(crate) static FORLOOP_PINS: &[PinDefinition] = &[
+
+pub(crate) static FOR_LOOP_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("first_index", "First Index", Integer),
     input("last_index", "Last Index", Integer),
@@ -193,7 +205,8 @@ pub(crate) static FORLOOP_PINS: &[PinDefinition] = &[
     output("index", "Index", Integer),
     output("completed", "Completed", Flow),
 ];
-pub(crate) static FORLOOPWITHBREAK_PINS: &[PinDefinition] = &[
+
+pub(crate) static FOR_LOOP_WITH_BREAK_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("break", "Break", Flow),
     input("first_index", "First Index", Integer),
@@ -202,6 +215,7 @@ pub(crate) static FORLOOPWITHBREAK_PINS: &[PinDefinition] = &[
     output("index", "Index", Integer),
     output("completed", "Completed", Flow),
 ];
+
 pub(crate) static GATE_PINS: &[PinDefinition] = &[
     input("exec", "Enter", Flow),
     input("open", "Open", Flow),
@@ -210,7 +224,8 @@ pub(crate) static GATE_PINS: &[PinDefinition] = &[
     input("start_closed", "Start Closed", Boolean),
     output("exit", "Exit", Flow),
 ];
-pub(crate) static MULTIGATE_PINS: &[PinDefinition] = &[
+
+pub(crate) static MULTI_GATE_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("reset", "Reset", Flow),
     input("is_random", "Is Random", Boolean),
@@ -219,12 +234,14 @@ pub(crate) static MULTIGATE_PINS: &[PinDefinition] = &[
     output("out_0", "Out 0", Flow),
     output("out_1", "Out 1", Flow),
 ];
+
 pub(crate) static SEQUENCE_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     output("out_0", "Then 0", Flow),
     output("out_1", "Then 1", Flow),
 ];
-pub(crate) static WHILELOOP_PINS: &[PinDefinition] = &[
+
+pub(crate) static WHILE_LOOP_PINS: &[PinDefinition] = &[
     input("exec", "", Flow),
     input("condition", "Condition", Boolean),
     output("loop_body", "Loop Body", Flow),
@@ -263,8 +280,12 @@ mod tests {
         ] {
             let node = NodeData::new(ids.generate(), template);
             assert!(NodeTemplate::BASIC_ALL.contains(&template));
-            assert_eq!(node.dynamic_pins, node_signature(&definition, graph, &node, &[]).unwrap());
-            let roundtrip: NodeData = serde_json::from_value(serde_json::to_value(&node).unwrap()).unwrap();
+            assert_eq!(
+                node.dynamic_pins,
+                node_signature(&definition, graph, &node, &[]).unwrap()
+            );
+            let image = serde_json::to_value(&node).unwrap();
+            let roundtrip: NodeData = serde_json::from_value(image).unwrap();
             assert_eq!(node, roundtrip);
             definition.graphs[0].data.push_node(roundtrip, [0., 0.]);
         }
@@ -280,7 +301,13 @@ mod tests {
         let mut layout = FlowOutputLayout::for_template(node.template);
         layout.start_index = -5;
         layout.has_default = false;
-        layout.outputs = [9, 3, 81].map(|key| FlowOutput { key, label: String::new() }).to_vec();
+        layout.outputs = [9, 3, 81]
+            .into_iter()
+            .map(|key| FlowOutput {
+                key,
+                label: String::new(),
+            })
+            .collect();
         node.property = NodeProperty::FlowOutputs(layout.clone());
         let first = node_signature(&definition, graph, &node, &[]).unwrap();
         assert_eq!(first.len(), 5);
@@ -296,7 +323,13 @@ mod tests {
     #[test]
     fn invalid_output_layouts_reject_ambiguous_cases_and_integer_overflow() {
         let mut layout = FlowOutputLayout::for_template(NodeTemplate::SwitchOnString);
-        layout.outputs = [0, 1].map(|key| FlowOutput { key, label: "Run".into() }).to_vec();
+        layout.outputs = [0, 1]
+            .into_iter()
+            .map(|key| FlowOutput {
+                key,
+                label: "Run".into(),
+            })
+            .collect();
         assert!(layout.validate(NodeTemplate::SwitchOnString).is_err());
         layout.outputs[1].label = "run".into();
         assert!(layout.validate(NodeTemplate::SwitchOnString).is_ok());

@@ -834,3 +834,57 @@ fn s2_ime_preedit_survives_the_previous_normalized_value_ack() {
         && matches!(&edit.kind, BlueprintEditKind::SetProperty { value: SemanticValue::Number(value), .. } if *value == 3.))
     );
 }
+
+#[test]
+fn flow_output_buttons_send_one_edit_on_activation() {
+    for (template, field, operation, output_key) in [
+        (NodeTemplate::SwitchOnString, Field::FlowAdd, "add", None),
+        (
+            NodeTemplate::Sequence,
+            Field::FlowRemove(1),
+            "remove",
+            Some(1),
+        ),
+    ] {
+        let (views, mut ui, mut rows, graph, node, _) = tests::fixture_for(template);
+        let id = tests::control(&mut rows, &field.key(), "blueprint-row-action");
+        let original = graph.node(node).unwrap().pin_count();
+        let point = ui
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                let bounds = w.bounds();
+                (bounds.min + bounds.max) * 0.5
+            })
+            .unwrap();
+        for down in [true, false] {
+            let frame = ui.runtime_mut().scene_mut().update(
+                math::Vec2::new(400., 600.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: point,
+                        pressed: down,
+                        released: !down,
+                    }),
+                    pointer_pressed: down,
+                    ..Default::default()
+                },
+            );
+            for action in &frame.actions {
+                rows.handle_action(action, &views, &mut ui);
+            }
+            let edits = views.take_edit_actions();
+            if down {
+                assert!(edits.is_empty());
+                continue;
+            }
+            assert!(matches!(edits.as_slice(), [edit] if matches!(
+                &edit.kind, BlueprintEditKind::SetProperty { node: target, name, value: SemanticValue::Object(args) }
+                if *target == node && name == "blueprint.flow_outputs"
+                    && args.get("flow.action") == Some(&SemanticValue::Text(operation.into()))
+                    && args.get("flow.key").cloned() == output_key.map(SemanticValue::Integer)
+            )));
+        }
+        assert_eq!(graph.node(node).unwrap().pin_count(), original);
+    }
+}

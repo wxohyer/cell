@@ -175,14 +175,16 @@ pub(super) fn field_editor_label(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Reference => "声明引用",
         FieldEditorKind::ReadOnly => "只读",
         FieldEditorKind::AuthorValue => "结构化值",
+        FieldEditorKind::Action => "操作",
     }
 }
 
 pub(super) fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
     match kind {
-        FieldEditorKind::ReadOnly | FieldEditorKind::Reference | FieldEditorKind::AuthorValue => {
-            String::new()
-        }
+        FieldEditorKind::Action
+        | FieldEditorKind::ReadOnly
+        | FieldEditorKind::Reference
+        | FieldEditorKind::AuthorValue => String::new(),
         FieldEditorKind::Text | FieldEditorKind::Choice | FieldEditorKind::Boolean => {
             source.to_owned()
         }

@@ -2,7 +2,7 @@
 //! No NodeData, author JSON tree, overrides or Pin inventory is constructed.
 use super::*;
 use serde::Deserialize;
-fn field<'a>(
+pub(super) fn field<'a>(
     value: &'a serde_json::Value,
     name: &str,
     index: usize,

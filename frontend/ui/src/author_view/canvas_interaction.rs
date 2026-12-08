@@ -1,0 +1,573 @@
+//! 画布标尺与网格辅助、控件图标映射及 `AuthorView` 交互与拖拽逻辑。
+
+use super::*;
+
+pub(super) const CANVAS_RULER_SIZE: f32 = 24.0;
+
+pub(super) fn canvas_ruler_offset(mode: UiAuthorMode) -> Vec2 {
+    match mode {
+        UiAuthorMode::Design => Vec2::splat(CANVAS_RULER_SIZE),
+        UiAuthorMode::Preview => Vec2::ZERO,
+    }
+}
+
+pub(super) fn canvas_content_contains(bounds: Rect, point: Vec2) -> bool {
+    point.x >= bounds.min.x + CANVAS_RULER_SIZE
+        && point.y >= bounds.min.y + CANVAS_RULER_SIZE
+        && point.x < bounds.max.x
+        && point.y < bounds.max.y
+}
+
+pub(super) fn canvas_grid_step(zoom: f32) -> f32 {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return 1.0;
+    }
+    let target_world = (24.0 / zoom).min(f32::MAX / 10.0);
+    let exponent = target_world.log10().floor();
+    let base = 10.0_f32.powf(exponent);
+    let normalized = target_world / base;
+    let factor = if normalized < 1.5 {
+        1.0
+    } else if normalized < 3.5 {
+        2.0
+    } else if normalized < 7.5 {
+        5.0
+    } else {
+        10.0
+    };
+    (base * factor).max(0.001)
+}
+
+pub(super) fn canvas_ruler_value(value: f32) -> String {
+    if value.abs() < 0.0001 {
+        return "0".into();
+    }
+    if value.fract().abs() < 0.0001 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+pub(super) fn draw_canvas_ruler_label(r: &mut Renderer, origin: Vec2, value: f32, color: Color32, width: f32) {
+    let text = canvas_ruler_value(value);
+    let layout = r.layout_text_with_font(&text, 9.0, Vec2::ZERO, None, eui::FontId::default());
+    let size = 9.0 * (width / layout.bounds.width().max(1.0)).min(1.0);
+    // 精确坐标保持单行显示，并复用固定的字形光栅 LOD。
+    r.draw_text_with_raster_lod(origin, &text, color, size, None, 9.0);
+}
+
+pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
+    match tag {
+        "Canvas" | "CanvasPanel" => builtin::widgets::CANVAS,
+        "Panel" => builtin::widgets::PANEL,
+        "Frame" | "FrameContainer" => builtin::widgets::FRAME,
+        "AnchorPanel" => builtin::widgets::ANCHOR_PANEL,
+        "OverlayPanel" => builtin::widgets::OVERLAY_PANEL,
+        "SizeBox" => builtin::widgets::SIZE_BOX,
+        "Visibility" => builtin::widgets::VISIBILITY,
+        "DockPanel" => builtin::widgets::DOCK_PANEL,
+        "GridPanel" => builtin::widgets::GRID_PANEL,
+        "UniformGridPanel" => builtin::widgets::UNIFORM_GRID_PANEL,
+        "WrapBox" => builtin::widgets::WRAP_BOX,
+        "ScrollView" => builtin::widgets::SCROLL_VIEW,
+        "VBox" | "VerticalBox" => builtin::widgets::VBOX,
+        "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
+        "Label" | "Text" | "Typography" | "MathFormula" => builtin::widgets::LABEL,
+        "Button" => builtin::widgets::BUTTON,
+        "BorderBeam" => builtin::widgets::BORDER_BEAM,
+        "ColorPicker" => builtin::widgets::COLOR_PICKER,
+        "ProgressBar" => builtin::widgets::PROGRESS_BAR,
+        "TextInput" => builtin::widgets::TEXT_INPUT,
+        "TimePicker" => builtin::widgets::CLOCK,
+        "InputNumber" => builtin::widgets::INPUT_NUMBER,
+        "Checkbox" => builtin::widgets::CHECKBOX,
+        "Switch" => builtin::widgets::SWITCH,
+        "Slider" => builtin::widgets::SLIDER,
+        _ => builtin::editor::NODE,
+    }
+}
+
+impl AuthorView {
+    pub(super) fn hierarchy_row_icons(&self, state: &State) -> Vec<IconRef> {
+        if matches!(self.kind, Kind::Palette) {
+            return state
+                .palette
+                .iter()
+                .map(|tag| author_widget_icon(tag))
+                .collect();
+        }
+        if !matches!(self.kind, Kind::Hierarchy) {
+            return Vec::new();
+        }
+        let mut icons = self
+            .rows(state)
+            .iter()
+            .map(|(_, id)| {
+                id.and_then(|id| state.document.as_ref()?.nodes.get(&id))
+                    .map(|node| author_widget_icon(&node.tag))
+                    .unwrap_or(builtin::editor::NODE)
+            })
+            .collect::<Vec<_>>();
+        icons.extend([
+            builtin::actions::COPY,
+            builtin::navigation::UP,
+            builtin::navigation::CHEVRON_DOWN,
+        ]);
+
+        icons
+    }
+
+    pub(super) fn row_icon_bounds(&self, index: usize) -> Rect {
+        let min = self.bounds.min + Vec2::new(12., 43. + index as f32 * 26. - self.scroll);
+        Rect::from_min_max(min, min + Vec2::splat(16.))
+    }
+
+    pub(super) fn clear_preview_interaction(s: &mut State) {
+        s.preview_focused = false;
+        s.preview_pointer = None;
+        s.preview_modifiers = eui::UiModifiers::default();
+        let viewport = s.viewport;
+        let frame = s.preview.as_mut().and_then(|preview| {
+            preview
+                .update(
+                    viewport,
+                    eui::UiInput {
+                        window_focused: Some(false),
+                        ..Default::default()
+                    },
+                )
+                .ok()
+        });
+        if let Some(frame) = frame {
+            s.collect_platform(frame);
+        }
+    }
+    pub(super) fn activate_toolbar(s: &mut State, index: usize) {
+        match index {
+            0 => {
+                set_view_mode(s, UiAuthorMode::Design);
+                s.pan_inertia.cancel();
+                Self::clear_preview_interaction(s);
+                if let Some(preview) = &mut s.preview {
+                    preview.reset_clipboard_session();
+                }
+            }
+            1 => {
+                set_view_mode(s, UiAuthorMode::Preview);
+                s.pan_inertia.cancel();
+                Self::clear_preview_interaction(s);
+            }
+            2 => {
+                if !s.read_only
+                    && !s.busy
+                    && let Some(root) = s.document.as_ref().map(|d| d.root)
+                {
+                    let revision = s.revision;
+                    s.actions.push(UiAuthorAction::Save { root, revision });
+                }
+            }
+            3 => {
+                let zoom = (s.zoom / 1.25).max(s.zoom.min(0.1));
+                set_view_zoom(s, zoom);
+            }
+            4 => {
+                let zoom = (s.zoom * 1.25).min(8.);
+                set_view_zoom(s, zoom);
+            }
+            5 => cycle_viewport(s),
+            _ => {}
+        }
+        s.epoch = s.epoch.wrapping_add(1);
+    }
+    pub(super) fn header_icons(&self) -> Vec<(IconRef, Rect)> {
+        let placements = match self.kind {
+            Kind::Canvas => Vec::new(),
+            Kind::Hierarchy => vec![(builtin::editor::UI_HIERARCHY, 12.)],
+            Kind::Palette => vec![(builtin::editor::NODE_ADD, 12.)],
+        };
+        placements
+            .into_iter()
+            .map(|(icon, x)| {
+                let min = self.bounds.min + Vec2::new(x, 9.);
+                (icon, Rect::from_min_max(min, min + Vec2::splat(16.)))
+            })
+            .collect()
+    }
+    pub(super) fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
+        let id = WidgetId::new_v4();
+        state.borrow_mut().view_ids.push(id);
+        Self {
+            id,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            kind,
+            state: state.clone(),
+            drag: None,
+            palette_controls: matches!(kind, Kind::Palette)
+                .then(|| UiWidgetPalette::new(state.clone())),
+            transient: None,
+            transient_revision: None,
+            painted_epochs: (0, 0),
+            local_dirty: true,
+            layout_hover_point: None,
+            scroll: 0.,
+            keyboard_row: 0,
+            keyboard_revision: None,
+        }
+    }
+    pub(super) fn reveal_row(&mut self, row: usize) {
+        let top = 42. + row as f32 * 26.;
+        let available = self.bounds.height().max(68.);
+        if top - self.scroll < 42. {
+            self.scroll = top - 42.;
+        }
+        if top + 26. - self.scroll > available {
+            self.scroll = top + 26. - available;
+        }
+        self.local_dirty = true;
+    }
+    pub(super) fn rows(&self, s: &State) -> Vec<(String, Option<UiNodeId>)> {
+        let mut rows = vec![];
+        if let Some(d) = &s.document {
+            fn walk(
+                d: &LayoutDocument,
+                id: UiNodeId,
+                depth: usize,
+                rows: &mut Vec<(String, Option<UiNodeId>)>,
+            ) {
+                if let Some(n) = d.nodes.get(&id) {
+                    rows.push((
+                        format!("{}{} · {}", "  ".repeat(depth), n.name, n.tag),
+                        Some(id),
+                    ));
+                    for c in &n.children {
+                        walk(d, c.child, depth + 1, rows);
+                    }
+                }
+            }
+            walk(d, d.root, 0, &mut rows);
+        }
+        rows
+    }
+    pub(super) fn point(&self, p: Vec2, s: &State) -> Vec2 {
+        (p - self.bounds.min - s.pan) / s.zoom
+    }
+    pub(super) fn is_layout_container(state: &State, node: &ui_editor::layout_document::UiLayoutNode) -> bool {
+        state
+            .registry
+            .descriptor_ref(&node.tag)
+            .is_some_and(|descriptor| descriptor.child_policy != eui::WidgetChildPolicy::None)
+    }
+
+    pub(super) fn hit_preview<'geometry>(
+        document: &LayoutDocument,
+        geometry: &'geometry PreviewGeometry,
+        id: UiNodeId,
+        point: Vec2,
+    ) -> Option<&'geometry PreviewNodeGeometry> {
+        for child in document.nodes.get(&id)?.children.iter().rev() {
+            if let Some(hit) = Self::hit_preview(document, geometry, child.child, point) {
+                return Some(hit);
+            }
+        }
+        geometry
+            .nodes
+            .get(&id)
+            .filter(|node| node.contains_visible_point(point))
+    }
+
+    pub(super) fn hovered_layout_container(
+        &self,
+        state: &State,
+        preview: &LayoutPreview,
+        geometry: &PreviewGeometry,
+        point: Option<Vec2>,
+    ) -> Option<UiNodeId> {
+        let point = point.filter(|point| canvas_content_contains(self.bounds, *point))?;
+        let document = state.document.as_ref()?;
+        let hit = Self::hit_preview(document, geometry, document.root, self.point(point, state))?;
+        std::iter::successors(Some(hit.node), |id| preview.parent_of(*id))
+            .take_while(|id| *id != document.root)
+            .find(|id| {
+                document
+                    .nodes
+                    .get(id)
+                    .is_some_and(|node| Self::is_layout_container(state, node))
+                    && geometry.nodes.get(id).is_some_and(|node| node.visible)
+            })
+    }
+
+    pub(super) fn draw_dashed_segment(r: &mut Renderer, start: Vec2, end: Vec2, color: Color32) {
+        let delta = end - start;
+        let length = delta.length();
+        if !length.is_finite() || length <= f32::EPSILON {
+            return;
+        }
+        let direction = delta / length;
+        let mut offset = 0.0;
+        while offset < length && offset < 4096.0 {
+            let dash_end = (offset + 6.0).min(length);
+            r.draw_polyline_aa(
+                &[start + direction * offset, start + direction * dash_end],
+                StrokeStyle::new(color, 1.0),
+            );
+            offset += 10.0;
+        }
+    }
+    pub(super) fn draw_dashed_rect(r: &mut Renderer, bounds: Rect, color: Color32) {
+        if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            return;
+        }
+        Self::draw_dashed_segment(r, bounds.min, Vec2::new(bounds.max.x, bounds.min.y), color);
+        Self::draw_dashed_segment(r, Vec2::new(bounds.max.x, bounds.min.y), bounds.max, color);
+        Self::draw_dashed_segment(r, bounds.max, Vec2::new(bounds.min.x, bounds.max.y), color);
+        Self::draw_dashed_segment(r, Vec2::new(bounds.min.x, bounds.max.y), bounds.min, color);
+    }
+    pub(super) fn render_canvas_grid(&self, r: &mut Renderer, s: &State) {
+        let viewport = self.bounds;
+        let zoom = s.zoom;
+        if !zoom.is_finite() || zoom <= 0.0 {
+            return;
+        }
+        let step = canvas_grid_step(zoom);
+        let world_min = Vec2::new(-s.pan.x / zoom, -s.pan.y / zoom);
+        let world_max = Vec2::new(
+            (viewport.width() - s.pan.x) / zoom,
+            (viewport.height() - s.pan.y) / zoom,
+        );
+        let first_x = (world_min.x / step).floor() - 1.0;
+        let first_y = (world_min.y / step).floor() - 1.0;
+        let count_x = ((world_max.x / step).ceil() - first_x)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        let count_y = ((world_max.y / step).ceil() - first_y)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        let origin = viewport.min + s.pan;
+        let minor = Color32::from_rgb(46, 53, 64).with_alpha(120);
+        let major = Color32::from_rgb(66, 77, 93).with_alpha(170);
+        let axis = Color32::from_rgb(71, 124, 169).with_alpha(190);
+        r.push_clip(viewport);
+        for index in 0..=count_x {
+            let grid_index = first_x + index as f32;
+            let x = origin.x + grid_index * step * zoom;
+            let is_axis = grid_index.abs() < 0.001;
+            let is_major = (grid_index.rem_euclid(5.0)).abs() < 0.001;
+            let color = if is_axis {
+                axis
+            } else if is_major {
+                major
+            } else {
+                minor
+            };
+            let width = if is_axis {
+                1.5
+            } else if is_major {
+                1.0
+            } else {
+                0.7
+            };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x - width * 0.5, viewport.min.y),
+                    Vec2::new(x + width * 0.5, viewport.max.y),
+                ),
+                Some(color),
+                None,
+            );
+        }
+        for index in 0..=count_y {
+            let grid_index = first_y + index as f32;
+            let y = origin.y + grid_index * step * zoom;
+            let is_axis = grid_index.abs() < 0.001;
+            let is_major = (grid_index.rem_euclid(5.0)).abs() < 0.001;
+            let color = if is_axis {
+                axis
+            } else if is_major {
+                major
+            } else {
+                minor
+            };
+            let height = if is_axis {
+                1.5
+            } else if is_major {
+                1.0
+            } else {
+                0.7
+            };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(viewport.min.x, y - height * 0.5),
+                    Vec2::new(viewport.max.x, y + height * 0.5),
+                ),
+                Some(color),
+                None,
+            );
+        }
+        r.pop_clip();
+    }
+    pub(super) fn render_canvas_rulers(&self, r: &mut Renderer, s: &State) {
+        let viewport = self.bounds;
+        let zoom = s.zoom;
+        if !zoom.is_finite() || zoom <= 0.0 {
+            return;
+        }
+        let step = canvas_grid_step(zoom);
+        let origin = viewport.min + s.pan;
+        let top = Rect::from_min_max(
+            viewport.min,
+            Vec2::new(viewport.max.x, viewport.min.y + CANVAS_RULER_SIZE),
+        );
+        let left = Rect::from_min_max(
+            viewport.min,
+            Vec2::new(viewport.min.x + CANVAS_RULER_SIZE, viewport.max.y),
+        );
+        let ruler_fill = Color32::from_rgb(31, 35, 43);
+        let ruler_line = Color32::from_rgb(76, 87, 103).with_alpha(180);
+        let tick = Color32::from_rgb(136, 148, 166).with_alpha(190);
+        let text = Color32::from_rgb(160, 171, 188);
+        r.push_clip(viewport);
+        r.draw_rect(top, Some(ruler_fill), None);
+        r.draw_rect(left, Some(ruler_fill), None);
+        r.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(viewport.min.x, viewport.min.y + CANVAS_RULER_SIZE - 1.0),
+                Vec2::new(viewport.max.x, viewport.min.y + CANVAS_RULER_SIZE),
+            ),
+            Some(ruler_line),
+            None,
+        );
+        r.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(viewport.min.x + CANVAS_RULER_SIZE - 1.0, viewport.min.y),
+                Vec2::new(viewport.min.x + CANVAS_RULER_SIZE, viewport.max.y),
+            ),
+            Some(ruler_line),
+            None,
+        );
+        let world_min_x = (-s.pan.x + CANVAS_RULER_SIZE) / zoom;
+        let world_max_x = (viewport.width() - s.pan.x) / zoom;
+        let first_x = (world_min_x / step).floor() - 1.0;
+        let count_x = ((world_max_x / step).ceil() - first_x)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        for index in 0..=count_x {
+            let grid_index = first_x + index as f32;
+            let x = origin.x + grid_index * step * zoom;
+            if x < viewport.min.x + CANVAS_RULER_SIZE || x > viewport.max.x {
+                continue;
+            }
+            let is_major = grid_index.rem_euclid(5.0).abs() < 0.001;
+            let length = if is_major { 9.0 } else { 5.0 };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x - 0.5, top.max.y - length),
+                    Vec2::new(x + 0.5, top.max.y),
+                ),
+                Some(tick),
+                None,
+            );
+            if is_major && x + 3.0 < viewport.max.x {
+                draw_canvas_ruler_label(
+                    r,
+                    Vec2::new(x + 3.0, viewport.min.y + 4.0),
+                    grid_index * step,
+                    text,
+                    44.0,
+                );
+            }
+        }
+        let world_min_y = (-s.pan.y + CANVAS_RULER_SIZE) / zoom;
+        let world_max_y = (viewport.height() - s.pan.y) / zoom;
+        let first_y = (world_min_y / step).floor() - 1.0;
+        let count_y = ((world_max_y / step).ceil() - first_y)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        for index in 0..=count_y {
+            let grid_index = first_y + index as f32;
+            let y = origin.y + grid_index * step * zoom;
+            if y < viewport.min.y + CANVAS_RULER_SIZE || y > viewport.max.y {
+                continue;
+            }
+            let is_major = grid_index.rem_euclid(5.0).abs() < 0.001;
+            let length = if is_major { 9.0 } else { 5.0 };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(left.max.x - length, y - 0.5),
+                    Vec2::new(left.max.x, y + 0.5),
+                ),
+                Some(tick),
+                None,
+            );
+            if is_major && y + 12.0 < viewport.max.y {
+                draw_canvas_ruler_label(
+                    r,
+                    Vec2::new(viewport.min.x + 4.0, y + 2.0),
+                    grid_index * step,
+                    text,
+                    CANVAS_RULER_SIZE - 6.0,
+                );
+            }
+        }
+        r.pop_clip();
+    }
+    pub(super) fn select(s: &mut State, id: Option<UiNodeId>, modifiers: eui::UiModifiers) {
+        let mut nodes = s.selected_nodes.clone();
+        if let Some(id) = id {
+            if modifiers.control || modifiers.command {
+                if nodes.contains(&id) {
+                    nodes.retain(|node| *node != id);
+                } else {
+                    nodes.push(id);
+                }
+            } else if modifiers.shift {
+                if !nodes.contains(&id) {
+                    nodes.push(id);
+                }
+            } else if !nodes.contains(&id) {
+                nodes = vec![id];
+            }
+        } else {
+            nodes.clear();
+        }
+        nodes.sort();
+        nodes.dedup();
+        let primary = id
+            .filter(|id| nodes.contains(id))
+            .or_else(|| nodes.first().copied());
+        if s.selected != primary || s.selected_nodes != nodes {
+            s.author_target_generation = s.author_target_generation.wrapping_add(1);
+            s.set_inspector_draft(&[]);
+            s.inspector.structure();
+        }
+        s.selected = primary;
+        s.selected_nodes = nodes.clone();
+        s.actions
+            .push(UiAuthorAction::SelectMany { primary, nodes });
+    }
+    pub(super) fn valid_drag(s: &State, d: &Drag) -> bool {
+        s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Design
+            && !s.read_only
+            && !s.busy
+            && s.revision == d.revision
+            && s.pan == d.view_pan
+            && s.canvas_bounds == d.view_bounds
+            && s.zoom == d.view_zoom
+            && s.canvas_size_mode == d.view_size_mode
+            && s.canvas_interaction_generation == d.view_interaction_generation
+            && s.selected == Some(d.node)
+            && s.selected_nodes == d.selection
+            && s.document
+                .as_ref()
+                .is_some_and(|doc| doc.nodes.contains_key(&d.node))
+            && s.preview
+                .as_ref()
+                .and_then(|p| p.geometry())
+                .is_some_and(|g| g.generation == d.generation)
+    }
+    pub(super) fn clear_transient(&mut self) {
+        self.transient = None;
+        self.transient_revision = None;
+    }
+}

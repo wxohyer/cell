@@ -1,0 +1,574 @@
+//! `AuthorView` 的帧更新、标尺/网格、选中框与交互覆盖层绘制逻辑。
+
+use super::*;
+
+impl AuthorView {
+    pub(super) fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        let stale_transient = {
+            let state = self.state.borrow();
+            self.drag.is_none()
+                && self.transient.is_some()
+                && (self.transient_revision != Some(state.revision)
+                    || !state.inspector.pending_canvas())
+        };
+        if stale_transient {
+            self.clear_transient();
+            self.local_dirty = true;
+        }
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
+        {
+            self.state.borrow_mut().set_inspector_draft(&[]);
+            self.drag = None;
+            self.clear_transient();
+            self.local_dirty = true;
+        }
+        if self.needs_frame() {
+            let mut s = self.state.borrow_mut();
+            let viewport = s.viewport;
+            let pointer = s.preview_pointer;
+            let modifiers = s.preview_modifiers;
+            if let Some(p) = &mut s.preview
+                && let Ok(frame) = p.update(
+                    viewport,
+                    eui::UiInput {
+                        pointer,
+                        modifiers,
+                        delta_seconds,
+                        ..Default::default()
+                    },
+                )
+            {
+                s.collect_platform(frame);
+            }
+        }
+        eui::WidgetUpdate::default()
+    }
+    pub(super) fn process_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.current_target() != self.id {
+            return;
+        }
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        let shared = self.state.clone();
+        let mut s = shared.borrow_mut();
+        if s.surface != UiAuthorSurface::Layout {
+            ctx.release_pointer();
+            return;
+        }
+        let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
+        if preview_event {
+            self.layout_hover_point = None;
+            s.canvas_origin = self.bounds.min;
+            if let UiEventKind::Focus(f) = &event.kind {
+                s.preview_focused = f.kind == UiFocusEventKind::In;
+            }
+            let mut input = eui::UiInput::default();
+            let keyboard_or_command = matches!(
+                event.kind,
+                UiEventKind::Key(_)
+                    | UiEventKind::Text(_)
+                    | UiEventKind::Ime(_)
+                    | UiEventKind::Command(_)
+            );
+            let positive_canvas = self.bounds.width() > 0.0 && self.bounds.height() > 0.0;
+            if !positive_canvas {
+                ctx.stop_propagation();
+                return;
+            }
+            if keyboard_or_command {
+                let active = s.preview_host_window_focused && ctx.is_focused();
+                s.preview_focused = active;
+                input.window_focused = Some(active);
+                if !active {
+                    // 保留的逻辑焦点不等于系统窗口激活；失焦时停用，
+                    // 不转发任何编辑或剪贴板命令。
+                    let viewport = s.viewport;
+                    if let Some(preview) = &mut s.preview
+                        && let Ok(frame) = preview.update(viewport, input)
+                    {
+                        s.collect_platform(frame);
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
+            if let Some(pointer) = editor_input::pointer(event) {
+                let point = self.point(pointer.position, &s);
+                input.pointer = Some(eui::PointerState {
+                    position: point,
+                    pressed: pointer.pressed,
+                    released: pointer.phase == editor_input::PointerPhase::End,
+                });
+                input.pointer_pressed = pointer.phase == editor_input::PointerPhase::Begin;
+                input.modifiers = pointer.modifiers;
+                if input.pointer_pressed {
+                    s.preview_focused = true;
+                    input.window_focused = Some(true);
+                    ctx.request_focus();
+                    ctx.capture_pointer();
+                }
+                if matches!(
+                    pointer.phase,
+                    editor_input::PointerPhase::End | editor_input::PointerPhase::Cancel
+                ) {
+                    ctx.release_pointer();
+                }
+                if pointer.phase == editor_input::PointerPhase::Cancel {
+                    input.window_focused = Some(false);
+                }
+            } else if let Some(wheel) = editor_input::wheel(event) {
+                input.pointer = Some(eui::PointerState {
+                    position: self.point(wheel.position, &s),
+                    pressed: false,
+                    released: false,
+                });
+                input.scroll_delta = wheel.delta / s.zoom;
+            } else if editor_input::is_key_event(event) {
+                if let Some(modifiers) = editor_input::key_modifiers(event) {
+                    input.modifiers = modifiers;
+                }
+                input.cancel = editor_input::key(event) == Some(editor_input::KeyIntent::Cancel);
+                input.activate = matches!(
+                    editor_input::key(event),
+                    Some(editor_input::KeyIntent::Confirm | editor_input::KeyIntent::Activate)
+                );
+            } else if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == UiFocusEventKind::In)
+            {
+                input.window_focused = Some(true);
+            } else if editor_input::is_focus_out(event) {
+                input.window_focused = Some(false);
+            }
+            if editor_input::pointer(event).is_some() || editor_input::wheel(event).is_some() {
+                s.preview_pointer = input.pointer.map(|mut p| {
+                    p.released = false;
+                    p
+                });
+            } else {
+                input.pointer = s.preview_pointer;
+            }
+            if editor_input::is_key_event(event) || editor_input::pointer(event).is_some() {
+                s.preview_modifiers = input.modifiers;
+            } else {
+                input.modifiers = s.preview_modifiers;
+            }
+            if input.window_focused == Some(false) {
+                s.preview_focused = false;
+                s.preview_pointer = None;
+                input.pointer = None;
+            }
+            let viewport = s.viewport;
+            if let Some(p) = &mut s.preview {
+                let result = if matches!(
+                    event.kind,
+                    UiEventKind::Key(_)
+                        | UiEventKind::Text(_)
+                        | UiEventKind::Ime(_)
+                        | UiEventKind::Command(_)
+                ) {
+                    p.update_event(viewport, input, event.kind.clone())
+                } else {
+                    p.update(viewport, input)
+                };
+                if let Ok(frame) = result {
+                    s.collect_platform(frame);
+                }
+            }
+
+            ctx.stop_propagation();
+            return;
+        }
+
+        if self.drag.as_ref().is_some_and(|d| !Self::valid_drag(&s, d)) {
+            s.set_inspector_draft(&[]);
+            self.drag = None;
+            self.clear_transient();
+        }
+        let cancel = key_action(&s, event, UiAuthorKeyAction::Cancel);
+        if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
+            if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
+                s.set_inspector_draft(&[]);
+            }
+            if !s.inspector.pending_canvas() {
+                self.clear_transient();
+            }
+            ctx.release_pointer();
+
+            return;
+        }
+        if editor_input::is_key_event(event) {
+            let key_modifiers = editor_input::key_modifiers(event).unwrap_or_default();
+            if !matches!(self.kind, Kind::Canvas) {
+                let count = match self.kind {
+                    Kind::Hierarchy => self.rows(&s).len() + 3,
+                    Kind::Palette => s.palette.len(),
+                    Kind::Canvas => unreachable!(),
+                };
+                let current = if matches!(self.kind, Kind::Hierarchy)
+                    && self.keyboard_row < count.saturating_sub(3)
+                {
+                    self.rows(&s)
+                        .iter()
+                        .position(|(_, node)| *node == s.selected)
+                        .unwrap_or(self.keyboard_row)
+                } else {
+                    self.keyboard_row
+                };
+                let next = if key_action(&s, event, UiAuthorKeyAction::NavigateUp) {
+                    Some(current.saturating_sub(1))
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateDown) {
+                    Some((current + 1).min(count.saturating_sub(1)))
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateHome) {
+                    Some(0)
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateEnd) {
+                    Some(count.saturating_sub(1))
+                } else {
+                    None
+                };
+                if let Some(row) = next.filter(|_| count > 0) {
+                    self.keyboard_row = row;
+                    self.keyboard_revision = Some(s.revision);
+                    if matches!(self.kind, Kind::Hierarchy)
+                        && let Some((_, node)) = self.rows(&s).get(row)
+                    {
+                        Self::select(&mut s, *node, key_modifiers);
+                    }
+                    self.reveal_row(row);
+                    ctx.stop_propagation();
+                    return;
+                }
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
+                    && matches!(self.kind, Kind::Hierarchy)
+                    && self.keyboard_revision == Some(s.revision)
+                {
+                    if let Some(index) = self.keyboard_row.checked_sub(self.rows(&s).len())
+                        && let Some(action) = hierarchy_command(&s, index)
+                    {
+                        s.actions.push(action);
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
+                    && matches!(self.kind, Kind::Palette)
+                    && self.keyboard_revision == Some(s.revision)
+                {
+                    if let Some(action) = palette_command(&s, self.keyboard_row) {
+                        s.actions.push(action);
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
+            if key_action(&s, event, UiAuthorKeyAction::Delete)
+                && !s.input_actions.author_shortcuts_managed
+                && !s.read_only
+                && !s.busy
+                && !s.selected_nodes.is_empty()
+            {
+                let revision = s.revision;
+                let nodes = s.selected_nodes.clone();
+                s.actions
+                    .push(UiAuthorAction::DeleteMany { nodes, revision });
+            }
+        }
+        if let Some(wheel) = editor_input::wheel(event) {
+            match self.kind {
+                Kind::Canvas if s.canvas_wheel_routed => {}
+                Kind::Canvas => {
+                    // 编辑画布采用直接操纵：视图跟随手势运动，
+                    // 而归一化滚轮增量描述的是滚动方向。
+                    s.pan -= wheel.delta;
+                    s.pan_inertia.push(-wheel.delta, 1. / 60.);
+                    if self.drag.take().is_some() {
+                        s.set_inspector_draft(&[]);
+                    }
+                    self.clear_transient();
+                }
+                _ => {
+                    self.scroll = (self.scroll - wheel.delta.y).max(0.);
+                }
+            }
+
+            ctx.stop_propagation();
+        }
+        let Some(pointer) = editor_input::pointer(event) else {
+            return;
+        };
+        if matches!(self.kind, Kind::Canvas) {
+            use editor_input::PointerPhase::{Begin, Cancel, End, Enter, Leave, Update};
+            let point = match pointer.phase {
+                Enter | End => Some(pointer.position),
+                Update if !pointer.pressed => Some(pointer.position),
+                Begin | Cancel | Leave | Update => None,
+            };
+            let previous = std::mem::replace(&mut self.layout_hover_point, point);
+            if previous != point
+                && !s.show_layout_bounds
+                && let Some(preview) = &s.preview
+                && let Some(g) = preview.geometry()
+                && self.hovered_layout_container(&s, preview, g, previous)
+                    != self.hovered_layout_container(&s, preview, g, point)
+            {
+                self.local_dirty = true;
+                ctx.request_paint();
+            }
+        }
+        if pointer.phase == editor_input::PointerPhase::Cancel {
+            if self.drag.take().is_some() {
+                s.set_inspector_draft(&[]);
+            }
+            self.clear_transient();
+            ctx.release_pointer();
+            return;
+        }
+        if pointer.phase == editor_input::PointerPhase::Begin {
+            if matches!(self.kind, Kind::Canvas)
+                && s.mode == UiAuthorMode::Design
+                && !canvas_content_contains(self.bounds, pointer.position)
+            {
+                ctx.stop_propagation();
+                return;
+            }
+            ctx.request_focus();
+            let local = pointer.position - self.bounds.min;
+            let row = ((local.y - 42. + self.scroll) / 26.).floor() as isize;
+            match self.kind {
+                Kind::Hierarchy => {
+                    if row >= 0 {
+                        let rows = self.rows(&s);
+                        self.keyboard_row = row as usize;
+                        self.keyboard_revision = Some(s.revision);
+                        if let Some((_, id)) = rows.get(row as usize) {
+                            Self::select(&mut s, *id, pointer.modifiers);
+                        } else if !s.read_only && !s.busy {
+                            let index = row as usize;
+                            if index < rows.len() + 3
+                                && let Some(action) = hierarchy_command(&s, index - rows.len())
+                            {
+                                s.actions.push(action);
+                            }
+                        }
+                    }
+                }
+                Kind::Palette => {
+                    if row >= 0 {
+                        self.keyboard_row = row as usize;
+                        self.keyboard_revision = Some(s.revision);
+                        if let Some(action) = palette_command(&s, row as usize) {
+                            s.actions.push(action);
+                        }
+                    }
+                }
+                Kind::Canvas => {
+                    if s.mode == UiAuthorMode::Design {
+                        let point = self.point(pointer.position, &s);
+                        let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
+                            let doc = s.document.as_ref()?;
+                            let n = Self::hit_preview(doc, g, doc.root, point)?;
+                            Some((n.node, n.actual_bounds, g.generation))
+                        });
+                        Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
+                        if let Some((node, bounds, generation)) = hit
+                            && !s.read_only
+                            && !s.busy
+                            && !s.inspector.pending_canvas()
+                            && let Some(slot) = incoming(&s)
+                        {
+                            let resize =
+                                s.selected_nodes.len() == 1 && (point - bounds.max).length() < 12.;
+                            let group = selected_move_roots(&s);
+                            if !pointer.modifiers.shift
+                                && !pointer.modifiers.control
+                                && !pointer.modifiers.command
+                                && !group.is_empty()
+                                && (group
+                                    .iter()
+                                    .all(|(_, slot)| matches!(slot, StoredSlot::Anchor { .. }))
+                                    || resize)
+                            {
+                                self.drag = Some(Drag {
+                                    node,
+                                    revision: s.revision,
+                                    generation,
+                                    view_pan: s.pan,
+                                    view_bounds: s.canvas_bounds,
+                                    view_zoom: s.zoom,
+                                    view_size_mode: s.canvas_size_mode,
+                                    view_interaction_generation: s.canvas_interaction_generation,
+                                    start: point,
+                                    bounds,
+                                    slot,
+                                    current: slot,
+                                    resize,
+                                    group_current: group.clone(),
+                                    group,
+                                    selection: s.selected_nodes.clone(),
+                                });
+                                ctx.capture_pointer();
+                            }
+                        }
+                    } else {
+                        let point = self.point(pointer.position, &s);
+                        let viewport = s.viewport;
+                        if let Some(preview) = &mut s.preview {
+                            let _ = preview.update(
+                                viewport,
+                                eui::UiInput {
+                                    pointer: Some(eui::PointerState {
+                                        position: point,
+                                        pressed: true,
+                                        released: false,
+                                    }),
+                                    pointer_pressed: true,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+
+            ctx.stop_propagation();
+        }
+        if pointer.phase == editor_input::PointerPhase::Update {
+            let point = self.point(pointer.position, &s);
+            if let Some(d) = &mut self.drag {
+                let delta = point - d.start;
+                d.current = d.slot;
+                if d.resize {
+                    if let Some(i) = item_mut(&mut d.current) {
+                        i.width = StoredLength::Pixels((d.bounds.width() + delta.x).max(0.));
+                        i.height = StoredLength::Pixels((d.bounds.height() + delta.y).max(0.));
+                    }
+                    if let StoredSlot::Anchor { x, y, pivot, .. } = &mut d.current {
+                        for (axis, delta, pivot) in [(x, delta.x, pivot[0]), (y, delta.y, pivot[1])]
+                        {
+                            match axis {
+                                StoredAnchorAxis::Point { offset, .. } => *offset += delta * pivot,
+                                StoredAnchorAxis::Stretch { end_inset, .. } => *end_inset -= delta,
+                            }
+                        }
+                    }
+                } else if let StoredSlot::Anchor { x, y, .. } = &mut d.current {
+                    fn shift(a: &mut StoredAnchorAxis, v: f32) {
+                        match a {
+                            StoredAnchorAxis::Point { offset, .. } => *offset += v,
+                            StoredAnchorAxis::Stretch {
+                                start_inset,
+                                end_inset,
+                                ..
+                            } => {
+                                *start_inset += v;
+                                *end_inset -= v;
+                            }
+                        }
+                    }
+                    shift(x, delta.x);
+                    shift(y, delta.y);
+                }
+                if let Some(doc) = &s.document {
+                    let mut draft = (**doc).clone();
+                    d.group_current = if d.resize {
+                        vec![(d.node, d.current)]
+                    } else {
+                        d.group
+                            .iter()
+                            .map(|(id, slot)| (*id, translated_slot(*slot, delta)))
+                            .collect()
+                    };
+                    if draft
+                        .set_layouts(
+                            d.group_current.clone(),
+                            &s.registry,
+                            LayoutBudget::default(),
+                        )
+                        .is_err()
+                    {
+                        s.set_inspector_draft(&[]);
+                        self.clear_transient();
+                        return;
+                    }
+                    if let Some(preview) = &mut self.transient
+                        && preview
+                            .apply_layout_slots(&d.group_current, s.viewport)
+                            .is_err()
+                    {
+                        self.transient = None;
+                        self.transient_revision = None;
+                    }
+                    if self.transient.is_none() {
+                        self.transient = LayoutPreview::build_with_shared_resources_and_theme(
+                            &draft,
+                            s.revision,
+                            &s.registry,
+                            LayoutBudget::default(),
+                            s.font.clone(),
+                            s.images.clone(),
+                            s.theme,
+                        )
+                        .ok()
+                        .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
+                        if self.transient.is_some() {
+                            self.transient_revision = Some(s.revision);
+                        }
+                    }
+                    if self.transient.is_some() {
+                        s.set_inspector_draft(&d.group_current);
+                    } else {
+                        s.set_inspector_draft(&[]);
+                    }
+                }
+            }
+        }
+        if pointer.phase == editor_input::PointerPhase::End {
+            if let Some(d) = self.drag.take() {
+                if Self::valid_drag(&s, &d)
+                    && d.group != d.group_current
+                    && d.group_current
+                        .iter()
+                        .all(|(_, slot)| slot.to_eui().is_ok())
+                {
+                    s.inspector.hand_off_canvas();
+                    if d.selection.len() == 1 {
+                        let (node, slot) = d.group_current[0];
+                        s.actions.push(UiAuthorAction::SetSlot {
+                            node,
+                            revision: d.revision,
+                            generation: Some(d.generation),
+                            slot,
+                        });
+                    } else {
+                        s.actions.push(UiAuthorAction::SetSlots {
+                            edits: d.group_current,
+                            revision: d.revision,
+                            generation: Some(d.generation),
+                        });
+                    }
+                } else {
+                    s.set_inspector_draft(&[]);
+                }
+                ctx.release_pointer();
+            } else if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview {
+                let point = self.point(pointer.position, &s);
+                let viewport = s.viewport;
+                if let Some(preview) = &mut s.preview {
+                    let _ = preview.update(
+                        viewport,
+                        eui::UiInput {
+                            pointer: Some(eui::PointerState {
+                                position: point,
+                                pressed: false,
+                                released: true,
+                            }),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
+}

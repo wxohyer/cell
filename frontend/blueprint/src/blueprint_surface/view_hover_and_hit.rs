@@ -1,0 +1,731 @@
+//! 蓝图画布 `View` 的几何发布、悬停反馈、引脚/连线命中测试与缩放导航。
+
+use super::*;
+
+impl View {
+    pub(super) fn publish_geometry(&self) {
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        let (context, document) = {
+            let s = self.state.borrow();
+            (s.context, s.document.clone())
+        };
+        let Some(document) = document else {
+            let mut s = self.state.borrow_mut();
+            s.painted_canvas = None;
+            s.geometry = None;
+            return;
+        };
+        // 只有最终绘制提交自动适配基线；临时测量矩形不能替代已呈现相机或几何租约。
+        if self
+            .fitted
+            .get()
+            .is_none_or(|(_, _, size)| size != self.bounds.size())
+        {
+            let (origin, scale) = self.transform(&document);
+            let toolbar = self.canvas_toolbar_offset();
+            self.fitted.set(Some((
+                toolbar + (origin - self.bounds.min - toolbar - self.pan) / self.zoom,
+                scale / self.zoom,
+                self.bounds.size(),
+            )));
+        }
+        let (origin, scale) = self.transform(&document);
+        // 不能在每个节点拖动帧重建全部命中曲线；活动手势持有原目标，仅为静止作者投影预热。
+        if self.gesture.is_none()
+            && self.state.borrow().pending_move.is_none()
+            && self.deferred_drag.is_none()
+            && self.queued_drags.is_empty()
+        {
+            self.wire_hit_cache.borrow_mut().prepare_scope(
+                &document,
+                scale,
+                None,
+                self.state.borrow().group_scope,
+            );
+        }
+        let mut s = self.state.borrow_mut();
+        let painted_context = s
+            .author_context
+            .or(context)
+            .or_else(|| s.painted_canvas.and_then(|painted| painted.context));
+        s.painted_canvas = Some(PaintedCanvas {
+            context: painted_context,
+            widget: self.id,
+            bounds: self.bounds,
+            origin,
+            scale,
+        });
+        let Some(context) = context else {
+            s.geometry = None;
+            return;
+        };
+        let same = s.geometry.is_some_and(|g| {
+            g.widget == self.id
+                && g.bounds == self.bounds
+                && g.origin == origin
+                && g.scale == scale
+                && g.context == context
+        });
+        if !same {
+            s.geometry_lease = s.geometry_lease.wrapping_add(1);
+            s.geometry = Some(CanvasGeometry {
+                widget: self.id,
+                bounds: self.bounds,
+                origin,
+                scale,
+                context,
+                lease: s.geometry_lease,
+            });
+        }
+    }
+    pub(super) fn node_position(&self, node: &BlueprintNode) -> Vec2 {
+        if let Some(position) = self.organization_node_position(node.id) {
+            return position;
+        }
+        if let Some(p) = self
+            .deferred_drag
+            .as_ref()
+            .and_then(|d| d.position_for(node.id))
+        {
+            return p;
+        }
+        if let Some(p) = self
+            .queued_drags
+            .iter()
+            .rev()
+            .find_map(|d| d.position_for(node.id))
+        {
+            return p;
+        }
+        if let Some(Gesture::Node {
+            context,
+            node: id,
+            start,
+            position,
+            others,
+            ..
+        }) = &self.gesture
+            && self.editable(*context)
+            && self.gesture_at_presented_bounds()
+        {
+            if *id == node.id {
+                return *position;
+            }
+            if let Some(original) = others.get(&node.id) {
+                return *original + (*position - *start);
+            }
+        }
+        self.state
+            .borrow()
+            .pending_move
+            .as_ref()
+            .and_then(|p| p.position_for(node.id))
+            .unwrap_or(node.position)
+    }
+
+    /// 只冻结当前选择；移动节点时不能读取后来的选择。
+    pub(super) fn drag_others(
+        &self,
+        node: NodeId,
+        document: &BlueprintEditor,
+    ) -> std::collections::BTreeMap<NodeId, BlueprintNode> {
+        let s = self.state.borrow();
+        if !s.selected_nodes.contains(&node) {
+            return Default::default();
+        }
+        let ids: BTreeSet<_> = s
+            .selected_nodes
+            .iter()
+            .copied()
+            .filter(|id| *id != node)
+            .collect();
+        document
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .map(|n| {
+                let mut n = n.clone();
+                n.position = self.node_position(&n);
+                (n.id, n)
+            })
+            .collect()
+    }
+
+    pub(super) fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
+        let state = self.state.borrow();
+        if let Some(document) = state.document.as_ref()
+            && let Some(point) = crate::organization_view::projected_pin(
+                document,
+                state.group_scope,
+                node.id,
+                pin,
+                origin,
+                scale,
+            )
+        {
+            return point;
+        }
+        BlueprintPaint::pin_screen_position(node, self.node_position(node), pin, origin, scale)
+            .unwrap_or(origin)
+    }
+
+    pub(super) fn clear_hover(&mut self) -> bool {
+        self.pin_hover.target = None;
+        let changed = self.hovered_node.take().is_some()
+            | self.hovered_value.take().is_some()
+            | self.hovered_pin.take().is_some()
+            | self.hovered_wire.take().is_some();
+        self.dirty |= changed;
+        changed
+    }
+
+    pub(super) fn update_hover(
+        &mut self,
+        document: &Arc<BlueprintEditor>,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> bool {
+        let pin = self
+            .hit_pin(document, point, origin, scale)
+            .filter(|&(id, pin)| {
+                let scope = self.state.borrow().group_scope;
+                !crate::organization_view::node_visible(document, scope, id)
+                    || document.nodes.iter().enumerate().any(|(order, node)| {
+                        node.id == id
+                            && !self.pin_is_covered_by_later_node(
+                                document,
+                                order,
+                                node,
+                                self.node_position(node),
+                                pin,
+                                (origin, scale),
+                            )
+                    })
+            });
+        self.pin_hover.target =
+            pin.and_then(|(node, index)| Some((node, document.node(node)?.pin_id(index)?)));
+        let wire = pin
+            .is_none()
+            .then(|| self.hit_wire(document, point, origin, scale))
+            .flatten();
+        let node = document
+            .nodes
+            .iter()
+            .rev()
+            .find(|node| contains(self.node_rect(node, origin, scale), point))
+            .map(|node| node.id);
+        let value = node.and_then(|id| {
+            let node = document.node(id)?;
+            BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                .filter(|rect| contains(*rect, point))
+                .map(|_| id)
+        });
+        let changed = (
+            self.hovered_node,
+            self.hovered_value,
+            self.hovered_pin,
+            self.hovered_wire,
+        ) != (node, value, pin, wire);
+        if changed {
+            self.hovered_node = node;
+            self.hovered_value = value;
+            self.hovered_pin = pin;
+            self.hovered_wire = wire;
+            self.dirty = true;
+        }
+        changed
+    }
+
+    pub(super) fn draw_interaction_feedback(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        state: &State,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        if let Some((node, pin)) = state.selected_wire
+            && let Some(pin_index) = document.node(node).and_then(|node| node.pin_index(pin))
+            && let Some(edge) = document.connections.iter().find(|edge| {
+                edge.to_node == node
+                    && edge.to_pin == pin_index
+                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
+            })
+            && let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+        {
+            let _ = (from, to);
+            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
+        }
+        if let Some((node, pin)) = self.hovered_wire
+            && let Some(edge) = document.connections.iter().find(|edge| {
+                edge.to_node == node
+                    && edge.to_pin == pin
+                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
+            })
+            && let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+        {
+            let _ = (from, to);
+            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
+        }
+        if let Some(node) = self.hovered_node.and_then(|node| document.node(node))
+            && !state.selected_nodes.contains(&node.id)
+        {
+            let rect = self.node_rect(node, origin, scale);
+            renderer.draw_rounded_rect(
+                rect,
+                7. * scale,
+                None,
+                Some(stroke(
+                    Color32::from_rgba_unmultiplied(135, 200, 246, 220),
+                    (1.55 * scale).max(1.),
+                )),
+            );
+        }
+        if let Some(node) = self.hovered_value.and_then(|node| document.node(node))
+            && let Some(rect) =
+                BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+        {
+            renderer.draw_rounded_rect(
+                rect,
+                (4. * scale).max(3.),
+                Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
+                Some(stroke(
+                    Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                    (1.4 * scale).max(1.),
+                )),
+            );
+        }
+        // 所选节点在自己的节点绘制阶段、Pin 之前绘制亮边和外发光；
+        // 此处不能再加全局边框，否则会破坏文档节点层次顺序。
+    }
+
+    pub(super) fn draw_pin_overlay(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
+            .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
+            .collect();
+        let scope = self.state.borrow().group_scope;
+        let cull_margin = (24.0 * scale).max(16.0);
+        let expanded_viewport = Rect::from_min_max(
+            self.bounds.min - Vec2::splat(cull_margin),
+            self.bounds.max + Vec2::splat(cull_margin),
+        );
+        let mut visible_indices: Vec<usize> = Vec::new();
+        let mut visible_rects: Vec<Rect> = Vec::new();
+        for (index, node) in document.nodes.iter().enumerate() {
+            if !crate::organization_view::node_visible(document, scope, node.id) {
+                continue;
+            }
+            let rect = self.node_rect(node, origin, scale);
+            if rects_overlap(rect, expanded_viewport) {
+                visible_indices.push(index);
+                visible_rects.push(rect);
+            }
+        }
+        if visible_indices.is_empty() {
+            return;
+        }
+        let spatial_index = crate::spatial_index::CanvasSpatialIndex::build(visible_rects);
+        for &index in &visible_indices {
+            let node = &document.nodes[index];
+            let position = self.node_position(node);
+            for pin_index in 0..node.pin_count() {
+                if let Some(pin_bounds) =
+                    BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
+                {
+                    let covered = spatial_index
+                        .query_rect(pin_bounds)
+                        .into_iter()
+                        .any(|hit| visible_indices[hit] > index);
+                    if covered {
+                        continue;
+                    }
+                }
+                BlueprintPaint::draw_pin_with_pin_state(
+                    renderer,
+                    &connected,
+                    self.bounds,
+                    node,
+                    position,
+                    (origin, scale),
+                    pin_index,
+                );
+            }
+        }
+    }
+
+    pub(super) fn pin_is_covered_by_later_node(
+        &self,
+        document: &BlueprintEditor,
+        index: usize,
+        node: &BlueprintNode,
+        position: Vec2,
+        pin_index: usize,
+        transform: (Vec2, f32),
+    ) -> bool {
+        let (origin, scale) = transform;
+        let Some(pin_bounds) =
+            BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
+        else {
+            return false;
+        };
+        let scope = self.state.borrow().group_scope;
+        document.nodes[index + 1..].iter().any(|front| {
+            crate::organization_view::node_visible(document, scope, front.id)
+                && rects_overlap(pin_bounds, self.node_rect(front, origin, scale))
+        })
+    }
+
+    pub(super) fn draw_hovered_pins(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        for &(pin, motion) in &self.pin_hover.tracks {
+            if motion.hover() > 0. {
+                self.draw_pin_hover(renderer, document, pin, (origin, scale), motion.hover());
+            }
+        }
+    }
+
+    pub(super) fn draw_pin_hover(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        (id, pin_id): PinEndpoint,
+        (origin, scale): (Vec2, f32),
+        strength: f32,
+    ) {
+        let Some((order, node)) = document
+            .nodes
+            .iter()
+            .enumerate()
+            .find(|(_, node)| node.id == id)
+        else {
+            return;
+        };
+        let Some(index) = node.pin_index(pin_id) else {
+            return;
+        };
+        let Some(pin) = node.pin(index) else { return };
+        let scope = self.state.borrow().group_scope;
+        if crate::organization_view::node_visible(document, scope, id) {
+            if self.pin_is_covered_by_later_node(
+                document,
+                order,
+                node,
+                self.node_position(node),
+                index,
+                (origin, scale),
+            ) {
+                return;
+            }
+            let connected = presented_edges(document, self.wire_preview(document))
+                .any(|edge| edge_touches_pin(&edge, (id, index)));
+            let Some(center) = BlueprintPaint::pin_screen_position(
+                node,
+                self.node_position(node),
+                index,
+                origin,
+                scale,
+            ) else {
+                return;
+            };
+            BlueprintPaint::draw_pin_marker(
+                renderer,
+                center,
+                pin.data_type,
+                connected,
+                scale,
+                2.3,
+                strength,
+            );
+        } else if let Some(center) =
+            crate::organization_view::projected_pin(document, scope, id, index, origin, scale)
+        {
+            if crate::organization_view::group_for_node(document, scope, id).is_some() {
+                let radius = (4. * scale).max(2.);
+                let rect =
+                    Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
+                let color = crate::blueprint_paint::pin_color(pin.data_type);
+                BlueprintPaint::draw_pin_glow(renderer, rect, radius, color, scale, strength);
+                renderer.draw_circle(center, radius, Some(color), None);
+            } else {
+                BlueprintPaint::draw_pin_marker(
+                    renderer,
+                    center,
+                    pin.data_type,
+                    true,
+                    scale,
+                    2.0,
+                    strength,
+                );
+            }
+        }
+    }
+
+    pub(super) fn hit_pin(
+        &self,
+        document: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<(NodeId, usize)> {
+        if !contains(self.bounds, point) {
+            return None;
+        }
+        let scope = self.state.borrow().group_scope;
+        document.nodes.iter().rev().find_map(|node| {
+            let node_visible = crate::organization_view::node_visible(document, scope, node.id);
+            if node_visible {
+                let rect = self.node_rect(node, origin, scale);
+                let pad = 16.0;
+                if point.x < rect.min.x - pad
+                    || point.x > rect.max.x + pad
+                    || point.y < rect.min.y - pad
+                    || point.y > rect.max.y + pad
+                {
+                    return None;
+                }
+            }
+            (0..node.pin_count())
+                .filter_map(|pin| {
+                    if !node_visible
+                        && crate::organization_view::projected_pin(
+                            document, scope, node.id, pin, origin, scale,
+                        )
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    let distance =
+                        (self.pin_position(node, pin, origin, scale) - point).length_squared();
+                    (distance <= 12_f32.powi(2)).then_some((pin, distance))
+                })
+                .min_by(|(_, left), (_, right)| left.total_cmp(right))
+                .map(|(pin, _)| (node.id, pin))
+        })
+    }
+    pub(super) fn hit_wire(
+        &self,
+        document: &Arc<BlueprintEditor>,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<(NodeId, usize)> {
+        if !contains(self.bounds, point) {
+            return None;
+        }
+        let moving = {
+            let state = self.state.borrow();
+            let ids = self.transient_nodes(&state);
+            ids.into_iter()
+                .filter_map(|id| document.node(id).map(|node| (id, self.node_position(node))))
+                .collect::<Vec<_>>()
+        };
+        let mut cache = self.wire_hit_cache.borrow_mut();
+        if !cache.prepare_many_scope(document, scale, &moving, self.state.borrow().group_scope) {
+            return None;
+        }
+        // 捕获的断开操作仍需原目标校验释放；已提交删除不同于按下草稿，不应继续可点击。
+        let preview = self.state.borrow().pending_wire.as_ref().and_then(|p| {
+            WirePreview::resolve(
+                document,
+                &p.kind,
+                self.state
+                    .borrow()
+                    .inspector_metadata
+                    .as_ref()
+                    .map(|metadata| metadata.definition.as_ref()),
+            )
+        });
+        cache.hit(point - origin, preview)
+    }
+
+    pub(super) fn wire_candidate(
+        &self,
+        document: &BlueprintEditor,
+        source_node: NodeId,
+        source_pin: usize,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<WireCandidate> {
+        if !contains(self.bounds, pointer) {
+            return None;
+        }
+        let source = document.node(source_node)?.pin(source_pin)?;
+        document
+            .nodes
+            .iter()
+            .flat_map(|node| {
+                (0..node.pin_count()).filter_map(move |pin| {
+                    if node.id == source_node {
+                        return None;
+                    }
+                    let scope = self.state.borrow().group_scope;
+                    if !crate::organization_view::node_visible(document, scope, node.id)
+                        && crate::organization_view::projected_pin(
+                            document, scope, node.id, pin, origin, scale,
+                        )
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    let target = node.pin(pin)?;
+                    let position = self.pin_position(node, pin, origin, scale);
+                    let distance = position.distance(pointer);
+                    (distance <= WIRE_SNAP_RADIUS).then_some(WireCandidate {
+                        node: node.id,
+                        pin,
+                        position,
+                        distance,
+                        compatible: match (source.direction, target.direction) {
+                            (PinDirection::Output, PinDirection::Input) => {
+                                wire_feedback::pin_types_compatible(
+                                    self.state
+                                        .borrow()
+                                        .inspector_metadata
+                                        .as_ref()
+                                        .map(|metadata| metadata.definition.as_ref()),
+                                    target.data_type,
+                                    source.data_type,
+                                )
+                            }
+                            (PinDirection::Input, PinDirection::Output) => {
+                                wire_feedback::pin_types_compatible(
+                                    self.state
+                                        .borrow()
+                                        .inspector_metadata
+                                        .as_ref()
+                                        .map(|metadata| metadata.definition.as_ref()),
+                                    source.data_type,
+                                    target.data_type,
+                                )
+                            }
+                            _ => false,
+                        },
+                    })
+                })
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
+    pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
+        self.zoom_by(point, (delta * 0.002).exp(), d);
+    }
+    pub(super) fn zoom_by(&mut self, point: Vec2, factor: f32, d: &BlueprintEditor) {
+        if !factor.is_finite() || factor <= 0. {
+            return;
+        }
+        self.pan_inertia.cancel();
+        if (factor - 1.).abs() <= f32::EPSILON {
+            return;
+        }
+        let (old_origin, old_scale) = self.transform(d);
+        let next_scale = (old_scale * factor).clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
+        // `zoom` 相对缓存自动适配基线；限制实际比例，使较小适配基线下的 100% 仍是 1:1。
+        self.zoom *= next_scale / old_scale;
+        let (new_origin, new_scale) = self.transform(d);
+        self.pan += point - new_origin - (point - old_origin) * (new_scale / old_scale);
+        self.dirty = true;
+    }
+
+    pub(super) fn sync_graph_navigation(&mut self) {
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        let key = self
+            .state
+            .borrow()
+            .context
+            .or(self.state.borrow().author_context)
+            .map(BlueprintEditContext::view_key);
+        // 作者上下文临时不可用不能重置正在交互的相机。
+        let Some(key) = key else {
+            return;
+        };
+        if self.graph_view_key == Some(key) {
+            return;
+        }
+        if let Some(previous) = self.graph_view_key {
+            if self.graph_navigation.len() >= 128
+                && !self.graph_navigation.contains_key(&previous)
+                && let Some(oldest) = self.graph_navigation.keys().next().copied()
+            {
+                self.graph_navigation.remove(&oldest);
+            }
+            self.graph_navigation
+                .insert(previous, (self.pan, self.zoom));
+        }
+        (self.pan, self.zoom) = self
+            .graph_navigation
+            .get(&key)
+            .copied()
+            .unwrap_or((Vec2::ZERO, 1.));
+        self.graph_view_key = Some(key);
+        self.fitted.set(None);
+        self.pan_inertia.cancel();
+        self.state.borrow_mut().pan_inertia_active = false;
+        self.cancel_pointer_intents(true);
+        self.release_pointer_pending |= self.gesture.is_some() || self.drag.is_some();
+        self.gesture = None;
+        self.drag = None;
+        self.released_fusion = None;
+        self.last_value_click = None;
+        self.cancel_field();
+        self.clear_hover();
+        self.pin_hover = PinHover::default();
+        self.dirty = true;
+    }
+
+    pub(super) fn apply_requested_zoom(&mut self) {
+        self.sync_graph_navigation();
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        let (request, context, document) = {
+            let mut state = self.state.borrow_mut();
+            (
+                state.requested_zoom.take(),
+                state.context,
+                state.document.clone(),
+            )
+        };
+        let Some(request) = request else {
+            return;
+        };
+        if request.geometry.widget != self.id
+            || request.geometry.bounds != self.bounds
+            || context != Some(request.geometry.context)
+            || self.bounds.width() <= 0.
+            || self.bounds.height() <= 0.
+        {
+            return;
+        }
+        let Some(document) = document else {
+            return;
+        };
+        self.cancel_pointer_intents(false);
+        self.release_pointer_pending |= self.gesture.is_some() || self.drag.is_some();
+        self.gesture = None;
+        self.drag = None;
+        self.clear_hover();
+        let current = self.transform(&document).1;
+        let center = (self.bounds.min + self.bounds.max) * 0.5;
+        self.zoom_by(center, request.factor / current, &document);
+        self.state.borrow_mut().pan_inertia_active = false;
+    }
+
+}

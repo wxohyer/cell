@@ -1,0 +1,518 @@
+//! 蓝图画布 `View` 的连线、节点、拖拽缓存、图标与视口坐标变换绘制实现。
+
+use super::*;
+
+impl View {
+    pub(super) fn transient_nodes(&self, state: &State) -> BTreeSet<NodeId> {
+        let mut ids = BTreeSet::new();
+        for drag in self.deferred_drag.iter().chain(self.queued_drags.iter()) {
+            ids.insert(drag.expected.id);
+            ids.extend(drag.others.keys().copied());
+        }
+        if let Some(Gesture::Node {
+            context,
+            node,
+            others,
+            ..
+        }) = self.gesture.as_ref()
+            && self.editable(*context)
+            && self.gesture_at_presented_bounds()
+        {
+            ids.insert(*node);
+            ids.extend(others.keys().copied());
+        }
+        if let Some(pending) = &state.pending_move {
+            ids.insert(pending.node);
+            ids.extend(pending.others.keys().copied());
+        }
+        ids
+    }
+    pub(super) fn transient_node(&self, state: &State) -> Option<NodeId> {
+        let ids = self.transient_nodes(state);
+        (ids.len() == 1).then(|| *ids.first().unwrap())
+    }
+
+    pub(super) fn wire_visible(&self, start: Vec2, end: Vec2) -> bool {
+        let handle = (end.x - start.x).abs().max(90.) * 0.52;
+        let min = Vec2::new(
+            start.x.min(end.x).min(start.x + handle).min(end.x - handle),
+            start.y.min(end.y),
+        );
+        let max = Vec2::new(
+            start.x.max(end.x).max(start.x + handle).max(end.x - handle),
+            start.y.max(end.y),
+        );
+        // 连线宽度和羽化边缘可能先于中心线进入视口。
+        !(max.x + 3. < self.bounds.min.x
+            || max.y + 3. < self.bounds.min.y
+            || min.x - 3. > self.bounds.max.x
+            || min.y - 3. > self.bounds.max.y)
+    }
+
+    pub(super) fn draw_connections(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        transform: (Vec2, f32),
+        moving: Option<(NodeId, bool)>,
+        skip: Option<ReleasedFusion>,
+        paint: WirePaint,
+    ) {
+        if paint == WirePaint::PinHover && !self.pin_hover.is_visible() {
+            return;
+        }
+        let (origin, scale) = transform;
+        let nodes: std::collections::BTreeMap<_, _> =
+            document.nodes.iter().map(|n| (n.id, n)).collect();
+        let group_positions = self.organization_group_positions(document);
+        let group_sizes = self.organization_group_size_preview();
+        for connection in presented_edges(document, self.wire_preview(document)) {
+            if skip.is_some_and(|effect| effect.matches_edge(document, &connection)) {
+                continue;
+            }
+            if moving.is_some_and(|(node, include)| {
+                (connection.from_node == node || connection.to_node == node) != include
+            }) {
+                continue;
+            }
+            let (Some(from), Some(to)) = (
+                nodes.get(&connection.from_node).copied(),
+                nodes.get(&connection.to_node).copied(),
+            ) else {
+                continue;
+            };
+            let hover = if paint == WirePaint::PinHover {
+                self.pin_hover
+                    .strength(from, connection.from_pin)
+                    .max(self.pin_hover.strength(to, connection.to_pin))
+            } else {
+                0.
+            };
+            if paint == WirePaint::PinHover && hover == 0. {
+                continue;
+            }
+            let start = self.pin_position(from, connection.from_pin, origin, scale);
+            let end = self.pin_position(to, connection.to_pin, origin, scale);
+            let Some((start, end)) = crate::organization_view::wire_endpoints_with_geometry(
+                document,
+                self.state.borrow().group_scope,
+                &connection,
+                (start, end),
+                (origin, scale),
+                &group_positions,
+                &group_sizes,
+            ) else {
+                continue;
+            };
+            let route = self
+                .organization_point_draft
+                .as_ref()
+                .map(|draft| &draft.route)
+                .filter(|route| {
+                    crate::organization_view::connection_data(document, &connection).as_ref()
+                        == Some(&route.connection)
+                })
+                .or_else(|| crate::organization_view::route_for_edge(document, &connection));
+            let route = route.filter(|_| {
+                crate::organization_view::edge_inside_scope(
+                    document,
+                    self.state.borrow().group_scope,
+                    &connection,
+                )
+            });
+            if route.is_some() || self.wire_visible(start, end) {
+                match paint {
+                    WirePaint::Base => BlueprintPaint::draw_routed_wire(
+                        renderer,
+                        start,
+                        end,
+                        connection.data_type,
+                        route,
+                        (origin, scale),
+                        false,
+                    ),
+                    WirePaint::PinHover => BlueprintPaint::draw_pin_wire_highlight(
+                        renderer,
+                        (start, end),
+                        connection.data_type,
+                        route,
+                        (origin, scale),
+                        hover,
+                    ),
+                }
+            }
+        }
+    }
+
+    pub(super) fn draw_nodes(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        selected: &[NodeId],
+        origin: Vec2,
+        scale: f32,
+        range: std::ops::Range<usize>,
+    ) {
+        // 此动态阶段只计算一次连接关联，不按节点重复计算。
+        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
+            .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
+            .collect();
+        for node in &document.nodes[range] {
+            if !crate::organization_view::node_visible(
+                document,
+                self.state.borrow().group_scope,
+                node.id,
+            ) {
+                continue;
+            }
+            if !rects_overlap(self.node_rect(node, origin, scale), self.bounds) {
+                continue;
+            }
+            let position = self.node_position(node);
+            let state = self.state.borrow();
+            let pending = state
+                .pending_field
+                .as_ref()
+                .filter(|p| p.lease.node == node.id);
+            let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
+            BlueprintPaint::draw_node_with_pin_state(
+                renderer,
+                &connected,
+                self.bounds,
+                painted.as_ref().unwrap_or(node),
+                selected.contains(&node.id),
+                position,
+                (origin, scale),
+            );
+            if let Some(pending) =
+                pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
+            {
+                BlueprintPaint::draw_value_label(
+                    renderer,
+                    node,
+                    position,
+                    origin,
+                    scale,
+                    &pending.value,
+                );
+            }
+        }
+    }
+
+    pub(super) fn draw_cached_node_move(
+        &self,
+        renderer: &mut Renderer,
+        document: &Arc<BlueprintEditor>,
+        state: &State,
+        origin: Vec2,
+        scale: f32,
+        moving: NodeId,
+    ) {
+        let key = CanvasPaintCacheKey {
+            document: Arc::as_ptr(document) as usize,
+            epoch: state.epoch,
+            bounds: self.bounds,
+            origin,
+            scale,
+            selected: state.selected,
+            moving,
+        };
+        let moving_index = document
+            .nodes
+            .iter()
+            .position(|node| node.id == moving)
+            .expect("moving Draft must reference a visible Blueprint node");
+        let mut cache = self.canvas_cache.borrow_mut();
+        let reusable = cache.key == Some(key)
+            && renderer.mesh_is_reusable(&cache.static_wires)
+            && renderer.mesh_is_reusable(&cache.nodes_before_moving)
+            && renderer.mesh_is_reusable(&cache.nodes_after_moving);
+        if !reusable {
+            let capture = renderer.begin_capture();
+            self.draw_connections(
+                renderer,
+                document,
+                (origin, scale),
+                Some((moving, false)),
+                None,
+                WirePaint::Base,
+            );
+            cache.static_wires = renderer.end_capture(capture);
+
+            let capture = renderer.begin_capture();
+            self.draw_nodes(
+                renderer,
+                document,
+                &state.selected_nodes,
+                origin,
+                scale,
+                0..moving_index,
+            );
+            cache.nodes_before_moving = renderer.end_capture(capture);
+
+            let capture = renderer.begin_capture();
+            self.draw_nodes(
+                renderer,
+                document,
+                &state.selected_nodes,
+                origin,
+                scale,
+                (moving_index + 1)..document.nodes.len(),
+            );
+            cache.nodes_after_moving = renderer.end_capture(capture);
+            cache.key = Some(key);
+            #[cfg(test)]
+            {
+                cache.rebuilds = cache.rebuilds.saturating_add(1);
+            }
+        } else {
+            #[cfg(test)]
+            {
+                cache.hits = cache.hits.saturating_add(1);
+            }
+        }
+        renderer
+            .draw_mesh(&cache.static_wires)
+            .expect("validated static Blueprint wire mesh");
+        self.draw_connections(
+            renderer,
+            document,
+            (origin, scale),
+            Some((moving, true)),
+            None,
+            WirePaint::Base,
+        );
+        self.draw_connections(
+            renderer,
+            document,
+            (origin, scale),
+            None,
+            None,
+            WirePaint::PinHover,
+        );
+        renderer
+            .draw_mesh(&cache.nodes_before_moving)
+            .expect("validated static Blueprint node mesh");
+        let node = document
+            .node(moving)
+            .expect("moving Draft must reference a Blueprint node");
+        BlueprintPaint::draw_node(
+            renderer,
+            document,
+            self.bounds,
+            node,
+            state.selected_nodes.contains(&node.id),
+            self.node_position(node),
+            (origin, scale),
+        );
+        renderer
+            .draw_mesh(&cache.nodes_after_moving)
+            .expect("validated static Blueprint node mesh");
+    }
+
+    pub(super) fn icons(&self, s: &State) -> Vec<(eui::IconRef, Rect, Color32)> {
+        let mut icons = Vec::new();
+        let p = self.bounds.min;
+        if let Some(d) = &s.document {
+            let (origin, scale) = self.transform(d);
+            for (i, n) in d.nodes.iter().enumerate() {
+                if matches!(self.kind, Kind::Canvas)
+                    && !crate::organization_view::node_visible(d, s.group_scope, n.id)
+                {
+                    continue;
+                }
+                if matches!(self.kind, Kind::Canvas)
+                    && n.template != blueprint_editor::NodeTemplate::BeginPlay
+                {
+                    continue;
+                }
+                let (min, size) = match self.kind {
+                    Kind::Canvas => (
+                        self.node_rect(n, origin, scale).min + Vec2::new(11., 10.) * scale,
+                        16. * scale,
+                    ),
+                    Kind::Hierarchy => {
+                        let y = 42. + i as f32 * 28. - self.scroll;
+                        if y < 39. || p.y + y > self.bounds.max.y {
+                            continue;
+                        }
+                        (p + Vec2::new(14., y), 16.)
+                    }
+                };
+                icons.push((
+                    if matches!(self.kind, Kind::Canvas) {
+                        cell_icons::builtin::editor::NODE
+                    } else {
+                        node_icon(n.template)
+                    },
+                    Rect::from_min_max(min, min + Vec2::new(size, size)),
+                    if matches!(self.kind, Kind::Canvas) {
+                        if n.enabled {
+                            Color32::white()
+                        } else {
+                            Color32::from_rgb(156, 160, 168)
+                        }
+                    } else {
+                        Color32::from_rgb(220, 229, 244)
+                    },
+                ));
+            }
+        }
+        icons
+    }
+    /// 固定屏幕尺寸的界面装饰不属于可缩放图相机。
+    pub(super) fn canvas_toolbar_offset(&self) -> Vec2 {
+        if matches!(self.kind, Kind::Canvas) {
+            Vec2::new(0., self.organization_controls.height())
+        } else {
+            Vec2::ZERO
+        }
+    }
+    pub(super) fn transform(&self, d: &BlueprintEditor) -> (Vec2, f32) {
+        if let Some(
+            Gesture::Node {
+                context,
+                origin,
+                scale,
+                ..
+            }
+            | Gesture::Wire {
+                context,
+                origin,
+                scale,
+                ..
+            },
+        ) = &self.gesture
+            && self.editable(*context)
+            && self.gesture_at_presented_bounds()
+        {
+            return (*origin, *scale);
+        }
+        let size = self.bounds.size();
+        let toolbar = self.canvas_toolbar_offset();
+        if let Some((origin, scale, fitted_size)) = self.fitted.get()
+            && size == fitted_size
+        {
+            return (
+                self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+                scale * self.zoom,
+            );
+        }
+        let (origin, scale) = if d.nodes.is_empty() {
+            (Vec2::ZERO, 1.)
+        } else {
+            let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
+            let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for n in &d.nodes {
+                if !crate::organization_view::node_visible(d, self.state.borrow().group_scope, n.id)
+                {
+                    continue;
+                }
+                let position = self.node_position(n);
+                min.x = min.x.min(position.x);
+                min.y = min.y.min(position.y);
+                max.x = max.x.max(position.x + n.size.x);
+                max.y = max.y.max(position.y + n.size.y);
+            }
+            for group in d
+                .presentation
+                .groups
+                .values()
+                .filter(|g| g.parent == self.state.borrow().group_scope)
+            {
+                min.x = min.x.min(group.position[0]);
+                min.y = min.y.min(group.position[1]);
+                max.x = max.x.max(group.position[0] + group.size[0]);
+                max.y = max.y.max(group.position[1] + group.size[1]);
+            }
+            for comment in d.presentation.comments.values().filter(|c| {
+                c.members.is_empty()
+                    || c.members.iter().any(|id| {
+                        crate::organization_view::node_visible(
+                            d,
+                            self.state.borrow().group_scope,
+                            *id,
+                        )
+                    })
+            }) {
+                min.x = min.x.min(comment.position[0]);
+                min.y = min.y.min(comment.position[1]);
+                max.x = max.x.max(comment.position[0] + comment.size[0]);
+                max.y = max.y.max(comment.position[1] + comment.size[1]);
+            }
+            if !min.x.is_finite() {
+                min = Vec2::ZERO;
+                max = Vec2::new(240., 110.);
+            }
+            if let Some(group) = self
+                .state
+                .borrow()
+                .group_scope
+                .and_then(|id| d.presentation.groups.get(&id))
+            {
+                for output in [false, true] {
+                    let rect =
+                        crate::organization_view::interface_rect(d, group, output, Vec2::ZERO, 1.);
+                    min.x = min.x.min(rect.min.x);
+                    min.y = min.y.min(rect.min.y);
+                    max.x = max.x.max(rect.max.x);
+                    max.y = max.y.max(rect.max.y);
+                }
+            }
+            // 在首节点上方预留足够图空间开始框选，两种测试缩放下都不能命中真实工具栏子控件。
+            let top = toolbar.y + 32.;
+            let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
+                .min((size.y - top - 40.).max(1.) / (max.y - min.y).max(1.))
+                .clamp(0.05, 1.);
+            (Vec2::new(32., top) - min * scale, scale)
+        };
+        (
+            self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+            scale * self.zoom,
+        )
+    }
+    pub(super) fn node_rect(&self, n: &BlueprintNode, origin: Vec2, scale: f32) -> Rect {
+        if matches!(self.kind, Kind::Canvas)
+            && self.state.borrow().document.as_ref().is_some_and(|d| {
+                !crate::organization_view::node_visible(d, self.state.borrow().group_scope, n.id)
+            })
+        {
+            return Rect::from_min_max(Vec2::splat(1e20), Vec2::splat(1e20));
+        }
+        Rect::from_min_max(
+            origin + self.node_position(n) * scale,
+            origin + (self.node_position(n) + n.size) * scale,
+        )
+    }
+}
+
+impl View {
+    pub(crate) fn update_frame(
+        &mut self,
+        delta: f32,
+        theme: eui::MotionTheme,
+    ) -> eui::WidgetUpdate {
+        let popup_was_open = self.node_search.visible();
+        self.cancel_stale();
+        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+            self.close_event_once_menu();
+        }
+        self.apply_requested_zoom();
+        self.dirty |= self.pin_hover.update(delta, theme);
+        if let Some(mut effect) = self.released_fusion {
+            if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
+                self.released_fusion = None;
+            } else if delta.is_finite() && delta > 0. {
+                effect.elapsed += delta;
+                self.released_fusion = (effect.elapsed
+                    < ReleasedFusion::MERGE + ReleasedFusion::HOLD + ReleasedFusion::FADE)
+                    .then_some(effect);
+            }
+            self.dirty = true;
+        }
+        eui::WidgetUpdate {
+            layout_requested: popup_was_open && !self.node_search.visible(),
+            ..Default::default()
+        }
+    }
+}

@@ -1,0 +1,571 @@
+//! `AuthorView` 的 `Widget`、`BoundedSemanticsWidget` 与 `WidgetSurface` 协议实现。
+
+use super::*;
+
+impl Widget for AuthorView {
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if let Err(error) = (UiAuthorViews {
+            state: self.state.clone(),
+        })
+        .set_theme(*theme)
+        {
+            self.state.borrow_mut().error = Some(error);
+        }
+    }
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(260., 500.)
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(palette) = &self.palette_controls {
+            visitor(palette);
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(palette) = &mut self.palette_controls {
+            visitor(palette);
+        }
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.local_dirty || self.painted_epochs != self.state.borrow().paint_epochs(self.kind) {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.local_dirty = false;
+        self.painted_epochs = self.state.borrow().paint_epochs(self.kind);
+        if let Some(palette) = &mut self.palette_controls {
+            palette.mark_clean();
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn render(&self, r: &mut Renderer) {
+        if let Some(palette) = &self.palette_controls {
+            r.render_widget(palette);
+            return;
+        }
+        let s = self.state.borrow();
+        r.draw_rect(self.bounds, Some(Color32::from_rgb(28, 30, 35)), None);
+        r.push_clip(self.bounds);
+        if !matches!(self.kind, Kind::Canvas) {
+            let title = if matches!(self.kind, Kind::Hierarchy) {
+                "层级 · UI"
+            } else if matches!(self.kind, Kind::Palette) {
+                "组件库 · UI"
+            } else {
+                "属性 · 布局"
+            };
+            let title = if s.busy {
+                format!("{title} · 处理中")
+            } else if s.read_only {
+                format!("{title} · 只读")
+            } else {
+                title.into()
+            };
+            r.draw_text(
+                self.bounds.min + Vec2::new(34., 9.),
+                &title,
+                Color32::from_rgb(225, 228, 235),
+                13.,
+                None,
+            );
+        }
+        for (icon, bounds) in self.header_icons() {
+            r.draw_icon(&icon, bounds, Color32::from_rgb(187, 194, 206));
+        }
+        let row_icons = self.hierarchy_row_icons(&s);
+        let draw_row = |r: &mut Renderer, index: usize, label: &str, selected: bool| {
+            let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
+            let top = (y - 3.).max(self.bounds.min.y + 36.);
+            let bottom = (y + 22.).min(self.bounds.max.y);
+            if bottom <= top {
+                return;
+            }
+            r.push_clip(Rect::from_min_max(
+                Vec2::new(self.bounds.min.x + 4., top),
+                Vec2::new(self.bounds.max.x - 4., bottom),
+            ));
+            if selected {
+                r.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(self.bounds.min.x + 4., y - 3.),
+                        Vec2::new(self.bounds.max.x - 4., y + 22.),
+                    ),
+                    Some(Color32::from_rgb(48, 66, 93)),
+                    None,
+                );
+            }
+            let icon = row_icons.get(index);
+            if let Some(icon) = icon {
+                r.draw_icon(
+                    icon,
+                    self.row_icon_bounds(index),
+                    Color32::from_rgb(187, 194, 206),
+                );
+            }
+            r.draw_text(
+                Vec2::new(
+                    self.bounds.min.x + if icon.is_some() { 34. } else { 12. },
+                    y,
+                ),
+                &label.replace(['\n', '\r'], " "),
+                Color32::from_rgb(187, 194, 206),
+                12.,
+                None,
+            );
+            r.pop_clip();
+        };
+        match self.kind {
+            Kind::Hierarchy => {
+                let rows = self.rows(&s);
+                for (i, (label, id)) in rows.iter().enumerate() {
+                    draw_row(
+                        r,
+                        i,
+                        label,
+                        id.is_some_and(|id| s.selected_nodes.contains(&id)),
+                    );
+                }
+                let n = rows.len();
+                for (index, label) in AUTHOR_COMMANDS.iter().enumerate() {
+                    let label = if hierarchy_command(&s, index).is_some() {
+                        (*label).to_owned()
+                    } else {
+                        format!("{label} · 不可用")
+                    };
+                    draw_row(r, n + index, &label, self.keyboard_row == n + index);
+                }
+            }
+            Kind::Palette => {
+                for (i, tag) in s.palette.iter().enumerate() {
+                    draw_row(r, i, tag, self.keyboard_row == i);
+                }
+            }
+            Kind::Canvas => {
+                let viewport = self.bounds;
+                let design_mode = s.mode == UiAuthorMode::Design;
+                if design_mode {
+                    self.render_canvas_grid(r, &s);
+                }
+                let displayed = self
+                    .transient
+                    .as_ref()
+                    .filter(|_| self.transient_revision == Some(s.revision))
+                    .or(s.preview.as_ref());
+                if let Some(p) = displayed {
+                    let _ = r.render_scaled_translated_clipped(
+                        viewport,
+                        viewport.min + s.pan,
+                        s.zoom,
+                        |r| r.render_scene_root(p.scene()),
+                    );
+                    if design_mode && let Some(g) = p.geometry() {
+                        if let Some(document) = &s.document {
+                            let to_screen = |rect: Rect| {
+                                Rect::from_min_max(
+                                    viewport.min + s.pan + rect.min * s.zoom,
+                                    viewport.min + s.pan + rect.max * s.zoom,
+                                )
+                            };
+                            if let Some(root) = g.nodes.get(&document.root) {
+                                r.draw_rect(
+                                    to_screen(root.actual_bounds),
+                                    None,
+                                    Some(StrokeStyle::new(Color32::from_rgb(109, 126, 149), 1.)),
+                                );
+                            }
+                            let hover = (!s.show_layout_bounds)
+                                .then(|| {
+                                    self.hovered_layout_container(&s, p, g, self.layout_hover_point)
+                                })
+                                .flatten();
+                            let mut draw_container = |id: UiNodeId| {
+                                if id == document.root || s.selected_nodes.contains(&id) {
+                                    return;
+                                }
+                                if let Some(node) = g.nodes.get(&id).filter(|node| node.visible) {
+                                    r.push_clip(to_screen(node.clip_rect));
+                                    Self::draw_dashed_rect(
+                                        r,
+                                        to_screen(node.actual_bounds),
+                                        Color32::from_rgb(122, 142, 168).with_alpha(145),
+                                    );
+                                    r.pop_clip();
+                                }
+                            };
+                            if s.show_layout_bounds {
+                                for (&id, node) in &document.nodes {
+                                    if Self::is_layout_container(&s, node) {
+                                        draw_container(id);
+                                    }
+                                }
+                            } else if let Some(id) = hover {
+                                draw_container(id);
+                            }
+                        }
+                        for n in s
+                            .selected_nodes
+                            .iter()
+                            .filter_map(|id| g.nodes.get(id))
+                            .filter(|node| node.visible)
+                        {
+                            r.push_clip(Rect::from_min_max(
+                                viewport.min + s.pan + n.clip_rect.min * s.zoom,
+                                viewport.min + s.pan + n.clip_rect.max * s.zoom,
+                            ));
+                            let b = Rect::from_min_max(
+                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                            );
+                            r.draw_rect(
+                                b,
+                                None,
+                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
+                            );
+                            r.draw_rect(
+                                Rect::from_min_max(
+                                    b.max - Vec2::splat(4.),
+                                    b.max + Vec2::splat(4.),
+                                ),
+                                Some(Color32::from_rgb(86, 157, 255)),
+                                None,
+                            );
+                            r.pop_clip();
+                        }
+                    }
+                } else {
+                    draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
+                }
+                if design_mode {
+                    self.render_canvas_rulers(r, &s);
+                }
+                if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
+                    draw_row(r, 2, error, false);
+                }
+            }
+        }
+        r.pop_clip();
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let eui::UiEventKind::Frame { delta_seconds } = event.kind {
+            self.update_frame(delta_seconds, ctx.motion_theme());
+            return;
+        }
+        if self.palette_controls.is_some() {
+            return;
+        }
+        let before = {
+            let s = self.state.borrow();
+            (
+                s.selected,
+                s.selected_nodes.clone(),
+                s.mode,
+                s.pan,
+                s.zoom,
+                s.error.clone(),
+            )
+        };
+        let local_before = (
+            self.scroll,
+            self.drag
+                .as_ref()
+                .map(|d| (d.node, d.group_current.clone())),
+        );
+        self.process_event(ctx, event);
+        let mut s = self.state.borrow_mut();
+        let after = (
+            s.selected,
+            s.selected_nodes.clone(),
+            s.mode,
+            s.pan,
+            s.zoom,
+            s.error.clone(),
+        );
+        let local_after = (
+            self.scroll,
+            self.drag
+                .as_ref()
+                .map(|d| (d.node, d.group_current.clone())),
+        );
+        if before != after {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        if local_before != local_after {
+            self.local_dirty = true;
+        }
+        if before != after
+            || local_before != local_after
+            || self.painted_epochs != s.paint_epochs(self.kind)
+        {
+            ctx.request_paint();
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: LayoutSupport::Slot,
+            needs_frame: {
+
+        let s = self.state.borrow();
+        matches!(self.kind, Kind::Canvas)
+            && s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Preview
+            && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
+    
+},
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for AuthorView {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        let s = self.state.borrow();
+        let (role, label, description) = match self.kind {
+            Kind::Hierarchy => (
+                eui::SemanticsRole::Tree,
+                "UI 层级",
+                "上下方向键选择节点；Home 和 End 选择首末节点",
+            ),
+            Kind::Palette => (
+                eui::SemanticsRole::List,
+                "UI 组件库",
+                "上下方向键选择组件，Enter 添加到选中容器",
+            ),
+            Kind::Canvas => (eui::SemanticsRole::Group, "UI 画布", "UI 作者画布"),
+        };
+        eui::WidgetSemantics {
+            role,
+            label: Some(label.into()),
+            description: Some(description.into()),
+            read_only: s.read_only || s.busy,
+            ..Default::default()
+        }
+    }
+    fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
+        if matches!(self.kind, Kind::Canvas) {
+            return preview_semantics::children(self);
+        }
+
+        if self.palette_controls.is_some() {
+            return Vec::new();
+        }
+        let s = self.state.borrow();
+        let mut rows: Vec<_> = match self.kind {
+            Kind::Hierarchy => self
+                .rows(&s)
+                .into_iter()
+                .map(|(label, node)| {
+                    (
+                        format!("node:{node:?}"),
+                        label,
+                        None,
+                        node == s.selected,
+                        eui::SemanticsRole::TreeItem,
+                    )
+                })
+                .collect(),
+            Kind::Palette => s
+                .palette
+                .iter()
+                .enumerate()
+                .map(|(index, tag)| {
+                    (
+                        format!(
+                            "palette:{:?}:{:?}:{}:{tag}",
+                            s.document.as_ref().map(|document| document.root),
+                            s.selected,
+                            s.revision
+                        ),
+                        tag.clone(),
+                        None,
+                        index == self.keyboard_row,
+                        eui::SemanticsRole::Button,
+                    )
+                })
+                .collect(),
+            Kind::Canvas => Vec::new(),
+        };
+        let node_rows = rows.len();
+        if matches!(self.kind, Kind::Hierarchy) {
+            rows.extend(AUTHOR_COMMANDS.iter().enumerate().map(|(index, label)| {
+                (
+                    format!("command:{:?}:{}:{index}", s.selected, s.revision),
+                    (*label).into(),
+                    None,
+                    self.keyboard_row == node_rows + index,
+                    eui::SemanticsRole::Button,
+                )
+            }));
+        }
+        rows.into_iter()
+            .enumerate()
+            .map(|(index, (key, label, value, selected, role))| {
+                let id = eui::virtual_semantics_id(self.id, &key);
+                let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
+                let interactive = if matches!(self.kind, Kind::Hierarchy) {
+                    index < node_rows || hierarchy_command(&s, index - node_rows).is_some()
+                } else if matches!(self.kind, Kind::Palette) {
+                    palette_command(&s, index).is_some()
+                } else {
+                    !s.read_only && !s.busy && !matches!(label.as_str(), "布局工具" | "移入规则")
+                };
+                eui::SemanticsNode {
+                    id,
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: Rect::from_min_max(
+                        Vec2::new(self.bounds.min.x, y),
+                        Vec2::new(self.bounds.max.x, y + 26.),
+                    ),
+                    enabled: interactive,
+                    focused: selected,
+                    semantics: eui::WidgetSemantics {
+                        role,
+                        label: Some(label),
+                        value,
+                        selected: Some(selected),
+                        read_only: s.read_only || s.busy,
+                        actions: if interactive {
+                            vec![
+                                eui::SemanticsActionKind::Focus,
+                                eui::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                    children: vec![],
+                }
+            })
+            .collect()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &eui::SemanticsAction,
+    ) -> Option<eui::WidgetUpdate> {
+        if self.state.borrow().surface != UiAuthorSurface::Layout {
+            return None;
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            return preview_semantics::perform(self, target, action);
+        }
+
+        if !matches!(
+            action,
+            eui::SemanticsAction::Focus | eui::SemanticsAction::Activate
+        ) {
+            return None;
+        }
+        let index = self
+            .semantics_children()
+            .iter()
+            .position(|node| node.id == target && node.enabled)?;
+        let state = self.state.clone();
+        let mut s = state.borrow_mut();
+        match self.kind {
+            Kind::Hierarchy => {
+                let rows = self.rows(&s);
+                self.keyboard_row = index;
+                if let Some((_, node)) = rows.get(index) {
+                    Self::select(&mut s, *node, Default::default());
+                } else if *action == eui::SemanticsAction::Activate {
+                    let action = hierarchy_command(&s, index - rows.len())?;
+                    s.actions.push(action);
+                }
+            }
+            Kind::Palette => {
+                self.keyboard_row = index;
+                self.keyboard_revision = Some(s.revision);
+                if *action == eui::SemanticsAction::Activate {
+                    let command = palette_command(&s, index)?;
+                    s.actions.push(command);
+                }
+            }
+            _ => return None,
+        }
+        s.epoch = s.epoch.wrapping_add(1);
+        self.reveal_row(index);
+        Some(eui::WidgetUpdate {
+            focus_requested: true,
+            layout_requested: true,
+            ..Default::default()
+        })
+    }
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        None
+    }
+}
+
+impl eui::WidgetSurface for AuthorView {
+    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if self.palette_controls.is_some() {
+            return;
+        }
+        for (icon, bounds) in self.header_icons() {
+            collector.request(&icon, bounds);
+        }
+        let state = self.state.borrow();
+        for (index, icon) in self.hierarchy_row_icons(&state).iter().enumerate() {
+            let bounds = self.row_icon_bounds(index);
+            if bounds.max.y > self.bounds.min.y + 36. && bounds.min.y < self.bounds.max.y {
+                collector.request(icon, bounds);
+            }
+        }
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.local_dirty = true;
+        }
+        if let Some(palette) = &mut self.palette_controls {
+            palette.arrange_in_slot(rect);
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            let mut state = self.state.borrow_mut();
+            state.canvas_origin = rect.min;
+            state.canvas_bounds = rect;
+            // 容器在最终布局前可能先产生尺寸为零的中间 Slot。确定正的最终尺寸前，
+            // 保留内层视口及剪贴板租约；实际隐藏边界仍限制所有运行输入。
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                state.canvas_viewport_known = true;
+                if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+                    update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
+                }
+            }
+        }
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
+}

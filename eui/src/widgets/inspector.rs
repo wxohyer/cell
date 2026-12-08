@@ -232,7 +232,7 @@ mod style_and_helpers;
 mod widget_impl;
 
 pub use style_and_helpers::InspectorStyle;
-use style_and_helpers::{apply_scroll_style, collapse_style, contains, empty_style, multiply_alpha, zero_rect};
+use style_and_helpers::{apply_scroll_style, collapse_style, contains, empty_style, zero_rect};
 use widget_impl::{inspector_action_value, inspector_row_key, inspector_rows};
 #[cfg(test)]
 use widget_impl::inspector_event_action;

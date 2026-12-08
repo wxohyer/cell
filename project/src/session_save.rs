@@ -206,4 +206,4 @@ mod session_ops;
 #[path = "session_save/tail_replay.rs"]
 mod tail_replay;
 
-use tail_replay::{SaveReplay, copy_asset, is_recovery_save_checkpoint, replay_save_tail, save_selects_asset, tail_change};
+use tail_replay::{copy_asset, replay_save_tail, save_selects_asset};

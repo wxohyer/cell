@@ -138,7 +138,7 @@ impl Widget for TimePicker {
                         _ => {}
                     }
                 }
-                UiEventKind::Focus(focus) if focus.kind == super::widget::UiFocusEventKind::Out => {
+                UiEventKind::Focus(focus) if focus.kind == super::super::widget::UiFocusEventKind::Out => {
                     self.blur_had_composition = self.input.has_pending_composition();
                 }
                 UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down => {
@@ -236,7 +236,7 @@ impl Widget for TimePicker {
                 if bubble
                     && matches!(
                         command.command,
-                        super::widget::UiCommand::Cut | super::widget::UiCommand::Paste
+                        super::super::widget::UiCommand::Cut | super::super::widget::UiCommand::Paste
                     ) =>
             {
                 self.sync_edited_text();
@@ -252,7 +252,7 @@ impl Widget for TimePicker {
                 self.panel_navigation = false;
             }
             UiEventKind::Focus(focus)
-                if bubble && focus.kind == super::widget::UiFocusEventKind::Out =>
+                if bubble && focus.kind == super::super::widget::UiFocusEventKind::Out =>
             {
                 let commit = !self.need_confirm && !self.blur_had_composition;
                 self.blur_had_composition = false;
@@ -306,10 +306,10 @@ impl Widget for TimePicker {
 }
 
 impl crate::widgets::widget::OverlayWidget for TimePicker {
-    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+    fn overlay_descriptor(&self) -> Option<super::super::overlay::OverlayDescriptor> {
         self.open.then(|| {
-            let descriptor = super::overlay::OverlayDescriptor::popup(
-                super::overlay::OverlayKind::TimePicker,
+            let descriptor = super::super::overlay::OverlayDescriptor::popup(
+                super::super::overlay::OverlayKind::TimePicker,
                 self.popup_bounds,
             );
             descriptor
@@ -323,13 +323,13 @@ impl crate::widgets::widget::OverlayWidget for TimePicker {
     }
     fn dismiss_overlay(
         &mut self,
-        reason: super::overlay::OverlayDismissReason,
+        reason: super::super::overlay::OverlayDismissReason,
     ) -> Option<WidgetUpdate> {
         if !self.open {
             return None;
         }
         Some(self.close_with(
-            !self.need_confirm && reason == super::overlay::OverlayDismissReason::OutsidePointer,
+            !self.need_confirm && reason == super::super::overlay::OverlayDismissReason::OutsidePointer,
         ))
     }
     fn render_overlay(&self, renderer: &mut Renderer) {

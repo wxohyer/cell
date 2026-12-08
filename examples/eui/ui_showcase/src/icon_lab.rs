@@ -127,7 +127,7 @@ pub struct IconLab {
 mod lab_methods;
 mod widget_impl;
 
-use widget_impl::{build_workbench, host, host_mut, live_pack, place, short_text};
+use widget_impl::{build_workbench, host, host_mut, live_pack, short_text};
 
 #[cfg(test)]
 mod tests;

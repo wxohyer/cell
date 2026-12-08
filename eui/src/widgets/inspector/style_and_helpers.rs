@@ -129,7 +129,7 @@ pub(super) fn apply_scroll_style(scroll: &mut ScrollView, style: InspectorStyle)
 pub(super) fn empty_style(style: InspectorStyle, theme: &Theme) -> TypographyStyle {
     let mut target = TypographyStyle::from_theme(
         theme,
-        super::TypographyVariant::Paragraph,
+        super::super::TypographyVariant::Paragraph,
         TypographyTone::Secondary,
     );
     target.color = style.muted_color;

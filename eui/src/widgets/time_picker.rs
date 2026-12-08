@@ -227,7 +227,7 @@ mod widget_impl;
 
 pub use style_and_popup::TimePickerStyle;
 pub(crate) use style_and_popup::render_time_picker_popup;
-use style_and_popup::{draw_centered, rect_contains, zero_rect};
+use style_and_popup::{rect_contains, zero_rect};
 
 #[cfg(test)]
 mod tests;

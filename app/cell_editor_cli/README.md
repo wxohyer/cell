@@ -1,6 +1,8 @@
 # Cell Editor CLI
 
-`cell_editor_cli` 连接运行中的 Editor/无窗口 Host，也可直接读写本地文档工程。不启动 GUI 即可创建工程、查询作者或保存来源、执行受支持的 Project Command。连接能力取决于原 Host、当前会话、来源和授权，使用 `capabilities` 或 `agent capabilities` 查询。
+`cell_editor_cli` 连接运行中的 Editor/无窗口 Host，也可直接读写本地文档工程，并提供标准 **MCP (2025-11-25)** stdio 服务。不启动 GUI 即可创建工程、查询作者或保存来源、执行受支持的 Project Command。连接能力取决于原 Host、当前会话、来源和授权，使用 `capabilities` 或 `agent capabilities` 查询。
+
+默认构建仅依赖无界面核心 [`cell_editor_protocol`](../../editor/protocol/README.md) 与 [`cell_editor_host`](../../editor/host/README.md)，不引入 `cell_editor`、`wgpu`、`render`、`pathtrace`、`eui_winit`、`rfd`、`cell_audio`、`frontend/*` 或 `wasmtime`。原独立桥接二进制 `cell_editor_bridge` 已退役，统一收敛到 `cell_editor_cli mcp`。
 
 从仓库根目录查看命令帮助：
 
@@ -8,9 +10,14 @@
 cargo run --locked -p cell_editor_cli -- --help
 ```
 
+- 标准 MCP (2025-11-25) stdio 服务：
+  - 连接运行中的 GUI Editor：`cell_editor_cli mcp` 或 `cell_editor_cli --instance ID mcp`
+  - 连接运行中的无窗口长会话：`cell_editor_cli --session ID mcp`
+  - 直接操作本地文档工程（无 GUI）：`cell_editor_cli --project /absolute/Demo.cell [--source author|saved] [--write] mcp`
+  - `tools/list` 按当前 Host、会话、来源和授权动态过滤（只读模式不暴露写工具且拒绝写调用），并通过 `resources/read` 暴露 `cell://capabilities`、`cell://agent/capabilities` 等只读能力资源；stdout 严格只输出 JSON-RPC 协议帧（与 `--json`/`--agent` 互斥）。
 - 本地工程直接调用：`--project PATH`；默认只读，支持的终端写命令按下节显式提交。
 - 连接现有编辑器：`instances` 查找实例，再用 `--instance ID` 附着；无窗口长会话用 `session serve`、`session list` 和 `--session ID`。细节见[构建与连接](#构建与连接)和[无窗口长会话](#独立可写长会话c4a)。
-- `runtime`、`pathtrace`、`oidn` 是 CLI 的非默认 Cargo feature；实际依赖关系见 [Cargo 配置](Cargo.toml)。已发布 `.cellapp` 的独立运行不使用此 CLI，见 [Cell 运行器](../cell/README.md)。
+- `mcp` 默认开启；`runtime`、`pathtrace`、`oidn` 是 CLI 的非默认 Cargo feature（按需引入 `cell_editor` 对应能力）；实际依赖关系见 [Cargo 配置](Cargo.toml)。已发布 `.cellapp` 的独立运行不使用此 CLI，见 [Cell 运行器](../cell/README.md)。
 
 ## 原生文档分区工程
 

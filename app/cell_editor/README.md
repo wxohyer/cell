@@ -79,7 +79,7 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 | 入口 | 职责 |
 | --- | --- |
 | [应用入口](src/lib.rs)、[Workbench](src/ui.rs)、[文档标签](src/editor_documents.rs) | Host、工作台、文档投影与平台适配组合。 |
-| [项目控制器](src/project_controller.rs)、[共享 Session 装配](src/session_api.rs) | 桌面/Web 工程生命周期与 GUI/CLI 共用的正式项目端口。 |
+| [项目控制器](src/project_controller.rs)、[共享 Session 装配](../../editor/host/src/session_api.rs) | 桌面/Web 工程生命周期与 GUI/CLI 共用的无界面正式项目端口（[`cell_editor_host`](../../editor/host/README.md) 与 [`cell_editor_protocol`](../../editor/protocol/README.md)）。 |
 | [输入映射](input/cell_editor.input.ron)、[作者接入](production-authoring.md) | 语义输入、Draft 与统一 Project Command；作品状态、保存和恢复归 ProjectSession。 |
 | [蓝图读取](docs/blueprint-read-leases.md)、[UI 读取](docs/ui-read-leases.md)、[Scene 读取](docs/scene-read-leases.md) | 授权、版本、读取租约与迟到结果。 |
 | [自动化](docs/automation.md)、[CLI](../cell_editor_cli/README.md) | 连接、授权、操作回执与无窗口模式。 |

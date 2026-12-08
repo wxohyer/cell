@@ -32,6 +32,8 @@
 | `cell_3d` | Scene/Prefab 与静态资源文档、稳定 ID、纯校验和只读实例展开 | 项目写入、编辑器、GPU、来源格式 SDK |
 | `cell_3d_tools` | 三维来源 bytes/resolver 转换、预算和身份 sidecar、逐块 Sink 输出 | 项目/Catalog/Head、原生文件系统、UI、GPU |
 | `scene_editor` | Scene/Prefab Project Adapter、语义发现与 Action、来源转换接入和项目错误映射 | 第二份文档内核、ECS World、渲染图、GPU、窗口和旧 Scene 兼容 |
+| `cell_editor_protocol` | 跨 Host 共享线格式、格式注册清单与标准 MCP (2025-11-25) JSON-RPC stdio 传输骨架 | 项目会话执行、领域编辑器、GUI、渲染、音频与窗口 |
+| `cell_editor_host` | 零 GUI/GPU 的正式 `ProjectSession` 装配、自动化引擎、无窗口宿主 `HeadlessHost`、发布/交换/恢复服务与可插拔运行驱动接口 | `wgpu`、`render`、`pathtrace`、`eui_winit`、`rfd`、`cell_audio`、GUI 前端与 `wasmtime` |
 | `animation` | UI/渲染无关的曲线、补间、序列、目标绑定和按帧调度 | Widget、窗口和应用主循环所有权 |
 | `cell_perf` | 性能样本、统计摘要和报告格式 | UI、GPU、场景与应用生命周期 |
 

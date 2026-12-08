@@ -29,9 +29,12 @@ cargo build --locked -p cell --release
 ```
 
 默认运行器不编译下列可选控件：BorderBeam、ColorPicker、DatePicker、TimePicker、
-MathFormula、Inspector、浮动 Window、RetainerPanel 和 Descriptions。项目用到哪项，就在构建时显式选择：
+MathFormula、Inspector、浮动 Window、RetainerPanel 和 Descriptions。此外，`native-file-dialog`（`rfd`）与
+`wasm-functions`（`cell_player/native-wasm-runtime`，用于本机 WASM 函数包执行）为可按需裁剪的默认 feature；
+构建极简运行器（无原生文件对话框、无本机 wasmtime/cranelift）可使用 `--no-default-features`：
 
 ```bash
+cargo build --locked -p cell --release --no-default-features
 cargo build --locked -p cell --release --features color-picker,math-formula
 # 需要完整控件集时显式启用：
 cargo build --locked -p cell --release --features all-widgets

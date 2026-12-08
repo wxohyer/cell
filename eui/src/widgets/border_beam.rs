@@ -164,6 +164,20 @@ impl BorderBeam {
         }
         self.layout_dirty = false;
     }
+
+    pub(crate) fn update_frame(&mut self, delta_seconds: f32, motion: MotionTheme) -> WidgetUpdate {
+        let allowed = motion.enabled && !motion.reduced_motion;
+        if self.motion_allowed != allowed {
+            self.motion_allowed = allowed;
+            self.dirty = true;
+        }
+        if self.beam_visible() && delta_seconds.is_finite() && delta_seconds > 0.0 {
+            self.phase = (self.phase + f64::from(delta_seconds) / f64::from(self.config.duration))
+                .rem_euclid(1.0);
+            self.dirty = true;
+        }
+        WidgetUpdate::default()
+    }
 }
 
 impl Widget for BorderBeam {
@@ -176,23 +190,10 @@ impl Widget for BorderBeam {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         self.content.measure(constraints)
     }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            Vec2::ZERO
-        } else {
-            self.content.measure_with(input)
-        }
-    }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         // 与 FrameContainer 一样接收父级分配的矩形；内容仍按其原有 arrange 合同排列。
         // 不能重新用子节点的固有尺寸缩小父级明确给出的 SizeBox 区域。
         self.arrange_content(Rect::from_min_max(origin, origin + max_size), false);
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.arrange_content(rect, true);
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -206,10 +207,12 @@ impl Widget for BorderBeam {
             renderer.pop_clip();
         }
     }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        HitTestBehavior::ChildrenOnly
-    }
     fn handle_event(&mut self, context: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = event.kind {
+            let update = self.update_frame(delta_seconds, context.motion_theme());
+            context.apply_widget_update(update);
+            return;
+        }
         // Enter/Leave 对祖先也单独路由；捕获 Move 能观察子控件，不消费其事件。
         if context.phase() == UiEventPhase::Bubble {
             return;
@@ -234,32 +237,6 @@ impl Widget for BorderBeam {
             context.request_paint();
         }
     }
-    fn update_frame(&mut self, delta_seconds: f32, motion: MotionTheme) -> WidgetUpdate {
-        let allowed = motion.enabled && !motion.reduced_motion;
-        if self.motion_allowed != allowed {
-            self.motion_allowed = allowed;
-            self.dirty = true;
-        }
-        if self.beam_visible() && delta_seconds.is_finite() && delta_seconds > 0.0 {
-            self.phase = (self.phase + f64::from(delta_seconds) / f64::from(self.config.duration))
-                .rem_euclid(1.0);
-            self.dirty = true;
-        }
-        WidgetUpdate::default()
-    }
-    fn needs_frame(&self) -> bool {
-        self.beam_visible()
-    }
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        let before = self.beam_visible();
-        self.viewport = Some(viewport);
-        if before != self.beam_visible() {
-            self.dirty = true;
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.content.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -280,6 +257,64 @@ impl Widget for BorderBeam {
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.content.as_mut());
     }
+    fn apply_theme(&mut self, theme: &Theme) {
+        let hover = super::visual::lerp_color(theme.palette.accent, Color32::white(), 0.12);
+        let motion = theme.motion.enabled && !theme.motion.reduced_motion;
+        if self.primary != theme.palette.accent
+            || self.primary_hover != hover
+            || self.motion_allowed != motion
+        {
+            self.primary = theme.palette.accent;
+            self.primary_hover = hover;
+            self.motion_allowed = motion;
+            self.dirty = true;
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            hit_test_behavior: HitTestBehavior::ChildrenOnly,
+            needs_frame: self.beam_visible(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for BorderBeam {
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        let before = self.beam_visible();
+        self.viewport = Some(viewport);
+        if before != self.beam_visible() {
+            self.dirty = true;
+        }
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for BorderBeam {
     fn bounded_semantics(
         &self,
         _: &mut crate::SemanticsBudget,
@@ -299,23 +334,17 @@ impl Widget for BorderBeam {
             None
         }
     }
-    fn apply_theme(&mut self, theme: &Theme) {
-        let hover = super::visual::lerp_color(theme.palette.accent, Color32::white(), 0.12);
-        let motion = theme.motion.enabled && !theme.motion.reduced_motion;
-        if self.primary != theme.palette.accent
-            || self.primary_hover != hover
-            || self.motion_allowed != motion
-        {
-            self.primary = theme.palette.accent;
-            self.primary_hover = hover;
-            self.motion_allowed = motion;
-            self.dirty = true;
+}
+
+impl crate::widgets::widget::WidgetSurface for BorderBeam {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            Vec2::ZERO
+        } else {
+            self.content.measure_with(input)
         }
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange_content(rect, true);
     }
 }

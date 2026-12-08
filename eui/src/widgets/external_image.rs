@@ -1,5 +1,6 @@
 //! 被动图像显示区域，进程内图像来源由渲染宿主提供。
 
+use crate::widgets::widget::WidgetSurface;
 use cell_graphics::paint_image::ExternalImageId;
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
@@ -122,32 +123,12 @@ impl Widget for ExternalImage {
         self.arrange(Rect::from_min_max(origin, origin + size));
     }
 
-    fn arrange(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-    }
-
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.arrange(rect);
-        self.layout_dirty = false;
-    }
-
     fn bounds(&self) -> Rect {
         self.bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_external_image(self.image_id, self.bounds, self.tint);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -165,18 +146,6 @@ impl Widget for ExternalImage {
         self.layout_dirty = false;
     }
 
-    fn hit_test_visible(&self) -> bool {
-        false
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            label: (!self.alt.is_empty()).then(|| self.alt.clone()),
-            read_only: true,
-            ..WidgetSemantics::default()
-        }
-    }
-
     fn handle_event(&mut self, _ctx: &mut crate::EventContext<'_>, _event: &crate::UiEvent) {}
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -186,10 +155,56 @@ impl Widget for ExternalImage {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            hit_test_visible: false,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for ExternalImage {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            label: (!self.alt.is_empty()).then(|| self.alt.clone()),
+            read_only: true,
+            ..WidgetSemantics::default()
+        }
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for ExternalImage {
+
+    fn arrange(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange(rect);
+        self.layout_dirty = false;
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
     use super::*;
     use cell_graphics::{
         UiMesh,

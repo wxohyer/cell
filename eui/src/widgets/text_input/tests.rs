@@ -1,3 +1,4 @@
+use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget, WidgetExt, WidgetSurface};
 use super::*;
 use crate::{
     font::FontAtlas,
@@ -33,7 +34,7 @@ fn optional_blur_submission_skips_uncommitted_ime_text() {
         0.,
         MotionTheme::default(),
     );
-    input.preedit = "未确认".into();
+    input.edit.preedit = "未确认".into();
     let output = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
     assert!(
         !output
@@ -64,15 +65,15 @@ fn slot_input_expands_its_field_and_repositions_text_without_changing_legacy_siz
     let preferred = input.preferred_size();
     input.layout(Vec2::ZERO, Vec2::new(480.0, 180.0));
     assert_eq!(input.bounds().size(), preferred);
-    assert_eq!(input.field_bounds.height(), input.style.min_size.y);
+    assert_eq!(input.geometry.field_bounds.height(), input.style.min_size.y);
     let (_, old_text_origin) = input.geometry();
 
     let slot = Rect::from_min_max(Vec2::new(30.0, 40.0), Vec2::new(510.0, 220.0));
     input.arrange_in_slot(slot);
     assert_eq!(input.bounds(), slot);
-    assert_eq!(input.field_bounds.min, slot.min);
-    assert_eq!(input.field_bounds.max.x, slot.max.x);
-    assert!((input.field_bounds.height() - (slot.height() - input.error_height())).abs() < 0.001);
+    assert_eq!(input.geometry.field_bounds.min, slot.min);
+    assert_eq!(input.geometry.field_bounds.max.x, slot.max.x);
+    assert!((input.geometry.field_bounds.height() - (slot.height() - input.error_height())).abs() < 0.001);
     let (_, text_origin) = input.geometry();
     assert_eq!(text_origin.x, slot.min.x + input.style.padding.x);
     assert!(text_origin.y > old_text_origin.y + slot.min.y);
@@ -86,7 +87,7 @@ fn compact_error_slot_preserves_the_editable_field() {
     input.set_error("Expected one or four numbers");
     let slot = Rect::from_min_max(Vec2::ZERO, Vec2::new(180., 24.));
     input.arrange_in_slot(slot);
-    assert_eq!(input.field_bounds, slot);
+    assert_eq!(input.geometry.field_bounds, slot);
     assert_eq!(
         input.semantics().description.as_deref(),
         Some("Expected one or four numbers")
@@ -114,7 +115,7 @@ fn slot_multiline_measure_uses_known_width_for_auto_height() {
     assert_eq!(input.preferred_size().y, input.style.min_size.y);
     let slot = Rect::from_min_max(Vec2::ZERO, narrow);
     input.arrange_in_slot(slot);
-    assert_eq!(input.field_bounds, slot);
+    assert_eq!(input.geometry.field_bounds, slot);
 }
 
 #[test]
@@ -175,7 +176,7 @@ fn copy_cut_and_ime_preedit_keep_clipboard_and_committed_text_separate() {
     let edit = crate::ClipboardEdit {
         target: crate::ClipboardTarget {
             widget: input.id(),
-            edit_revision: input.edit_revision,
+            edit_revision: input.edit.edit_revision,
             focus_generation: 0,
         },
         operation: crate::ClipboardOperation::Cut,
@@ -335,6 +336,7 @@ fn managed_text_input_follows_runtime_theme() {
 
 #[cfg(test)]
 mod password_tests {
+    use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget, WidgetSurface};
     use super::super::*;
     use crate::FontAtlas;
 
@@ -377,9 +379,9 @@ mod password_tests {
         let mut atlas = FontAtlas::default();
         let mut renderer = Renderer::new(&mut atlas, None);
         input.render(&mut renderer);
-        let cache = input.editing_geometry.borrow();
+        let cache = input.geometry.editing_geometry.borrow();
         assert_eq!(cache.as_ref().unwrap().text, "••••");
-        assert!(input.text_scroll.get().x >= 0.);
+        assert!(input.geometry.text_scroll.get().x >= 0.);
         assert!(input.caret_rect().is_some());
         drop(cache);
         input.set_cursor(secret.len());
@@ -474,7 +476,7 @@ mod password_tests {
         input.select_all();
         let target = crate::ClipboardTarget {
             widget: input.id(),
-            edit_revision: input.edit_revision,
+            edit_revision: input.edit.edit_revision,
             focus_generation: 0,
         };
         let edit = crate::ClipboardEdit {
@@ -490,7 +492,7 @@ mod password_tests {
         let cut = crate::ClipboardEdit {
             target: crate::ClipboardTarget {
                 widget: input.id(),
-                edit_revision: input.edit_revision,
+                edit_revision: input.edit.edit_revision,
                 focus_generation: 0,
             },
             operation: crate::ClipboardOperation::Cut,
@@ -503,6 +505,7 @@ mod password_tests {
 
 #[cfg(test)]
 mod host_edit_tests {
+    use crate::widgets::widget::ClipboardWidget;
     use super::super::*;
     fn focused(input: &mut TextInput, edit: Option<TextEditState>) -> WidgetUpdate {
         input.apply_event_state(
@@ -531,15 +534,15 @@ mod host_edit_tests {
                 }),
             );
             assert!(input.has_pending_composition());
-            input.pointer_selecting = true;
+            input.gesture = GestureState::SelectingText;
             let lease = input.clipboard_snapshot().unwrap().edit_revision;
             input.set_text_silent(text);
             assert_eq!(input.text(), text);
             assert!(input.preedit().is_empty());
             assert!(!input.has_pending_composition());
-            assert_eq!(input.preedit_cursor, None);
+            assert_eq!(input.edit.preedit_cursor, None);
             assert_eq!(input.selection_range(), None);
-            assert!(!input.pointer_selecting);
+            assert!(!input.gesture.is_selecting());
             assert!(input.is_focused());
             assert!(input.clipboard_snapshot().unwrap().edit_revision != lease);
             let old = crate::ClipboardEdit {
@@ -569,7 +572,7 @@ mod host_edit_tests {
                 .actions
                 .is_empty()
         );
-        assert!(input.submit_on_blur);
+        assert!(input.model.submit_on_blur);
         focused(&mut input, None);
         let blur = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
         assert_eq!(
@@ -614,6 +617,7 @@ mod host_edit_tests {
 
 #[cfg(test)]
 mod measurement_context_tests {
+    use crate::widgets::widget::{ClipboardWidget, WidgetSurface};
     use super::super::*;
     use crate::font::{FontAtlas, FontManager, TextBoundary};
     use crate::widgets::widget::with_font_measurement_context;
@@ -633,20 +637,20 @@ mod measurement_context_tests {
             assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
 
             // 使误用旧缓存可被观察到，不依赖此字体的小数度量在 2x 下是否变化。
-            let old_stamp = input.editing_geometry.borrow().as_ref().unwrap().stamp;
+            let old_stamp = input.geometry.editing_geometry.borrow().as_ref().unwrap().stamp;
             {
-                let mut cache = input.editing_geometry.borrow_mut();
+                let mut cache = input.geometry.editing_geometry.borrow_mut();
                 let cache = cache.as_mut().unwrap();
                 let mut poisoned = (*cache.geometry).clone();
                 poisoned.lines[0].boundaries = vec![TextBoundary {
-                    byte: input.text.len(),
+                    byte: input.text().len(),
                     x: 0.,
                 }];
                 cache.geometry = Arc::new(poisoned);
             }
             atlas.borrow_mut().set_scale_factor(2.);
             assert_eq!(input.cursor_from_pointer(Vec2::new(-10000., 0.)), 0);
-            let new_stamp = input.editing_geometry.borrow().as_ref().unwrap().stamp;
+            let new_stamp = input.geometry.editing_geometry.borrow().as_ref().unwrap().stamp;
             assert_ne!(old_stamp, new_stamp);
             assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
 
@@ -657,7 +661,7 @@ mod measurement_context_tests {
             with_font_measurement_context(&atlas, || {
                 input.geometry();
                 assert_ne!(
-                    input.editing_geometry.borrow().as_ref().unwrap().stamp,
+                    input.geometry.editing_geometry.borrow().as_ref().unwrap().stamp,
                     old_stamp
                 );
                 assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
@@ -705,7 +709,7 @@ mod measurement_context_tests {
             let rasterizations = atlas.borrow().glyph_rasterizations();
             let version = atlas.borrow().texture_version();
             input.cache_geometry(&primary, input.text_origin(&primary));
-            assert!(input.editing_geometry.borrow().is_some());
+            assert!(input.geometry.editing_geometry.borrow().is_some());
 
             // 只向派生结果注入临时诊断；服务仍保留正常结果，
             // 模拟来源恢复而文本、目录身份与度量戳均不变。
@@ -721,16 +725,16 @@ mod measurement_context_tests {
                 });
             let mut poisoned = (*degraded.geometry).clone();
             poisoned.lines[0].boundaries = vec![TextBoundary {
-                byte: input.text.len(),
+                byte: input.text().len(),
                 x: 0.,
             }];
             degraded.geometry = Arc::new(poisoned);
             assert!(!degraded.is_reusable());
             input.cache_geometry(&degraded, input.text_origin(&degraded));
-            assert!(input.editing_geometry.borrow().is_none());
+            assert!(input.geometry.editing_geometry.borrow().is_none());
 
             assert_eq!(input.cursor_from_pointer(Vec2::new(-10000., 0.)), 0);
-            let cache = input.editing_geometry.borrow();
+            let cache = input.geometry.editing_geometry.borrow();
             let recovered = cache.as_ref().unwrap();
             assert_eq!(recovered.stamp, stamp);
             assert!(Arc::ptr_eq(&recovered.geometry, &primary.geometry));
@@ -771,7 +775,7 @@ mod measurement_context_tests {
                 .find(|p| primary.geometry.hit_test(*p) != fallback.geometry.hit_test(*p))
                 .unwrap();
             input.cache_geometry(&fallback, Vec2::ZERO);
-            assert!(input.editing_geometry.borrow().is_none());
+            assert!(input.geometry.editing_geometry.borrow().is_none());
             // 只注入已完成的 CPU 候选快照；同一度量戳下服务已恢复正常，
             // 输入仍须遵循该显示快照。
             input.cache_painted_geometry(&fallback, Vec2::ZERO, input.text());
@@ -825,6 +829,7 @@ mod measurement_context_tests {
                 )
                 .unwrap();
                 let origin = input
+                    .geometry
                     .painted_geometry
                     .borrow()
                     .as_ref()
@@ -843,7 +848,7 @@ mod measurement_context_tests {
                 assert_eq!(input.text(), "A中B");
                 assert_eq!(input.preedit(), "拼音");
                 if password {
-                    let cache = input.painted_geometry.borrow();
+                    let cache = input.geometry.painted_geometry.borrow();
                     let cache = cache.as_ref().unwrap();
                     assert_eq!(cache.editing.text, "•••");
                     // 上面已命中测试真实组合掩码几何；此缓存只保留源文本，
@@ -870,7 +875,7 @@ mod measurement_context_tests {
             )
             .unwrap();
             input.cache_painted_geometry(&measured, Vec2::ZERO, input.text());
-            assert!(input.painted_geometry.borrow().is_some());
+            assert!(input.geometry.painted_geometry.borrow().is_some());
             atlas
                 .borrow_mut()
                 .set_limits(crate::font::FontAtlasLimits {
@@ -884,7 +889,7 @@ mod measurement_context_tests {
                 input.render(&mut renderer);
             }
             assert!(atlas.borrow().last_error().is_some());
-            assert!(input.painted_geometry.borrow().is_none());
+            assert!(input.geometry.painted_geometry.borrow().is_none());
             assert!(input.caret_rect().is_none());
         });
     }
@@ -907,23 +912,23 @@ mod measurement_context_tests {
             let held_scroll = Vec2::new(9., 3.);
             let held_caret = Rect::from_min_max(Vec2::new(17., 4.), Vec2::new(18., 24.));
             input.cache_painted_geometry(&measured, held_origin, input.text());
-            input.editing_geometry.borrow_mut().take();
-            input.text_scroll.set(held_scroll);
-            input.caret_rect.set(Some(held_caret));
-            input.caret_stamp.set(Some(measured.stamp));
+            input.geometry.editing_geometry.borrow_mut().take();
+            input.geometry.text_scroll.set(held_scroll);
+            input.geometry.caret_rect.set(Some(held_caret));
+            input.geometry.caret_stamp.set(Some(measured.stamp));
             {
                 let mut font = atlas.borrow_mut();
                 let mut capture = Renderer::new_with_widget_capture(&mut font, None);
                 input.render(&mut capture);
             }
-            let snapshot = input.painted_geometry.borrow();
+            let snapshot = input.geometry.painted_geometry.borrow();
             let snapshot = snapshot.as_ref().unwrap();
             assert!(Arc::ptr_eq(&snapshot.editing.geometry, &measured.geometry));
             assert_eq!(snapshot.editing.origin, held_origin);
-            assert!(input.editing_geometry.borrow().is_none());
-            assert_eq!(input.text_scroll.get(), held_scroll);
+            assert!(input.geometry.editing_geometry.borrow().is_none());
+            assert_eq!(input.geometry.text_scroll.get(), held_scroll);
             assert_eq!(input.caret_rect(), Some(held_caret));
-            assert_eq!(input.caret_stamp.get(), Some(measured.stamp));
+            assert_eq!(input.geometry.caret_stamp.get(), Some(measured.stamp));
         });
     }
 }

@@ -128,38 +128,17 @@ impl Widget for ColorField {
     fn type_name(&self) -> &'static str {
         self.inner().type_name()
     }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        self.inner().bounded_semantics_child_count()
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        self.inner().bounded_semantics_child(index)
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        self.inner_mut().bounded_semantics_child_mut(index)
-    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         self.inner().visit_children(visitor)
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.inner_mut().visit_children_mut(visitor)
     }
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.inner().visit_all_children(visitor)
-    }
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.inner_mut().visit_all_children_mut(visitor)
-    }
     fn id(&self) -> WidgetId {
         self.inner().id()
     }
     fn preferred_size(&self) -> Vec2 {
         self.inner().preferred_size()
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        self.inner().layout_support()
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.inner_mut().arrange_in_slot(rect);
     }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.inner_mut().layout(origin, size);
@@ -170,62 +149,11 @@ impl Widget for ColorField {
     fn render(&self, renderer: &mut Renderer) {
         self.inner().render(renderer);
     }
-    fn is_dirty(&self) -> bool {
-        self.inner().is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.inner().invalidation()
     }
     fn mark_clean(&mut self) {
         self.inner_mut().mark_clean();
-    }
-    fn is_focusable(&self) -> bool {
-        self.inner().is_focusable()
-    }
-    fn is_enabled(&self) -> bool {
-        self.inner().is_enabled()
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        self.inner().semantics()
-    }
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        self.inner().bounded_semantics(budget)
-    }
-    fn ime_cursor_rect(&self) -> Option<Rect> {
-        self.inner().ime_cursor_rect()
-    }
-    fn needs_frame(&self) -> bool {
-        self.inner().needs_frame()
-    }
-    fn update_frame(&mut self, dt: f32, motion: MotionTheme) -> WidgetUpdate {
-        self.inner_mut().update_frame(dt, motion)
-    }
-    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
-        self.inner().clipboard_snapshot()
-    }
-    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
-        let mut update = self.inner_mut().apply_clipboard_edit(edit)?;
-        self.receipts.append(&mut update.actions);
-        Some(update)
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        let mut update = self.inner_mut().perform_semantics_action(target, action)?;
-        self.receipts.append(&mut update.actions);
-        Some(update)
-    }
-    fn retire_text_edit_session(&mut self, suppress: bool) {
-        self.receipts.clear();
-        match &mut self.control {
-            FieldControl::Text(v) => v.retire_text_edit_session(suppress),
-            FieldControl::Number(v) => v.cancel_edit(),
-        }
     }
     fn apply_theme(&mut self, theme: &Theme) {
         match &mut self.control {
@@ -264,5 +192,95 @@ impl Widget for ColorField {
         self.inner_mut().handle_event(ctx, event);
         self.receipts
             .extend_from_slice(&ctx.current_actions()[start..]);
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.inner().is_focusable() { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            layout_support: self.inner().layout_support(),
+            enabled: self.inner().is_enabled(),
+            needs_frame: self.inner().needs_frame(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for ColorField {
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        self.inner().ime_cursor_rect()
+    }
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        self.inner().clipboard_snapshot()
+    }
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        let mut update = self.inner_mut().apply_clipboard_edit(edit)?;
+        self.receipts.append(&mut update.actions);
+        Some(update)
+    }
+    fn retire_text_edit_session(&mut self, suppress: bool) {
+        self.receipts.clear();
+        match &mut self.control {
+            FieldControl::Text(v) => v.retire_text_edit_session(suppress),
+            FieldControl::Number(v) => v.cancel_edit(),
+        }
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for ColorField {
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        self.inner().bounded_semantics_child_count()
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.inner().bounded_semantics_child(index)
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        self.inner_mut().bounded_semantics_child_mut(index)
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        self.inner().semantics()
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        self.inner().bounded_semantics(budget)
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let mut update = self.inner_mut().perform_semantics_action(target, action)?;
+        self.receipts.append(&mut update.actions);
+        Some(update)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for ColorField {
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.inner().visit_all_children(visitor)
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.inner_mut().visit_all_children_mut(visitor)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.inner_mut().arrange_in_slot(rect);
     }
 }

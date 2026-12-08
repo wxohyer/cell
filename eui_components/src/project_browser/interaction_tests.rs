@@ -75,8 +75,8 @@ fn physical_secondary_click_reveal_uses_clicked_entry_in_tiles_and_list() {
             compact.items.retain(|item| !item.key.starts_with("entry-"));
             browser.set_model(compact).unwrap();
             browser.set_file_manager_host("project", Some("Show in Finder"), 12);
-            browser.state.selected_entry = Some(entry("folder"));
-            browser.state.selected_entries = vec![entry("folder")];
+            browser.model.state.selected_entry = Some(entry("folder"));
+            browser.model.state.selected_entries = vec![entry("folder")];
             browser.asset_view_mut().set_selected_key(Some("folder"));
         });
         h.tick();
@@ -95,8 +95,8 @@ fn physical_secondary_click_reveal_uses_clicked_entry_in_tiles_and_list() {
         );
         h.mapped(&frame);
         h.edit(|browser| {
-            assert!(browser.context_menu.is_visible());
-            let action = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {index:0,key:Some(UiSelectionKey::StableId(browser.context_reveal))});
+            assert!(browser.context.menu.is_visible());
+            let action = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {index:0,key:Some(UiSelectionKey::StableId(browser.context.reveal))});
             assert!(matches!(browser.actions_from_ui(&action).as_slice(), [ProjectBrowserAction::RevealInFileManager {target, host_generation:12,..}] if target==&entry("asset")));
         });
     }
@@ -114,8 +114,8 @@ fn secondary_click_preserves_package_export_multiselection_in_tiles_and_list() {
         h.tick();
         let entries = vec![entry("folder"), entry("asset")];
         h.edit(|browser| {
-            browser.state.selected_entry = Some(entry("asset"));
-            browser.state.selected_entries = entries.clone();
+            browser.model.state.selected_entry = Some(entry("asset"));
+            browser.model.state.selected_entries = entries.clone();
             browser
                 .asset_view_mut()
                 .set_selected_keys(vec!["folder".into(), "asset".into()], Some("asset"));
@@ -135,12 +135,12 @@ fn secondary_click_preserves_package_export_multiselection_in_tiles_and_list() {
         );
         h.mapped(&frame);
         h.edit(|browser| {
-            assert_eq!(browser.state.selected_entries.len(), 2);
-            assert!(browser.context_menu.is_visible());
-            let export = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+            assert_eq!(browser.model.state.selected_entries.len(), 2);
+            assert!(browser.context.menu.is_visible());
+            let export = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
                 .with_value(UiActionValue::Selection {
                     index: 0,
-                    key: Some(UiSelectionKey::StableId(browser.context_export_package)),
+                    key: Some(UiSelectionKey::StableId(browser.context.export_package)),
                 });
             let actions = browser.actions_from_ui(&export);
             let [ProjectBrowserAction::ExportPackage { entries: actual }] = actions.as_slice()
@@ -216,10 +216,10 @@ impl Harness {
                 },
             );
             browser.actions_from_ui(&context);
-            let rename = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+            let rename = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
                 .with_value(UiActionValue::Selection {
                     index: 0,
-                    key: Some(UiSelectionKey::StableId(browser.context_rename)),
+                    key: Some(UiSelectionKey::StableId(browser.context.rename)),
                 });
             assert!(
                 browser
@@ -240,7 +240,7 @@ impl Harness {
         self.tick();
     }
     fn splitter(&self) -> Vec2 {
-        self.browser(|b| (b.splitter_bounds.min + b.splitter_bounds.max) * 0.5)
+        self.browser(|b| (b.geometry.splitter_bounds.min + b.geometry.splitter_bounds.max) * 0.5)
     }
     fn press_and_move(&mut self, from: Vec2, to: Vec2) {
         self.runtime.pointer_moved(from);
@@ -261,8 +261,8 @@ fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
         let mut h = Harness::new(mode);
         h.edit(|browser| {
             let bounds = browser.asset_view().item_bounds(20).unwrap();
-            let viewport = browser.asset_scroll.viewport_rect();
-            browser.asset_scroll.set_scroll_offset(Vec2::new(
+            let viewport = browser.panes.asset_scroll.viewport_rect();
+            browser.panes.asset_scroll.set_scroll_offset(Vec2::new(
                 0.0,
                 bounds.min.y - viewport.min.y - bounds.height(),
             ));
@@ -270,8 +270,8 @@ fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
         h.tick();
         let (point, key, offset) = h.browser(|browser| {
             let bounds = browser.asset_view().item_bounds(20).unwrap();
-            let viewport = browser.asset_scroll.viewport_rect();
-            let offset = browser.asset_scroll.scroll_offset();
+            let viewport = browser.panes.asset_scroll.viewport_rect();
+            let offset = browser.panes.asset_scroll.scroll_offset();
             let point = (bounds.min + bounds.max) * 0.5 - offset;
             assert!(offset.y > 0.0);
             assert!(point.x >= viewport.min.x && point.x <= viewport.max.x);
@@ -292,7 +292,7 @@ fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
         h.tick();
         h.browser(|browser| {
             assert_eq!(browser.selected_entry(), Some(&entry(&key)));
-            assert_eq!(browser.asset_scroll.scroll_offset(), offset, "{mode:?}");
+            assert_eq!(browser.panes.asset_scroll.scroll_offset(), offset, "{mode:?}");
         });
     }
 }
@@ -312,8 +312,8 @@ fn scrolled_asset_selection_reveals_keyboard_targets_in_both_directions() {
                     0
                 };
                 let bounds = browser.asset_view().item_bounds(index).unwrap();
-                let viewport = browser.asset_scroll.viewport_rect();
-                let offset = browser.asset_scroll.scroll_offset();
+                let viewport = browser.panes.asset_scroll.viewport_rect();
+                let offset = browser.panes.asset_scroll.scroll_offset();
                 assert!(
                     bounds.max.y - offset.y < viewport.min.y
                         || bounds.min.y - offset.y > viewport.max.y
@@ -336,8 +336,8 @@ fn scrolled_asset_selection_reveals_keyboard_targets_in_both_directions() {
                     } if selected == key
                 )));
                 let bounds = browser.asset_view().item_bounds(index).unwrap();
-                let viewport = browser.asset_scroll.viewport_rect();
-                let offset = browser.asset_scroll.scroll_offset();
+                let viewport = browser.panes.asset_scroll.viewport_rect();
+                let offset = browser.panes.asset_scroll.scroll_offset();
                 assert!(bounds.min.y - offset.y >= viewport.min.y - 0.01, "{mode:?}");
                 assert!(bounds.max.y - offset.y <= viewport.max.y + 0.01, "{mode:?}");
             });
@@ -353,26 +353,26 @@ fn inline_rename_uses_the_originating_name_slot_without_reflow() {
         (BrowserPane::Assets, ProjectBrowserViewMode::List),
     ] {
         let mut h = Harness::new(mode);
-        let before = h.browser(|b| (b.source_bounds, b.asset_bounds, b.toolbar_bounds));
+        let before = h.browser(|b| (b.geometry.source_bounds, b.geometry.asset_bounds, b.geometry.toolbar_bounds));
         h.context_rename(pane, "folder");
         h.browser(|b| {
-            assert_eq!(b.rename_pane, pane);
-            assert_eq!((b.source_bounds, b.asset_bounds, b.toolbar_bounds), before);
+            assert_eq!(b.rename.pane, pane);
+            assert_eq!((b.geometry.source_bounds, b.geometry.asset_bounds, b.geometry.toolbar_bounds), before);
             assert_eq!(
-                b.rename_input.bounds(),
+                b.rename.input.bounds(),
                 b.inline_rename_geometry().unwrap().0
             );
-            assert_eq!(b.rename_input.text(), "A folder");
-            assert_eq!(b.rename_input.selection_range(), Some(0.."A folder".len()));
+            assert_eq!(b.rename.input.text(), "A folder");
+            assert_eq!(b.rename.input.selection_range(), Some(0.."A folder".len()));
             let panel = if pane == BrowserPane::SourceTree {
-                b.source_bounds
+                b.geometry.source_bounds
             } else {
-                b.asset_bounds
+                b.geometry.asset_bounds
             };
-            assert!(b.rename_input.bounds().min.x >= panel.min.x);
-            assert!(b.rename_input.bounds().max.x <= panel.max.x);
-            assert!(b.rename_input.bounds().min.y >= panel.min.y);
-            assert!(b.rename_input.bounds().height() < 30.0);
+            assert!(b.rename.input.bounds().min.x >= panel.min.x);
+            assert!(b.rename.input.bounds().max.x <= panel.max.x);
+            assert!(b.rename.input.bounds().min.y >= panel.min.y);
+            assert!(b.rename.input.bounds().height() < 30.0);
         });
     }
 }
@@ -390,11 +390,11 @@ fn inline_text_entry_submits_once_and_escape_discards_the_draft() {
         }
     )));
     h.edit(|b| {
-        assert_eq!(b.rename_input.text(), "Renamed folder");
+        assert_eq!(b.rename.input.text(), "Renamed folder");
         assert!(b.begin_rename(entry("folder")));
-        assert_eq!(b.rename_input.text(), "Renamed folder");
+        assert_eq!(b.rename.input.text(), "Renamed folder");
         assert_eq!(
-            b.sources[DEFAULT_SOURCE_ID].items["folder"].label,
+            b.model.sources[DEFAULT_SOURCE_ID].items["folder"].label,
             "A folder"
         );
     });
@@ -424,10 +424,10 @@ fn inline_text_entry_submits_once_and_escape_discards_the_draft() {
         }
     )));
     h.browser(|b| {
-        assert!(b.rename_target.is_none());
+        assert!(b.rename.target.is_none());
         assert!(b.asset_view().editing_key.is_none());
         assert_eq!(
-            b.sources[DEFAULT_SOURCE_ID].items["folder"].label,
+            b.model.sources[DEFAULT_SOURCE_ID].items["folder"].label,
             "A folder"
         );
     });
@@ -444,15 +444,15 @@ fn inline_editor_follows_scroll_and_cancels_when_the_name_leaves_the_viewport() 
             .position(|item| item.key == "entry-020")
             .unwrap();
         let y = b.asset_view().item_bounds(index).unwrap().min.y;
-        let offset = y - b.asset_scroll.viewport_rect().min.y - 40.0;
-        b.asset_scroll.set_scroll_offset(Vec2::new(0.0, offset));
+        let offset = y - b.panes.asset_scroll.viewport_rect().min.y - 40.0;
+        b.panes.asset_scroll.set_scroll_offset(Vec2::new(0.0, offset));
     });
     h.tick();
     h.context_rename(BrowserPane::Assets, "entry-020");
-    let before = h.browser(|b| b.rename_input.bounds());
+    let before = h.browser(|b| b.rename.input.bounds());
     h.edit(|b| {
-        let offset = b.asset_scroll.scroll_offset();
-        b.asset_scroll
+        let offset = b.panes.asset_scroll.scroll_offset();
+        b.panes.asset_scroll
             .set_scroll_offset(offset + Vec2::new(0.0, 8.0));
         assert!(
             b.invalidation().needs_layout(),
@@ -461,12 +461,12 @@ fn inline_editor_follows_scroll_and_cancels_when_the_name_leaves_the_viewport() 
     });
     h.tick();
     h.browser(|b| {
-        assert!(b.rename_target.is_some());
-        assert!((b.rename_input.bounds().min.y - (before.min.y - 8.0)).abs() < 0.01);
+        assert!(b.rename.target.is_some());
+        assert!((b.rename.input.bounds().min.y - (before.min.y - 8.0)).abs() < 0.01);
     });
-    h.edit(|b| b.asset_scroll.set_scroll_offset(Vec2::new(0.0, 10000.0)));
+    h.edit(|b| b.panes.asset_scroll.set_scroll_offset(Vec2::new(0.0, 10000.0)));
     h.tick();
-    assert!(h.browser(|b| b.rename_target.is_none()));
+    assert!(h.browser(|b| b.rename.target.is_none()));
 }
 
 #[test]
@@ -478,9 +478,9 @@ fn splitter_captures_outside_the_browser_and_clamps_both_panes() {
     assert!(format!("{:?}", frame.cursor_icon).contains("EwResize"));
     h.press_and_move(start, start - Vec2::new(1000.0, 0.0));
     h.browser(|b| {
-        assert!(b.splitter_drag.is_some());
-        assert_eq!(b.source_bounds.width(), resizing::SOURCE_MIN_WIDTH);
-        assert!(b.drag.entries.is_empty());
+        assert!(b.gesture.is_dragging_splitter());
+        assert_eq!(b.geometry.source_bounds.width(), resizing::SOURCE_MIN_WIDTH);
+        assert!(b.drag_state.drag.entries.is_empty());
     });
     let actions = h.release(start + Vec2::new(2000.0, 0.0));
     assert!(actions.contains(&ProjectBrowserAction::StateChanged));
@@ -490,9 +490,9 @@ fn splitter_captures_outside_the_browser_and_clamps_both_panes() {
             .all(|a| !matches!(a, ProjectBrowserAction::Explorer { .. }))
     );
     h.browser(|b| {
-        assert!(b.splitter_drag.is_none());
-        assert_eq!(b.asset_bounds.width(), resizing::ASSET_MIN_WIDTH);
-        assert_eq!(b.source_bounds.width(), b.source_width_limits().1);
+        assert!(!b.gesture.is_dragging_splitter());
+        assert_eq!(b.geometry.asset_bounds.width(), resizing::ASSET_MIN_WIDTH);
+        assert_eq!(b.geometry.source_bounds.width(), b.source_width_limits().1);
     });
 }
 
@@ -500,14 +500,14 @@ fn splitter_captures_outside_the_browser_and_clamps_both_panes() {
 fn splitter_uses_the_last_position_even_when_moves_reverse_in_one_frame() {
     let mut h = Harness::new(ProjectBrowserViewMode::List);
     let start = h.splitter();
-    let width = h.browser(|b| b.source_bounds.width());
+    let width = h.browser(|b| b.geometry.source_bounds.width());
     h.runtime.pointer_moved(start);
     h.runtime.pointer_pressed();
     h.runtime.pointer_moved(start + Vec2::new(100.0, 0.0));
     h.runtime.pointer_moved(start);
     h.runtime.pointer_released();
     h.tick();
-    assert_eq!(h.browser(|b| b.source_bounds.width()), width);
+    assert_eq!(h.browser(|b| b.geometry.source_bounds.width()), width);
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag() {
     let mut h = Harness::new(ProjectBrowserViewMode::Tiles);
     h.runtime.focus_widget(h.browser(|b| b.asset_view_id()));
     h.tick();
-    let original = h.browser(|b| (b.source_bounds.width(), b.state.source_width));
+    let original = h.browser(|b| (b.geometry.source_bounds.width(), b.model.state.source_width));
     let start = h.splitter();
     let end = start + Vec2::new(80.0, 0.0);
     h.press_and_move(start, end);
@@ -533,8 +533,8 @@ fn splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag() {
     );
     assert!(h.mapped(&frame).is_empty());
     h.browser(|b| {
-        assert!(b.splitter_drag.is_none());
-        assert_eq!((b.source_bounds.width(), b.state.source_width), original);
+        assert!(!b.gesture.is_dragging_splitter());
+        assert_eq!((b.geometry.source_bounds.width(), b.model.state.source_width), original);
     });
     h.release(start);
     h.runtime.scene_mut().update(
@@ -550,8 +550,8 @@ fn splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag() {
         },
     );
     h.browser(|b| {
-        assert!(b.splitter_drag.is_none());
-        assert_eq!(b.state.source_width, original.1);
+        assert!(!b.gesture.is_dragging_splitter());
+        assert_eq!(b.model.state.source_width, original.1);
     });
 }
 
@@ -566,7 +566,7 @@ fn current_browser_preferences_round_trip_default_optional_fields_and_reject_inv
     let json = serde_json::to_string(&state).unwrap();
     browser.restore(&serde_json::from_str(&json).unwrap());
     browser.layout(Vec2::new(20.0, 30.0), Vec2::new(840.0, 360.0));
-    assert_eq!(browser.source_bounds.width(), 315.0);
+    assert_eq!(browser.geometry.source_bounds.width(), 315.0);
     let mut omitted = serde_json::to_value(&state).unwrap();
     omitted.as_object_mut().unwrap().remove("source_width");
     omitted.as_object_mut().unwrap().remove("selected_entries");
@@ -575,27 +575,27 @@ fn current_browser_preferences_round_trip_default_optional_fields_and_reject_inv
     assert!(omitted.selected_entries.is_empty());
     browser.restore(&omitted);
     browser.layout(Vec2::ZERO, Vec2::new(840.0, 360.0));
-    assert_eq!(browser.source_bounds.width(), browser.style.source_width);
+    assert_eq!(browser.geometry.source_bounds.width(), browser.style.style.source_width);
     browser.restore(&ProjectBrowserState {
         source_width: Some(f32::NAN),
         ..omitted
     });
     assert_eq!(browser.snapshot().source_width, None);
     browser.layout(Vec2::ZERO, Vec2::new(4.0, 10.0));
-    assert!(browser.source_bounds.width() >= 0.0 && browser.source_bounds.height() >= 0.0);
-    assert!(browser.asset_bounds.width() >= 0.0 && browser.asset_bounds.height() >= 0.0);
-    assert!(browser.asset_bounds.max.x <= browser.bounds.max.x);
+    assert!(browser.geometry.source_bounds.width() >= 0.0 && browser.geometry.source_bounds.height() >= 0.0);
+    assert!(browser.geometry.asset_bounds.width() >= 0.0 && browser.geometry.asset_bounds.height() >= 0.0);
+    assert!(browser.geometry.asset_bounds.max.x <= browser.geometry.bounds.max.x);
 }
 
 #[test]
 fn long_names_keep_full_identity_but_fit_the_visible_name_slot() {
     let h = Harness::new(ProjectBrowserViewMode::List);
     h.browser(|b| {
-        assert!(b.source_tree().bounds().width() <= b.source_tree_scroll.viewport_rect().width());
+        assert!(b.source_tree().bounds().width() <= b.panes.source_tree_scroll.viewport_rect().width());
         let key = tree_ui_key(DEFAULT_SOURCE_ID, "entry-000");
         let label = b.source_tree().label_bounds_for_key(&key).unwrap();
-        assert!(label.max.x <= b.source_tree_scroll.viewport_rect().max.x);
-        assert!(b.sources[DEFAULT_SOURCE_ID].items["entry-000"].label.len() > 40);
+        assert!(label.max.x <= b.panes.source_tree_scroll.viewport_rect().max.x);
+        assert!(b.model.sources[DEFAULT_SOURCE_ID].items["entry-000"].label.len() > 40);
     });
     let mut font = eui::FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);

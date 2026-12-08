@@ -1,3 +1,4 @@
+use crate::widgets::widget::BoundedSemanticsWidget;
 use super::*;
 
 fn item(label: impl Into<String>) -> BreadcrumbItem {

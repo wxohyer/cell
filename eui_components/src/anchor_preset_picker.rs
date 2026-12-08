@@ -1,4 +1,5 @@
 //! Presentation-only anchor presets; the author frontend owns conversion and commands.
+use eui::WidgetSurface;
 use eui::{
     EventContext, OverlayDescriptor, OverlayDismissReason, OverlayKind, PointerButton,
     PointerEventKind, Renderer, StrokeStyle, UiActionKind, UiActionValue, UiEvent, UiEventKind,
@@ -291,36 +292,8 @@ impl Widget for AnchorPresetPickerWidget {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(164., 30.)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, bounds: Rect) {
-        if self.bounds != bounds {
-            self.bounds = bounds;
-            self.dirty = true;
-        }
-    }
-    fn is_focusable(&self) -> bool {
-        self.enabled
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        eui::WidgetSemantics {
-            role: eui::SemanticsRole::Button,
-            label: Some("锚点预设".into()),
-            description: Some(format!(
-                "当前：{}；三列四行，九点或拉伸锚点预设",
-                self.value
-            )),
-            expanded: Some(self.open),
-            read_only: !self.enabled,
-            ..Default::default()
-        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target || !self.enabled {
@@ -431,27 +404,6 @@ impl Widget for AnchorPresetPickerWidget {
         ctx.request_paint();
         ctx.stop_propagation();
     }
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        let next = AnchorPresetPicker::bounds(self.bounds, viewport);
-        if self.popup != next {
-            self.popup = next;
-            self.dirty = true;
-        }
-    }
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.open
-            .then(|| OverlayDescriptor::popup(OverlayKind::CustomPopup, self.popup))
-    }
-    fn overlay_escapes_parent_clip(&self) -> bool {
-        true
-    }
-    fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
-        if !self.open {
-            return None;
-        }
-        self.set_open(false);
-        Some(WidgetUpdate::default())
-    }
     fn render(&self, renderer: &mut Renderer) {
         let colors = self.theme.palette;
         renderer.draw_rounded_rect(
@@ -511,20 +463,6 @@ impl Widget for AnchorPresetPickerWidget {
             StrokeStyle::new(colors.muted, 1.),
         );
     }
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        if self.open {
-            AnchorPresetPicker::paint_state(
-                renderer,
-                self.popup,
-                self.selected_index(),
-                Some(self.highlighted),
-                &self.theme,
-            );
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.dirty {
             eui::WidgetInvalidation::Paint
@@ -544,6 +482,92 @@ impl Widget for AnchorPresetPickerWidget {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if self.enabled { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: eui::layout::LayoutSupport::Slot,
+            enabled: self.enabled,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for AnchorPresetPickerWidget {
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        let next = AnchorPresetPicker::bounds(self.bounds, viewport);
+        if self.popup != next {
+            self.popup = next;
+            self.dirty = true;
+        }
+    }
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.open
+            .then(|| OverlayDescriptor::popup(OverlayKind::CustomPopup, self.popup))
+    }
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
+    fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        self.set_open(false);
+        Some(WidgetUpdate::default())
+    }
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if self.open {
+            AnchorPresetPicker::paint_state(
+                renderer,
+                self.popup,
+                self.selected_index(),
+                Some(self.highlighted),
+                &self.theme,
+            );
+        }
+    }
+}
+
+impl eui::BoundedSemanticsWidget for AnchorPresetPickerWidget {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: eui::SemanticsRole::Button,
+            label: Some("锚点预设".into()),
+            description: Some(format!(
+                "当前：{}；三列四行，九点或拉伸锚点预设",
+                self.value
+            )),
+            expanded: Some(self.open),
+            read_only: !self.enabled,
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::WidgetSurface for AnchorPresetPickerWidget {
+    fn arrange_in_slot(&mut self, bounds: Rect) {
+        if self.bounds != bounds {
+            self.bounds = bounds;
+            self.dirty = true;
+        }
     }
 }
 

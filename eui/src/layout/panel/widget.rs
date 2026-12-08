@@ -863,13 +863,6 @@ impl Widget for Panel {
         self.render_scrollbar(renderer, &self.horizontal_scrollbar);
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.children.iter().any(|child| child.is_dirty())
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -898,28 +891,6 @@ impl Widget for Panel {
         for child in &mut self.children {
             visitor(child.as_mut());
         }
-    }
-
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.viewport_rect())
-    }
-
-    fn children_translation(&self) -> Vec2 {
-        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
-    }
-
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.vertical_scrollbar.captures_pointer_at(position)
-            || self.horizontal_scrollbar.captures_pointer_at(position)
-    }
-
-    fn accepts_wheel_input(&self) -> bool {
-        (self.viewport.width() > f32::EPSILON && self.horizontal.max_scroll > f32::EPSILON)
-            || (self.viewport.height() > f32::EPSILON && self.vertical.max_scroll > f32::EPSILON)
-    }
-
-    fn handle_scroll(&mut self, delta: Vec2) -> bool {
-        self.scroll_by(delta)
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -955,6 +926,36 @@ impl Widget for Panel {
             return;
         }
         self.handle_pointer_event(ctx, *pointer);
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Panel {
+    fn children_translation(&self) -> Vec2 {
+        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.vertical_scrollbar.captures_pointer_at(position)
+            || self.horizontal_scrollbar.captures_pointer_at(position)
+    }
+
+    fn accepts_wheel_input(&self) -> bool {
+        (self.viewport.width() > f32::EPSILON && self.horizontal.max_scroll > f32::EPSILON)
+            || (self.viewport.height() > f32::EPSILON && self.vertical.max_scroll > f32::EPSILON)
+    }
+
+    fn handle_scroll(&mut self, delta: Vec2) -> bool {
+        self.scroll_by(delta)
     }
 }
 

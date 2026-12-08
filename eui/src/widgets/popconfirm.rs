@@ -175,25 +175,15 @@ impl Widget for Popconfirm {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.message.clone())
-    }
-
-    fn visibility(&self) -> WidgetVisibility {
-        if self.visible {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if !self.visible || ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
             return;
         }
         match &event.kind {
-            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
-            }
+            UiEventKind::Frame { .. }
+            | UiEventKind::Zoom { .. }
+            | UiEventKind::KeyState { .. }
+            | UiEventKind::Modifiers(_) => {}
             UiEventKind::Pointer(pointer) => match pointer.kind {
                 PointerEventKind::Down => ctx.capture_pointer(),
                 PointerEventKind::Up => {
@@ -229,10 +219,6 @@ impl Widget for Popconfirm {
             | UiEventKind::Focus(_)
             | UiEventKind::Command(_) => {}
         }
-    }
-
-    fn is_focusable(&self) -> bool {
-        self.visible
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -285,6 +271,55 @@ impl Widget for Popconfirm {
         self.draw_button(renderer, self.confirm_bounds, &self.confirm_text, true);
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(PopconfirmStyle::from_theme(theme));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.visible { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            visibility: {
+
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Popconfirm {
+
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.visible.then_some(super::overlay::OverlayDescriptor {
             kind: super::overlay::OverlayKind::Popconfirm,
@@ -305,28 +340,12 @@ impl Widget for Popconfirm {
             WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed))
         })
     }
+}
 
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
+impl crate::widgets::widget::BoundedSemanticsWidget for Popconfirm {
 
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(PopconfirmStyle::from_theme(theme));
-        }
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.message.clone())
     }
 }
 

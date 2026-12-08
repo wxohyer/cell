@@ -1,5 +1,6 @@
 //! 只读进度展示；配置、动画与绘制分层，数值更新不产生 Action 或作品命令。
 
+use crate::widgets::widget::WidgetSurface;
 mod config;
 mod render;
 mod state;
@@ -13,9 +14,9 @@ use uuid::Uuid;
 use super::slider::SliderStyle;
 use super::widget::{
     EventContext, PointerEventKind, SemanticsRole, UiEvent, UiEventKind, UiEventPhase,
-    UiFocusEventKind, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+    UiFocusEventKind, Widget, WidgetId, WidgetSemantics,
 };
-use crate::{motion::MotionTheme, renderer::Renderer, style::Theme};
+use crate::{renderer::Renderer, style::Theme};
 use state::ProgressMotion;
 
 const DEFAULT_LINE_SIZE: Vec2 = Vec2::new(200.0, 22.0);
@@ -396,51 +397,8 @@ impl Widget for ProgressBar {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("unlimited built-in semantics")
-    }
-
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::ProgressIndicator,
-            value: Some(budget.copy_text(&format!("{:.0}%", self.percent()))?),
-            label: self
-                .config
-                .info_text
-                .as_deref()
-                .map(|text| budget.copy_text(text))
-                .transpose()?,
-            description: Some(budget.copy_text(match self.effective_status() {
-                ProgressStatus::Exception => "异常",
-                ProgressStatus::Success => "完成",
-                ProgressStatus::Active => "进行中",
-                _ => "进度",
-            })?),
-            read_only: true,
-            ..WidgetSemantics::default()
-        })
-    }
-
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-
     fn preferred_size(&self) -> Vec2 {
         self.natural_size()
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if valid_rect(rect) && self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -464,6 +422,18 @@ impl Widget for ProgressBar {
 
     fn handle_event(&mut self, context: &mut EventContext<'_>, event: &UiEvent) {
         if context.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            if self.motion.advance(
+                self.progress(),
+                self.active(),
+                self.config.animate,
+                *delta_seconds,
+                context.motion_theme(),
+            ) {
+                self.dirty = true;
+            }
             return;
         }
         let before = self.tooltip_hovered;
@@ -495,62 +465,11 @@ impl Widget for ProgressBar {
             context.request_paint();
         }
     }
-
-    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
-        self.tooltip_visible()
-            .then(|| super::overlay::OverlayDescriptor {
-                kind: super::overlay::OverlayKind::CustomTransient,
-                bounds: self.tooltip_rect(),
-                pointer_policy: super::overlay::OverlayPointerPolicy::PassThrough,
-                dismiss_policy: super::overlay::OverlayDismissPolicy::MANUAL,
-                focus_scope: false,
-                portal: false,
-                creates_stacking_context: false,
-            })
-    }
-
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        if valid_rect(viewport) && self.tooltip_viewport != viewport {
-            self.tooltip_viewport = viewport;
-            if self.tooltip_visible() {
-                self.dirty = true;
-            }
-        }
-    }
-
-    fn overlay_escapes_parent_clip(&self) -> bool {
-        true
-    }
-
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        self.render_tooltip(renderer);
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, theme: MotionTheme) -> WidgetUpdate {
-        if self.motion.advance(
-            self.progress(),
-            self.active(),
-            self.config.animate,
-            delta_seconds,
-            theme,
-        ) {
-            self.dirty = true;
-        }
-        WidgetUpdate::default()
-    }
-
-    fn needs_frame(&self) -> bool {
-        self.motion
-            .needs_frame(self.progress(), self.active(), self.config.animate)
-    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -583,6 +502,115 @@ impl Widget for ProgressBar {
         self.dirty |= self.motion.apply_theme(self.progress(), theme.motion);
         if self.theme_managed {
             self.apply_resolved_style(ProgressBarStyle::from_theme(theme));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: {
+
+        self.motion
+            .needs_frame(self.progress(), self.active(), self.config.animate)
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for ProgressBar {
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.tooltip_visible()
+            .then(|| super::overlay::OverlayDescriptor {
+                kind: super::overlay::OverlayKind::CustomTransient,
+                bounds: self.tooltip_rect(),
+                pointer_policy: super::overlay::OverlayPointerPolicy::PassThrough,
+                dismiss_policy: super::overlay::OverlayDismissPolicy::MANUAL,
+                focus_scope: false,
+                portal: false,
+                creates_stacking_context: false,
+            })
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if valid_rect(viewport) && self.tooltip_viewport != viewport {
+            self.tooltip_viewport = viewport;
+            if self.tooltip_visible() {
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render_tooltip(renderer);
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for ProgressBar {
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::ProgressIndicator,
+            value: Some(budget.copy_text(&format!("{:.0}%", self.percent()))?),
+            label: self
+                .config
+                .info_text
+                .as_deref()
+                .map(|text| budget.copy_text(text))
+                .transpose()?,
+            description: Some(budget.copy_text(match self.effective_status() {
+                ProgressStatus::Exception => "异常",
+                ProgressStatus::Success => "完成",
+                ProgressStatus::Active => "进行中",
+                _ => "进度",
+            })?),
+            read_only: true,
+            ..WidgetSemantics::default()
+        })
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for ProgressBar {
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if valid_rect(rect) && self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
         }
     }
 }

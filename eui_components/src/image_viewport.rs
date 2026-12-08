@@ -1,7 +1,8 @@
 //! A focusable, captured-input surface over a host-owned image. No camera or resource ownership.
 
+use eui::WidgetExt;
 use cell_graphics::paint_image::ExternalImageId;
-use eui::layout::{LayoutSupport, MeasureInput};
+use eui::layout::MeasureInput;
 use eui::widgets::UiPropertyValue;
 use eui::{
     EventContext, ExternalImage, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind,
@@ -440,18 +441,6 @@ impl Widget for ImageViewport {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.image.layout(origin, max_size);
     }
-    fn arrange(&mut self, rect: Rect) {
-        self.image.arrange(rect);
-    }
-    fn layout_support(&self) -> LayoutSupport {
-        self.image.layout_support()
-    }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.image.measure_with(input)
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.image.arrange_in_slot(rect);
-    }
     fn bounds(&self) -> Rect {
         self.image.bounds()
     }
@@ -478,9 +467,6 @@ impl Widget for ImageViewport {
             renderer.pop_clip();
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.image_fit_dirty || self.image.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         match self.image.invalidation() {
             WidgetInvalidation::Clean if self.image_fit_dirty => WidgetInvalidation::Paint,
@@ -490,21 +476,6 @@ impl Widget for ImageViewport {
     fn mark_clean(&mut self) {
         self.image.mark_clean();
         self.image_fit_dirty = false;
-    }
-    fn focus_policy(&self) -> FocusPolicy {
-        FocusPolicy::Strong
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        // EUI has no Image role. A generic interactive surface avoids misrepresenting it as a button.
-        WidgetSemantics {
-            label: (!self.alt().is_empty()).then(|| self.alt().to_owned()),
-            description: Some(
-                "Image viewport. Drag to interact; Enter or Space to activate; Escape to cancel."
-                    .into(),
-            ),
-            actions: vec![SemanticsActionKind::Focus, SemanticsActionKind::Activate],
-            ..Default::default()
-        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {
@@ -662,6 +633,52 @@ impl Widget for ImageViewport {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: FocusPolicy::Strong,
+            layout_support: self.image.layout_support(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ImageViewport {
+    fn semantics(&self) -> WidgetSemantics {
+        // EUI has no Image role. A generic interactive surface avoids misrepresenting it as a button.
+        WidgetSemantics {
+            label: (!self.alt().is_empty()).then(|| self.alt().to_owned()),
+            description: Some(
+                "Image viewport. Drag to interact; Enter or Space to activate; Escape to cancel."
+                    .into(),
+            ),
+            actions: vec![SemanticsActionKind::Focus, SemanticsActionKind::Activate],
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::WidgetSurface for ImageViewport {
+    fn arrange(&mut self, rect: Rect) {
+        self.image.arrange(rect);
+    }
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.image.measure_with(input)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.image.arrange_in_slot(rect);
+    }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -670,6 +687,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use eui::WidgetSurface;
 
     #[test]
     fn fixed_image_fit_preserves_viewport_layout_and_only_invalidates_paint() {
@@ -702,6 +720,7 @@ mod tests {
     }
     use super::*;
     use cell_graphics::paint_image::{EXTERNAL_IMAGE_MODE, PaintImage};
+    use eui::layout::LayoutSupport;
     use eui::{FontAtlas, PointerState, UiInput, UiScene};
     use math::Color32;
 

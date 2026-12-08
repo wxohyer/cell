@@ -1,3 +1,4 @@
+use eui::WidgetSurface;
 use super::*;
 use crate::ProjectExplorerCapabilities;
 use eui::{PointerState, UiInput, UiModifiers, UiScene};
@@ -23,12 +24,12 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
     browser.set_creation_availability("project", states.clone());
     assert!(browser.creation_availability_matches("project", &states));
     browser.open_context_menu(target.clone(), Vec2::ZERO);
-    assert!(browser.context_menu.is_visible());
+    assert!(browser.context.menu.is_visible());
     let create = browser
-        .context_menu
+        .context.menu
         .items()
         .iter()
-        .find(|item| item.id == browser.context_create)
+        .find(|item| item.id == browser.context.create)
         .unwrap();
     assert_eq!(create.children.len(), 6);
     assert!(create.children.iter().all(|item| item.icon.is_some()));
@@ -38,17 +39,17 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         2
     );
     assert!(create.children[4].label.starts_with("创建渲染配方"));
-    let menu = browser.context_menu.id();
+    let menu = browser.context.menu.id();
     let action = |id| {
         UiAction::new(menu, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
             index: 0,
             key: Some(UiSelectionKey::StableId(id)),
         })
     };
-    let disabled = action(browser.context_create_items[2]);
+    let disabled = action(browser.context.create_items[2]);
     assert!(browser.actions_from_ui(&disabled).is_empty());
     browser.open_context_menu(target.clone(), Vec2::ZERO);
-    let enabled = action(browser.context_create_items[1]);
+    let enabled = action(browser.context.create_items[1]);
     assert_eq!(
         browser.actions_from_ui(&enabled),
         vec![ProjectBrowserAction::CreateAsset {
@@ -63,7 +64,7 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         },
         Vec2::ZERO,
     );
-    let directory = action(browser.context_create_folder);
+    let directory = action(browser.context.create_folder);
     assert_eq!(
         browser.actions_from_ui(&directory),
         vec![ProjectBrowserAction::Explorer {
@@ -74,9 +75,9 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         }]
     );
     browser.open_context_menu(target, Vec2::ZERO);
-    let old = action(browser.context_create_items[1]);
+    let old = action(browser.context.create_items[1]);
     browser.set_creation_availability("project", Vec::new());
-    assert!(!browser.context_menu.is_visible());
+    assert!(!browser.context.menu.is_visible());
     assert!(browser.actions_from_ui(&old).is_empty());
 }
 
@@ -94,10 +95,10 @@ fn file_manager_reveal_is_host_scoped_readonly_and_keeps_multiselection() {
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
     assert!(
         !browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .any(|item| item.id == browser.context_reveal)
+            .any(|item| item.id == browser.context.reveal)
     );
     browser.set_file_manager_host("project", Some("Show in Finder"), 7);
     let mut readonly = model();
@@ -107,24 +108,24 @@ fn file_manager_reveal_is_host_scoped_readonly_and_keeps_multiselection() {
         item.capabilities.delete = false;
     }
     browser.set_model(readonly).unwrap();
-    browser.state.selected_entry = Some(entry("robot"));
-    browser.state.selected_entries = vec![entry("robot"), entry("materials")];
-    let selection = browser.state.selected_entries.clone();
+    browser.model.state.selected_entry = Some(entry("robot"));
+    browser.model.state.selected_entries = vec![entry("robot"), entry("materials")];
+    let selection = browser.model.state.selected_entries.clone();
     for key in ["root", "assets", "robot"] {
         browser.open_context_menu(entry(key), Vec2::ZERO);
         assert!(
             browser
-                .context_menu
+                .context.menu
                 .items()
                 .iter()
-                .any(|item| item.id == browser.context_reveal
+                .any(|item| item.id == browser.context.reveal
                     && item.enabled
                     && item.label == "Show in Finder")
         );
-        let input = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+        let input = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
             .with_value(UiActionValue::Selection {
                 index: 0,
-                key: Some(UiSelectionKey::StableId(browser.context_reveal)),
+                key: Some(UiSelectionKey::StableId(browser.context.reveal)),
             });
         assert_eq!(
             browser.actions_from_ui(&input),
@@ -135,16 +136,16 @@ fn file_manager_reveal_is_host_scoped_readonly_and_keeps_multiselection() {
                 host_generation: 7
             }]
         );
-        assert_eq!(browser.state.selected_entries, selection);
+        assert_eq!(browser.model.state.selected_entries, selection);
     }
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
-    let stale = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+    let stale = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
         .with_value(UiActionValue::Selection {
             index: 0,
-            key: Some(UiSelectionKey::StableId(browser.context_reveal)),
+            key: Some(UiSelectionKey::StableId(browser.context.reveal)),
         });
     browser.set_file_manager_host("project", Some("Show in Finder"), 8);
-    assert!(!browser.context_menu.is_visible());
+    assert!(!browser.context.menu.is_visible());
     assert!(browser.actions_from_ui(&stale).is_empty());
     browser.set_file_manager_host("project", None, 9);
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
@@ -164,14 +165,14 @@ fn file_manager_reveal_retires_menu_after_source_generation_changes() {
         },
         Vec2::ZERO,
     );
-    let input = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+    let input = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
         .with_value(UiActionValue::Selection {
             index: 0,
-            key: Some(UiSelectionKey::StableId(browser.context_reveal)),
+            key: Some(UiSelectionKey::StableId(browser.context.reveal)),
         });
     current.generation += 1;
     browser.set_model(current).unwrap();
-    assert!(!browser.context_menu.is_visible());
+    assert!(!browser.context.menu.is_visible());
     assert!(browser.actions_from_ui(&input).is_empty());
 }
 
@@ -349,7 +350,7 @@ fn decoding_browser_intent_does_not_mutate_state() {
         source_id: DEFAULT_SOURCE_ID.into(),
         entry_key: "assets".into(),
     });
-    let before = browser.state.clone();
+    let before = browser.model.state.clone();
     let action = UiAction::new(browser.asset_view_id(), UiActionKind::SelectionChanged).with_value(
         UiActionValue::Selection {
             index: 1,
@@ -357,13 +358,13 @@ fn decoding_browser_intent_does_not_mutate_state() {
         },
     );
     let intent = browser.intent_from_ui(&action).unwrap();
-    assert_eq!(browser.state, before);
+    assert_eq!(browser.model.state, before);
     let effects = browser.reduce_intent(intent);
     assert!(matches!(&effects[0], ProjectBrowserAction::Explorer {
         source_id, action: ProjectExplorerAction::Select { key },
     } if source_id == "project" && key == "robot"));
     assert_eq!(
-        browser.state.selected_entry.as_ref().unwrap().entry_key,
+        browser.model.state.selected_entry.as_ref().unwrap().entry_key,
         "robot"
     );
 }
@@ -373,7 +374,7 @@ fn reducer_rejects_stale_source_and_rename_targets() {
     use super::intents::{BrowserIntent, EntryGesture};
     let mut browser = ProjectBrowser::new();
     browser.set_model(model()).unwrap();
-    let before = browser.state.clone();
+    let before = browser.model.state.clone();
     assert!(
         browser
             .reduce_intent(BrowserIntent::AssetEntry {
@@ -386,7 +387,7 @@ fn reducer_rejects_stale_source_and_rename_targets() {
             })
             .is_empty()
     );
-    assert_eq!(browser.state, before);
+    assert_eq!(browser.model.state, before);
     let target = ProjectBrowserEntryRef {
         source_id: "project".into(),
         entry_key: "robot".into(),
@@ -857,7 +858,7 @@ fn read_only_project_model_disables_source_mutation_and_import() {
         source_id: DEFAULT_SOURCE_ID.into(),
         entry_key: "assets".into(),
     });
-    browser.state.selected_entry = Some(ProjectBrowserEntryRef {
+    browser.model.state.selected_entry = Some(ProjectBrowserEntryRef {
         source_id: DEFAULT_SOURCE_ID.into(),
         entry_key: "robot".into(),
     });
@@ -970,7 +971,7 @@ fn reserved_project_identity_and_tree_keys_cannot_cross_sources() {
             },
         ])
         .unwrap();
-    assert_eq!(browser.tree_entries.len(), 2);
+    assert_eq!(browser.model.tree_entries.len(), 2);
     assert_eq!(
         browser
             .source_tree()
@@ -1128,17 +1129,17 @@ fn rename_context_menu_and_immediate_delete_emit_complete_actions() {
         })
     ));
 
-    browser.context_pointer = Some(Vec2::new(80.0, 80.0));
+    browser.context.pointer = Some(Vec2::new(80.0, 80.0));
     let context = UiAction::new(browser.asset_view_id(), UiActionKind::ContextRequested)
         .with_value(UiActionValue::Selection {
             index: 1,
             key: Some(UiSelectionKey::Text("robot".into())),
         });
     browser.actions_from_ui(&context);
-    assert!(browser.context_menu.is_visible());
+    assert!(browser.context.menu.is_visible());
     assert_eq!(
         browser
-            .context_target
+            .context.target
             .as_ref()
             .map(|entry| entry.entry_key.as_str()),
         Some("robot")
@@ -1163,18 +1164,18 @@ fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
             ))),
         });
     browser.actions_from_ui(&context);
-    assert_eq!(browser.context_target, Some(folder.clone()));
+    assert_eq!(browser.context.target, Some(folder.clone()));
     assert!(
         browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .any(|item| { item.id == browser.context_import_3d && item.enabled })
+            .any(|item| { item.id == browser.context.import_3d && item.enabled })
     );
-    let import = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+    let import = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
         .with_value(UiActionValue::Selection {
             index: 0,
-            key: Some(UiSelectionKey::StableId(browser.context_import_3d)),
+            key: Some(UiSelectionKey::StableId(browser.context.import_3d)),
         });
     assert_eq!(
         browser.actions_from_ui(&import),
@@ -1190,10 +1191,10 @@ fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
     browser.open_context_menu(model_entry, Vec2::new(80.0, 80.0));
     assert!(
         !browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .any(|item| item.id == browser.context_import_3d)
+            .any(|item| item.id == browser.context.import_3d)
     );
     assert!(browser.actions_from_ui(&import).is_empty());
 
@@ -1218,10 +1219,10 @@ fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
     );
     assert!(
         !browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .any(|item| item.id == browser.context_import_3d)
+            .any(|item| item.id == browser.context.import_3d)
     );
 }
 
@@ -1235,7 +1236,7 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
         entry_key: key.into(),
     };
     let menu_action = |browser: &ProjectBrowser, id| {
-        UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged).with_value(
+        UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged).with_value(
             UiActionValue::Selection {
                 index: 0,
                 key: Some(UiSelectionKey::StableId(id)),
@@ -1248,7 +1249,7 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
         ("root", "root"),
     ] {
         browser.open_context_menu(entry(key), Vec2::ZERO);
-        let import = menu_action(&browser, browser.context_import_package);
+        let import = menu_action(&browser, browser.context.import_package);
         assert_eq!(
             browser.actions_from_ui(&import),
             vec![ProjectBrowserAction::ImportPackage {
@@ -1262,26 +1263,26 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
     assert!(
         !browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .find(|item| item.id == browser.context_import_package)
+            .find(|item| item.id == browser.context.import_package)
             .unwrap()
             .enabled
     );
     assert!(
         browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .find(|item| item.id == browser.context_export_package)
+            .find(|item| item.id == browser.context.export_package)
             .unwrap()
             .enabled
     );
-    let import = menu_action(&browser, browser.context_import_package);
+    let import = menu_action(&browser, browser.context.import_package);
     assert!(browser.actions_from_ui(&import).is_empty());
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
-    let export = menu_action(&browser, browser.context_export_package);
+    let export = menu_action(&browser, browser.context.export_package);
     assert_eq!(
         browser.actions_from_ui(&export),
         vec![ProjectBrowserAction::ExportPackage {
@@ -1303,15 +1304,15 @@ fn package_export_freezes_selection_and_rejects_stale_or_mixed_sources() {
         source_id: DEFAULT_SOURCE_ID.into(),
         entry_key: key.into(),
     };
-    let export = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+    let export = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
         .with_value(UiActionValue::Selection {
             index: 0,
-            key: Some(UiSelectionKey::StableId(browser.context_export_package)),
+            key: Some(UiSelectionKey::StableId(browser.context.export_package)),
         });
     let entries = vec![entry("robot"), entry("materials")];
-    browser.state.selected_entries = entries.clone();
+    browser.model.state.selected_entries = entries.clone();
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
-    browser.state.selected_entries = vec![entry("stone")];
+    browser.model.state.selected_entries = vec![entry("stone")];
     assert_eq!(
         browser.actions_from_ui(&export),
         vec![ProjectBrowserAction::ExportPackage {
@@ -1319,17 +1320,17 @@ fn package_export_freezes_selection_and_rejects_stale_or_mixed_sources() {
         }]
     );
 
-    browser.state.selected_entries = entries;
+    browser.model.state.selected_entries = entries;
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
     browser
-        .sources
+        .model.sources
         .get_mut(DEFAULT_SOURCE_ID)
         .unwrap()
         .items
         .remove("materials");
     assert!(browser.actions_from_ui(&export).is_empty());
 
-    browser.state.selected_entries = vec![
+    browser.model.state.selected_entries = vec![
         entry("robot"),
         ProjectBrowserEntryRef {
             source_id: "library".into(),
@@ -1391,7 +1392,7 @@ fn scene_routes_pointer_selection_to_the_asset_view() {
             (
                 (bounds.min + bounds.max) * 0.5,
                 browser.asset_view().bounds(),
-                browser.asset_scroll.viewport_rect(),
+                browser.panes.asset_scroll.viewport_rect(),
             )
         })
         .unwrap();
@@ -1489,14 +1490,14 @@ fn breadcrumb_routes_through_scene_and_preserves_navigation_history() {
     });
     browser.set_source_tree_visible(false);
     let id = browser.id();
-    let breadcrumb_id = browser.breadcrumb.id();
+    let breadcrumb_id = browser.panes.breadcrumb.id();
     let mut scene = UiScene::new(browser);
     let size = Vec2::new(900.0, 320.0);
     scene.update(size, UiInput::default());
     let bounds = scene
         .with_widget(id, |widget| {
             let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-            browser.breadcrumb.item_bounds(1).unwrap()
+            browser.panes.breadcrumb.item_bounds(1).unwrap()
         })
         .unwrap();
     let position = (bounds.min + bounds.max) * 0.5;
@@ -1557,7 +1558,7 @@ fn breadcrumb_rejects_stale_path_keys_and_ignores_action_index() {
     });
     browser.layout(Vec2::ZERO, Vec2::new(900.0, 320.0));
     let action = |entry: &str| {
-        UiAction::new(browser.breadcrumb.id(), UiActionKind::Activated).with_value(
+        UiAction::new(browser.panes.breadcrumb.id(), UiActionKind::Activated).with_value(
             UiActionValue::Selection {
                 index: usize::MAX,
                 key: Some(UiSelectionKey::Text(tree_ui_key("project", entry))),
@@ -1571,7 +1572,7 @@ fn breadcrumb_rejects_stale_path_keys_and_ignores_action_index() {
     let before = browser.snapshot();
     assert!(browser.actions_from_ui(&stale).is_empty());
     assert_eq!(browser.snapshot(), before);
-    let foreign = UiAction::new(browser.breadcrumb.id(), UiActionKind::Activated).with_value(
+    let foreign = UiAction::new(browser.panes.breadcrumb.id(), UiActionKind::Activated).with_value(
         UiActionValue::Selection {
             index: 0,
             key: Some(UiSelectionKey::Text(tree_ui_key("library", "root"))),
@@ -1629,10 +1630,10 @@ fn delete_context_menu_is_immediate_for_assets_and_folders_and_rejects_readonly(
             entry_key: key.into(),
         };
         browser.open_context_menu(target, Vec2::ZERO);
-        let input = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+        let input = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
             .with_value(UiActionValue::Selection {
                 index: 0,
-                key: Some(UiSelectionKey::StableId(browser.context_delete)),
+                key: Some(UiSelectionKey::StableId(browser.context.delete)),
             });
         let actions = browser.actions_from_ui(&input);
         assert_eq!(
@@ -1645,7 +1646,7 @@ fn delete_context_menu_is_immediate_for_assets_and_folders_and_rejects_readonly(
                 ProjectBrowserAction::StateChanged,
             ]
         );
-        assert!(!browser.context_menu.is_visible());
+        assert!(!browser.context.menu.is_visible());
         assert!(
             browser.actions_from_ui(&input).is_empty(),
             "closed menu cannot replay deletion"
@@ -1666,10 +1667,10 @@ fn delete_context_menu_is_immediate_for_assets_and_folders_and_rejects_readonly(
     );
     assert!(
         !browser
-            .context_menu
+            .context.menu
             .items()
             .iter()
-            .find(|item| item.id == browser.context_delete)
+            .find(|item| item.id == browser.context.delete)
             .unwrap()
             .enabled
     );

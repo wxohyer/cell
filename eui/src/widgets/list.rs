@@ -514,20 +514,16 @@ impl Widget for ListView {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::List,
-            selected: Some(self.selected.is_some()),
-            ..WidgetSemantics::default()
-        }
-    }
-
     fn handle_event(
         &mut self,
         ctx: &mut super::widget::EventContext<'_>,
         event: &super::widget::UiEvent,
     ) {
         use super::widget::{PointerButton, PointerEventKind, UiEventKind, UiEventPhase, UiKey};
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            self.advance_motion(*delta_seconds, ctx.motion_theme());
+            return;
+        }
         if matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel)
             || matches!(&event.kind, UiEventKind::Key(key) if key.key == UiKey::Escape)
         {
@@ -577,115 +573,12 @@ impl Widget for ListView {
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            let output = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(output);
             if handled_key {
                 ctx.stop_propagation();
             }
         }
-    }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        self.items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                Some(crate::SemanticsNode {
-                    id: item.id,
-                    owner: self.id,
-                    clips_children: false,
-                    bounds: *self.item_bounds.get(index)?,
-                    enabled: self.enabled && item.enabled,
-                    focused: self.focused && self.focused_item == Some(item.id),
-                    semantics: WidgetSemantics {
-                        role: SemanticsRole::ListItem,
-                        label: Some(item.label.clone()),
-                        description: item.secondary.clone(),
-                        selected: Some(self.selected == Some(index)),
-                        actions: if self.enabled && item.enabled {
-                            let mut actions = vec![
-                                crate::SemanticsActionKind::Focus,
-                                crate::SemanticsActionKind::Activate,
-                            ];
-                            if item.menu {
-                                actions.push(crate::SemanticsActionKind::ShowContextMenu);
-                            }
-                            actions
-                        } else {
-                            Vec::new()
-                        },
-                        ..Default::default()
-                    },
-                    children: Vec::new(),
-                })
-            })
-            .collect()
-    }
-
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if !self.enabled {
-            return None;
-        }
-        let index = self
-            .items
-            .iter()
-            .position(|item| item.id == target && item.enabled)?;
-        if *action == crate::SemanticsAction::ShowContextMenu && self.items[index].menu {
-            return Some(self.event_update(ListViewEvent {
-                menu_requested: Some(target),
-                ..Default::default()
-            }));
-        }
-        if !matches!(
-            action,
-            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
-        ) {
-            return None;
-        }
-        self.focused = true;
-        self.focused_item = Some(target);
-        self.dirty = true;
-        if *action == crate::SemanticsAction::Focus {
-            return Some(WidgetUpdate::default());
-        }
-        let mut event = ListViewEvent {
-            activated: Some(target),
-            ..Default::default()
-        };
-        if self.selected != Some(index) {
-            self.selected = Some(index);
-            event.selection_changed = true;
-            event.selected = Some(target);
-        }
-        Some(self.event_update(event))
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
-        WidgetUpdate::default()
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = ListView::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        self.event_update(event)
-    }
-
-    fn is_focusable(&self) -> bool {
-        self.enabled && self.items.iter().any(|item| item.enabled)
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -851,10 +744,6 @@ impl Widget for ListView {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -870,10 +759,6 @@ impl Widget for ListView {
         }
     }
 
-    fn needs_frame(&self) -> bool {
-        self.motion.is_active()
-    }
-
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.apply_resolved_style(ListViewStyle::from_theme(theme));
@@ -886,6 +771,110 @@ impl Widget for ListView {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            needs_frame: self.motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for ListView {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::List,
+            selected: Some(self.selected.is_some()),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                Some(crate::SemanticsNode {
+                    id: item.id,
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: *self.item_bounds.get(index)?,
+                    enabled: self.enabled && item.enabled,
+                    focused: self.focused && self.focused_item == Some(item.id),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::ListItem,
+                        label: Some(item.label.clone()),
+                        description: item.secondary.clone(),
+                        selected: Some(self.selected == Some(index)),
+                        actions: if self.enabled && item.enabled {
+                            let mut actions = vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ];
+                            if item.menu {
+                                actions.push(crate::SemanticsActionKind::ShowContextMenu);
+                            }
+                            actions
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.enabled {
+            return None;
+        }
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.id == target && item.enabled)?;
+        if *action == crate::SemanticsAction::ShowContextMenu && self.items[index].menu {
+            return Some(self.event_update(ListViewEvent {
+                menu_requested: Some(target),
+                ..Default::default()
+            }));
+        }
+        if !matches!(
+            action,
+            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
+        ) {
+            return None;
+        }
+        self.focused = true;
+        self.focused_item = Some(target);
+        self.dirty = true;
+        if *action == crate::SemanticsAction::Focus {
+            return Some(WidgetUpdate::default());
+        }
+        let mut event = ListViewEvent {
+            activated: Some(target),
+            ..Default::default()
+        };
+        if self.selected != Some(index) {
+            self.selected = Some(index);
+            event.selection_changed = true;
+            event.selected = Some(target);
+        }
+        Some(self.event_update(event))
     }
 }
 
@@ -919,6 +908,17 @@ pub struct ListViewStyle {
 }
 
 impl ListView {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = ListView::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        self.event_update(event)
+    }
+
     fn event_update(&self, event: ListViewEvent) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
         for (kind, id, emit) in [
@@ -1060,6 +1060,7 @@ impl ListView {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetExt;
     use super::*;
     use crate::widgets::PointerState;
 

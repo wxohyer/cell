@@ -150,6 +150,7 @@ mod debug_projection_tests {
 
 #[cfg(test)]
 mod tests {
+    use eui::WidgetExt;
     use super::*;
     use eui::PointerEventKind;
     #[test]

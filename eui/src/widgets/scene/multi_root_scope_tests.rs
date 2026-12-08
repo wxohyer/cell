@@ -1,4 +1,5 @@
 //! 真实场景事务覆盖外部根，不授予作者兄弟节点访问。
+use crate::widgets::widget::WidgetSurface;
 use super::*;
 use crate::{
     ActivationFocusPolicy, Button, Modal, OverlayDescriptor, OverlayDismissPolicy,
@@ -34,9 +35,6 @@ impl Widget for TestTree {
             renderer.render_widget(child.as_ref());
         }
     }
-    fn is_dirty(&self) -> bool {
-        true
-    }
     fn mark_clean(&mut self) {}
     fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
         for (child, _) in &self.children {
@@ -54,6 +52,13 @@ impl Widget for TestTree {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
 }
 struct ScopedWindow {
     id: WidgetId,
@@ -65,13 +70,6 @@ struct ScopedWindow {
 impl Widget for ScopedWindow {
     fn id(&self) -> WidgetId {
         self.id
-    }
-    fn visibility(&self) -> crate::WidgetVisibility {
-        if self.open {
-            crate::WidgetVisibility::Visible
-        } else {
-            crate::WidgetVisibility::Collapsed
-        }
     }
     fn preferred_size(&self) -> Vec2 {
         SIZE
@@ -88,6 +86,59 @@ impl Widget for ScopedWindow {
             renderer.render_widget(&self.window);
         }
     }
+    fn mark_clean(&mut self) {}
+    fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        if self.open {
+            visit(&self.window);
+        }
+    }
+    fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.open {
+            visit(&mut self.window);
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            visibility: {
+
+        if self.open {
+            crate::WidgetVisibility::Visible
+        } else {
+            crate::WidgetVisibility::Collapsed
+        }
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for ScopedWindow {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.open.then_some(OverlayDescriptor {
             kind: OverlayKind::CustomWindow,
@@ -102,31 +153,14 @@ impl Widget for ScopedWindow {
     fn overlay_focus_roots(&self) -> &[WidgetId] {
         &self.roots
     }
-    fn is_dirty(&self) -> bool {
-        true
-    }
-    fn mark_clean(&mut self) {}
-    fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        if self.open {
-            visit(&self.window);
-        }
-    }
-    fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.open {
-            visit(&mut self.window);
-        }
-    }
+}
+
+impl crate::widgets::widget::WidgetSurface for ScopedWindow {
     fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
         visit(&self.window);
     }
     fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
         visit(&mut self.window);
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 struct Fixture {
@@ -378,7 +412,7 @@ fn opening_scope_cancels_existing_author_capture_and_restores_prior_focus_on_clo
     f.runtime.pointer_pressed();
     f.runtime.update(SIZE);
     assert_eq!(f.runtime.scene().focused_widget(), Some(f.author));
-    assert!(f.runtime.scene().pointer_state.capture.is_some());
+    assert!(f.runtime.scene().pointer_router.capture.is_some());
     set_open(&mut f, true);
     f.runtime.pointer_moved(Vec2::new(150., 100.));
     let frame = f.runtime.update(SIZE);
@@ -388,7 +422,7 @@ fn opening_scope_cancels_existing_author_capture_and_restores_prior_focus_on_clo
     assert!(!frame.ui_events.iter().any(|record| record.widget == f.author
         && record.phase == UiEventPhase::Target
         && matches!(&record.event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Move)));
-    assert!(f.runtime.scene().pointer_state.capture.is_none());
+    assert!(f.runtime.scene().pointer_router.capture.is_none());
     assert_eq!(f.runtime.scene().focused_widget(), Some(f.field));
     f.runtime.pointer_released();
     f.runtime.update(SIZE);

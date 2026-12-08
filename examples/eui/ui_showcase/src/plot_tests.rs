@@ -43,7 +43,7 @@ fn plot_presets_sample_real_curves_keep_the_slot_and_reject_invalid_navigation()
                         if !p.needs_frame() {
                             break;
                         }
-                        p.update_frame(1. / 60., eui::MotionTheme::default());
+                        p.advance_sampling();
                     }
                     assert!(!p.needs_frame(), "{preset}: bounded job must complete");
                     assert!(!matches!(

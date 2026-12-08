@@ -183,18 +183,6 @@ impl Widget for Popover {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.content.clone())
-    }
-
-    fn visibility(&self) -> WidgetVisibility {
-        if self.visible {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    }
-
     fn preferred_size(&self) -> Vec2 {
         self.style.size
     }
@@ -265,6 +253,54 @@ impl Widget for Popover {
         );
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(PopoverStyle::from_theme(theme));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            visibility: {
+
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Popover {
+
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.visible.then_some(super::overlay::OverlayDescriptor {
             kind: super::overlay::OverlayKind::Popover,
@@ -285,28 +321,12 @@ impl Widget for Popover {
             WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed))
         })
     }
+}
 
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
+impl crate::widgets::widget::BoundedSemanticsWidget for Popover {
 
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(PopoverStyle::from_theme(theme));
-        }
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.content.clone())
     }
 }
 

@@ -378,8 +378,9 @@ pub(super) fn contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
-    use crate::{BorderBeamConfig, Frame, FrameContainer, Label, Margin, MotionTheme, Widget};
+    use crate::{BorderBeamConfig, Frame, FrameContainer, Label, Margin, MotionTheme};
 
     fn beam() -> BorderBeam {
         let mut beam = BorderBeam::new(Box::new(Label::new("")));

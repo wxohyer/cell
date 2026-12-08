@@ -1,3 +1,4 @@
+use eui::BoundedSemanticsWidget;
 use super::*;
 use ui_editor::layout_document::{StoredDockRegion, StoredDockSize};
 

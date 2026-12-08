@@ -2,102 +2,102 @@ use super::*;
 
 impl ProjectBrowser {
     pub(super) fn render_browser(&self, renderer: &mut Renderer) {
-        renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        renderer.draw_rect(self.geometry.bounds, Some(self.style.style.background), None);
         let header = Rect::from_min_max(
-            self.bounds.min,
+            self.geometry.bounds.min,
             Vec2::new(
-                self.bounds.max.x,
-                self.bounds.min.y + self.style.header_height,
+                self.geometry.bounds.max.x,
+                self.geometry.bounds.min.y + self.style.style.header_height,
             ),
         );
-        renderer.draw_rect(header, Some(self.style.header_background), None);
+        renderer.draw_rect(header, Some(self.style.style.header_background), None);
         renderer.draw_rect(
             rect_xywh(header.min.x, header.max.y - 1.0, header.width(), 1.0),
-            Some(self.style.border),
+            Some(self.style.style.border),
             None,
         );
-        for (index, bounds) in self.toolbar_bounds.iter().copied().enumerate() {
+        for (index, bounds) in self.geometry.toolbar_bounds.iter().copied().enumerate() {
             let active = match index {
-                3 => self.state.source_tree_visible,
-                4 => self.state.asset_view_visible,
-                5 => self.state.view_mode == ProjectBrowserViewMode::Tiles,
-                6 => self.state.view_mode == ProjectBrowserViewMode::List,
-                7 => self.state.maximized,
+                3 => self.model.state.source_tree_visible,
+                4 => self.model.state.asset_view_visible,
+                5 => self.model.state.view_mode == ProjectBrowserViewMode::Tiles,
+                6 => self.model.state.view_mode == ProjectBrowserViewMode::List,
+                7 => self.model.state.maximized,
                 _ => false,
             };
-            let fill = if self.pressed_toolbar == Some(index) {
-                Some(self.style.field)
-            } else if self.hovered_toolbar == Some(index) || active {
-                Some(self.style.elevated)
+            let fill = if self.gesture.pressed_toolbar() == Some(index) {
+                Some(self.style.style.field)
+            } else if self.panes.hovered_toolbar == Some(index) || active {
+                Some(self.style.style.elevated)
             } else {
                 None
             };
             renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, None);
             let color = if self.toolbar_enabled(index) {
                 if active {
-                    self.style.accent
+                    self.style.style.accent
                 } else {
-                    self.style.muted
+                    self.style.style.muted
                 }
             } else {
-                self.style.border
+                self.style.style.border
             };
             if let Some(icon) = toolbar_icon(index) {
                 renderer.draw_icon(&icon, toolbar_icon_bounds(bounds), color);
             }
         }
-        renderer.render_widget(&self.breadcrumb);
-        if !self.state.source_tree_visible && !self.state.asset_view_visible {
+        renderer.render_widget(&self.panes.breadcrumb);
+        if !self.model.state.source_tree_visible && !self.model.state.asset_view_visible {
             renderer.draw_text(
-                header.min + Vec2::new(14.0, self.style.header_height + 20.0),
+                header.min + Vec2::new(14.0, self.style.style.header_height + 20.0),
                 "Source Tree 与 Asset View 均已隐藏",
-                self.style.muted,
+                self.style.style.muted,
                 11.0,
-                Some((self.bounds.width() - 28.0).max(0.0)),
+                Some((self.geometry.bounds.width() - 28.0).max(0.0)),
             );
             return;
         }
         if let Some(message) = self.body_message() {
             renderer.draw_text(
                 Vec2::new(
-                    self.bounds.min.x + 14.0,
-                    self.bounds.min.y + self.style.header_height + 20.0,
+                    self.geometry.bounds.min.x + 14.0,
+                    self.geometry.bounds.min.y + self.style.style.header_height + 20.0,
                 ),
                 message,
-                self.style.muted,
+                self.style.style.muted,
                 11.0,
-                Some((self.bounds.width() - 28.0).max(0.0)),
+                Some((self.geometry.bounds.width() - 28.0).max(0.0)),
             );
             return;
         }
-        if self.state.source_tree_visible {
-            renderer.draw_rect(self.source_bounds, Some(self.style.source_background), None);
-            renderer.render_widget(&self.source_tree_scroll);
+        if self.model.state.source_tree_visible {
+            renderer.draw_rect(self.geometry.source_bounds, Some(self.style.style.source_background), None);
+            renderer.render_widget(&self.panes.source_tree_scroll);
         }
-        if self.state.asset_view_visible {
-            renderer.render_widget(&self.asset_scroll);
+        if self.model.state.asset_view_visible {
+            renderer.render_widget(&self.panes.asset_scroll);
         }
-        if self.state.source_tree_visible && self.state.asset_view_visible {
+        if self.model.state.source_tree_visible && self.model.state.asset_view_visible {
             renderer.draw_rect(
                 rect_xywh(
-                    (self.splitter_bounds.min.x + self.splitter_bounds.max.x) * 0.5,
-                    self.source_bounds.min.y,
+                    (self.geometry.splitter_bounds.min.x + self.geometry.splitter_bounds.max.x) * 0.5,
+                    self.geometry.source_bounds.min.y,
                     1.0,
-                    self.source_bounds.height(),
+                    self.geometry.source_bounds.height(),
                 ),
-                Some(if self.splitter_hovered || self.splitter_drag.is_some() {
-                    self.style.accent
+                Some(if self.panes.splitter_hovered || self.gesture.is_dragging_splitter() {
+                    self.style.style.accent
                 } else {
-                    self.style.border
+                    self.style.style.border
                 }),
                 None,
             );
         }
-        if self.rename_target.is_some() {
-            renderer.render_widget(&self.rename_input);
+        if self.rename.target.is_some() {
+            renderer.render_widget(&self.rename.input);
         }
         if let Some(bounds) = self
-            .internal_drag_target
+            .drag_state.internal_target
             .as_ref()
             .and_then(|entry| self.entry_bounds(entry))
         {
@@ -105,7 +105,7 @@ impl ProjectBrowser {
                 bounds,
                 CornerRadii::same(4.0),
                 None,
-                Some(StrokeStyle::new(self.style.accent, 1.0)),
+                Some(StrokeStyle::new(self.style.style.accent, 1.0)),
             );
         }
     }
@@ -115,27 +115,27 @@ impl ProjectBrowser {
             return;
         };
         let color = if self.drag_has_target() {
-            self.style.accent
+            self.style.style.accent
         } else {
-            self.style.muted
+            self.style.style.muted
         };
         renderer.draw_rounded_rect(
             bounds,
             CornerRadii::same(4.0),
-            Some(self.style.elevated),
+            Some(self.style.style.elevated),
             Some(StrokeStyle::new(
                 if self.drag_has_target() {
-                    self.style.accent
+                    self.style.style.accent
                 } else {
-                    self.style.border
+                    self.style.style.border
                 },
                 1.0,
             )),
         );
         renderer.draw_icon(&item_kind_icon(&item.kind), drag_icon_bounds(bounds), color);
         let mut suffix = String::new();
-        if self.drag.entries.len() > 1 {
-            suffix.push_str(&format!(" ×{}", self.drag.entries.len()));
+        if self.drag_state.drag.entries.len() > 1 {
+            suffix.push_str(&format!(" ×{}", self.drag_state.drag.entries.len()));
         }
         if copy {
             suffix.push_str(" +");
@@ -148,7 +148,7 @@ impl ProjectBrowser {
         renderer.draw_text(
             bounds.min + Vec2::new(30.0, 7.0),
             &item.label,
-            self.style.text,
+            self.style.style.text,
             11.0,
             Some((bounds.width() - 38.0 - suffix_width).max(0.0)),
         );

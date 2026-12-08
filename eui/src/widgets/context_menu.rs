@@ -1,5 +1,6 @@
 //! 右键或快捷操作使用的上下文菜单。
 
+use crate::widgets::widget::WidgetExt;
 use crate::IconRequestCollector;
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
@@ -922,25 +923,6 @@ impl ContextMenu {
 }
 
 impl Widget for ContextMenu {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if !self.visible {
-            return;
-        }
-        let check_column = self.columns().0;
-        for (index, item) in self.items.iter().enumerate() {
-            if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
-                if intersect(*rect, self.content_viewport()).is_some() {
-                    collector.request(
-                        icon,
-                        menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
-                    );
-                }
-            }
-        }
-        if let Some((_, child)) = &self.submenu {
-            child.collect_icon_requests(collector);
-        }
-    }
     fn invalidation(&self) -> crate::WidgetInvalidation {
         if self.layout_dirty {
             crate::WidgetInvalidation::Layout
@@ -955,148 +937,13 @@ impl Widget for ContextMenu {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Menu)
-    }
-
-    fn is_focusable(&self) -> bool {
-        self.visible
-    }
-
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        if !self.visible {
-            return Vec::new();
-        }
-        self.items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                Some(crate::SemanticsNode {
-                    id: crate::virtual_semantics_id(
-                        self.id,
-                        &format!("{}:{}", self.semantic_epoch, item.id),
-                    ),
-                    owner: self.id,
-                    bounds: intersect(self.item_bounds(index)?, self.content_viewport())?,
-                    enabled: item.enabled,
-                    focused: item.is_actionable() && self.highlighted == Some(index),
-                    clips_children: false,
-                    semantics: WidgetSemantics {
-                        role: match item.kind {
-                            MenuItemKind::Checkbox { .. } => SemanticsRole::CheckBox,
-                            MenuItemKind::Radio { .. } => SemanticsRole::RadioButton,
-                            MenuItemKind::Separator => SemanticsRole::Separator,
-                            MenuItemKind::GroupHeading => SemanticsRole::Text,
-                            _ => SemanticsRole::MenuItem,
-                        },
-                        checked: item.checked().map(|checked| {
-                            if checked {
-                                super::CheckedState::True
-                            } else {
-                                super::CheckedState::False
-                            }
-                        }),
-                        description: match &item.kind {
-                            MenuItemKind::Radio { group, .. } => {
-                                Some(format!("radio group: {group}"))
-                            }
-                            _ => item.shortcut.clone(),
-                        },
-                        label: Some(item.label.clone()),
-                        selected: item
-                            .is_actionable()
-                            .then_some(self.highlighted == Some(index)),
-                        expanded: (!item.children.is_empty()).then_some(
-                            self.submenu
-                                .as_ref()
-                                .is_some_and(|(open, _)| *open == index),
-                        ),
-                        actions: if item.is_actionable() {
-                            vec![
-                                crate::SemanticsActionKind::Focus,
-                                crate::SemanticsActionKind::Activate,
-                            ]
-                        } else {
-                            Vec::new()
-                        },
-                        ..Default::default()
-                    },
-                    children: self
-                        .submenu
-                        .as_ref()
-                        .filter(|(open, _)| *open == index)
-                        .map_or_else(Vec::new, |(_, child)| child.semantics_children()),
-                })
-            })
-            .collect()
-    }
-
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if !self.visible || validate_items(&self.items).is_err() {
-            return None;
-        }
-        if !matches!(
-            action,
-            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
-        ) {
-            return None;
-        }
-        self.hover_pending = None;
-        self.grace_pending = None;
-        self.last_pointer = None;
-        if let Some((_, child)) = &mut self.submenu
-            && let Some(update) = child.perform_semantics_action(target, action)
-        {
-            self.dirty |= child.dirty;
-            self.layout_dirty |= child.layout_dirty;
-            return Some(update);
-        }
-        let index = self.items.iter().position(|item| {
-            item.is_actionable()
-                && crate::virtual_semantics_id(
-                    self.id,
-                    &format!("{}:{}", self.semantic_epoch, item.id),
-                ) == target
-        })?;
-        self.highlighted = Some(index);
-        self.ensure_highlight_visible();
-        if self
-            .submenu
-            .as_ref()
-            .is_some_and(|(open, _)| *open != index)
-        {
-            self.submenu = None;
-            self.layout_dirty = true;
-        }
-        self.dirty = true;
-        let activate = *action == crate::SemanticsAction::Activate;
-        let leaf = self.items[index].children.is_empty();
-        if activate && !leaf {
-            self.open_submenu(index, true);
-        }
-        let mut output = self.event_update(ContextMenuEvent {
-            highlighted: Some(self.items[index].id),
-            selected: (activate && leaf).then_some(self.items[index].id),
-            ..Default::default()
-        });
-        output.focus_requested = true;
-        Some(output)
-    }
-
-    fn visibility(&self) -> super::widget::WidgetVisibility {
-        if self.visible {
-            super::widget::WidgetVisibility::Visible
-        } else {
-            super::widget::WidgetVisibility::Collapsed
-        }
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target || !self.visible {
+            return;
+        }
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let update = self.update_frame(*delta_seconds, ctx.motion_theme());
+            ctx.apply_widget_update(update);
             return;
         }
         if !ctx.is_window_focused() {
@@ -1174,15 +1021,7 @@ impl Widget for ContextMenu {
         }
     }
 
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = ContextMenu::update_interaction(self, interaction);
-        self.event_update(event)
-    }
+
 
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(self.preferred_width(), self.preferred_height())
@@ -1365,48 +1204,41 @@ impl Widget for ContextMenu {
         }
     }
 
-    fn update_frame(&mut self, dt: f32, theme: MotionTheme) -> WidgetUpdate {
-        let mut update = WidgetUpdate::default();
-        if !self.visible {
-            return update;
-        }
-        let dt = if dt.is_finite() { dt.max(0.) } else { 0. };
-        if let Some((target, left)) = self.grace_pending {
-            let left = (left - dt).max(0.);
-            if left == 0. {
-                self.grace_pending = None;
-                self.submenu = None;
-                self.highlighted = target;
-                self.dirty = true;
-                self.layout_dirty = true;
-                update.layout_requested = true;
-                if let Some(index) = target {
-                    self.schedule_submenu(index);
-                }
-            } else {
-                self.grace_pending = Some((target, left));
-            }
-        }
-        if let Some((index, left)) = self.hover_pending {
-            let left = (left - dt).max(0.);
-            if left == 0. {
-                self.hover_pending = None;
-                self.open_submenu(index, false);
-                update.layout_requested = true;
-            } else {
-                self.hover_pending = Some((index, left));
-            }
-        }
-        if let Some((_, child)) = &mut self.submenu {
-            let result = child.update_frame(dt, theme);
-            update.layout_requested |= result.layout_requested;
-            update.actions.extend(result.actions);
-            self.dirty |= child.dirty;
-            self.layout_dirty |= child.layout_dirty;
-        }
-        update
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
-    fn needs_frame(&self) -> bool {
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        if let Some((_, child)) = &mut self.submenu {
+            child.mark_clean();
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(ContextMenuStyle::from_theme(theme));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.visible { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            visibility: {
+
+        if self.visible {
+            super::widget::WidgetVisibility::Visible
+        } else {
+            super::widget::WidgetVisibility::Collapsed
+        }
+    
+},
+            needs_frame: {
+
         self.visible
             && (self.hover_pending.is_some()
                 || self.grace_pending.is_some()
@@ -1414,15 +1246,42 @@ impl Widget for ContextMenu {
                     .submenu
                     .as_ref()
                     .is_some_and(|(_, child)| child.needs_frame()))
-    }
+    
+},
+            layout_participation: {
 
-    fn layout_participation(&self) -> crate::LayoutParticipation {
         if self.global_overlay {
             crate::LayoutParticipation::Overlay
         } else {
             crate::LayoutParticipation::Flow
         }
+    
+},
+            hit_test_visible: self.is_visible(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
     }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for ContextMenu {
 
     fn prepare_overlay(&mut self, viewport: Rect) {
         if !self.fit_to_viewport(viewport) {
@@ -1463,34 +1322,157 @@ impl Widget for ContextMenu {
         self.set_visible(false);
         Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
     }
+}
 
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
+impl crate::widgets::widget::BoundedSemanticsWidget for ContextMenu {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Menu)
     }
 
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        if let Some((_, child)) = &mut self.submenu {
-            child.mark_clean();
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        if !self.visible {
+            return Vec::new();
         }
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                Some(crate::SemanticsNode {
+                    id: crate::virtual_semantics_id(
+                        self.id,
+                        &format!("{}:{}", self.semantic_epoch, item.id),
+                    ),
+                    owner: self.id,
+                    bounds: intersect(self.item_bounds(index)?, self.content_viewport())?,
+                    enabled: item.enabled,
+                    focused: item.is_actionable() && self.highlighted == Some(index),
+                    clips_children: false,
+                    semantics: WidgetSemantics {
+                        role: match item.kind {
+                            MenuItemKind::Checkbox { .. } => SemanticsRole::CheckBox,
+                            MenuItemKind::Radio { .. } => SemanticsRole::RadioButton,
+                            MenuItemKind::Separator => SemanticsRole::Separator,
+                            MenuItemKind::GroupHeading => SemanticsRole::Text,
+                            _ => SemanticsRole::MenuItem,
+                        },
+                        checked: item.checked().map(|checked| {
+                            if checked {
+                                super::CheckedState::True
+                            } else {
+                                super::CheckedState::False
+                            }
+                        }),
+                        description: match &item.kind {
+                            MenuItemKind::Radio { group, .. } => {
+                                Some(format!("radio group: {group}"))
+                            }
+                            _ => item.shortcut.clone(),
+                        },
+                        label: Some(item.label.clone()),
+                        selected: item
+                            .is_actionable()
+                            .then_some(self.highlighted == Some(index)),
+                        expanded: (!item.children.is_empty()).then_some(
+                            self.submenu
+                                .as_ref()
+                                .is_some_and(|(open, _)| *open == index),
+                        ),
+                        actions: if item.is_actionable() {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: self
+                        .submenu
+                        .as_ref()
+                        .filter(|(open, _)| *open == index)
+                        .map_or_else(Vec::new, |(_, child)| child.semantics_children()),
+                })
+            })
+            .collect()
     }
 
-    fn hit_test_visible(&self) -> bool {
-        self.is_visible()
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.visible || validate_items(&self.items).is_err() {
+            return None;
+        }
+        if !matches!(
+            action,
+            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
+        ) {
+            return None;
+        }
+        self.hover_pending = None;
+        self.grace_pending = None;
+        self.last_pointer = None;
+        if let Some((_, child)) = &mut self.submenu
+            && let Some(update) = child.perform_semantics_action(target, action)
+        {
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
+            return Some(update);
+        }
+        let index = self.items.iter().position(|item| {
+            item.is_actionable()
+                && crate::virtual_semantics_id(
+                    self.id,
+                    &format!("{}:{}", self.semantic_epoch, item.id),
+                ) == target
+        })?;
+        self.highlighted = Some(index);
+        self.ensure_highlight_visible();
+        if self
+            .submenu
+            .as_ref()
+            .is_some_and(|(open, _)| *open != index)
+        {
+            self.submenu = None;
+            self.layout_dirty = true;
+        }
+        self.dirty = true;
+        let activate = *action == crate::SemanticsAction::Activate;
+        let leaf = self.items[index].children.is_empty();
+        if activate && !leaf {
+            self.open_submenu(index, true);
+        }
+        let mut output = self.event_update(ContextMenuEvent {
+            highlighted: Some(self.items[index].id),
+            selected: (activate && leaf).then_some(self.items[index].id),
+            ..Default::default()
+        });
+        output.focus_requested = true;
+        Some(output)
     }
+}
 
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(ContextMenuStyle::from_theme(theme));
+impl crate::widgets::widget::WidgetSurface for ContextMenu {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if !self.visible {
+            return;
+        }
+        let check_column = self.columns().0;
+        for (index, item) in self.items.iter().enumerate() {
+            if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
+                if intersect(*rect, self.content_viewport()).is_some() {
+                    collector.request(
+                        icon,
+                        menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
+                    );
+                }
+            }
+        }
+        if let Some((_, child)) = &self.submenu {
+            child.collect_icon_requests(collector);
         }
     }
 }
@@ -1582,6 +1564,59 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl ContextMenu {
+    #[cfg(test)]
+    pub(crate) fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = ContextMenu::update_interaction(self, interaction);
+        self.event_update(event)
+    }
+
+    pub(crate) fn update_frame(&mut self, dt: f32, theme: MotionTheme) -> WidgetUpdate {
+        let mut update = WidgetUpdate::default();
+        if !self.visible {
+            return update;
+        }
+        let dt = if dt.is_finite() { dt.max(0.) } else { 0. };
+        if let Some((target, left)) = self.grace_pending {
+            let left = (left - dt).max(0.);
+            if left == 0. {
+                self.grace_pending = None;
+                self.submenu = None;
+                self.highlighted = target;
+                self.dirty = true;
+                self.layout_dirty = true;
+                update.layout_requested = true;
+                if let Some(index) = target {
+                    self.schedule_submenu(index);
+                }
+            } else {
+                self.grace_pending = Some((target, left));
+            }
+        }
+        if let Some((index, left)) = self.hover_pending {
+            let left = (left - dt).max(0.);
+            if left == 0. {
+                self.hover_pending = None;
+                self.open_submenu(index, false);
+                update.layout_requested = true;
+            } else {
+                self.hover_pending = Some((index, left));
+            }
+        }
+        if let Some((_, child)) = &mut self.submenu {
+            let result = child.update_frame(dt, theme);
+            update.layout_requested |= result.layout_requested;
+            update.actions.extend(result.actions);
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
+        }
+        update
+    }
+
     fn apply_resolved_style(&mut self, base: ContextMenuStyle) {
         self.style_base = base;
         let style = self.style_patch.apply(base);
@@ -1630,6 +1665,7 @@ impl ContextMenu {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
 
     #[test]

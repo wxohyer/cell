@@ -1,9 +1,10 @@
 //! Camera-independent orientation presentation. The host owns and updates the camera.
+use eui::{WidgetExt, WidgetSurface};
 use eui::layout::LayoutSupport;
 use eui::{
     Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
     OverlayPointerPolicy, PointerEventKind, Renderer, StrokeStyle, UiAction, UiActionKind, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetSemantics,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -99,41 +100,15 @@ impl Widget for AxisButton {
     fn bounds(&self) -> Rect {
         self.button.bounds()
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.button
             .arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.button.arrange_in_slot(rect);
-    }
     fn render(&self, renderer: &mut Renderer) {
         self.button.render(renderer);
     }
-    fn focus_policy(&self) -> eui::FocusPolicy {
-        self.button.focus_policy()
-    }
-    fn is_focusable(&self) -> bool {
-        self.button.is_focusable()
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        let mut s = self.button.semantics();
-        s.label = Some(self.axis.label().into());
-        s
-    }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         self.button.handle_event(ctx, event);
-    }
-    fn needs_frame(&self) -> bool {
-        self.button.needs_frame()
-    }
-    fn update_frame(&mut self, seconds: f32, motion: eui::MotionTheme) -> WidgetUpdate {
-        self.button.update_frame(seconds, motion)
-    }
-    fn is_dirty(&self) -> bool {
-        self.button.is_dirty()
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         self.button.invalidation()
@@ -146,6 +121,40 @@ impl Widget for AxisButton {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: self.button.focus_policy(),
+            layout_support: LayoutSupport::Slot,
+            needs_frame: self.button.needs_frame(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for AxisButton {
+    fn semantics(&self) -> WidgetSemantics {
+        let mut s = self.button.semantics();
+        s.label = Some(self.axis.label().into());
+        s
+    }
+}
+
+impl eui::WidgetSurface for AxisButton {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.button.arrange_in_slot(rect);
     }
 }
 
@@ -327,30 +336,8 @@ impl Widget for ViewNavigation {
     fn preferred_size(&self) -> Vec2 {
         Vec2::splat(104.)
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        let center = self.center();
-        for (i, axis) in self.axes.iter_mut().enumerate() {
-            let sign = if i % 2 == 0 { 1. } else { -1. };
-            let pos =
-                center + Vec2::new(self.model.right[i / 2], -self.model.up[i / 2]) * (29. * sign);
-            axis.arrange_in_slot(Rect::from_center_size(pos, Vec2::splat(20.)));
-        }
-        self.projection.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(22., 82.),
-            rect.min + Vec2::new(82., 103.),
-        ));
-        self.dirty = true;
-        self.layout_dirty = false;
-    }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        HitTestBehavior::SelfAndChildren
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Capture {
@@ -421,6 +408,51 @@ impl Widget for ViewNavigation {
         self.arrange_in_slot(self.bounds);
         self.dirty = true;
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.layout_dirty {
+            eui::WidgetInvalidation::Layout
+        } else if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        for b in &mut self.axes {
+            b.mark_clean();
+        }
+        self.projection.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            hit_test_behavior: HitTestBehavior::SelfAndChildren,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for ViewNavigation {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         let (bounds, _) = self.tooltip()?;
         Some(OverlayDescriptor {
@@ -453,31 +485,24 @@ impl Widget for ViewNavigation {
             );
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.axes.iter().any(Widget::is_dirty) || self.projection.is_dirty()
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.layout_dirty {
-            eui::WidgetInvalidation::Layout
-        } else if self.dirty {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
+}
+
+impl eui::WidgetSurface for ViewNavigation {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        let center = self.center();
+        for (i, axis) in self.axes.iter_mut().enumerate() {
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            let pos =
+                center + Vec2::new(self.model.right[i / 2], -self.model.up[i / 2]) * (29. * sign);
+            axis.arrange_in_slot(Rect::from_center_size(pos, Vec2::splat(20.)));
         }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
+        self.projection.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(22., 82.),
+            rect.min + Vec2::new(82., 103.),
+        ));
+        self.dirty = true;
         self.layout_dirty = false;
-        for b in &mut self.axes {
-            b.mark_clean();
-        }
-        self.projection.mark_clean();
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 

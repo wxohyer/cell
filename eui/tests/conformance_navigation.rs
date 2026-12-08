@@ -487,9 +487,6 @@ impl Widget for KeyAncestor {
     fn render(&self, renderer: &mut Renderer) {
         renderer.render_widget(self.child.as_ref());
     }
-    fn is_dirty(&self) -> bool {
-        self.child.is_dirty()
-    }
     fn mark_clean(&mut self) {
         self.child.mark_clean();
     }
@@ -510,6 +507,13 @@ impl Widget for KeyAncestor {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.child.is_dirty() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
     }
 }
 #[test]

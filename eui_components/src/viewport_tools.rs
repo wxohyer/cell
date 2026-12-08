@@ -1,5 +1,6 @@
 //! Ordinary local overlays that keep image/content input separate from tool input.
 
+use eui::WidgetSurface;
 use eui::layout::{
     Align, AnchorPanel, AnchorSlot, LayoutError, LayoutSupport, MeasureInput, OverlayPanel,
     OverlaySlot,
@@ -256,37 +257,14 @@ impl Widget for ViewportTools {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         self.overlay.measure(constraints)
     }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.overlay.measure_with(input)
-    }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + max_size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if let Err(error) = self.arrange_checked(rect) {
-            self.last_error = Some(error);
-        }
     }
     fn bounds(&self) -> Rect {
         self.overlay.bounds()
     }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        HitTestBehavior::ChildrenOnly
-    }
-    fn blocks_disabled_descendants(&self) -> bool {
-        true
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.overlay.content_rect())
-    }
     fn render(&self, renderer: &mut Renderer) {
         self.overlay.render(renderer);
-    }
-    fn is_dirty(&self) -> bool {
-        self.overlay.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         self.overlay.invalidation()
@@ -306,6 +284,34 @@ impl Widget for ViewportTools {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            hit_test_behavior: HitTestBehavior::ChildrenOnly,
+            blocks_disabled_descendants: true,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for ViewportTools {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.overlay.measure_with(input)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if let Err(error) = self.arrange_checked(rect) {
+            self.last_error = Some(error);
+        }
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.overlay.content_rect())
     }
 }
 

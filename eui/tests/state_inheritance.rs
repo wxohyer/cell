@@ -36,19 +36,10 @@ impl Widget for StateContainer {
     fn bounds(&self) -> Rect {
         self.panel.bounds()
     }
-    fn visibility(&self) -> WidgetVisibility {
-        self.visibility
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
     fn render(&self, renderer: &mut Renderer) {
         if self.visibility.is_visible() {
             self.panel.render(renderer);
         }
-    }
-    fn is_dirty(&self) -> bool {
-        self.panel.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         self.panel.invalidation()
@@ -71,6 +62,13 @@ impl Widget for StateContainer {
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Capture {
             self.events.borrow_mut().push(event.kind.clone());
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            visibility: self.visibility,
+            enabled: self.enabled,
+            ..eui::WidgetPolicy::DEFAULT
         }
     }
 }

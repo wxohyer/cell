@@ -39,23 +39,29 @@ impl Widget for PreparationProbe {
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(math::Color32::from_rgb(20, 40, 60)), None);
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty.needs_paint()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.dirty
     }
     fn mark_clean(&mut self) {
         self.dirty = WidgetInvalidation::Clean;
     }
-    fn prepare_overlay(&mut self, _: Rect) {
-        self.preparations.set(self.preparations.get() + 1);
-    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for PreparationProbe {
+    fn prepare_overlay(&mut self, _: Rect) {
+        self.preparations.set(self.preparations.get() + 1);
     }
 }
 
@@ -167,9 +173,6 @@ impl Widget for StaticPortalProbe {
         );
         renderer.draw_external_image(self.image, self.body.bounds(), self.color);
     }
-    fn is_dirty(&self) -> bool {
-        self.body.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.body.invalidation()
     }
@@ -186,6 +189,21 @@ impl Widget for StaticPortalProbe {
             ctx.request_paint();
         }
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for StaticPortalProbe {
     fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
         self.portal.then_some(crate::OverlayDescriptor {
             kind: OverlayKind::CustomTransient,
@@ -196,12 +214,6 @@ impl Widget for StaticPortalProbe {
             portal: true,
             creates_stacking_context: false,
         })
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 

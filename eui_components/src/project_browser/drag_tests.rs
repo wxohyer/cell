@@ -1,3 +1,4 @@
+use eui::WidgetSurface;
 use super::*;
 use crate::{ProjectExplorerCapabilities, project_drag::MAX_PENDING_DROPS};
 use eui::{OverlayKind, OverlayPointerPolicy, UiFrame, UiRuntime, UiScene};
@@ -148,8 +149,8 @@ impl Harness {
     }
     fn cleared(&self) {
         self.browser(|browser| {
-            assert!(browser.drag.candidate.is_none());
-            assert!(browser.drag.entries.is_empty());
+            assert!(browser.drag_state.drag.candidate.is_none());
+            assert!(browser.drag_state.drag.entries.is_empty());
             assert!(!browser.drag_has_target());
         });
         assert!(!self.runtime.scene().overlay_manager().entries().iter()
@@ -257,7 +258,7 @@ fn changed_browser_bounds_cancel_but_identical_layout_keeps_the_gesture() {
     h.edit(|browser| {
         let bounds = browser.bounds();
         browser.layout(bounds.min + Vec2::new(5., 0.), bounds.size());
-        assert!(browser.drag.candidate.is_none());
+        assert!(browser.drag_state.drag.candidate.is_none());
     });
     assert!(drops(h.release(position)).is_empty());
 }
@@ -290,7 +291,7 @@ fn cancelled_tree_drag_does_not_select_the_original_row_on_release() {
         }
         let actions = h.release(source);
         assert!(actions.is_empty(), "cancelled drag produced {actions:?}");
-        h.browser(|browser| assert_eq!(browser.state.selected_entry, Some(entry("project", "a"))));
+        h.browser(|browser| assert_eq!(browser.model.state.selected_entry, Some(entry("project", "a"))));
         h.cleared();
         h.begin(source, source);
         assert!(!h.release(source).is_empty(), "a new click must still work");
@@ -528,7 +529,7 @@ fn pointer_scrolled_tiles_and_list_use_visible_global_entry_geometry() {
         }
         h.edit(|browser| browser.set_model(update).unwrap());
         h.tick();
-        h.edit(|browser| browser.asset_scroll.set_scroll_offset(Vec2::new(0., 360.)));
+        h.edit(|browser| browser.panes.asset_scroll.set_scroll_offset(Vec2::new(0., 360.)));
         h.tick();
         let selected = h.browser(|browser| {
             browser
@@ -627,7 +628,7 @@ fn pointer_drop_configuration_budgets_reject_atomically_without_losing_prior_aut
     for targets in invalid {
         h.edit(|browser| {
             assert!(browser.set_drop_targets(targets).is_err());
-            assert_eq!(browser.drop_targets, vec![valid.clone()]);
+            assert_eq!(browser.geometry.drop_targets, vec![valid.clone()]);
         });
     }
     let source = h.point("project", "a");

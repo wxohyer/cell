@@ -1,0 +1,395 @@
+//! 单行文本输入控件，维护编辑缓冲区、光标、焦点和输入事件。
+
+use math::{Color32, CornerRadii, Rect, Vec2};
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::sync::Arc;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+use uuid::Uuid;
+
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    widget::{
+        EventContext, EventState, PointerEventKind, SemanticsRole, TextEditState, UiEvent,
+        UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate,
+    },
+};
+use crate::{
+    motion::{InteractionMotion, MotionTheme},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
+
+mod interaction;
+mod layout;
+#[cfg(test)]
+mod regression_tests;
+mod render;
+mod reveal;
+mod state;
+#[cfg(test)]
+mod tests;
+
+pub use state::{
+    TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
+    TextInputVariant,
+};
+use state::{
+    DecorationAction, EditingGeometry, GestureState, PaintedEditingGeometry, TextInputEditState,
+    TextInputGeometry, TextInputModel,
+};
+
+/// 可配置单行／多行的文本编辑控件，拥有缓冲、字节光标、选择、IME 与编辑修订；几何为字体服务派生缓存，作品提交由宿主负责。
+pub struct TextInput {
+    id: WidgetId,
+    field_label: Option<crate::semantics::FieldLabel>,
+    model: TextInputModel,
+    geometry: TextInputGeometry,
+    style: TextInputStyle,
+    edit: TextInputEditState,
+    gesture: GestureState,
+    reveal_button: Option<Box<reveal::RevealButton>>,
+    motion: InteractionMotion,
+}
+
+impl Clone for TextInput {
+    fn clone(&self) -> Self {
+        let visible = std::rc::Rc::new(Cell::new(self.model.password_visible.get()));
+        let mut button = self.reveal_button.clone();
+        if let Some(button) = &mut button {
+            button.rebind(std::rc::Rc::clone(&visible));
+        }
+        let mut model = self.model.clone();
+        model.password_visible = visible;
+        Self {
+            id: self.id,
+            field_label: self.field_label.clone(),
+            model,
+            geometry: self.geometry.clone(),
+            style: self.style,
+            edit: self.edit.clone(),
+            gesture: self.gesture,
+            reveal_button: button,
+            motion: self.motion.clone(),
+        }
+    }
+}
+
+impl Default for TextInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextInput {
+    #[allow(dead_code)]
+    pub(crate) fn update_frame(
+        &mut self,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        self.advance_motion(delta_seconds, motion_theme);
+        WidgetUpdate::default()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        self.apply_event_state_impl(interaction, delta_seconds, motion_theme)
+    }
+}
+
+impl Widget for TextInput {
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.model.password
+            && self.model.password_reveal
+            && let Some(button) = &self.reveal_button
+        {
+            visitor(button.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.model.password
+            && self.model.password_reveal
+            && let Some(button) = &mut self.reveal_button
+        {
+            visitor(button.as_mut());
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        self.handle_event_impl(ctx, event);
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.preferred_size_impl()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.layout_impl(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.geometry.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.render_impl(renderer);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.model.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.model.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.model.dirty = false;
+        self.model.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.model.theme = *theme;
+        if self.model.theme_managed {
+            self.apply_resolved_style(TextInputStyle::from_theme_with(
+                theme,
+                self.model.size,
+                self.model.variant,
+            ));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.model.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.model.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for TextInput {
+
+    fn retire_text_edit_session(&mut self, suppress_blur_once: bool) {
+        self.retire_edit_session(suppress_blur_once);
+    }
+
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        self.clipboard_snapshot_impl()
+    }
+
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        self.apply_clipboard_edit_impl(edit)
+    }
+
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        self.caret_rect()
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        self.perform_semantics_action_impl(target, action)
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::TextInput,
+            actions: if self.model.read_only {
+                vec![crate::SemanticsActionKind::SetTextSelection]
+            } else {
+                vec![
+                    crate::SemanticsActionKind::SetValue,
+                    crate::SemanticsActionKind::SetTextSelection,
+                ]
+            },
+            text_selection: (!self.model.password).then_some((
+                self.edit.selection_anchor.unwrap_or(self.edit.cursor),
+                self.edit.cursor,
+            )),
+            label: budget.field_name(
+                self.field_label.as_ref(),
+                self.model.placeholder.as_deref(),
+            )?,
+            description: budget.copy_optional_text(self.model.error.as_deref())?,
+            value: budget
+                .copy_optional_text((!self.model.password).then_some(self.model.text.as_str()))?,
+            sensitive: self.model.password,
+            read_only: self.model.read_only,
+            ..WidgetSemantics::default()
+        })
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.reveal_button.is_some()))
+    }
+
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 && self.model.password && self.model.password_reveal {
+            self.reveal_button
+                .as_deref()
+                .map(|button| button as &dyn Widget)
+        } else {
+            None
+        }
+    }
+
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 && self.model.password && self.model.password_reveal {
+            self.reveal_button
+                .as_deref_mut()
+                .map(|button| button as &mut dyn Widget)
+        } else {
+            None
+        }
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.decoration_semantics()
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for TextInput {
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(button) = &self.reveal_button {
+            visitor(button.as_ref());
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(button) = &mut self.reveal_button {
+            visitor(button.as_mut());
+        }
+    }
+
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        self.measure_with_impl(input)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange_in_slot_impl(rect);
+    }
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        self.collect_icon_requests_impl(collector);
+    }
+}
+
+impl std::fmt::Debug for TextInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextInput")
+            .field("id", &self.id)
+            .field("password", &self.model.password)
+            .field(
+                "text",
+                &if self.model.password {
+                    "<redacted>"
+                } else {
+                    &self.model.text
+                },
+            )
+            .field(
+                "preedit",
+                &if self.model.password {
+                    "<redacted>"
+                } else {
+                    &self.edit.preedit
+                },
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn clamp_grapheme_index(text: &str, index: usize) -> usize {
+    let mut index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    let mut cursor = GraphemeCursor::new(index, text.len(), true);
+    if cursor.is_boundary(text, 0) == Ok(true) {
+        index
+    } else {
+        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+    }
+}
+
+fn previous_grapheme(text: &str, index: usize) -> usize {
+    GraphemeCursor::new(index, text.len(), true)
+        .prev_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
+
+fn next_grapheme(text: &str, index: usize) -> usize {
+    GraphemeCursor::new(index, text.len(), true)
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len())
+}

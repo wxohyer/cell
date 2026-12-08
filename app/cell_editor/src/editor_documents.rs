@@ -1,4 +1,5 @@
 //! Real document views in the shared Workbench grid. ProjectSession owns all edits.
+use eui::WidgetSurface;
 use crate::{
     blueprint_actions::BlueprintPresentationState,
     blueprint_surface::BlueprintViews,

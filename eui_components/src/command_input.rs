@@ -206,21 +206,9 @@ impl CommandInput {
 }
 
 impl Widget for CommandInput {
-    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
-        let output = self.auto_complete.descendant_clipboard_edited(source);
-        if !output.actions.is_empty() {
-            self.history_cursor = None;
-            self.history_draft = None;
-        }
-        output
-    }
 
     fn id(&self) -> WidgetId {
         self.auto_complete.id()
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        self.auto_complete.semantics()
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -243,26 +231,6 @@ impl Widget for CommandInput {
         self.auto_complete.render(renderer);
     }
 
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.auto_complete.overlay_descriptor()
-    }
-
-    fn dismiss_overlay(&mut self, reason: OverlayDismissReason) -> Option<WidgetUpdate> {
-        self.auto_complete.dismiss_overlay(reason)
-    }
-
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        self.auto_complete.prepare_overlay(viewport);
-    }
-
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        self.auto_complete.render_overlay(renderer);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.auto_complete.is_dirty()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         self.auto_complete.invalidation()
     }
@@ -277,14 +245,6 @@ impl Widget for CommandInput {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.auto_complete.visit_children_mut(visitor);
-    }
-
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.auto_complete.visit_all_children(visitor);
-    }
-
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.auto_complete.visit_all_children_mut(visitor);
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -324,8 +284,10 @@ impl Widget for CommandInput {
                     ctx.stop_propagation();
                 }
             }
-            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
-            }
+            UiEventKind::Zoom { .. }
+            | UiEventKind::KeyState { .. }
+            | UiEventKind::Modifiers(_)
+            | UiEventKind::Frame { .. } => {}
             UiEventKind::Text(_) | UiEventKind::Ime(_) => {
                 self.history_cursor = None;
                 self.history_draft = None;
@@ -366,6 +328,78 @@ impl Widget for CommandInput {
             | UiEventKind::Command(_)
             | UiEventKind::FocusNavigation(_) => {}
         }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_clipboard(&self) -> Option<&dyn eui::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn eui::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for CommandInput {
+
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.auto_complete.overlay_descriptor()
+    }
+
+    fn dismiss_overlay(&mut self, reason: OverlayDismissReason) -> Option<WidgetUpdate> {
+        self.auto_complete.dismiss_overlay(reason)
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.auto_complete.prepare_overlay(viewport);
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.auto_complete.render_overlay(renderer);
+    }
+}
+
+impl eui::ClipboardWidget for CommandInput {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        let output = self.auto_complete.descendant_clipboard_edited(source);
+        if !output.actions.is_empty() {
+            self.history_cursor = None;
+            self.history_draft = None;
+        }
+        output
+    }
+}
+
+impl eui::BoundedSemanticsWidget for CommandInput {
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.auto_complete.semantics()
+    }
+}
+
+impl eui::WidgetSurface for CommandInput {
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        (&self.auto_complete as &dyn Widget).visit_all_children(visitor);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        (&mut self.auto_complete as &mut dyn Widget).visit_all_children_mut(visitor);
     }
 }
 

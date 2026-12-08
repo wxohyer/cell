@@ -1088,84 +1088,8 @@ impl ActivityBar {
             }
         }
     }
-}
 
-impl Default for ActivityBar {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Widget for ActivityBar {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        for (item, bounds) in self.items.iter().zip(&self.item_bounds) {
-            if let Some(bounds) = bounds {
-                item.icon
-                    .collect_icon_request(collector, *bounds, self.style.icon_size);
-            }
-        }
-        if let (Some(drag), Some(ghost)) = (&self.drag, self.drag_ghost_bounds()) {
-            let slot = Rect::from_min_max(
-                ghost.min + Vec2::new(4.0, 3.0),
-                ghost.min + Vec2::new(34.0, 33.0),
-            );
-            self.items[drag.index]
-                .icon
-                .collect_icon_request(collector, slot, self.style.icon_size);
-        }
-    }
-
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::TabList,
-            label: Some("Activity Bar".to_owned()),
-            value: self.active_key.clone(),
-            expanded: Some(self.sidebar_visible),
-            ..WidgetSemantics::default()
-        }
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
-    }
-
-    fn preferred_size(&self) -> Vec2 {
-        Vec2::new(
-            self.style.width,
-            self.items.len() as f32 * self.style.item_height,
-        )
-    }
-
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.width.min(max_size.x).max(0.0),
-            max_size.y.max(0.0),
-        );
-        let next = Rect::from_min_max(origin, origin + size);
-        if self.bounds != next {
-            self.bounds = next;
-            self.layout_dirty = true;
-            self.dirty = true;
-        }
-        if self.layout_dirty {
-            self.recompute_item_geometry();
-        }
-    }
-
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: eui::MotionTheme,
-    ) -> WidgetUpdate {
+    fn apply_event_state(&mut self, interaction: EventState) -> WidgetUpdate {
         let mut actions = Vec::new();
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
@@ -1256,6 +1180,46 @@ impl Widget for ActivityBar {
             ..WidgetUpdate::default()
         }
     }
+}
+
+impl Default for ActivityBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for ActivityBar {
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(
+            self.style.width,
+            self.items.len() as f32 * self.style.item_height,
+        )
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let size = Vec2::new(
+            self.style.width.min(max_size.x).max(0.0),
+            max_size.y.max(0.0),
+        );
+        let next = Rect::from_min_max(origin, origin + size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+        if self.layout_dirty {
+            self.recompute_item_geometry();
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Target
@@ -1314,7 +1278,7 @@ impl Widget for ActivityBar {
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            let update = self.apply_event_state(interaction);
             ctx.apply_widget_update(update);
         }
     }
@@ -1384,6 +1348,63 @@ impl Widget for ActivityBar {
             );
         }
     }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if self.theme_managed {
+            let mut style = ActivityBarStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut style);
+            self.apply_resolved_style(style);
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for ActivityBar {
 
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         if let Some(bounds) = self.drag_ghost_bounds() {
@@ -1515,39 +1536,38 @@ impl Widget for ActivityBar {
             Some((bounds.width() - 20.0).max(0.0)),
         );
     }
+}
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
+impl eui::BoundedSemanticsWidget for ActivityBar {
 
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::TabList,
+            label: Some("Activity Bar".to_owned()),
+            value: self.active_key.clone(),
+            expanded: Some(self.sidebar_visible),
+            ..WidgetSemantics::default()
         }
     }
+}
 
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-    }
-
-    fn apply_theme(&mut self, theme: &eui::Theme) {
-        if self.theme_managed {
-            let mut style = ActivityBarStyle::from_theme(theme);
-            self.style_patch.apply_to(&mut style);
-            self.apply_resolved_style(style);
+impl eui::WidgetSurface for ActivityBar {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for (item, bounds) in self.items.iter().zip(&self.item_bounds) {
+            if let Some(bounds) = bounds {
+                item.icon
+                    .collect_icon_request(collector, *bounds, self.style.icon_size);
+            }
         }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+        if let (Some(drag), Some(ghost)) = (&self.drag, self.drag_ghost_bounds()) {
+            let slot = Rect::from_min_max(
+                ghost.min + Vec2::new(4.0, 3.0),
+                ghost.min + Vec2::new(34.0, 33.0),
+            );
+            self.items[drag.index]
+                .icon
+                .collect_icon_request(collector, slot, self.style.icon_size);
+        }
     }
 }
 
@@ -1557,6 +1577,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use eui::WidgetSurface;
     use eui::{PointerState, UiInput, UiScene};
 
     use super::*;
@@ -1939,20 +1960,16 @@ mod tests {
         bar.layout(Vec2::ZERO, Vec2::new(48.0, 120.0));
         bar.focused = Some(0);
 
-        let update = bar.apply_event_state(
-            EventState {
-                focus: true,
-                focus_visible: true,
-                text_edit: Some(eui::TextEditState {
-                    move_down: 1,
-                    submit: true,
-                    ..eui::TextEditState::default()
-                }),
-                ..EventState::default()
-            },
-            0.0,
-            eui::MotionTheme::default(),
-        );
+        let update = bar.apply_event_state(EventState {
+            focus: true,
+            focus_visible: true,
+            text_edit: Some(eui::TextEditState {
+                move_down: 1,
+                submit: true,
+                ..eui::TextEditState::default()
+            }),
+            ..EventState::default()
+        });
 
         assert_eq!(bar.active_key(), Some("search"));
         assert_eq!(update.actions[0].kind, UiActionKind::SelectionChanged);

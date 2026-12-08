@@ -1,4 +1,5 @@
 //! 通用保留式分隔布局。面板尺寸属于视图状态，不是作者写入。
+use crate::widgets::widget::{WidgetExt, WidgetSurface};
 use super::{LayoutSupport, MeasureInput};
 use crate::{
     EventContext, LayoutConstraints, PointerEventKind, Renderer, SemanticsRole, Theme, UiAction,
@@ -965,65 +966,14 @@ impl Widget for Splitter {
     fn measure(&self, c: LayoutConstraints) -> Vec2 {
         c.constrain(self.style.preferred_size)
     }
-    fn measure_with(&self, i: MeasureInput) -> Vec2 {
-        if i.validate().is_err() {
-            return Vec2::ZERO;
-        }
-        i.constraints.constrain(Vec2::new(
-            i.known_outer_size[0].unwrap_or(self.style.preferred_size.x),
-            i.known_outer_size[1].unwrap_or(self.style.preferred_size.y),
-        ))
-    }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-    fn arrange(&mut self, rect: Rect) {
-        // 旧包装器也会把已解析矩形传给 arrange。
-        self.arrange_in_slot(rect);
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(
             origin,
             origin + self.measure(LayoutConstraints::loose(size)),
         ));
     }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.retire();
-            self.bounds = rect;
-        }
-        self.style.normalize();
-        self.reconcile();
-        self.arrange_panels();
-        self.normalize_active();
-        self.layout_dirty = false;
-        self.dirty = true;
-    }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn is_focusable(&self) -> bool {
-        self.enabled
-            && self.bounds.width() > 0.
-            && self.bounds.height() > 0.
-            && (0..self.panels.len().saturating_sub(1)).any(|i| {
-                self.can_resize(i)
-                    || self.button_panel(i, false).is_some()
-                    || self.button_panel(i, true).is_some()
-            })
-    }
-    fn captures_pointer_before_children(&self, p: Vec2) -> bool {
-        match self.hit(p) {
-            Some(Hit::Bar(i)) => self.can_resize(i),
-            Some(Hit::Collapse(..)) => true,
-            None => false,
-        }
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.bounds)
     }
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
@@ -1112,12 +1062,6 @@ impl Widget for Splitter {
         }
         r.pop_clip();
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.panels.iter().any(|p| p.is_dirty())
-    }
-    fn needs_frame(&self) -> bool {
-        !self.queued.is_empty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1148,167 +1092,6 @@ impl Widget for Splitter {
             }
         }
     }
-    fn visit_all_children(&self, f: &mut dyn FnMut(&dyn Widget)) {
-        for p in &self.panels {
-            f(p);
-        }
-    }
-    fn visit_all_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        for p in &mut self.panels {
-            f(p);
-        }
-    }
-    fn bounded_semantics(
-        &self,
-        b: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::Group,
-            label: self.label.as_deref().map(|v| b.copy_text(v)).transpose()?,
-            ..Default::default()
-        })
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Group,
-            label: self.label.clone(),
-            ..Default::default()
-        }
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(self.panels.len())
-    }
-    fn bounded_semantics_child(&self, i: usize) -> Option<&dyn Widget> {
-        self.panels
-            .get(i)
-            .filter(|p| p.visibility().is_visible())
-            .map(|p| p as &dyn Widget)
-    }
-    fn bounded_semantics_child_mut(&mut self, i: usize) -> Option<&mut dyn Widget> {
-        self.panels
-            .get_mut(i)
-            .filter(|p| p.visibility().is_visible())
-            .map(|p| p as &mut dyn Widget)
-    }
-    fn bounded_semantics_child_clip(&self, i: usize) -> Option<Rect> {
-        self.panels.get(i).map(|p| p.bounds)
-    }
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        let mut nodes = vec![];
-        for i in 0..self.panels.len().saturating_sub(1) {
-            if let Some(bounds) = self.separator_bounds(i) {
-                nodes.push(crate::SemanticsNode {
-                    id: self.separator_id(i),
-                    owner: self.id,
-                    clips_children: false,
-                    bounds,
-                    enabled: self.can_resize(i),
-                    focused: self.focused && self.active == i,
-                    semantics: WidgetSemantics {
-                        role: SemanticsRole::Separator,
-                        label: Some(format!("分隔条 {}", i + 1)),
-                        value: self.sizes.get(i).map(ToString::to_string),
-                        actions: if self.can_resize(i) {
-                            vec![
-                                crate::SemanticsActionKind::Focus,
-                                crate::SemanticsActionKind::SetValue,
-                            ]
-                        } else {
-                            vec![]
-                        },
-                        ..Default::default()
-                    },
-                    children: vec![],
-                });
-            }
-            for end in [false, true] {
-                if let Some(bounds) = self.collapse_button_bounds(i, end) {
-                    let p = i + usize::from(end);
-                    nodes.push(crate::SemanticsNode {
-                        id: Uuid::new_v5(
-                            &self.separator_id(i),
-                            if end { b"end" } else { b"start" },
-                        ),
-                        owner: self.id,
-                        clips_children: false,
-                        bounds,
-                        enabled: self.enabled,
-                        focused: false,
-                        semantics: WidgetSemantics {
-                            role: SemanticsRole::Button,
-                            label: Some(format!(
-                                "{}面板 {}",
-                                if self.panels[p].collapsed {
-                                    "展开"
-                                } else {
-                                    "折叠"
-                                },
-                                p + 1
-                            )),
-                            actions: vec![crate::SemanticsActionKind::Activate],
-                            ..Default::default()
-                        },
-                        children: vec![],
-                    });
-                }
-            }
-        }
-        nodes
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        a: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if !self.enabled || self.lease.is_some() || self.pressed_button.is_some() {
-            return None;
-        }
-        for i in 0..self.panels.len().saturating_sub(1) {
-            if target == self.separator_id(i) && self.can_resize(i) {
-                self.active = i;
-                self.focus_visible = true;
-                self.dirty = true;
-                return match a {
-                    crate::SemanticsAction::Focus => Some(Default::default()),
-                    crate::SemanticsAction::SetValue(text) => {
-                        let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
-                        let mut u = self.start(i, 0., None);
-                        let delta = value - self.sizes[i];
-                        let changed = self.change(delta);
-                        if changed.actions.is_empty() {
-                            self.lease = None;
-                            return Some(WidgetUpdate::default());
-                        }
-                        u.actions.extend(changed.actions);
-                        u.actions.extend(self.finish().actions);
-                        u.layout_requested = true;
-                        Some(u)
-                    }
-                    _ => None,
-                };
-            }
-            for end in [false, true] {
-                if target
-                    == Uuid::new_v5(&self.separator_id(i), if end { b"end" } else { b"start" })
-                    && self.button_panel(i, end).is_some()
-                    && self.collapse_button_bounds(i, end).is_some()
-                    && matches!(a, crate::SemanticsAction::Activate)
-                {
-                    return Some(self.toggle(i, end));
-                }
-            }
-        }
-        None
-    }
-    fn semantics_focus_target(&self) -> Option<WidgetId> {
-        Some(self.id)
-    }
-    fn update_frame(&mut self, _: f32, _: crate::motion::MotionTheme) -> WidgetUpdate {
-        WidgetUpdate {
-            actions: std::mem::take(&mut self.queued),
-            ..Default::default()
-        }
-    }
     fn apply_theme(&mut self, t: &Theme) {
         if self.theme_managed && !self.declarative_managed {
             self.apply_style(SplitterStyle::from_theme(t));
@@ -1333,6 +1116,15 @@ impl Widget for Splitter {
                 self.dirty = true;
                 c.request_paint();
             }
+        }
+        if matches!(e.kind, UiEventKind::Frame { .. }) {
+            if !self.queued.is_empty() {
+                c.apply_widget_update(WidgetUpdate {
+                    actions: std::mem::take(&mut self.queued),
+                    ..Default::default()
+                });
+            }
+            return;
         }
         if c.phase() != UiEventPhase::Target {
             return;
@@ -1578,6 +1370,234 @@ impl Widget for Splitter {
                 }
                 _ => {}
             }
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if {
+
+        self.enabled
+            && self.bounds.width() > 0.
+            && self.bounds.height() > 0.
+            && (0..self.panels.len().saturating_sub(1)).any(|i| {
+                self.can_resize(i)
+                    || self.button_panel(i, false).is_some()
+                    || self.button_panel(i, true).is_some()
+            })
+    
+} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            layout_support: LayoutSupport::Slot,
+            enabled: self.enabled,
+            needs_frame: !self.queued.is_empty(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Splitter {
+    fn bounded_semantics(
+        &self,
+        b: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Group,
+            label: self.label.as_deref().map(|v| b.copy_text(v)).transpose()?,
+            ..Default::default()
+        })
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            label: self.label.clone(),
+            ..Default::default()
+        }
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.panels.len())
+    }
+    fn bounded_semantics_child(&self, i: usize) -> Option<&dyn Widget> {
+        self.panels
+            .get(i)
+            .filter(|p| p.visibility().is_visible())
+            .map(|p| p as &dyn Widget)
+    }
+    fn bounded_semantics_child_mut(&mut self, i: usize) -> Option<&mut dyn Widget> {
+        self.panels
+            .get_mut(i)
+            .filter(|p| p.visibility().is_visible())
+            .map(|p| p as &mut dyn Widget)
+    }
+    fn bounded_semantics_child_clip(&self, i: usize) -> Option<Rect> {
+        self.panels.get(i).map(|p| p.bounds)
+    }
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        let mut nodes = vec![];
+        for i in 0..self.panels.len().saturating_sub(1) {
+            if let Some(bounds) = self.separator_bounds(i) {
+                nodes.push(crate::SemanticsNode {
+                    id: self.separator_id(i),
+                    owner: self.id,
+                    clips_children: false,
+                    bounds,
+                    enabled: self.can_resize(i),
+                    focused: self.focused && self.active == i,
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::Separator,
+                        label: Some(format!("分隔条 {}", i + 1)),
+                        value: self.sizes.get(i).map(ToString::to_string),
+                        actions: if self.can_resize(i) {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::SetValue,
+                            ]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                    children: vec![],
+                });
+            }
+            for end in [false, true] {
+                if let Some(bounds) = self.collapse_button_bounds(i, end) {
+                    let p = i + usize::from(end);
+                    nodes.push(crate::SemanticsNode {
+                        id: Uuid::new_v5(
+                            &self.separator_id(i),
+                            if end { b"end" } else { b"start" },
+                        ),
+                        owner: self.id,
+                        clips_children: false,
+                        bounds,
+                        enabled: self.enabled,
+                        focused: false,
+                        semantics: WidgetSemantics {
+                            role: SemanticsRole::Button,
+                            label: Some(format!(
+                                "{}面板 {}",
+                                if self.panels[p].collapsed {
+                                    "展开"
+                                } else {
+                                    "折叠"
+                                },
+                                p + 1
+                            )),
+                            actions: vec![crate::SemanticsActionKind::Activate],
+                            ..Default::default()
+                        },
+                        children: vec![],
+                    });
+                }
+            }
+        }
+        nodes
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        a: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.enabled || self.lease.is_some() || self.pressed_button.is_some() {
+            return None;
+        }
+        for i in 0..self.panels.len().saturating_sub(1) {
+            if target == self.separator_id(i) && self.can_resize(i) {
+                self.active = i;
+                self.focus_visible = true;
+                self.dirty = true;
+                return match a {
+                    crate::SemanticsAction::Focus => Some(Default::default()),
+                    crate::SemanticsAction::SetValue(text) => {
+                        let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
+                        let mut u = self.start(i, 0., None);
+                        let delta = value - self.sizes[i];
+                        let changed = self.change(delta);
+                        if changed.actions.is_empty() {
+                            self.lease = None;
+                            return Some(WidgetUpdate::default());
+                        }
+                        u.actions.extend(changed.actions);
+                        u.actions.extend(self.finish().actions);
+                        u.layout_requested = true;
+                        Some(u)
+                    }
+                    _ => None,
+                };
+            }
+            for end in [false, true] {
+                if target
+                    == Uuid::new_v5(&self.separator_id(i), if end { b"end" } else { b"start" })
+                    && self.button_panel(i, end).is_some()
+                    && self.collapse_button_bounds(i, end).is_some()
+                    && matches!(a, crate::SemanticsAction::Activate)
+                {
+                    return Some(self.toggle(i, end));
+                }
+            }
+        }
+        None
+    }
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        Some(self.id)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Splitter {
+    fn measure_with(&self, i: MeasureInput) -> Vec2 {
+        if i.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        i.constraints.constrain(Vec2::new(
+            i.known_outer_size[0].unwrap_or(self.style.preferred_size.x),
+            i.known_outer_size[1].unwrap_or(self.style.preferred_size.y),
+        ))
+    }
+    fn arrange(&mut self, rect: Rect) {
+        // 旧包装器也会把已解析矩形传给 arrange。
+        self.arrange_in_slot(rect);
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.retire();
+            self.bounds = rect;
+        }
+        self.style.normalize();
+        self.reconcile();
+        self.arrange_panels();
+        self.normalize_active();
+        self.layout_dirty = false;
+        self.dirty = true;
+    }
+    fn captures_pointer_before_children(&self, p: Vec2) -> bool {
+        match self.hit(p) {
+            Some(Hit::Bar(i)) => self.can_resize(i),
+            Some(Hit::Collapse(..)) => true,
+            None => false,
+        }
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
+    fn visit_all_children(&self, f: &mut dyn FnMut(&dyn Widget)) {
+        for p in &self.panels {
+            f(p);
+        }
+    }
+    fn visit_all_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        for p in &mut self.panels {
+            f(p);
         }
     }
 }

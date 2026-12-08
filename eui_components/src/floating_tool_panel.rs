@@ -1,5 +1,6 @@
 //! A viewport-local tool body with a captured drag handle. Preferences belong to the host.
 
+use eui::WidgetSurface;
 use eui::layout::{AnchorAxis, AnchorSlot, LayoutError, LayoutSupport, MeasureInput};
 use eui::widgets::UiPropertyValue;
 use eui::{
@@ -376,57 +377,14 @@ impl Widget for FloatingToolPanel {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.preferred_size())
     }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.measure(input.constraints)
-    }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(
             origin,
             origin + self.measure(LayoutConstraints::loose(max_size)),
         ));
     }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        let extent = match self.state.direction {
-            FloatingToolDirection::Horizontal => Vec2::new(HANDLE.min(rect.width()), rect.height()),
-            FloatingToolDirection::Vertical => Vec2::new(rect.width(), HANDLE.min(rect.height())),
-        };
-        self.handle = Rect::from_min_max(rect.min, rect.min + extent);
-        let start = match self.state.direction {
-            FloatingToolDirection::Horizontal => Vec2::new(self.handle.max.x, rect.min.y),
-            FloatingToolDirection::Vertical => Vec2::new(rect.min.x, self.handle.max.y),
-        };
-        self.body_bounds = Rect::from_min_max(start, rect.max);
-        if self.body.visibility().participates_in_layout() {
-            self.body.arrange_in_slot(self.body_bounds);
-        }
-        self.dirty = true;
-        self.layout_dirty = false;
-    }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn visibility(&self) -> WidgetVisibility {
-        if self.state.visible {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn blocks_disabled_descendants(&self) -> bool {
-        true
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.body_bounds)
-    }
-    fn focus_policy(&self) -> FocusPolicy {
-        FocusPolicy::Strong
     }
     fn render(&self, renderer: &mut Renderer) {
         if !self.state.visible {
@@ -456,9 +414,6 @@ impl Widget for FloatingToolPanel {
         renderer.pop_clip();
         renderer.pop_clip();
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || (self.state.visible && self.body.is_dirty())
-    }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.layout_dirty {
             eui::WidgetInvalidation::Layout
@@ -482,12 +437,6 @@ impl Widget for FloatingToolPanel {
         if self.state.visible {
             visitor(self.body.as_mut());
         }
-    }
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(self.body.as_ref());
-    }
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(self.body.as_mut());
     }
     fn apply_theme(&mut self, theme: &Theme) {
         self.background = theme.palette.surface;
@@ -566,6 +515,63 @@ impl Widget for FloatingToolPanel {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: FocusPolicy::Strong,
+            layout_support: LayoutSupport::Slot,
+            visibility: {
+
+        if self.state.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            enabled: self.enabled,
+            blocks_disabled_descendants: true,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for FloatingToolPanel {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.measure(input.constraints)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        let extent = match self.state.direction {
+            FloatingToolDirection::Horizontal => Vec2::new(HANDLE.min(rect.width()), rect.height()),
+            FloatingToolDirection::Vertical => Vec2::new(rect.width(), HANDLE.min(rect.height())),
+        };
+        self.handle = Rect::from_min_max(rect.min, rect.min + extent);
+        let start = match self.state.direction {
+            FloatingToolDirection::Horizontal => Vec2::new(self.handle.max.x, rect.min.y),
+            FloatingToolDirection::Vertical => Vec2::new(rect.min.x, self.handle.max.y),
+        };
+        self.body_bounds = Rect::from_min_max(start, rect.max);
+        if self.body.visibility().participates_in_layout() {
+            self.body.arrange_in_slot(self.body_bounds);
+        }
+        self.dirty = true;
+        self.layout_dirty = false;
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.body_bounds)
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.body.as_ref());
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.body.as_mut());
     }
 }
 

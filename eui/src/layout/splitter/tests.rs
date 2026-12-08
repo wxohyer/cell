@@ -1,3 +1,4 @@
+use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use super::*;
 use crate::{Label, UiRuntime, UiScene};
 use input::{UiInputCollector, UiInputKey};
@@ -419,10 +420,10 @@ fn splitter_host_projection_equal_preserves_lease_but_different_value_retires() 
     s.set_sizes(&[200., 400.]).unwrap();
     assert!(s.lease.is_none());
     assert!(s.needs_frame());
-    let u = s.update_frame(0., Default::default());
-    assert_eq!(kinds(&u.actions), vec![UiActionKind::EditCancelled]);
+    let actions = event(&mut s, UiEventKind::Frame { delta_seconds: 0. });
+    assert_eq!(kinds(&actions), vec![UiActionKind::EditCancelled]);
     near(s.sizes(), &[200., 400.]);
-    assert!(s.update_frame(0., Default::default()).actions.is_empty());
+    assert!(event(&mut s, UiEventKind::Frame { delta_seconds: 0. }).is_empty());
     assert!(pointer(&mut s, PointerEventKind::Up, Vec2::ZERO, false).is_empty());
 }
 

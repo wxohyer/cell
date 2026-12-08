@@ -438,11 +438,6 @@ impl Widget for VectorLab {
         }
         self.visit_children(&mut |child| renderer.render_widget(child));
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.samples.iter().any(Widget::is_dirty)
-            || self.controls.iter().any(|(_, button)| button.is_dirty())
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Paint

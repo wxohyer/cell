@@ -68,11 +68,11 @@ impl ProjectBrowser {
     /// Decode widget IDs and values without changing browser state.
     pub(super) fn intent_from_ui(&self, action: &UiAction) -> Option<BrowserIntent> {
         if action.source == self.id && action.kind == UiActionKind::ContextRequested {
-            let location = self.state.current_location.as_ref()?;
+            let location = self.model.state.current_location.as_ref()?;
             return (selection_key(&action.value)? == location.entry_key)
                 .then(|| BrowserIntent::LocationContextRequested(location.clone()));
         }
-        if action.source == self.breadcrumb.id() && action.kind == UiActionKind::Activated {
+        if action.source == self.panes.breadcrumb.id() && action.kind == UiActionKind::Activated {
             let key = selection_key(&action.value)?;
             // Resolve only against the current path, never a stale positional index.
             return self
@@ -83,19 +83,19 @@ impl ProjectBrowser {
                         .then_some(BrowserIntent::NavigateBreadcrumb(location))
                 });
         }
-        if action.source == self.rename_input.id() {
+        if action.source == self.rename.input.id() {
             return match (&action.kind, &action.value) {
                 (UiActionKind::Cancelled, _) => Some(BrowserIntent::CancelRename),
                 (UiActionKind::Submitted, UiActionValue::Text(name)) => {
                     Some(BrowserIntent::SubmitRename {
-                        target: self.rename_target.clone()?,
+                        target: self.rename.target.clone()?,
                         name: name.clone(),
                     })
                 }
                 _ => None,
             };
         }
-        if action.source == self.context_menu.id() && action.kind == UiActionKind::SelectionChanged
+        if action.source == self.context.menu.id() && action.kind == UiActionKind::SelectionChanged
         {
             let selected = match &action.value {
                 UiActionValue::Selection {
@@ -105,38 +105,38 @@ impl ProjectBrowser {
                 _ => None,
             };
             let create = self
-                .context_create_items
+                .context.create_items
                 .iter()
                 .position(|id| Some(*id) == selected)
                 .map(|index| ProjectBrowserAssetTemplate::ALL[index]);
             let command = if let Some(template) = create {
                 Some(ContextCommand::Create(template))
-            } else if selected == Some(self.context_create_folder) {
+            } else if selected == Some(self.context.create_folder) {
                 Some(ContextCommand::CreateFolder)
-            } else if selected == Some(self.context_import_3d) {
+            } else if selected == Some(self.context.import_3d) {
                 Some(ContextCommand::Import3d)
-            } else if selected == Some(self.context_import_package) {
+            } else if selected == Some(self.context.import_package) {
                 Some(ContextCommand::ImportPackage)
-            } else if selected == Some(self.context_export_package) {
+            } else if selected == Some(self.context.export_package) {
                 Some(ContextCommand::ExportPackage)
-            } else if selected == Some(self.context_reveal) {
+            } else if selected == Some(self.context.reveal) {
                 Some(ContextCommand::RevealInFileManager)
-            } else if selected == Some(self.context_rename) {
+            } else if selected == Some(self.context.rename) {
                 Some(ContextCommand::Rename)
-            } else if selected == Some(self.context_delete) {
+            } else if selected == Some(self.context.delete) {
                 Some(ContextCommand::Delete)
             } else {
                 None
             };
             return Some(BrowserIntent::ContextCommand {
-                target: self.context_target.clone(),
-                entries: self.context_entries.clone(),
+                target: self.context.target.clone(),
+                entries: self.context.entries.clone(),
                 command,
             });
         }
         if action.source == self.source_tree().id() {
             let entry = self
-                .tree_entries
+                .model.tree_entries
                 .get(&selection_key(&action.value)?)?
                 .clone();
             return Some(BrowserIntent::TreeEntry {
@@ -147,12 +147,12 @@ impl ProjectBrowser {
                     .state()
                     .expanded_keys
                     .iter()
-                    .filter_map(|key| self.tree_locations.get(key).cloned())
+                    .filter_map(|key| self.model.tree_locations.get(key).cloned())
                     .collect(),
             });
         }
         if action.source == self.asset_view().id() {
-            let source_id = self.state.current_location.as_ref()?.source_id.clone();
+            let source_id = self.model.state.current_location.as_ref()?.source_id.clone();
             return Some(BrowserIntent::AssetEntry {
                 entry: ProjectBrowserEntryRef {
                     source_id: source_id.clone(),
@@ -173,7 +173,7 @@ impl ProjectBrowser {
         if action.source == self.id {
             return match (&action.kind, &action.value) {
                 (UiActionKind::SelectionChanged, _) => {
-                    let location = self.state.current_location.as_ref()?;
+                    let location = self.model.state.current_location.as_ref()?;
                     (location.entry_key == selection_key(&action.value)?)
                         .then(|| BrowserIntent::LocationSelected(location.clone()))
                 }

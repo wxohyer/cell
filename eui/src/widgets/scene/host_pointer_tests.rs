@@ -1,3 +1,4 @@
+use crate::widgets::widget::WidgetSurface;
 use super::*;
 use crate::widgets::{Button, Label, Modal, Panel, ScrollView, SizeBox, VBox};
 fn center(rect: Rect) -> Vec2 {

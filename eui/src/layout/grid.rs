@@ -2,6 +2,7 @@
 //!
 //! 行列数量由子节点声明的最大 `row`/`column` 推导，适合属性面板等二维排列。
 
+use crate::widgets::widget::WidgetSurface;
 use self::slot_geometry::{desired, resolve, validate_support};
 use super::{Insets, LayoutError, LayoutSupport, MeasureInput, OverlaySlot};
 
@@ -477,18 +478,6 @@ impl Widget for GridPanel {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.measure_checked(input).unwrap_or(Vec2::ZERO)
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if let Err(error) = self.arrange_checked(rect) {
-            self.last_error = Some(error);
-        }
-    }
-
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         if self.padding_insets.is_some()
             || self.cell_size.is_some()
@@ -683,13 +672,6 @@ impl Widget for GridPanel {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.children.iter().any(|child| child.widget.is_dirty())
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -723,6 +705,29 @@ impl Widget for GridPanel {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for GridPanel {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.measure_checked(input).unwrap_or(Vec2::ZERO)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if let Err(error) = self.arrange_checked(rect) {
+            self.last_error = Some(error);
+        }
     }
 }
 
@@ -849,6 +854,7 @@ pub(crate) mod slot_geometry {
 
 #[cfg(test)]
 mod slot_tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::layout::{Align, LayoutLength, UniformGridPanel};
     use crate::{Button, RadioButton};
@@ -875,19 +881,10 @@ mod slot_tests {
         fn layout(&mut self, origin: Vec2, max: Vec2) {
             self.bounds = Rect::from_min_max(origin, origin + max);
         }
-        fn layout_support(&self) -> LayoutSupport {
-            LayoutSupport::Slot
-        }
-        fn arrange_in_slot(&mut self, rect: Rect) {
-            self.bounds = rect;
-        }
         fn bounds(&self) -> Rect {
             self.bounds
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
         fn mark_clean(&mut self) {}
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -895,7 +892,32 @@ mod slot_tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+            crate::widgets::widget::WidgetPolicy {
+                layout_support: LayoutSupport::Slot,
+                ..crate::widgets::widget::WidgetPolicy::DEFAULT
+            }
+        }
+        fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+        fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
     }
+
+impl crate::widgets::widget::WidgetSurface for Probe {
+        fn arrange_in_slot(&mut self, rect: Rect) {
+            self.bounds = rect;
+        }
+}
 
     macro_rules! grid_contract {
         ($name:ident, $grid:ty) => {

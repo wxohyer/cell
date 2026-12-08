@@ -95,15 +95,36 @@ impl SceneIconState {
     }
 }
 
-/// 场景指针捕获与悬停路径状态。
-struct ScenePointerState {
+/// 场景资源准备与版本状态：统一管理字体、图片、图标准备态与绘制资源修订号。
+struct SceneResourceCache {
+    font: SharedFontAtlas,
+    images: SharedImageAtlas,
+    icon: SceneIconState,
+    paint_resource_revision: u64,
+    observed_image_limits_revision: u64,
+}
+
+impl SceneResourceCache {
+    fn new(font: SharedFontAtlas, images: SharedImageAtlas, icon_dpr: f32) -> Self {
+        Self {
+            font,
+            images,
+            icon: SceneIconState::new(icon_dpr),
+            paint_resource_revision: 0,
+            observed_image_limits_revision: 0,
+        }
+    }
+}
+
+/// 场景指针捕获与悬停路径路由器。
+struct PointerRouter {
     last_position: Option<Vec2>,
     capture: Option<Vec<WidgetId>>,
     capture_button: PointerButton,
     hover_path: Vec<WidgetId>,
 }
 
-impl Default for ScenePointerState {
+impl Default for PointerRouter {
     fn default() -> Self {
         Self {
             last_position: None,
@@ -118,11 +139,7 @@ pub struct UiScene {
     root: WidgetRef,
     widget_index: WidgetTreeIndex,
     widget_index_dirty: bool,
-    font: SharedFontAtlas,
-    images: SharedImageAtlas,
-    icon_state: SceneIconState,
-    paint_resource_revision: u64,
-    observed_image_limits_revision: u64,
+    resources: SceneResourceCache,
     focus: FocusManager,
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
@@ -141,7 +158,7 @@ pub struct UiScene {
     pending_keyboard_focus: Option<WidgetId>,
     last_size: Option<Vec2>,
     root_slot_layout: bool,
-    pointer_state: ScenePointerState,
+    pointer_router: PointerRouter,
     theme: Theme,
     window_focused: bool,
     clipboard: crate::clipboard::ClipboardTransactions,
@@ -205,9 +222,6 @@ pub struct UiFrame {
     pub actions: Vec<UiAction>,
     /// 一个标准输入批次最多容纳一个带保护条件的操作。
     semantics_dispatch: Option<crate::SemanticsDispatchTicket>,
-    bounded_semantics_edges: Option<Vec<(WidgetId, WidgetId, usize)>>,
-    /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
-    blocking_overlay_path: Vec<WidgetId>,
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
     pub ime_position: Option<Vec2>,
@@ -216,6 +230,14 @@ pub struct UiFrame {
     /// 宿主必须恰好执行一次的请求；clipboard_text 仅为旧接口投影。
     pub clipboard_requests: Vec<crate::ClipboardRequest>,
     pub clipboard_reports: Vec<crate::ClipboardReport>,
+}
+
+/// 帧内私有路由草稿：仅在 `scene` 子模块事务执行期流转，不暴露给外部帧消费者。
+#[derive(Clone, Debug, Default)]
+pub(super) struct FrameRoutingScratch {
+    bounded_semantics_edges: Option<Vec<(WidgetId, WidgetId, usize)>>,
+    /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
+    blocking_overlay_path: Vec<WidgetId>,
     clipboard_intents: Vec<crate::ClipboardIntent>,
     motion_delta_seconds: f32,
     motion_theme: MotionTheme,
@@ -345,11 +367,7 @@ impl UiScene {
             root,
             widget_index: WidgetTreeIndex::default(),
             widget_index_dirty: true,
-            font,
-            images,
-            icon_state: SceneIconState::new(icon_dpr),
-            paint_resource_revision: 0,
-            observed_image_limits_revision: 0,
+            resources: SceneResourceCache::new(font, images, icon_dpr),
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
             cached_mesh: Arc::new(UiMesh::default()),
@@ -368,7 +386,7 @@ impl UiScene {
             pending_keyboard_focus: None,
             last_size: None,
             root_slot_layout: false,
-            pointer_state: ScenePointerState::default(),
+            pointer_router: PointerRouter::default(),
             theme,
             window_focused: true,
             clipboard: Default::default(),
@@ -616,12 +634,12 @@ impl UiScene {
     pub fn needs_frame(&self) -> bool {
         self.surface_composition_dirty
             || !self.clipboard_completions.is_empty()
-            || self.images.borrow().limits_revision() != self.observed_image_limits_revision
-            || self.icon_state.pending
+            || self.resources.images.borrow().limits_revision() != self.resources.observed_image_limits_revision
+            || self.resources.icon.pending
             || self
-                .icon_state.resources
+                .resources.icon.resources
                 .as_ref()
-                .is_some_and(|i| i.borrow().stamp(self.icon_state.dpr) != self.icon_state.prepared.stamp)
+                .is_some_and(|i| i.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp)
             || self.animations_active
             || summarize_tree(self.root()).needs_frame
     }
@@ -640,7 +658,7 @@ impl UiScene {
         if self.overlays.topmost_blocking(position).is_some() {
             return true;
         }
-        if self.pointer_state.capture.as_ref().is_some_and(|path| {
+        if self.pointer_router.capture.as_ref().is_some_and(|path| {
             !path.is_empty()
                 && path.iter().all(|id| {
                     self.widget_index
@@ -710,13 +728,14 @@ impl UiScene {
         }
         self.focus.invalidate_lease();
         self.pending_keyboard_focus = None;
-        if let Some(path) = self.pointer_state.capture.take() {
+        if let Some(path) = self.pointer_router.capture.take() {
             let pointer = PointerState {
-                position: self.pointer_state.last_position.unwrap_or(Vec2::ZERO),
+                position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
                 ..Default::default()
             };
-            let button = self.pointer_state.capture_button;
+            let button = self.pointer_router.capture_button;
             let mut cancelled = UiFrame::default();
+            let mut scratch = FrameRoutingScratch::default();
             dispatch_pointer_event_on_path(
                 self.root_mut_for_input(),
                 pointer,
@@ -725,10 +744,11 @@ impl UiScene {
                 &path,
                 UiModifiers::default(),
                 &mut cancelled,
+                &mut scratch,
             );
         }
-        self.pointer_state.hover_path.clear();
-        self.pointer_state.last_position = None;
+        self.pointer_router.hover_path.clear();
+        self.pointer_router.last_position = None;
         self.reset_clipboard_session();
         self.dirty = true;
         self.last_size = None;
@@ -753,15 +773,12 @@ impl UiScene {
             }
         }
         self.retire_display_input();
-        UiFrame {
-            window_focused: Some(self.window_focused),
-            ..UiFrame::default()
-        }
+        UiFrame::default()
     }
 
     /// 克隆共享字体图集句柄，供宿主同步纹理；不复制像素。
     pub fn font_atlas(&self) -> SharedFontAtlas {
-        self.font.clone()
+        self.resources.font.clone()
     }
 
     /// 修改场景字体服务，清除依赖它的字形缓存并使布局/绘制失效，
@@ -771,7 +788,7 @@ impl UiScene {
         configure: impl FnOnce(&mut crate::FontManager) -> R,
     ) -> R {
         let result = {
-            let mut atlas = self.font.borrow_mut();
+            let mut atlas = self.resources.font.borrow_mut();
             configure(atlas.font_manager_mut())
         };
         self.surfaces.block_all_reuse();
@@ -785,12 +802,12 @@ impl UiScene {
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return false;
         }
-        let changed = self.font.borrow_mut().set_scale_factor(scale_factor);
-        let icon_changed = self.icon_state.dpr != scale_factor;
+        let changed = self.resources.font.borrow_mut().set_scale_factor(scale_factor);
+        let icon_changed = self.resources.icon.dpr != scale_factor;
         if !changed && !icon_changed {
             return false;
         }
-        self.icon_state.dpr = scale_factor;
+        self.resources.icon.dpr = scale_factor;
         self.dirty = true;
         // 非整数 DPI 变化可能影响依赖字体的固有几何。
         self.last_size = None;
@@ -799,24 +816,24 @@ impl UiScene {
 
     /// 读取图标准备和字体使用的设备像素倍率。
     pub fn scale_factor(&self) -> f32 {
-        self.icon_state.dpr
+        self.resources.icon.dpr
     }
     /// 安装共享图标资源上下文，标记场景脏并退役基础网格检查点，下次绘制前重新准备图标。
     pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
-        self.icon_state.resources = Some(icons);
-        self.icon_state.prepared_once = false;
-        self.paint_resource_revision = self.paint_resource_revision.wrapping_add(1);
+        self.resources.icon.resources = Some(icons);
+        self.resources.icon.prepared_once = false;
+        self.resources.paint_resource_revision = self.resources.paint_resource_revision.wrapping_add(1);
         self.dirty = true;
         self.cached_base_checkpoint = None;
     }
     /// 克隆当前可选图标资源上下文句柄。
     pub fn icon_resources(&self) -> Option<crate::SharedIconResources> {
-        self.icon_state.resources.clone()
+        self.resources.icon.resources.clone()
     }
 
     /// 返回共享的图片图集。
     pub fn image_atlas(&self) -> SharedImageAtlas {
-        self.images.clone()
+        self.resources.images.clone()
     }
 
     /// 读取当前交互动画参数。

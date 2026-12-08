@@ -1,3 +1,4 @@
+use eui::WidgetExt;
 use super::*;
 use eui::Widget;
 
@@ -178,7 +179,7 @@ impl BlueprintNodeInspector {
                 &key.field,
                 |w| {
                     w.is_enabled() != enabled
-                        || eui::Widget::activation_focus_policy(w)
+                        || eui::WidgetExt::activation_focus_policy(w)
                             != eui::ActivationFocusPolicy::Preserve
                 },
                 |w| {

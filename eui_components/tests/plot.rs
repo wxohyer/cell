@@ -1,3 +1,4 @@
+use eui::{WidgetExt, WidgetSurface};
 use eui::{FontAtlas, FontManager, Renderer, Widget};
 use eui_components::{Plot, PlotAspect, PlotAxes, PlotStatus, PlotView};
 use math::plot::{PlotPoint, Sample};
@@ -285,9 +286,18 @@ fn controlled_equal_units_resize_waits_for_acceptance_and_notifies_once() {
     assert_eq!(p.view(), old);
     assert_eq!(p.view_revision(), revision);
     assert!(p.needs_frame());
-    let update = p.update_frame(1. / 60., eui::MotionTheme::default());
+    let id = p.id();
+    let mut scene = eui::UiScene::new(p);
+    scene.set_root_slot_layout(true);
+    let frame = scene.update(
+        Vec2::new(2400., 500.),
+        eui::UiInput {
+            delta_seconds: 1. / 60.,
+            ..Default::default()
+        },
+    );
     assert_eq!(
-        update
+        frame
             .actions
             .iter()
             .filter(|a| a.kind == eui::UiActionKind::ViewChanged)
@@ -295,25 +305,37 @@ fn controlled_equal_units_resize_waits_for_acceptance_and_notifies_once() {
         1
     );
     assert!(
-        p.update_frame(1. / 60., eui::MotionTheme::default())
+        scene
+            .update(
+                Vec2::new(2400., 500.),
+                eui::UiInput {
+                    delta_seconds: 1. / 60.,
+                    ..Default::default()
+                },
+            )
             .actions
             .is_empty()
     );
-    let requested = p.take_view_request().unwrap();
-    assert!(p.take_view_request().is_none());
-    assert_eq!(p.view(), old);
-    assert_eq!(p.view_revision(), revision);
-    assert_ne!(requested, old);
-    near(
-        (requested.x[1] - requested.x[0]) / p.plot_rect().width() as f64,
-        (old.x[1] - old.x[0]) / original_rect.width() as f64,
-    );
-    near(
-        (requested.y[1] - requested.y[0]) / p.plot_rect().height() as f64,
-        (old.y[1] - old.y[0]) / original_rect.height() as f64,
-    );
-    p.set_view(requested).unwrap();
-    assert_eq!(p.view(), requested);
-    assert!(p.view_revision() > revision);
-    assert!(!p.needs_frame());
+    scene
+        .with_widget_mut_preserving_structure(id, |w| {
+            let p = w.as_any_mut().downcast_mut::<Plot>().unwrap();
+            let requested = p.take_view_request().unwrap();
+            assert!(p.take_view_request().is_none());
+            assert_eq!(p.view(), old);
+            assert_eq!(p.view_revision(), revision);
+            assert_ne!(requested, old);
+            near(
+                (requested.x[1] - requested.x[0]) / p.plot_rect().width() as f64,
+                (old.x[1] - old.x[0]) / original_rect.width() as f64,
+            );
+            near(
+                (requested.y[1] - requested.y[0]) / p.plot_rect().height() as f64,
+                (old.y[1] - old.y[0]) / original_rect.height() as f64,
+            );
+            p.set_view(requested).unwrap();
+            assert_eq!(p.view(), requested);
+            assert!(p.view_revision() > revision);
+            assert!(!p.needs_frame());
+        })
+        .unwrap();
 }

@@ -94,10 +94,6 @@ impl Widget for Divider {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Separator)
-    }
-
     fn preferred_size(&self) -> Vec2 {
         match self.orientation {
             DividerOrientation::Horizontal => Vec2::new(self.style.length, self.style.thickness),
@@ -159,10 +155,6 @@ impl Widget for Divider {
         self
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -172,6 +164,19 @@ impl Widget for Divider {
         if self.theme_managed {
             self.apply_resolved_style(DividerStyle::from_theme(theme));
         }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Divider {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Separator)
     }
 }
 

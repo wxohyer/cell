@@ -182,18 +182,6 @@ impl Widget for VBox {
         self.inner.measure(constraints)
     }
 
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.inner.measure_with(input)
-    }
-
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.inner.arrange_in_slot(rect);
-    }
-
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.inner.layout(origin, max_size);
     }
@@ -205,10 +193,6 @@ impl Widget for VBox {
     fn render(&self, renderer: &mut Renderer) {
         self.inner
             .render_with_viewport_culling(renderer, self.viewport_culling);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.paint_dirty || self.inner.is_dirty()
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
@@ -225,6 +209,46 @@ impl Widget for VBox {
         self.paint_dirty = false;
         self.inner.mark_clean();
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for child in self.inner.children() {
+            visitor(child.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in self.inner.children_mut_untracked() {
+            visitor(child.as_mut());
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for VBox {
 
     fn bounded_semantics(
         &self,
@@ -245,24 +269,16 @@ impl Widget for VBox {
             None
         }
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        for child in self.inner.children() {
-            visitor(child.as_ref());
-        }
+}
+
+impl crate::widgets::widget::WidgetSurface for VBox {
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.inner.measure_with(input)
     }
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for child in self.inner.children_mut_untracked() {
-            visitor(child.as_mut());
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.inner.arrange_in_slot(rect);
     }
 }
 

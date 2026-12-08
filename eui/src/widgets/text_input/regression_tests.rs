@@ -1,3 +1,4 @@
+use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget, WidgetExt, WidgetSurface};
 use super::*;
 fn edit(input: &mut TextInput, edit: TextEditState) -> WidgetUpdate {
     input.apply_event_state(
@@ -129,15 +130,15 @@ fn host_echo_preserves_live_edit_but_new_projection_retires_it() {
         },
     );
     let selection = input.selection_range();
-    let revision = input.edit_revision;
+    let revision = input.edit.edit_revision;
     input.set_text("value");
     assert_eq!(input.selection_range(), selection);
     assert_eq!(input.preedit(), "未确认");
-    assert_eq!(input.edit_revision, revision);
+    assert_eq!(input.edit.edit_revision, revision);
     input.set_text("replacement");
     assert!(input.preedit().is_empty());
     assert!(input.selection_range().is_none());
-    assert_ne!(input.edit_revision, revision);
+    assert_ne!(input.edit.edit_revision, revision);
 }
 #[test]
 fn noneditable_ime_and_single_line_newlines_share_admission() {
@@ -192,7 +193,7 @@ fn clear_receipts_and_retirement_do_not_submit_or_leak_password() {
     input.set_allow_clear(true);
     input.set_text("secret🔥");
     input.select_all();
-    let revision = input.edit_revision;
+    let revision = input.edit.edit_revision;
     input.set_password_visible(true);
     assert_eq!(input.display_text(input.text()), input.text());
     assert!(input.semantics().value.is_none());
@@ -207,7 +208,7 @@ fn clear_receipts_and_retirement_do_not_submit_or_leak_password() {
         output.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
         vec![UiActionKind::ValueChanged, UiActionKind::Cleared]
     );
-    assert!(input.edit_revision > revision);
+    assert!(input.edit.edit_revision > revision);
     assert!(output.actions.iter().all(|a| a.sensitive));
     assert!(
         input
@@ -298,7 +299,7 @@ fn cloned_inputs_do_not_share_password_presentation_state() {
     second.set_password_visible(true);
     assert!(!first.is_password_visible());
     assert!(second.is_password_visible());
-    reveal::RevealButton::toggle(&first.password_visible);
+    reveal::RevealButton::toggle(&first.model.password_visible);
     assert!(first.is_password_visible());
     second.set_password_visible(false);
     assert!(first.is_password_visible());
@@ -421,8 +422,8 @@ fn clipboard_cut_revalidates_joined_grapheme_cursor_and_multiline_layout() {
     let mut input = TextInput::new();
     input.set_multiline(true);
     input.set_text("🇦x🇧");
-    input.selection_anchor = Some("🇦".len());
-    input.cursor = "🇦x".len();
+    input.edit.selection_anchor = Some("🇦".len());
+    input.edit.cursor = "🇦x".len();
     input.mark_clean();
     let snapshot = input.clipboard_snapshot().unwrap();
     let output = input
@@ -467,8 +468,8 @@ fn host_retirement_cancels_clear_press_before_replacing_the_projection() {
             MotionTheme::default(),
         );
         assert_eq!(
-            input.decoration_pressed,
-            Some(features::DecorationAction::Clear)
+            input.gesture.pressed_decoration(),
+            Some(DecorationAction::Clear)
         );
         if silent {
             input.set_text_silent("new host");
@@ -567,8 +568,8 @@ fn readonly_round_trip_retires_the_original_clear_press() {
         MotionTheme::default(),
     );
     assert_eq!(
-        input.decoration_pressed,
-        Some(features::DecorationAction::Clear)
+        input.gesture.pressed_decoration(),
+        Some(DecorationAction::Clear)
     );
     input.set_read_only(true);
     input.set_read_only(false);

@@ -1,4 +1,5 @@
 //! 画布搜索弹层：标准输入框和按钮，只排版本绑定的 Create，不持有作者正文。
+use eui::{OverlayWidget, WidgetExt};
 use super::*;
 use eui::{Button, ButtonKind, TextInput};
 
@@ -250,20 +251,8 @@ impl NodeSearch {
     }
 }
 impl Widget for NodeSearch {
-    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> eui::WidgetUpdate {
-        eui::WidgetUpdate {
-            layout_requested: self.visible() && source == self.search.id() && self.sync_query(),
-            ..Default::default()
-        }
-    }
-    fn update_frame(&mut self, _: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
-        eui::WidgetUpdate {
-            layout_requested: self.visible() && self.sync_query(),
-            ..Default::default()
-        }
-    }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.is_dirty() {
+        if self.dirty || self.search.is_dirty() || self.buttons.iter().any(|b| b.is_dirty()) {
             eui::WidgetInvalidation::Layout
         } else {
             eui::WidgetInvalidation::Clean
@@ -283,30 +272,6 @@ impl Widget for NodeSearch {
         self.arrange();
         self.dirty = true;
     }
-    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
-        self.visible().then(|| {
-            let mut descriptor =
-                eui::OverlayDescriptor::popup(eui::OverlayKind::CustomPopup, self.bounds);
-            descriptor.focus_scope = true;
-            descriptor.portal = true;
-            descriptor.creates_stacking_context = true;
-            descriptor
-        })
-    }
-    fn dismiss_overlay(&mut self, _: eui::OverlayDismissReason) -> Option<eui::WidgetUpdate> {
-        self.close();
-        Some(eui::WidgetUpdate {
-            layout_requested: true,
-            ..Default::default()
-        })
-    }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        eui::WidgetSemantics {
-            role: eui::SemanticsRole::Dialog,
-            label: Some("添加节点".into()),
-            ..Default::default()
-        }
-    }
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.theme = theme.clone();
         self.search.apply_theme(theme);
@@ -317,30 +282,6 @@ impl Widget for NodeSearch {
     }
     fn render(&self, r: &mut Renderer) {
         self.render_overlay(r);
-    }
-    fn render_overlay(&self, r: &mut Renderer) {
-        r.draw_rounded_rect(
-            self.bounds,
-            math::CornerRadii::same(7.),
-            Some(self.theme.palette.elevated),
-            Some(StrokeStyle::new(self.theme.palette.border, 1.)),
-        );
-        r.render_widget(&self.search);
-        for b in self.buttons.iter().skip(self.start).take(self.rows()) {
-            r.render_widget(b);
-        }
-        let text = if self.buttons.is_empty() {
-            "没有匹配的节点"
-        } else {
-            "↑↓ 选择　Enter 添加　Esc 取消"
-        };
-        r.draw_text(
-            Vec2::new(self.bounds.min.x + 12., self.bounds.max.y - 23.),
-            text,
-            self.theme.palette.muted,
-            11.,
-            Some((self.bounds.width() - 24.).max(0.)),
-        );
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         if self.visible() {
@@ -361,6 +302,12 @@ impl Widget for NodeSearch {
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if !self.visible() || ctx.current_target() != self.id {
+            return;
+        }
+        if matches!(&event.kind, UiEventKind::Frame { .. }) {
+            if self.sync_query() {
+                ctx.request_layout();
+            }
             return;
         }
         if !ctx.is_window_focused() {
@@ -483,9 +430,6 @@ impl Widget for NodeSearch {
             ctx.request_layout();
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.search.is_dirty() || self.buttons.iter().any(|b| b.is_dirty())
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.search.mark_clean();
@@ -498,6 +442,87 @@ impl Widget for NodeSearch {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_clipboard(&self) -> Option<&dyn eui::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn eui::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for NodeSearch {
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.visible().then(|| {
+            let mut descriptor =
+                eui::OverlayDescriptor::popup(eui::OverlayKind::CustomPopup, self.bounds);
+            descriptor.focus_scope = true;
+            descriptor.portal = true;
+            descriptor.creates_stacking_context = true;
+            descriptor
+        })
+    }
+    fn dismiss_overlay(&mut self, _: eui::OverlayDismissReason) -> Option<eui::WidgetUpdate> {
+        self.close();
+        Some(eui::WidgetUpdate {
+            layout_requested: true,
+            ..Default::default()
+        })
+    }
+    fn render_overlay(&self, r: &mut Renderer) {
+        r.draw_rounded_rect(
+            self.bounds,
+            math::CornerRadii::same(7.),
+            Some(self.theme.palette.elevated),
+            Some(StrokeStyle::new(self.theme.palette.border, 1.)),
+        );
+        r.render_widget(&self.search);
+        for b in self.buttons.iter().skip(self.start).take(self.rows()) {
+            r.render_widget(b);
+        }
+        let text = if self.buttons.is_empty() {
+            "没有匹配的节点"
+        } else {
+            "↑↓ 选择　Enter 添加　Esc 取消"
+        };
+        r.draw_text(
+            Vec2::new(self.bounds.min.x + 12., self.bounds.max.y - 23.),
+            text,
+            self.theme.palette.muted,
+            11.,
+            Some((self.bounds.width() - 24.).max(0.)),
+        );
+    }
+}
+
+impl eui::ClipboardWidget for NodeSearch {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> eui::WidgetUpdate {
+        eui::WidgetUpdate {
+            layout_requested: self.visible() && source == self.search.id() && self.sync_query(),
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::BoundedSemanticsWidget for NodeSearch {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: eui::SemanticsRole::Dialog,
+            label: Some("添加节点".into()),
+            ..Default::default()
+        }
     }
 }
 

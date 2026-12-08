@@ -1,3 +1,4 @@
+use crate::widgets::widget::BoundedSemanticsWidget;
 use super::*;
 use crate::{
     Button, GuardedSemanticsAction, Label, Select, SelectOption, SemanticsAction,
@@ -287,14 +288,6 @@ fn bounded_allocations_check_text_option_count_and_unknown_widgets_before_legacy
 }
 struct Unknown(Button, Rc<Cell<usize>>);
 impl Widget for Unknown {
-    fn semantics(&self) -> WidgetSemantics {
-        self.1.set(self.1.get() + 1);
-        WidgetSemantics::default()
-    }
-    fn semantics_children(&self) -> Vec<SemanticsNode> {
-        self.1.set(self.1.get() + 1);
-        Vec::new()
-    }
     fn id(&self) -> WidgetId {
         self.0.id()
     }
@@ -310,15 +303,36 @@ impl Widget for Unknown {
     fn render(&self, renderer: &mut Renderer) {
         self.0.render(renderer);
     }
-    fn is_dirty(&self) -> bool {
-        true
-    }
     fn mark_clean(&mut self) {}
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Unknown {
+    fn semantics(&self) -> WidgetSemantics {
+        self.1.set(self.1.get() + 1);
+        WidgetSemantics::default()
+    }
+    fn semantics_children(&self) -> Vec<SemanticsNode> {
+        self.1.set(self.1.get() + 1);
+        Vec::new()
     }
 }
 #[test]
@@ -362,6 +376,29 @@ impl Widget for Sensitive {
     fn render(&self, renderer: &mut Renderer) {
         self.0.render(renderer);
     }
+    fn mark_clean(&mut self) {}
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Sensitive {
     fn bounded_semantics(&self, _: &mut SemanticsBudget) -> Result<WidgetSemantics, Error> {
         Ok(WidgetSemantics {
             sensitive: true,
@@ -376,16 +413,6 @@ impl Widget for Sensitive {
         _: &mut SemanticsBudget,
     ) -> Result<Vec<crate::SemanticsSelectOption>, Error> {
         panic!("sensitive options must never be read or copied")
-    }
-    fn is_dirty(&self) -> bool {
-        true
-    }
-    fn mark_clean(&mut self) {}
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -412,24 +439,48 @@ impl Widget for Ancestor {
     fn render(&self, renderer: &mut Renderer) {
         self.child.render(renderer);
     }
-    fn is_enabled(&self) -> bool {
-        self.enabled.get()
-    }
-    fn visibility(&self) -> crate::WidgetVisibility {
-        self.visibility.get()
-    }
-    fn children_translation(&self) -> Vec2 {
-        Vec2::new(13., 17.)
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(Rect::from_min_max(Vec2::ZERO, Vec2::new(100., 100.)))
-    }
     fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
         visit(&self.child);
     }
     fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
         visit(&mut self.child);
     }
+    fn mark_clean(&mut self) {}
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            enabled: self.enabled.get(),
+            visibility: self.visibility.get(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Ancestor {
     fn bounded_semantics_child_clip(&self, index: usize) -> Option<Rect> {
         (index == 0).then_some(self.slot_clip).flatten()
     }
@@ -446,15 +497,14 @@ impl Widget for Ancestor {
             None
         }
     }
-    fn is_dirty(&self) -> bool {
-        true
+}
+
+impl crate::widgets::widget::WidgetSurface for Ancestor {
+    fn children_translation(&self) -> Vec2 {
+        Vec2::new(13., 17.)
     }
-    fn mark_clean(&mut self) {}
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(Rect::from_min_max(Vec2::ZERO, Vec2::new(100., 100.)))
     }
 }
 #[test]
@@ -524,16 +574,44 @@ impl Widget for PassThroughFocusMask {
         self.bounds = Rect::from_min_max(origin, origin + size);
     }
     fn render(&self, _: &mut Renderer) {}
-    fn layout_participation(&self) -> crate::LayoutParticipation {
-        crate::LayoutParticipation::Overlay
+    fn mark_clean(&mut self) {}
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
-    fn visibility(&self) -> crate::WidgetVisibility {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_participation: crate::LayoutParticipation::Overlay,
+            visibility: {
+
         if self.open.get() {
             crate::WidgetVisibility::Visible
         } else {
             crate::WidgetVisibility::Hidden
         }
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
     }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for PassThroughFocusMask {
     fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
         self.open.get().then_some(crate::OverlayDescriptor {
             kind: OverlayKind::CustomWindow,
@@ -544,16 +622,6 @@ impl Widget for PassThroughFocusMask {
             portal: true,
             creates_stacking_context: true,
         })
-    }
-    fn is_dirty(&self) -> bool {
-        true
-    }
-    fn mark_clean(&mut self) {}
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 #[test]
@@ -731,24 +799,40 @@ impl Widget for InertButton {
     fn render(&self, renderer: &mut Renderer) {
         self.0.render(renderer);
     }
-    fn is_focusable(&self) -> bool {
-        true
-    }
-    fn bounded_semantics(&self, budget: &mut SemanticsBudget) -> Result<WidgetSemantics, Error> {
-        self.0.bounded_semantics(budget)
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-    fn is_dirty(&self) -> bool {
-        true
-    }
     fn mark_clean(&mut self) {}
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for InertButton {
+    fn bounded_semantics(&self, budget: &mut SemanticsBudget) -> Result<WidgetSemantics, Error> {
+        self.0.bounded_semantics(budget)
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 }
 #[test]

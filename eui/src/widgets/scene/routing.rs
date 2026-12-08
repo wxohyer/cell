@@ -139,6 +139,7 @@ pub(super) fn dispatch_pointer_event_on_path(
     path: &[WidgetId],
     modifiers: UiModifiers,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) {
     crate::input_diagnostics::emit(
         "pointer_target",
@@ -165,7 +166,7 @@ pub(super) fn dispatch_pointer_event_on_path(
         target,
     };
 
-    dispatch_event_along_path(root, path, &event, frame);
+    dispatch_event_along_path(root, path, &event, frame, scratch);
 }
 
 pub(super) fn dispatch_pointer_boundary_events(
@@ -175,6 +176,7 @@ pub(super) fn dispatch_pointer_boundary_events(
     pointer: PointerState,
     modifiers: UiModifiers,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) {
     let shared = previous
         .iter()
@@ -191,6 +193,7 @@ pub(super) fn dispatch_pointer_boundary_events(
             &previous[..=depth],
             modifiers,
             frame,
+            scratch,
         );
     }
     for depth in shared..current.len() {
@@ -202,6 +205,7 @@ pub(super) fn dispatch_pointer_boundary_events(
             &current[..=depth],
             modifiers,
             frame,
+            scratch,
         );
     }
 }
@@ -222,6 +226,7 @@ pub(super) fn dispatch_focus_transition(
     current: Option<WidgetId>,
     origin: FocusOrigin,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) {
     if previous == current {
         return;
@@ -236,7 +241,7 @@ pub(super) fn dispatch_focus_transition(
             }),
             target: previous,
         };
-        dispatch_event_along_path(root, path, &event, frame);
+        dispatch_event_along_path(root, path, &event, frame, scratch);
     }
     if let Some(current) = current
         && let Some(path) = index.active_path(current)
@@ -248,7 +253,7 @@ pub(super) fn dispatch_focus_transition(
             }),
             target: current,
         };
-        dispatch_event_along_path(root, path, &event, frame);
+        dispatch_event_along_path(root, path, &event, frame, scratch);
     }
 }
 
@@ -259,6 +264,7 @@ pub(super) fn dispatch_semantic_input_events(
     input: &UiInput,
     cancel: bool,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) {
     let target = focused.unwrap_or_else(|| root.id());
     let path = index
@@ -272,7 +278,7 @@ pub(super) fn dispatch_semantic_input_events(
         input.modifiers,
     ) {
         let event = UiEvent { kind, target };
-        dispatch_event_along_path(root, &path, &event, frame);
+        dispatch_event_along_path(root, &path, &event, frame, scratch);
     }
 }
 
@@ -356,18 +362,19 @@ pub(super) fn dispatch_event_along_path(
     path: &[WidgetId],
     event: &UiEvent,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) -> bool {
     if path.is_empty() {
         return false;
     }
     // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
-    if dispatch_capture_phase(root, path, 0, event, frame, Vec2::ZERO) {
+    if dispatch_capture_phase(root, path, 0, event, frame, scratch, Vec2::ZERO) {
         return true;
     }
-    if dispatch_target_phase(root, path, 0, event, frame, Vec2::ZERO) {
+    if dispatch_target_phase(root, path, 0, event, frame, scratch, Vec2::ZERO) {
         return true;
     }
-    dispatch_bubble_phase(root, path, 0, event, frame, Vec2::ZERO)
+    dispatch_bubble_phase(root, path, 0, event, frame, scratch, Vec2::ZERO)
 }
 
 pub(super) fn accepts_routed_event(widget: &dyn Widget, event: &UiEvent) -> bool {
@@ -382,6 +389,7 @@ pub(super) fn dispatch_capture_phase(
     depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
     translation: Vec2,
 ) -> bool {
     if depth + 1 >= path.len() {
@@ -402,22 +410,22 @@ pub(super) fn dispatch_capture_phase(
         event.target,
         widget.id(),
         path,
-        frame.focused_widget,
-        frame.focus_visible,
-        frame.motion_theme,
+        scratch.focused_widget,
+        scratch.focus_visible,
+        scratch.motion_theme,
     );
-    ctx.set_window_focused(frame.window_focused.unwrap_or(true));
-    ctx.set_semantic_activation_target(frame.semantic_activation_target);
-    let semantic_activation = frame.semantic_activation_target == Some(widget.id());
+    ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+    ctx.set_semantic_activation_target(scratch.semantic_activation_target);
+    let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
             && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
         semantic_activation,
     );
-    ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
+    ctx.set_overlay_keyboard_target(scratch.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.id(), event);
+    merge_event_output(frame, scratch, output, widget.id(), event);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
@@ -433,8 +441,8 @@ pub(super) fn dispatch_capture_phase(
         widget,
         path[depth + 1],
         event,
-        bounded_edge(frame, path[depth], path[depth + 1]),
-        |child| dispatch_capture_phase(child, path, depth + 1, event, frame, child_translation),
+        bounded_edge(scratch, path[depth], path[depth + 1]),
+        |child| dispatch_capture_phase(child, path, depth + 1, event, frame, scratch, child_translation),
     ) {
         return stopped;
     }
@@ -448,6 +456,7 @@ pub(super) fn dispatch_target_phase(
     depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
     translation: Vec2,
 ) -> bool {
     if widget.id() != path[depth] {
@@ -461,8 +470,8 @@ pub(super) fn dispatch_target_phase(
             widget,
             path[depth + 1],
             event,
-            bounded_edge(frame, path[depth], path[depth + 1]),
-            |child| dispatch_target_phase(child, path, depth + 1, event, frame, child_translation),
+            bounded_edge(scratch, path[depth], path[depth + 1]),
+            |child| dispatch_target_phase(child, path, depth + 1, event, frame, scratch, child_translation),
         ) && halted
         {
             return true;
@@ -479,22 +488,22 @@ pub(super) fn dispatch_target_phase(
         event.target,
         widget.id(),
         path,
-        frame.focused_widget,
-        frame.focus_visible,
-        frame.motion_theme,
+        scratch.focused_widget,
+        scratch.focus_visible,
+        scratch.motion_theme,
     );
-    ctx.set_window_focused(frame.window_focused.unwrap_or(true));
-    ctx.set_semantic_activation_target(frame.semantic_activation_target);
-    let semantic_activation = frame.semantic_activation_target == Some(widget.id());
+    ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+    ctx.set_semantic_activation_target(scratch.semantic_activation_target);
+    let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
             && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
         semantic_activation,
     );
-    ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
+    ctx.set_overlay_keyboard_target(scratch.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.id(), event);
+    merge_event_output(frame, scratch, output, widget.id(), event);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
@@ -510,6 +519,7 @@ pub(super) fn dispatch_bubble_phase(
     depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
     translation: Vec2,
 ) -> bool {
     if widget.id() != path[depth] {
@@ -524,8 +534,8 @@ pub(super) fn dispatch_bubble_phase(
             widget,
             path[depth + 1],
             event,
-            bounded_edge(frame, path[depth], path[depth + 1]),
-            |child| dispatch_bubble_phase(child, path, depth + 1, event, frame, child_translation),
+            bounded_edge(scratch, path[depth], path[depth + 1]),
+            |child| dispatch_bubble_phase(child, path, depth + 1, event, frame, scratch, child_translation),
         )
         .unwrap_or(false);
     }
@@ -540,22 +550,22 @@ pub(super) fn dispatch_bubble_phase(
         event.target,
         widget.id(),
         path,
-        frame.focused_widget,
-        frame.focus_visible,
-        frame.motion_theme,
+        scratch.focused_widget,
+        scratch.focus_visible,
+        scratch.motion_theme,
     );
-    ctx.set_window_focused(frame.window_focused.unwrap_or(true));
-    ctx.set_semantic_activation_target(frame.semantic_activation_target);
-    let semantic_activation = frame.semantic_activation_target == Some(widget.id());
+    ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+    ctx.set_semantic_activation_target(scratch.semantic_activation_target);
+    let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
             && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
         semantic_activation,
     );
-    ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
+    ctx.set_overlay_keyboard_target(scratch.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.id(), event);
+    merge_event_output(frame, scratch, output, widget.id(), event);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
@@ -581,12 +591,13 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
         | UiEventKind::Text(_)
         | UiEventKind::Ime(_)
         | UiEventKind::Focus(_)
-        | UiEventKind::Command(_) => {}
+        | UiEventKind::Command(_)
+        | UiEventKind::Frame { .. } => {}
     }
     local
 }
 
-fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId, event: &UiEvent) {
+pub(super) fn merge_event_output(frame: &mut UiFrame, scratch: &mut FrameRoutingScratch, output: EventOutput, owner: WidgetId, event: &UiEvent) {
     if crate::input_diagnostics::enabled() {
         for action in output.actions.iter().take(64) {
             crate::input_diagnostics::emit(
@@ -598,10 +609,10 @@ fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId,
             );
         }
     }
-    frame.clipboard_intents.extend(output.clipboard_intents);
+    scratch.clipboard_intents.extend(output.clipboard_intents);
     frame.actions.extend(output.actions);
     if let Some(requested) = output.focus_request {
-        frame.event_focus_request = Some(requested);
+        scratch.event_focus_request = Some(requested);
     }
     if let Some(request) = output.pointer_capture {
         // Enter/Leave follow the physical hit path, even during a captured drag.
@@ -610,19 +621,19 @@ fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId,
             if matches!(pointer.kind, PointerEventKind::Enter | PointerEventKind::Leave));
         if !boundary
             || (request == PointerCaptureRequest::Release
-                && frame.boundary_release_owner == Some(owner))
+                && scratch.boundary_release_owner == Some(owner))
         {
-            frame.pointer_capture_request = Some(request);
+            scratch.pointer_capture_request = Some(request);
         }
     }
     match output.invalidation {
         WidgetInvalidation::Clean => {}
         WidgetInvalidation::Paint => {
-            frame.event_paint_requested = true;
-            frame.event_paint_owners.insert(owner);
+            scratch.event_paint_requested = true;
+            scratch.event_paint_owners.insert(owner);
         }
         WidgetInvalidation::Layout => {
-            frame.layout_request_owners.insert(owner);
+            scratch.layout_request_owners.insert(owner);
             if let Some(surface) = output.captured_move_layout_surface
                 && owner == event.target
                 && matches!(&event.kind, UiEventKind::Pointer(pointer)
@@ -630,9 +641,9 @@ fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId,
                         && pointer.button == PointerButton::Primary
                         && pointer.pressed)
             {
-                frame.captured_move_layout_surface = Some((owner, surface));
+                scratch.captured_move_layout_surface = Some((owner, surface));
             } else {
-                frame.post_interaction_layout = true;
+                scratch.post_interaction_layout = true;
             }
         }
     }
@@ -651,6 +662,7 @@ pub(super) fn dismiss_overlay_entry(
     reason: OverlayDismissReason,
     pointer: Option<Vec2>,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) -> bool {
     // 输入回调可能已更新浮层策略或打开新的模态层。执行使用当前树重新
     // 校验屏障，不能把先前登记快照的关闭许可当作持续有效的输入权限。
@@ -665,36 +677,36 @@ pub(super) fn dismiss_overlay_entry(
     else {
         return false;
     };
-    merge_widget_update(frame, update, entry.owner);
+    merge_widget_update(frame, scratch, update, entry.owner);
     // 关闭可能只返回 Action，却已改变浮层登记、活动后代或焦点作用域。
     // 必须沿事务收尾请求重新绘制与收集；否则同批后续事件的预绘会清掉
     // Widget 脏标记，留下已关闭的旧 manager 候选，吞掉下一次 Escape。
-    frame.event_paint_requested = true;
-    frame.event_paint_owners.insert(entry.owner);
+    scratch.event_paint_requested = true;
+    scratch.event_paint_owners.insert(entry.owner);
     true
 }
 
-pub(super) fn merge_widget_update(frame: &mut UiFrame, output: WidgetUpdate, widget_id: WidgetId) {
-    if output.clipboard_intents.is_empty()
+pub(super) fn merge_widget_update(frame: &mut UiFrame, scratch: &mut FrameRoutingScratch, output: WidgetUpdate, widget_id: WidgetId) {
+    if scratch.clipboard_intents.is_empty()
         && let Some(text) = &output.clipboard_text
     {
-        frame.clipboard_intents.push(crate::ClipboardIntent {
+        scratch.clipboard_intents.push(crate::ClipboardIntent {
             source: widget_id,
             edit_revision: 0,
             operation: crate::ClipboardOperation::Copy,
             text: Some(text.clone()),
         });
     }
-    frame.clipboard_intents.extend(output.clipboard_intents);
+    scratch.clipboard_intents.extend(output.clipboard_intents);
     if output.layout_requested {
-        frame.post_interaction_layout = true;
-        frame.layout_request_owners.insert(widget_id);
+        scratch.post_interaction_layout = true;
+        scratch.layout_request_owners.insert(widget_id);
     }
     if let Some(icon) = output.cursor_icon {
         frame.cursor_icon = Some(icon);
     }
     if output.focus_requested {
-        frame.event_focus_request = Some(widget_id);
+        scratch.event_focus_request = Some(widget_id);
     }
     if let Some(text) = output.clipboard_text {
         frame.clipboard_text = Some(text);
@@ -912,8 +924,8 @@ fn hit_result(
     }
 }
 
-fn bounded_edge(frame: &UiFrame, parent: WidgetId, child: WidgetId) -> Option<Option<usize>> {
-    frame.bounded_semantics_edges.as_ref().map(|edges| {
+fn bounded_edge(scratch: &FrameRoutingScratch, parent: WidgetId, child: WidgetId) -> Option<Option<usize>> {
+    scratch.bounded_semantics_edges.as_ref().map(|edges| {
         edges
             .iter()
             .find(|(p, c, _)| *p == parent && *c == child)
@@ -979,6 +991,7 @@ mod overlay_dismissal_conformance_tests {
                 })
                 .unwrap();
             let mut output = UiFrame::default();
+        let mut scratch = FrameRoutingScratch::default();
             assert!(!dismiss_overlay_entry(
                 scene.root.as_mut(),
                 &scene.widget_index,
@@ -986,6 +999,7 @@ mod overlay_dismissal_conformance_tests {
                 reason,
                 (reason == OverlayDismissReason::OutsidePointer).then_some(Vec2::splat(-100.)),
                 &mut output,
+                &mut scratch,
             ));
             assert!(output.actions.is_empty());
             assert_eq!(
@@ -1016,6 +1030,7 @@ mod overlay_dismissal_conformance_tests {
             })
             .unwrap();
         let mut output = UiFrame::default();
+        let mut scratch = FrameRoutingScratch::default();
         assert!(!dismiss_overlay_entry(
             scene.root.as_mut(),
             &scene.widget_index,
@@ -1023,6 +1038,7 @@ mod overlay_dismissal_conformance_tests {
             OverlayDismissReason::Escape,
             None,
             &mut output,
+            &mut scratch,
         ));
         assert!(output.actions.is_empty());
         assert_eq!(
@@ -1070,13 +1086,15 @@ mod overlay_dismissal_conformance_tests {
                 })
                 .unwrap();
             let mut output = UiFrame::default();
+        let mut scratch = FrameRoutingScratch::default();
             assert!(!dismiss_overlay_entry(
                 scene.root.as_mut(),
                 &scene.widget_index,
                 &candidate,
                 reason,
                 pointer,
-                &mut output
+                &mut output,
+                &mut scratch,
             ));
             assert!(output.actions.is_empty());
             for id in [background_id, top_id] {
@@ -1101,18 +1119,20 @@ mod overlay_dismissal_conformance_tests {
         scene.update(Vec2::new(500., 360.), UiInput::default());
         let candidate = scene.overlays.topmost_escape_dismissible().unwrap().clone();
         let mut output = UiFrame::default();
+        let mut scratch = FrameRoutingScratch::default();
         assert!(dismiss_overlay_entry(
             scene.root.as_mut(),
             &scene.widget_index,
             &candidate,
             OverlayDismissReason::Escape,
             None,
-            &mut output
+            &mut output,
+            &mut scratch,
         ));
-        assert!(output.event_paint_requested);
-        assert!(output.event_paint_owners.contains(&id));
+        assert!(scratch.event_paint_requested);
+        assert!(scratch.event_paint_owners.contains(&id));
         assert!(
-            !output.post_interaction_layout,
+            !scratch.post_interaction_layout,
             "closing a popup does not resize its trigger"
         );
         assert_eq!(output.actions.len(), 1);

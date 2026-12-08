@@ -389,57 +389,15 @@ impl Checkbox {
 }
 
 impl Widget for Checkbox {
-    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
-        self.field_label = Some(label);
-        true
-    }
     fn id(&self) -> WidgetId {
         self.id
     }
 
-    fn is_focusable(&self) -> bool {
-        self.enabled
-    }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("unlimited built-in semantics")
-    }
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::CheckBox,
-            label: if !self.label.is_empty() {
-                Some(budget.copy_text(&self.label)?)
-            } else {
-                budget.field_name(self.field_label.as_ref(), Some(&self.label))?
-            },
-            actions: if self.enabled {
-                vec![crate::SemanticsActionKind::Activate]
-            } else {
-                Vec::new()
-            },
-            checked: Some(if self.indeterminate {
-                CheckedState::Mixed
-            } else if self.checked {
-                CheckedState::True
-            } else {
-                CheckedState::False
-            }),
-            ..WidgetSemantics::default()
-        })
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = event.kind {
+            self.advance_motion(delta_seconds, ctx.motion_theme());
+            return;
+        }
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
@@ -550,25 +508,6 @@ impl Widget for Checkbox {
         }
     }
 
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if target != self.id || !matches!(action, crate::SemanticsAction::Activate) {
-            return None;
-        }
-        if !self.enabled {
-            return Some(WidgetUpdate::default());
-        }
-        self.keyboard_pressed = false;
-        Some(self.activation_update())
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
-        WidgetUpdate::default()
-    }
 
     fn preferred_size(&self) -> Vec2 {
         self.measured_size(f32::INFINITY)
@@ -576,17 +515,6 @@ impl Widget for Checkbox {
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.measured_size(constraints.max.x))
-    }
-
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-        self.update_control_geometry();
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -755,10 +683,6 @@ impl Widget for Checkbox {
         renderer.pop_clip();
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -774,12 +698,6 @@ impl Widget for Checkbox {
         self.layout_dirty = false;
     }
 
-    fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || self.mixed_motion.is_active()
-    }
-
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.apply_resolved_style(CheckboxStyle::from_theme(theme));
@@ -792,6 +710,99 @@ impl Widget for Checkbox {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: {
+
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || self.mixed_motion.is_active()
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Checkbox {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::CheckBox,
+            label: if !self.label.is_empty() {
+                Some(budget.copy_text(&self.label)?)
+            } else {
+                budget.field_name(self.field_label.as_ref(), Some(&self.label))?
+            },
+            actions: if self.enabled {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                Vec::new()
+            },
+            checked: Some(if self.indeterminate {
+                CheckedState::Mixed
+            } else if self.checked {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            ..WidgetSemantics::default()
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !matches!(action, crate::SemanticsAction::Activate) {
+            return None;
+        }
+        if !self.enabled {
+            return Some(WidgetUpdate::default());
+        }
+        self.keyboard_pressed = false;
+        Some(self.activation_update())
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Checkbox {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.update_control_geometry();
     }
 }
 
@@ -961,6 +972,7 @@ impl Checkbox {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
     use crate::widgets::widget::PointerState;
 

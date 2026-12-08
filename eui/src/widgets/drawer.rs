@@ -3,6 +3,7 @@
 //! `Drawer` 只负责通用的面板、遮罩、焦点作用域、关闭语义和进入/退出动效。
 //! 表单、详情视图与应用命令仍由调用方作为任意子控件组合。
 
+use crate::widgets::widget::{OverlayWidget, WidgetSurface};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -509,33 +510,12 @@ impl Widget for Drawer {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        let label = if self.title.is_empty() {
-            "Drawer".to_owned()
-        } else {
-            self.title.clone()
-        };
-        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(label)
-    }
-
     fn preferred_size(&self) -> Vec2 {
         let content = self.content.preferred_size();
         if self.placement.is_horizontal() {
             Vec2::new(self.style.size, content.y + self.style.header_height)
         } else {
             Vec2::new(content.x, self.style.size)
-        }
-    }
-
-    fn layout_participation(&self) -> LayoutParticipation {
-        LayoutParticipation::Overlay
-    }
-
-    fn visibility(&self) -> WidgetVisibility {
-        if self.visible_for_layout() {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
         }
     }
 
@@ -558,6 +538,162 @@ impl Widget for Drawer {
     fn render(&self, renderer: &mut Renderer) {
         self.render_overlay(renderer);
     }
+
+    fn invalidation(&self) -> super::widget::WidgetInvalidation {
+        let content_invalidation = self.content.invalidation();
+        if self.layout_dirty || content_invalidation.needs_layout() {
+            super::widget::WidgetInvalidation::Layout
+        } else if self.dirty || self.motion.is_active() || content_invalidation.needs_paint() {
+            super::widget::WidgetInvalidation::Paint
+        } else {
+            super::widget::WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        self.content.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.visible_for_layout() {
+            visitor(self.content.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.visible_for_layout() {
+            visitor(self.content.as_mut());
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            let size = self.style.size;
+            let min_size = self.style.min_size;
+            self.style = DrawerStyle::from_theme(theme);
+            self.style.size = size;
+            self.style.min_size = min_size;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let update = self.update_frame_impl(*delta_seconds, ctx.motion_theme());
+            ctx.apply_widget_update(update);
+            return;
+        }
+        if !self.visible_for_layout() {
+            return;
+        }
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        let in_close =
+            self.closable && rect_contains(self.animated_close_bounds(), pointer.position);
+        let in_panel = rect_contains(self.panel_bounds(), pointer.position);
+        let hovered_changed = self.close_hovered != in_close;
+        if hovered_changed {
+            self.close_hovered = in_close;
+            self.dirty = true;
+            ctx.request_paint();
+        }
+
+        match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
+            PointerEventKind::Down => {
+                self.close_pressed = in_close;
+                self.mask_pressed = self.mask && !in_panel;
+                if self.close_pressed || self.mask_pressed {
+                    ctx.capture_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            PointerEventKind::Move => {
+                if self.close_pressed || self.mask_pressed {
+                    ctx.stop_propagation();
+                }
+            }
+            PointerEventKind::Up => {
+                let close = self.close_pressed && in_close;
+                let mask = self.mask_pressed && !in_panel && self.mask_closable;
+                self.close_pressed = false;
+                self.mask_pressed = false;
+                ctx.release_pointer();
+                if close || mask {
+                    let update = self.close(if close {
+                        DrawerCloseSource::CloseButton
+                    } else {
+                        DrawerCloseSource::Mask
+                    });
+                    ctx.apply_widget_update(update);
+                    ctx.request_layout();
+                    ctx.stop_propagation();
+                } else {
+                    ctx.request_paint();
+                }
+            }
+            PointerEventKind::Cancel => {
+                self.close_pressed = false;
+                self.mask_pressed = false;
+                ctx.release_pointer();
+                ctx.request_paint();
+            }
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_participation: LayoutParticipation::Overlay,
+            visibility: {
+
+        if self.visible_for_layout() {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            needs_frame: self.motion.needs_update(self.open),
+            hit_test_visible: self.visible_for_layout(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Drawer {
 
     fn render_overlay(&self, renderer: &mut Renderer) {
         if !self.visible_for_layout() {
@@ -675,74 +811,32 @@ impl Widget for Drawer {
             self.arrange(viewport);
         }
     }
+}
 
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.motion.is_active() || self.content.is_dirty()
-    }
+impl crate::widgets::widget::BoundedSemanticsWidget for Drawer {
 
-    fn invalidation(&self) -> super::widget::WidgetInvalidation {
-        let content_invalidation = self.content.invalidation();
-        if self.layout_dirty || content_invalidation.needs_layout() {
-            super::widget::WidgetInvalidation::Layout
-        } else if self.dirty || self.motion.is_active() || content_invalidation.needs_paint() {
-            super::widget::WidgetInvalidation::Paint
+    fn semantics(&self) -> WidgetSemantics {
+        let label = if self.title.is_empty() {
+            "Drawer".to_owned()
         } else {
-            super::widget::WidgetInvalidation::Clean
-        }
+            self.title.clone()
+        };
+        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(label)
     }
+}
 
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        self.content.mark_clean();
-    }
-
-    fn needs_frame(&self) -> bool {
-        self.motion.needs_update(self.open)
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        let was_visible = self.visible_for_layout();
-        let changed = self.motion.update(self.open, delta_seconds, motion_theme);
-        if changed {
-            self.dirty = true;
-        }
-        WidgetUpdate {
-            // 平移只使绘制失效；关闭过渡仅在完全收起时请求一次布局，
-            // 让浮层／焦点索引移除 Drawer，
-            // 无需为每个动画采样重新布局。
-            layout_requested: was_visible != self.visible_for_layout(),
-            ..WidgetUpdate::default()
-        }
-    }
-
-    fn hit_test_visible(&self) -> bool {
-        self.visible_for_layout()
+impl crate::widgets::widget::WidgetSurface for Drawer {
+    fn children_translation(&self) -> Vec2 {
+        self.motion_offset()
     }
 
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.content_bounds())
     }
 
-    fn children_translation(&self) -> Vec2 {
-        self.motion_offset()
-    }
-
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
         rect_contains(self.animated_close_bounds(), position)
             || !rect_contains(self.panel_bounds(), position)
-    }
-
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if self.visible_for_layout() {
-            visitor(self.content.as_ref());
-        }
-    }
-
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.visible_for_layout() {
-            visitor(self.content.as_mut());
-        }
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -751,90 +845,6 @@ impl Widget for Drawer {
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.content.as_mut());
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            let size = self.style.size;
-            let min_size = self.style.min_size;
-            self.style = DrawerStyle::from_theme(theme);
-            self.style.size = size;
-            self.style.min_size = min_size;
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
-    }
-
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if !self.visible_for_layout()
-            || ctx.current_target() != self.id
-            || ctx.phase() != UiEventPhase::Target
-        {
-            return;
-        }
-        let UiEventKind::Pointer(pointer) = &event.kind else {
-            return;
-        };
-        let in_close =
-            self.closable && rect_contains(self.animated_close_bounds(), pointer.position);
-        let in_panel = rect_contains(self.panel_bounds(), pointer.position);
-        let hovered_changed = self.close_hovered != in_close;
-        if hovered_changed {
-            self.close_hovered = in_close;
-            self.dirty = true;
-            ctx.request_paint();
-        }
-
-        match pointer.kind {
-            PointerEventKind::Enter | PointerEventKind::Leave => {}
-            PointerEventKind::Down => {
-                self.close_pressed = in_close;
-                self.mask_pressed = self.mask && !in_panel;
-                if self.close_pressed || self.mask_pressed {
-                    ctx.capture_pointer();
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                }
-            }
-            PointerEventKind::Move => {
-                if self.close_pressed || self.mask_pressed {
-                    ctx.stop_propagation();
-                }
-            }
-            PointerEventKind::Up => {
-                let close = self.close_pressed && in_close;
-                let mask = self.mask_pressed && !in_panel && self.mask_closable;
-                self.close_pressed = false;
-                self.mask_pressed = false;
-                ctx.release_pointer();
-                if close || mask {
-                    let update = self.close(if close {
-                        DrawerCloseSource::CloseButton
-                    } else {
-                        DrawerCloseSource::Mask
-                    });
-                    ctx.apply_widget_update(update);
-                    ctx.request_layout();
-                    ctx.stop_propagation();
-                } else {
-                    ctx.request_paint();
-                }
-            }
-            PointerEventKind::Cancel => {
-                self.close_pressed = false;
-                self.mask_pressed = false;
-                ctx.release_pointer();
-                ctx.request_paint();
-            }
-        }
     }
 }
 
@@ -864,6 +874,23 @@ fn with_alpha(color: Color32, alpha: u8) -> Color32 {
 }
 
 impl Drawer {
+    #[cfg(test)]
+    pub(crate) fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        self.update_frame_impl(delta_seconds, motion_theme)
+    }
+
+    fn update_frame_impl(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        let was_visible = self.visible_for_layout();
+        let changed = self.motion.update(self.open, delta_seconds, motion_theme);
+        if changed {
+            self.dirty = true;
+        }
+        WidgetUpdate {
+            layout_requested: was_visible != self.visible_for_layout(),
+            ..WidgetUpdate::default()
+        }
+    }
+
     fn apply_resolved_style(&mut self, style: DrawerStyle) {
         if self.style == style {
             return;
@@ -904,6 +931,7 @@ impl Drawer {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{OverlayWidget, WidgetExt};
     use super::*;
     use crate::{
         Theme,

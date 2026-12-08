@@ -1,4 +1,5 @@
 //! Native EUI composition for each model control page.
+use eui::BoundedSemanticsWidget;
 use super::*;
 use cell_3d::asset::TextureUsage;
 use eui::{

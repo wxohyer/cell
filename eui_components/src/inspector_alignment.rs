@@ -1,8 +1,9 @@
 //! Inspector 对齐选项的窄适配；通用交互、语义和绘制复用 EUI SegmentedControl。
+use eui::{WidgetExt, WidgetSurface};
 use eui::{
-    EventContext, EventState, IconRef, LayoutConstraints, Renderer, SegmentItem, SegmentedControl,
+    EventContext, IconRef, LayoutConstraints, Renderer, SegmentItem, SegmentedControl,
     SegmentedSize, SegmentedStyle, Theme, UiActionValue, UiEvent, Widget, WidgetId,
-    WidgetInvalidation, WidgetSemantics, WidgetUpdate, motion::MotionTheme,
+    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Rect, Vec2};
 
@@ -163,22 +164,58 @@ impl Widget for AlignmentStripWidget {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         self.control.measure(constraints)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        self.control.layout_support()
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.control
             .arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
-    fn arrange_in_slot(&mut self, bounds: Rect) {
-        self.control.arrange_in_slot(bounds);
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        self.control.handle_event(ctx, event);
     }
-    fn is_focusable(&self) -> bool {
-        self.control.is_focusable()
+    fn render(&self, renderer: &mut Renderer) {
+        self.control.render(renderer);
     }
-    fn is_enabled(&self) -> bool {
-        self.control.is_enabled()
+    fn apply_theme(&mut self, theme: &Theme) {
+        let mut style = SegmentedStyle::from_theme_size(theme, SegmentedSize::Small);
+        style.icon_size = 18.;
+        style.min_size.x = 144.;
+        self.control.set_style(style);
     }
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.control.invalidation()
+    }
+    fn mark_clean(&mut self) {
+        self.control.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if self.control.is_focusable() { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: self.control.layout_support(),
+            enabled: self.control.is_enabled(),
+            needs_frame: self.control.needs_frame(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for AlignmentStripWidget {
     fn semantics(&self) -> WidgetSemantics {
         self.control.semantics()
     }
@@ -207,49 +244,14 @@ impl Widget for AlignmentStripWidget {
     ) -> Option<WidgetUpdate> {
         self.control.perform_semantics_action(target, action)
     }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        self.control.handle_event(ctx, event);
-    }
-    fn update_frame(&mut self, dt: f32, motion: MotionTheme) -> WidgetUpdate {
-        self.control.update_frame(dt, motion)
-    }
-    fn apply_event_state(
-        &mut self,
-        state: EventState,
-        dt: f32,
-        motion: MotionTheme,
-    ) -> WidgetUpdate {
-        self.control.apply_event_state(state, dt, motion)
+}
+
+impl eui::WidgetSurface for AlignmentStripWidget {
+    fn arrange_in_slot(&mut self, bounds: Rect) {
+        self.control.arrange_in_slot(bounds);
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
         self.control.collect_icon_requests(collector);
-    }
-    fn render(&self, renderer: &mut Renderer) {
-        self.control.render(renderer);
-    }
-    fn needs_frame(&self) -> bool {
-        self.control.needs_frame()
-    }
-    fn apply_theme(&mut self, theme: &Theme) {
-        let mut style = SegmentedStyle::from_theme_size(theme, SegmentedSize::Small);
-        style.icon_size = 18.;
-        style.min_size.x = 144.;
-        self.control.set_style(style);
-    }
-    fn is_dirty(&self) -> bool {
-        self.control.is_dirty()
-    }
-    fn invalidation(&self) -> WidgetInvalidation {
-        self.control.invalidation()
-    }
-    fn mark_clean(&mut self) {
-        self.control.mark_clean();
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 

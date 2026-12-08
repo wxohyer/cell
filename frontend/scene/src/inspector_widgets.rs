@@ -1,4 +1,5 @@
 //! Scene 属性控件身份与仅用于展示的更新。
+use eui::WidgetExt;
 use cell_3d::document::SceneTransform;
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiScene,

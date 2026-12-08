@@ -990,13 +990,6 @@ impl LinearPanel {
         }
     }
 
-    pub(crate) fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.children.iter().any(|child| child.is_dirty())
-    }
-
     pub(crate) fn own_dirty(&self) -> bool {
         self.dirty
     }
@@ -1012,6 +1005,7 @@ impl LinearPanel {
 
 #[cfg(test)]
 mod slot_tests {
+    use crate::widgets::widget::WidgetSurface;
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -1053,9 +1047,47 @@ mod slot_tests {
         fn preferred_size(&self) -> Vec2 {
             self.preferred
         }
-        fn layout_support(&self) -> LayoutSupport {
-            self.support
+        fn layout(&mut self, origin: Vec2, max: Vec2) {
+            self.legacy_arrangements
+                .set(self.legacy_arrangements.get() + 1);
+            self.bounds = Rect::from_min_max(
+                origin,
+                origin + Vec2::new(self.preferred.x.min(max.x), self.preferred.y.min(max.y)),
+            );
         }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+            crate::widgets::widget::WidgetPolicy {
+                layout_support: self.support,
+                ..crate::widgets::widget::WidgetPolicy::DEFAULT
+            }
+        }
+        fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+        fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+    }
+
+impl crate::widgets::widget::WidgetSurface for Probe {
         fn measure_with(&self, input: MeasureInput) -> Vec2 {
             input.validate().unwrap();
             self.measurements.borrow_mut().push(input);
@@ -1066,14 +1098,6 @@ mod slot_tests {
                 .map_or(self.preferred.y, |area| (area / width.max(1.0)).ceil());
             input.constraints.constrain(Vec2::new(width, height))
         }
-        fn layout(&mut self, origin: Vec2, max: Vec2) {
-            self.legacy_arrangements
-                .set(self.legacy_arrangements.get() + 1);
-            self.bounds = Rect::from_min_max(
-                origin,
-                origin + Vec2::new(self.preferred.x.min(max.x), self.preferred.y.min(max.y)),
-            );
-        }
         fn arrange_in_slot(&mut self, rect: Rect) {
             if self.support == LayoutSupport::LegacyIntrinsic {
                 self.arrange(rect);
@@ -1082,21 +1106,7 @@ mod slot_tests {
                 self.bounds = rect;
             }
         }
-        fn bounds(&self) -> Rect {
-            self.bounds
-        }
-        fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
-        fn mark_clean(&mut self) {}
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-            self
-        }
-    }
+}
 
     fn size_slot(width: LayoutLength, height: LayoutLength) -> LinearSlot {
         LinearSlot {

@@ -1,5 +1,6 @@
 //! 模态窗口控件：阻止背景交互并提供弹窗内容区域。
 
+use crate::widgets::widget::{OverlayWidget, WidgetSurface};
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -157,32 +158,9 @@ impl Modal {
 }
 
 impl Widget for Modal {
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if target == self.id && *action == crate::SemanticsAction::Dismiss {
-            self.dismiss_overlay(super::overlay::OverlayDismissReason::Escape)
-        } else {
-            None
-        }
-    }
 
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Dialog,
-            actions: if self.style.dismiss_on_escape {
-                vec![crate::SemanticsActionKind::Dismiss]
-            } else {
-                Vec::new()
-            },
-            ..Default::default()
-        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -191,18 +169,6 @@ impl Widget for Modal {
             pref.x + self.style.content_padding.x * 2.0,
             pref.y + self.style.content_padding.y * 2.0,
         )
-    }
-
-    fn layout_participation(&self) -> LayoutParticipation {
-        LayoutParticipation::Overlay
-    }
-
-    fn visibility(&self) -> WidgetVisibility {
-        if self.visible {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -250,56 +216,6 @@ impl Widget for Modal {
         renderer.render_widget(self.content.as_ref());
     }
 
-    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
-        self.visible.then_some(super::overlay::OverlayDescriptor {
-            kind: super::overlay::OverlayKind::Modal,
-            bounds: self.bounds,
-            pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
-            dismiss_policy: super::overlay::OverlayDismissPolicy {
-                outside_pointer: false,
-                escape: self.style.dismiss_on_escape,
-                modal_background: self.style.dismiss_on_background,
-                timeout: false,
-            },
-            focus_scope: true,
-            portal: true,
-            creates_stacking_context: true,
-        })
-    }
-
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        if self.visible {
-            self.arrange(viewport);
-        }
-    }
-
-    fn dismiss_overlay(
-        &mut self,
-        reason: super::overlay::OverlayDismissReason,
-    ) -> Option<WidgetUpdate> {
-        if !self.visible
-            || match reason {
-                super::overlay::OverlayDismissReason::Escape => !self.style.dismiss_on_escape,
-                super::overlay::OverlayDismissReason::ModalBackground => {
-                    !self.style.dismiss_on_background
-                }
-                _ => true,
-            }
-        {
-            return None;
-        }
-        self.set_visible(false);
-        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
-    }
-
-    fn is_dirty(&self) -> bool {
-        if self.visible {
-            self.dirty || self.content.is_dirty()
-        } else {
-            self.dirty
-        }
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -328,22 +244,6 @@ impl Widget for Modal {
         if self.visible {
             visitor(self.content.as_mut());
         }
-    }
-
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(self.content.as_ref());
-    }
-
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(self.content.as_mut());
-    }
-
-    fn hit_test_visible(&self) -> bool {
-        self.is_visible()
-    }
-
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.content_bounds())
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -404,6 +304,126 @@ impl Widget for Modal {
                 }
             }
         }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_participation: LayoutParticipation::Overlay,
+            visibility: {
+
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            hit_test_visible: self.is_visible(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Modal {
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.visible.then_some(super::overlay::OverlayDescriptor {
+            kind: super::overlay::OverlayKind::Modal,
+            bounds: self.bounds,
+            pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
+            dismiss_policy: super::overlay::OverlayDismissPolicy {
+                outside_pointer: false,
+                escape: self.style.dismiss_on_escape,
+                modal_background: self.style.dismiss_on_background,
+                timeout: false,
+            },
+            focus_scope: true,
+            portal: true,
+            creates_stacking_context: true,
+        })
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.visible {
+            self.arrange(viewport);
+        }
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.visible
+            || match reason {
+                super::overlay::OverlayDismissReason::Escape => !self.style.dismiss_on_escape,
+                super::overlay::OverlayDismissReason::ModalBackground => {
+                    !self.style.dismiss_on_background
+                }
+                _ => true,
+            }
+        {
+            return None;
+        }
+        self.set_visible(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Modal {
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target == self.id && *action == crate::SemanticsAction::Dismiss {
+            self.dismiss_overlay(super::overlay::OverlayDismissReason::Escape)
+        } else {
+            None
+        }
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Dialog,
+            actions: if self.style.dismiss_on_escape {
+                vec![crate::SemanticsActionKind::Dismiss]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Modal {
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.content.as_ref());
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.content.as_mut());
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.content_bounds())
     }
 }
 

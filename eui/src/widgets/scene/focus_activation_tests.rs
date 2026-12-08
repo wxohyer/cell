@@ -36,23 +36,7 @@ impl Widget for FocusNode {
             child.layout(origin + Vec2::new(50., 50.), Vec2::new(25., 25.));
         }
     }
-    fn is_focusable(&self) -> bool {
-        true
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn visibility(&self) -> crate::WidgetVisibility {
-        if self.hidden {
-            crate::WidgetVisibility::Hidden
-        } else {
-            crate::WidgetVisibility::Visible
-        }
-    }
     fn render(&self, _: &mut Renderer) {}
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for child in &self.children {
@@ -80,6 +64,29 @@ impl Widget for FocusNode {
             }
             ctx.request_layout();
             ctx.request_focus_for(self.children[0].id);
+        }
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if false {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            visibility: {
+
+        if self.hidden {
+            crate::WidgetVisibility::Hidden
+        } else {
+            crate::WidgetVisibility::Visible
+        }
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
 }

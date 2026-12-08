@@ -104,7 +104,8 @@ fn message_eviction_is_a_typed_lifecycle_notification_not_a_user_edit() {
     messages.loading("two");
     messages.advance(0.);
     messages.set_max_count(1);
-    let update = Widget::update_frame(&mut messages, 0., MotionTheme::default());
+    let mut scene = UiScene::new(messages);
+    let update = scene.update(SIZE, UiInput::default());
     assert_eq!(update.actions.len(), 1);
     assert_eq!(update.actions[0].kind, UiActionKind::Closed);
     assert!(matches!(
@@ -118,11 +119,7 @@ fn message_eviction_is_a_typed_lifecycle_notification_not_a_user_edit() {
         a.kind,
         UiActionKind::Submitted | UiActionKind::ValueChanged | UiActionKind::Activated
     )));
-    assert!(
-        Widget::update_frame(&mut messages, 0., MotionTheme::default())
-            .actions
-            .is_empty()
-    );
+    assert!(scene.update(SIZE, UiInput::default()).actions.is_empty());
 }
 
 struct VirtualOwner {
@@ -157,13 +154,35 @@ impl Widget for VirtualOwner {
         self.bounds
     }
     fn render(&self, _: &mut Renderer) {}
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
-    fn is_enabled(&self) -> bool {
-        self.enabled
+    fn as_any(&self) -> &dyn Any {
+        self
     }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if false {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            enabled: self.enabled,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for VirtualOwner {
     fn semantics_children(&self) -> Vec<SemanticsNode> {
         vec![SemanticsNode {
             id: self.parent,
@@ -200,12 +219,6 @@ impl Widget for VirtualOwner {
                 ..Default::default()
             }
         })
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
     }
 }
 

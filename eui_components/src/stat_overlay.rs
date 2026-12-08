@@ -258,22 +258,6 @@ impl Widget for StatOverlay {
         }
     }
 
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.active.any().then_some(OverlayDescriptor {
-            kind: OverlayKind::CustomTransient,
-            bounds: self.bounds,
-            pointer_policy: OverlayPointerPolicy::PassThrough,
-            dismiss_policy: OverlayDismissPolicy::MANUAL,
-            focus_scope: false,
-            portal: true,
-            creates_stacking_context: false,
-        })
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.style.width != self.layout_intrinsic_width
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.style.width != self.layout_intrinsic_width {
             WidgetInvalidation::Layout
@@ -302,6 +286,27 @@ impl Widget for StatOverlay {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for StatOverlay {
+
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.active.any().then_some(OverlayDescriptor {
+            kind: OverlayKind::CustomTransient,
+            bounds: self.bounds,
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
 }
 
 fn compact_count(value: u64) -> String {
@@ -316,6 +321,7 @@ fn compact_count(value: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use eui::{OverlayWidget, WidgetExt};
     use super::*;
 
     #[test]

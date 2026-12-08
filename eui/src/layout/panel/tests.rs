@@ -1,3 +1,4 @@
+use crate::widgets::widget::WidgetSurface;
 use super::Panel;
 use crate::font::FontAtlas;
 use crate::layout::{DockItem, DockPanel, DockSize};
@@ -56,10 +57,6 @@ impl Widget for LayoutProbe {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        false
-    }
-
     fn mark_clean(&mut self) {}
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -68,6 +65,13 @@ impl Widget for LayoutProbe {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if false {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
     }
 }
 

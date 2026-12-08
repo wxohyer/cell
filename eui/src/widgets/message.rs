@@ -8,13 +8,12 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason,
     widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
-        estimate_text_size,
+        EventContext, EventState, SemanticsRole, UiEvent, UiEventKind, UiEventPhase, Widget,
+        WidgetId, WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
     frame::Shadow,
-    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -718,41 +717,27 @@ impl Widget for Message {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Alert,
-            label: self.items.back().map(|item| item.content.clone()),
-            ..WidgetSemantics::default()
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let actions = self
+                .advance(*delta_seconds)
+                .into_iter()
+                .filter_map(|event| message_action(self.id, event))
+                .collect();
+            ctx.apply_widget_update(WidgetUpdate {
+                actions,
+                ..WidgetUpdate::default()
+            });
+            return;
         }
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
-        let actions = self
-            .advance(delta_seconds)
-            .into_iter()
-            .filter_map(|event| message_action(self.id, event))
-            .collect();
-        WidgetUpdate {
-            actions,
-            ..WidgetUpdate::default()
+        if ctx.phase() != UiEventPhase::Target {
+            return;
         }
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let mut events = self.advance(delta_seconds);
-        events.extend(Message::update_interaction(self, interaction));
-        let actions = events
-            .into_iter()
-            .filter_map(|event| message_action(self.id, event))
-            .collect();
-        WidgetUpdate {
-            actions,
-            ..WidgetUpdate::default()
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let output = self.apply_event_state_impl(interaction, 0.0);
+            ctx.apply_widget_update(output);
         }
     }
 
@@ -768,6 +753,55 @@ impl Widget for Message {
     }
 
     fn render(&self, _renderer: &mut Renderer) {}
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = MessageStyle::from_theme(theme);
+            self.relayout_items();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            needs_frame: {
+
+        self.items
+            .iter()
+            .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Message {
 
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.overlay_bounds()
@@ -790,37 +824,16 @@ impl Widget for Message {
     fn render_overlay(&self, renderer: &mut Renderer) {
         Message::render_overlay(self, renderer);
     }
+}
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
+impl crate::widgets::widget::BoundedSemanticsWidget for Message {
 
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-
-    fn needs_frame(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.style = MessageStyle::from_theme(theme);
-            self.relayout_items();
-            self.dirty = true;
-            self.layout_dirty = true;
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Alert,
+            label: self.items.back().map(|item| item.content.clone()),
+            ..WidgetSemantics::default()
         }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -962,6 +975,23 @@ impl MessageStyle {
 }
 
 impl Message {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+    ) -> WidgetUpdate {
+        let mut events = self.advance(delta_seconds);
+        events.extend(Message::update_interaction(self, interaction));
+        let actions = events
+            .into_iter()
+            .filter_map(|event| message_action(self.id, event))
+            .collect();
+        WidgetUpdate {
+            actions,
+            ..WidgetUpdate::default()
+        }
+    }
+
     /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
@@ -971,10 +1001,7 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        motion::MotionTheme,
-        widgets::{UiActionKind, UiActionValue, UiCloseReason, widget::PointerState},
-    };
+    use crate::widgets::{UiActionKind, UiActionValue, UiCloseReason, widget::PointerState};
 
     fn host() -> Message {
         let mut host = Message::new();
@@ -1062,12 +1089,7 @@ mod tests {
                 .with_duration(0.25),
         );
 
-        let opened = Widget::apply_event_state(
-            &mut host,
-            EventState::default(),
-            0.0,
-            MotionTheme::default(),
-        );
+        let opened = host.apply_event_state_impl(EventState::default(), 0.0);
         assert_eq!(opened.actions.len(), 1);
         assert_eq!(opened.actions[0].kind, UiActionKind::Opened);
         assert_eq!(
@@ -1079,12 +1101,7 @@ mod tests {
             }
         );
 
-        let closed = Widget::apply_event_state(
-            &mut host,
-            EventState::default(),
-            0.3,
-            MotionTheme::default(),
-        );
+        let closed = host.apply_event_state_impl(EventState::default(), 0.3);
         assert_eq!(closed.actions.len(), 1);
         assert_eq!(closed.actions[0].kind, UiActionKind::Closed);
         assert_eq!(

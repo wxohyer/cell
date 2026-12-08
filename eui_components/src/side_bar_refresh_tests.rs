@@ -94,16 +94,7 @@ impl Widget for AnimatedCapture {
         self.bounds
     }
     fn render(&self, _: &mut Renderer) {}
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
-    fn needs_frame(&self) -> bool {
-        true
-    }
-    fn focus_policy(&self) -> FocusPolicy {
-        FocusPolicy::Strong
-    }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {
             return;
@@ -127,6 +118,20 @@ impl Widget for AnimatedCapture {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if false {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: FocusPolicy::Strong,
+            needs_frame: true,
+            ..eui::WidgetPolicy::DEFAULT
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 //! Transient composition of the shared EUI Window and the existing screen-message widget.
 //! It owns presentation geometry and an input fence, never an author document or VM.
+use eui::WidgetSurface;
 use crate::blueprint_messages::BlueprintMessages;
 use eui::{Widget, WidgetId, WidgetRef};
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -191,13 +192,7 @@ impl TestBackdrop {
     }
 }
 impl Widget for TestBackdrop {
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
-    fn activation_focus_policy(&self) -> eui::ActivationFocusPolicy {
-        eui::ActivationFocusPolicy::Preserve
-    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -208,9 +203,6 @@ impl Widget for TestBackdrop {
         Vec2::ZERO
     }
     fn layout(&mut self, _: Vec2, _: Vec2) {}
-    fn layout_participation(&self) -> eui::LayoutParticipation {
-        eui::LayoutParticipation::Overlay
-    }
     fn render(&self, renderer: &mut eui::Renderer) {
         renderer.draw_rect(
             self.bounds,
@@ -218,6 +210,35 @@ impl Widget for TestBackdrop {
             None,
         );
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if false {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            activation_focus_policy: eui::ActivationFocusPolicy::Preserve,
+            layout_participation: eui::LayoutParticipation::Overlay,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for TestBackdrop {
     fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
         Some(eui::OverlayDescriptor {
             kind: eui::OverlayKind::CustomWindow,
@@ -228,12 +249,6 @@ impl Widget for TestBackdrop {
             portal: true,
             creates_stacking_context: false,
         })
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 impl Widget for UiTestLayer {
@@ -246,19 +261,6 @@ impl Widget for UiTestLayer {
     fn bounds(&self) -> Rect {
         self.body
     }
-    fn layout_participation(&self) -> eui::LayoutParticipation {
-        eui::LayoutParticipation::Overlay
-    }
-    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
-        eui::HitTestBehavior::ChildrenOnly
-    }
-    fn visibility(&self) -> eui::WidgetVisibility {
-        if self.window.is_some() {
-            eui::WidgetVisibility::Visible
-        } else {
-            eui::WidgetVisibility::Collapsed
-        }
-    }
     fn layout(&mut self, _: Vec2, _: Vec2) {
         if let Some(window) = &mut self.window {
             window.arrange(self.body);
@@ -266,20 +268,6 @@ impl Widget for UiTestLayer {
         }
     }
     fn render(&self, _: &mut eui::Renderer) {}
-    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
-        self.window.as_ref().map(|_| eui::OverlayDescriptor {
-            kind: eui::OverlayKind::CustomModal,
-            bounds: self.body,
-            pointer_policy: eui::OverlayPointerPolicy::PassThrough,
-            dismiss_policy: eui::OverlayDismissPolicy::MANUAL,
-            focus_scope: true,
-            portal: true,
-            creates_stacking_context: true,
-        })
-    }
-    fn overlay_focus_roots(&self) -> &[WidgetId] {
-        &self.focus_roots
-    }
     fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
         if let Some(window) = &self.window {
             for backdrop in &self.backdrops {
@@ -298,12 +286,6 @@ impl Widget for UiTestLayer {
             visit(&mut self.screen);
         }
     }
-    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        self.visit_children(visit);
-    }
-    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        self.visit_children_mut(visit);
-    }
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.theme = *theme;
         if let Some(window) = &mut self.window {
@@ -311,9 +293,6 @@ impl Widget for UiTestLayer {
             window.apply_theme(theme);
         }
         self.screen.apply_theme(theme);
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.window.as_ref().is_some_and(|w| w.is_dirty()) || self.screen.is_dirty()
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         let mut value = if self.dirty {
@@ -338,6 +317,60 @@ impl Widget for UiTestLayer {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_participation: eui::LayoutParticipation::Overlay,
+            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
+            visibility: {
+
+        if self.window.is_some() {
+            eui::WidgetVisibility::Visible
+        } else {
+            eui::WidgetVisibility::Collapsed
+        }
+    
+},
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for UiTestLayer {
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.window.as_ref().map(|_| eui::OverlayDescriptor {
+            kind: eui::OverlayKind::CustomModal,
+            bounds: self.body,
+            pointer_policy: eui::OverlayPointerPolicy::PassThrough,
+            dismiss_policy: eui::OverlayDismissPolicy::MANUAL,
+            focus_scope: true,
+            portal: true,
+            creates_stacking_context: true,
+        })
+    }
+    fn overlay_focus_roots(&self) -> &[WidgetId] {
+        &self.focus_roots
+    }
+}
+
+impl eui::WidgetSurface for UiTestLayer {
+    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        self.visit_children(visit);
+    }
+    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        self.visit_children_mut(visit);
     }
 }
 

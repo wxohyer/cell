@@ -1,4 +1,5 @@
 //! 有界临时特效表单；读取及已接受写入均由 Host 会话负责。
+use eui::BoundedSemanticsWidget;
 use cell_3d::{
     asset::{AssetData, AssetDocument},
     effects::{EffectAsset, ProceduralGasVolume},

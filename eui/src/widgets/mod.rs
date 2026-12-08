@@ -203,8 +203,9 @@ pub use typography::{
     TypographyStyle, TypographyTone, TypographyVariant,
 };
 pub use widget::{
-    ActivationFocusPolicy, CheckedState, FocusPolicy, HitTestBehavior, SemanticsNode,
-    SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
+    ActivationFocusPolicy, BoundedSemanticsWidget, CheckedState, ClipboardWidget, FocusPolicy,
+    HitTestBehavior, OverlayWidget, SemanticsNode, SemanticsRole, WidgetExt, WidgetPolicy,
+    WidgetSemantics, WidgetState, WidgetSurface, WidgetVisibility,
 };
 pub use widget::{
     EventContext, EventState, LayoutConstraints, LayoutParticipation, PointerButton,

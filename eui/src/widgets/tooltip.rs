@@ -5,7 +5,7 @@ use super::{
     UiActionKind, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, Widget, WidgetId,
     WidgetInvalidation, WidgetRef, WidgetSemantics, WidgetUpdate,
 };
-use crate::{MotionTheme, Renderer, SemanticsBudget, SemanticsSnapshotError, Theme};
+use crate::{Renderer, SemanticsBudget, SemanticsSnapshotError, Theme};
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -472,56 +472,11 @@ impl Widget for Tooltip {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Group,
-            description: (!self.title.is_empty()).then(|| self.title.clone()),
-            ..WidgetSemantics::default()
-        }
-    }
-    fn bounded_semantics(
-        &self,
-        b: &mut SemanticsBudget,
-    ) -> Result<WidgetSemantics, SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::Group,
-            description: if self.title.is_empty() {
-                None
-            } else {
-                Some(b.copy_text(&self.title)?)
-            },
-            ..WidgetSemantics::default()
-        })
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(1)
-    }
-    fn bounded_semantics_child(&self, i: usize) -> Option<&dyn Widget> {
-        (i == 0).then(|| self.child.as_ref())
-    }
-    fn bounded_semantics_child_mut(&mut self, i: usize) -> Option<&mut dyn Widget> {
-        if i == 0 {
-            Some(self.child.as_mut())
-        } else {
-            None
-        }
-    }
     fn preferred_size(&self) -> Vec2 {
         self.child.preferred_size()
     }
     fn measure(&self, c: LayoutConstraints) -> Vec2 {
         self.child.measure(c)
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        self.child.arrange_in_slot(r);
-        self.bounds = r;
-        self.dirty = true;
     }
     fn layout(&mut self, o: Vec2, s: Vec2) {
         self.child.layout(o, s);
@@ -540,9 +495,6 @@ impl Widget for Tooltip {
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(self.child.as_mut());
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.child.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.child.invalidation().max(if self.dirty {
             WidgetInvalidation::Paint
@@ -555,6 +507,28 @@ impl Widget for Tooltip {
         self.child.mark_clean();
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let mut result = WidgetUpdate::default();
+            if let Some((open, left)) = self.pending {
+                let dt = if delta_seconds.is_finite() {
+                    delta_seconds.max(0.)
+                } else {
+                    0.
+                };
+                let left = (left - dt).max(0.);
+                if left == 0. {
+                    self.pending = None;
+                    if self.change_open(open) {
+                        result.actions.push(self.action(self.open));
+                        result.layout_requested = true;
+                    }
+                } else {
+                    self.pending = Some((open, left));
+                }
+            }
+            ctx.apply_widget_update(result);
+            return;
+        }
         if !matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target) {
             return;
         }
@@ -687,28 +661,50 @@ impl Widget for Tooltip {
             }
         }
     }
-    fn update_frame(&mut self, dt: f32, _: MotionTheme) -> WidgetUpdate {
-        let mut result = WidgetUpdate::default();
-        if let Some((open, left)) = self.pending {
-            let dt = if dt.is_finite() { dt.max(0.) } else { 0. };
-            let left = (left - dt).max(0.);
-            if left == 0. {
-                self.pending = None;
-                if self.change_open(open) {
-                    result.actions.push(self.action(self.open));
-                    // 与 Drawer 同样，只在浮层拓扑切换时请求一次索引/几何更新；
-                    // 等待延时的普通帧不触发布局。
-                    result.layout_requested = true;
-                }
-            } else {
-                self.pending = Some((open, left));
+    fn apply_theme(&mut self, t: &Theme) {
+        if self.theme_managed {
+            let style = TooltipStyle::from_theme(t);
+            if self.style != style {
+                self.style = style;
+                self.dirty = true;
             }
         }
-        result
     }
-    fn needs_frame(&self) -> bool {
-        self.pending.is_some()
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.pending.is_some(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Tooltip {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.open.then(|| OverlayDescriptor {
             kind: OverlayKind::CustomTransient,
@@ -815,20 +811,50 @@ impl Widget for Tooltip {
         );
         r.pop_clip();
     }
-    fn apply_theme(&mut self, t: &Theme) {
-        if self.theme_managed {
-            let style = TooltipStyle::from_theme(t);
-            if self.style != style {
-                self.style = style;
-                self.dirty = true;
-            }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Tooltip {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            description: (!self.title.is_empty()).then(|| self.title.clone()),
+            ..WidgetSemantics::default()
         }
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
+    fn bounded_semantics(
+        &self,
+        b: &mut SemanticsBudget,
+    ) -> Result<WidgetSemantics, SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Group,
+            description: if self.title.is_empty() {
+                None
+            } else {
+                Some(b.copy_text(&self.title)?)
+            },
+            ..WidgetSemantics::default()
+        })
     }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn bounded_semantics_child(&self, i: usize) -> Option<&dyn Widget> {
+        (i == 0).then(|| self.child.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, i: usize) -> Option<&mut dyn Widget> {
+        if i == 0 {
+            Some(self.child.as_mut())
+        } else {
+            None
+        }
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Tooltip {
+    fn arrange_in_slot(&mut self, r: Rect) {
+        self.child.arrange_in_slot(r);
+        self.bounds = r;
+        self.dirty = true;
     }
 }
 fn finite(x: f32, fallback: f32, min: f32, max: f32) -> f32 {

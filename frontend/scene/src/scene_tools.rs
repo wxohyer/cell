@@ -1,10 +1,11 @@
 //! Scene 局部工具区。按钮复用 EUI 焦点与动作；禁用工具也有说明提示。
+use eui::{WidgetExt, WidgetSurface};
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize, LayoutSupport};
 use eui::{
     Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
     OverlayPointerPolicy, Renderer, StrokeStyle, UiEvent, UiEventPhase, Widget, WidgetId,
-    WidgetRef, WidgetSemantics, WidgetUpdate,
+    WidgetRef, WidgetSemantics,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -49,15 +50,9 @@ impl Widget for ToolButton {
     fn preferred_size(&self) -> Vec2 {
         self.button.preferred_size()
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.button
             .arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.button.arrange_in_slot(rect);
     }
     fn render(&self, renderer: &mut Renderer) {
         self.button.render(renderer);
@@ -83,32 +78,8 @@ impl Widget for ToolButton {
         };
         renderer.draw_icon(&self.icon, self.icon_rect(), visual.text_color);
     }
-    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
-        collector.request(&self.icon, self.icon_rect());
-    }
-    fn focus_policy(&self) -> eui::FocusPolicy {
-        self.button.focus_policy()
-    }
-    fn is_focusable(&self) -> bool {
-        self.button.is_focusable()
-    }
-    fn is_enabled(&self) -> bool {
-        self.button.is_enabled()
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        let mut semantics = self.button.semantics();
-        semantics.label = Some(self.label.clone());
-        semantics.selected = Some(self.selected);
-        semantics
-    }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         self.button.handle_event(ctx, event);
-    }
-    fn update_frame(&mut self, seconds: f32, motion: eui::MotionTheme) -> WidgetUpdate {
-        self.button.update_frame(seconds, motion)
-    }
-    fn is_dirty(&self) -> bool {
-        self.button.is_dirty()
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         self.button.invalidation()
@@ -121,6 +92,44 @@ impl Widget for ToolButton {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: self.button.focus_policy(),
+            layout_support: LayoutSupport::Slot,
+            enabled: self.button.is_enabled(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ToolButton {
+    fn semantics(&self) -> WidgetSemantics {
+        let mut semantics = self.button.semantics();
+        semantics.label = Some(self.label.clone());
+        semantics.selected = Some(self.selected);
+        semantics
+    }
+}
+
+impl eui::WidgetSurface for ToolButton {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.button.arrange_in_slot(rect);
+    }
+    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        collector.request(&self.icon, self.icon_rect());
     }
 }
 
@@ -218,44 +227,11 @@ impl Widget for SceneToolStrip {
     fn preferred_size(&self) -> Vec2 {
         self.size
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn bounds(&self) -> Rect {
         self.bounds
     }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.hovered = None;
-            self.dirty = true;
-        }
-        self.bounds = rect;
-        let row = rect.height() / self.buttons.len().max(1) as f32;
-        for (i, button) in self.buttons.iter_mut().enumerate() {
-            let min = Vec2::new(rect.min.x, rect.min.y + row * i as f32);
-            button.arrange_in_slot(Rect::from_min_max(min, min + Vec2::new(rect.width(), row)));
-        }
-    }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        HitTestBehavior::SelfAndChildren
-    }
-    fn blocks_disabled_descendants(&self) -> bool {
-        true
-    }
-    fn captures_pointer_before_children(&self, point: Vec2) -> bool {
-        // 禁用子控件原本会阻断命中且没有悬停目标；
-        // 只在启用的工具条接管其区域，使禁用原因提示仍可到达。
-        self.buttons.iter().any(|button| {
-            let rect = button.bounds();
-            !button.is_enabled()
-                && point.x >= rect.min.x
-                && point.x < rect.max.x
-                && point.y >= rect.min.y
-                && point.y < rect.max.y
-        })
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Capture {
@@ -293,6 +269,64 @@ impl Widget for SceneToolStrip {
             renderer.render_widget(button.as_ref());
         }
     }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.background = theme.palette.surface;
+        self.border = theme.palette.border;
+        self.text = theme.palette.text;
+        self.dirty = true;
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for button in &self.buttons {
+            visitor(button.as_ref());
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for button in &mut self.buttons {
+            visitor(button.as_mut());
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for button in &mut self.buttons {
+            button.mark_clean();
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty || self.buttons.iter().any(|button| button.is_dirty()) {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            hit_test_behavior: HitTestBehavior::SelfAndChildren,
+            blocks_disabled_descendants: true,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for SceneToolStrip {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         let (bounds, _) = self.tooltip()?;
         Some(OverlayDescriptor {
@@ -325,36 +359,32 @@ impl Widget for SceneToolStrip {
             );
         }
     }
-    fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.background = theme.palette.surface;
-        self.border = theme.palette.border;
-        self.text = theme.palette.text;
-        self.dirty = true;
-    }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        for button in &self.buttons {
-            visitor(button.as_ref());
+}
+
+impl eui::WidgetSurface for SceneToolStrip {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.hovered = None;
+            self.dirty = true;
+        }
+        self.bounds = rect;
+        let row = rect.height() / self.buttons.len().max(1) as f32;
+        for (i, button) in self.buttons.iter_mut().enumerate() {
+            let min = Vec2::new(rect.min.x, rect.min.y + row * i as f32);
+            button.arrange_in_slot(Rect::from_min_max(min, min + Vec2::new(rect.width(), row)));
         }
     }
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for button in &mut self.buttons {
-            visitor(button.as_mut());
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.buttons.iter().any(|button| button.is_dirty())
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        for button in &mut self.buttons {
-            button.mark_clean();
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn captures_pointer_before_children(&self, point: Vec2) -> bool {
+        // 禁用子控件原本会阻断命中且没有悬停目标；
+        // 只在启用的工具条接管其区域，使禁用原因提示仍可到达。
+        self.buttons.iter().any(|button| {
+            let rect = button.bounds();
+            !button.is_enabled()
+                && point.x >= rect.min.x
+                && point.x < rect.max.x
+                && point.y >= rect.min.y
+                && point.y < rect.max.y
+        })
     }
 }
 

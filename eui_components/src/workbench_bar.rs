@@ -504,13 +504,6 @@ impl Widget for WorkbenchTitleBar {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.leading.as_ref().is_some_and(|slot| slot.is_dirty())
-            || self.center.as_ref().is_some_and(|slot| slot.is_dirty())
-            || self.trailing.as_ref().is_some_and(|slot| slot.is_dirty())
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty
             || [&self.leading, &self.center, &self.trailing]
@@ -519,7 +512,11 @@ impl Widget for WorkbenchTitleBar {
                 .any(|slot| slot.invalidation().needs_layout())
         {
             WidgetInvalidation::Layout
-        } else if self.is_dirty() {
+        } else if self.dirty
+            || self.leading.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.center.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.trailing.as_ref().is_some_and(|slot| slot.is_dirty())
+        {
             WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
@@ -857,17 +854,14 @@ impl Widget for WorkbenchBottomBar {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.left.as_ref().is_some_and(|slot| slot.is_dirty())
-            || self.center.as_ref().is_some_and(|slot| slot.is_dirty())
-            || self.right.as_ref().is_some_and(|slot| slot.is_dirty())
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
-        } else if self.is_dirty() {
+        } else if self.dirty
+            || self.left.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.center.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.right.as_ref().is_some_and(|slot| slot.is_dirty())
+        {
             WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
@@ -1150,9 +1144,6 @@ mod tests {
             self.bounds
         }
         fn render(&self, _renderer: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            self.layout_dirty
-        }
         fn invalidation(&self) -> WidgetInvalidation {
             if self.layout_dirty {
                 WidgetInvalidation::Layout
@@ -1162,13 +1153,6 @@ mod tests {
         }
         fn mark_clean(&mut self) {
             self.layout_dirty = false;
-        }
-        fn hit_test_behavior(&self) -> HitTestBehavior {
-            if self.child.is_some() {
-                HitTestBehavior::ChildrenOnly
-            } else {
-                HitTestBehavior::SelfAndChildren
-            }
         }
         fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
             if let Some(child) = &self.child {
@@ -1180,6 +1164,20 @@ mod tests {
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn widget_policy(&self) -> eui::WidgetPolicy {
+            eui::WidgetPolicy {
+                hit_test_behavior: {
+
+            if self.child.is_some() {
+                HitTestBehavior::ChildrenOnly
+            } else {
+                HitTestBehavior::SelfAndChildren
+            }
+        
+},
+                ..eui::WidgetPolicy::DEFAULT
+            }
         }
     }
 

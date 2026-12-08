@@ -52,9 +52,11 @@ pub use crate::widgets::{
     TypographyStyle, TypographyTone, TypographyVariant, UiAction, UiActionKind, UiActionValue,
     UiCommand, UiCommandEvent, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
     UiFocusEventKind, UiFrame, UiImeEvent, UiInput, UiKey, UiKeyEvent, UiScene, UiSelectionKey,
-    UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget, WidgetId, WidgetInvalidation,
-    WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility, WrapBox,
+    UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget, WidgetExt, WidgetId,
+    WidgetInvalidation, WidgetPolicy, WidgetRef, WidgetSemantics, WidgetState, WidgetSurface,
+    WidgetUpdate, WidgetVisibility, WrapBox,
 };
+pub use crate::widgets::{BoundedSemanticsWidget, ClipboardWidget, OverlayWidget};
 
 #[cfg(feature = "math-formula")]
 pub use crate::formula::MathStyle;

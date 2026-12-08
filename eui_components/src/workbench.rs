@@ -1,3 +1,4 @@
+use eui::OverlayWidget;
 mod chrome;
 mod dragging;
 mod layout;
@@ -1353,18 +1354,6 @@ impl Workbench {
     }
 }
 impl Widget for Workbench {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if let (Some(drag), Some(descriptor)) = (&self.side_bar_drag, self.overlay_descriptor())
-            && let Some(icon) = &drag.icon
-        {
-            let ghost = descriptor.bounds;
-            icon.collect_icon_request(
-                collector,
-                rect_xywh(ghost.min.x + 7.0, ghost.min.y + 5.0, 20.0, 20.0),
-                16.0,
-            );
-        }
-    }
 
     fn id(&self) -> WidgetId {
         self.id
@@ -1647,51 +1636,6 @@ impl Widget for Workbench {
         }
     }
 
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        let drag = self.side_bar_drag.as_ref()?;
-        let width = (drag.title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 260.0);
-        Some(OverlayDescriptor {
-            kind: OverlayKind::DragPreview,
-            bounds: rect_xywh(drag.position.x + 14.0, drag.position.y + 14.0, width, 30.0),
-            pointer_policy: OverlayPointerPolicy::PassThrough,
-            dismiss_policy: OverlayDismissPolicy::MANUAL,
-            focus_scope: false,
-            portal: false,
-            creates_stacking_context: false,
-        })
-    }
-
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        let (Some(drag), Some(descriptor)) = (&self.side_bar_drag, self.overlay_descriptor())
-        else {
-            return;
-        };
-        let ghost = descriptor.bounds;
-        renderer.draw_rounded_rect(
-            ghost,
-            CornerRadii::same(5.0),
-            Some(self.style.layout_control_hover_background),
-            Some(StrokeStyle::new(self.style.splitter_active, 1.0)),
-        );
-        let icon_bounds = rect_xywh(ghost.min.x + 7.0, ghost.min.y + 5.0, 20.0, 20.0);
-        if let Some(icon) = &drag.icon {
-            icon.render(renderer, icon_bounds, 16.0, self.style.text);
-        } else {
-            renderer.draw_rect(
-                rect_xywh(ghost.min.x + 9.0, ghost.min.y + 9.0, 11.0, 11.0),
-                None,
-                Some(StrokeStyle::new(self.style.text, 1.0)),
-            );
-        }
-        renderer.draw_text(
-            Vec2::new(ghost.min.x + 27.0, ghost.min.y + 9.0),
-            &drag.title,
-            self.style.text,
-            10.5,
-            Some((ghost.width() - 34.0).max(0.0)),
-        );
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Capture {
             self.prepare_activity_event(ctx.target());
@@ -1951,22 +1895,6 @@ impl Widget for Workbench {
         }
     }
 
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.splitters
-            .iter()
-            .any(|splitter| rect_contains(splitter.hit, position))
-            || self.title_bar.contains_layout_control(position)
-    }
-
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        let mut dirty = false;
-        self.children(&mut |child| dirty |= child.is_dirty());
-        dirty
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1982,6 +1910,98 @@ impl Widget for Workbench {
         self.layout_dirty = false;
         self.children_mut(&mut |child| child.mark_clean());
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.children(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.children_mut(visitor);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            let mut style = WorkbenchStyle::from_theme(theme);
+            style.apply_patch(&self.style_patch);
+            self.apply_resolved_style(style);
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for Workbench {
+
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let drag = self.side_bar_drag.as_ref()?;
+        let width = (drag.title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 260.0);
+        Some(OverlayDescriptor {
+            kind: OverlayKind::DragPreview,
+            bounds: rect_xywh(drag.position.x + 14.0, drag.position.y + 14.0, width, 30.0),
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: false,
+            creates_stacking_context: false,
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        let (Some(drag), Some(descriptor)) = (&self.side_bar_drag, self.overlay_descriptor())
+        else {
+            return;
+        };
+        let ghost = descriptor.bounds;
+        renderer.draw_rounded_rect(
+            ghost,
+            CornerRadii::same(5.0),
+            Some(self.style.layout_control_hover_background),
+            Some(StrokeStyle::new(self.style.splitter_active, 1.0)),
+        );
+        let icon_bounds = rect_xywh(ghost.min.x + 7.0, ghost.min.y + 5.0, 20.0, 20.0);
+        if let Some(icon) = &drag.icon {
+            icon.render(renderer, icon_bounds, 16.0, self.style.text);
+        } else {
+            renderer.draw_rect(
+                rect_xywh(ghost.min.x + 9.0, ghost.min.y + 9.0, 11.0, 11.0),
+                None,
+                Some(StrokeStyle::new(self.style.text, 1.0)),
+            );
+        }
+        renderer.draw_text(
+            Vec2::new(ghost.min.x + 27.0, ghost.min.y + 9.0),
+            &drag.title,
+            self.style.text,
+            10.5,
+            Some((ghost.width() - 34.0).max(0.0)),
+        );
+    }
+}
+
+impl eui::BoundedSemanticsWidget for Workbench {
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(
@@ -2022,12 +2042,27 @@ impl Widget for Workbench {
             Modal => self.modal.as_mut()?.as_mut(),
         })
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.children(visitor);
+}
+
+impl eui::WidgetSurface for Workbench {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let (Some(drag), Some(descriptor)) = (&self.side_bar_drag, self.overlay_descriptor())
+            && let Some(icon) = &drag.icon
+        {
+            let ghost = descriptor.bounds;
+            icon.collect_icon_request(
+                collector,
+                rect_xywh(ghost.min.x + 7.0, ghost.min.y + 5.0, 20.0, 20.0),
+                16.0,
+            );
+        }
     }
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.children_mut(visitor);
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.splitters
+            .iter()
+            .any(|splitter| rect_contains(splitter.hit, position))
+            || self.title_bar.contains_layout_control(position)
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -2036,22 +2071,6 @@ impl Widget for Workbench {
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.all_children_mut(visitor);
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            let mut style = WorkbenchStyle::from_theme(theme);
-            style.apply_patch(&self.style_patch);
-            self.apply_resolved_style(style);
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 

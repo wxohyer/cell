@@ -353,7 +353,7 @@ impl UiScene {
 
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
-        let service = self.font.borrow_mut().measurement_service();
+        let service = self.resources.font.borrow_mut().measurement_service();
         crate::widgets::widget::with_font_measurement_service_context(service, || {
             self.render_in_font_context(size)
         })
@@ -406,7 +406,7 @@ impl UiScene {
     /// 捕获当前 UI，每个已绘制控件对应一个网格，
     /// 并保留父子关系，供诊断和 DCC 导出。
     pub fn mesh_snapshot(&mut self, size: Vec2) -> UiMeshSnapshot {
-        let service = self.font.borrow_mut().measurement_service();
+        let service = self.resources.font.borrow_mut().measurement_service();
         crate::widgets::widget::with_font_measurement_service_context(service, || {
             self.mesh_snapshot_in_font_context(size)
         })
@@ -434,10 +434,10 @@ impl UiScene {
         self.overlays = collect_overlay_manager(self.root.as_ref());
 
         self.prepare_icons_after_layout();
-        let mut font = self.font.borrow_mut();
-        let images = self.images.borrow();
+        let mut font = self.resources.font.borrow_mut();
+        let images = self.resources.images.borrow();
         let mut renderer = Renderer::new_with_widget_capture(&mut font, Some(&*images));
-        renderer.set_icons(&self.icon_state.prepared);
+        renderer.set_icons(&self.resources.icon.prepared);
         renderer.set_portal_owners(portal_owners(&self.overlays));
         renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
         renderer.render_widget(self.root.as_ref());
@@ -466,67 +466,67 @@ impl UiScene {
     }
 
     pub(super) fn refresh_resource_dirtiness(&mut self) {
-        self.dirty |= self.images.borrow().limits_revision() != self.observed_image_limits_revision;
-        self.dirty |= self.icon_state.pending
-            || self.icon_state.resources.as_ref().is_some_and(|icons| {
-                icons.borrow().stamp(self.icon_state.dpr) != self.icon_state.prepared.stamp
+        self.dirty |= self.resources.images.borrow().limits_revision() != self.resources.observed_image_limits_revision;
+        self.dirty |= self.resources.icon.pending
+            || self.resources.icon.resources.as_ref().is_some_and(|icons| {
+                icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp
             });
         self.dirty |= !crate::renderer::mesh_sampling_current(
             &self.cached_mesh,
-            self.font.borrow().texture_version(),
-            Some(self.images.borrow().texture_version()),
+            self.resources.font.borrow().texture_version(),
+            Some(self.resources.images.borrow().texture_version()),
         );
         if self.surfaces.needs_resource_repaint(
-            self.font.borrow().texture_version(),
-            self.images.borrow().texture_version(),
-            self.paint_resource_revision,
+            self.resources.font.borrow().texture_version(),
+            self.resources.images.borrow().texture_version(),
+            self.resources.paint_resource_revision,
         ) {
             self.mark_surface_composition_dirty(true);
         }
     }
 
     pub(super) fn prepare_icons_after_layout(&mut self) {
-        let current_limits_revision = self.images.borrow().limits_revision();
-        let limits_changed = self.observed_image_limits_revision != current_limits_revision;
-        self.observed_image_limits_revision = current_limits_revision;
-        let Some(icons) = self.icon_state.resources.clone() else {
+        let current_limits_revision = self.resources.images.borrow().limits_revision();
+        let limits_changed = self.resources.observed_image_limits_revision != current_limits_revision;
+        self.resources.observed_image_limits_revision = current_limits_revision;
+        let Some(icons) = self.resources.icon.resources.clone() else {
             return;
         };
         let Some(size) = self.last_size else {
             return;
         };
-        let source_stamp_changed = icons.borrow().stamp(self.icon_state.dpr) != self.icon_state.prepared.stamp;
-        let viewport_changed = self.icon_state.prepared_viewport != Some(size);
+        let source_stamp_changed = icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp;
+        let viewport_changed = self.resources.icon.prepared_viewport != Some(size);
         // 静态帧（布局、内容、图标源和视口均未变化且无待续光栅）直接跳过全树图标收集。
         if !self.dirty
-            && !self.icon_state.pending
+            && !self.resources.icon.pending
             && !limits_changed
             && !source_stamp_changed
             && !viewport_changed
-            && self.icon_state.prepared_once
+            && self.resources.icon.prepared_once
         {
             return;
         }
         let requests = crate::IconRequestCollector::collect(
             self.root.as_ref(),
             Rect::from_min_max(Vec2::ZERO, size),
-            self.icon_state.dpr,
+            self.resources.icon.dpr,
         );
         let (prepared, pending) = icons
             .borrow_mut()
-            .prepare(&requests, &mut self.images.borrow_mut());
-        let icons_changed = prepared != self.icon_state.prepared;
+            .prepare(&requests, &mut self.resources.images.borrow_mut());
+        let icons_changed = prepared != self.resources.icon.prepared;
         self.dirty |= icons_changed;
         if icons_changed {
-            self.paint_resource_revision = self.paint_resource_revision.wrapping_add(1);
+            self.resources.paint_resource_revision = self.resources.paint_resource_revision.wrapping_add(1);
             if self.surfaces.has_boundaries() {
                 self.mark_surface_composition_dirty(true);
             }
         }
-        self.icon_state.prepared = prepared;
-        self.icon_state.prepared_viewport = Some(size);
-        self.icon_state.prepared_once = true;
-        self.icon_state.pending = pending;
+        self.resources.icon.prepared = prepared;
+        self.resources.icon.prepared_viewport = Some(size);
+        self.resources.icon.prepared_once = true;
+        self.resources.icon.pending = pending;
     }
 
     fn final_composition_state(&self) -> (FinalCompositionState, bool) {
@@ -559,9 +559,9 @@ impl UiScene {
                 focus_scope: self.focus.active_scope(),
                 focus_roots: self.focus.active_roots().map(<[_]>::to_vec),
                 keyboard_overlay: self.overlay_keyboard_owner,
-                font: self.font.borrow().texture_version(),
-                images: self.images.borrow().texture_version(),
-                image_limits_revision: self.images.borrow().limits_revision(),
+                font: self.resources.font.borrow().texture_version(),
+                images: self.resources.images.borrow().texture_version(),
+                image_limits_revision: self.resources.images.borrow().limits_revision(),
             },
             overlays_clean,
         )
@@ -604,12 +604,12 @@ impl UiScene {
             || self.surface_composition_dirty
             || crate::renderer::validate_mesh(
                 &self.cached_mesh,
-                self.font.borrow().texture_version(),
-                Some(self.images.borrow().texture_version()),
+                self.resources.font.borrow().texture_version(),
+                Some(self.resources.images.borrow().texture_version()),
             )
             .is_err()
             || self.cached_base_checkpoint.is_none()
-            || self.icon_state.cached_stamp != self.icon_state.prepared.stamp
+            || self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp
             || portal_owners != self.cached_portal_owners
             || tree_invalidation_excluding(self.root.as_ref(), &portal_owners).needs_paint();
         self.last_base_mesh_reused = !base_dirty;
@@ -631,7 +631,7 @@ impl UiScene {
         }
         self.last_mesh_reused = false;
         if base_dirty {
-            let resource_bindings_changed = self.icon_state.cached_stamp != self.icon_state.prepared.stamp;
+            let resource_bindings_changed = self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp;
             let portals_changed = portal_owners != self.cached_portal_owners;
             if portals_changed {
                 self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
@@ -652,9 +652,9 @@ impl UiScene {
             }
             self.surfaces.begin_frame();
         }
-        let mut font = self.font.borrow_mut();
-        let images = self.images.borrow();
-        let surface_dpr = self.surfaces.pixel_scale(self.icon_state.dpr);
+        let mut font = self.resources.font.borrow_mut();
+        let images = self.resources.images.borrow();
+        let surface_dpr = self.surfaces.pixel_scale(self.resources.icon.dpr);
         if base_dirty {
             if self.surfaces.tracks_embedded_paint() {
                 log::debug!(target: "cell_ui_surface", "source paint built root={:?}", self.root.id());
@@ -676,8 +676,8 @@ impl UiScene {
                 }
             };
             let mut renderer = Renderer::new(&mut font, Some(&*images));
-            renderer.set_icons(&self.icon_state.prepared);
-            renderer.set_paint_resource_revision(self.paint_resource_revision);
+            renderer.set_icons(&self.resources.icon.prepared);
+            renderer.set_paint_resource_revision(self.resources.paint_resource_revision);
             renderer.set_portal_owners(portal_owners.iter().copied());
             let viewport_clipped = self.last_size.is_some();
             if let Some(size) = self.last_size {
@@ -708,8 +708,8 @@ impl UiScene {
         let mut exported_overlays = None;
         if !self.overlays.entries().is_empty() {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
-            renderer.set_icons(&self.icon_state.prepared);
-            renderer.set_paint_resource_revision(self.paint_resource_revision);
+            renderer.set_icons(&self.resources.icon.prepared);
+            renderer.set_paint_resource_revision(self.resources.paint_resource_revision);
             renderer.set_portal_owners(portal_owners.iter().copied());
             let viewport_clipped = self.last_size.is_some();
             if let Some(size) = self.last_size {
@@ -749,7 +749,7 @@ impl UiScene {
         }
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
-        self.icon_state.cached_stamp = self.icon_state.prepared.stamp;
+        self.resources.icon.cached_stamp = self.resources.icon.prepared.stamp;
         composition.font = font.texture_version();
         composition.images = images.texture_version();
         if font.last_error().is_none()
@@ -763,7 +763,7 @@ impl UiScene {
                 exported_overlays.as_ref(),
                 composition.font,
                 composition.images,
-                self.paint_resource_revision,
+                self.resources.paint_resource_revision,
             );
         }
         self.surfaces
@@ -815,7 +815,7 @@ impl UiScene {
             return;
         }
         if self.cached_portal_owners != *portal_owners
-            || self.icon_state.cached_stamp != self.icon_state.prepared.stamp
+            || self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp
         {
             self.surfaces.block_all_reuse();
         }
@@ -862,12 +862,12 @@ impl UiScene {
         self.publish_embedded_paint_changes(paint_owners, &portal_owners, observed_in_overlay_walk);
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
-        self.icon_state.cached_stamp = self.icon_state.prepared.stamp;
+        self.resources.icon.cached_stamp = self.resources.icon.prepared.stamp;
         self.cached_base_checkpoint = None;
         self.surfaces.begin_frame();
         self.surfaces.finish_frame(
-            self.font.borrow().texture_version(),
-            self.images.borrow().texture_version(),
+            self.resources.font.borrow().texture_version(),
+            self.resources.images.borrow().texture_version(),
         );
         self.surface_composition_dirty = false;
         self.dirty = false;

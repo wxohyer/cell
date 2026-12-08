@@ -313,12 +313,6 @@ impl Widget for Breadcrumb {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn is_focusable(&self) -> bool {
-        self.enabled && self.items.iter().any(|item| item.enabled)
-    }
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(
             self.items.iter().map(|item| self.width(item)).sum::<f32>()
@@ -537,6 +531,46 @@ impl Widget for Breadcrumb {
             _ => {}
         }
     }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(BreadcrumbStyle::from_theme(theme));
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Breadcrumb {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Group,
@@ -609,32 +643,5 @@ impl Widget for Breadcrumb {
             update.actions.push(self.action(index));
         }
         Some(update)
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(BreadcrumbStyle::from_theme(theme));
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }

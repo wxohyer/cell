@@ -1,5 +1,6 @@
 //! 可平移、可缩放的二维画布容器，适合编辑器工作区和大尺寸设计稿。
 
+use crate::widgets::widget::WidgetSurface;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -500,32 +501,6 @@ impl Widget for Canvas {
         self.layout_rect(Rect::from_min_max(origin, origin + max_size), false);
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            return Vec2::ZERO;
-        }
-        let intrinsic = self
-            .content
-            .as_ref()
-            .map_or(Vec2::new(320.0, 240.0), |child| {
-                child.measure_with(self.content_measure_input())
-            });
-        let content = self.explicit_content_size.unwrap_or(intrinsic);
-        let desired = content * self.current_zoom() + self.padding * 2.0;
-        input.constraints.constrain(Vec2::new(
-            input.known_outer_size[0].unwrap_or(desired.x),
-            input.known_outer_size[1].unwrap_or(desired.y),
-        ))
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.layout_rect(rect, true);
-    }
-
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -543,16 +518,6 @@ impl Widget for Canvas {
                 renderer.render_widget(content.as_ref());
             }
         }
-    }
-
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.content
-            .as_ref()
-            .map(|child| child.is_dirty())
-            .unwrap_or(false)
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
@@ -580,10 +545,6 @@ impl Widget for Canvas {
         if let Some(child) = &mut self.content {
             visitor(child.as_mut());
         }
-    }
-
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.viewport_rect())
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -620,6 +581,47 @@ impl Widget for Canvas {
             }
         }
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Canvas {
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let intrinsic = self
+            .content
+            .as_ref()
+            .map_or(Vec2::new(320.0, 240.0), |child| {
+                child.measure_with(self.content_measure_input())
+            });
+        let content = self.explicit_content_size.unwrap_or(intrinsic);
+        let desired = content * self.current_zoom() + self.padding * 2.0;
+        input.constraints.constrain(Vec2::new(
+            input.known_outer_size[0].unwrap_or(desired.x),
+            input.known_outer_size[1].unwrap_or(desired.y),
+        ))
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout_rect(rect, true);
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -628,6 +630,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
 
     #[test]
@@ -721,10 +724,6 @@ mod tests {
 
         fn render(&self, _renderer: &mut Renderer) {}
 
-        fn is_dirty(&self) -> bool {
-            self.dirty
-        }
-
         fn mark_clean(&mut self) {
             self.dirty = false;
         }
@@ -735,6 +734,13 @@ mod tests {
 
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if self.dirty {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
         }
     }
 

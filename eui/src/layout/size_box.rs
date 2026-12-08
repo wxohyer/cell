@@ -308,9 +308,102 @@ impl Widget for SizeBox {
         self.dirty = false;
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
+    fn bounds(&self) -> Rect {
+        self.bounds
     }
+
+    fn render(&self, renderer: &mut Renderer) {
+        if let Some(child) = self
+            .child
+            .as_ref()
+            .filter(|child| child.visibility().is_visible())
+        {
+            renderer.render_widget(child.as_ref());
+        }
+    }
+
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        if let Some(child) = &mut self.child {
+            child.mark_clean();
+        }
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(child) = &self.child {
+            visitor(child.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(child) = &mut self.child {
+            visitor(child.as_mut());
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for SizeBox {
+
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.child.is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 {
+            self.child.as_deref()
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            if let Some(child) = &mut self.child {
+                return Some(child.as_mut());
+            }
+        }
+        None
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for SizeBox {
 
     fn measure_with(&self, input: MeasureInput) -> Vec2 {
         if input.validate().is_err() {
@@ -368,93 +461,11 @@ impl Widget for SizeBox {
         }
         self.dirty = false;
     }
-
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-
-    fn render(&self, renderer: &mut Renderer) {
-        if let Some(child) = self
-            .child
-            .as_ref()
-            .filter(|child| child.visibility().is_visible())
-        {
-            renderer.render_widget(child.as_ref());
-        }
-    }
-
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.child
-            .as_ref()
-            .map(|child| child.is_dirty())
-            .unwrap_or(false)
-    }
-
-    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
-            crate::widgets::widget::WidgetInvalidation::Layout
-        } else {
-            crate::widgets::widget::WidgetInvalidation::Clean
-        }
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        if let Some(child) = &mut self.child {
-            child.mark_clean();
-        }
-    }
-
-    fn bounded_semantics(
-        &self,
-        _budget: &mut crate::SemanticsBudget,
-    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(crate::WidgetSemantics::default())
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(usize::from(self.child.is_some()))
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        if index == 0 {
-            self.child.as_deref()
-        } else {
-            None
-        }
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            if let Some(child) = &mut self.child {
-                return Some(child.as_mut());
-            }
-        }
-        None
-    }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if let Some(child) = &self.child {
-            visitor(child.as_ref());
-        }
-    }
-
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if let Some(child) = &mut self.child {
-            visitor(child.as_mut());
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::Button;
 

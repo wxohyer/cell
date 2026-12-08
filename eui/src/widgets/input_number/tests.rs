@@ -1,3 +1,4 @@
+use crate::widgets::widget::{ClipboardWidget, WidgetExt, WidgetSurface};
 use super::*;
 use crate::{font::FontAtlas, widgets::TextEditState};
 
@@ -16,7 +17,7 @@ fn input_number_theme_motion_and_error_layout_are_distinct() {
         ..EventState::default()
     });
     input.advance_motion(0.06, MotionTheme::default());
-    assert!(input.motion.hover() >= 0.0);
+    assert!(input.motion.field.hover() >= 0.0);
     assert!(input.needs_frame());
     assert_eq!(input.invalidation(), WidgetInvalidation::Paint);
 
@@ -27,7 +28,7 @@ fn input_number_theme_motion_and_error_layout_are_distinct() {
 
     input.update_interaction(EventState {
         pointer: Some(crate::PointerState {
-            position: input.increment_bounds.min + Vec2::splat(3.0),
+            position: input.geometry.increment_bounds.min + Vec2::splat(3.0),
             pressed: false,
             released: false,
         }),
@@ -111,14 +112,14 @@ fn integer_format_patterns_do_not_add_fractional_zeroes() {
         let mut input = InputNumber::new();
         input.set_format(format);
         input.set_value(42.0);
-        assert_eq!(input.edit_buffer, "42");
+        assert_eq!(input.edit.edit_buffer, "42");
         input.update_interaction(EventState {
             focus: true,
             ..Default::default()
         });
-        assert_eq!(input.edit_buffer, "42");
+        assert_eq!(input.edit.edit_buffer, "42");
         input.set_value(42.125);
-        assert_eq!(input.edit_buffer, "42");
+        assert_eq!(input.edit.edit_buffer, "42");
         input.update_interaction(EventState {
             focus: true,
             text_edit: Some(TextEditState {
@@ -135,15 +136,15 @@ fn integer_format_patterns_do_not_add_fractional_zeroes() {
 fn default_and_explicit_number_formats_are_stable() {
     let mut input = InputNumber::new();
     input.set_value(12.345);
-    assert_eq!(input.edit_buffer, "12.345");
+    assert_eq!(input.edit.edit_buffer, "12.345");
     input.set_format("0.00");
     assert_eq!(input.format(), Some("0.00"));
-    assert_eq!(input.edit_buffer, "12.35");
+    assert_eq!(input.edit.edit_buffer, "12.35");
     input.set_format("%.0f");
-    assert_eq!(input.edit_buffer, "12");
+    assert_eq!(input.edit.edit_buffer, "12");
     input.set_format("");
     assert_eq!(input.format(), None);
-    assert_eq!(input.edit_buffer, "12.345");
+    assert_eq!(input.edit.edit_buffer, "12.345");
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn formatted_focus_enter_and_blur_preserve_unedited_precision() {
             }),
             InputNumberEvent::None
         );
-        assert_eq!(input.edit_buffer, display);
+        assert_eq!(input.edit.edit_buffer, display);
         assert_eq!(
             input.update_interaction(EventState {
                 focus: true,
@@ -179,14 +180,14 @@ fn formatted_focus_enter_and_blur_preserve_unedited_precision() {
             InputNumberEvent::None
         );
         assert_eq!(input.value().to_bits(), original.to_bits());
-        assert_eq!(input.edit_buffer, display);
+        assert_eq!(input.edit.edit_buffer, display);
         input.set_read_only(true);
         input.update_interaction(EventState {
             focus: true,
             ..Default::default()
         });
         assert_eq!(
-            input.edit_buffer, display,
+            input.edit.edit_buffer, display,
             "read-only focus retains display formatting"
         );
         input.update_interaction(EventState::default());
@@ -211,13 +212,13 @@ fn actual_text_edit_commits_full_precision_and_blur_restores_display_format() {
         ..Default::default()
     });
     assert_eq!(event, InputNumberEvent::Changed(edited));
-    assert_eq!(input.edit_buffer, "9.88");
+    assert_eq!(input.edit.edit_buffer, "9.88");
     assert_eq!(
         input.update_interaction(EventState::default()),
         InputNumberEvent::None
     );
     assert_eq!(input.value().to_bits(), edited.to_bits());
-    assert_eq!(input.edit_buffer, "9.88");
+    assert_eq!(input.edit.edit_buffer, "9.88");
 }
 
 #[test]
@@ -241,13 +242,13 @@ fn exact_slot_arranges_numeric_field_and_spinner_without_changing_preferred_size
     input.arrange_in_slot(rect);
     assert_eq!(input.bounds(), rect);
     assert_eq!(input.preferred_size(), preferred);
-    assert_eq!(input.increment_bounds.max.x, rect.max.x);
-    assert_eq!(input.decrement_bounds.max.y, rect.max.y);
+    assert_eq!(input.geometry.increment_bounds.max.x, rect.max.x);
+    assert_eq!(input.geometry.decrement_bounds.max.y, rect.max.y);
     input.style_mut().spinner_width = 0.;
     input.set_error("Invalid number");
     input.arrange_in_slot(rect);
     assert_eq!(
-        input.field_bounds, rect,
+        input.geometry.field_bounds, rect,
         "compact errors keep the input editable"
     );
 }
@@ -275,10 +276,10 @@ fn decorations_stay_out_of_numeric_edits_and_clipboard() {
         Some("12.50")
     );
     // 装饰更新不得替换草稿，也不得使其剪贴板租约失效。
-    let revision = input.edit_revision;
+    let revision = input.edit.edit_revision;
     input.set_prefix("Y");
     input.set_suffix(" rad");
-    assert_eq!(input.edit_revision, revision);
+    assert_eq!(input.edit.edit_revision, revision);
     let event = input.update_interaction(EventState {
         focus: true,
         text_edit: Some(TextEditState {
@@ -289,7 +290,7 @@ fn decorations_stay_out_of_numeric_edits_and_clipboard() {
         ..Default::default()
     });
     assert_eq!(event, InputNumberEvent::Changed(-90.5));
-    assert_eq!(input.edit_buffer, "-90.50");
+    assert_eq!(input.edit.edit_buffer, "-90.50");
     assert_eq!(input.prefix(), "Y");
     assert_eq!(input.suffix(), " rad");
 }
@@ -364,7 +365,7 @@ fn shortening_scrolled_numeric_text_is_visible_on_the_first_render() {
         input.render(&mut renderer);
     }
     assert!(
-        input.text_scroll.get() > 0.0,
+        input.geometry.text_scroll.get() > 0.0,
         "fixture must scroll the actual long layout"
     );
     input.update_interaction(EventState {
@@ -380,14 +381,14 @@ fn shortening_scrolled_numeric_text_is_visible_on_the_first_render() {
     let mut renderer = Renderer::new(&mut font, None);
     input.render(&mut renderer);
     let mesh = renderer.into_mesh();
-    assert_eq!(input.text_scroll.get(), 0.0);
-    let geometry = input.text_geometry.borrow();
+    assert_eq!(input.geometry.text_scroll.get(), 0.0);
+    let geometry = input.geometry.text_geometry.borrow();
     let geometry = geometry
         .as_ref()
         .expect("actual render publishes text geometry");
     assert_eq!(geometry.text, "1");
-    assert!(geometry.origin.x >= input.field_bounds.min.x + input.style.padding.x);
-    assert!(geometry.origin.x + geometry.geometry.caret(1).min.x < input.field_bounds.max.x);
+    assert!(geometry.origin.x >= input.geometry.field_bounds.min.x + input.style.padding.x);
+    assert!(geometry.origin.x + geometry.geometry.caret(1).min.x < input.geometry.field_bounds.max.x);
     assert!(!mesh.vertices.is_empty());
 }
 
@@ -397,7 +398,7 @@ fn hovered_spinner_dividers_are_painted_over_button_fills() {
     input.layout(Vec2::ZERO, Vec2::new(220.0, 34.0));
     input.update_interaction(EventState {
         pointer: Some(crate::PointerState {
-            position: input.increment_bounds.min + Vec2::splat(3.0),
+            position: input.geometry.increment_bounds.min + Vec2::splat(3.0),
             pressed: false,
             released: false,
         }),
@@ -408,10 +409,10 @@ fn hovered_spinner_dividers_are_painted_over_button_fills() {
     let width = input.style.separator_width;
     let points = [
         Vec2::new(
-            input.field_bounds.max.x + width * 0.5,
-            input.control_bounds.min.y + 5.0,
+            input.geometry.field_bounds.max.x + width * 0.5,
+            input.geometry.control_bounds.min.y + 5.0,
         ),
-        Vec2::new(input.field_bounds.max.x + 3.0, lower.min.y + width * 0.5),
+        Vec2::new(input.geometry.field_bounds.max.x + 3.0, lower.min.y + width * 0.5),
     ];
     let mut font = FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
@@ -454,12 +455,12 @@ fn hovered_spinner_dividers_are_painted_over_button_fills() {
 fn spinner_surfaces_keep_the_outer_stroke_on_top() {
     let mut input = InputNumber::new();
     input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
-    assert_eq!(input.increment_bounds.max.x, input.control_bounds.max.x);
-    assert_eq!(input.decrement_bounds.max.y, input.control_bounds.max.y);
+    assert_eq!(input.geometry.increment_bounds.max.x, input.geometry.control_bounds.max.x);
+    assert_eq!(input.geometry.decrement_bounds.max.y, input.geometry.control_bounds.max.y);
 
     input.update_interaction(EventState {
         pointer: Some(crate::PointerState {
-            position: input.increment_bounds.min + Vec2::splat(3.0),
+            position: input.geometry.increment_bounds.min + Vec2::splat(3.0),
             pressed: false,
             released: false,
         }),
@@ -489,17 +490,19 @@ mod owner_reset_tests {
     fn cancel_edit_preserves_focus_and_availability_without_committing() {
         let mut input = InputNumber::new();
         input.set_value(1.0);
-        input.focused = true;
-        input.edit_buffer = "25".into();
-        input.active = Some(InputRegion::Field);
-        input.dragging = true;
+        input.edit.focused = true;
+        input.edit.edit_buffer = "25".into();
+        input.gesture = GestureState::ScrubbingField {
+            origin_x: 0.0,
+            start_value: 1.0,
+            scrub_value: 25.0,
+        };
         input.cancel_edit();
         assert!(input.is_focused());
         assert!(input.is_enabled());
         assert_eq!(input.value(), 1.0);
-        assert_eq!(input.edit_buffer, "1");
-        assert!(input.active.is_none());
-        assert!(!input.dragging);
+        assert_eq!(input.edit.edit_buffer, "1");
+        assert_eq!(input.gesture, GestureState::Idle);
     }
 }
 
@@ -948,7 +951,7 @@ mod precision_acceptance_tests {
             assert_eq!(confirm(&mut input, text), InputNumberEvent::None, "{text}");
             assert_eq!(input.value(), 1.25, "{text}");
             input.update_interaction(EventState::default());
-            assert_eq!(input.edit_buffer, "1.25", "{text}");
+            assert_eq!(input.edit.edit_buffer, "1.25", "{text}");
         }
         assert_eq!(
             confirm(&mut input, "+2E-18"),
@@ -988,13 +991,13 @@ mod precision_acceptance_tests {
             assert_eq!(input.value().to_bits(), value.to_bits());
             input.update_interaction(EventState::default());
             assert_eq!(
-                input.edit_buffer.parse::<f64>().unwrap().to_bits(),
+                input.edit.edit_buffer.parse::<f64>().unwrap().to_bits(),
                 value.to_bits()
             );
         }
         input.set_value(1e-18);
         assert_eq!(input.value(), 1e-18);
-        assert_ne!(input.edit_buffer, "0");
+        assert_ne!(input.edit.edit_buffer, "0");
         input.set_value(2e-18);
         assert_eq!(input.value(), 2e-18);
         assert_eq!(confirm(&mut input, "2e-18"), InputNumberEvent::None);
@@ -1008,7 +1011,7 @@ mod precision_acceptance_tests {
             assert_eq!(confirm(&mut input, text), InputNumberEvent::None);
             assert_eq!(input.value(), 1.25);
             input.update_interaction(EventState::default());
-            assert_eq!(input.edit_buffer, "1.25");
+            assert_eq!(input.edit.edit_buffer, "1.25");
         }
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             input.set_value(value);
@@ -1026,7 +1029,7 @@ mod precision_acceptance_tests {
         for value in [1e-18, 1.2345678901234567, -1e100] {
             input.set_value(value);
             assert_eq!(
-                input.edit_buffer.parse::<f64>().unwrap().to_bits(),
+                input.edit.edit_buffer.parse::<f64>().unwrap().to_bits(),
                 value.to_bits()
             );
             input.update_interaction(EventState {
@@ -1047,7 +1050,7 @@ mod precision_acceptance_tests {
             input.update_interaction(EventState::default());
             assert_eq!(input.value().to_bits(), value.to_bits());
             assert_eq!(
-                input.edit_buffer.parse::<f64>().unwrap().to_bits(),
+                input.edit.edit_buffer.parse::<f64>().unwrap().to_bits(),
                 value.to_bits()
             );
         }
@@ -1056,6 +1059,7 @@ mod precision_acceptance_tests {
 
 #[cfg(test)]
 mod measurement_context_tests {
+    use crate::widgets::widget::ClipboardWidget;
     use super::*;
     use crate::font::{FontAtlas, FontManager, TextBoundary};
     use crate::widgets::widget::with_font_measurement_context;
@@ -1079,11 +1083,11 @@ mod measurement_context_tests {
             }
             assert!(input.ime_cursor_rect().is_some());
             {
-                let mut cache = input.text_geometry.borrow_mut();
+                let mut cache = input.geometry.text_geometry.borrow_mut();
                 let cache = cache.as_mut().unwrap();
                 let mut poisoned = (*cache.geometry).clone();
                 poisoned.lines[0].boundaries = vec![TextBoundary {
-                    byte: input.edit_buffer.len(),
+                    byte: input.edit.edit_buffer.len(),
                     x: 0.,
                 }];
                 cache.geometry = Arc::new(poisoned);
@@ -1107,7 +1111,7 @@ mod measurement_context_tests {
         input.layout(Vec2::ZERO, Vec2::new(220., 36.));
         with_font_measurement_context(&atlas, || {
             let primary = crate::widgets::widget::editing_text_layout_with_request(
-                &input.edit_buffer,
+                &input.edit.edit_buffer,
                 input.style.font_size,
                 None,
                 &crate::FontRequest::default(),
@@ -1129,22 +1133,22 @@ mod measurement_context_tests {
                 });
             let mut poisoned = (*degraded.geometry).clone();
             poisoned.lines[0].boundaries = vec![TextBoundary {
-                byte: input.edit_buffer.len(),
+                byte: input.edit.edit_buffer.len(),
                 x: 0.,
             }];
             degraded.geometry = Arc::new(poisoned);
 
             for (candidate, prefix_reusable) in [(&degraded, true), (&*primary, false)] {
-                input.cache_geometry(&input.edit_buffer, &primary, origin, true);
-                assert!(input.text_geometry.borrow().is_some());
-                input.cache_geometry(&input.edit_buffer, candidate, origin, prefix_reusable);
-                assert!(input.text_geometry.borrow().is_none());
+                input.cache_geometry(&input.edit.edit_buffer, &primary, origin, true);
+                assert!(input.geometry.text_geometry.borrow().is_some());
+                input.cache_geometry(&input.edit.edit_buffer, candidate, origin, prefix_reusable);
+                assert!(input.geometry.text_geometry.borrow().is_none());
                 assert_eq!(input.cursor_from_pointer(Vec2::new(-10000., 0.)), 0);
                 assert_eq!(crate::widgets::widget::font_measurement_stamp(), stamp);
             }
             // 测量恢复正常后，可在相同标记下重新保留结果。
-            input.cache_geometry(&input.edit_buffer, &primary, origin, true);
-            let cache = input.text_geometry.borrow();
+            input.cache_geometry(&input.edit.edit_buffer, &primary, origin, true);
+            let cache = input.geometry.text_geometry.borrow();
             let recovered = cache.as_ref().unwrap();
             assert_eq!(recovered.stamp, stamp);
             assert!(Arc::ptr_eq(&recovered.geometry, &primary.geometry));
@@ -1162,7 +1166,7 @@ mod measurement_context_tests {
         input.layout(Vec2::ZERO, Vec2::new(240., 36.));
         with_font_measurement_context(&atlas, || {
             let primary = crate::widgets::widget::editing_text_layout_with_request(
-                &input.edit_buffer,
+                &input.edit.edit_buffer,
                 input.style.font_size,
                 None,
                 &crate::FontRequest::default(),
@@ -1186,10 +1190,10 @@ mod measurement_context_tests {
                 .find(|p| primary.geometry.hit_test(*p) != fallback.geometry.hit_test(*p))
                 .unwrap();
             let displayed_origin = Vec2::new(77., 4.);
-            input.cache_geometry(&input.edit_buffer, &fallback, displayed_origin, false);
-            assert!(input.text_geometry.borrow().is_none());
-            *input.painted_geometry.borrow_mut() =
-                Some(input.make_geometry(&input.edit_buffer, &fallback, displayed_origin));
+            input.cache_geometry(&input.edit.edit_buffer, &fallback, displayed_origin, false);
+            assert!(input.geometry.text_geometry.borrow().is_none());
+            *input.geometry.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit.edit_buffer, &fallback, displayed_origin));
             assert_eq!(
                 input.cursor_from_pointer(local + displayed_origin),
                 fallback.geometry.hit_test(local)
@@ -1199,8 +1203,8 @@ mod measurement_context_tests {
                 primary.stamp
             );
             let next_origin = Vec2::new(33., 4.);
-            *input.painted_geometry.borrow_mut() =
-                Some(input.make_geometry(&input.edit_buffer, &primary, next_origin));
+            *input.geometry.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit.edit_buffer, &primary, next_origin));
             assert_eq!(
                 input.cursor_from_pointer(local + next_origin),
                 primary.geometry.hit_test(local)
@@ -1217,15 +1221,15 @@ mod measurement_context_tests {
         input.layout(Vec2::ZERO, Vec2::new(240., 36.));
         with_font_measurement_context(&atlas, || {
             let measured = crate::widgets::widget::editing_text_layout_with_request(
-                &input.edit_buffer,
+                &input.edit.edit_buffer,
                 input.style.font_size,
                 None,
                 &crate::FontRequest::default(),
             )
             .unwrap();
-            *input.painted_geometry.borrow_mut() =
-                Some(input.make_geometry(&input.edit_buffer, &measured, Vec2::ZERO));
-            assert!(input.painted_geometry.borrow().is_some());
+            *input.geometry.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit.edit_buffer, &measured, Vec2::ZERO));
+            assert!(input.geometry.painted_geometry.borrow().is_some());
             atlas
                 .borrow_mut()
                 .set_limits(crate::font::FontAtlasLimits {
@@ -1239,7 +1243,7 @@ mod measurement_context_tests {
                 input.render(&mut renderer);
             }
             assert!(atlas.borrow().last_error().is_some());
-            assert!(input.painted_geometry.borrow().is_none());
+            assert!(input.geometry.painted_geometry.borrow().is_none());
             assert!(input.ime_cursor_rect().is_none());
         });
     }
@@ -1253,7 +1257,7 @@ mod measurement_context_tests {
         input.layout(Vec2::ZERO, Vec2::new(240., 36.));
         with_font_measurement_context(&atlas, || {
             let measured = crate::widgets::widget::editing_text_layout_with_request(
-                &input.edit_buffer,
+                &input.edit.edit_buffer,
                 input.style.font_size,
                 None,
                 &crate::FontRequest::default(),
@@ -1261,25 +1265,25 @@ mod measurement_context_tests {
             .unwrap();
             let held_origin = Vec2::new(77., 4.);
             let held_caret = Rect::from_min_max(Vec2::new(17., 4.), Vec2::new(18., 24.));
-            *input.painted_geometry.borrow_mut() =
-                Some(input.make_geometry(&input.edit_buffer, &measured, held_origin));
-            input.text_geometry.borrow_mut().take();
-            input.text_scroll.set(9.);
-            input.caret_rect.set(Some(held_caret));
-            input.caret_stamp.set(Some(measured.stamp));
+            *input.geometry.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit.edit_buffer, &measured, held_origin));
+            input.geometry.text_geometry.borrow_mut().take();
+            input.geometry.text_scroll.set(9.);
+            input.geometry.caret_rect.set(Some(held_caret));
+            input.geometry.caret_stamp.set(Some(measured.stamp));
             {
                 let mut font = atlas.borrow_mut();
                 let mut capture = Renderer::new_with_widget_capture(&mut font, None);
                 input.render(&mut capture);
             }
-            let snapshot = input.painted_geometry.borrow();
+            let snapshot = input.geometry.painted_geometry.borrow();
             let snapshot = snapshot.as_ref().unwrap();
             assert!(Arc::ptr_eq(&snapshot.geometry, &measured.geometry));
             assert_eq!(snapshot.origin, held_origin);
-            assert!(input.text_geometry.borrow().is_none());
-            assert_eq!(input.text_scroll.get(), 9.);
-            assert_eq!(input.caret_rect.get(), Some(held_caret));
-            assert_eq!(input.caret_stamp.get(), Some(measured.stamp));
+            assert!(input.geometry.text_geometry.borrow().is_none());
+            assert_eq!(input.geometry.text_scroll.get(), 9.);
+            assert_eq!(input.geometry.caret_rect.get(), Some(held_caret));
+            assert_eq!(input.geometry.caret_stamp.get(), Some(measured.stamp));
         });
     }
 }

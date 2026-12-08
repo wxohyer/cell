@@ -1,10 +1,11 @@
 //! 单选组拥有稳定选项身份与唯一值；复用共享单选状态机，独立绘制圆形或按钮外观。
+use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt};
 use super::{
     EventContext, SegmentId, SegmentItem, SegmentedControl, UiActionValue, UiEvent, UiEventKind,
     UiKey, UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use crate::{
-    LayoutConstraints, MotionTheme, Renderer, SemanticsAction, SemanticsBudget, SemanticsNode,
+    LayoutConstraints, Renderer, SemanticsAction, SemanticsBudget, SemanticsNode,
     SemanticsSelectOption, SemanticsSnapshotError, StrokeStyle, Theme,
 };
 use math::{CornerRadii, Rect, Vec2};
@@ -252,47 +253,6 @@ impl Widget for RadioGroup {
     fn id(&self) -> WidgetId {
         self.inner.id()
     }
-    fn is_focusable(&self) -> bool {
-        self.inner.is_focusable()
-    }
-    fn is_enabled(&self) -> bool {
-        self.inner.is_enabled()
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        self.inner.semantics()
-    }
-    fn bounded_semantics(
-        &self,
-        b: &mut SemanticsBudget,
-    ) -> Result<WidgetSemantics, SemanticsSnapshotError> {
-        self.inner.bounded_semantics(b)
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        self.inner.bounded_semantics_child_count()
-    }
-    fn bounded_select_options(
-        &self,
-        b: &mut SemanticsBudget,
-    ) -> Result<Vec<SemanticsSelectOption>, SemanticsSnapshotError> {
-        let mut values = self.inner.bounded_select_options(b)?;
-        for (value, option) in values.iter_mut().zip(&self.options) {
-            value.key = match &option.key {
-                UiSelectionKey::Text(s) => b.copy_text(s)?,
-                UiSelectionKey::StableId(id) => b.copy_text(&id.to_string())?,
-            };
-        }
-        Ok(values)
-    }
-    fn semantics_children(&self) -> Vec<SemanticsNode> {
-        self.inner.semantics_children()
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        self.inner.perform_semantics_action(target, action)
-    }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == crate::UiEventPhase::Target {
             if let UiEventKind::Focus(f) = &event.kind {
@@ -369,20 +329,12 @@ impl Widget for RadioGroup {
             ctx.stop_propagation();
         }
     }
-    fn update_frame(&mut self, dt: f32, theme: MotionTheme) -> WidgetUpdate {
-        self.inner.update_frame(dt, theme)
-    }
+
     fn preferred_size(&self) -> Vec2 {
         self.inner.preferred_size()
     }
     fn measure(&self, c: LayoutConstraints) -> Vec2 {
         self.inner.measure(c)
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        self.inner.arrange_in_slot(r);
     }
     fn layout(&mut self, o: Vec2, s: Vec2) {
         self.inner.layout(o, s);
@@ -506,17 +458,11 @@ impl Widget for RadioGroup {
             }
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.inner.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.inner.invalidation()
     }
     fn mark_clean(&mut self) {
         self.inner.mark_clean();
-    }
-    fn needs_frame(&self) -> bool {
-        self.inner.needs_frame()
     }
     fn apply_theme(&mut self, t: &Theme) {
         self.theme = t.clone();
@@ -527,5 +473,70 @@ impl Widget for RadioGroup {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.inner.is_focusable() { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.inner.is_enabled(),
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.inner.needs_frame(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for RadioGroup {
+    fn semantics(&self) -> WidgetSemantics {
+        self.inner.semantics()
+    }
+    fn bounded_semantics(
+        &self,
+        b: &mut SemanticsBudget,
+    ) -> Result<WidgetSemantics, SemanticsSnapshotError> {
+        self.inner.bounded_semantics(b)
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        self.inner.bounded_semantics_child_count()
+    }
+    fn bounded_select_options(
+        &self,
+        b: &mut SemanticsBudget,
+    ) -> Result<Vec<SemanticsSelectOption>, SemanticsSnapshotError> {
+        let mut values = self.inner.bounded_select_options(b)?;
+        for (value, option) in values.iter_mut().zip(&self.options) {
+            value.key = match &option.key {
+                UiSelectionKey::Text(s) => b.copy_text(s)?,
+                UiSelectionKey::StableId(id) => b.copy_text(&id.to_string())?,
+            };
+        }
+        Ok(values)
+    }
+    fn semantics_children(&self) -> Vec<SemanticsNode> {
+        self.inner.semantics_children()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        self.inner.perform_semantics_action(target, action)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for RadioGroup {
+    fn arrange_in_slot(&mut self, r: Rect) {
+        self.inner.arrange_in_slot(r);
     }
 }

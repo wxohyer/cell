@@ -33,28 +33,34 @@ impl Widget for Work {
         self.bounds
     }
     fn render(&self, _: &mut Renderer) {}
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
-    fn needs_frame(&self) -> bool {
-        self.remaining > 0
-    }
-    fn update_frame(&mut self, _dt: f32, _motion: MotionTheme) -> WidgetUpdate {
-        if self.remaining > 0 {
+    fn handle_event(&mut self, _ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if matches!(event.kind, UiEventKind::Frame { .. }) && self.remaining > 0 {
             self.remaining -= 1;
             self.updates.set(self.updates.get() + 1);
             self.dirty = true;
         }
-        WidgetUpdate::default()
     }
     fn as_any(&self) -> &dyn Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            needs_frame: self.remaining > 0,
+            ..eui::WidgetPolicy::DEFAULT
+        }
     }
 }
 #[test]

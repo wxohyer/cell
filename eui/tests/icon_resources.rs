@@ -290,17 +290,6 @@ impl Widget for PortalIcon {
     fn render(&self, r: &mut Renderer) {
         self.0.render(r);
     }
-    fn collect_icon_requests(&self, c: &mut IconRequestCollector) {
-        self.0.collect_icon_requests(c);
-    }
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        let mut d = OverlayDescriptor::popup(OverlayKind::CustomPopup, self.bounds());
-        d.portal = true;
-        Some(d)
-    }
-    fn is_dirty(&self) -> bool {
-        self.0.is_dirty()
-    }
     fn mark_clean(&mut self) {
         self.0.mark_clean();
     }
@@ -309,6 +298,39 @@ impl Widget for PortalIcon {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.0.is_dirty() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for PortalIcon {
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let mut d = OverlayDescriptor::popup(OverlayKind::CustomPopup, self.bounds());
+        d.portal = true;
+        Some(d)
+    }
+}
+
+impl eui::WidgetSurface for PortalIcon {
+    fn collect_icon_requests(&self, c: &mut IconRequestCollector) {
+        self.0.collect_icon_requests(c);
     }
 }
 #[test]
@@ -504,25 +526,11 @@ impl Widget for PreviewIconOwner {
     fn render(&self, renderer: &mut Renderer) {
         renderer.render_widget(&self.content);
     }
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        self.icon.render(renderer);
-    }
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        self.icon.collect_icon_requests(collector);
-    }
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        let mut descriptor = OverlayDescriptor::popup(OverlayKind::DragPreview, self.icon.bounds());
-        descriptor.pointer_policy = OverlayPointerPolicy::PassThrough;
-        Some(descriptor)
-    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.content);
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.content);
-    }
-    fn is_dirty(&self) -> bool {
-        self.icon.is_dirty() || self.content.is_dirty()
     }
     fn mark_clean(&mut self) {
         self.icon.mark_clean();
@@ -533,6 +541,42 @@ impl Widget for PreviewIconOwner {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.icon.is_dirty() || self.content.is_dirty() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for PreviewIconOwner {
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.icon.render(renderer);
+    }
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let mut descriptor = OverlayDescriptor::popup(OverlayKind::DragPreview, self.icon.bounds());
+        descriptor.pointer_policy = OverlayPointerPolicy::PassThrough;
+        Some(descriptor)
+    }
+}
+
+impl eui::WidgetSurface for PreviewIconOwner {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        self.icon.collect_icon_requests(collector);
     }
 }
 
@@ -752,17 +796,6 @@ impl Widget for SurfaceIconProbe {
         self.icon.render(renderer);
     }
 
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        self.collections.set(self.collections.get() + 1);
-        if self.request {
-            self.icon.collect_icon_requests(collector);
-        }
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.icon.is_dirty()
-    }
-
     fn mark_clean(&mut self) {
         self.icon.mark_clean();
     }
@@ -773,6 +806,29 @@ impl Widget for SurfaceIconProbe {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.icon.is_dirty() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for SurfaceIconProbe {
+
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        self.collections.set(self.collections.get() + 1);
+        if self.request {
+            self.icon.collect_icon_requests(collector);
+        }
     }
 }
 

@@ -52,8 +52,8 @@ impl UiScene {
         })
     }
 
-    pub(super) fn resolve_clipboard_intents(&mut self, frame: &mut UiFrame) {
-        for intent in std::mem::take(&mut frame.clipboard_intents) {
+    pub(super) fn resolve_clipboard_intents(&mut self, frame: &mut UiFrame, scratch: &mut FrameRoutingScratch) {
+        for intent in std::mem::take(&mut scratch.clipboard_intents) {
             let target = self.clipboard_target().filter(|target| {
                 target.widget == intent.source && target.edit_revision == intent.edit_revision
             });
@@ -77,23 +77,23 @@ impl UiScene {
             if intent.operation == ClipboardOperation::Paste
                 && let Some(text) = payload
             {
-                self.apply_clipboard_completion(request.completion(Ok(Some(text))), frame);
+                self.apply_clipboard_completion(request.completion(Ok(Some(text))), frame, scratch);
             } else {
                 frame.clipboard_requests.push(request);
             }
         }
     }
 
-    pub(super) fn apply_clipboard_completions(&mut self, frame: &mut UiFrame) {
+    pub(super) fn apply_clipboard_completions(&mut self, frame: &mut UiFrame, scratch: &mut FrameRoutingScratch) {
         frame
             .clipboard_reports
             .extend(self.clipboard.take_reports());
         for completion in std::mem::take(&mut self.clipboard_completions) {
-            self.apply_clipboard_completion(completion, frame);
+            self.apply_clipboard_completion(completion, frame, scratch);
         }
     }
 
-    fn apply_clipboard_completion(&mut self, completion: ClipboardCompletion, frame: &mut UiFrame) {
+    fn apply_clipboard_completion(&mut self, completion: ClipboardCompletion, frame: &mut UiFrame, scratch: &mut FrameRoutingScratch) {
         let current = self.clipboard_target();
         let mut decision = self.clipboard.complete(completion, current);
         if let Some((target, text)) = decision.copied
@@ -102,7 +102,7 @@ impl UiScene {
                 widget.clipboard_copy_completed(&text)
             })
         {
-            merge_widget_update(frame, update, target.widget);
+            merge_widget_update(frame, scratch, update, target.widget);
             self.dirty = true;
         }
         if let Some(edit) = decision.edit {
@@ -124,7 +124,7 @@ impl UiScene {
                     .flatten()
                 });
             if let Some(update) = applied {
-                merge_widget_update(frame, update, edit.target.widget);
+                merge_widget_update(frame, scratch, update, edit.target.widget);
                 if let Some(path) = self
                     .widget_index
                     .active_path(edit.target.widget)
@@ -136,11 +136,11 @@ impl UiScene {
                                 widget.descendant_clipboard_edited(edit.target.widget)
                             })
                         {
-                            merge_widget_update(frame, update, path[len - 1]);
+                            merge_widget_update(frame, scratch, update, path[len - 1]);
                         }
                     }
                 }
-                frame.event_paint_requested = true;
+                scratch.event_paint_requested = true;
                 self.dirty = true;
             } else {
                 decision.report.status =

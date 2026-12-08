@@ -23,12 +23,6 @@ impl Widget for Probe {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-    }
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(700., 600.)
     }
@@ -39,18 +33,12 @@ impl Widget for Probe {
         self.bounds
     }
     fn render(&self, _: &mut Renderer) {}
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
     fn as_any(&self) -> &dyn Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
-    }
-    fn focus_policy(&self) -> FocusPolicy {
-        FocusPolicy::Strong
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, e: &UiEvent) {
         if ctx.phase() == UiEventPhase::Target
@@ -60,9 +48,44 @@ impl Widget for Probe {
             ctx.stop_propagation();
         }
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if false {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: FocusPolicy::Strong,
+            layout_support: LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for Probe {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.overlay
             .then(|| OverlayDescriptor::popup(OverlayKind::CustomPopup, self.bounds))
+    }
+}
+
+impl eui::WidgetSurface for Probe {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
     }
 }
 fn at(x: f32) -> AnchorSlot {

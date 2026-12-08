@@ -1,4 +1,5 @@
 //! 由保留式 TextInput、ScrollView 和 Collapse 组合而成的 UI 组件库面板。
+use eui::WidgetSurface;
 use super::*;
 use editor_ui_shared::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use eui::widgets::ScrollView;
@@ -212,12 +213,84 @@ impl Widget for UiWidgetPalette {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(240., 400.)
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, p: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(p, p + size));
     }
+    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        v(&self.search);
+        v(&self.scroll);
+    }
+    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        v(&mut self.search);
+        v(&mut self.scroll);
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if matches!(&event.kind, eui::UiEventKind::Frame { .. }) {
+            if self.filter() {
+                ctx.request_layout();
+            }
+            return;
+        }
+        // 先前的诊断快照不能充当后续输入的确认。
+        if ctx.phase() == UiEventPhase::Bubble {
+            self.rendered.set(false);
+        }
+        if ctx.phase() == UiEventPhase::Bubble && self.filter() {
+            ctx.request_layout();
+        }
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // 内容、过滤条件与宽度变化由 ScrollView/Collapse 报告；
+        // 此包装控件自身的 dirty 标记仅影响固定外壳的绘制。
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        if self.rendered.replace(false) {
+            self.dirty = false;
+            self.search.mark_clean();
+            self.scroll.mark_clean();
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn render(&self, r: &mut Renderer) {
+        self.rendered.set(true);
+        r.push_clip(self.bounds);
+        r.render_widget(&self.search);
+        r.render_widget(&self.scroll);
+        r.draw_icon(
+            &builtin::navigation::SEARCH,
+            Rect::from_min_max(
+                self.bounds.min + Vec2::new(20., 15.),
+                self.bounds.min + Vec2::new(36., 31.),
+            ),
+            muted(),
+        );
+        r.pop_clip();
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for UiWidgetPalette {
     fn arrange_in_slot(&mut self, r: Rect) {
         self.rendered.set(false);
         self.bounds = r;
@@ -253,56 +326,8 @@ impl Widget for UiWidgetPalette {
         );
         self.dirty = true;
     }
-    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
-        v(&self.search);
-        v(&self.scroll);
-    }
-    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
-        v(&mut self.search);
-        v(&mut self.scroll);
-    }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.bounds)
-    }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, _: &UiEvent) {
-        // 先前的诊断快照不能充当后续输入的确认。
-        if ctx.phase() == UiEventPhase::Bubble {
-            self.rendered.set(false);
-        }
-        if ctx.phase() == UiEventPhase::Bubble && self.filter() {
-            ctx.request_layout();
-        }
-    }
-    fn update_frame(&mut self, _: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
-        eui::WidgetUpdate {
-            layout_requested: self.filter(),
-            ..Default::default()
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        // 内容、过滤条件与宽度变化由 ScrollView/Collapse 报告；
-        // 此包装控件自身的 dirty 标记仅影响固定外壳的绘制。
-        if self.dirty {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        if self.rendered.replace(false) {
-            self.dirty = false;
-            self.search.mark_clean();
-            self.scroll.mark_clean();
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
     fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
         c.request(
@@ -312,21 +337,6 @@ impl Widget for UiWidgetPalette {
                 self.bounds.min + Vec2::new(36., 31.),
             ),
         );
-    }
-    fn render(&self, r: &mut Renderer) {
-        self.rendered.set(true);
-        r.push_clip(self.bounds);
-        r.render_widget(&self.search);
-        r.render_widget(&self.scroll);
-        r.draw_icon(
-            &builtin::navigation::SEARCH,
-            Rect::from_min_max(
-                self.bounds.min + Vec2::new(20., 15.),
-                self.bounds.min + Vec2::new(36., 31.),
-            ),
-            muted(),
-        );
-        r.pop_clip();
     }
 }
 /// 同分类卡片的响应式排列容器，只在实际绘制后确认本轮脏状态。
@@ -393,9 +403,6 @@ impl Widget for PaletteRows {
         for row in &mut self.rows {
             v(row);
         }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.dirty {
@@ -503,12 +510,118 @@ impl Widget for PaletteRow {
         self.bounds = Rect::from_min_max(p, p + size);
         self.dirty = true;
     }
-    fn is_focusable(&self) -> bool {
-        self.lease().is_some()
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.rendered_epoch.set(None);
+        self.background = theme.palette.elevated;
+        self.dirty = true;
     }
-    fn is_enabled(&self) -> bool {
-        self.lease().is_some()
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let Some(pointer) = editor_input::pointer(event) {
+            match pointer.phase {
+                PointerPhase::Begin => {
+                    self.press = self.lease();
+                    ctx.capture_pointer();
+                    ctx.request_focus();
+                }
+                PointerPhase::End => {
+                    if let Some(lease) = self.press.take()
+                        && pointer.position.x >= self.bounds.min.x
+                        && pointer.position.x <= self.bounds.max.x
+                        && pointer.position.y >= self.bounds.min.y
+                        && pointer.position.y <= self.bounds.max.y
+                    {
+                        self.activate(lease);
+                    }
+                    ctx.release_pointer();
+                }
+                PointerPhase::Cancel => {
+                    self.press = None;
+                    ctx.release_pointer();
+                }
+                _ => {}
+            }
+        } else if matches!(
+            editor_input::key(event),
+            Some(KeyIntent::Confirm | KeyIntent::Activate)
+        ) {
+            if let Some(lease) = self.lease() {
+                self.activate(lease);
+            }
+            ctx.stop_propagation();
+        }
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // 创建资格和作者状态代际仅影响外观与输入租约，不影响卡片测量；
+        // 卡片边界与标签的布局归属保持固定。
+        if self.dirty || self.painted != self.state.borrow().epoch {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        if let Some(epoch) = self.rendered_epoch.take() {
+            self.dirty = false;
+            self.painted = epoch;
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn render(&self, r: &mut Renderer) {
+        self.rendered_epoch.set(Some(self.state.borrow().epoch));
+        r.draw_rounded_rect(self.bounds, 5., Some(self.background), None);
+        r.push_clip(self.bounds);
+        let color = if self.lease().is_some() {
+            Color32::from_rgb(211, 219, 232)
+        } else {
+            muted()
+        };
+        r.draw_icon(&author_widget_icon(&self.tag), self.icon_rect(), color);
+        r.draw_text(
+            self.bounds.min + Vec2::new(38., 6.),
+            &self.tag,
+            color,
+            12.,
+            None,
+        );
+        r.draw_text(
+            self.bounds.min + Vec2::new(38., 23.),
+            description(&self.tag),
+            muted(),
+            10.,
+            None,
+        );
+        r.pop_clip();
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if self.lease().is_some() { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            enabled: self.lease().is_some(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for PaletteRow {
     fn semantics(&self) -> eui::WidgetSemantics {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Group,
@@ -553,106 +666,17 @@ impl Widget for PaletteRow {
         self.activate(self.lease()?);
         Some(Default::default())
     }
-    fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.rendered_epoch.set(None);
-        self.background = theme.palette.elevated;
-        self.dirty = true;
-    }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.phase() != UiEventPhase::Target {
-            return;
-        }
-        if let Some(pointer) = editor_input::pointer(event) {
-            match pointer.phase {
-                PointerPhase::Begin => {
-                    self.press = self.lease();
-                    ctx.capture_pointer();
-                    ctx.request_focus();
-                }
-                PointerPhase::End => {
-                    if let Some(lease) = self.press.take()
-                        && pointer.position.x >= self.bounds.min.x
-                        && pointer.position.x <= self.bounds.max.x
-                        && pointer.position.y >= self.bounds.min.y
-                        && pointer.position.y <= self.bounds.max.y
-                    {
-                        self.activate(lease);
-                    }
-                    ctx.release_pointer();
-                }
-                PointerPhase::Cancel => {
-                    self.press = None;
-                    ctx.release_pointer();
-                }
-                _ => {}
-            }
-        } else if matches!(
-            editor_input::key(event),
-            Some(KeyIntent::Confirm | KeyIntent::Activate)
-        ) {
-            if let Some(lease) = self.lease() {
-                self.activate(lease);
-            }
-            ctx.stop_propagation();
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.painted != self.state.borrow().epoch
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        // 创建资格和作者状态代际仅影响外观与输入租约，不影响卡片测量；
-        // 卡片边界与标签的布局归属保持固定。
-        if self.is_dirty() {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        if let Some(epoch) = self.rendered_epoch.take() {
-            self.dirty = false;
-            self.painted = epoch;
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
+}
+
+impl eui::WidgetSurface for PaletteRow {
     fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
         c.request(&author_widget_icon(&self.tag), self.icon_rect());
-    }
-    fn render(&self, r: &mut Renderer) {
-        self.rendered_epoch.set(Some(self.state.borrow().epoch));
-        r.draw_rounded_rect(self.bounds, 5., Some(self.background), None);
-        r.push_clip(self.bounds);
-        let color = if self.lease().is_some() {
-            Color32::from_rgb(211, 219, 232)
-        } else {
-            muted()
-        };
-        r.draw_icon(&author_widget_icon(&self.tag), self.icon_rect(), color);
-        r.draw_text(
-            self.bounds.min + Vec2::new(38., 6.),
-            &self.tag,
-            color,
-            12.,
-            None,
-        );
-        r.draw_text(
-            self.bounds.min + Vec2::new(38., 23.),
-            description(&self.tag),
-            muted(),
-            10.,
-            None,
-        );
-        r.pop_clip();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use eui::BoundedSemanticsWidget;
     use super::*;
     fn fixture() -> UiAuthorViews {
         let views = UiAuthorViews::new();

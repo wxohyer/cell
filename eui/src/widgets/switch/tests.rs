@@ -1,3 +1,4 @@
+use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use super::*;
 use crate::{Button, SemanticsAction, SemanticsActionRequest, UiFrame, UiRuntime, UiScene, VBox};
 use input::{UiInputCollector, UiInputKey};
@@ -356,7 +357,7 @@ fn disabled_loading_readonly_block_all_input_and_semantic_paths_then_recover() {
         assert!(read(&runtime, id, Switch::checked));
         assert!(read(&runtime, id, |w| w.semantics().actions.is_empty()));
         assert_eq!(read(&runtime, id, Switch::is_enabled), gate != 0);
-        assert_eq!(read(&runtime, id, Widget::is_focusable), gate == 2);
+        assert_eq!(read(&runtime, id, WidgetExt::is_focusable), gate == 2);
         // 即使直接调用旧入口或 AX 入口，也必须遵守同一门禁。
         edit(&mut runtime, id, |w| {
             assert_eq!(
@@ -428,7 +429,7 @@ fn semantic_activation_is_named_bounded_single_bool_and_does_not_replay_space() 
     });
     assert_eq!(changes(&runtime.update(SIZE), id), vec![true]);
     assert!(changes(&up(&mut runtime, &mut c, UiInputKey::Space), id).is_empty());
-    let s = read(&runtime, id, Widget::semantics);
+    let s = read(&runtime, id, BoundedSemanticsWidget::semantics);
     assert_eq!(s.label.as_deref(), Some("自动保存"));
     assert_eq!(s.value.as_deref(), Some("开启"));
     assert_eq!(s.checked, Some(CheckedState::True));
@@ -523,23 +524,37 @@ fn custom_style_survives_theme_and_loading_never_changes_layout_or_value() {
 
 #[test]
 fn loading_motion_is_finite_respects_reduced_motion_and_sleeps_after_completion() {
+    fn advance_frame(w: &mut Switch, delta_seconds: f32, motion_theme: MotionTheme) {
+        let id = w.id();
+        let path = [id];
+        let mut ctx =
+            EventContext::new_for_scene(UiEventPhase::Target, id, id, &path, None, false, motion_theme);
+        w.handle_event(
+            &mut ctx,
+            &UiEvent {
+                target: id,
+                kind: UiEventKind::Frame { delta_seconds },
+            },
+        );
+    }
+
     let mut w = Switch::new();
     w.layout(Vec2::ZERO, w.preferred_size());
     w.set_loading(true);
     assert!(w.needs_frame());
-    w.update_frame(0.03, MotionTheme::default());
+    advance_frame(&mut w, 0.03, MotionTheme::default());
     assert!(w.spinner_phase > 0.);
     let phase = w.spinner_phase;
     for dt in [f32::NAN, f32::INFINITY, -1.] {
-        w.update_frame(dt, MotionTheme::default());
+        advance_frame(&mut w, dt, MotionTheme::default());
         assert_eq!(w.spinner_phase, phase);
     }
-    w.update_frame(0.1, MotionTheme::default().with_reduced_motion(true));
+    advance_frame(&mut w, 0.1, MotionTheme::default().with_reduced_motion(true));
     assert!(!w.needs_frame());
-    w.update_frame(0.1, MotionTheme::disabled());
+    advance_frame(&mut w, 0.1, MotionTheme::disabled());
     assert!(!w.needs_frame());
     w.set_loading(false);
-    w.update_frame(1., MotionTheme::default());
+    advance_frame(&mut w, 1., MotionTheme::default());
     assert!(!w.needs_frame());
     assert!(w.semantics().description.is_none());
 }

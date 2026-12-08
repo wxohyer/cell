@@ -302,15 +302,6 @@ impl Widget for WorkbenchSplitView {
         }
     }
 
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.split_visible
-            && (self.splitter_grab.is_some() || rect_contains(self.splitter_hit, position))
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.primary.is_dirty() || (self.split_visible && self.secondary.is_dirty())
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -326,6 +317,44 @@ impl Widget for WorkbenchSplitView {
         self.primary.mark_clean();
         self.secondary.mark_clean();
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.children(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.children_mut(visitor);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = WorkbenchSplitViewStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for WorkbenchSplitView {
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(2)
@@ -344,12 +373,13 @@ impl Widget for WorkbenchSplitView {
             _ => None,
         }
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.children(visitor);
-    }
+}
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.children_mut(visitor);
+impl eui::WidgetSurface for WorkbenchSplitView {
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.split_visible
+            && (self.splitter_grab.is_some() || rect_contains(self.splitter_hit, position))
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -360,21 +390,5 @@ impl Widget for WorkbenchSplitView {
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.primary.as_mut());
         visitor(self.secondary.as_mut());
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.style = WorkbenchSplitViewStyle::from_theme(theme);
-            self.layout_dirty = true;
-            self.dirty = true;
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }

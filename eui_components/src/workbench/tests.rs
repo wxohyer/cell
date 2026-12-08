@@ -1,3 +1,4 @@
+use eui::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use eui::{
     FontAtlas, Label, Menu, MenuEntry, MenuMode, NavigationSubMenu, PointerState, UiInput, UiScene,
 };
@@ -2897,9 +2898,6 @@ fn exclusive_body_suspends_layout_paint_and_active_tree_but_preserves_editor_ide
             self.paints.set(self.paints.get() + 1);
             self.label.render(renderer);
         }
-        fn is_dirty(&self) -> bool {
-            self.label.is_dirty()
-        }
         fn mark_clean(&mut self) {
             self.label.mark_clean();
         }
@@ -2908,6 +2906,13 @@ fn exclusive_body_suspends_layout_paint_and_active_tree_but_preserves_editor_ide
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> eui::WidgetInvalidation {
+            if self.label.is_dirty() {
+                eui::WidgetInvalidation::Layout
+            } else {
+                eui::WidgetInvalidation::Clean
+            }
         }
     }
     let layouts = Rc::new(Cell::new(0));
@@ -3004,9 +3009,6 @@ fn exclusive_auxiliary_area_is_the_only_live_attachment_and_restores_original_do
         fn id(&self) -> WidgetId {
             self.id
         }
-        fn is_dirty(&self) -> bool {
-            false
-        }
         fn mark_clean(&mut self) {}
         fn preferred_size(&self) -> Vec2 {
             Vec2::new(100., 100.)
@@ -3027,6 +3029,13 @@ fn exclusive_auxiliary_area_is_the_only_live_attachment_and_restores_original_do
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> eui::WidgetInvalidation {
+            if false {
+                eui::WidgetInvalidation::Layout
+            } else {
+                eui::WidgetInvalidation::Clean
+            }
         }
     }
     let authors: Vec<_> = (0..4)

@@ -9,7 +9,7 @@ use super::{
     visual::{lerp_color, multiply_alpha},
     widget::{
         CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
-        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
+        WidgetInvalidation, WidgetSemantics, estimate_text_size,
     },
 };
 use crate::{
@@ -198,35 +198,12 @@ impl Widget for RadioButton {
         self.id
     }
 
-    fn is_focusable(&self) -> bool {
-        self.enabled
-    }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::RadioButton,
-            label: Some(self.label.clone()),
-            checked: Some(if self.selected {
-                CheckedState::True
-            } else {
-                CheckedState::False
-            }),
-            selected: Some(self.selected),
-            actions: if self.enabled {
-                vec![crate::SemanticsActionKind::Activate]
-            } else {
-                Vec::new()
-            },
-            ..WidgetSemantics::default()
-        }
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != crate::UiEventPhase::Target {
+            return;
+        }
+        if let crate::UiEventKind::Frame { delta_seconds } = &event.kind {
+            self.advance_motion(*delta_seconds, ctx.motion_theme());
             return;
         }
         let escape =
@@ -266,10 +243,6 @@ impl Widget for RadioButton {
         }
     }
 
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
-        WidgetUpdate::default()
-    }
 
     fn preferred_size(&self) -> Vec2 {
         let label_size = self.measure_label();
@@ -409,10 +382,6 @@ impl Widget for RadioButton {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -428,10 +397,6 @@ impl Widget for RadioButton {
         self.layout_dirty = false;
     }
 
-    fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active() || self.selection_motion.is_active()
-    }
-
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.apply_resolved_style(RadioButtonStyle::from_theme(theme));
@@ -444,6 +409,42 @@ impl Widget for RadioButton {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            needs_frame: self.interaction_motion.is_active() || self.selection_motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for RadioButton {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::RadioButton,
+            label: Some(self.label.clone()),
+            checked: Some(if self.selected {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            selected: Some(self.selected),
+            actions: if self.enabled {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                Vec::new()
+            },
+            ..WidgetSemantics::default()
+        }
     }
 }
 
@@ -602,6 +603,7 @@ impl RadioButton {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetExt;
     use super::*;
     use crate::widgets::widget::PointerState;
 

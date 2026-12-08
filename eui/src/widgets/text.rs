@@ -97,10 +97,6 @@ impl Widget for Text {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.content.clone())
-    }
-
     fn preferred_size(&self) -> Vec2 {
         estimate_text_size_with_options(
             &self.content,
@@ -157,10 +153,6 @@ impl Widget for Text {
         self
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -170,6 +162,19 @@ impl Widget for Text {
         if self.theme_managed {
             self.apply_resolved_style(TextStyle::from_theme(theme));
         }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Text {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.content.clone())
     }
 }
 

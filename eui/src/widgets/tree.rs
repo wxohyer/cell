@@ -1158,172 +1158,16 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
 }
 
 impl Widget for TreeView {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        let clip = collector.clip();
-        for row in &self.rows {
-            if row.bounds.max.x <= clip.min.x
-                || row.bounds.min.x >= clip.max.x
-                || row.bounds.max.y <= clip.min.y
-                || row.bounds.min.y >= clip.max.y
-            {
-                continue;
-            }
-            if let Some(action) = &row.action {
-                collector.request(&action.icon, row_action_icon_bounds(row, &self.style));
-            }
-            if let Some(TreeNodeIcon::Ref(icon)) = &row.icon {
-                collector.request(icon, row_icon_bounds(row, &self.style));
-            }
-        }
-    }
-
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        fn branch(
-            tree: &TreeView,
-            rows: &std::collections::HashMap<Option<TreeNodeId>, Vec<&RowInfo>>,
-            parent: Option<TreeNodeId>,
-            _enabled: bool,
-        ) -> Vec<crate::SemanticsNode> {
-            rows.get(&parent)
-                .into_iter()
-                .flat_map(|rows| rows.iter())
-                .map(|row| {
-                    // 节点禁用仅作用自身，与指针/键盘行模型一致；整个 Widget 的禁用由 Scene 施加。
-                    let enabled = row.enabled;
-                    let mut actions = vec![
-                        crate::SemanticsActionKind::Focus,
-                        crate::SemanticsActionKind::Activate,
-                    ];
-                    if row.has_children {
-                        actions.push(if row.expanded {
-                            crate::SemanticsActionKind::Collapse
-                        } else {
-                            crate::SemanticsActionKind::Expand
-                        });
-                    }
-                    let mut children = Vec::new();
-                    if let Some(action) = &row.action {
-                        children.push(crate::SemanticsNode {
-                            id: action.id,
-                            owner: tree.id,
-                            clips_children: false,
-                            bounds: row_action_bounds(row, &tree.style),
-                            enabled: enabled && action.enabled,
-                            focused: false,
-                            semantics: WidgetSemantics {
-                                role: SemanticsRole::Button,
-                                label: Some(action.label.clone()),
-                                actions: vec![crate::SemanticsActionKind::Activate],
-                                ..Default::default()
-                            },
-                            children: Vec::new(),
-                        });
-                    }
-                    if row.expanded {
-                        children.extend(branch(tree, rows, Some(row.id), enabled));
-                    }
-                    crate::SemanticsNode {
-                        id: row.id,
-                        owner: tree.id,
-                        clips_children: false,
-                        bounds: row.bounds,
-                        enabled,
-                        focused: tree.selected == Some(row.id),
-                        semantics: WidgetSemantics {
-                            role: SemanticsRole::TreeItem,
-                            label: Some(row.label.clone()),
-                            description: row.tooltip.clone(),
-                            selected: Some(tree.selected_ids.contains(&row.id)),
-                            expanded: row.has_children.then_some(row.expanded),
-                            actions,
-                            ..Default::default()
-                        },
-                        children,
-                    }
-                })
-                .collect()
-        }
-        let mut rows = std::collections::HashMap::<Option<TreeNodeId>, Vec<&RowInfo>>::new();
-        for row in &self.rows {
-            rows.entry(row.parent).or_default().push(row);
-        }
-        branch(self, &rows, None, true)
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if *action == crate::SemanticsAction::Activate
-            && let Some(row) = self.rows.iter().find(|row| {
-                row.enabled
-                    && row
-                        .action
-                        .as_ref()
-                        .is_some_and(|a| a.id == target && a.enabled)
-            })
-        {
-            return Some(self.event_update(TreeViewEvent {
-                row_action: Some(row.id),
-                ..Default::default()
-            }));
-        }
-        let row = self
-            .rows
-            .iter()
-            .find(|row| row.id == target && row.enabled)?
-            .clone();
-        let mut event = TreeViewEvent::default();
-        match action {
-            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate => {
-                event.selection_changed =
-                    self.selected != Some(target) || self.selected_ids.len() != 1;
-                self.set_selected(Some(target));
-                event.selected = Some(target);
-                if *action == crate::SemanticsAction::Activate {
-                    event.activated = Some(target);
-                }
-            }
-            crate::SemanticsAction::Expand | crate::SemanticsAction::Collapse
-                if row.has_children =>
-            {
-                let expanded = *action == crate::SemanticsAction::Expand;
-                if row.expanded != expanded {
-                    self.set_node_expanded(target, expanded);
-                    self.rebuild_rows();
-                    event.toggled = Some((target, expanded));
-                }
-            }
-            _ => return None,
-        }
-        Some(self.event_update(event))
-    }
 
     fn id(&self) -> WidgetId {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Tree)
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
-        WidgetUpdate::default()
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = TreeView::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        self.event_update(event)
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            self.advance_motion(*delta_seconds, ctx.motion_theme());
+            return;
+        }
         if ctx.phase() == UiEventPhase::Target
             && let UiEventKind::Pointer(pointer) = &event.kind
         {
@@ -1377,13 +1221,9 @@ impl Widget for TreeView {
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            let update = self.apply_event_state_impl(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(update);
         }
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -1589,10 +1429,6 @@ impl Widget for TreeView {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -1606,10 +1442,6 @@ impl Widget for TreeView {
         } else {
             WidgetInvalidation::Clean
         }
-    }
-
-    fn needs_frame(&self) -> bool {
-        self.motion.is_active()
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -1627,6 +1459,175 @@ impl Widget for TreeView {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            needs_frame: self.motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for TreeView {
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        fn branch(
+            tree: &TreeView,
+            rows: &std::collections::HashMap<Option<TreeNodeId>, Vec<&RowInfo>>,
+            parent: Option<TreeNodeId>,
+            _enabled: bool,
+        ) -> Vec<crate::SemanticsNode> {
+            rows.get(&parent)
+                .into_iter()
+                .flat_map(|rows| rows.iter())
+                .map(|row| {
+                    // 节点禁用仅作用自身，与指针/键盘行模型一致；整个 Widget 的禁用由 Scene 施加。
+                    let enabled = row.enabled;
+                    let mut actions = vec![
+                        crate::SemanticsActionKind::Focus,
+                        crate::SemanticsActionKind::Activate,
+                    ];
+                    if row.has_children {
+                        actions.push(if row.expanded {
+                            crate::SemanticsActionKind::Collapse
+                        } else {
+                            crate::SemanticsActionKind::Expand
+                        });
+                    }
+                    let mut children = Vec::new();
+                    if let Some(action) = &row.action {
+                        children.push(crate::SemanticsNode {
+                            id: action.id,
+                            owner: tree.id,
+                            clips_children: false,
+                            bounds: row_action_bounds(row, &tree.style),
+                            enabled: enabled && action.enabled,
+                            focused: false,
+                            semantics: WidgetSemantics {
+                                role: SemanticsRole::Button,
+                                label: Some(action.label.clone()),
+                                actions: vec![crate::SemanticsActionKind::Activate],
+                                ..Default::default()
+                            },
+                            children: Vec::new(),
+                        });
+                    }
+                    if row.expanded {
+                        children.extend(branch(tree, rows, Some(row.id), enabled));
+                    }
+                    crate::SemanticsNode {
+                        id: row.id,
+                        owner: tree.id,
+                        clips_children: false,
+                        bounds: row.bounds,
+                        enabled,
+                        focused: tree.selected == Some(row.id),
+                        semantics: WidgetSemantics {
+                            role: SemanticsRole::TreeItem,
+                            label: Some(row.label.clone()),
+                            description: row.tooltip.clone(),
+                            selected: Some(tree.selected_ids.contains(&row.id)),
+                            expanded: row.has_children.then_some(row.expanded),
+                            actions,
+                            ..Default::default()
+                        },
+                        children,
+                    }
+                })
+                .collect()
+        }
+        let mut rows = std::collections::HashMap::<Option<TreeNodeId>, Vec<&RowInfo>>::new();
+        for row in &self.rows {
+            rows.entry(row.parent).or_default().push(row);
+        }
+        branch(self, &rows, None, true)
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if *action == crate::SemanticsAction::Activate
+            && let Some(row) = self.rows.iter().find(|row| {
+                row.enabled
+                    && row
+                        .action
+                        .as_ref()
+                        .is_some_and(|a| a.id == target && a.enabled)
+            })
+        {
+            return Some(self.event_update(TreeViewEvent {
+                row_action: Some(row.id),
+                ..Default::default()
+            }));
+        }
+        let row = self
+            .rows
+            .iter()
+            .find(|row| row.id == target && row.enabled)?
+            .clone();
+        let mut event = TreeViewEvent::default();
+        match action {
+            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate => {
+                event.selection_changed =
+                    self.selected != Some(target) || self.selected_ids.len() != 1;
+                self.set_selected(Some(target));
+                event.selected = Some(target);
+                if *action == crate::SemanticsAction::Activate {
+                    event.activated = Some(target);
+                }
+            }
+            crate::SemanticsAction::Expand | crate::SemanticsAction::Collapse
+                if row.has_children =>
+            {
+                let expanded = *action == crate::SemanticsAction::Expand;
+                if row.expanded != expanded {
+                    self.set_node_expanded(target, expanded);
+                    self.rebuild_rows();
+                    event.toggled = Some((target, expanded));
+                }
+            }
+            _ => return None,
+        }
+        Some(self.event_update(event))
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Tree)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for TreeView {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        let clip = collector.clip();
+        for row in &self.rows {
+            if row.bounds.max.x <= clip.min.x
+                || row.bounds.min.x >= clip.max.x
+                || row.bounds.max.y <= clip.min.y
+                || row.bounds.min.y >= clip.max.y
+            {
+                continue;
+            }
+            if let Some(action) = &row.action {
+                collector.request(&action.icon, row_action_icon_bounds(row, &self.style));
+            }
+            if let Some(TreeNodeIcon::Ref(icon)) = &row.icon {
+                collector.request(icon, row_icon_bounds(row, &self.style));
+            }
+        }
     }
 }
 
@@ -1909,6 +1910,17 @@ impl TreeView {
 }
 
 impl TreeView {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TreeView::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        self.event_update(event)
+    }
+
     fn event_update(&self, event: TreeViewEvent) -> WidgetUpdate {
         let mut output = WidgetUpdate {
             layout_requested: event.toggled.is_some(),

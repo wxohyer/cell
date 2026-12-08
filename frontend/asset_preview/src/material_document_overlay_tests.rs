@@ -1,3 +1,4 @@
+use eui::WidgetSurface;
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]

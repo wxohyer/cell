@@ -1,4 +1,5 @@
 //! 蓝图模板节点库；搜索和展开使用标准 EUI 控件。
+use eui::WidgetSurface;
 #[cfg(test)]
 #[path = "blueprint_palette_refresh_tests.rs"]
 mod blueprint_palette_refresh_tests;
@@ -592,34 +593,8 @@ impl Widget for Palette {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(240., 480.)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, p: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(p, p + size));
-    }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        self.refresh_catalog();
-        self.bounds = r;
-        self.search.arrange_in_slot(Rect::from_min_max(
-            r.min + Vec2::new(8., 8.),
-            Vec2::new((r.max.x - 8.).max(r.min.x + 8.), r.min.y + 36.),
-        ));
-        if let Some(content) = self.scroll.content_mut()
-            && let Some(collapse) = content.as_any_mut().downcast_mut::<Collapse>()
-        {
-            collapse.style_mut().min_width = r.width().max(0.);
-        }
-        let top = if self.blocked_reason().is_some() {
-            68.
-        } else {
-            44.
-        };
-        self.scroll.layout(
-            r.min + Vec2::new(0., top),
-            Vec2::new(r.width(), (r.height() - top).max(0.)),
-        );
-        self.dirty = true;
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         v(&self.search);
@@ -628,12 +603,6 @@ impl Widget for Palette {
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(&mut self.search);
         v(&mut self.scroll);
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.bounds)
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.catalog_changed() || self.painted != self.state.borrow().paint_epoch
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -647,7 +616,10 @@ impl Widget for Palette {
             || self.availability_epoch != self.state.borrow().availability_epoch
         {
             eui::WidgetInvalidation::Layout
-        } else if self.is_dirty() {
+        } else if self.dirty
+            || self.catalog_changed()
+            || self.painted != self.state.borrow().paint_epoch
+        {
             eui::WidgetInvalidation::Paint
         } else {
             eui::WidgetInvalidation::Clean
@@ -659,6 +631,56 @@ impl Widget for Palette {
             self.state.borrow_mut().pointer = Some((self.id, pointer.position));
         }
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn render(&self, r: &mut Renderer) {
+        r.push_clip(self.bounds);
+        self.search.render(r);
+        r.draw_icon(
+            &cell_icons::builtin::navigation::SEARCH,
+            Rect::from_min_max(
+                self.bounds.min + Vec2::new(15., 15.),
+                self.bounds.min + Vec2::new(29., 29.),
+            ),
+            muted(),
+        );
+        self.scroll.render(r);
+        if let Some(reason) = self.blocked_reason() {
+            r.draw_text(
+                self.bounds.min + Vec2::new(8., 45.),
+                &reason,
+                muted(),
+                11.,
+                Some((self.bounds.width() - 16.).max(0.)),
+            );
+        }
+        r.pop_clip();
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for Palette {
     fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
         let (owner, _, point) = self.state.borrow().preview?;
         if owner != self.id {
@@ -673,23 +695,6 @@ impl Widget for Palette {
             portal: false,
             creates_stacking_context: false,
         })
-    }
-    fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
-        c.request(
-            &cell_icons::builtin::navigation::SEARCH,
-            Rect::from_min_max(
-                self.bounds.min + Vec2::new(15., 15.),
-                self.bounds.min + Vec2::new(29., 29.),
-            ),
-        );
-        if let Some((owner, t, p)) = self.state.borrow().preview
-            && owner == self.id
-        {
-            c.request(
-                &icon(t).0,
-                Rect::from_min_max(p + Vec2::new(22., 22.), p + Vec2::new(40., 40.)),
-            );
-        }
     }
     fn render_overlay(&self, r: &mut Renderer) {
         let Some((owner, template, p)) = self.state.borrow().preview else {
@@ -723,34 +728,51 @@ impl Widget for Palette {
             None,
         );
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
+}
+
+impl eui::WidgetSurface for Palette {
+    fn arrange_in_slot(&mut self, r: Rect) {
+        self.refresh_catalog();
+        self.bounds = r;
+        self.search.arrange_in_slot(Rect::from_min_max(
+            r.min + Vec2::new(8., 8.),
+            Vec2::new((r.max.x - 8.).max(r.min.x + 8.), r.min.y + 36.),
+        ));
+        if let Some(content) = self.scroll.content_mut()
+            && let Some(collapse) = content.as_any_mut().downcast_mut::<Collapse>()
+        {
+            collapse.style_mut().min_width = r.width().max(0.);
+        }
+        let top = if self.blocked_reason().is_some() {
+            68.
+        } else {
+            44.
+        };
+        self.scroll.layout(
+            r.min + Vec2::new(0., top),
+            Vec2::new(r.width(), (r.height() - top).max(0.)),
+        );
+        self.dirty = true;
     }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
     }
-    fn render(&self, r: &mut Renderer) {
-        r.push_clip(self.bounds);
-        self.search.render(r);
-        r.draw_icon(
+    fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
+        c.request(
             &cell_icons::builtin::navigation::SEARCH,
             Rect::from_min_max(
                 self.bounds.min + Vec2::new(15., 15.),
                 self.bounds.min + Vec2::new(29., 29.),
             ),
-            muted(),
         );
-        self.scroll.render(r);
-        if let Some(reason) = self.blocked_reason() {
-            r.draw_text(
-                self.bounds.min + Vec2::new(8., 45.),
-                &reason,
-                muted(),
-                11.,
-                Some((self.bounds.width() - 16.).max(0.)),
+        if let Some((owner, t, p)) = self.state.borrow().preview
+            && owner == self.id
+        {
+            c.request(
+                &icon(t).0,
+                Rect::from_min_max(p + Vec2::new(22., 22.), p + Vec2::new(40., 40.)),
             );
         }
-        r.pop_clip();
     }
 }
 /// 节点库可见条目容器，负责子行布局及失效传播。
@@ -790,9 +812,6 @@ impl Widget for Rows {
             v(row);
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.visit_children_mut(&mut |child| child.mark_clean());
@@ -806,6 +825,13 @@ impl Widget for Rows {
     fn render(&self, r: &mut Renderer) {
         for row in &self.rows {
             row.render(r);
+        }
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
         }
     }
 }
@@ -986,9 +1012,6 @@ impl Row {
     }
 }
 impl Widget for Row {
-    fn is_enabled(&self) -> bool {
-        self.intent().is_some()
-    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1002,15 +1025,9 @@ impl Widget for Row {
         self.bounds = Rect::from_min_max(p, p + size);
         self.dirty = true;
     }
-    fn is_focusable(&self) -> bool {
-        true
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.painted != self.state.borrow().paint_epoch
-    }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         // 行几何固定；权限与拖放反馈只影响绘制。
-        if self.is_dirty() {
+        if self.dirty || self.painted != self.state.borrow().paint_epoch {
             eui::WidgetInvalidation::Paint
         } else {
             eui::WidgetInvalidation::Clean
@@ -1025,25 +1042,6 @@ impl Widget for Row {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
-    }
-    fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
-        c.request(&icon(self.visual_template()).0, self.icon_rect());
-        c.request(&cell_icons::builtin::actions::ADD, self.add_rect());
-    }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        eui::WidgetSemantics {
-            role: eui::SemanticsRole::Button,
-            label: Some(format!(
-                "添加 {}{}",
-                self.title(),
-                self.subtitle
-                    .as_ref()
-                    .map(|value| format!("，{value}"))
-                    .unwrap_or_default()
-            )),
-            read_only: self.intent().is_none(),
-            ..Default::default()
-        }
     }
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
@@ -1161,10 +1159,55 @@ impl Widget for Row {
             ctx.release_pointer();
         }
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            enabled: self.intent().is_some(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for Row {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: eui::SemanticsRole::Button,
+            label: Some(format!(
+                "添加 {}{}",
+                self.title(),
+                self.subtitle
+                    .as_ref()
+                    .map(|value| format!("，{value}"))
+                    .unwrap_or_default()
+            )),
+            read_only: self.intent().is_none(),
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::WidgetSurface for Row {
+    fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
+        c.request(&icon(self.visual_template()).0, self.icon_rect());
+        c.request(&cell_icons::builtin::actions::ADD, self.add_rect());
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use eui::{BoundedSemanticsWidget, OverlayWidget, WidgetExt};
     use super::*;
     use cell_id::{IdGenerator, IdGeneratorExt};
     use eui::PointerEventKind;

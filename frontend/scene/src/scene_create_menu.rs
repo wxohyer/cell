@@ -1,4 +1,5 @@
 //! 单文档的保留式 Scene 创建菜单，只持有视图状态和菜单项身份。
+use eui::WidgetSurface;
 use eui::{
     ContextMenu, HitTestBehavior, IconRef, LayoutConstraints, MenuItem, MenuItemId, Renderer,
     UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
@@ -140,24 +141,11 @@ impl Widget for SceneCreateMenu {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(constraints.max)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.close();
-        }
-        self.layout_menu();
-    }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        HitTestBehavior::ChildrenOnly
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.menu);
@@ -172,9 +160,6 @@ impl Widget for SceneCreateMenu {
             WidgetInvalidation::Clean
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.menu.is_dirty()
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.menu.mark_clean();
@@ -185,6 +170,29 @@ impl Widget for SceneCreateMenu {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            hit_test_behavior: HitTestBehavior::ChildrenOnly,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for SceneCreateMenu {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.close();
+        }
+        self.layout_menu();
     }
 }
 

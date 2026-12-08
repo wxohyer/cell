@@ -1,3 +1,4 @@
+use eui::WidgetSurface;
 use eui::{
     CursorIcon, EventContext, IconRequestCollector, PointerButton, PointerEventKind, Renderer,
     StrokeStyle, TabBarVisibility, TabPage, TabStyle, TabView, UiActionKind, UiActionValue,
@@ -829,22 +830,6 @@ impl Widget for SideBarViewStack {
         }
     }
 
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.views.len() > 1
-            && (self.pressed_header.is_some()
-                || self.dragging_splitter.is_some()
-                || self.view_header_at(position).is_some()
-                || self.splitter_at(position).is_some())
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self
-                .views
-                .iter()
-                .any(|view| (self.views.len() == 1 || view.expanded) && view.content.is_dirty())
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -859,20 +844,6 @@ impl Widget for SideBarViewStack {
         self.dirty = false;
         for view in &mut self.views {
             view.content.mark_clean();
-        }
-    }
-
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(self.views.len())
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        self.views.get(index).map(|view| view.content.as_ref())
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if let Some(view) = self.views.get_mut(index) {
-            Some(view.content.as_mut())
-        } else {
-            None
         }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -892,20 +863,6 @@ impl Widget for SideBarViewStack {
         }
     }
 
-    // Collapsing a View suspends its frame/overlay/input participation, but its
-    // original Widget owners remain addressable for receipts and cancellation.
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        for view in &self.views {
-            visitor(view.content.as_ref());
-        }
-    }
-
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for view in &mut self.views {
-            visitor(view.content.as_mut());
-        }
-    }
-
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.background = theme.palette.surface;
         self.header_background = theme.palette.surface;
@@ -922,6 +879,60 @@ impl Widget for SideBarViewStack {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for SideBarViewStack {
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.views.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.views.get(index).map(|view| view.content.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if let Some(view) = self.views.get_mut(index) {
+            Some(view.content.as_mut())
+        } else {
+            None
+        }
+    }
+}
+
+impl eui::WidgetSurface for SideBarViewStack {
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.views.len() > 1
+            && (self.pressed_header.is_some()
+                || self.dragging_splitter.is_some()
+                || self.view_header_at(position).is_some()
+                || self.splitter_at(position).is_some())
+    }
+
+    // Collapsing a View suspends its frame/overlay/input participation, but its
+    // original Widget owners remain addressable for receipts and cancellation.
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for view in &self.views {
+            visitor(view.content.as_ref());
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for view in &mut self.views {
+            visitor(view.content.as_mut());
+        }
     }
 }
 
@@ -1534,29 +1545,9 @@ impl Default for SideBarHost {
 }
 
 impl Widget for SideBarHost {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if self.visible
-            && self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden
-            && let Some(icon) = &self.title_icon
-        {
-            icon.collect_icon_request(collector, self.title_icon_bounds(), 16.0);
-        }
-    }
 
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn visibility(&self) -> WidgetVisibility {
-        if self.visible {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    }
-
-    fn hit_test_visible(&self) -> bool {
-        self.visible
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -1667,16 +1658,6 @@ impl Widget for SideBarHost {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || (self.visible
-                && (self.tabs.is_dirty()
-                    || self
-                        .toolbar
-                        .as_ref()
-                        .is_some_and(|toolbar| toolbar.is_dirty())))
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1694,6 +1675,67 @@ impl Widget for SideBarHost {
             toolbar.mark_clean();
         }
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.visible {
+            self.visit_all_children(visitor);
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.visible {
+            self.visit_all_children_mut(visitor);
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        // Dynamic page wrappers must use the latest scene theme even when the
+        // host's own chrome has explicit style overrides.
+        self.theme = *theme;
+        if self.theme_managed {
+            let mut style = SideBarHostStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut style);
+            self.apply_resolved_style(style);
+            self.tabs.set_style(side_bar_tab_style(theme));
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            visibility: {
+
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            hit_test_visible: self.visible,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for SideBarHost {
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(1 + usize::from(self.toolbar.is_some()))
@@ -1718,15 +1760,15 @@ impl Widget for SideBarHost {
             _ => None,
         }
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if self.visible {
-            self.visit_all_children(visitor);
-        }
-    }
+}
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.visible {
-            self.visit_all_children_mut(visitor);
+impl eui::WidgetSurface for SideBarHost {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if self.visible
+            && self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden
+            && let Some(icon) = &self.title_icon
+        {
+            icon.collect_icon_request(collector, self.title_icon_bounds(), 16.0);
         }
     }
 
@@ -1742,26 +1784,6 @@ impl Widget for SideBarHost {
         if let Some(toolbar) = &mut self.toolbar {
             visitor(toolbar.as_mut());
         }
-    }
-
-    fn apply_theme(&mut self, theme: &eui::Theme) {
-        // Dynamic page wrappers must use the latest scene theme even when the
-        // host's own chrome has explicit style overrides.
-        self.theme = *theme;
-        if self.theme_managed {
-            let mut style = SideBarHostStyle::from_theme(theme);
-            self.style_patch.apply_to(&mut style);
-            self.apply_resolved_style(style);
-            self.tabs.set_style(side_bar_tab_style(theme));
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -1806,6 +1828,7 @@ fn side_bar_tab_style(theme: &eui::Theme) -> TabStyle {
 
 #[cfg(test)]
 mod tests {
+    use eui::WidgetExt;
     use eui::{Label, PointerState, UiInput, UiScene};
 
     use super::*;

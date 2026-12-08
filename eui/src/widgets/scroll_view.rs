@@ -641,19 +641,6 @@ impl Widget for ScrollView {
         self.id
     }
 
-    fn accepts_wheel_input(&self) -> bool {
-        (self.allow_hscroll
-            && self.viewport.width() > f32::EPSILON
-            && self.horizontal.max_scroll > f32::EPSILON)
-            || (self.allow_vscroll
-                && self.viewport.height() > f32::EPSILON
-                && self.vertical.max_scroll > f32::EPSILON)
-    }
-
-    fn handle_scroll(&mut self, delta: Vec2) -> bool {
-        self.scroll_by(delta)
-    }
-
     fn preferred_size(&self) -> Vec2 {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
@@ -683,112 +670,6 @@ impl Widget for ScrollView {
             None => Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0),
         };
         constraints.constrain(desired)
-    }
-
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            return Vec2::ZERO;
-        }
-        let available = input.constraints.deflate(self.padding).max;
-        let known = [
-            input.known_outer_size[0].map(|size| (size - self.padding.x * 2.0).max(0.0)),
-            input.known_outer_size[1].map(|size| (size - self.padding.y * 2.0).max(0.0)),
-        ];
-        let content = self.slot_content_size(self.slot_content_input(available, known));
-        let desired = content + self.padding * 2.0;
-        input.constraints.constrain(Vec2::new(
-            input.known_outer_size[0].unwrap_or(desired.x),
-            input.known_outer_size[1].unwrap_or(desired.y),
-        ))
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.in_layout {
-            return;
-        }
-        self.in_layout = true;
-        self.style.normalize_layout_metrics();
-        let padded = metrics::inset_size(rect.size(), self.padding);
-        let scrollbar_space = if self.style.scrollbar.overlay {
-            0.0
-        } else {
-            self.style.scrollbar.padding + self.style.scrollbar.thickness
-        };
-        let mut reserved = [false, false];
-        let mut viewport_size = padded;
-        let mut desired = Vec2::ZERO;
-        // 本次排列中每条滚动条最多预留一次空间；
-        // 依赖宽度的子控件按缩小后的视口宽度重新测量。
-        for _ in 0..3 {
-            viewport_size = Vec2::new(
-                (padded.x - if reserved[1] { scrollbar_space } else { 0.0 }).max(0.0),
-                (padded.y - if reserved[0] { scrollbar_space } else { 0.0 }).max(0.0),
-            );
-            desired = self.slot_content_size(self.slot_content_input(
-                viewport_size,
-                [Some(viewport_size.x), Some(viewport_size.y)],
-            ));
-            let next = [
-                reserved[0] || (self.allow_hscroll && desired.x > viewport_size.x + f32::EPSILON),
-                reserved[1] || (self.allow_vscroll && desired.y > viewport_size.y + f32::EPSILON),
-            ];
-            if scrollbar_space == 0.0 || next == reserved {
-                break;
-            }
-            reserved = next;
-        }
-        let viewport_min = rect.min + self.padding;
-        let viewport = Rect::from_min_max(viewport_min, viewport_min + viewport_size);
-        let layout_size = Vec2::new(
-            if self.allow_hscroll {
-                desired.x.max(viewport_size.x)
-            } else {
-                viewport_size.x
-            },
-            if self.allow_vscroll {
-                desired.y.max(viewport_size.y)
-            } else {
-                viewport_size.y
-            },
-        );
-        let actual = if let Some(content) = self
-            .content
-            .as_mut()
-            .filter(|content| content.visibility().participates_in_layout())
-        {
-            content.arrange_in_slot(Rect::from_min_max(viewport_min, viewport_min + layout_size));
-            let size = content.bounds().size();
-            Vec2::new(size.x.max(0.0), size.y.max(0.0))
-        } else {
-            Vec2::ZERO
-        };
-        if self.bounds != rect || self.viewport != viewport || self.content_size != actual {
-            self.dirty = true;
-        }
-        self.bounds = rect;
-        self.viewport = viewport;
-        self.content_size = actual;
-        self.horizontal.max_scroll = if self.allow_hscroll {
-            (actual.x - viewport_size.x).max(0.0)
-        } else {
-            0.0
-        };
-        self.vertical.max_scroll = if self.allow_vscroll {
-            (actual.y - viewport_size.y).max(0.0)
-        } else {
-            0.0
-        };
-        let old_offset = Vec2::new(self.horizontal.offset, self.vertical.offset);
-        self.horizontal.clamp_offset();
-        self.vertical.clamp_offset();
-        self.dirty |= old_offset != Vec2::new(self.horizontal.offset, self.vertical.offset);
-        self.layout_scrollbars();
-        self.layout_dirty = false;
-        self.in_layout = false;
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1022,48 +903,6 @@ impl Widget for ScrollView {
         self.bounds
     }
 
-    fn surface_paint_bounds(&self, font_scale: f32) -> Option<Rect> {
-        let mut bounds = analytic_rounded_paint_bounds(
-            self.bounds,
-            self.style.corner_radii,
-            self.style.border_width,
-            self.style.shadow,
-            font_scale,
-        )?;
-        if self.content.is_some() {
-            if self.viewport.width() <= 0.0 || self.viewport.height() <= 0.0 {
-                return None;
-            }
-            // Descendants receive the same inherited clip whenever the clips
-            // agree within this scroll viewport, including scroll translation.
-            bounds = union_paint_bounds(bounds, self.viewport);
-        }
-        let style = &self.style.scrollbar;
-        for state in [&self.vertical_scrollbar, &self.horizontal_scrollbar] {
-            if !state.is_visible() {
-                continue;
-            }
-            for (rect, rounding) in [
-                (state.track, style.track_corner_radii),
-                (state.thumb, style.thumb_corner_radii),
-            ] {
-                if let Some(rect) = rect {
-                    bounds = union_paint_bounds(
-                        bounds,
-                        analytic_rounded_paint_bounds(
-                            rect,
-                            rounding,
-                            style.border_width,
-                            None,
-                            font_scale,
-                        )?,
-                    );
-                }
-            }
-        }
-        Some(bounds)
-    }
-
     fn render(&self, renderer: &mut Renderer) {
         let border = self
             .style
@@ -1095,16 +934,6 @@ impl Widget for ScrollView {
         self.render_scrollbar(renderer, &self.horizontal_scrollbar);
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.content
-            .as_ref()
-            .map(|child| child.is_dirty())
-            .unwrap_or(false)
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -1122,31 +951,6 @@ impl Widget for ScrollView {
             content.mark_clean();
         }
     }
-
-    fn bounded_semantics(
-        &self,
-        _budget: &mut crate::SemanticsBudget,
-    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(crate::WidgetSemantics::default())
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(usize::from(self.content.is_some()))
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        if index == 0 {
-            self.content.as_deref()
-        } else {
-            None
-        }
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            if let Some(child) = &mut self.content {
-                return Some(child.as_mut());
-            }
-        }
-        None
-    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(content) = &self.content {
             visitor(content.as_ref());
@@ -1157,19 +961,6 @@ impl Widget for ScrollView {
         if let Some(content) = &mut self.content {
             visitor(content.as_mut());
         }
-    }
-
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.viewport_rect())
-    }
-
-    fn children_translation(&self) -> Vec2 {
-        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
-    }
-
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.vertical_scrollbar.captures_pointer_at(position)
-            || self.horizontal_scrollbar.captures_pointer_at(position)
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -1213,6 +1004,224 @@ impl Widget for ScrollView {
         }
         self.handle_pointer_event(ctx, *pointer);
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for ScrollView {
+
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.content.is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 {
+            self.content.as_deref()
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            if let Some(child) = &mut self.content {
+                return Some(child.as_mut());
+            }
+        }
+        None
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for ScrollView {
+    fn children_translation(&self) -> Vec2 {
+        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
+    }
+
+    fn accepts_wheel_input(&self) -> bool {
+        (self.allow_hscroll
+            && self.viewport.width() > f32::EPSILON
+            && self.horizontal.max_scroll > f32::EPSILON)
+            || (self.allow_vscroll
+                && self.viewport.height() > f32::EPSILON
+                && self.vertical.max_scroll > f32::EPSILON)
+    }
+
+    fn handle_scroll(&mut self, delta: Vec2) -> bool {
+        self.scroll_by(delta)
+    }
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let available = input.constraints.deflate(self.padding).max;
+        let known = [
+            input.known_outer_size[0].map(|size| (size - self.padding.x * 2.0).max(0.0)),
+            input.known_outer_size[1].map(|size| (size - self.padding.y * 2.0).max(0.0)),
+        ];
+        let content = self.slot_content_size(self.slot_content_input(available, known));
+        let desired = content + self.padding * 2.0;
+        input.constraints.constrain(Vec2::new(
+            input.known_outer_size[0].unwrap_or(desired.x),
+            input.known_outer_size[1].unwrap_or(desired.y),
+        ))
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.in_layout {
+            return;
+        }
+        self.in_layout = true;
+        self.style.normalize_layout_metrics();
+        let padded = metrics::inset_size(rect.size(), self.padding);
+        let scrollbar_space = if self.style.scrollbar.overlay {
+            0.0
+        } else {
+            self.style.scrollbar.padding + self.style.scrollbar.thickness
+        };
+        let mut reserved = [false, false];
+        let mut viewport_size = padded;
+        let mut desired = Vec2::ZERO;
+        // 本次排列中每条滚动条最多预留一次空间；
+        // 依赖宽度的子控件按缩小后的视口宽度重新测量。
+        for _ in 0..3 {
+            viewport_size = Vec2::new(
+                (padded.x - if reserved[1] { scrollbar_space } else { 0.0 }).max(0.0),
+                (padded.y - if reserved[0] { scrollbar_space } else { 0.0 }).max(0.0),
+            );
+            desired = self.slot_content_size(self.slot_content_input(
+                viewport_size,
+                [Some(viewport_size.x), Some(viewport_size.y)],
+            ));
+            let next = [
+                reserved[0] || (self.allow_hscroll && desired.x > viewport_size.x + f32::EPSILON),
+                reserved[1] || (self.allow_vscroll && desired.y > viewport_size.y + f32::EPSILON),
+            ];
+            if scrollbar_space == 0.0 || next == reserved {
+                break;
+            }
+            reserved = next;
+        }
+        let viewport_min = rect.min + self.padding;
+        let viewport = Rect::from_min_max(viewport_min, viewport_min + viewport_size);
+        let layout_size = Vec2::new(
+            if self.allow_hscroll {
+                desired.x.max(viewport_size.x)
+            } else {
+                viewport_size.x
+            },
+            if self.allow_vscroll {
+                desired.y.max(viewport_size.y)
+            } else {
+                viewport_size.y
+            },
+        );
+        let actual = if let Some(content) = self
+            .content
+            .as_mut()
+            .filter(|content| content.visibility().participates_in_layout())
+        {
+            content.arrange_in_slot(Rect::from_min_max(viewport_min, viewport_min + layout_size));
+            let size = content.bounds().size();
+            Vec2::new(size.x.max(0.0), size.y.max(0.0))
+        } else {
+            Vec2::ZERO
+        };
+        if self.bounds != rect || self.viewport != viewport || self.content_size != actual {
+            self.dirty = true;
+        }
+        self.bounds = rect;
+        self.viewport = viewport;
+        self.content_size = actual;
+        self.horizontal.max_scroll = if self.allow_hscroll {
+            (actual.x - viewport_size.x).max(0.0)
+        } else {
+            0.0
+        };
+        self.vertical.max_scroll = if self.allow_vscroll {
+            (actual.y - viewport_size.y).max(0.0)
+        } else {
+            0.0
+        };
+        let old_offset = Vec2::new(self.horizontal.offset, self.vertical.offset);
+        self.horizontal.clamp_offset();
+        self.vertical.clamp_offset();
+        self.dirty |= old_offset != Vec2::new(self.horizontal.offset, self.vertical.offset);
+        self.layout_scrollbars();
+        self.layout_dirty = false;
+        self.in_layout = false;
+    }
+
+    fn surface_paint_bounds(&self, font_scale: f32) -> Option<Rect> {
+        let mut bounds = analytic_rounded_paint_bounds(
+            self.bounds,
+            self.style.corner_radii,
+            self.style.border_width,
+            self.style.shadow,
+            font_scale,
+        )?;
+        if self.content.is_some() {
+            if self.viewport.width() <= 0.0 || self.viewport.height() <= 0.0 {
+                return None;
+            }
+            // Descendants receive the same inherited clip whenever the clips
+            // agree within this scroll viewport, including scroll translation.
+            bounds = union_paint_bounds(bounds, self.viewport);
+        }
+        let style = &self.style.scrollbar;
+        for state in [&self.vertical_scrollbar, &self.horizontal_scrollbar] {
+            if !state.is_visible() {
+                continue;
+            }
+            for (rect, rounding) in [
+                (state.track, style.track_corner_radii),
+                (state.thumb, style.thumb_corner_radii),
+            ] {
+                if let Some(rect) = rect {
+                    bounds = union_paint_bounds(
+                        bounds,
+                        analytic_rounded_paint_bounds(
+                            rect,
+                            rounding,
+                            style.border_width,
+                            None,
+                            font_scale,
+                        )?,
+                    );
+                }
+            }
+        }
+        Some(bounds)
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.vertical_scrollbar.captures_pointer_at(position)
+            || self.horizontal_scrollbar.captures_pointer_at(position)
+    }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -1221,6 +1230,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use std::{cell::RefCell, rc::Rc};
 
     use super::*;
@@ -1380,6 +1390,36 @@ mod tests {
         fn preferred_size(&self) -> Vec2 {
             Vec2::new(120.0, 120.0)
         }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+        fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+    }
+
+impl crate::widgets::widget::WidgetSurface for WrappingRowsProbe {
         fn measure_with(&self, input: MeasureInput) -> Vec2 {
             let width = input.known_outer_size[0]
                 .unwrap_or(input.constraints.max.x)
@@ -1388,24 +1428,7 @@ mod tests {
                 .constraints
                 .constrain(Vec2::new(width, if width < 115.0 { 240.0 } else { 120.0 }))
         }
-        fn layout(&mut self, origin: Vec2, size: Vec2) {
-            self.bounds = Rect::from_min_max(origin, origin + size);
-        }
-        fn bounds(&self) -> Rect {
-            self.bounds
-        }
-        fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
-        fn mark_clean(&mut self) {}
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-            self
-        }
-    }
+}
 
     #[test]
     fn reserved_scrollbar_width_remeasures_wrapping_rows_without_layout_oscillation() {
@@ -1466,11 +1489,6 @@ mod tests {
             Vec2::new(240.0, 480.0)
         }
 
-        fn measure_with(&self, input: MeasureInput) -> Vec2 {
-            self.measures.borrow_mut().push(input);
-            input.constraints.constrain(self.preferred_size())
-        }
-
         fn layout(&mut self, origin: Vec2, max_size: Vec2) {
             self.bounds = Rect::from_min_max(origin, origin + max_size);
             self.layouts.borrow_mut().push(self.bounds);
@@ -1482,10 +1500,6 @@ mod tests {
 
         fn render(&self, _renderer: &mut Renderer) {}
 
-        fn is_dirty(&self) -> bool {
-            false
-        }
-
         fn mark_clean(&mut self) {}
 
         fn as_any(&self) -> &dyn std::any::Any {
@@ -1495,7 +1509,28 @@ mod tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+        fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
     }
+
+impl crate::widgets::widget::WidgetSurface for LayoutProbe {
+
+        fn measure_with(&self, input: MeasureInput) -> Vec2 {
+            self.measures.borrow_mut().push(input);
+            input.constraints.constrain(self.preferred_size())
+        }
+}
 
     #[test]
     fn slot_scroll_remeasures_reserved_width_and_keeps_the_scrolling_axis_indefinite() {

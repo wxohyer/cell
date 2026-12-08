@@ -1,4 +1,5 @@
 //! 在全局浮层中展示具有画布作用域的标准 EUI 消息。
+use eui::WidgetExt;
 use eui::{Message, Widget, WidgetId};
 use math::{Rect, Vec2};
 
@@ -95,40 +96,48 @@ impl Widget for BlueprintMessages {
     fn preferred_size(&self) -> Vec2 {
         Vec2::ZERO
     }
-    fn layout_participation(&self) -> eui::LayoutParticipation {
-        eui::LayoutParticipation::Overlay
-    }
     fn layout(&mut self, _: Vec2, _: Vec2) {}
     fn render(&self, _: &mut eui::Renderer) {}
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.message.apply_theme(theme);
     }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        self.message.semantics()
-    }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         self.message.invalidation()
-    }
-    fn is_dirty(&self) -> bool {
-        self.message.is_dirty()
     }
     fn mark_clean(&mut self) {
         self.message.mark_clean();
     }
-    fn needs_frame(&self) -> bool {
-        self.message.needs_frame()
+    fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
+        self.message.handle_event(ctx, event);
     }
-    fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
-        self.message.update_frame(delta, theme)
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
-    fn apply_event_state(
-        &mut self,
-        state: eui::EventState,
-        delta: f32,
-        theme: eui::MotionTheme,
-    ) -> eui::WidgetUpdate {
-        self.message.apply_event_state(state, delta, theme)
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_participation: eui::LayoutParticipation::Overlay,
+            needs_frame: self.message.needs_frame(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for BlueprintMessages {
     fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
         self.message.overlay_descriptor().map(|mut descriptor| {
             if !self.global {
@@ -162,11 +171,11 @@ impl Widget for BlueprintMessages {
     fn render_overlay(&self, renderer: &mut eui::Renderer) {
         self.message.render_overlay(renderer);
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+}
+
+impl eui::BoundedSemanticsWidget for BlueprintMessages {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        self.message.semantics()
     }
 }
 

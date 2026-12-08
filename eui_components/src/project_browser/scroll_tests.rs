@@ -1,3 +1,4 @@
+use eui::WidgetSurface;
 use super::*;
 use crate::ProjectExplorerCapabilities;
 use eui::{PointerState, UiInput, UiScene};
@@ -117,16 +118,16 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(ove
                 .as_any_mut()
                 .downcast_mut::<ProjectBrowser>()
                 .unwrap();
-            browser.asset_scroll.style_mut().scrollbar.overlay = overlay;
+            browser.panes.asset_scroll.style_mut().scrollbar.overlay = overlay;
         });
         scene.update(size, UiInput::default());
         let start = scene
             .with_widget(id, |widget| {
                 let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-                let viewport = browser.asset_scroll.viewport_rect();
-                let style = browser.asset_scroll.style().scrollbar;
+                let viewport = browser.panes.asset_scroll.viewport_rect();
+                let style = browser.panes.asset_scroll.style().scrollbar;
                 assert_eq!(style.overlay, overlay);
-                assert!(browser.asset_scroll.vertical_scroll_range() > 0.);
+                assert!(browser.panes.asset_scroll.vertical_scroll_range() > 0.);
                 Vec2::new(
                     if overlay {
                         viewport.max.x - style.padding - style.thickness * 0.5
@@ -155,7 +156,7 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(ove
             scene
                 .with_widget(id, |widget| {
                     let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-                    browser.asset_scroll.captures_pointer_before_children(start)
+                    browser.panes.asset_scroll.captures_pointer_before_children(start)
                 })
                 .unwrap(),
             "overlay={overlay}: 测试必须命中滚动条轨道"
@@ -190,11 +191,11 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(ove
                 .with_widget(id, |widget| {
                     let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
                     assert!(
-                        browser.drag.candidate.is_none(),
+                        browser.drag_state.drag.candidate.is_none(),
                         "scrollbar capture must not start resource dragging"
                     );
                     assert!(browser.drag_payload().is_empty());
-                    browser.asset_scroll.scroll_offset().y
+                    browser.panes.asset_scroll.scroll_offset().y
                 })
                 .unwrap();
             assert!(
@@ -234,7 +235,7 @@ fn asset_paint_only_prepares_intersecting_rows_after_resize_and_source_translati
     for mode in [ProjectBrowserViewMode::List, ProjectBrowserViewMode::Tiles] {
         for width in [160., 440.] {
             let browser = browser(40, mode);
-            let mut view = ProjectAssetView::new(browser.style);
+            let mut view = ProjectAssetView::new(browser.style.style);
             view.set_mode(mode);
             let mut items = browser.asset_view().items.clone();
             for (index, item) in items.iter_mut().enumerate() {
@@ -344,7 +345,7 @@ fn asset_paint_only_prepares_intersecting_rows_after_resize_and_source_translati
 fn icon_collection_excludes_offscreen_tiles_and_keeps_partial_edges() {
     for mode in [ProjectBrowserViewMode::List, ProjectBrowserViewMode::Tiles] {
         let browser = browser(40, mode);
-        let mut view = ProjectAssetView::new(browser.style);
+        let mut view = ProjectAssetView::new(browser.style.style);
         view.set_mode(mode);
         let mut items = browser.asset_view().items.clone();
         // Different icon kinds prevent request deduplication from hiding overscan requests.
@@ -392,7 +393,7 @@ fn fixed_viewport_paint_work_is_independent_of_directory_size() {
         for count in [100, 1_000, 10_000] {
             // Model construction, sorting, thumbnail installation, and layout are deliberately
             // outside the timer: this regression measures the actual bounded paint path.
-            let mut view = ProjectAssetView::new(browser.style);
+            let mut view = ProjectAssetView::new(browser.style.style);
             view.set_mode(mode);
             view.set_items(
                 (0..count)

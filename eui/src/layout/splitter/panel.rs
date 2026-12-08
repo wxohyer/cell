@@ -1,3 +1,4 @@
+use crate::widgets::widget::WidgetSurface;
 use super::*;
 
 /// 初始尺寸和限制使用逻辑像素或整个 Splitter 的比例。
@@ -146,33 +147,11 @@ impl Widget for SplitterPanel {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         self.content.measure(constraints)
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        if self.active() {
-            self.content.arrange_in_slot(rect);
-        }
-    }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn visibility(&self) -> crate::WidgetVisibility {
-        if self.active() {
-            crate::WidgetVisibility::Visible
-        } else {
-            crate::WidgetVisibility::Collapsed
-        }
-    }
-    fn hit_test_behavior(&self) -> crate::HitTestBehavior {
-        crate::HitTestBehavior::ChildrenOnly
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.bounds)
     }
     fn render(&self, renderer: &mut Renderer) {
         if self.active() {
@@ -180,9 +159,6 @@ impl Widget for SplitterPanel {
             renderer.render_widget(self.content.as_ref());
             renderer.pop_clip();
         }
-    }
-    fn is_dirty(&self) -> bool {
-        self.active() && self.content.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         WidgetInvalidation::Clean
@@ -200,12 +176,43 @@ impl Widget for SplitterPanel {
             f(self.content.as_mut());
         }
     }
-    fn visit_all_children(&self, f: &mut dyn FnMut(&dyn Widget)) {
-        f(self.content.as_ref());
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
-    fn visit_all_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(self.content.as_mut());
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            visibility: {
+
+        if self.active() {
+            crate::WidgetVisibility::Visible
+        } else {
+            crate::WidgetVisibility::Collapsed
+        }
+    
+},
+            hit_test_behavior: crate::HitTestBehavior::ChildrenOnly,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for SplitterPanel {
     fn bounded_semantics(
         &self,
         _: &mut crate::SemanticsBudget,
@@ -228,10 +235,22 @@ impl Widget for SplitterPanel {
     fn bounded_semantics_child_clip(&self, _: usize) -> Option<Rect> {
         Some(self.bounds)
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
+}
+
+impl crate::widgets::widget::WidgetSurface for SplitterPanel {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        if self.active() {
+            self.content.arrange_in_slot(rect);
+        }
     }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
+    fn visit_all_children(&self, f: &mut dyn FnMut(&dyn Widget)) {
+        f(self.content.as_ref());
+    }
+    fn visit_all_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(self.content.as_mut());
     }
 }

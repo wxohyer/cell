@@ -866,20 +866,25 @@ fn capture_scene_viewport_environment_gpu() {
             return;
         }
         let display = app.editor_documents.scene_display_ids_for_test().unwrap()["panel"];
-        app.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(display, |widget| {
-                let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
-                assert!(collapse.set_expanded("display", true));
-                collapse.update_frame(
-                    1.,
-                    eui::MotionTheme {
-                        reduced_motion: true,
-                        ..Default::default()
-                    },
-                );
-            });
+        let scene = app.declarative.runtime_mut().scene_mut();
+        let prev_motion = scene.motion_theme();
+        scene.set_motion_theme(eui::MotionTheme {
+            reduced_motion: true,
+            ..Default::default()
+        });
+        scene.with_widget_mut_preserving_structure(display, |widget| {
+            let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+            assert!(collapse.set_expanded("display", true));
+        });
+        let viewport = scene.root().bounds().size();
+        scene.update(
+            viewport,
+            eui::UiInput {
+                delta_seconds: 1.,
+                ..Default::default()
+            },
+        );
+        scene.set_motion_theme(prev_motion);
         capture(
             &mut app,
             &ctx,
@@ -889,20 +894,25 @@ fn capture_scene_viewport_environment_gpu() {
             true,
         )
         .await;
-        app.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(display, |widget| {
-                let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
-                assert!(collapse.set_expanded("display", false));
-                collapse.update_frame(
-                    1.,
-                    eui::MotionTheme {
-                        reduced_motion: true,
-                        ..Default::default()
-                    },
-                );
-            });
+        let scene = app.declarative.runtime_mut().scene_mut();
+        let prev_motion = scene.motion_theme();
+        scene.set_motion_theme(eui::MotionTheme {
+            reduced_motion: true,
+            ..Default::default()
+        });
+        scene.with_widget_mut_preserving_structure(display, |widget| {
+            let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+            assert!(collapse.set_expanded("display", false));
+        });
+        let viewport = scene.root().bounds().size();
+        scene.update(
+            viewport,
+            eui::UiInput {
+                delta_seconds: 1.,
+                ..Default::default()
+            },
+        );
+        scene.set_motion_theme(prev_motion);
         use eui_components::ImageViewportGestureAction as G;
         let point = app
             .editor_documents

@@ -6,7 +6,7 @@ impl ProjectBrowser {
         source_id: &str,
         values: &[(ProjectBrowserAssetTemplate, Option<String>)],
     ) -> bool {
-        self.creation_availability
+        self.model.creation_availability
             .get(source_id)
             .is_some_and(|current| {
                 current.len() == values.len()
@@ -22,19 +22,19 @@ impl ProjectBrowser {
         values: Vec<(ProjectBrowserAssetTemplate, Option<String>)>,
     ) {
         let next: BTreeMap<_, _> = values.into_iter().collect();
-        if self.creation_availability.get(source_id) == Some(&next) {
+        if self.model.creation_availability.get(source_id) == Some(&next) {
             return;
         }
-        self.creation_availability
+        self.model.creation_availability
             .insert(source_id.to_owned(), next);
         if self
-            .context_target
+            .context.target
             .as_ref()
             .is_some_and(|target| target.source_id == source_id)
         {
-            self.context_menu.set_visible(false);
-            self.context_target = None;
-            self.context_entries.clear();
+            self.context.menu.set_visible(false);
+            self.context.target = None;
+            self.context.entries.clear();
         }
         self.dirty = true;
     }
@@ -43,7 +43,7 @@ impl ProjectBrowser {
         source_id: &str,
         template: ProjectBrowserAssetTemplate,
     ) -> Option<&str> {
-        self.creation_availability
+        self.model.creation_availability
             .get(source_id)
             .and_then(|states| {
                 states
@@ -60,22 +60,22 @@ impl ProjectBrowser {
         host_generation: u64,
     ) {
         let next = label.map(|label| (label.to_owned(), host_generation));
-        if self.file_manager_hosts.get(source_id) == next.as_ref() {
+        if self.model.file_manager_hosts.get(source_id) == next.as_ref() {
             return;
         }
         if let Some(next) = next {
-            self.file_manager_hosts.insert(source_id.to_owned(), next);
+            self.model.file_manager_hosts.insert(source_id.to_owned(), next);
         } else {
-            self.file_manager_hosts.remove(source_id);
+            self.model.file_manager_hosts.remove(source_id);
         }
         if self
-            .context_target
+            .context.target
             .as_ref()
             .is_some_and(|target| target.source_id == source_id)
         {
-            self.context_target = None;
-            self.context_entries.clear();
-            self.context_menu.set_visible(false);
+            self.context.target = None;
+            self.context.entries.clear();
+            self.context.menu.set_visible(false);
         }
         self.dirty = true;
     }
@@ -84,8 +84,8 @@ impl ProjectBrowser {
         &self,
         target: &ProjectBrowserEntryRef,
     ) -> Option<ProjectBrowserAction> {
-        let (_, host_generation) = self.file_manager_hosts.get(&target.source_id)?;
-        let source = self.sources.get(&target.source_id)?;
+        let (_, host_generation) = self.model.file_manager_hosts.get(&target.source_id)?;
+        let source = self.model.sources.get(&target.source_id)?;
         let item = source.items.get(&target.entry_key)?;
         if !source.source.capabilities.browse
             || !item.capabilities.select
@@ -113,11 +113,11 @@ impl ProjectBrowser {
         if !self.entry_can_mutate(&entry, |item| item.capabilities.rename) {
             return false;
         }
-        if self.rename_target.as_ref() == Some(&entry) {
+        if self.rename.target.as_ref() == Some(&entry) {
             return true;
         }
         let Some(label) = self
-            .sources
+            .model.sources
             .get(&entry.source_id)
             .and_then(|source| source.items.get(&entry.entry_key))
             .map(|item| item.label.clone())
@@ -126,28 +126,28 @@ impl ProjectBrowser {
         };
         self.finish_rename();
         self.cancel_drag();
-        self.rename_pane = self.rename_pane_for_entry(&entry);
-        self.rename_input.set_text(label);
-        self.rename_input.select_all();
-        self.rename_input.set_placeholder("输入新名称");
-        self.rename_target = Some(entry);
+        self.rename.pane = self.rename_pane_for_entry(&entry);
+        self.rename.input.set_text(label);
+        self.rename.input.select_all();
+        self.rename.input.set_placeholder("输入新名称");
+        self.rename.target = Some(entry);
         self.sync_rename_label_visibility();
         self.reveal_rename_target();
-        self.rename_was_focused = false;
+        self.rename.was_focused = false;
         self.layout_dirty = true;
         self.dirty = true;
         true
     }
 
     pub fn finish_rename(&mut self) {
-        self.rename_target = None;
+        self.rename.target = None;
         self.source_tree_mut().set_inline_edit_key(None);
         let assets = self.asset_view_mut();
         if assets.editing_key.take().is_some() {
             assets.dirty = true;
         }
-        self.rename_was_focused = false;
-        self.rename_input.set_text(String::new());
+        self.rename.was_focused = false;
+        self.rename.input.set_text(String::new());
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -157,15 +157,15 @@ impl ProjectBrowser {
     }
 
     pub fn rename_target(&self) -> Option<&ProjectBrowserEntryRef> {
-        self.rename_target.as_ref()
+        self.rename.target.as_ref()
     }
 
     pub fn rename_input_id(&self) -> WidgetId {
-        self.rename_input.id()
+        self.rename.input.id()
     }
 
     pub fn begin_selected_rename_action(&mut self) -> Option<ProjectBrowserAction> {
-        let entry = self.state.selected_entry.clone()?;
+        let entry = self.model.state.selected_entry.clone()?;
         let key = entry.entry_key.clone();
         self.begin_rename(entry.clone())
             .then_some(ProjectBrowserAction::Explorer {
@@ -187,7 +187,7 @@ impl ProjectBrowser {
     }
 
     pub fn request_selected_delete_action(&mut self) -> Option<ProjectBrowserAction> {
-        let entry = self.state.selected_entry.clone()?;
+        let entry = self.model.state.selected_entry.clone()?;
         if !self.entry_can_mutate(&entry, |item| item.capabilities.delete) {
             return None;
         }
@@ -200,21 +200,21 @@ impl ProjectBrowser {
     }
 
     pub fn begin_drag(&mut self) -> bool {
-        if self.state.selected_entries.len() > crate::project_drag::MAX_DRAG_ENTRIES {
+        if self.model.state.selected_entries.len() > crate::project_drag::MAX_DRAG_ENTRIES {
             self.cancel_drag();
             return false;
         }
-        let entries = if self.state.selected_entries.is_empty() {
-            self.state.selected_entry.clone().into_iter().collect()
+        let entries = if self.model.state.selected_entries.is_empty() {
+            self.model.state.selected_entry.clone().into_iter().collect()
         } else {
-            self.state.selected_entries.clone()
+            self.model.state.selected_entries.clone()
         };
         let Some(source_id) = entries.first().map(|entry| entry.source_id.as_str()) else {
-            self.drag.entries.clear();
+            self.drag_state.drag.entries.clear();
             return false;
         };
-        let Some(source) = self.sources.get(source_id) else {
-            self.drag.entries.clear();
+        let Some(source) = self.model.sources.get(source_id) else {
+            self.drag_state.drag.entries.clear();
             return false;
         };
         let allowed = source.source.capabilities.browse
@@ -223,28 +223,28 @@ impl ProjectBrowser {
                 .iter()
                 .all(|entry| entry.source_id == source_id && self.valid_entry(entry));
         if !allowed {
-            self.drag.entries.clear();
+            self.drag_state.drag.entries.clear();
             return false;
         }
-        self.drag.begin(entries)
+        self.drag_state.drag.begin(entries)
     }
 
     pub fn cancel_drag(&mut self) {
-        self.drag.cancel();
+        self.drag_state.drag.cancel();
         self.source_tree_mut().cancel_pointer_interaction();
         self.asset_view_mut().pressed_index = None;
         self.asset_view_mut().last_click = None;
-        self.internal_drag_target = None;
-        self.external_drag_target = None;
+        self.drag_state.internal_target = None;
+        self.drag_state.external_target = None;
         self.dirty = true;
     }
 
     pub fn drag_payload(&self) -> &[ProjectBrowserEntryRef] {
-        &self.drag.entries
+        &self.drag_state.drag.entries
     }
 
     pub fn drag_source(&self) -> Option<&ProjectBrowserSource> {
-        let source_id = &self.drag.entries.first()?.source_id;
+        let source_id = &self.drag_state.drag.entries.first()?.source_id;
         self.source(source_id)
     }
 
@@ -253,18 +253,18 @@ impl ProjectBrowser {
         destination_key: impl Into<String>,
         copy: bool,
     ) -> Option<ProjectBrowserAction> {
-        let location = self.state.current_location.as_ref()?;
-        let source = self.sources.get(&location.source_id)?;
+        let location = self.model.state.current_location.as_ref()?;
+        let source = self.model.sources.get(&location.source_id)?;
         if !source.source.capabilities.browse
             || !source.source.capabilities.mutate
-            || self.drag.entries.is_empty()
+            || self.drag_state.drag.entries.is_empty()
             || self
-                .drag
+                .drag_state.drag
                 .entries
                 .iter()
                 .any(|entry| !self.drag_entry_valid(entry))
             || self
-                .drag
+                .drag_state.drag
                 .entries
                 .iter()
                 .any(|entry| entry.source_id != location.source_id)
@@ -279,13 +279,13 @@ impl ProjectBrowser {
         ) {
             return None;
         }
-        if self.drag.entries.iter().any(|entry| {
+        if self.drag_state.drag.entries.iter().any(|entry| {
             entry.entry_key == destination_key
                 || is_descendant_of(&source.items, &destination_key, &entry.entry_key)
         }) {
             return None;
         }
-        let keys = std::mem::take(&mut self.drag.entries)
+        let keys = std::mem::take(&mut self.drag_state.drag.entries)
             .into_iter()
             .map(|entry| entry.entry_key)
             .collect();
@@ -303,8 +303,8 @@ impl ProjectBrowser {
         &self,
         files: Vec<ProjectExplorerImportFile>,
     ) -> Option<ProjectBrowserAction> {
-        let location = self.state.current_location.as_ref()?;
-        let source = self.sources.get(&location.source_id)?;
+        let location = self.model.state.current_location.as_ref()?;
+        let source = self.model.sources.get(&location.source_id)?;
         (source.source.capabilities.browse
             && source.source.capabilities.import
             && !files.is_empty())
@@ -320,12 +320,12 @@ impl ProjectBrowser {
     pub(super) fn wrap_explorer(&self, action: ProjectExplorerAction) -> ProjectBrowserAction {
         ProjectBrowserAction::Explorer {
             source_id: self
-                .state
+                .model.state
                 .selected_entry
                 .as_ref()
                 .map(|entry| entry.source_id.clone())
                 .or_else(|| {
-                    self.state
+                    self.model.state
                         .current_location
                         .as_ref()
                         .map(|location| location.source_id.clone())
@@ -337,7 +337,7 @@ impl ProjectBrowser {
 
     pub fn actions_from_ui(&mut self, action: &UiAction) -> Vec<ProjectBrowserAction> {
         if action.source == self.id {
-            let index = self.drag.pending.iter().position(|pending| {
+            let index = self.drag_state.drag.pending.iter().position(|pending| {
                 matches!((pending, action.kind, &action.value),
                     (ProjectBrowserAction::Explorer { action: ProjectExplorerAction::DropEntries { .. }, .. }, UiActionKind::Moved,
                         UiActionValue::Text(value)) if value == "browser_drop")
@@ -346,7 +346,7 @@ impl ProjectBrowser {
                         UiActionValue::Text(value)) if value == "browser_external_drop")
             });
             if let Some(index) = index {
-                return self.drag.pending.remove(index).into_iter().collect();
+                return self.drag_state.drag.pending.remove(index).into_iter().collect();
             }
         }
         self.intent_from_ui(action)
@@ -358,7 +358,7 @@ impl ProjectBrowser {
         &self,
         target: &ProjectBrowserEntryRef,
     ) -> Option<ProjectBrowserEntryRef> {
-        let source = self.sources.get(&target.source_id)?;
+        let source = self.model.sources.get(&target.source_id)?;
         if !source.source.capabilities.browse
             || !source.source.capabilities.mutate
             || !source.source.capabilities.import
@@ -389,7 +389,7 @@ impl ProjectBrowser {
         &self,
         target: &ProjectBrowserEntryRef,
     ) -> Option<ProjectBrowserEntryRef> {
-        let source = self.sources.get(&target.source_id)?;
+        let source = self.model.sources.get(&target.source_id)?;
         if !source.source.capabilities.browse || !source.source.capabilities.mutate {
             return None;
         }
@@ -422,7 +422,7 @@ impl ProjectBrowser {
         if entries.len() > crate::project_drag::MAX_DRAG_ENTRIES {
             return false;
         }
-        let Some(source) = self.sources.get(&first.source_id) else {
+        let Some(source) = self.model.sources.get(&first.source_id) else {
             return false;
         };
         source.source.capabilities.browse
@@ -440,16 +440,16 @@ impl ProjectBrowser {
     }
 
     pub(super) fn open_context_menu(&mut self, target: ProjectBrowserEntryRef, position: Vec2) {
-        self.context_entries = if self.state.selected_entries.contains(&target) {
-            self.state.selected_entries.clone()
+        self.context.entries = if self.model.state.selected_entries.contains(&target) {
+            self.model.state.selected_entries.clone()
         } else {
             vec![target.clone()]
         };
         let package_import_enabled = self.package_import_destination(&target).is_some();
         let create_enabled = self.creation_destination(&target).is_some();
-        let package_export_enabled = self.package_export_allowed(&self.context_entries);
+        let package_export_enabled = self.package_export_allowed(&self.context.entries);
         let (import_enabled, rename_enabled, delete_enabled) = self
-            .sources
+            .model.sources
             .get(&target.source_id)
             .and_then(|source| {
                 source.items.get(&target.entry_key).map(|item| {
@@ -467,21 +467,21 @@ impl ProjectBrowser {
         // Only directories offer a 3D import action. Preserve the menu item identity so an
         // action cannot be mistaken for another entry when the menu is rebuilt.
         let mut import_item = ContextMenuItem::new("导入 3D 资源…");
-        import_item.id = self.context_import_3d;
+        import_item.id = self.context.import_3d;
         let mut package_import_item = ContextMenuItem::new("导入资源包…");
-        package_import_item.id = self.context_import_package;
+        package_import_item.id = self.context.import_package;
         package_import_item.enabled = package_import_enabled;
         let mut package_export_item = ContextMenuItem::new("导出资源包…");
-        package_export_item.id = self.context_export_package;
+        package_export_item.id = self.context.export_package;
         package_export_item.enabled = package_export_enabled;
         let mut rename_item = ContextMenuItem::new("重命名");
-        rename_item.id = self.context_rename;
+        rename_item.id = self.context.rename;
         let mut delete_item = ContextMenuItem::new("删除");
-        delete_item.id = self.context_delete;
+        delete_item.id = self.context.delete;
         let mut menu_items = Vec::new();
         let children = ProjectBrowserAssetTemplate::ALL
             .into_iter()
-            .zip(self.context_create_items)
+            .zip(self.context.create_items)
             .map(|(template, id)| {
                 let reason = self.creation_disabled_reason(&target.source_id, template);
                 let mut item = ContextMenuItem::new(reason.map_or_else(
@@ -511,11 +511,11 @@ impl ProjectBrowser {
             });
         let mut folder = ContextMenuItem::new("创建目录")
             .with_icon_ref(item_kind_icon(&ProjectExplorerItemKind::Folder));
-        folder.id = self.context_create_folder;
+        folder.id = self.context.create_folder;
         folder.enabled = create_enabled;
         let children = children.chain(std::iter::once(folder));
         let mut create = ContextMenuItem::new("创建").with_children(children);
-        create.id = self.context_create;
+        create.id = self.context.create;
         create.enabled = create_enabled;
         menu_items.push(create);
         if import_enabled {
@@ -524,30 +524,30 @@ impl ProjectBrowser {
         menu_items.push(package_import_item);
         menu_items.push(package_export_item);
         if self.file_manager_action(&target).is_some() {
-            let (label, _) = &self.file_manager_hosts[&target.source_id];
+            let (label, _) = &self.model.file_manager_hosts[&target.source_id];
             let mut reveal = ContextMenuItem::new(label.clone());
-            reveal.id = self.context_reveal;
+            reveal.id = self.context.reveal;
             menu_items.push(reveal);
         }
         menu_items.push(rename_item);
         menu_items.push(delete_item);
         for item in &mut menu_items {
-            if item.id == self.context_import_3d {
+            if item.id == self.context.import_3d {
                 item.enabled = import_enabled;
-            } else if item.id == self.context_rename {
+            } else if item.id == self.context.rename {
                 item.enabled = rename_enabled;
-            } else if item.id == self.context_delete {
+            } else if item.id == self.context.delete {
                 item.enabled = delete_enabled;
             }
         }
         // 先验证同一棵候选树，再开启新的菜单会话；失败不保留可执行的旧目标。
-        let valid = self.context_menu.set_items(menu_items).is_ok();
-        if valid && self.context_menu.open_at(position, self.bounds) {
-            self.context_target = Some(target);
+        let valid = self.context.menu.set_items(menu_items).is_ok();
+        if valid && self.context.menu.open_at(position, self.geometry.bounds) {
+            self.context.target = Some(target);
         } else {
-            self.context_menu.set_visible(false);
-            self.context_target = None;
-            self.context_entries.clear();
+            self.context.menu.set_visible(false);
+            self.context.target = None;
+            self.context.entries.clear();
         }
         self.dirty = true;
     }

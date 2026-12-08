@@ -1301,23 +1301,8 @@ impl Widget for LogView {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::List).with_label(format!(
-            "Log output, {} visible rows",
-            self.filtered_count()
-        ))
-    }
-
     fn preferred_size(&self) -> Vec2 {
         self.body().preferred_size()
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
-    }
-
-    fn layout_support(&self) -> eui::LayoutSupport {
-        eui::LayoutSupport::Slot
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1340,10 +1325,6 @@ impl Widget for LogView {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.render_widget(&self.scroll);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.scroll.is_dirty()
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -1379,8 +1360,10 @@ impl Widget for LogView {
             return;
         }
         match &event.kind {
-            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
-            }
+            UiEventKind::Zoom { .. }
+            | UiEventKind::KeyState { .. }
+            | UiEventKind::Modifiers(_)
+            | UiEventKind::Frame { .. } => {}
             UiEventKind::Focus(focus) => {
                 let focus_visible =
                     focus.kind == UiFocusEventKind::In && focus.origin == FocusOrigin::Keyboard;
@@ -1417,6 +1400,29 @@ impl Widget for LogView {
             | UiEventKind::Ime(_)
             | UiEventKind::FocusNavigation(_) => {}
         }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: eui::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for LogView {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::List).with_label(format!(
+            "Log output, {} visible rows",
+            self.filtered_count()
+        ))
     }
 }
 
@@ -1622,10 +1628,6 @@ impl Widget for LogBody {
         );
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1716,6 +1718,7 @@ impl Widget for LogBody {
 
 #[cfg(test)]
 mod tests {
+    use eui::WidgetExt;
     use super::*;
     use eui::{FontAtlas, PointerEvent, TextEditState, UiInput, UiScene};
 

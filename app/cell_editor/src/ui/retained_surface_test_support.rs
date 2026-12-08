@@ -19,34 +19,19 @@ impl Widget for Probe {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(100., 100.)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        if self.debt.get() == WidgetInvalidation::Layout {
-            self.debt.set(WidgetInvalidation::Paint);
-        }
     }
     fn render(&self, renderer: &mut eui::Renderer) {
         renderer.draw_rect(self.bounds, Some(math::Color32::white()), None);
         self.paints.set(self.paints.get() + 1);
         self.debt.set(WidgetInvalidation::Clean);
     }
-    fn is_dirty(&self) -> bool {
-        self.debt.get().needs_paint()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.debt.get()
     }
     // Like a Blueprint epoch, a retained paint is acknowledged only by render.
     fn mark_clean(&mut self) {}
-    fn is_focusable(&self) -> bool {
-        true
-    }
     fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
         if let eui::UiEventKind::Pointer(pointer) = &event.kind {
             match pointer.kind {
@@ -67,6 +52,28 @@ impl Widget for Probe {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: eui::layout::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for Probe {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        if self.debt.get() == WidgetInvalidation::Layout {
+            self.debt.set(WidgetInvalidation::Paint);
+        }
     }
 }
 pub(super) fn exercise(make: impl FnOnce(WidgetRef, WidgetRef) -> (WidgetRef, Box<dyn Fn(bool)>)) {

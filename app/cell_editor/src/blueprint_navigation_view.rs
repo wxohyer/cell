@@ -35,12 +35,6 @@ impl Widget for BlueprintNavigationView {
     fn preferred_size(&self) -> Vec2 {
         self.canvas.preferred_size()
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.layout(rect.min, rect.size());
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + size);
         let height = 32_f32.min(size.y.max(0.));
@@ -70,6 +64,47 @@ impl Widget for BlueprintNavigationView {
         visit(&mut self.open);
         visit(self.canvas.as_mut());
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // The scene visits child invalidations independently. A panned canvas
+        // changes paint, not this chrome's preferred size or arranged slot.
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for BlueprintNavigationView {
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(3)
     }
@@ -89,30 +124,11 @@ impl Widget for BlueprintNavigationView {
             _ => None,
         }
     }
-    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
-        eui::HitTestBehavior::ChildrenOnly
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.breadcrumb.is_dirty() || self.open.is_dirty() || self.canvas.is_dirty()
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        // The scene visits child invalidations independently. A panned canvas
-        // changes paint, not this chrome's preferred size or arranged slot.
-        if self.dirty {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.visit_children_mut(&mut |child| child.mark_clean());
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+}
+
+impl eui::WidgetSurface for BlueprintNavigationView {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
     }
 }
 
@@ -140,9 +156,6 @@ mod tests {
             self.bounds = Rect::from_min_max(origin, origin + size);
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            self.dirty.get()
-        }
         fn invalidation(&self) -> eui::WidgetInvalidation {
             if self.dirty.get() {
                 eui::WidgetInvalidation::Paint

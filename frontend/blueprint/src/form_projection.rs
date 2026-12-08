@@ -1,4 +1,5 @@
 //! 取得可变 Scene 租约前先比较保留控件；无条件可变访问即使调用静默 setter 仍会使 Scene 失效。
+use eui::WidgetExt;
 use eui::{
     ActivationFocusPolicy, Button, Label, Select, SelectOption, TextInput, UiScene, Widget,
     WidgetId,

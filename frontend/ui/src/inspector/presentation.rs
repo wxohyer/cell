@@ -1,3 +1,4 @@
+use eui::WidgetExt;
 use super::*;
 
 #[derive(Default)]

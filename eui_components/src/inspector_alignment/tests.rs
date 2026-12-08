@@ -124,30 +124,49 @@ fn axis_projection_uses_physical_icons_or_neutral_labels_and_preserves_item_iden
 fn axis_change_and_disable_retire_pointer_candidate() {
     for disable in [false, true] {
         let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
-        widget.layout(Vec2::ZERO, SIZE);
         widget.set_selected(Some(AlignmentChoice::Start));
-        let b = widget
-            .control
-            .segment_bounds(widget.control.segments()[2].id)
+        let id = widget.id();
+        let mut scene = UiScene::new(widget);
+        scene.update(SIZE, eui::UiInput::default());
+        let point = scene
+            .with_widget(id, |w| {
+                let widget = w.as_any().downcast_ref::<AlignmentStripWidget>().unwrap();
+                let b = widget
+                    .control
+                    .segment_bounds(widget.control.segments()[2].id)
+                    .unwrap();
+                (b.min + b.max) * 0.5
+            })
             .unwrap();
-        let point = (b.min + b.max) * 0.5;
-        let state = |pressed, released| EventState {
+        let input = |pressed, released| eui::UiInput {
             pointer: Some(eui::PointerState {
                 position: point,
                 pressed,
                 released,
             }),
+            pointer_pressed: pressed,
             ..Default::default()
         };
-        widget.apply_event_state(state(true, false), 0., MotionTheme::default());
-        if disable {
-            widget.set_enabled(false);
-        } else {
-            widget.set_axis(AlignmentAxis::Vertical);
-        }
-        let update = widget.apply_event_state(state(false, true), 0., MotionTheme::default());
-        assert!(update.actions.is_empty());
-        assert_eq!(widget.selected(), Some(AlignmentChoice::Start));
+        scene.update(SIZE, input(true, false));
+        scene.with_widget_mut_preserving_structure(id, |w| {
+            let widget = w.as_any_mut().downcast_mut::<AlignmentStripWidget>().unwrap();
+            if disable {
+                widget.set_enabled(false);
+            } else {
+                widget.set_axis(AlignmentAxis::Vertical);
+            }
+        });
+        let frame = scene.update(SIZE, input(false, true));
+        assert!(frame.actions.is_empty());
+        assert_eq!(
+            scene.with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<AlignmentStripWidget>()
+                    .unwrap()
+                    .selected()
+            }),
+            Some(Some(AlignmentChoice::Start))
+        );
     }
 }
 

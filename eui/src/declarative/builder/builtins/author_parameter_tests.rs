@@ -1,3 +1,4 @@
+use crate::widgets::widget::BoundedSemanticsWidget;
 use super::super::*;
 
 fn build(source: &str) -> Result<BuildOutput, DeclarativeError> {

@@ -1,5 +1,6 @@
 //! 单时间字段。TextInput 拥有文本编辑／IME／剪贴板状态；
 //! 此组合控件只拥有已提交时间、可取消草稿和现有 Scene 弹层。
+use crate::widgets::widget::WidgetExt;
 mod format;
 mod rules;
 pub use super::text_input::{
@@ -15,7 +16,6 @@ use super::{
 };
 use crate::{
     frame::Shadow,
-    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -1318,112 +1318,17 @@ impl Widget for TimePicker {
         self.update_popup_bounds();
         self.layout_dirty = false;
     }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
-        let mut size = self.preferred_size();
-        size.x = input.known_outer_size[0].unwrap_or(size.x);
-        size.y = input.known_outer_size[1].unwrap_or(size.y);
-        input.constraints.constrain(size)
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.sync_input_style();
-        self.input.arrange_in_slot(rect);
-        self.update_popup_bounds();
-        self.layout_dirty = false;
-    }
     fn bounds(&self) -> Rect {
         self.input.bounds()
     }
     fn render(&self, renderer: &mut Renderer) {
         renderer.render_widget(&self.input);
     }
-    fn is_enabled(&self) -> bool {
-        self.input.is_enabled()
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::ComboBox,
-            label: Some(self.placeholder.clone()),
-            value: Some(self.formatted_value()),
-            expanded: Some(self.open),
-            ..Default::default()
-        }
-    }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         v(&self.input);
     }
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(&mut self.input);
-    }
-    fn apply_event_state(
-        &mut self,
-        state: EventState,
-        _delta: f32,
-        _motion: MotionTheme,
-    ) -> WidgetUpdate {
-        self.interaction_update(state)
-    }
-    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
-        if source == self.input.id() {
-            self.sync_edited_text();
-        }
-        WidgetUpdate::default()
-    }
-    fn descendant_semantics_cleared(&mut self, source: WidgetId) -> WidgetUpdate {
-        if source == self.input.id() {
-            self.clear_value()
-        } else {
-            WidgetUpdate::default()
-        }
-    }
-    fn retire_text_edit_session(&mut self, suppress: bool) {
-        self.open = false;
-        self.cancel_session();
-        self.input.retire_edit_session(suppress);
-        self.update_popup_bounds();
-    }
-    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
-        self.open.then(|| {
-            let descriptor = super::overlay::OverlayDescriptor::popup(
-                super::overlay::OverlayKind::TimePicker,
-                self.popup_bounds,
-            );
-            descriptor
-        })
-    }
-    fn overlay_trigger_bounds(&self) -> Option<Rect> {
-        Some(self.input.bounds())
-    }
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        self.set_available_bounds(viewport);
-    }
-    fn dismiss_overlay(
-        &mut self,
-        reason: super::overlay::OverlayDismissReason,
-    ) -> Option<WidgetUpdate> {
-        if !self.open {
-            return None;
-        }
-        Some(self.close_with(
-            !self.need_confirm && reason == super::overlay::OverlayDismissReason::OutsidePointer,
-        ))
-    }
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        render_time_picker_popup(self, renderer);
-    }
-    fn accepts_wheel_input_at(&self, p: Vec2) -> bool {
-        self.open
-            && self.is_enabled()
-            && self
-                .visible_columns()
-                .iter()
-                .enumerate()
-                .any(|(i, _)| rect_contains(self.column_rect(i), p))
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.input.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty || self.input.invalidation().needs_layout() {
@@ -1438,9 +1343,6 @@ impl Widget for TimePicker {
         self.dirty = false;
         self.layout_dirty = false;
         self.input.mark_clean();
-    }
-    fn needs_frame(&self) -> bool {
-        self.input.needs_frame()
     }
     fn apply_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
@@ -1671,6 +1573,128 @@ impl Widget for TimePicker {
             }
             _ => {}
         }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            enabled: self.input.is_enabled(),
+            needs_frame: self.input.needs_frame(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for TimePicker {
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.open.then(|| {
+            let descriptor = super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::TimePicker,
+                self.popup_bounds,
+            );
+            descriptor
+        })
+    }
+    fn overlay_trigger_bounds(&self) -> Option<Rect> {
+        Some(self.input.bounds())
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+    fn dismiss_overlay(
+        &mut self,
+        reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        Some(self.close_with(
+            !self.need_confirm && reason == super::overlay::OverlayDismissReason::OutsidePointer,
+        ))
+    }
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_time_picker_popup(self, renderer);
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for TimePicker {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source == self.input.id() {
+            self.sync_edited_text();
+        }
+        WidgetUpdate::default()
+    }
+    fn descendant_semantics_cleared(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source == self.input.id() {
+            self.clear_value()
+        } else {
+            WidgetUpdate::default()
+        }
+    }
+    fn retire_text_edit_session(&mut self, suppress: bool) {
+        self.open = false;
+        self.cancel_session();
+        self.input.retire_edit_session(suppress);
+        self.update_popup_bounds();
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for TimePicker {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            label: Some(self.placeholder.clone()),
+            value: Some(self.formatted_value()),
+            expanded: Some(self.open),
+            ..Default::default()
+        }
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for TimePicker {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.sync_input_style();
+        self.input.arrange_in_slot(rect);
+        self.update_popup_bounds();
+        self.layout_dirty = false;
+    }
+    fn accepts_wheel_input_at(&self, p: Vec2) -> bool {
+        self.open
+            && self.is_enabled()
+            && self
+                .visible_columns()
+                .iter()
+                .enumerate()
+                .any(|(i, _)| rect_contains(self.column_rect(i), p))
     }
 }
 

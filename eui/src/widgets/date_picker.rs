@@ -1,5 +1,6 @@
 //! 日期选择框：输入框与单月日历浮层。
 
+use crate::widgets::widget::WidgetExt;
 mod events;
 mod interaction;
 mod paint;
@@ -647,140 +648,17 @@ impl DatePicker {
 
 impl Widget for DatePicker {
     fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        if let crate::UiEventKind::Frame { delta_seconds } = &event.kind {
+            if ctx.phase() == crate::UiEventPhase::Target {
+                let update = self.input.update_frame(*delta_seconds, ctx.motion_theme());
+                ctx.apply_widget_update(update);
+            }
+            return;
+        }
         self.routed_event(ctx, event);
     }
-    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
-        self.input.clipboard_snapshot()
-    }
-    fn retire_text_edit_session(&mut self, suppress: bool) {
-        self.input.retire_text_edit_session(suppress);
-        self.sync_input();
-    }
-    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
-        if edit.target.widget != self.id || !self.enabled || self.input_read_only {
-            return None;
-        }
-        let mut edit = edit.clone();
-        edit.target.widget = self.input.id();
-        let mut update = self.input.apply_clipboard_edit(&edit)?;
-        self.input_dirty |= !update.actions.is_empty();
-        update.actions.clear();
-        self.dirty = true;
-        Some(update)
-    }
-    fn ime_cursor_rect(&self) -> Option<Rect> {
-        self.input.ime_cursor_rect()
-    }
-    fn needs_frame(&self) -> bool {
-        self.input.needs_frame()
-    }
-    fn update_frame(&mut self, dt: f32, motion: MotionTheme) -> WidgetUpdate {
-        self.input.update_frame(dt, motion)
-    }
-
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = DatePicker::update_interaction(self, interaction);
-        let mut update = WidgetUpdate::default();
-        if let Some(action) = self.action(event) {
-            update.actions.push(action);
-        }
-        update
-    }
-
-    fn is_focusable(&self) -> bool {
-        self.enabled
-    }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("built-in date picker semantics")
-    }
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::ComboBox,
-            label: Some(budget.copy_text(&self.placeholder)?),
-            value: Some(budget.copy_text(self.input.text())?),
-            expanded: Some(self.open),
-            actions: if self.enabled {
-                vec![
-                    crate::SemanticsActionKind::Activate,
-                    crate::SemanticsActionKind::Expand,
-                    crate::SemanticsActionKind::Collapse,
-                    crate::SemanticsActionKind::SetValue,
-                ]
-            } else {
-                Vec::new()
-            },
-            ..WidgetSemantics::default()
-        })
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if target != self.id {
-            return None;
-        }
-        if !self.enabled {
-            return Some(WidgetUpdate::default());
-        }
-        let result = match action {
-            crate::SemanticsAction::Activate => {
-                self.set_open(!self.open);
-                if self.open {
-                    DatePickerEvent::Opened
-                } else {
-                    DatePickerEvent::Closed
-                }
-            }
-            crate::SemanticsAction::Expand if !self.open => {
-                self.set_open(true);
-                DatePickerEvent::Opened
-            }
-            crate::SemanticsAction::Collapse if self.open => {
-                self.set_open(false);
-                DatePickerEvent::Closed
-            }
-            crate::SemanticsAction::SetValue(text)
-                if text.is_empty() && self.allow_clear && self.value.is_some() =>
-            {
-                self.set_value(None);
-                self.set_open(false);
-                DatePickerEvent::Cleared
-            }
-            crate::SemanticsAction::SetValue(text) => {
-                let date = self.parse_text(text).filter(|v| self.date_is_enabled(*v))?;
-                // 语义设置值与输入 Enter 一样，属于显式确认。
-                self.draft = Some(date);
-                self.input_dirty = false;
-                self.confirm()
-            }
-            _ => return Some(WidgetUpdate::default()),
-        };
-        Some(WidgetUpdate {
-            actions: self.action(result).into_iter().collect(),
-            ..Default::default()
-        })
     }
     fn preferred_size(&self) -> Vec2 {
         self.style.size
@@ -872,6 +750,63 @@ impl Widget for DatePicker {
         }
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    /// 合并内部编辑器的失效，防止字体或尺寸变化被降为纯绘制更新。
+    fn invalidation(&self) -> super::widget::WidgetInvalidation {
+        let input = self.input.invalidation();
+        if self.layout_dirty || input.needs_layout() {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty || input.needs_paint() {
+            super::widget::WidgetInvalidation::Paint
+        } else {
+            super::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        self.input.mark_clean();
+    }
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(DatePickerStyle::from_theme(theme));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            needs_frame: self.input.needs_frame(),
+            enabled: self.enabled,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for DatePicker {
+
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(
@@ -899,36 +834,112 @@ impl Widget for DatePicker {
     fn render_overlay(&self, renderer: &mut Renderer) {
         render_date_picker_popup(self, renderer);
     }
+}
 
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
+impl crate::widgets::widget::ClipboardWidget for DatePicker {
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        self.input.clipboard_snapshot()
     }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn retire_text_edit_session(&mut self, suppress: bool) {
+        self.input.retire_text_edit_session(suppress);
+        self.sync_input();
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.input.is_dirty()
-    }
-    /// 合并内部编辑器的失效，防止字体或尺寸变化被降为纯绘制更新。
-    fn invalidation(&self) -> super::widget::WidgetInvalidation {
-        let input = self.input.invalidation();
-        if self.layout_dirty || input.needs_layout() {
-            crate::WidgetInvalidation::Layout
-        } else if self.dirty || input.needs_paint() {
-            super::widget::WidgetInvalidation::Paint
-        } else {
-            super::widget::WidgetInvalidation::Clean
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        if edit.target.widget != self.id || !self.enabled || self.input_read_only {
+            return None;
         }
+        let mut edit = edit.clone();
+        edit.target.widget = self.input.id();
+        let mut update = self.input.apply_clipboard_edit(&edit)?;
+        self.input_dirty |= !update.actions.is_empty();
+        update.actions.clear();
+        self.dirty = true;
+        Some(update)
     }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        self.input.mark_clean();
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        self.input.ime_cursor_rect()
     }
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(DatePickerStyle::from_theme(theme));
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for DatePicker {
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("built-in date picker semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            label: Some(budget.copy_text(&self.placeholder)?),
+            value: Some(budget.copy_text(self.input.text())?),
+            expanded: Some(self.open),
+            actions: if self.enabled {
+                vec![
+                    crate::SemanticsActionKind::Activate,
+                    crate::SemanticsActionKind::Expand,
+                    crate::SemanticsActionKind::Collapse,
+                    crate::SemanticsActionKind::SetValue,
+                ]
+            } else {
+                Vec::new()
+            },
+            ..WidgetSemantics::default()
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id {
+            return None;
         }
+        if !self.enabled {
+            return Some(WidgetUpdate::default());
+        }
+        let result = match action {
+            crate::SemanticsAction::Activate => {
+                self.set_open(!self.open);
+                if self.open {
+                    DatePickerEvent::Opened
+                } else {
+                    DatePickerEvent::Closed
+                }
+            }
+            crate::SemanticsAction::Expand if !self.open => {
+                self.set_open(true);
+                DatePickerEvent::Opened
+            }
+            crate::SemanticsAction::Collapse if self.open => {
+                self.set_open(false);
+                DatePickerEvent::Closed
+            }
+            crate::SemanticsAction::SetValue(text)
+                if text.is_empty() && self.allow_clear && self.value.is_some() =>
+            {
+                self.set_value(None);
+                self.set_open(false);
+                DatePickerEvent::Cleared
+            }
+            crate::SemanticsAction::SetValue(text) => {
+                let date = self.parse_text(text).filter(|v| self.date_is_enabled(*v))?;
+                // 语义设置值与输入 Enter 一样，属于显式确认。
+                self.draft = Some(date);
+                self.input_dirty = false;
+                self.confirm()
+            }
+            _ => return Some(WidgetUpdate::default()),
+        };
+        Some(WidgetUpdate {
+            actions: self.action(result).into_iter().collect(),
+            ..Default::default()
+        })
     }
 }
 
@@ -1119,6 +1130,20 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl DatePicker {
+    pub(super) fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = DatePicker::update_interaction(self, interaction);
+        let mut update = WidgetUpdate::default();
+        if let Some(action) = self.action(event) {
+            update.actions.push(action);
+        }
+        update
+    }
+
     /// 应用日期字段最终样式，并同步内嵌输入；尺寸变化由下一次正式布局处理。
     fn apply_resolved_style(&mut self, style: DatePickerStyle) {
         if self.style == style {

@@ -1,7 +1,11 @@
+use eui::{OverlayWidget, WidgetSurface};
     use eui::{
-        Label, PointerState, SemanticsAction, SemanticsActionRequest, UiInput, UiRuntime, UiScene,
+        CursorIcon, IconRef, Label, OverlayKind, PointerEventKind, PointerState, SemanticsAction,
+        SemanticsActionRequest, UiActionKind, UiActionValue, UiInput, UiRuntime, UiScene,
+        UiSelectionKey,
     };
 
+    use super::layout::ViewDrag;
     use super::*;
 
     #[test]
@@ -116,7 +120,7 @@
                 .as_any()
                 .downcast_ref::<WorkbenchViewGrid>()
                 .unwrap();
-            (grid.splitters[0].visual.min + grid.splitters[0].visual.max) * 0.5
+            (grid.geometry.splitters[0].visual.min + grid.geometry.splitters[0].visual.max) * 0.5
         };
         let pane_center = |scene: &UiScene| {
             let split = scene
@@ -453,7 +457,7 @@
         let wrapper_id = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let group = &grid.model.groups[grid.group_index("right").unwrap()];
                 assert_eq!(
                     group.tabs.style().container.background,
                     Some(light.palette.canvas)
@@ -562,11 +566,11 @@
         assert!(grid.move_view("document", "right", 0));
         let (index, tab) = grid.view_location("document").unwrap();
         assert_eq!(
-            grid.view_icon_for_tab(&grid.groups[index].key, tab),
+            grid.view_icon_for_tab(&grid.model.groups[index].key, tab),
             Some(&icon)
         );
-        grid.view_drag = Some(ViewDrag {
-            group: grid.groups[index].key.clone(),
+        grid.gesture = ViewGridGestureState::DraggingView(ViewDrag {
+            group: grid.model.groups[index].key.clone(),
             tab,
             position: Vec2::new(400.0, 200.0),
         });
@@ -574,7 +578,7 @@
             IconRequestCollector::new(Rect::from_min_max(Vec2::ZERO, Vec2::new(800.0, 600.0)), 2.0);
         grid.collect_icon_requests(&mut requests);
         assert_eq!(requests.len(), 1);
-        grid.view_drag = None;
+        grid.gesture = ViewGridGestureState::Idle;
         let detached = grid.detach_view("document").unwrap();
         assert_eq!(detached.icon, Some(icon.clone()));
         assert_eq!(detached.content.id(), content_id);
@@ -582,7 +586,7 @@
         let mut other = WorkbenchViewGrid::new();
         assert!(other.add_group("other"));
         assert!(other.add_view("other", detached));
-        let page = &other.groups[0].tabs.pages()[0];
+        let page = &other.model.groups[0].tabs.pages()[0];
         assert_eq!(page.icon(), Some(&icon));
         assert_eq!(page.content().id(), content_id);
     }
@@ -699,7 +703,7 @@
             .scene()
             .with_widget(grid_id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let group = &grid.model.groups[grid.group_index("right").unwrap()];
                 (group.view_id("b").unwrap().as_uuid(), group.tabs.id())
             })
             .unwrap();
@@ -756,7 +760,7 @@
                 grid.add_view("right", view("next"));
                 grid.set_active_view("right", "b");
                 grid.set_active_view("main", "a");
-                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let group = &grid.model.groups[grid.group_index("right").unwrap()];
                 group.view_id("next").unwrap().as_uuid()
             })
             .unwrap();
@@ -808,7 +812,7 @@
         let position = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let group = &grid.model.groups[grid.group_index("right").unwrap()];
                 let rect = group.tabs.tab_bounds(group.view_id("b").unwrap()).unwrap();
                 (rect.min + rect.max) * 0.5
             })
@@ -883,7 +887,7 @@
         let (position, tab_id) = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let group = &grid.model.groups[grid.group_index("right").unwrap()];
                 let rect = group.tabs.tab_bounds(group.view_id("d").unwrap()).unwrap();
                 ((rect.min + rect.max) * 0.5, group.tabs.id())
             })
@@ -891,7 +895,7 @@
         let main_tabs = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                grid.groups[grid.group_index("main").unwrap()].tabs.id()
+                grid.model.groups[grid.group_index("main").unwrap()].tabs.id()
             })
             .unwrap();
         let mut runtime = UiRuntime::new(scene);
@@ -1003,7 +1007,7 @@
             Vec2::new(900.0, 600.0)
         );
         assert_eq!(grid.group_bounds("right").unwrap().size(), Vec2::ZERO);
-        assert!(grid.splitters.is_empty());
+        assert!(grid.geometry.splitters.is_empty());
         assert_eq!(visible_children, 1);
         assert_eq!(owned_children, 2);
 
@@ -1066,7 +1070,7 @@
         assert_eq!(grid.style().tabs.tab_corner_radii, CornerRadii::same(4.0));
         assert_eq!(grid.style().background, light.palette.canvas);
         assert_eq!(grid.style().drop_border, light.palette.accent);
-        assert!(grid.groups.iter().all(|group| {
+        assert!(grid.model.groups.iter().all(|group| {
             group.tabs.style().bar_background == light.palette.surface
                 && group.tabs.style().active_text_color == light.palette.text
         }));
@@ -1083,7 +1087,7 @@
                 .as_any()
                 .downcast_ref::<WorkbenchViewGrid>()
                 .unwrap();
-            (grid.splitters[0].hit.min + grid.splitters[0].hit.max) * 0.5
+            (grid.geometry.splitters[0].hit.min + grid.geometry.splitters[0].hit.max) * 0.5
         };
         scene.update(
             size,
@@ -1233,7 +1237,7 @@
         let (tab, target) = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let source = &grid.model.groups[grid.group_index("main").unwrap()];
                 let tab = source
                     .tabs
                     .tab_bounds(source.view_id("a").unwrap())
@@ -1301,7 +1305,7 @@
         let mut grid = two_group_grid();
         grid.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
         let (tabs_id, start) = {
-            let source = &grid.groups[grid.group_index("main").unwrap()];
+            let source = &grid.model.groups[grid.group_index("main").unwrap()];
             let tab = source
                 .tabs
                 .tab_bounds(source.view_id("a").unwrap())
@@ -1311,15 +1315,15 @@
         let target = grid.group_bounds("right").unwrap().max - Vec2::splat(4.0);
         grid.update_view_drag(tabs_id, PointerEventKind::Down, start, false);
         grid.update_view_drag(tabs_id, PointerEventKind::Move, target, false);
-        assert!(grid.drop_target.is_some());
+        assert!(grid.geometry.drop_target.is_some());
         let overlay = grid.overlay_descriptor().unwrap();
         assert_eq!(overlay.kind, OverlayKind::DragPreview);
         assert!(!overlay.portal);
 
         grid.cancel_interactions();
 
-        assert!(grid.drop_target.is_none());
-        assert!(grid.view_drag.is_none());
+        assert!(grid.geometry.drop_target.is_none());
+        assert!(!grid.gesture.is_dragging_view());
         assert_eq!(grid.group_count(), 2);
         assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
     }
@@ -1334,12 +1338,12 @@
         let (start, splitter) = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let source = &grid.model.groups[grid.group_index("main").unwrap()];
                 let tab = source
                     .tabs
                     .tab_bounds(source.view_id("a").unwrap())
                     .unwrap();
-                let splitter = grid.splitters[0].hit;
+                let splitter = grid.geometry.splitters[0].hit;
                 (
                     (tab.min + tab.max) * 0.5,
                     (splitter.min + splitter.max) * 0.5,
@@ -1363,7 +1367,7 @@
                 .as_any_mut()
                 .downcast_mut::<WorkbenchViewGrid>()
                 .unwrap();
-            grid.hovered_splitter = Some(grid.splitters[0].split_id);
+            grid.hovered_splitter = Some(grid.geometry.splitters[0].split_id);
         });
         let moved = scene.update(
             size,
@@ -1386,8 +1390,8 @@
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
                 (
-                    grid.view_drag.is_some(),
-                    grid.split_drag.is_some(),
+                    grid.gesture.is_dragging_view(),
+                    grid.gesture.is_dragging_splitter(),
                     grid.hovered_splitter.is_some(),
                 )
             })
@@ -1407,7 +1411,7 @@
         let (tab, target) = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let source = &grid.model.groups[grid.group_index("main").unwrap()];
                 let tab = source
                     .tabs
                     .tab_bounds(source.view_id("a").unwrap())
@@ -1496,7 +1500,7 @@
         let tab = scene
             .with_widget(id, |widget| {
                 let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
-                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let source = &grid.model.groups[grid.group_index("main").unwrap()];
                 let bounds = source
                     .tabs
                     .tab_bounds(source.view_id("a").unwrap())

@@ -1,4 +1,5 @@
 //! Width-constrained application-neutral toolbar body for floating editor tools.
+use eui::WidgetSurface;
 use eui::{Widget, WidgetId, WidgetRef};
 use math::{Rect, Vec2};
 pub struct EditToolbar {
@@ -43,20 +44,11 @@ impl Widget for EditToolbar {
             f32::INFINITY,
         )))
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
-    fn arrange_in_slot(&mut self, bounds: Rect) {
-        self.body.arrange_in_slot(bounds);
-    }
     fn render(&self, renderer: &mut eui::Renderer) {
         renderer.render_widget(self.body.as_ref());
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.body.is_dirty()
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.dirty {
@@ -83,6 +75,24 @@ impl Widget for EditToolbar {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for EditToolbar {
+    fn arrange_in_slot(&mut self, bounds: Rect) {
+        self.body.arrange_in_slot(bounds);
     }
 }
 

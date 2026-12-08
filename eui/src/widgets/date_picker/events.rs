@@ -96,7 +96,7 @@ impl DatePicker {
             if matches!(&event.kind, UiEventKind::Pointer(p) if p.kind == PointerEventKind::Up) {
                 self.input_pointer_capture = false;
             }
-            let output = self.apply_event_state(state, 0., ctx.motion_theme());
+            let output = self.apply_event_state_impl(state, 0., ctx.motion_theme());
             ctx.apply_widget_update(output);
         }
     }

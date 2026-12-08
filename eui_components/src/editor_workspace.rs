@@ -1,3 +1,4 @@
+use eui::WidgetSurface;
 use eui::{
     CursorIcon, EventContext, PointerButton, PointerEvent, PointerEventKind, Renderer, StrokeStyle,
     Theme, UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
@@ -760,20 +761,6 @@ impl Widget for EditorWorkspaceShell {
         }
     }
 
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.side_splitter_bounds.width() > 0.0
-            && rect_contains(self.side_splitter_hit_bounds(), position)
-    }
-
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        let mut dirty = false;
-        self.children(&mut |child| dirty |= child.is_dirty());
-        dirty
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -812,6 +799,20 @@ impl Widget for EditorWorkspaceShell {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for EditorWorkspaceShell {
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.side_splitter_bounds.width() > 0.0
+            && rect_contains(self.side_splitter_hit_bounds(), position)
     }
 }
 

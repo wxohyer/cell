@@ -1,4 +1,4 @@
-use eui::Widget;
+use eui::WidgetSurface;
 use eui_components::{Plot, PlotStatus, PlotView};
 use math::plot::Sample;
 use math::{Color32, Rect, Vec2};

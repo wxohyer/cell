@@ -1,5 +1,6 @@
 //! 保留的标准按钮负责指针、键盘和辅助技术激活；
 //! 共享 Cell 只保存显示标志，文本仅由输入框拥有。
+use crate::widgets::widget::WidgetExt;
 use super::*;
 use std::rc::Rc;
 
@@ -67,21 +68,76 @@ impl Widget for RevealButton {
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.button.layout(origin, size)
     }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.button.arrange_in_slot(rect)
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        let start = ctx.current_actions().len();
+        self.button.handle_event(ctx, event);
+        if ctx.current_actions()[start..]
+            .iter()
+            .any(|action| action.kind == UiActionKind::Activated)
+        {
+            Self::toggle(&self.visible);
+            ctx.request_paint();
+        }
     }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        self.button.layout_support()
+    fn render(&self, renderer: &mut Renderer) {
+        // 标准 Button 绘制焦点效果；共享显示标志决定眼睛图标。
+        self.button.render(renderer);
+        let rect = self.bounds();
+        let size = self.button.style().font_size;
+        renderer.push_clip(rect);
+        let icon = crate::IconRef::from_static(if self.visible.get() {
+            "cell/actions/visibility"
+        } else {
+            "cell/actions/hidden"
+        });
+        let origin = Vec2::new(
+            rect.min.x + (rect.width() - size) * 0.5,
+            rect.min.y + (rect.height() - size) * 0.5,
+        );
+        renderer.draw_icon(
+            &icon,
+            Rect::from_min_max(origin, origin + Vec2::splat(size)),
+            self.button.style().normal.text_color,
+        );
+        renderer.pop_clip();
     }
-    fn is_focusable(&self) -> bool {
-        self.button.is_focusable()
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.button.invalidation()
     }
-    fn is_enabled(&self) -> bool {
-        self.button.is_enabled()
+    fn mark_clean(&mut self) {
+        self.button.mark_clean()
     }
-    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
-        crate::ActivationFocusPolicy::Preserve
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.button.is_focusable() { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            layout_support: self.button.layout_support(),
+            enabled: self.button.is_enabled(),
+            activation_focus_policy: crate::ActivationFocusPolicy::Preserve,
+            needs_frame: self.button.needs_frame(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for RevealButton {
     fn semantics(&self) -> WidgetSemantics {
         let mut semantics = self.button.semantics();
         semantics.label = Some(
@@ -111,41 +167,11 @@ impl Widget for RevealButton {
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(0)
     }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        let start = ctx.current_actions().len();
-        self.button.handle_event(ctx, event);
-        if ctx.current_actions()[start..]
-            .iter()
-            .any(|action| action.kind == UiActionKind::Activated)
-        {
-            Self::toggle(&self.visible);
-            ctx.request_paint();
-        }
-    }
-    fn update_frame(&mut self, delta: f32, theme: MotionTheme) -> WidgetUpdate {
-        self.button.update_frame(delta, theme)
-    }
-    fn render(&self, renderer: &mut Renderer) {
-        // 标准 Button 绘制焦点效果；共享显示标志决定眼睛图标。
-        self.button.render(renderer);
-        let rect = self.bounds();
-        let size = self.button.style().font_size;
-        renderer.push_clip(rect);
-        let icon = crate::IconRef::from_static(if self.visible.get() {
-            "cell/actions/visibility"
-        } else {
-            "cell/actions/hidden"
-        });
-        let origin = Vec2::new(
-            rect.min.x + (rect.width() - size) * 0.5,
-            rect.min.y + (rect.height() - size) * 0.5,
-        );
-        renderer.draw_icon(
-            &icon,
-            Rect::from_min_max(origin, origin + Vec2::splat(size)),
-            self.button.style().normal.text_color,
-        );
-        renderer.pop_clip();
+}
+
+impl crate::widgets::widget::WidgetSurface for RevealButton {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.button.arrange_in_slot(rect)
     }
     fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
         let rect = self.bounds();
@@ -162,23 +188,5 @@ impl Widget for RevealButton {
             }),
             Rect::from_min_max(origin, origin + Vec2::splat(size)),
         );
-    }
-    fn is_dirty(&self) -> bool {
-        self.button.is_dirty()
-    }
-    fn invalidation(&self) -> WidgetInvalidation {
-        self.button.invalidation()
-    }
-    fn mark_clean(&mut self) {
-        self.button.mark_clean()
-    }
-    fn needs_frame(&self) -> bool {
-        self.button.needs_frame()
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }

@@ -211,13 +211,6 @@ impl Widget for ConsoleLeftPane {
         renderer.render_widget(&self.namespace_filter);
         renderer.render_widget(&self.namespace_tree);
     }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.session_list.is_dirty()
-            || self.namespace_tree.is_dirty()
-            || self.namespace_filter.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Layout
@@ -319,10 +312,6 @@ impl Widget for ConsoleCenterPane {
         renderer.render_widget(&self.output);
         renderer.render_widget(&self.command);
         renderer.render_widget(&self.execute);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.output.is_dirty() || self.command.is_dirty() || self.execute.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
@@ -441,10 +430,6 @@ impl Widget for ConsoleCommandPopup {
         );
         renderer.render_widget(&self.command);
         renderer.render_widget(&self.execute);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.command.is_dirty() || self.execute.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {

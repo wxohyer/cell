@@ -1,4 +1,5 @@
 //! App composition only: Scene/Prefab content and its owning author graph.
+use eui::{WidgetExt, WidgetSurface};
 use blueprint_editor_frontend::document::BlueprintDocument;
 use eui::{LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility};
 use math::{Rect, Vec2};
@@ -96,23 +97,8 @@ impl Widget for SurfaceLayer {
             Vec2::ZERO
         }
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
-    fn visibility(&self) -> WidgetVisibility {
-        if self.views.get() == self.surface {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        self.child.arrange_in_slot(rect);
-        self.dirty = true;
     }
     fn render(&self, renderer: &mut Renderer) {
         if self.visibility().is_visible() {
@@ -128,31 +114,6 @@ impl Widget for SurfaceLayer {
         if self.visibility().participates_in_layout() {
             visit(self.child.as_mut());
         }
-    }
-    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        visit(self.child.as_ref());
-    }
-    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        visit(self.child.as_mut());
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(1)
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        (index == 0).then_some(self.child.as_ref())
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            Some(self.child.as_mut())
-        } else {
-            None
-        }
-    }
-    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
-        eui::HitTestBehavior::ChildrenOnly
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.last != self.views.get()
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.last != self.views.get() {
@@ -177,6 +138,64 @@ impl Widget for SurfaceLayer {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            visibility: {
+
+        if self.views.get() == self.surface {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for SurfaceLayer {
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0).then_some(self.child.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            Some(self.child.as_mut())
+        } else {
+            None
+        }
+    }
+}
+
+impl eui::WidgetSurface for SurfaceLayer {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        self.child.arrange_in_slot(rect);
+        self.dirty = true;
+    }
+    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        visit(self.child.as_ref());
+    }
+    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        visit(self.child.as_mut());
+    }
 }
 struct AuthorSurfaces {
     id: WidgetId,
@@ -194,18 +213,8 @@ impl Widget for AuthorSurfaces {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(640., 480.)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        for child in &mut self.children {
-            child.arrange_in_slot(rect);
-        }
-        self.dirty = true;
     }
     fn render(&self, renderer: &mut Renderer) {
         for child in &self.children {
@@ -223,25 +232,6 @@ impl Widget for AuthorSurfaces {
         for child in &mut self.children {
             visit(child);
         }
-    }
-    // Keep the legacy retained slots, including the collapsed surface. EUI
-    // checks visibility on the exact indexed path before accepting input.
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(self.children.len())
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        self.children.get(index).map(|child| child as &dyn Widget)
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        self.children
-            .get_mut(index)
-            .map(|child| child as &mut dyn Widget)
-    }
-    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
-        eui::HitTestBehavior::ChildrenOnly
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         // Child invalidation is summarized through the active tree. In
@@ -263,6 +253,51 @@ impl Widget for AuthorSurfaces {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for AuthorSurfaces {
+    // Keep the legacy retained slots, including the collapsed surface. EUI
+    // checks visibility on the exact indexed path before accepting input.
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.children.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.children.get(index).map(|child| child as &dyn Widget)
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        self.children
+            .get_mut(index)
+            .map(|child| child as &mut dyn Widget)
+    }
+}
+
+impl eui::WidgetSurface for AuthorSurfaces {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        for child in &mut self.children {
+            child.arrange_in_slot(rect);
+        }
+        self.dirty = true;
     }
 }
 
@@ -335,47 +370,8 @@ impl Widget for LocalReferenceForm {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(640., 480.)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        let rows = 3.;
-        let height = 36f32.min(rect.height().max(0.) / rows);
-        let width = rect.width().max(0.);
-        let label = 64f32.min(width * 0.2);
-        let button = 84f32.min(width * 0.25);
-        self.label.arrange_in_slot(Rect::from_min_max(
-            rect.min,
-            rect.min + Vec2::new(label, height),
-        ));
-        self.choice.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(label, 0.),
-            rect.min + Vec2::new(width - button, height),
-        ));
-        self.add.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(width - button, 0.),
-            rect.min + Vec2::new(width, height),
-        ));
-        self.operation.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height),
-            rect.min + Vec2::new(width - button, height * 2.),
-        ));
-        self.operation_add.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(width - button, height),
-            rect.min + Vec2::new(width, height * 2.),
-        ));
-        self.canvas.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height * 3.),
-            rect.max,
-        ));
-        self.transform_component.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height * 2.),
-            rect.min + Vec2::new(width, height * 3.),
-        ));
     }
     fn render(&self, r: &mut Renderer) {
         self.visit_children(&mut |child| r.render_widget(child));
@@ -398,6 +394,48 @@ impl Widget for LocalReferenceForm {
         f(&mut self.transform_component);
         f(self.canvas.as_mut());
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // This wrapper owns no paint or measurement state; its ordinary child
+        // controls and canvas report their own precise invalidation.
+        eui::WidgetInvalidation::Clean
+    }
+    fn mark_clean(&mut self) {
+        self.label.mark_clean();
+        self.choice.mark_clean();
+        self.add.mark_clean();
+        self.operation.mark_clean();
+        self.operation_add.mark_clean();
+        self.transform_component.mark_clean();
+        self.canvas.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for LocalReferenceForm {
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(7)
     }
@@ -425,31 +463,44 @@ impl Widget for LocalReferenceForm {
             _ => None,
         }
     }
-    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
-        eui::HitTestBehavior::ChildrenOnly
-    }
-    fn is_dirty(&self) -> bool {
-        false
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        // This wrapper owns no paint or measurement state; its ordinary child
-        // controls and canvas report their own precise invalidation.
-        eui::WidgetInvalidation::Clean
-    }
-    fn mark_clean(&mut self) {
-        self.label.mark_clean();
-        self.choice.mark_clean();
-        self.add.mark_clean();
-        self.operation.mark_clean();
-        self.operation_add.mark_clean();
-        self.transform_component.mark_clean();
-        self.canvas.mark_clean();
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+}
+
+impl eui::WidgetSurface for LocalReferenceForm {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        let rows = 3.;
+        let height = 36f32.min(rect.height().max(0.) / rows);
+        let width = rect.width().max(0.);
+        let label = 64f32.min(width * 0.2);
+        let button = 84f32.min(width * 0.25);
+        self.label.arrange_in_slot(Rect::from_min_max(
+            rect.min,
+            rect.min + Vec2::new(label, height),
+        ));
+        (&mut self.choice as &mut dyn Widget).arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(label, 0.),
+            rect.min + Vec2::new(width - button, height),
+        ));
+        self.add.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(width - button, 0.),
+            rect.min + Vec2::new(width, height),
+        ));
+        (&mut self.operation as &mut dyn Widget).arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(0., height),
+            rect.min + Vec2::new(width - button, height * 2.),
+        ));
+        self.operation_add.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(width - button, height),
+            rect.min + Vec2::new(width, height * 2.),
+        ));
+        self.canvas.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(0., height * 3.),
+            rect.max,
+        ));
+        (&mut self.transform_component as &mut dyn Widget).arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(0., height * 2.),
+            rect.min + Vec2::new(width, height * 3.),
+        ));
     }
 }
 impl SpatialAuthorView {

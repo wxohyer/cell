@@ -1,5 +1,6 @@
 //! 自动换行布局：主轴空间不足时将子节点放到下一行或下一列。
 
+use crate::widgets::widget::WidgetSurface;
 use super::{Insets, ItemLayout, LayoutError, LayoutLength, LayoutSupport, MeasureInput};
 use math::{Rect, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -475,20 +476,6 @@ impl Widget for WrapBox {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.plan(input).map(|(_, size)| size).unwrap_or(Vec2::ZERO)
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if let Err(error) = self.arrange_checked(rect) {
-            self.last_error = Some(error);
-        }
-    }
-
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         if self.uses_slots() {
             return self.measure_with(MeasureInput {
@@ -621,13 +608,6 @@ impl Widget for WrapBox {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.children.iter().any(|child| child.is_dirty())
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -655,10 +635,6 @@ impl Widget for WrapBox {
         }
     }
 
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.clip_bounds)
-    }
-
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -666,10 +642,40 @@ impl Widget for WrapBox {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for WrapBox {
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.plan(input).map(|(_, size)| size).unwrap_or(Vec2::ZERO)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if let Err(error) = self.arrange_checked(rect) {
+            self.last_error = Some(error);
+        }
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.clip_bounds)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::widgets::{Label, WidgetInvalidation};
     use crate::{font::FontAtlas, renderer::Renderer};
@@ -717,10 +723,6 @@ mod tests {
             );
         }
 
-        fn is_dirty(&self) -> bool {
-            false
-        }
-
         fn mark_clean(&mut self) {}
 
         fn as_any(&self) -> &dyn std::any::Any {
@@ -729,6 +731,13 @@ mod tests {
 
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
         }
     }
 

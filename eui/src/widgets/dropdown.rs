@@ -3,6 +3,7 @@
 //! `Dropdown` 与 `Select` 的语义不同：前者承载一组命令，后者用于选择一个值。
 //! 弹出内容直接复用 [`super::Menu`]，因此支持多级菜单、分组、分隔线、禁用项和危险项。
 
+use crate::widgets::widget::WidgetSurface;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -521,77 +522,14 @@ impl Widget for Dropdown {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Button,
-            label: Some(self.label.clone()),
-            expanded: Some(self.open),
-            ..WidgetSemantics::default()
-        }
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = Dropdown::update_interaction(self, interaction);
-        let mut output = WidgetUpdate::default();
-        if let Some((open, source)) = event.open_changed {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if open {
-                        UiActionKind::Opened
-                    } else {
-                        UiActionKind::Closed
-                    },
-                )
-                .with_value(UiActionValue::OpenSource(match source {
-                    DropdownOpenSource::Trigger => UiOpenSource::Trigger,
-                    DropdownOpenSource::Menu => UiOpenSource::Content,
-                    DropdownOpenSource::Outside => UiOpenSource::Outside,
-                    DropdownOpenSource::Programmatic => UiOpenSource::Programmatic,
-                })),
-            );
-        }
-        if let Some(key) = event.menu.clicked {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Activated)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if event.menu.selection_changed
-            && let Some(key) = event.menu.selected
+    fn handle_event(&mut self, ctx: &mut super::widget::EventContext<'_>, event: &super::widget::UiEvent) {
+        if ctx.phase() == super::widget::UiEventPhase::Target
+            && let Some(interaction) =
+                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Text(key)),
-            );
+            let update = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(update);
         }
-        if let Some((key, open)) = event.menu.open_changed {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if open {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(UiActionValue::Text(key)),
-            );
-        }
-        output
-    }
-
-    fn is_focusable(&self) -> bool {
-        !self.disabled
-    }
-
-    fn is_enabled(&self) -> bool {
-        !self.disabled
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -657,6 +595,49 @@ impl Widget for Dropdown {
         draw_trigger_chevron(renderer, self.trigger_bounds, text_color, &self.style);
     }
 
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        self.menu.mark_clean();
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(DropdownStyle::from_theme(theme));
+        }
+        self.menu.apply_theme(theme);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if !self.disabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: !self.disabled,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Dropdown {
+
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Dropdown, bounds)
@@ -696,30 +677,75 @@ impl Widget for Dropdown {
     fn render_overlay(&self, renderer: &mut Renderer) {
         self.render_popup(renderer);
     }
+}
 
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.menu.is_dirty()
-    }
+impl crate::widgets::widget::BoundedSemanticsWidget for Dropdown {
 
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        self.menu.mark_clean();
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(DropdownStyle::from_theme(theme));
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Button,
+            label: Some(self.label.clone()),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
         }
-        self.menu.apply_theme(theme);
     }
+}
 
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+impl Dropdown {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Dropdown::update_interaction(self, interaction);
+        let mut output = WidgetUpdate::default();
+        if let Some((open, source)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Opened
+                    } else {
+                        UiActionKind::Closed
+                    },
+                )
+                .with_value(UiActionValue::OpenSource(match source {
+                    DropdownOpenSource::Trigger => UiOpenSource::Trigger,
+                    DropdownOpenSource::Menu => UiOpenSource::Content,
+                    DropdownOpenSource::Outside => UiOpenSource::Outside,
+                    DropdownOpenSource::Programmatic => UiOpenSource::Programmatic,
+                })),
+            );
+        }
+        if let Some(key) = event.menu.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.menu.selection_changed
+            && let Some(key) = event.menu.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.menu.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
     }
 }
 
@@ -944,6 +970,7 @@ impl Dropdown {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetExt;
     use super::*;
     use crate::widgets::{NavigationSubMenu, PointerState};
 
@@ -1097,6 +1124,6 @@ mod tests {
         assert_eq!(dropdown.style().background, Theme::light().palette.field);
         dropdown.set_disabled(true);
         assert!(!dropdown.is_focusable());
-        assert!(!Widget::is_enabled(&dropdown));
+        assert!(!WidgetExt::is_enabled(&dropdown));
     }
 }

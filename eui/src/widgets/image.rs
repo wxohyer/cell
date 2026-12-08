@@ -654,10 +654,6 @@ impl Widget for Image {
         self
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;

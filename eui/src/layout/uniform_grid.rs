@@ -1,5 +1,6 @@
 //! 等尺寸网格布局，适合素材卡片、图标面板等重复单元。
 
+use crate::widgets::widget::WidgetSurface;
 use super::grid::slot_geometry::{desired, resolve, validate_support};
 use super::{Insets, LayoutError, LayoutSupport, MeasureInput, OverlaySlot};
 
@@ -480,18 +481,6 @@ impl Widget for UniformGridPanel {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.measure_checked(input).unwrap_or(Vec2::ZERO)
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if let Err(error) = self.arrange_checked(rect) {
-            self.last_error = Some(error);
-        }
-    }
-
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         if self.padding_insets.is_some()
             || self.cell_size.is_some()
@@ -641,13 +630,6 @@ impl Widget for UniformGridPanel {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.children.iter().any(|child| child.widget.is_dirty())
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -681,6 +663,29 @@ impl Widget for UniformGridPanel {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for UniformGridPanel {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.measure_checked(input).unwrap_or(Vec2::ZERO)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if let Err(error) = self.arrange_checked(rect) {
+            self.last_error = Some(error);
+        }
     }
 }
 

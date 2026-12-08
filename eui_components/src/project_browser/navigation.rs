@@ -2,15 +2,15 @@ use super::*;
 
 impl ProjectBrowser {
     pub fn snapshot(&self) -> ProjectBrowserState {
-        let mut state = self.state.clone();
+        let mut state = self.model.state.clone();
         let tree_state = self.source_tree().state();
         state.expanded_source_locations = tree_state
             .expanded_keys
             .iter()
-            .filter_map(|key| self.tree_locations.get(key).cloned())
+            .filter_map(|key| self.model.tree_locations.get(key).cloned())
             .collect();
-        let source_scroll = self.source_tree_scroll.scroll_offset();
-        let asset_scroll = self.asset_scroll.scroll_offset();
+        let source_scroll = self.panes.source_tree_scroll.scroll_offset();
+        let asset_scroll = self.panes.asset_scroll.scroll_offset();
         state.source_scroll_offset = [source_scroll.x, source_scroll.y];
         state.asset_scroll_offset = [asset_scroll.x, asset_scroll.y];
         state
@@ -19,18 +19,18 @@ impl ProjectBrowser {
     pub fn restore(&mut self, state: &ProjectBrowserState) {
         self.cancel_splitter_drag();
         self.finish_rename();
-        self.state = state.clone();
-        self.state.source_width = state
+        self.model.state = state.clone();
+        self.model.state.source_width = state
             .source_width
             .filter(|width| width.is_finite() && *width >= 0.0);
         self.repair_state_after_model_change();
         self.rebuild_source_tree_with_expansion(true);
         self.rebuild_asset_items();
-        self.source_tree_scroll.set_scroll_offset(Vec2::new(
+        self.panes.source_tree_scroll.set_scroll_offset(Vec2::new(
             state.source_scroll_offset[0],
             state.source_scroll_offset[1],
         ));
-        self.asset_scroll.set_scroll_offset(Vec2::new(
+        self.panes.asset_scroll.set_scroll_offset(Vec2::new(
             state.asset_scroll_offset[0],
             state.asset_scroll_offset[1],
         ));
@@ -39,33 +39,33 @@ impl ProjectBrowser {
     }
 
     pub fn current_location(&self) -> Option<&ProjectBrowserLocation> {
-        self.state.current_location.as_ref()
+        self.model.state.current_location.as_ref()
     }
 
     pub fn selected_entry(&self) -> Option<&ProjectBrowserEntryRef> {
-        self.state.selected_entry.as_ref()
+        self.model.state.selected_entry.as_ref()
     }
 
     pub fn selected_entries(&self) -> &[ProjectBrowserEntryRef] {
-        &self.state.selected_entries
+        &self.model.state.selected_entries
     }
 
     pub fn source(&self, source_id: &str) -> Option<&ProjectBrowserSource> {
-        self.sources.get(source_id).map(|source| &source.source)
+        self.model.sources.get(source_id).map(|source| &source.source)
     }
 
     pub fn navigate_to(&mut self, location: ProjectBrowserLocation) -> bool {
         if !self.valid_location(&location)
-            || self.state.current_location.as_ref() == Some(&location)
+            || self.model.state.current_location.as_ref() == Some(&location)
         {
             return false;
         }
-        if let Some(current) = self.state.current_location.replace(location.clone()) {
-            self.state.back_stack.push(current);
+        if let Some(current) = self.model.state.current_location.replace(location.clone()) {
+            self.model.state.back_stack.push(current);
         }
-        self.state.forward_stack.clear();
-        self.state.selected_entry = None;
-        self.state.selected_entries.clear();
+        self.model.state.forward_stack.clear();
+        self.model.state.selected_entry = None;
+        self.model.state.selected_entries.clear();
         self.finish_rename();
         self.rebuild_source_tree();
         self.rebuild_asset_items();
@@ -77,7 +77,7 @@ impl ProjectBrowser {
     /// Reveal a programmatically selected resource without opening its editor.
     pub fn reveal_selected_entry(&mut self) -> bool {
         let Some(key) = self
-            .state
+            .model.state
             .selected_entry
             .as_ref()
             .map(|entry| entry.entry_key.clone())
@@ -95,11 +95,11 @@ impl ProjectBrowser {
         let Some(bounds) = self.asset_view().item_bounds(index) else {
             return false;
         };
-        let viewport = self.asset_scroll.viewport_rect();
+        let viewport = self.panes.asset_scroll.viewport_rect();
         if viewport.height() <= 0. || viewport.width() <= 0. {
             return false;
         }
-        let offset = self.asset_scroll.scroll_offset();
+        let offset = self.panes.asset_scroll.scroll_offset();
         let delta = if bounds.min.y - offset.y < viewport.min.y {
             bounds.min.y - offset.y - viewport.min.y
         } else if bounds.max.y - offset.y > viewport.max.y {
@@ -107,20 +107,20 @@ impl ProjectBrowser {
         } else {
             0.
         };
-        self.asset_scroll
+        self.panes.asset_scroll
             .set_scroll_offset(offset + Vec2::new(0., delta));
         true
     }
 
     pub fn go_back(&mut self) -> bool {
-        let Some(previous) = self.state.back_stack.pop() else {
+        let Some(previous) = self.model.state.back_stack.pop() else {
             return false;
         };
-        if let Some(current) = self.state.current_location.replace(previous) {
-            self.state.forward_stack.push(current);
+        if let Some(current) = self.model.state.current_location.replace(previous) {
+            self.model.state.forward_stack.push(current);
         }
-        self.state.selected_entry = None;
-        self.state.selected_entries.clear();
+        self.model.state.selected_entry = None;
+        self.model.state.selected_entries.clear();
         self.finish_rename();
         self.rebuild_source_tree();
         self.rebuild_asset_items();
@@ -130,14 +130,14 @@ impl ProjectBrowser {
     }
 
     pub fn go_forward(&mut self) -> bool {
-        let Some(next) = self.state.forward_stack.pop() else {
+        let Some(next) = self.model.state.forward_stack.pop() else {
             return false;
         };
-        if let Some(current) = self.state.current_location.replace(next) {
-            self.state.back_stack.push(current);
+        if let Some(current) = self.model.state.current_location.replace(next) {
+            self.model.state.back_stack.push(current);
         }
-        self.state.selected_entry = None;
-        self.state.selected_entries.clear();
+        self.model.state.selected_entry = None;
+        self.model.state.selected_entries.clear();
         self.finish_rename();
         self.rebuild_source_tree();
         self.rebuild_asset_items();
@@ -147,11 +147,11 @@ impl ProjectBrowser {
     }
 
     pub fn go_up(&mut self) -> bool {
-        let Some(location) = self.state.current_location.clone() else {
+        let Some(location) = self.model.state.current_location.clone() else {
             return false;
         };
         let Some(parent) = self
-            .sources
+            .model.sources
             .get(&location.source_id)
             .and_then(|source| source.items.get(&location.entry_key))
             .and_then(|item| item.parent_key.clone())
@@ -165,16 +165,16 @@ impl ProjectBrowser {
     }
 
     pub fn set_source_tree_visible(&mut self, visible: bool) {
-        if self.state.source_tree_visible != visible {
-            self.state.source_tree_visible = visible;
+        if self.model.state.source_tree_visible != visible {
+            self.model.state.source_tree_visible = visible;
             self.layout_dirty = true;
             self.dirty = true;
         }
     }
 
     pub fn set_asset_view_visible(&mut self, visible: bool) {
-        if self.state.asset_view_visible != visible {
-            self.state.asset_view_visible = visible;
+        if self.model.state.asset_view_visible != visible {
+            self.model.state.asset_view_visible = visible;
             self.rebuild_source_tree();
             self.layout_dirty = true;
             self.dirty = true;
@@ -182,24 +182,24 @@ impl ProjectBrowser {
     }
 
     pub fn set_view_mode(&mut self, mode: ProjectBrowserViewMode) {
-        if self.state.view_mode != mode {
-            self.state.view_mode = mode;
+        if self.model.state.view_mode != mode {
+            self.model.state.view_mode = mode;
             self.asset_view_mut().set_mode(mode);
-            self.asset_scroll.invalidate_content_layout();
+            self.panes.asset_scroll.invalidate_content_layout();
             self.layout_dirty = true;
             self.dirty = true;
         }
     }
 
     pub fn set_maximized(&mut self, maximized: bool) {
-        if self.state.maximized != maximized {
-            self.state.maximized = maximized;
+        if self.model.state.maximized != maximized {
+            self.model.state.maximized = maximized;
             self.dirty = true;
         }
     }
 
     pub fn is_maximized(&self) -> bool {
-        self.state.maximized
+        self.model.state.maximized
     }
 
     pub fn source_tree_id(&self) -> WidgetId {
@@ -215,14 +215,14 @@ impl ProjectBrowser {
     }
 
     pub fn selected_keys(&self) -> Vec<String> {
-        if self.state.selected_entries.is_empty() {
-            self.state
+        if self.model.state.selected_entries.is_empty() {
+            self.model.state
                 .selected_entry
                 .as_ref()
                 .map(|entry| vec![entry.entry_key.clone()])
                 .unwrap_or_default()
         } else {
-            self.state
+            self.model.state
                 .selected_entries
                 .iter()
                 .map(|entry| entry.entry_key.clone())
@@ -243,7 +243,7 @@ impl ProjectBrowser {
                 }
             })
             .or_else(|| {
-                self.state
+                self.model.state
                     .current_location
                     .as_ref()
                     .map(|location| location.entry_key.clone())

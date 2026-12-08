@@ -1,4 +1,5 @@
 //! 保留式 TreeView 适配；领域修改由接入 ProjectSession 的控制器执行。
+use eui::WidgetSurface;
 use crate::input_intent as editor_input;
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
@@ -1351,21 +1352,8 @@ impl Widget for Hierarchy {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(250., 480.)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
     fn layout(&mut self, p: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(p, p + size));
-    }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        if self.bounds != r {
-            self.cancel();
-            self.bounds = r;
-        }
-        self.scroll.arrange_in_slot(r);
-        self.layout_rename_input();
-        self.layout_context_menu();
-        self.dirty = true;
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         v(&self.scroll);
@@ -1376,19 +1364,6 @@ impl Widget for Hierarchy {
         v(&mut self.scroll);
         v(&mut self.context_menu);
         v(&mut self.rename_input);
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.bounds)
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.rename_slot_changed()
-    }
-    fn update_frame(&mut self, _: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
-        // ScrollView 的实际偏移可在本帧输入后改变，名称编辑器需要随同更新。
-        eui::WidgetUpdate {
-            layout_requested: self.rename_slot_changed(),
-            ..Default::default()
-        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -1443,6 +1418,13 @@ impl Widget for Hierarchy {
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if matches!(&event.kind, eui::UiEventKind::Frame { .. }) {
+            // ScrollView 的实际偏移可在本帧输入后改变，名称编辑器需要随同更新。
+            if self.rename_slot_changed() {
+                ctx.request_layout();
+            }
+            return;
+        }
         if self.rename_focus_pending {
             self.rename_focus_pending = false;
             ctx.request_focus_for(self.rename_input.id());
@@ -1495,6 +1477,41 @@ impl Widget for Hierarchy {
             self.cancel();
             self.release_cancelled_drag(ctx);
         }
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty || self.rename_slot_changed() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for Hierarchy {
+    fn arrange_in_slot(&mut self, r: Rect) {
+        if self.bounds != r {
+            self.cancel();
+            self.bounds = r;
+        }
+        self.scroll.arrange_in_slot(r);
+        self.layout_rename_input();
+        self.layout_context_menu();
+        self.dirty = true;
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
     }
 }
 

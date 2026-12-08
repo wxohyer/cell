@@ -22,7 +22,8 @@ impl UiScene {
         &mut self,
         target: WidgetId,
         path: &[WidgetId],
-        frame: &mut UiFrame,
+        _frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) {
         for len in (1..=path.len()).rev() {
             let Some(tree) = self.build_semantics_tree() else {
@@ -65,7 +66,7 @@ impl UiScene {
             .unwrap_or(false);
             if changed {
                 self.dirty = true;
-                frame.event_paint_requested = true;
+                scratch.event_paint_requested = true;
             }
         }
     }
@@ -74,6 +75,7 @@ impl UiScene {
         &mut self,
         request: &SemanticsActionRequest,
         frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
         announced_focus: &mut Option<WidgetId>,
     ) {
         let Some(node) = self
@@ -91,7 +93,7 @@ impl UiScene {
         if !self.focus.accepts_path(&path) {
             return;
         }
-        self.dispatch_resolved_accessibility(request, &node, &path, None, frame, announced_focus);
+        self.dispatch_resolved_accessibility(request, &node, &path, None, frame, scratch, announced_focus);
     }
 
     pub(super) fn dispatch_resolved_accessibility(
@@ -101,6 +103,7 @@ impl UiScene {
         path: &[WidgetId],
         bounded_slots: Option<&[usize]>,
         frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
         announced_focus: &mut Option<WidgetId>,
     ) -> bool {
         // 嵌入场景可暴露虚拟后代，其实际滚动拥有者位于内部场景。
@@ -113,8 +116,8 @@ impl UiScene {
                 })
                 .flatten();
             if let Some(output) = output {
-                merge_widget_update(frame, output, node.owner);
-                frame.event_paint_requested = true;
+                merge_widget_update(frame, scratch, output, node.owner);
+                scratch.event_paint_requested = true;
                 self.dirty = true;
                 return true;
             }
@@ -127,9 +130,9 @@ impl UiScene {
                 | SemanticsAction::ShowContextMenu
         ) {
             if let Some(slots) = bounded_slots {
-                self.scroll_bounded_semantics_into_view(slots, frame);
+                self.scroll_bounded_semantics_into_view(slots, frame, scratch);
             } else {
-                self.scroll_semantics_into_view(request.target, path, frame);
+                self.scroll_semantics_into_view(request.target, path, frame, scratch);
             }
             if request.action == SemanticsAction::ScrollIntoView {
                 return true;
@@ -151,7 +154,7 @@ impl UiScene {
         ) && redirected_focus.is_none()
             && !preserve_activation
         {
-            frame.event_focus_request = Some(node.owner);
+            scratch.event_focus_request = Some(node.owner);
             self.dirty |= commit_event_focus_request(
                 self.root.as_mut(),
                 &self.widget_index,
@@ -159,6 +162,7 @@ impl UiScene {
                 self.window_focused,
                 announced_focus,
                 frame,
+                scratch,
             );
         }
         let output =
@@ -184,11 +188,11 @@ impl UiScene {
             if preserve_activation {
                 output.focus_requested = false;
             }
-            merge_widget_update(frame, output, node.owner);
+            merge_widget_update(frame, scratch, output, node.owner);
             if let Some(target) = redirected_focus.filter(|_| !preserve_activation) {
                 // 启用保留输入并聚焦它构成同一个语义动作。
                 self.rebuild_widget_index();
-                frame.event_focus_request = self
+                scratch.event_focus_request = self
                     .widget_index
                     .active_path(target)
                     .filter(|target_path| target_path.starts_with(&path))
@@ -212,15 +216,15 @@ impl UiScene {
                             }
                         },
                     ) {
-                        merge_widget_update(frame, output, path[len - 1]);
+                        merge_widget_update(frame, scratch, output, path[len - 1]);
                     }
                 }
             }
 
-            frame.event_paint_requested = true;
+            scratch.event_paint_requested = true;
             self.dirty = true;
         } else if request.target == node.owner && request.action == SemanticsAction::Activate {
-            frame.semantic_activation_target = Some(node.owner);
+            scratch.semantic_activation_target = Some(node.owner);
             let before_events = frame.ui_events.len();
             let handled = dispatch_event_along_path(
                 self.root.as_mut(),
@@ -234,8 +238,9 @@ impl UiScene {
                     }),
                 },
                 frame,
+                scratch,
             );
-            frame.semantic_activation_target = None;
+            scratch.semantic_activation_target = None;
             return handled
                 && frame.ui_events[before_events..].iter().any(|event| {
                     event.widget == node.owner
@@ -364,19 +369,41 @@ mod redirect_tests {
             self.bounds
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
         fn mark_clean(&mut self) {}
-        fn is_focusable(&self) -> bool {
-            true
-        }
         fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
             visitor(&self.child);
         }
         fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
             visitor(&mut self.child);
         }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+            crate::widgets::widget::WidgetPolicy {
+                focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+                ..crate::widgets::widget::WidgetPolicy::DEFAULT
+            }
+        }
+        fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+            Some(self)
+        }
+        fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+            Some(self)
+        }
+    }
+
+impl crate::widgets::widget::BoundedSemanticsWidget for RedirectOwner {
         fn semantics(&self) -> WidgetSemantics {
             WidgetSemantics {
                 actions: vec![SemanticsActionKind::Activate],
@@ -398,13 +425,7 @@ mod redirect_tests {
                 ..Default::default()
             })
         }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-            self
-        }
-    }
+}
     #[test]
     fn semantic_focus_redirect_accepts_enabled_descendant_and_rejects_disabled_or_unrelated() {
         for mode in 0..3 {
@@ -466,9 +487,6 @@ mod embedded_scroll_tests {
             self.bounds = Rect::from_min_max(origin, origin + size);
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
         fn mark_clean(&mut self) {}
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -476,17 +494,28 @@ mod embedded_scroll_tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
-        fn hit_test_children_clip(&self) -> Option<Rect> {
-            Some(self.bounds)
-        }
-        fn handle_scroll(&mut self, delta: Vec2) -> bool {
-            if delta != Vec2::ZERO {
-                self.outer.set(self.outer.get() + 1);
-                true
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
             } else {
-                false
+                crate::widgets::widget::WidgetInvalidation::Clean
             }
         }
+        fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+            Some(self)
+        }
+        fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+            Some(self)
+        }
+        fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+        fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+    }
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Owner {
         fn semantics_children(&self) -> Vec<SemanticsNode> {
             vec![SemanticsNode {
                 id: self.target,
@@ -515,7 +544,21 @@ mod embedded_scroll_tests {
                 None
             }
         }
-    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Owner {
+        fn hit_test_children_clip(&self) -> Option<Rect> {
+            Some(self.bounds)
+        }
+        fn handle_scroll(&mut self, delta: Vec2) -> bool {
+            if delta != Vec2::ZERO {
+                self.outer.set(self.outer.get() + 1);
+                true
+            } else {
+                false
+            }
+        }
+}
     #[test]
     fn virtual_scroll_delegates_to_embedded_owner_or_preserves_outer_fallback() {
         for handles in [true, false] {
@@ -587,9 +630,6 @@ mod descendant_clear_tests {
             self.child.bounds()
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            self.child.is_dirty()
-        }
         fn mark_clean(&mut self) {
             self.child.mark_clean();
         }
@@ -599,17 +639,33 @@ mod descendant_clear_tests {
         fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
             visitor(&mut self.child);
         }
-        fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
-            self.edited.borrow_mut().push(source);
-            WidgetUpdate::default()
-        }
         fn as_any(&self) -> &dyn std::any::Any {
             self
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if self.child.is_dirty() {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+            Some(self)
+        }
+        fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+            Some(self)
+        }
     }
+
+impl crate::widgets::widget::ClipboardWidget for LegacyOwner {
+        fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+            self.edited.borrow_mut().push(source);
+            WidgetUpdate::default()
+        }
+}
     struct ClearAwareOwner {
         id: WidgetId,
         child: LegacyOwner,
@@ -630,9 +686,6 @@ mod descendant_clear_tests {
             self.child.bounds()
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            self.child.is_dirty()
-        }
         fn mark_clean(&mut self) {
             self.child.mark_clean();
         }
@@ -642,6 +695,28 @@ mod descendant_clear_tests {
         fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
             visitor(&mut self.child);
         }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if self.child.is_dirty() {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+            Some(self)
+        }
+        fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+            Some(self)
+        }
+    }
+
+impl crate::widgets::widget::ClipboardWidget for ClearAwareOwner {
         fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
             self.edited.borrow_mut().push(source);
             WidgetUpdate::default()
@@ -650,13 +725,7 @@ mod descendant_clear_tests {
             self.cleared.borrow_mut().push(source);
             WidgetUpdate::default()
         }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-            self
-        }
-    }
+}
 
     #[test]
     fn semantic_descendant_clear_preserves_intent_and_legacy_notification_once() {

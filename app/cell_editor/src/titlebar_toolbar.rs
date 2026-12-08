@@ -1,8 +1,9 @@
 //! Window-local presentation only. Every mounted toolbar is bound to one immutable owner.
+use eui::{WidgetExt, WidgetSurface};
 use eui::{
     Button, EventContext, IconRequestCollector, LayoutConstraints, Renderer, StrokeStyle,
     TextInput, Theme, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
-    Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -199,49 +200,14 @@ impl Widget for ActionButton {
     fn preferred_size(&self) -> Vec2 {
         self.button.preferred_size()
     }
-    fn layout_support(&self) -> eui::LayoutSupport {
-        eui::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, bounds: Rect) {
-        self.button.arrange_in_slot(bounds);
     }
     fn render(&self, renderer: &mut Renderer) {
         self.button.render(renderer);
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         self.button.handle_event(ctx, event);
-    }
-    fn is_focusable(&self) -> bool {
-        self.button.is_focusable()
-    }
-    fn activation_focus_policy(&self) -> eui::ActivationFocusPolicy {
-        // The command decides whether to cancel, reject or retain an author buffer
-        // before transferring focus. Pointer/AX activation must not submit on blur.
-        eui::ActivationFocusPolicy::Preserve
-    }
-    fn is_enabled(&self) -> bool {
-        self.button.is_enabled()
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        let mut semantics = self.button.semantics();
-        semantics.label = Some(self.presentation.label.clone());
-        semantics.selected = Some(self.presentation.selected);
-        semantics
-    }
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        self.button.collect_icon_requests(collector);
-    }
-    fn update_frame(&mut self, delta: f32, motion: eui::motion::MotionTheme) -> WidgetUpdate {
-        self.button.update_frame(delta, motion)
-    }
-    fn needs_frame(&self) -> bool {
-        self.button.needs_frame()
-    }
-    fn is_dirty(&self) -> bool {
-        self.button.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         self.button.invalidation()
@@ -258,6 +224,52 @@ impl Widget for ActionButton {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if self.button.is_focusable() { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: eui::LayoutSupport::Slot,
+            activation_focus_policy: {
+
+        // The command decides whether to cancel, reject or retain an author buffer
+        // before transferring focus. Pointer/AX activation must not submit on blur.
+        eui::ActivationFocusPolicy::Preserve
+    
+},
+            enabled: self.button.is_enabled(),
+            needs_frame: self.button.needs_frame(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ActionButton {
+    fn semantics(&self) -> WidgetSemantics {
+        let mut semantics = self.button.semantics();
+        semantics.label = Some(self.presentation.label.clone());
+        semantics.selected = Some(self.presentation.selected);
+        semantics
+    }
+}
+
+impl eui::WidgetSurface for ActionButton {
+    fn arrange_in_slot(&mut self, bounds: Rect) {
+        self.button.arrange_in_slot(bounds);
+    }
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        self.button.collect_icon_requests(collector);
     }
 }
 
@@ -535,12 +547,266 @@ impl Widget for TitlebarToolbar {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.preferred_size())
     }
-    fn layout_support(&self) -> eui::LayoutSupport {
-        eui::LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.push_clip(self.bounds);
+        if self.name_width >= 24. {
+            self.doc_icon.render(renderer);
+            let text =
+                fit_measured_text(&self.model.name, (self.name_width - 24.).max(0.), |value| {
+                    renderer
+                        .layout_text(value, 12., Vec2::ZERO, None)
+                        .bounds
+                        .width()
+                });
+            renderer.push_clip(Rect::from_min_max(
+                self.bounds.min + Vec2::new(24., 0.),
+                Vec2::new(self.bounds.min.x + self.name_width, self.bounds.max.y),
+            ));
+            renderer.draw_text(
+                self.bounds.min + Vec2::new(24., (self.bounds.height() - 14.) * 0.5),
+                &text,
+                self.theme.palette.text,
+                12.,
+                None,
+            );
+            renderer.pop_clip();
+            let x = self.bounds.min.x + self.name_width + 5.;
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x, self.bounds.min.y + 6.),
+                    Vec2::new(x + 1., self.bounds.max.y - 6.),
+                ),
+                Some(self.theme.palette.border),
+                None,
+            );
+        }
+        for button in &self.buttons {
+            renderer.render_widget(button);
+        }
+        if let Some(input) = &self.zoom_input {
+            renderer.render_widget(input);
+        }
+        for x in &self.separators {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(*x, self.bounds.min.y + 6.),
+                    Vec2::new(*x + 1., self.bounds.max.y - 6.),
+                ),
+                Some(self.theme.palette.border),
+                None,
+            );
+        }
+        if self.status_width > 0. {
+            renderer.draw_text(
+                Vec2::new(
+                    self.bounds.max.x - self.status_width + 8.,
+                    self.bounds.min.y + (self.bounds.height() - 13.) * 0.5,
+                ),
+                &shorten(&self.model.status, self.status_width - 8.),
+                self.theme.palette.muted,
+                11.,
+                None,
+            );
+        }
+        renderer.pop_clip();
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if !matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target) {
+            return;
+        }
+        if Some(ctx.target()) == self.zoom_id() {
+            if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == eui::UiFocusEventKind::Out)
+                && self
+                    .zoom_input
+                    .as_ref()
+                    .is_some_and(|input| !input.preedit().is_empty())
+            {
+                self.zoom_editing = false;
+                if let (Some(input), Some(zoom)) = (&mut self.zoom_input, self.model.zoom) {
+                    input.set_text(zoom_text(zoom.factor));
+                }
+                self.dirty = true;
+            }
+            if matches!(&event.kind, UiEventKind::Key(key) if key.key == eui::UiKey::Escape) {
+                self.cancel_unconfirmed_draft();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            let next = if matches!(
+                pointer.kind,
+                eui::PointerEventKind::Leave | eui::PointerEventKind::Cancel
+            ) {
+                None
+            } else if pointer.position.x >= self.bounds.min.x
+                && pointer.position.x < self.bounds.max.x
+                && pointer.position.y >= self.bounds.min.y
+                && pointer.position.y < self.bounds.max.y
+            {
+                self.buttons
+                    .iter()
+                    .find(|b| contains(b.bounds(), pointer.position))
+                    .map(|b| b.presentation.label.clone())
+                    .or_else(|| {
+                        self.zoom_input
+                            .as_ref()
+                            .filter(|input| contains(input.bounds(), pointer.position))
+                            .map(|_| "缩放倍率 · 10%–800% · Enter 确认，Esc 取消".into())
+                    })
+                    .or_else(|| {
+                        Some(
+                            if self.status_width > 0.
+                                && pointer.position.x >= self.bounds.max.x - self.status_width
+                            {
+                                self.model.status.clone()
+                            } else {
+                                self.model.description.clone()
+                            },
+                        )
+                    })
+            } else {
+                None
+            };
+            if next != self.tooltip {
+                self.tooltip = next;
+                self.dirty = true;
+            }
+        }
+        if matches!(
+            event.kind,
+            UiEventKind::Focus(eui::UiFocusEvent {
+                kind: eui::UiFocusEventKind::Out,
+                ..
+            })
+        ) {
+            self.tooltip = None;
+            self.dirty = true;
+        }
+    }
+    fn visit_children(&self, f: &mut dyn FnMut(&dyn Widget)) {
+        for b in &self.buttons {
+            f(b)
+        }
+        if let Some(input) = &self.zoom_input {
+            f(input);
+        }
+    }
+    fn visit_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        for b in &mut self.buttons {
+            f(b)
+        }
+        if let Some(input) = &mut self.zoom_input {
+            f(input);
+        }
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        for b in &mut self.buttons {
+            b.mark_clean()
+        }
+        if let Some(input) = &mut self.zoom_input {
+            input.mark_clean();
+        }
+    }
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
+        self.doc_icon.apply_theme(theme);
+        for b in &mut self.buttons {
+            b.apply_theme(theme)
+        }
+        if let Some(input) = &mut self.zoom_input {
+            style_zoom_input(input, theme);
+        }
+        self.dirty = true;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for TitlebarToolbar {
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        Some(eui::OverlayDescriptor {
+            kind: eui::OverlayKind::CustomTransient,
+            bounds: self.tooltip_bounds()?,
+            pointer_policy: eui::OverlayPointerPolicy::PassThrough,
+            dismiss_policy: eui::OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.viewport = viewport;
+    }
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if let (Some(bounds), Some(text)) = (self.tooltip_bounds(), &self.tooltip) {
+            renderer.draw_rounded_rect(
+                bounds,
+                CornerRadii::same(4.),
+                Some(self.theme.palette.surface),
+                Some(StrokeStyle::new(self.theme.palette.border, 1.)),
+            );
+            renderer.draw_text(
+                bounds.min + Vec2::new(10., 7.),
+                text,
+                self.theme.palette.text,
+                12.,
+                Some(bounds.width() - 20.),
+            );
+        }
+    }
+}
+
+impl eui::BoundedSemanticsWidget for TitlebarToolbar {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::default().with_label(self.model.description.clone())
+    }
+}
+
+impl eui::WidgetSurface for TitlebarToolbar {
     fn arrange_in_slot(&mut self, bounds: Rect) {
         self.bounds = bounds;
         self.doc_icon.layout(
@@ -626,240 +892,11 @@ impl Widget for TitlebarToolbar {
         self.dirty = true;
         self.layout_dirty = false;
     }
-    fn render(&self, renderer: &mut Renderer) {
-        renderer.push_clip(self.bounds);
-        if self.name_width >= 24. {
-            self.doc_icon.render(renderer);
-            let text =
-                fit_measured_text(&self.model.name, (self.name_width - 24.).max(0.), |value| {
-                    renderer
-                        .layout_text(value, 12., Vec2::ZERO, None)
-                        .bounds
-                        .width()
-                });
-            renderer.push_clip(Rect::from_min_max(
-                self.bounds.min + Vec2::new(24., 0.),
-                Vec2::new(self.bounds.min.x + self.name_width, self.bounds.max.y),
-            ));
-            renderer.draw_text(
-                self.bounds.min + Vec2::new(24., (self.bounds.height() - 14.) * 0.5),
-                &text,
-                self.theme.palette.text,
-                12.,
-                None,
-            );
-            renderer.pop_clip();
-            let x = self.bounds.min.x + self.name_width + 5.;
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(x, self.bounds.min.y + 6.),
-                    Vec2::new(x + 1., self.bounds.max.y - 6.),
-                ),
-                Some(self.theme.palette.border),
-                None,
-            );
-        }
-        for button in &self.buttons {
-            renderer.render_widget(button);
-        }
-        if let Some(input) = &self.zoom_input {
-            renderer.render_widget(input);
-        }
-        for x in &self.separators {
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(*x, self.bounds.min.y + 6.),
-                    Vec2::new(*x + 1., self.bounds.max.y - 6.),
-                ),
-                Some(self.theme.palette.border),
-                None,
-            );
-        }
-        if self.status_width > 0. {
-            renderer.draw_text(
-                Vec2::new(
-                    self.bounds.max.x - self.status_width + 8.,
-                    self.bounds.min.y + (self.bounds.height() - 13.) * 0.5,
-                ),
-                &shorten(&self.model.status, self.status_width - 8.),
-                self.theme.palette.muted,
-                11.,
-                None,
-            );
-        }
-        renderer.pop_clip();
-    }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         self.doc_icon.collect_icon_requests(collector);
         for button in &self.buttons {
             button.collect_icon_requests(collector);
         }
-    }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if !matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target) {
-            return;
-        }
-        if Some(ctx.target()) == self.zoom_id() {
-            if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == eui::UiFocusEventKind::Out)
-                && self
-                    .zoom_input
-                    .as_ref()
-                    .is_some_and(|input| !input.preedit().is_empty())
-            {
-                self.zoom_editing = false;
-                if let (Some(input), Some(zoom)) = (&mut self.zoom_input, self.model.zoom) {
-                    input.set_text(zoom_text(zoom.factor));
-                }
-                self.dirty = true;
-            }
-            if matches!(&event.kind, UiEventKind::Key(key) if key.key == eui::UiKey::Escape) {
-                self.cancel_unconfirmed_draft();
-                ctx.request_paint();
-                ctx.stop_propagation();
-                return;
-            }
-        }
-        if let UiEventKind::Pointer(pointer) = &event.kind {
-            let next = if matches!(
-                pointer.kind,
-                eui::PointerEventKind::Leave | eui::PointerEventKind::Cancel
-            ) {
-                None
-            } else if pointer.position.x >= self.bounds.min.x
-                && pointer.position.x < self.bounds.max.x
-                && pointer.position.y >= self.bounds.min.y
-                && pointer.position.y < self.bounds.max.y
-            {
-                self.buttons
-                    .iter()
-                    .find(|b| contains(b.bounds(), pointer.position))
-                    .map(|b| b.presentation.label.clone())
-                    .or_else(|| {
-                        self.zoom_input
-                            .as_ref()
-                            .filter(|input| contains(input.bounds(), pointer.position))
-                            .map(|_| "缩放倍率 · 10%–800% · Enter 确认，Esc 取消".into())
-                    })
-                    .or_else(|| {
-                        Some(
-                            if self.status_width > 0.
-                                && pointer.position.x >= self.bounds.max.x - self.status_width
-                            {
-                                self.model.status.clone()
-                            } else {
-                                self.model.description.clone()
-                            },
-                        )
-                    })
-            } else {
-                None
-            };
-            if next != self.tooltip {
-                self.tooltip = next;
-                self.dirty = true;
-            }
-        }
-        if matches!(
-            event.kind,
-            UiEventKind::Focus(eui::UiFocusEvent {
-                kind: eui::UiFocusEventKind::Out,
-                ..
-            })
-        ) {
-            self.tooltip = None;
-            self.dirty = true;
-        }
-    }
-    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
-        Some(eui::OverlayDescriptor {
-            kind: eui::OverlayKind::CustomTransient,
-            bounds: self.tooltip_bounds()?,
-            pointer_policy: eui::OverlayPointerPolicy::PassThrough,
-            dismiss_policy: eui::OverlayDismissPolicy::MANUAL,
-            focus_scope: false,
-            portal: true,
-            creates_stacking_context: false,
-        })
-    }
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        self.viewport = viewport;
-    }
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        if let (Some(bounds), Some(text)) = (self.tooltip_bounds(), &self.tooltip) {
-            renderer.draw_rounded_rect(
-                bounds,
-                CornerRadii::same(4.),
-                Some(self.theme.palette.surface),
-                Some(StrokeStyle::new(self.theme.palette.border, 1.)),
-            );
-            renderer.draw_text(
-                bounds.min + Vec2::new(10., 7.),
-                text,
-                self.theme.palette.text,
-                12.,
-                Some(bounds.width() - 20.),
-            );
-        }
-    }
-    fn visit_children(&self, f: &mut dyn FnMut(&dyn Widget)) {
-        for b in &self.buttons {
-            f(b)
-        }
-        if let Some(input) = &self.zoom_input {
-            f(input);
-        }
-    }
-    fn visit_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        for b in &mut self.buttons {
-            f(b)
-        }
-        if let Some(input) = &mut self.zoom_input {
-            f(input);
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.buttons.iter().any(Widget::is_dirty)
-            || self.zoom_input.as_ref().is_some_and(Widget::is_dirty)
-    }
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        for b in &mut self.buttons {
-            b.mark_clean()
-        }
-        if let Some(input) = &mut self.zoom_input {
-            input.mark_clean();
-        }
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::default().with_label(self.model.description.clone())
-    }
-    fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = *theme;
-        self.doc_icon.apply_theme(theme);
-        for b in &mut self.buttons {
-            b.apply_theme(theme)
-        }
-        if let Some(input) = &mut self.zoom_input {
-            style_zoom_input(input, theme);
-        }
-        self.dirty = true;
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 fn style_zoom_input(input: &mut TextInput, theme: &Theme) {

@@ -87,27 +87,6 @@ impl Widget for ApplicationLayerHost {
         self.content.measure(constraints)
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.content.measure_with(input)
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.content.arrange_in_slot(rect);
-        for overlay in &mut self.overlays {
-            if !self.overlays_suspended && overlay.visibility().participates_in_layout() {
-                overlay.arrange_in_slot(rect);
-            }
-        }
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-    }
-
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let bounds = Rect::from_min_max(origin, origin + max_size);
         self.content.arrange(bounds);
@@ -137,12 +116,6 @@ impl Widget for ApplicationLayerHost {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.content.is_dirty()
-            || (!self.overlays_suspended && self.overlays.iter().any(|overlay| overlay.is_dirty()))
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         let mut invalidation = if self.dirty {
             WidgetInvalidation::Layout
@@ -166,6 +139,52 @@ impl Widget for ApplicationLayerHost {
             }
         }
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.content.as_ref());
+        for overlay in &self.overlays {
+            if !self.overlays_suspended && overlay.visibility().is_visible() {
+                visitor(overlay.as_ref());
+            }
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.content.as_mut());
+        for overlay in &mut self.overlays {
+            if !self.overlays_suspended && overlay.visibility().is_visible() {
+                visitor(overlay.as_mut());
+            }
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for ApplicationLayerHost {
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(
@@ -198,21 +217,24 @@ impl Widget for ApplicationLayerHost {
             None
         }
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(self.content.as_ref());
-        for overlay in &self.overlays {
-            if !self.overlays_suspended && overlay.visibility().is_visible() {
-                visitor(overlay.as_ref());
-            }
-        }
+}
+
+impl crate::widgets::widget::WidgetSurface for ApplicationLayerHost {
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.content.measure_with(input)
     }
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(self.content.as_mut());
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.content.arrange_in_slot(rect);
         for overlay in &mut self.overlays {
-            if !self.overlays_suspended && overlay.visibility().is_visible() {
-                visitor(overlay.as_mut());
+            if !self.overlays_suspended && overlay.visibility().participates_in_layout() {
+                overlay.arrange_in_slot(rect);
             }
+        }
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
         }
     }
 
@@ -229,18 +251,11 @@ impl Widget for ApplicationLayerHost {
             visitor(overlay.as_mut());
         }
     }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::{Button, Modal, Panel};
 

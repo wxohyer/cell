@@ -1,14 +1,15 @@
+use eui::WidgetSurface;
 use super::*;
 
 impl ProjectBrowser {
     pub(super) fn rename_pane_for_entry(&self, entry: &ProjectBrowserEntryRef) -> BrowserPane {
-        let in_tree = self.state.source_tree_visible
+        let in_tree = self.model.state.source_tree_visible
             && self
-                .tree_entries
+                .model.tree_entries
                 .contains_key(&tree_ui_key(&entry.source_id, &entry.entry_key));
-        let in_assets = self.state.asset_view_visible
+        let in_assets = self.model.state.asset_view_visible
             && self
-                .state
+                .model.state
                 .current_location
                 .as_ref()
                 .is_some_and(|location| location.source_id == entry.source_id)
@@ -17,7 +18,7 @@ impl ProjectBrowser {
                 .items
                 .iter()
                 .any(|item| item.key == entry.entry_key);
-        if in_tree && (self.active_pane == BrowserPane::SourceTree || !in_assets) {
+        if in_tree && (self.panes.active_pane == BrowserPane::SourceTree || !in_assets) {
             BrowserPane::SourceTree
         } else {
             BrowserPane::Assets
@@ -25,10 +26,10 @@ impl ProjectBrowser {
     }
 
     pub(super) fn sync_rename_label_visibility(&mut self) {
-        let Some(entry) = self.rename_target.clone() else {
+        let Some(entry) = self.rename.target.clone() else {
             return;
         };
-        match self.rename_pane {
+        match self.rename.pane {
             BrowserPane::SourceTree => self
                 .source_tree_mut()
                 .set_inline_edit_key(Some(&tree_ui_key(&entry.source_id, &entry.entry_key))),
@@ -41,20 +42,20 @@ impl ProjectBrowser {
     }
 
     fn rename_slot(&self) -> Option<(Rect, Vec2, Rect, f32)> {
-        let entry = self.rename_target.as_ref()?;
+        let entry = self.rename.target.as_ref()?;
         if self.body_message().is_some() {
             return None;
         }
-        match self.rename_pane {
-            BrowserPane::SourceTree if self.state.source_tree_visible => Some((
+        match self.rename.pane {
+            BrowserPane::SourceTree if self.model.state.source_tree_visible => Some((
                 self.source_tree()
                     .label_bounds_for_key(&tree_ui_key(&entry.source_id, &entry.entry_key))?,
-                self.source_tree_scroll.scroll_offset(),
-                self.source_tree_scroll.viewport_rect(),
+                self.panes.source_tree_scroll.scroll_offset(),
+                self.panes.source_tree_scroll.viewport_rect(),
                 self.source_tree().style().font_size,
             )),
-            BrowserPane::Assets if self.state.asset_view_visible => {
-                if self.state.current_location.as_ref()?.source_id != entry.source_id {
+            BrowserPane::Assets if self.model.state.asset_view_visible => {
+                if self.model.state.current_location.as_ref()?.source_id != entry.source_id {
                     return None;
                 }
                 let view = self.asset_view();
@@ -64,8 +65,8 @@ impl ProjectBrowser {
                     .position(|item| item.key == entry.entry_key)?;
                 Some((
                     view.label_bounds(index)?,
-                    self.asset_scroll.scroll_offset(),
-                    self.asset_scroll.viewport_rect(),
+                    self.panes.asset_scroll.scroll_offset(),
+                    self.panes.asset_scroll.viewport_rect(),
                     if view.mode == ProjectBrowserViewMode::List {
                         11.0
                     } else {
@@ -93,9 +94,9 @@ impl ProjectBrowser {
         } else {
             0.0
         };
-        let scroll = match self.rename_pane {
-            BrowserPane::SourceTree => &mut self.source_tree_scroll,
-            BrowserPane::Assets => &mut self.asset_scroll,
+        let scroll = match self.rename.pane {
+            BrowserPane::SourceTree => &mut self.panes.source_tree_scroll,
+            BrowserPane::Assets => &mut self.panes.asset_scroll,
         };
         scroll.set_scroll_offset(offset + Vec2::new(0.0, delta));
     }
@@ -117,19 +118,19 @@ impl ProjectBrowser {
     }
 
     pub(super) fn layout_inline_rename(&mut self) {
-        if self.rename_target.is_none() || self.bounds.width() <= 0.0 {
+        if self.rename.target.is_none() || self.geometry.bounds.width() <= 0.0 {
             return;
         }
         let Some((bounds, font_size)) = self.inline_rename_geometry() else {
             self.cancel_rename();
             return;
         };
-        let style = self.rename_input.style_mut();
+        let style = self.rename.input.style_mut();
         style.font_size = font_size;
         style.padding = Vec2::new(2.0, 1.0);
         style.min_size = Vec2::ZERO;
         style.corner_radii = CornerRadii::same(2.0);
         style.focus_ring_width = 0.0;
-        self.rename_input.arrange_in_slot(bounds);
+        self.rename.input.arrange_in_slot(bounds);
     }
 }

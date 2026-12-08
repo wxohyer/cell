@@ -1,4 +1,5 @@
 //! 内联浮层触发器保留真实子节点路由，不暴露已裁剪输入。
+use crate::widgets::widget::WidgetSurface;
 use super::*;
 use crate::widgets::{ScrollView, UiActionKind, overlay::OverlayDescriptor};
 use crate::{Button, TextInput};
@@ -49,9 +50,6 @@ impl Widget for TriggerOwner {
             renderer.render_widget(child.as_ref());
         }
     }
-    fn is_dirty(&self) -> bool {
-        true
-    }
     fn mark_clean(&mut self) {
         for child in &mut self.children {
             child.mark_clean();
@@ -67,6 +65,34 @@ impl Widget for TriggerOwner {
             visitor(child.as_mut());
         }
     }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if true {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for TriggerOwner {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.popup
             .map(|bounds| OverlayDescriptor::popup(OverlayKind::CustomPopup, bounds))
@@ -79,17 +105,14 @@ impl Widget for TriggerOwner {
         self.dismissals.set(self.dismissals.get() + 1);
         Some(WidgetUpdate::default())
     }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        self.clip
-    }
+}
+
+impl crate::widgets::widget::WidgetSurface for TriggerOwner {
     fn children_translation(&self) -> Vec2 {
         self.translation
     }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        self.clip
     }
 }
 

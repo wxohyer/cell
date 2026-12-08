@@ -26,12 +26,6 @@ impl Widget for Outer {
         self.bounds
     }
     fn render(&self, _: &mut eui::Renderer<'_>) {}
-    fn is_focusable(&self) -> bool {
-        true
-    }
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if !self
@@ -47,6 +41,19 @@ impl Widget for Outer {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if false {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            ..eui::WidgetPolicy::DEFAULT
+        }
     }
 }
 fn setup() -> (

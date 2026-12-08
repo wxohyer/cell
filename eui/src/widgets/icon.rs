@@ -344,22 +344,12 @@ impl Widget for Icon {
         }
     }
 
-    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
-        if let Some(icon) = self.icon_ref() {
-            collector.request(icon, self.bounds);
-        }
-    }
-
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
     }
 
     fn mark_clean(&mut self) {
@@ -370,6 +360,21 @@ impl Widget for Icon {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.apply_resolved_style(self.resolved_theme_style(theme));
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Icon {
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if let Some(icon) = self.icon_ref() {
+            collector.request(icon, self.bounds);
         }
     }
 }

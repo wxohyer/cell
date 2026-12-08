@@ -22,66 +22,18 @@ use crate::{
     style::Theme,
 };
 
-mod api;
 mod interaction;
-mod style;
+mod layout;
+mod render;
+mod state;
 #[cfg(test)]
 mod tests;
-mod widget_impl;
 
-pub use style::InputNumberStyle;
-
-/// 报告数字输入的值变化及用户增减操作。
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub enum InputNumberEvent {
-    #[default]
-    None,
-    Changed(f64),
-    Incremented(f64),
-    Decremented(f64),
-}
-
-/// 标识数字输入框的文本区、递增按钮与递减按钮命中区域。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InputRegion {
-    Field,
-    Increment,
-    Decrement,
-}
-
-/// 缓存数字文本的测量依据、布局几何和测量标记，供光标与命中复用。
-#[derive(Clone, Debug)]
-struct NumberGeometry {
-    text: String,
-    field: Rect,
-    font_size: f32,
-    padding: Vec2,
-    prefix: String,
-    geometry: Arc<crate::font::TextGeometry>,
-    stamp: crate::font::MeasurementStamp,
-    origin: Vec2,
-}
-
-/// 控件捕获导出只观察独立于作者状态的绘制状态；
-/// 新生成的几何不得替换常规 Scene 当前的命中快照。
-struct RestoreNumberExport<'a> {
-    input: &'a InputNumber,
-    caret: Option<Rect>,
-    caret_stamp: Option<crate::font::MeasurementStamp>,
-    query: Option<NumberGeometry>,
-    painted: Option<NumberGeometry>,
-    scroll: f32,
-}
-
-impl Drop for RestoreNumberExport<'_> {
-    fn drop(&mut self) {
-        self.input.caret_rect.set(self.caret);
-        self.input.caret_stamp.set(self.caret_stamp);
-        *self.input.text_geometry.borrow_mut() = self.query.take();
-        *self.input.painted_geometry.borrow_mut() = self.painted.take();
-        self.input.text_scroll.set(self.scroll);
-    }
-}
+pub use state::{InputNumberEvent, InputNumberStyle};
+use state::{
+    GestureState, InputNumberEditState, InputNumberGeometry, InputNumberModel,
+    InputNumberMotionState, InputRegion, NumberGeometry,
+};
 
 // 使用最短十进制操作数，避免重复十进制步进累积二进制尾差。
 // 受限算术执行溢出检查；无法表示的极值回退到 IEEE 运算。
@@ -116,63 +68,178 @@ fn decimal_step(base: f64, step: f64, count: f64) -> f64 {
 pub struct InputNumber {
     id: WidgetId,
     field_label: Option<crate::semantics::FieldLabel>,
-    bounds: Rect,
-    control_bounds: Rect,
-    field_bounds: Rect,
-    increment_bounds: Rect,
-    decrement_bounds: Rect,
+    model: InputNumberModel,
+    geometry: InputNumberGeometry,
     style: InputNumberStyle,
-    value: f64,
-    min: Option<f64>,
-    max: Option<f64>,
-    step: f64,
-    format: Option<String>,
-    prefix: String,
-    prefix_color: Option<Color32>,
-    suffix: String,
-    caret_rect: Cell<Option<Rect>>,
-    caret_stamp: Cell<Option<crate::font::MeasurementStamp>>,
+    edit: InputNumberEditState,
+    motion: InputNumberMotionState,
     hovered: Option<InputRegion>,
-    active: Option<InputRegion>,
-    dragging: bool,
-    drag_origin: Vec2,
-    scrub_value: f64,
+    gesture: GestureState,
     scrub_fine: bool,
-    drag_to_adjust: bool,
-    field_text_mode: bool,
-    drag_moved: bool,
-    pointer_selecting: bool,
-    buffer_modified: bool,
-    text_geometry: RefCell<Option<NumberGeometry>>,
-    painted_geometry: RefCell<Option<NumberGeometry>>,
-    text_scroll: Cell<f32>,
-    drag_start_value: f64,
-    focused: bool,
-    focus_visible: bool,
-    edit_buffer: String,
-    composition_pending: bool,
-    edit_revision: u64,
-    edit_session: bool,
-    edit_session_value: f64,
-    submitted_value: Option<f64>,
-    cursor: usize,
-    selection_anchor: Option<usize>,
-    enabled: bool,
-    read_only: bool,
-    error: Option<String>,
-    motion: InteractionMotion,
-    spinner_motion: InteractionMotion,
-    upper_motion: InteractionMotion,
-    lower_motion: InteractionMotion,
-    theme_managed: bool,
-    declarative_managed: bool,
-    dirty: bool,
-    layout_dirty: bool,
 }
 
 impl Default for InputNumber {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Widget for InputNumber {
+
+    fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        self.handle_event_impl(ctx, event);
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.preferred_size_impl()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.layout_impl(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.geometry.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.render_impl(renderer);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.model.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.model.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.model.dirty = false;
+        self.model.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.model.theme_managed {
+            self.apply_resolved_style(InputNumberStyle::from_theme(theme));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.model.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            activation_focus_policy: crate::ActivationFocusPolicy::TargetPosition,
+            enabled: self.model.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for InputNumber {
+
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        self.clipboard_snapshot_impl()
+    }
+
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        self.apply_clipboard_edit_impl(edit)
+    }
+
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        let caret = self
+            .is_editing()
+            .then(|| self.geometry.caret_rect.get())
+            .flatten()?;
+        crate::widgets::widget::active_font_measurement_stamp()
+            .is_none_or(|stamp| self.geometry.caret_stamp.get() == Some(stamp))
+            .then_some(caret)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for InputNumber {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        self.perform_semantics_action_impl(target, action)
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::SpinButton,
+            label: budget.field_name(self.field_label.as_ref(), None)?,
+            actions: if self.model.read_only {
+                vec![]
+            } else {
+                vec![crate::SemanticsActionKind::SetValue]
+            },
+            description: budget.copy_optional_text(self.model.error.as_deref())?,
+            value: Some(budget.copy_text(&self.model.value.to_string())?),
+            read_only: self.model.read_only,
+            ..WidgetSemantics::default()
+        })
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for InputNumber {
+
+    fn preserves_pointer_focus_at(&self, position: Vec2) -> bool {
+        self.field_drag_enabled() && self.hit_test(position) == Some(InputRegion::Field)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange_in_slot_impl(rect);
     }
 }
 
@@ -214,6 +281,7 @@ fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
         String::new()
     }
 }
+
 fn numeric_draft(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0;

@@ -362,9 +362,6 @@ impl Widget for DescriptionItem {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label(self.label.clone())
-    }
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(240., self.required(240.))
     }
@@ -375,12 +372,6 @@ impl Widget for DescriptionItem {
             240.
         };
         c.constrain(Vec2::new(w, self.required(w)))
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        self.arrange(r, None, r.width())
     }
     fn layout(&mut self, o: Vec2, s: Vec2) {
         self.arrange(rect(o, s), None, s.x)
@@ -427,8 +418,49 @@ impl Widget for DescriptionItem {
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(self.content.as_mut())
     }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.content_bounds)
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.content.invalidation().max(if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        })
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        self.content.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for DescriptionItem {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label(self.label.clone())
     }
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(1)
@@ -446,28 +478,14 @@ impl Widget for DescriptionItem {
     fn bounded_semantics_child_clip(&self, _: usize) -> Option<Rect> {
         Some(self.content_bounds)
     }
-    fn invalidation(&self) -> WidgetInvalidation {
-        self.content.invalidation().max(if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
-        })
+}
+
+impl crate::widgets::widget::WidgetSurface for DescriptionItem {
+    fn arrange_in_slot(&mut self, r: Rect) {
+        self.arrange(r, None, r.width())
     }
-    fn is_dirty(&self) -> bool {
-        self.invalidation() != WidgetInvalidation::Clean
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        self.content.mark_clean();
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.content_bounds)
     }
 }
 
@@ -942,12 +960,6 @@ impl Widget for Descriptions {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label(self.title.clone())
-    }
     fn preferred_size(&self) -> Vec2 {
         let w = self.column as f32 * 240.;
         Vec2::new(w, self.plan(w).1)
@@ -959,12 +971,6 @@ impl Widget for Descriptions {
             self.preferred_size().x
         };
         c.constrain(Vec2::new(w, self.plan(w).1))
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        self.arrange(r)
     }
     fn layout(&mut self, o: Vec2, s: Vec2) {
         let w = if s.x.is_finite() {
@@ -1018,6 +1024,67 @@ impl Widget for Descriptions {
             v(i)
         }
     }
+    fn invalidation(&self) -> WidgetInvalidation {
+        let own = if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        };
+        self.items.iter().fold(
+            self.extra
+                .as_ref()
+                .map_or(own, |e| own.max(e.invalidation())),
+            |a, i| a.max(i.invalidation()),
+        )
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        if let Some(e) = &mut self.extra {
+            e.mark_clean()
+        }
+        for i in &mut self.items {
+            i.mark_clean()
+        }
+    }
+    fn apply_theme(&mut self, t: &Theme) {
+        if self.theme_managed {
+            self.apply_style(DescriptionsStyle::from_theme(t));
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Descriptions {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label(self.title.clone())
+    }
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(self.items.len() + usize::from(self.extra.is_some()))
     }
@@ -1041,47 +1108,14 @@ impl Widget for Descriptions {
             self.items.get_mut(i).map(|i| i as &mut dyn Widget)
         }
     }
+}
+
+impl crate::widgets::widget::WidgetSurface for Descriptions {
+    fn arrange_in_slot(&mut self, r: Rect) {
+        self.arrange(r)
+    }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.bounds)
-    }
-    fn invalidation(&self) -> WidgetInvalidation {
-        let own = if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
-        };
-        self.items.iter().fold(
-            self.extra
-                .as_ref()
-                .map_or(own, |e| own.max(e.invalidation())),
-            |a, i| a.max(i.invalidation()),
-        )
-    }
-    fn is_dirty(&self) -> bool {
-        self.invalidation() != WidgetInvalidation::Clean
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        if let Some(e) = &mut self.extra {
-            e.mark_clean()
-        }
-        for i in &mut self.items {
-            i.mark_clean()
-        }
-    }
-    fn apply_theme(&mut self, t: &Theme) {
-        if self.theme_managed {
-            self.apply_style(DescriptionsStyle::from_theme(t));
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 fn zero() -> Rect {

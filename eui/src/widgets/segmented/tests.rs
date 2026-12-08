@@ -1,3 +1,4 @@
+use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use super::*;
 use crate::{font::FontAtlas, widgets::widget::PointerState};
 
@@ -305,13 +306,13 @@ fn all_disabled_and_empty_controls_do_not_accept_focus_or_user_actions() {
         }
     });
     r.update(SIZE);
-    assert!(!read(&r, id, Widget::is_focusable));
+    assert!(!read(&r, id, WidgetExt::is_focusable));
     let p = point(&r, id, 2);
     assert!(events(&click(&mut r, p), id).is_empty());
     assert_eq!(read(&r, id, SegmentedControl::selected_index), Some(0));
     edit(&mut r, id, |w| w.set_segments(vec![]));
     r.update(SIZE);
-    assert!(!read(&r, id, Widget::is_focusable));
+    assert!(!read(&r, id, WidgetExt::is_focusable));
     assert_eq!(read(&r, id, SegmentedControl::selected), None);
 }
 #[test]
@@ -576,7 +577,7 @@ fn stable_move_inside_one_item_reuses_mesh_after_motion_settles() {
     r.update(SIZE);
     r.advance_time(1.);
     let settled = r.update(SIZE);
-    assert!(!read(&r, id, Widget::needs_frame));
+    assert!(!read(&r, id, WidgetExt::needs_frame));
     r.pointer_moved(p + Vec2::new(1., 0.));
     let moved = r.update(SIZE);
     assert_eq!(moved.timings.layout_passes, 0);

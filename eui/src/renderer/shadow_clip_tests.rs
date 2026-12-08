@@ -62,15 +62,19 @@ impl Widget for ShadowProbe {
         }
         renderer.pop_clip();
     }
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if false {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 //! 作者侧资源引用占位显示，以及共享运行代理的重导出。
+use eui::WidgetSurface;
 pub use cell_player::ui::resource_proxy::*;
 use eui::{
     LayoutConstraints, LayoutSupport, Renderer, SemanticsRole, Widget, WidgetId, WidgetRef,
@@ -54,17 +55,8 @@ impl Widget for UiResourcePlaceholder {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.preferred_size())
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -96,17 +88,6 @@ impl Widget for UiResourcePlaceholder {
         );
         renderer.pop_clip();
     }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Group,
-            label: Some(format!("{}，{}", self.title, self.reference)),
-            read_only: true,
-            ..Default::default()
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
@@ -115,5 +96,50 @@ impl Widget for UiResourcePlaceholder {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for UiResourcePlaceholder {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            label: Some(format!("{}，{}", self.title, self.reference)),
+            read_only: true,
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::WidgetSurface for UiResourcePlaceholder {
+    fn arrange(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
     }
 }

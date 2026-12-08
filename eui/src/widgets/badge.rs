@@ -523,14 +523,6 @@ impl Widget for Badge {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self
-                .content
-                .as_ref()
-                .is_some_and(|content| content.is_dirty())
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -858,10 +850,6 @@ impl Widget for BadgeRibbon {
                 None,
             );
         }
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.content.is_dirty()
     }
 
     fn invalidation(&self) -> WidgetInvalidation {

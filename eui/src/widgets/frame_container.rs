@@ -312,31 +312,6 @@ impl Widget for FrameContainer {
         self.layout_rect(Rect::from_min_max(origin, origin + max_size), false);
     }
 
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            return Vec2::ZERO;
-        }
-        let margin = self.total_margin_size();
-        let constraints = input.constraints.deflate(margin * 0.5);
-        let child_input = MeasureInput {
-            constraints,
-            known_outer_size: [
-                input.known_outer_size[0].map(|width| (width - margin.x).max(0.0)),
-                input.known_outer_size[1].map(|height| (height - margin.y).max(0.0)),
-            ],
-        };
-        let content = self.content.measure_with(child_input);
-        input.constraints.constrain(content + margin)
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.layout_rect(rect, true);
-    }
-
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -449,13 +424,6 @@ impl Widget for FrameContainer {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.content.is_dirty()
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -470,26 +438,6 @@ impl Widget for FrameContainer {
         self.dirty = false;
         self.layout_dirty = false;
         self.content.mark_clean();
-    }
-
-    fn bounded_semantics(
-        &self,
-        _budget: &mut crate::SemanticsBudget,
-    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(crate::WidgetSemantics::default())
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(1)
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        (index == 0).then_some(self.content.as_ref())
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            Some(self.content.as_mut())
-        } else {
-            None
-        }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.content.as_ref());
@@ -513,10 +461,76 @@ impl Widget for FrameContainer {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for FrameContainer {
+
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0).then_some(self.content.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            Some(self.content.as_mut())
+        } else {
+            None
+        }
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for FrameContainer {
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let margin = self.total_margin_size();
+        let constraints = input.constraints.deflate(margin * 0.5);
+        let child_input = MeasureInput {
+            constraints,
+            known_outer_size: [
+                input.known_outer_size[0].map(|width| (width - margin.x).max(0.0)),
+                input.known_outer_size[1].map(|height| (height - margin.y).max(0.0)),
+            ],
+        };
+        let content = self.content.measure_with(child_input);
+        input.constraints.constrain(content + margin)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout_rect(rect, true);
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::widgets::{Label, Typography, TypographyEllipsis, WidgetInvalidation};
     use crate::{FontAtlas, NineSlice, NineSliceBrush, SdfBrush, SdfGlow, UiTextureAtlas};
@@ -535,10 +549,6 @@ mod tests {
         fn preferred_size(&self) -> Vec2 {
             Vec2::new(80.0, 24.0)
         }
-        fn measure_with(&self, input: MeasureInput) -> Vec2 {
-            self.inputs.borrow_mut().push(input);
-            input.constraints.constrain(self.preferred_size())
-        }
         fn layout(&mut self, origin: Vec2, max_size: Vec2) {
             self.bounds = Rect::from_min_max(origin, origin + max_size);
         }
@@ -546,9 +556,6 @@ mod tests {
             self.bounds
         }
         fn render(&self, _: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
         fn mark_clean(&mut self) {}
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -556,7 +563,27 @@ mod tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
+        fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+            Some(self)
+        }
     }
+
+impl crate::widgets::widget::WidgetSurface for MeasureProbe {
+        fn measure_with(&self, input: MeasureInput) -> Vec2 {
+            self.inputs.borrow_mut().push(input);
+            input.constraints.constrain(self.preferred_size())
+        }
+}
 
     #[test]
     fn slot_measure_preserves_known_axes_through_host_frame_and_size_box() {

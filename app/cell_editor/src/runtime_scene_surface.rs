@@ -1,5 +1,6 @@
 //! View-only runtime Scene presentation. The outer application surface owns focus
 //! and HUD hit testing; this helper owns no Widget tree, Project port or clock.
+use eui::WidgetSurface;
 use blueprint::OwnerHandle;
 use cell_graphics::paint_image::ExternalImageId;
 use eui::{

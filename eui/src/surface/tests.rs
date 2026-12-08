@@ -80,27 +80,6 @@ impl Widget for PaintProbe {
         }
     }
 
-    fn surface_paint_bounds(&self, _: f32) -> Option<Rect> {
-        self.paint_bounds_known.then_some(self.rect)
-    }
-
-    fn children_translation(&self) -> Vec2 {
-        self.geometry_reads.set(self.geometry_reads.get() + 1);
-        Vec2::ZERO
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.portal.then(|| OverlayDescriptor {
-            portal: true,
-            pointer_policy: OverlayPointerPolicy::BlockWithin,
-            ..OverlayDescriptor::popup(OverlayKind::CustomPopup, self.rect)
-        })
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Paint
@@ -119,6 +98,40 @@ impl Widget for PaintProbe {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for PaintProbe {
+
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.portal.then(|| OverlayDescriptor {
+            portal: true,
+            pointer_policy: OverlayPointerPolicy::BlockWithin,
+            ..OverlayDescriptor::popup(OverlayKind::CustomPopup, self.rect)
+        })
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for PaintProbe {
+    fn children_translation(&self) -> Vec2 {
+        self.geometry_reads.set(self.geometry_reads.get() + 1);
+        Vec2::ZERO
+    }
+
+    fn surface_paint_bounds(&self, _: f32) -> Option<Rect> {
+        self.paint_bounds_known.then_some(self.rect)
     }
 }
 
@@ -878,9 +891,6 @@ fn prepared_raster_image_is_captured_in_offscreen_surface_and_invalidates_on_cha
         fn render(&self, renderer: &mut Renderer) {
             renderer.draw_raster(&self.pixels, 2, 2, self.bounds, Color32::white());
         }
-        fn is_dirty(&self) -> bool {
-            self.dirty
-        }
         fn mark_clean(&mut self) {
             self.dirty = false;
         }
@@ -889,6 +899,13 @@ fn prepared_raster_image_is_captured_in_offscreen_surface_and_invalidates_on_cha
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if self.dirty {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
         }
     }
 

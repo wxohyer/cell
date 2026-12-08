@@ -7,7 +7,7 @@ impl ProjectBrowser {
     pub(super) fn reduce_intent(&mut self, intent: BrowserIntent) -> Vec<ProjectBrowserAction> {
         match intent {
             BrowserIntent::LocationContextRequested(location) => {
-                if self.state.current_location.as_ref() != Some(&location) {
+                if self.model.state.current_location.as_ref() != Some(&location) {
                     return Vec::new();
                 }
                 let target = ProjectBrowserEntryRef {
@@ -18,8 +18,8 @@ impl ProjectBrowser {
                     return Vec::new();
                 }
                 self.cancel_rename();
-                self.active_pane = BrowserPane::Assets;
-                let position = self.context_pointer.take().unwrap_or(self.asset_bounds.min);
+                self.panes.active_pane = BrowserPane::Assets;
+                let position = self.context.pointer.take().unwrap_or(self.geometry.asset_bounds.min);
                 self.open_context_menu(target, position);
                 Vec::new()
             }
@@ -28,7 +28,7 @@ impl ProjectBrowser {
                 vec![ProjectBrowserAction::StateChanged]
             }
             BrowserIntent::SubmitRename { target, name } => {
-                if self.rename_target.as_ref() != Some(&target)
+                if self.rename.target.as_ref() != Some(&target)
                     || !self.entry_can_mutate(&target, |item| item.capabilities.rename)
                     || name.trim().is_empty()
                 {
@@ -50,9 +50,9 @@ impl ProjectBrowser {
                 entries,
                 command,
             } => {
-                self.context_target = None;
-                self.context_entries.clear();
-                self.context_menu.set_visible(false);
+                self.context.target = None;
+                self.context.entries.clear();
+                self.context.menu.set_visible(false);
                 let Some(target) = target.filter(|entry| self.valid_entry(entry)) else {
                     return Vec::new();
                 };
@@ -73,8 +73,8 @@ impl ProjectBrowser {
                 {
                     return Vec::new();
                 }
-                self.state.selected_entry = Some(target.clone());
-                self.state.selected_entries = vec![target.clone()];
+                self.model.state.selected_entry = Some(target.clone());
+                self.model.state.selected_entries = vec![target.clone()];
                 match command {
                     Some(ContextCommand::Create(template))
                         if self
@@ -108,7 +108,7 @@ impl ProjectBrowser {
                         if self.entry_can_mutate(&target, |item| {
                             matches!(item.kind, ProjectExplorerItemKind::Folder)
                         }) && self
-                            .sources
+                            .model.sources
                             .get(&target.source_id)
                             .is_some_and(|source| source.source.capabilities.import) =>
                     {
@@ -155,7 +155,7 @@ impl ProjectBrowser {
                 self.reduce_intent(BrowserIntent::LocationSelected(location))
             }
             BrowserIntent::LocationSelected(location) => {
-                if self.state.current_location.as_ref() != Some(&location) {
+                if self.model.state.current_location.as_ref() != Some(&location) {
                     return Vec::new();
                 }
                 vec![
@@ -172,7 +172,7 @@ impl ProjectBrowser {
                 vec![ProjectBrowserAction::MaximizeRequested { maximized }]
             }
             BrowserIntent::Refresh => self
-                .state
+                .model.state
                 .current_location
                 .as_ref()
                 .map(|location| ProjectBrowserAction::Explorer {
@@ -191,7 +191,7 @@ impl ProjectBrowser {
         gesture: EntryGesture,
         expanded: Vec<ProjectBrowserLocation>,
     ) -> Vec<ProjectBrowserAction> {
-        let Some(source) = self.sources.get(&entry.source_id) else {
+        let Some(source) = self.model.sources.get(&entry.source_id) else {
             return Vec::new();
         };
         if !source.source.capabilities.browse {
@@ -211,14 +211,14 @@ impl ProjectBrowser {
             source_id: entry.source_id.clone(),
             entry_key: entry.entry_key.clone(),
         });
-        self.active_pane = BrowserPane::SourceTree;
+        self.panes.active_pane = BrowserPane::SourceTree;
         match gesture {
             EntryGesture::SelectionChanged => {
                 let changed = if let Some(location) = location {
                     self.navigate_to(location)
                 } else {
-                    self.state.selected_entry = Some(entry.clone());
-                    self.state.selected_entries = vec![entry.clone()];
+                    self.model.state.selected_entry = Some(entry.clone());
+                    self.model.state.selected_entries = vec![entry.clone()];
                     self.reconcile_transient_targets_with_selection();
                     self.dirty = true;
                     true
@@ -249,8 +249,8 @@ impl ProjectBrowser {
                 actions
             }
             EntryGesture::Activated if item.capabilities.open => {
-                self.state.selected_entry = Some(entry.clone());
-                self.state.selected_entries = vec![entry.clone()];
+                self.model.state.selected_entry = Some(entry.clone());
+                self.model.state.selected_entries = vec![entry.clone()];
                 self.reconcile_transient_targets_with_selection();
                 vec![
                     ProjectBrowserAction::Explorer {
@@ -263,13 +263,13 @@ impl ProjectBrowser {
                 ]
             }
             EntryGesture::ContextRequested if item.capabilities.context_menu => {
-                self.state.selected_entry = Some(entry.clone());
-                self.state.selected_entries = vec![entry.clone()];
+                self.model.state.selected_entry = Some(entry.clone());
+                self.model.state.selected_entries = vec![entry.clone()];
                 self.reconcile_transient_targets_with_selection();
                 let position = self
-                    .context_pointer
+                    .context.pointer
                     .take()
-                    .unwrap_or(self.bounds.min + Vec2::new(24.0, 24.0));
+                    .unwrap_or(self.geometry.bounds.min + Vec2::new(24.0, 24.0));
                 self.open_context_menu(entry.clone(), position);
                 vec![
                     ProjectBrowserAction::Explorer {
@@ -285,7 +285,7 @@ impl ProjectBrowser {
                 let Some(location) = location else {
                     return Vec::new();
                 };
-                self.state.expanded_source_locations = expanded;
+                self.model.state.expanded_source_locations = expanded;
                 vec![
                     ProjectBrowserAction::Explorer {
                         source_id: location.source_id,
@@ -312,7 +312,7 @@ impl ProjectBrowser {
         gesture: EntryGesture,
         selected: Vec<ProjectBrowserEntryRef>,
     ) -> Vec<ProjectBrowserAction> {
-        let Some(location) = self.state.current_location.clone() else {
+        let Some(location) = self.model.state.current_location.clone() else {
             return Vec::new();
         };
         if entry.source_id != location.source_id {
@@ -325,7 +325,7 @@ impl ProjectBrowser {
                 candidate.source_id == location.source_id && self.valid_entry(candidate)
             })
             .collect();
-        let Some(source) = self.sources.get(&location.source_id) else {
+        let Some(source) = self.model.sources.get(&location.source_id) else {
             return Vec::new();
         };
         if !source.source.capabilities.browse {
@@ -341,14 +341,14 @@ impl ProjectBrowser {
             source_id: location.source_id.clone(),
             entry_key: key.clone(),
         };
-        self.active_pane = BrowserPane::Assets;
-        self.state.selected_entry = Some(primary.clone());
-        self.state.selected_entries = selected;
-        if !self.state.selected_entries.contains(&primary) {
-            self.state.selected_entries.push(primary);
+        self.panes.active_pane = BrowserPane::Assets;
+        self.model.state.selected_entry = Some(primary.clone());
+        self.model.state.selected_entries = selected;
+        if !self.model.state.selected_entries.contains(&primary) {
+            self.model.state.selected_entries.push(primary);
         }
         let selected_keys = self
-            .state
+            .model.state
             .selected_entries
             .iter()
             .map(|entry| entry.entry_key.clone())
@@ -363,8 +363,8 @@ impl ProjectBrowser {
                 .position(|item| item.key == key)
                 .and_then(|index| view.item_bounds(index))
             {
-                let viewport = self.asset_scroll.viewport_rect();
-                let offset = self.asset_scroll.scroll_offset();
+                let viewport = self.panes.asset_scroll.viewport_rect();
+                let offset = self.panes.asset_scroll.scroll_offset();
                 // ScrollView keeps item layout in content coordinates and translates it
                 // for display. Compare the displayed item with the visible viewport.
                 let top = bounds.min.y - offset.y;
@@ -377,7 +377,7 @@ impl ProjectBrowser {
                     0.0
                 };
                 if delta != 0.0 {
-                    self.asset_scroll
+                    self.panes.asset_scroll
                         .set_scroll_offset(offset + Vec2::new(0.0, delta));
                     self.layout_dirty = true;
                 }
@@ -425,9 +425,9 @@ impl ProjectBrowser {
                     entry_key: key.clone(),
                 };
                 let position = self
-                    .context_pointer
+                    .context.pointer
                     .take()
-                    .unwrap_or(self.bounds.min + Vec2::new(24.0, 24.0));
+                    .unwrap_or(self.geometry.bounds.min + Vec2::new(24.0, 24.0));
                 self.open_context_menu(entry, position);
                 vec![
                     ProjectBrowserAction::Explorer {

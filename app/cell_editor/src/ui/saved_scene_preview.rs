@@ -131,17 +131,24 @@ impl Widget for SavedSceneViewport {
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_external_image(self.image, self.bounds.get(), Color32::white());
     }
-    fn is_dirty(&self) -> bool {
-        false
-    }
     fn mark_clean(&mut self) {}
-    fn hit_test_visible(&self) -> bool {
-        false
-    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if false {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            hit_test_visible: false,
+            ..eui::WidgetPolicy::DEFAULT
+        }
     }
 }

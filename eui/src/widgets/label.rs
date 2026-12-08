@@ -245,21 +245,6 @@ impl Widget for Label {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("unlimited built-in semantics")
-    }
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics::with_role(SemanticsRole::Text)
-            .with_label(budget.copy_text(&self.text)?))
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-
     fn preferred_size(&self) -> Vec2 {
         let text_size = estimate_text_size_with_options(
             &self.text,
@@ -289,15 +274,6 @@ impl Widget for Label {
         let preferred = self.preferred_size();
         let size = Vec2::new(preferred.x.min(max_size.x), preferred.y.min(max_size.y));
         self.set_layout_rect(Rect::from_min_max(origin, origin + size));
-    }
-
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.set_layout_rect(rect);
-        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -345,10 +321,6 @@ impl Widget for Label {
         self
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -358,6 +330,50 @@ impl Widget for Label {
         if self.theme_managed {
             self.apply_resolved_style(LabelStyle::from_theme(theme));
         }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Label {
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics::with_role(SemanticsRole::Text)
+            .with_label(budget.copy_text(&self.text)?))
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Label {
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.set_layout_rect(rect);
+        self.layout_dirty = false;
     }
 }
 
@@ -458,6 +474,7 @@ impl Label {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
 
     #[test]

@@ -120,9 +120,10 @@ impl PressableState {
         }
 
         match &event.kind {
-            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
-                PressableResponse::None
-            }
+            UiEventKind::Frame { .. }
+            | UiEventKind::Zoom { .. }
+            | UiEventKind::KeyState { .. }
+            | UiEventKind::Modifiers(_) => PressableResponse::None,
             UiEventKind::Pointer(pointer) => {
                 // 主按压只能由同一按钮身份完成；次键不能建立或完成主激活。
                 // 若 Scene 切换了捕获按钮，原按压先收到自己的 Primary Cancel。

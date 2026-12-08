@@ -1,3 +1,4 @@
+use eui::BoundedSemanticsWidget;
 #[path = "inspector_cross_axis_tests.rs"]
 mod cross_axis;
 #[path = "inspector_mixed_boolean_tests.rs"]
@@ -1570,42 +1571,49 @@ fn bound_event_navigates_and_menu_unbind_uses_frozen_command_context() {
     rows.set_author_project_context(Some(cell_project::ProjectRevision::new(13)));
     // 验证真实的非选择型 Dropdown：它发出 Activated(Text)，
     // 而非 Select 控件使用的 SelectionChanged 动作。
-    let actions = ui
-        .runtime_mut()
+    let viewport = Vec2::new(400., 600.);
+    ui.runtime_mut()
         .scene_mut()
         .with_widget_mut(menu, |widget| {
             let dropdown = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
-            dropdown.layout(Vec2::new(40., 40.), Vec2::new(360., 600.));
             dropdown.set_open(true);
+        })
+        .unwrap();
+    ui.runtime_mut()
+        .scene_mut()
+        .update(viewport, eui::UiInput::default());
+    let position = ui
+        .runtime()
+        .scene()
+        .with_widget(menu, |widget| {
+            let dropdown = widget.as_any().downcast_ref::<eui::Dropdown>().unwrap();
             let popup = dropdown.popup_bounds().unwrap();
-            let position = popup.min
+            popup.min
                 + Vec2::new(
                     20.,
                     dropdown.menu().style().padding.y + dropdown.menu().style().item_height * 1.5,
-                );
-            let mut actions = Vec::new();
-            for pressed in [true, false] {
-                actions.extend(
-                    dropdown
-                        .apply_event_state(
-                            eui::EventState {
-                                pointer: Some(eui::PointerState {
-                                    position,
-                                    pressed,
-                                    released: !pressed,
-                                }),
-                                focus: true,
-                                ..Default::default()
-                            },
-                            0.,
-                            eui::MotionTheme::default(),
-                        )
-                        .actions,
-                );
-            }
-            actions
+                )
         })
         .unwrap();
+    let mut actions = Vec::new();
+    for pressed in [true, false] {
+        actions.extend(
+            ui.runtime_mut()
+                .scene_mut()
+                .update(
+                    viewport,
+                    eui::UiInput {
+                        pointer: Some(eui::PointerState {
+                            position,
+                            pressed,
+                            released: !pressed,
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .actions,
+        );
+    }
     assert!(
         actions
             .iter()

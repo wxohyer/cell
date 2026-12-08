@@ -1,5 +1,6 @@
 //! UI 颜色属性直接复用 EUI 的组合触发器与锚定弹层。
 //! 原生控件只管理颜色候选；确认动作仍进入属性面板的版本绑定命令路径。
+use eui::WidgetExt;
 use super::*;
 use editor_ui_shared::color_editor::{ColorEditController, ColorSourceFormat};
 use math::{Color32, Vec2};

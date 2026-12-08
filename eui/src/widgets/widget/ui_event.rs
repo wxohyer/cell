@@ -109,6 +109,10 @@ pub enum UiEventKind {
     Ime(UiImeEvent),
     Focus(UiFocusEvent),
     Command(UiCommandEvent),
+    /// 每帧推进动画与计时器的统一事件。
+    Frame {
+        delta_seconds: f32,
+    },
 }
 
 /// UI 事件对象，记录事件类型与目标控件。

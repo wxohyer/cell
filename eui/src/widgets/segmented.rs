@@ -1,5 +1,6 @@
 //! 具有稳定条目身份和受约束布局的即时单选控件。
 
+use crate::widgets::widget::WidgetSurface;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
@@ -914,120 +915,16 @@ impl Widget for SegmentedControl {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn is_focusable(&self) -> bool {
-        self.enabled && self.segments.iter().any(|s| s.enabled)
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("unlimited built-in semantics")
-    }
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::Group,
-            label: self
-                .semantics_label
-                .as_deref()
-                .map(|s| budget.copy_text(s))
-                .transpose()?,
-            value: self
-                .selected_index()
-                .map(|i| budget.copy_text(self.item_accessible_label(&self.segments[i])))
-                .transpose()?,
-            ..Default::default()
-        })
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-    fn bounded_select_options(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<Vec<crate::SemanticsSelectOption>, crate::SemanticsSnapshotError> {
-        crate::SemanticsBudget::reserve(
-            &mut budget.options,
-            self.segments.len(),
-            budget.limits.options,
-        )?;
-        let mut options = Vec::with_capacity(self.segments.len());
-        for item in &self.segments {
-            options.push(crate::SemanticsSelectOption {
-                owner: self.id,
-                target: self
-                    .segment_bounds(item.id)
-                    .map(|_| self.item_semantics_id(item.id)),
-                key: budget.copy_text(&item.id.as_uuid().to_string())?,
-                label: budget.copy_text(self.item_accessible_label(item))?,
-                enabled: self.item_enabled(item.id),
-                selected: self.selected() == Some(item.id),
-            });
-        }
-        Ok(options)
-    }
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        self.segments
-            .iter()
-            .zip(&self.segment_bounds)
-            .map(|(s, b)| crate::SemanticsNode {
-                id: self.item_semantics_id(s.id),
-                owner: self.id,
-                clips_children: false,
-                bounds: *b,
-                enabled: self.item_enabled(s.id),
-                focused: self.focused && self.cursor == Some(s.id),
-                semantics: WidgetSemantics {
-                    role: SemanticsRole::RadioButton,
-                    label: Some(self.item_accessible_label(s).to_owned()),
-                    checked: Some(if self.selected() == Some(s.id) {
-                        CheckedState::True
-                    } else {
-                        CheckedState::False
-                    }),
-                    actions: if self.item_enabled(s.id) {
-                        vec![
-                            crate::SemanticsActionKind::Focus,
-                            crate::SemanticsActionKind::Activate,
-                        ]
-                    } else {
-                        Vec::new()
-                    },
-                    ..Default::default()
-                },
-                children: Vec::new(),
-            })
-            .collect()
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        let id = self
-            .segments
-            .iter()
-            .find(|s| self.item_semantics_id(s.id) == target)
-            .map(|s| s.id)?;
-        if !self.item_enabled(id) {
-            return Some(WidgetUpdate::default());
-        }
-        self.retire_press();
-        self.cursor = Some(id);
-        self.dirty = true;
-        match action {
-            crate::SemanticsAction::Activate => {
-                let event = self.user_select(id);
-                Some(self.event_update(event))
-            }
-            crate::SemanticsAction::Focus => Some(WidgetUpdate::default()),
-            _ => None,
-        }
-    }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let dt = if delta_seconds.is_finite() {
+                delta_seconds.max(0.)
+            } else {
+                0.
+            };
+            self.advance_motion(dt, ctx.motion_theme());
+            return;
+        }
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
@@ -1180,25 +1077,6 @@ impl Widget for SegmentedControl {
             _ => {}
         }
     }
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        let dt = if delta_seconds.is_finite() {
-            delta_seconds.max(0.)
-        } else {
-            0.
-        };
-        self.advance_motion(dt, motion_theme);
-        WidgetUpdate::default()
-    }
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        dt: f32,
-        theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = self.update_interaction(interaction);
-        self.advance_motion(dt, theme);
-        self.event_update(event)
-    }
     fn preferred_size(&self) -> Vec2 {
         self.compute_preferred()
     }
@@ -1209,29 +1087,12 @@ impl Widget for SegmentedControl {
         }
         constraints.constrain(desired)
     }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-        self.update_geometry();
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = self.measure(LayoutConstraints::loose(max_size));
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
-        for (i, item) in self.segments.iter().enumerate() {
-            if let (Some(icon), Some(rect)) = (&item.icon, self.icon_bounds.get(i)) {
-                collector.request(icon, *rect);
-            }
-        }
     }
     fn render(&self, renderer: &mut Renderer) {
         if self.control_bounds.width() <= 0. || self.control_bounds.height() <= 0. {
@@ -1388,9 +1249,6 @@ impl Widget for SegmentedControl {
             }
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1404,11 +1262,6 @@ impl Widget for SegmentedControl {
         self.dirty = false;
         self.layout_dirty = false;
     }
-    fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || self.indicator_target != self.target_indicator_bounds()
-    }
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.apply_resolved_style(SegmentedStyle::from_theme_size(theme, self.size));
@@ -1419,6 +1272,160 @@ impl Widget for SegmentedControl {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled && self.segments.iter().any(|s| s.enabled) { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: {
+
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || self.indicator_target != self.target_indicator_bounds()
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for SegmentedControl {
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Group,
+            label: self
+                .semantics_label
+                .as_deref()
+                .map(|s| budget.copy_text(s))
+                .transpose()?,
+            value: self
+                .selected_index()
+                .map(|i| budget.copy_text(self.item_accessible_label(&self.segments[i])))
+                .transpose()?,
+            ..Default::default()
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+    fn bounded_select_options(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<Vec<crate::SemanticsSelectOption>, crate::SemanticsSnapshotError> {
+        crate::SemanticsBudget::reserve(
+            &mut budget.options,
+            self.segments.len(),
+            budget.limits.options,
+        )?;
+        let mut options = Vec::with_capacity(self.segments.len());
+        for item in &self.segments {
+            options.push(crate::SemanticsSelectOption {
+                owner: self.id,
+                target: self
+                    .segment_bounds(item.id)
+                    .map(|_| self.item_semantics_id(item.id)),
+                key: budget.copy_text(&item.id.as_uuid().to_string())?,
+                label: budget.copy_text(self.item_accessible_label(item))?,
+                enabled: self.item_enabled(item.id),
+                selected: self.selected() == Some(item.id),
+            });
+        }
+        Ok(options)
+    }
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.segments
+            .iter()
+            .zip(&self.segment_bounds)
+            .map(|(s, b)| crate::SemanticsNode {
+                id: self.item_semantics_id(s.id),
+                owner: self.id,
+                clips_children: false,
+                bounds: *b,
+                enabled: self.item_enabled(s.id),
+                focused: self.focused && self.cursor == Some(s.id),
+                semantics: WidgetSemantics {
+                    role: SemanticsRole::RadioButton,
+                    label: Some(self.item_accessible_label(s).to_owned()),
+                    checked: Some(if self.selected() == Some(s.id) {
+                        CheckedState::True
+                    } else {
+                        CheckedState::False
+                    }),
+                    actions: if self.item_enabled(s.id) {
+                        vec![
+                            crate::SemanticsActionKind::Focus,
+                            crate::SemanticsActionKind::Activate,
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                },
+                children: Vec::new(),
+            })
+            .collect()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let id = self
+            .segments
+            .iter()
+            .find(|s| self.item_semantics_id(s.id) == target)
+            .map(|s| s.id)?;
+        if !self.item_enabled(id) {
+            return Some(WidgetUpdate::default());
+        }
+        self.retire_press();
+        self.cursor = Some(id);
+        self.dirty = true;
+        match action {
+            crate::SemanticsAction::Activate => {
+                let event = self.user_select(id);
+                Some(self.event_update(event))
+            }
+            crate::SemanticsAction::Focus => Some(WidgetUpdate::default()),
+            _ => None,
+        }
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for SegmentedControl {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.update_geometry();
+    }
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        for (i, item) in self.segments.iter().enumerate() {
+            if let (Some(icon), Some(rect)) = (&item.icon, self.icon_bounds.get(i)) {
+                collector.request(icon, *rect);
+            }
+        }
     }
 }
 impl SegmentedControl {

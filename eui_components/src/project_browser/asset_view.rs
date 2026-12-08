@@ -504,122 +504,8 @@ impl ProjectAssetView {
         let end = last_row.saturating_mul(columns).min(self.items.len());
         start..end.max(start)
     }
-}
 
-/// Fit against actual glyph metrics so CJK and proportional names keep the suffix visible.
-pub(super) fn fit_asset_label(
-    renderer: &mut Renderer,
-    text: &str,
-    size: f32,
-    width: f32,
-) -> String {
-    if width <= 0.0 {
-        return String::new();
-    }
-    let measure = |renderer: &mut Renderer, value: &str| {
-        renderer
-            .layout_text(value, size, Vec2::ZERO, None)
-            .bounds
-            .width()
-    };
-    if measure(renderer, text) <= width {
-        return text.to_owned();
-    }
-    if measure(renderer, "...") > width {
-        return String::new();
-    }
-    let boundaries = text
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain(std::iter::once(text.len()))
-        .collect::<Vec<_>>();
-    let mut low = 0;
-    let mut high = boundaries.len() - 1;
-    while low < high {
-        let mid = low + (high - low).div_ceil(2);
-        let candidate = format!("{}...", &text[..boundaries[mid]]);
-        if measure(renderer, &candidate) <= width {
-            low = mid;
-        } else {
-            high = mid - 1;
-        }
-    }
-    format!("{}...", &text[..boundaries[low]])
-}
-
-fn rect_intersects(a: Rect, b: Rect) -> bool {
-    a.max.x > b.min.x && a.min.x < b.max.x && a.max.y > b.min.y && a.min.y < b.max.y
-}
-
-impl Widget for ProjectAssetView {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        for index in self.visible_range(collector.clip(), 0) {
-            if self.thumbnail(&self.items[index]).is_some() {
-                continue;
-            }
-            let bounds = self
-                .item_bounds(index)
-                .expect("visible range only contains existing items");
-            if !rect_intersects(bounds, collector.clip()) {
-                continue;
-            }
-            collector.request(
-                &item_kind_icon(&self.items[index].kind),
-                self.icon_bounds(bounds),
-            );
-        }
-    }
-
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-
-    fn preferred_size(&self) -> Vec2 {
-        self.measure(LayoutConstraints::loose(Vec2::new(720.0, f32::INFINITY)))
-    }
-
-    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
-        let width = if constraints.max.x.is_finite() {
-            constraints
-                .max
-                .x
-                .max(self.style.tile_width + self.style.padding * 2.0)
-        } else {
-            720.0
-        };
-        let height = match self.mode {
-            ProjectBrowserViewMode::List => self.items.len() as f32 * self.style.row_height,
-            ProjectBrowserViewMode::Tiles => {
-                let available = (width - self.style.padding * 2.0).max(self.style.tile_width);
-                let columns = ((available + self.style.gap)
-                    / (self.style.tile_width + self.style.gap))
-                    .floor()
-                    .max(1.0) as usize;
-                let rows = self.items.len().div_ceil(columns);
-                self.style.padding * 2.0
-                    + rows as f32 * self.style.tile_height
-                    + rows.saturating_sub(1) as f32 * self.style.gap
-            }
-        };
-        constraints.constrain(Vec2::new(width, height.max(self.style.row_height)))
-    }
-
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        self.bounds = Rect::from_min_max(origin, origin + max_size);
-        self.layout_dirty = false;
-        self.dirty = true;
-    }
-
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: eui::MotionTheme,
-    ) -> WidgetUpdate {
+    fn apply_event_state(&mut self, interaction: EventState) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
         if let Some(pointer) = interaction.pointer {
             let hovered = self.item_at(pointer.position);
@@ -694,6 +580,99 @@ impl Widget for ProjectAssetView {
         }
         output
     }
+}
+
+/// Fit against actual glyph metrics so CJK and proportional names keep the suffix visible.
+pub(super) fn fit_asset_label(
+    renderer: &mut Renderer,
+    text: &str,
+    size: f32,
+    width: f32,
+) -> String {
+    if width <= 0.0 {
+        return String::new();
+    }
+    let measure = |renderer: &mut Renderer, value: &str| {
+        renderer
+            .layout_text(value, size, Vec2::ZERO, None)
+            .bounds
+            .width()
+    };
+    if measure(renderer, text) <= width {
+        return text.to_owned();
+    }
+    if measure(renderer, "...") > width {
+        return String::new();
+    }
+    let boundaries = text
+        .char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect::<Vec<_>>();
+    let mut low = 0;
+    let mut high = boundaries.len() - 1;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        let candidate = format!("{}...", &text[..boundaries[mid]]);
+        if measure(renderer, &candidate) <= width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    format!("{}...", &text[..boundaries[low]])
+}
+
+fn rect_intersects(a: Rect, b: Rect) -> bool {
+    a.max.x > b.min.x && a.min.x < b.max.x && a.max.y > b.min.y && a.min.y < b.max.y
+}
+
+impl Widget for ProjectAssetView {
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.measure(LayoutConstraints::loose(Vec2::new(720.0, f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        let width = if constraints.max.x.is_finite() {
+            constraints
+                .max
+                .x
+                .max(self.style.tile_width + self.style.padding * 2.0)
+        } else {
+            720.0
+        };
+        let height = match self.mode {
+            ProjectBrowserViewMode::List => self.items.len() as f32 * self.style.row_height,
+            ProjectBrowserViewMode::Tiles => {
+                let available = (width - self.style.padding * 2.0).max(self.style.tile_width);
+                let columns = ((available + self.style.gap)
+                    / (self.style.tile_width + self.style.gap))
+                    .floor()
+                    .max(1.0) as usize;
+                let rows = self.items.len().div_ceil(columns);
+                self.style.padding * 2.0
+                    + rows as f32 * self.style.tile_height
+                    + rows.saturating_sub(1) as f32 * self.style.gap
+            }
+        };
+        constraints.constrain(Vec2::new(width, height.max(self.style.row_height)))
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        self.layout_dirty = false;
+        self.dirty = true;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {
@@ -739,7 +718,7 @@ impl Widget for ProjectAssetView {
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            let update = self.apply_event_state(interaction);
             ctx.apply_widget_update(update);
         }
     }
@@ -886,9 +865,55 @@ impl Widget for ProjectAssetView {
         }
     }
 
-    fn is_focusable(&self) -> bool {
-        true
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
     }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.style = ProjectBrowserStyle::from_theme(theme);
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ProjectAssetView {
 
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::List).with_label("Asset View")
@@ -978,43 +1003,31 @@ impl Widget for ProjectAssetView {
         }
         Some(output)
     }
+}
 
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
+impl eui::WidgetSurface for ProjectAssetView {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for index in self.visible_range(collector.clip(), 0) {
+            if self.thumbnail(&self.items[index]).is_some() {
+                continue;
+            }
+            let bounds = self
+                .item_bounds(index)
+                .expect("visible range only contains existing items");
+            if !rect_intersects(bounds, collector.clip()) {
+                continue;
+            }
+            collector.request(
+                &item_kind_icon(&self.items[index].kind),
+                self.icon_bounds(bounds),
+            );
         }
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        self.style = ProjectBrowserStyle::from_theme(theme);
-        self.layout_dirty = true;
-        self.dirty = true;
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use eui::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
     use super::*;
     use crate::ProjectExplorerCapabilities;
     use cell_graphics::paint_image::{PaintImage, RASTER_IMAGE_MODE};
@@ -1057,18 +1070,14 @@ mod tests {
         let semantic = view
             .perform_semantics_action(target, &eui::SemanticsAction::Activate)
             .unwrap();
-        let keyboard = view.apply_event_state(
-            EventState {
-                focus: true,
-                text_edit: Some(eui::TextEditState {
-                    submit: true,
-                    ..Default::default()
-                }),
+        let keyboard = view.apply_event_state(EventState {
+            focus: true,
+            text_edit: Some(eui::TextEditState {
+                submit: true,
                 ..Default::default()
-            },
-            0.,
-            eui::motion::MotionTheme::default(),
-        );
+            }),
+            ..Default::default()
+        });
         assert_eq!(semantic.actions, keyboard.actions);
         let context = view
             .perform_semantics_action(target, &eui::SemanticsAction::ShowContextMenu)
@@ -1393,7 +1402,7 @@ mod tests {
         for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
             browser.set_view_mode(mode);
             browser.layout(Vec2::new(40.0, 60.0), Vec2::new(800.0, 320.0));
-            browser.asset_scroll.set_scroll_offset(Vec2::ZERO);
+            browser.panes.asset_scroll.set_scroll_offset(Vec2::ZERO);
             let first = browser.visible_asset_entries();
             assert!(!first.is_empty() && first.len() < 30);
             assert_eq!(first[0].entry_key, "image-00000");
@@ -1403,13 +1412,13 @@ mod tests {
                     .all(|entry| entry.source_id == DEFAULT_SOURCE_ID)
             );
             browser
-                .asset_scroll
+                .panes.asset_scroll
                 .set_scroll_offset(Vec2::new(0.0, 5_000.0));
             let scrolled = browser.visible_asset_entries();
             assert!(!scrolled.is_empty() && scrolled.len() < 30);
             assert!(!scrolled.iter().any(|entry| first.contains(entry)));
-            let clip = browser.asset_scroll.viewport_rect();
-            let offset = browser.asset_scroll.scroll_offset();
+            let clip = browser.panes.asset_scroll.viewport_rect();
+            let offset = browser.panes.asset_scroll.scroll_offset();
             let range = browser
                 .asset_view()
                 .visible_range(Rect::from_min_max(clip.min + offset, clip.max + offset), 1);
@@ -1422,7 +1431,7 @@ mod tests {
         browser.set_asset_view_visible(false);
         assert!(browser.visible_asset_entries().is_empty());
         browser.set_asset_view_visible(true);
-        browser.layout(Vec2::ZERO, Vec2::new(800.0, browser.style.header_height));
+        browser.layout(Vec2::ZERO, Vec2::new(800.0, browser.style.style.header_height));
         assert!(browser.visible_asset_entries().is_empty());
     }
 }

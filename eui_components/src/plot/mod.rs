@@ -1,7 +1,7 @@
 //! Independent, bounded plotting of sampled data and trusted Rust scalar functions.
 //! Blueprint integration belongs to the external UI adapter; this module has no VM dependency.
+use eui::WidgetSurface;
 use eui::layout::{LayoutSupport, MeasureInput};
-use eui::widgets::WidgetUpdate;
 use eui::{
     EventContext, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind, Renderer,
     StrokeStyle, UiActionKind, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget,
@@ -883,70 +883,11 @@ impl Widget for Plot {
     fn measure(&self, c: LayoutConstraints) -> Vec2 {
         c.constrain(self.preferred_size())
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-    fn measure_with(&self, i: MeasureInput) -> Vec2 {
-        i.constraints.constrain(Vec2::new(
-            i.known_outer_size[0].unwrap_or(640.),
-            i.known_outer_size[1].unwrap_or(400.),
-        ))
-    }
     fn layout(&mut self, o: Vec2, s: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(o, o + s));
     }
-    fn arrange_in_slot(&mut self, r: Rect) {
-        if self.bounds != r {
-            let old_rect = self.plot_rect();
-            let size_changed = self.bounds.size() != r.size();
-            self.bounds = r;
-            if size_changed {
-                if self.aspect == PlotAspect::EqualUnits {
-                    let new_rect = self.plot_rect();
-                    let candidate = if old_rect.width() > 0. && old_rect.height() > 0. {
-                        let pixels = if self.mode == PlotViewMode::Controlled {
-                            self.accepted_pixels.unwrap_or(old_rect.size())
-                        } else {
-                            old_rect.size()
-                        };
-                        let scale = ((self.view.x[1] - self.view.x[0]) / pixels.x as f64)
-                            .max((self.view.y[1] - self.view.y[0]) / pixels.y as f64);
-                        let cx = self.view.x[0] * 0.5 + self.view.x[1] * 0.5;
-                        let cy = self.view.y[0] * 0.5 + self.view.y[1] * 0.5;
-                        PlotView::new(
-                            [
-                                cx - scale * new_rect.width() as f64 * 0.5,
-                                cx + scale * new_rect.width() as f64 * 0.5,
-                            ],
-                            [
-                                cy - scale * new_rect.height() as f64 * 0.5,
-                                cy + scale * new_rect.height() as f64 * 0.5,
-                            ],
-                        )
-                    } else {
-                        self.normalized_view(self.view)
-                    };
-                    if let Ok(view) = candidate {
-                        if self.mode == PlotViewMode::Controlled {
-                            if view != self.view {
-                                self.pending_view = Some(view);
-                                self.notify_view = true;
-                            }
-                        } else {
-                            let _ = self.install_view(view);
-                        }
-                    }
-                }
-                self.restart();
-            }
-            self.dirty = true;
-        }
-    }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
@@ -957,38 +898,6 @@ impl Widget for Plot {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
-    }
-    fn focus_policy(&self) -> FocusPolicy {
-        FocusPolicy::Strong
-    }
-    fn needs_frame(&self) -> bool {
-        self.notify_view || self.series.iter().any(|s| s.visible && s.job.is_some())
-    }
-    fn update_frame(&mut self, _dt: f32, _motion: eui::MotionTheme) -> WidgetUpdate {
-        self.advance_sampling();
-        let mut update = WidgetUpdate::default();
-        if std::mem::take(&mut self.notify_view) {
-            update
-                .actions
-                .push(eui::UiAction::new(self.id, UiActionKind::ViewChanged));
-        }
-        update
-    }
-    fn accepts_wheel_input(&self) -> bool {
-        self.zoom_axes != PlotAxes::None
-    }
-    fn accepts_wheel_input_at(&self, p: Vec2) -> bool {
-        self.accepts_wheel_input() && contains(self.plot_rect(), p)
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            label: Some("函数曲线图".into()),
-            description: Some(format!(
-                "x {} 到 {}，y {} 到 {}。拖动平移，滚轮缩放；方向键平移，Page Up/Down缩放，Home复位。",
-                self.view.x[0], self.view.x[1], self.view.y[0], self.view.y[1]
-            )),
-            ..Default::default()
-        }
     }
     fn apply_theme(&mut self, t: &eui::Theme) {
         self.style.background = t.palette.surface;
@@ -1002,6 +911,12 @@ impl Widget for Plot {
             return;
         }
         match &e.kind {
+            UiEventKind::Frame { .. } => {
+                self.advance_sampling();
+                if std::mem::take(&mut self.notify_view) {
+                    ctx.emit_action(UiActionKind::ViewChanged);
+                }
+            }
             UiEventKind::Pointer(p)
                 if !finite(p.position) || p.kind == PointerEventKind::Cancel =>
             {
@@ -1125,6 +1040,101 @@ impl Widget for Plot {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: FocusPolicy::Strong,
+            layout_support: LayoutSupport::Slot,
+            needs_frame: self.notify_view || self.series.iter().any(|s| s.visible && s.job.is_some()),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for Plot {
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            label: Some("函数曲线图".into()),
+            description: Some(format!(
+                "x {} 到 {}，y {} 到 {}。拖动平移，滚轮缩放；方向键平移，Page Up/Down缩放，Home复位。",
+                self.view.x[0], self.view.x[1], self.view.y[0], self.view.y[1]
+            )),
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::WidgetSurface for Plot {
+    fn measure_with(&self, i: MeasureInput) -> Vec2 {
+        i.constraints.constrain(Vec2::new(
+            i.known_outer_size[0].unwrap_or(640.),
+            i.known_outer_size[1].unwrap_or(400.),
+        ))
+    }
+    fn arrange_in_slot(&mut self, r: Rect) {
+        if self.bounds != r {
+            let old_rect = self.plot_rect();
+            let size_changed = self.bounds.size() != r.size();
+            self.bounds = r;
+            if size_changed {
+                if self.aspect == PlotAspect::EqualUnits {
+                    let new_rect = self.plot_rect();
+                    let candidate = if old_rect.width() > 0. && old_rect.height() > 0. {
+                        let pixels = if self.mode == PlotViewMode::Controlled {
+                            self.accepted_pixels.unwrap_or(old_rect.size())
+                        } else {
+                            old_rect.size()
+                        };
+                        let scale = ((self.view.x[1] - self.view.x[0]) / pixels.x as f64)
+                            .max((self.view.y[1] - self.view.y[0]) / pixels.y as f64);
+                        let cx = self.view.x[0] * 0.5 + self.view.x[1] * 0.5;
+                        let cy = self.view.y[0] * 0.5 + self.view.y[1] * 0.5;
+                        PlotView::new(
+                            [
+                                cx - scale * new_rect.width() as f64 * 0.5,
+                                cx + scale * new_rect.width() as f64 * 0.5,
+                            ],
+                            [
+                                cy - scale * new_rect.height() as f64 * 0.5,
+                                cy + scale * new_rect.height() as f64 * 0.5,
+                            ],
+                        )
+                    } else {
+                        self.normalized_view(self.view)
+                    };
+                    if let Ok(view) = candidate {
+                        if self.mode == PlotViewMode::Controlled {
+                            if view != self.view {
+                                self.pending_view = Some(view);
+                                self.notify_view = true;
+                            }
+                        } else {
+                            let _ = self.install_view(view);
+                        }
+                    }
+                }
+                self.restart();
+            }
+            self.dirty = true;
+        }
+    }
+    fn accepts_wheel_input(&self) -> bool {
+        self.zoom_axes != PlotAxes::None
+    }
+    fn accepts_wheel_input_at(&self, p: Vec2) -> bool {
+        self.accepts_wheel_input() && contains(self.plot_rect(), p)
     }
 }
 mod paint;

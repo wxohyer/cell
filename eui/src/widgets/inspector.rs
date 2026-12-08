@@ -3,6 +3,7 @@
 //! 分类复用 [`Collapse`]，值编辑复用 EUI 标准控件，标签与只读值复用 [`Typography`]。
 //! 应用持有模型所有权，通过稳定属性 key 交换变化。
 
+use crate::widgets::widget::WidgetExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use math::{Color32, Rect, Vec2};
@@ -10,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     Collapse, CollapseItem, CollapseSize, CollapseStyle, ScrollView, Typography, TypographyStyle,
-    TypographyTone, UiAction, UiActionKind, UiActionValue, UiPropertyValue, VBox,
+    TypographyTone, UiActionKind, UiActionValue, UiPropertyValue, VBox,
     inspector_composite::{HeaderUpdate, InspectorHeader, InspectorPropertyRow, RowUpdate},
     widget::{
         EventContext, EventState, LayoutConstraints, SemanticsRole, UiEvent, UiEventPhase, Widget,
@@ -1061,24 +1062,17 @@ impl Widget for Inspector {
         }
     }
 
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        self.for_each_row(|row| row.render_overlay_content(renderer));
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.header.is_dirty()
-            || self.scroll.is_dirty()
-            || (self.empty_visible && self.empty.is_dirty())
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty
             || self.header.invalidation().needs_layout()
             || self.scroll.invalidation().needs_layout()
         {
             WidgetInvalidation::Layout
-        } else if self.is_dirty() {
+        } else if self.dirty
+            || self.header.is_dirty()
+            || self.scroll.is_dirty()
+            || (self.empty_visible && self.empty.is_dirty())
+        {
             WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
@@ -1109,44 +1103,6 @@ impl Widget for Inspector {
         }
     }
 
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.header);
-        visitor(&self.scroll);
-        visitor(&self.empty);
-    }
-
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.header);
-        visitor(&mut self.scroll);
-        visitor(&mut self.empty);
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Properties")
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: crate::MotionTheme,
-    ) -> WidgetUpdate {
-        let response = self.update_interaction(interaction);
-        let layout_requested = response
-            .events
-            .iter()
-            .any(|event| matches!(event, InspectorEvent::CategoryToggled { .. }));
-        let actions = response
-            .events
-            .into_iter()
-            .map(|event| inspector_event_action(self.id, event, &self.categories))
-            .collect();
-        WidgetUpdate {
-            actions,
-            layout_requested,
-            ..WidgetUpdate::default()
-        }
-    }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Bubble {
@@ -1160,26 +1116,6 @@ impl Widget for Inspector {
         } else if self.dirty {
             ctx.request_paint();
         }
-    }
-
-    fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
-        // 虚拟单选激活可直接到达保留式筛选控件，不经过输入冒泡；
-        // 必须在下一次输入前同步当前所有者的模型。
-        if source != self.header.filter_widget_id() || self.filter == self.header.filter() {
-            return WidgetUpdate::default();
-        }
-        self.sync_header_state(HeaderUpdate {
-            filter_changed: true,
-            ..Default::default()
-        });
-        WidgetUpdate {
-            layout_requested: true,
-            ..Default::default()
-        }
-    }
-
-    fn needs_frame(&self) -> bool {
-        self.collapse().is_some_and(Widget::needs_frame)
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -1197,21 +1133,102 @@ impl Widget for Inspector {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            needs_frame: self.collapse().is_some_and(WidgetExt::needs_frame),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
 }
 
+impl crate::widgets::widget::OverlayWidget for Inspector {
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.for_each_row(|row| row.render_overlay_content(renderer));
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for Inspector {
+
+    fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        // 虚拟单选激活可直接到达保留式筛选控件，不经过输入冒泡；
+        // 必须在下一次输入前同步当前所有者的模型。
+        if source != self.header.filter_widget_id() || self.filter == self.header.filter() {
+            return WidgetUpdate::default();
+        }
+        self.sync_header_state(HeaderUpdate {
+            filter_changed: true,
+            ..Default::default()
+        });
+        WidgetUpdate {
+            layout_requested: true,
+            ..Default::default()
+        }
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Inspector {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Properties")
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Inspector {
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.header);
+        visitor(&self.scroll);
+        visitor(&self.empty);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.header);
+        visitor(&mut self.scroll);
+        visitor(&mut self.empty);
+    }
+}
+
+#[cfg(test)]
 fn inspector_event_action(
     source: WidgetId,
     event: InspectorEvent,
     categories: &[InspectorCategory],
-) -> UiAction {
+) -> super::UiAction {
     match event {
         InspectorEvent::ValueChanged { key, value } => {
-            UiAction::new(source, UiActionKind::ValueChanged).with_value(UiActionValue::Property {
-                key,
-                value: inspector_action_value(value),
-            })
+            super::UiAction::new(source, UiActionKind::ValueChanged).with_value(
+                UiActionValue::Property {
+                    key,
+                    value: inspector_action_value(value),
+                },
+            )
         }
-        InspectorEvent::CategoryToggled { key, expanded } => UiAction::new(
+        InspectorEvent::CategoryToggled { key, expanded } => super::UiAction::new(
             source,
             if expanded {
                 UiActionKind::Expanded
@@ -1228,7 +1245,8 @@ fn inspector_event_action(
                 .collect(),
         }),
         InspectorEvent::Submitted { key } => {
-            UiAction::new(source, UiActionKind::Submitted).with_value(UiActionValue::Text(key))
+            super::UiAction::new(source, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text(key))
         }
     }
 }
@@ -1448,6 +1466,25 @@ impl InspectorStyle {
 }
 
 impl Inspector {
+    #[cfg(test)]
+    fn apply_event_state_for_test(&mut self, interaction: EventState) -> WidgetUpdate {
+        let response = self.update_interaction(interaction);
+        let layout_requested = response
+            .events
+            .iter()
+            .any(|event| matches!(event, InspectorEvent::CategoryToggled { .. }));
+        let actions = response
+            .events
+            .into_iter()
+            .map(|event| inspector_event_action(self.id, event, &self.categories))
+            .collect();
+        WidgetUpdate {
+            actions,
+            layout_requested,
+            ..WidgetUpdate::default()
+        }
+    }
+
     /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
@@ -1458,7 +1495,6 @@ impl Inspector {
 mod tests {
     use super::super::PointerState;
     use super::*;
-    use crate::motion::MotionTheme;
     use crate::widgets::{UiInput, UiScene};
 
     fn basic_categories() -> Vec<InspectorCategory> {
@@ -1882,32 +1918,22 @@ mod tests {
         });
         let bounds = switch_bounds.unwrap();
         let position = (bounds.min + bounds.max) * 0.5;
-        Widget::apply_event_state(
-            &mut inspector,
-            EventState {
-                pointer: Some(PointerState {
-                    position,
-                    pressed: true,
-                    released: false,
-                }),
-                ..EventState::default()
-            },
-            0.0,
-            MotionTheme::default(),
-        );
-        let output = Widget::apply_event_state(
-            &mut inspector,
-            EventState {
-                pointer: Some(PointerState {
-                    position,
-                    pressed: false,
-                    released: true,
-                }),
-                ..EventState::default()
-            },
-            0.0,
-            MotionTheme::default(),
-        );
+        inspector.apply_event_state_for_test(EventState {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            ..EventState::default()
+        });
+        let output = inspector.apply_event_state_for_test(EventState {
+            pointer: Some(PointerState {
+                position,
+                pressed: false,
+                released: true,
+            }),
+            ..EventState::default()
+        });
         assert!(output.actions.iter().any(|action| {
             action.kind == UiActionKind::ValueChanged
                 && action.value

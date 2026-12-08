@@ -1,10 +1,11 @@
 //! Reusable runtime console composed on top of EUI's production Drawer.
 
+use eui::WidgetExt;
 use eui::layout::panel::ScrollbarStyle;
 use eui::{
     AutoCompleteStyle, Drawer, DrawerPlacement, DrawerStyle, LayoutParticipation, Margin, Renderer,
     SemanticsRole, StrokeStyle, TextInput, TextInputStyle, Theme, Widget, WidgetId,
-    WidgetInvalidation, WidgetSemantics, WidgetVisibility,
+    WidgetInvalidation, WidgetSemantics,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -208,10 +209,6 @@ impl Widget for ConsoleDrawerContent {
         Vec2::new(1200.0, self.style.preferred_height)
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Cell runtime console content")
-    }
-
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let next = Rect::from_min_max(origin, origin + max_size);
         if self.bounds != next {
@@ -290,10 +287,6 @@ impl Widget for ConsoleDrawerContent {
         renderer.render_widget(&self.command);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.search.is_dirty() || self.output.is_dirty() || self.command.is_dirty()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         let child = self
             .search
@@ -335,6 +328,19 @@ impl Widget for ConsoleDrawerContent {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ConsoleDrawerContent {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Cell runtime console content")
     }
 }
 
@@ -532,18 +538,6 @@ impl Widget for ConsoleDrawer {
         Vec2::new(1200.0, self.style.preferred_height)
     }
 
-    fn layout_participation(&self) -> LayoutParticipation {
-        LayoutParticipation::Overlay
-    }
-
-    fn visibility(&self) -> WidgetVisibility {
-        self.drawer.visibility()
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Cell runtime console")
-    }
-
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.sync_style();
         let available_height = (max_size.y - self.style.status_bar_height).max(0.0);
@@ -564,10 +558,6 @@ impl Widget for ConsoleDrawer {
         renderer.render_widget(&self.drawer);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.drawer.is_dirty()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -582,23 +572,11 @@ impl Widget for ConsoleDrawer {
         self.drawer.mark_clean();
     }
 
-    fn needs_frame(&self) -> bool {
-        self.drawer.needs_frame()
-    }
-
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.drawer);
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.drawer);
-    }
-
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.drawer);
-    }
-
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.drawer);
     }
 
@@ -616,6 +594,44 @@ impl Widget for ConsoleDrawer {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_participation: LayoutParticipation::Overlay,
+            visibility: self.drawer.visibility(),
+            needs_frame: self.drawer.needs_frame(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ConsoleDrawer {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Cell runtime console")
+    }
+}
+
+impl eui::WidgetSurface for ConsoleDrawer {
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.drawer);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.drawer);
     }
 }
 
@@ -668,6 +684,7 @@ fn zero_rect() -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use eui::OverlayWidget;
     use eui::{Panel, UiInput, UiScene};
 
     use super::*;
@@ -676,11 +693,11 @@ mod tests {
     fn console_uses_the_production_bottom_drawer_portal() {
         let mut console = ConsoleDrawer::new();
         console.set_open(true);
-        console.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
-        console
-            .drawer
-            .update_frame(0.0, eui::MotionTheme::disabled());
+        let mut scene = UiScene::new(console);
+        scene.set_motion_theme(eui::MotionTheme::disabled());
+        scene.update(Vec2::new(1200.0, 800.0), UiInput::default());
 
+        let console = scene.root().as_any().downcast_ref::<ConsoleDrawer>().unwrap();
         let overlay = console.drawer.overlay_descriptor().unwrap();
         assert_eq!(overlay.kind, eui::OverlayKind::Drawer);
         assert!(overlay.portal);
@@ -693,14 +710,18 @@ mod tests {
     fn console_animation_is_paint_only_after_the_entry_layout() {
         let mut console = ConsoleDrawer::new();
         console.set_open(true);
-        console.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
-        console.mark_clean();
+        let mut scene = UiScene::new(console);
+        scene.update(Vec2::new(1200.0, 800.0), UiInput::default());
 
-        let update = console
-            .drawer
-            .update_frame(1.0 / 60.0, eui::MotionTheme::default());
-        assert!(!update.layout_requested);
-        assert_eq!(console.drawer.invalidation(), WidgetInvalidation::Paint);
+        let frame = scene.update(
+            Vec2::new(1200.0, 800.0),
+            UiInput {
+                delta_seconds: 1.0 / 60.0,
+                ..Default::default()
+            },
+        );
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(frame.timings.mesh_rebuilt);
     }
 
     #[test]
@@ -731,12 +752,11 @@ mod tests {
         let mut console = ConsoleDrawer::new();
         console.set_open(true);
         console.set_rows(rows.clone());
-        console
-            .drawer
-            .update_frame(0.0, eui::MotionTheme::disabled());
-        console.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
-        console.mark_clean();
+        let mut scene = UiScene::new(console);
+        scene.set_motion_theme(eui::MotionTheme::disabled());
+        scene.update(Vec2::new(1200.0, 800.0), UiInput::default());
 
+        let console = scene.root_mut().as_any_mut().downcast_mut::<ConsoleDrawer>().unwrap();
         console.set_rows(rows);
 
         assert!(!console.is_dirty());
@@ -747,12 +767,10 @@ mod tests {
     fn portalled_console_contributes_overlay_geometry() {
         let mut console = ConsoleDrawer::new();
         console.set_open(true);
-        console
-            .drawer
-            .update_frame(0.0, eui::MotionTheme::disabled());
         let mut root = Panel::new();
         root.push(console);
         let mut scene = UiScene::new(root);
+        scene.set_motion_theme(eui::MotionTheme::disabled());
         let frame = scene.update(Vec2::new(1200.0, 800.0), UiInput::default());
         assert!(!frame.mesh.vertices.is_empty());
         assert!(!frame.mesh.glyphs.is_empty());

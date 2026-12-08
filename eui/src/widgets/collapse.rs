@@ -1,5 +1,6 @@
 //! 可折叠内容容器，支持多面板、手风琴模式和展开动画。
 
+use crate::widgets::widget::WidgetExt;
 use std::{error::Error, fmt, sync::Arc};
 
 use cell_graphics::{SvgIcon, SvgIconOptions};
@@ -902,13 +903,6 @@ impl Collapse {
 }
 
 impl Widget for Collapse {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        for item in &self.items {
-            if let (Some(icon), Some(bounds)) = (&item.icon_ref, item.icon_bounds) {
-                collector.request(icon, bounds);
-            }
-        }
-    }
 
     fn id(&self) -> WidgetId {
         self.id
@@ -920,6 +914,14 @@ impl Widget for Collapse {
         event: &super::widget::UiEvent,
     ) {
         use super::widget::{PointerEventKind, UiEventKind, UiEventPhase, UiKey};
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            if ctx.phase() == UiEventPhase::Target
+                && self.advance_motion(*delta_seconds, ctx.motion_theme())
+            {
+                ctx.request_layout();
+            }
+            return;
+        }
         let handled_key = if let UiEventKind::Key(key) = &event.kind {
             if ctx.phase() != UiEventPhase::Target
                 || !ctx.is_focused()
@@ -957,7 +959,7 @@ impl Widget for Collapse {
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            let output = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(output);
             if handled_key {
                 ctx.stop_propagation();
@@ -965,164 +967,10 @@ impl Widget for Collapse {
         }
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Group,
-            expanded: Some(!self.active_keys().is_empty()),
-            ..WidgetSemantics::default()
-        }
-    }
 
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        self.items
-            .iter()
-            .map(|item| {
-                let enabled = item.trigger != CollapseTrigger::Disabled;
-                crate::SemanticsNode {
-                    id: crate::virtual_semantics_id(
-                        self.id,
-                        &format!("collapse-header:{}", item.key),
-                    ),
-                    owner: self.id,
-                    clips_children: false,
-                    bounds: item.header_bounds,
-                    enabled,
-                    focused: self.focused
-                        && self.focused_header.as_deref() == Some(item.key.as_str()),
-                    semantics: WidgetSemantics {
-                        role: SemanticsRole::Button,
-                        label: Some(item.label.clone()),
-                        expanded: Some(item.expanded),
-                        actions: if enabled {
-                            vec![
-                                crate::SemanticsActionKind::Focus,
-                                crate::SemanticsActionKind::Activate,
-                                if item.expanded {
-                                    crate::SemanticsActionKind::Collapse
-                                } else {
-                                    crate::SemanticsActionKind::Expand
-                                },
-                            ]
-                        } else {
-                            Vec::new()
-                        },
-                        ..Default::default()
-                    },
-                    children: Vec::new(),
-                }
-            })
-            .collect()
-    }
-
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        let index = self.items.iter().position(|item| {
-            item.trigger != CollapseTrigger::Disabled
-                && crate::virtual_semantics_id(self.id, &format!("collapse-header:{}", item.key))
-                    == target
-        })?;
-        if !matches!(
-            action,
-            crate::SemanticsAction::Focus
-                | crate::SemanticsAction::Activate
-                | crate::SemanticsAction::Expand
-                | crate::SemanticsAction::Collapse
-        ) {
-            return None;
-        }
-        self.focused = true;
-        self.focused_header = Some(self.items[index].key.clone());
-        self.focus_visible = true;
-        self.dirty = true;
-        if *action == crate::SemanticsAction::Focus {
-            return Some(WidgetUpdate::default());
-        }
-        let expanded = match action {
-            crate::SemanticsAction::Expand => true,
-            crate::SemanticsAction::Collapse => false,
-            _ => !self.items[index].expanded,
-        };
-        if self.items[index].expanded == expanded {
-            return Some(WidgetUpdate::default());
-        }
-        self.set_index_expanded(index, expanded);
-        Some(WidgetUpdate {
-            layout_requested: true,
-            actions: vec![
-                UiAction::new(
-                    self.id,
-                    if expanded {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(UiActionValue::Expansion {
-                    key: self.items[index].key.clone(),
-                    active_keys: self
-                        .items
-                        .iter()
-                        .filter(|item| item.expanded)
-                        .map(|item| item.key.clone())
-                        .collect(),
-                }),
-            ],
-            ..Default::default()
-        })
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        WidgetUpdate {
-            layout_requested: self.advance_motion(delta_seconds, motion_theme),
-            ..WidgetUpdate::default()
-        }
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = Collapse::update_interaction(self, interaction);
-        let layout_requested = self.advance_motion(delta_seconds, motion_theme);
-        let mut output = WidgetUpdate {
-            layout_requested,
-            ..WidgetUpdate::default()
-        };
-        if let Some(event) = event {
-            let kind = if event.expanded {
-                UiActionKind::Expanded
-            } else {
-                UiActionKind::Collapsed
-            };
-            output.actions.push(UiAction::new(self.id, kind).with_value(
-                UiActionValue::Expansion {
-                    key: event.key,
-                    active_keys: event.active_keys,
-                },
-            ));
-        }
-        output
-    }
 
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(self.preferred_width(), self.preferred_height())
-    }
-
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.layout_content(rect.min, rect.width().max(0.0));
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1294,16 +1142,6 @@ impl Widget for Collapse {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.items.iter().any(|item| {
-                item.header_extra
-                    .as_ref()
-                    .is_some_and(|extra| extra.is_dirty())
-                    || (item.motion.value() > 0.0 && item.content.is_dirty())
-            })
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1325,6 +1163,182 @@ impl Widget for Collapse {
                 item.content.mark_clean();
             }
         }
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for item in &self.items {
+            if let Some(extra) = &item.header_extra {
+                visitor(extra.as_ref());
+            }
+            if item.motion.value() > 0.0 {
+                visitor(item.content.as_ref());
+            }
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for item in &mut self.items {
+            if let Some(extra) = &mut item.header_extra {
+                visitor(extra.as_mut());
+            }
+            if item.motion.value() > 0.0 {
+                visitor(item.content.as_mut());
+            }
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = CollapseStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if {
+
+        self.items
+            .iter()
+            .any(|item| item.trigger != CollapseTrigger::Disabled)
+    
+} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.items.iter().any(|item| item.motion.is_active()),
+            activation_focus_policy: crate::ActivationFocusPolicy::TargetPosition,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Collapse {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            expanded: Some(!self.active_keys().is_empty()),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.items
+            .iter()
+            .map(|item| {
+                let enabled = item.trigger != CollapseTrigger::Disabled;
+                crate::SemanticsNode {
+                    id: crate::virtual_semantics_id(
+                        self.id,
+                        &format!("collapse-header:{}", item.key),
+                    ),
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: item.header_bounds,
+                    enabled,
+                    focused: self.focused
+                        && self.focused_header.as_deref() == Some(item.key.as_str()),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::Button,
+                        label: Some(item.label.clone()),
+                        expanded: Some(item.expanded),
+                        actions: if enabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                                if item.expanded {
+                                    crate::SemanticsActionKind::Collapse
+                                } else {
+                                    crate::SemanticsActionKind::Expand
+                                },
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let index = self.items.iter().position(|item| {
+            item.trigger != CollapseTrigger::Disabled
+                && crate::virtual_semantics_id(self.id, &format!("collapse-header:{}", item.key))
+                    == target
+        })?;
+        if !matches!(
+            action,
+            crate::SemanticsAction::Focus
+                | crate::SemanticsAction::Activate
+                | crate::SemanticsAction::Expand
+                | crate::SemanticsAction::Collapse
+        ) {
+            return None;
+        }
+        self.focused = true;
+        self.focused_header = Some(self.items[index].key.clone());
+        self.focus_visible = true;
+        self.dirty = true;
+        if *action == crate::SemanticsAction::Focus {
+            return Some(WidgetUpdate::default());
+        }
+        let expanded = match action {
+            crate::SemanticsAction::Expand => true,
+            crate::SemanticsAction::Collapse => false,
+            _ => !self.items[index].expanded,
+        };
+        if self.items[index].expanded == expanded {
+            return Some(WidgetUpdate::default());
+        }
+        self.set_index_expanded(index, expanded);
+        Some(WidgetUpdate {
+            layout_requested: true,
+            actions: vec![
+                UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Expansion {
+                    key: self.items[index].key.clone(),
+                    active_keys: self
+                        .items
+                        .iter()
+                        .filter(|item| item.expanded)
+                        .map(|item| item.key.clone())
+                        .collect(),
+                }),
+            ],
+            ..Default::default()
+        })
     }
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
@@ -1363,25 +1377,22 @@ impl Widget for Collapse {
             Rect::from_min_max(body.min, body.min)
         })
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+}
+
+impl crate::widgets::widget::WidgetSurface for Collapse {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         for item in &self.items {
-            if let Some(extra) = &item.header_extra {
-                visitor(extra.as_ref());
-            }
-            if item.motion.value() > 0.0 {
-                visitor(item.content.as_ref());
+            if let (Some(icon), Some(bounds)) = (&item.icon_ref, item.icon_bounds) {
+                collector.request(icon, bounds);
             }
         }
     }
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for item in &mut self.items {
-            if let Some(extra) = &mut item.header_extra {
-                visitor(extra.as_mut());
-            }
-            if item.motion.value() > 0.0 {
-                visitor(item.content.as_mut());
-            }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout_content(rect.min, rect.width().max(0.0));
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
         }
     }
 
@@ -1403,40 +1414,10 @@ impl Widget for Collapse {
         }
     }
 
-    fn needs_frame(&self) -> bool {
-        self.items.iter().any(|item| item.motion.is_active())
-    }
-
-    fn is_focusable(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.trigger != CollapseTrigger::Disabled)
-    }
-
-    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
-        crate::ActivationFocusPolicy::TargetPosition
-    }
-
     fn preserves_pointer_focus_at(&self, position: Vec2) -> bool {
         self.items.iter().any(|item| {
             item.trigger == CollapseTrigger::Disabled && contains(item.header_bounds, position)
         })
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.style = CollapseStyle::from_theme(theme);
-            self.layout_dirty = true;
-            self.dirty = true;
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -1524,6 +1505,34 @@ fn collapse_body_radii(outer: CornerRadii, index: usize, item_count: usize) -> C
 }
 
 impl Collapse {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Collapse::update_interaction(self, interaction);
+        let layout_requested = self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate {
+            layout_requested,
+            ..WidgetUpdate::default()
+        };
+        if let Some(event) = event {
+            let kind = if event.expanded {
+                UiActionKind::Expanded
+            } else {
+                UiActionKind::Collapsed
+            };
+            output.actions.push(UiAction::new(self.id, kind).with_value(
+                UiActionValue::Expansion {
+                    key: event.key,
+                    active_keys: event.active_keys,
+                },
+            ));
+        }
+        output
+    }
+
     fn apply_resolved_style(&mut self, style: CollapseStyle) {
         if self.style == style {
             return;

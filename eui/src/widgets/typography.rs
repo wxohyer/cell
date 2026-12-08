@@ -778,63 +778,9 @@ fn next_char_boundary(text: &str, cursor: usize) -> usize {
 }
 
 impl Widget for Typography {
-    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
-        self.editing.then(|| crate::ClipboardSnapshot {
-            edit_revision: self.edit_revision,
-            selected_text: Some(self.edit_buffer.clone()),
-            can_cut: false,
-            can_paste: !self.disabled,
-        })
-    }
-    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
-        if edit.target.widget != self.id
-            || edit.target.edit_revision != self.edit_revision
-            || !self.editing
-            || self.disabled
-            || edit.operation != crate::ClipboardOperation::Paste
-        {
-            return None;
-        }
-        let text = edit.text.as_deref()?;
-        let mut update = WidgetUpdate::default();
-        if self.append_edit_text(text) {
-            self.edit_revision = self.edit_revision.wrapping_add(1);
-            update.layout_requested = true;
-            update.actions.push(
-                super::UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Text(self.edit_buffer.clone())),
-            );
-        }
-        Some(update)
-    }
-    fn clipboard_copy_completed(&mut self, text: &str) -> WidgetUpdate {
-        let expected = self
-            .copyable
-            .as_ref()
-            .and_then(|copyable| copyable.text.as_deref())
-            .unwrap_or(&self.text);
-        if self.disabled || expected != text {
-            return WidgetUpdate::default();
-        }
-        self.copy_feedback_remaining = COPY_FEEDBACK_SECONDS;
-        self.dirty = true;
-        WidgetUpdate::default().with_action(
-            super::UiAction::new(self.id, UiActionKind::Completed)
-                .with_value(UiActionValue::Text(text.to_owned())),
-        )
-    }
 
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(if self.editing {
-            SemanticsRole::TextInput
-        } else {
-            SemanticsRole::Text
-        })
-        .with_label(self.text.clone())
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -848,29 +794,6 @@ impl Widget for Typography {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let layout = self.compute_layout(origin, max_size);
         self.apply_layout(Rect::from_min_max(origin, origin + layout.size), layout);
-    }
-
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-
-    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
-        let available = Vec2::new(
-            input.known_outer_size[0].unwrap_or(input.constraints.max.x),
-            input.known_outer_size[1].unwrap_or(input.constraints.max.y),
-        );
-        let mut size = self
-            .compute_layout_with_width(Vec2::ZERO, available, input.known_outer_size[0].is_some())
-            .size;
-        size.x = input.known_outer_size[0].unwrap_or(size.x);
-        size.y = input.known_outer_size[1].unwrap_or(size.y);
-        input.constraints.constrain(size)
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        let layout = self.compute_layout_with_width(rect.min, rect.size(), true);
-        self.apply_layout(rect, layout);
-        self.caret_rect.set(None);
     }
 
     fn bounds(&self) -> Rect {
@@ -1070,31 +993,11 @@ impl Widget for Typography {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
     }
 
-    fn needs_frame(&self) -> bool {
-        self.copy_feedback_remaining > 0.0
-    }
-
-    fn update_frame(
-        &mut self,
-        delta_seconds: f32,
-        _motion_theme: crate::motion::MotionTheme,
-    ) -> WidgetUpdate {
-        if self.copy_feedback_remaining > 0.0 {
-            self.copy_feedback_remaining =
-                (self.copy_feedback_remaining - delta_seconds.max(0.0)).max(0.0);
-            self.dirty = true;
-        }
-        WidgetUpdate::default()
-    }
 
     fn apply_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
@@ -1103,34 +1006,16 @@ impl Widget for Typography {
         }
     }
 
-    fn is_focusable(&self) -> bool {
-        !self.disabled
-            && (self.copyable.is_some()
-                || self.editable.is_some()
-                || self
-                    .ellipsis
-                    .as_ref()
-                    .is_some_and(|ellipsis| ellipsis.expandable || ellipsis.collapsible))
-    }
-
-    fn is_enabled(&self) -> bool {
-        !self.disabled
-    }
-
-    fn focus_policy(&self) -> FocusPolicy {
-        if self.is_focusable() {
-            FocusPolicy::Strong
-        } else {
-            FocusPolicy::None
-        }
-    }
-
-    fn ime_cursor_rect(&self) -> Option<Rect> {
-        self.editing.then(|| self.caret_rect.get()).flatten()
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            if self.copy_feedback_remaining > 0.0 {
+                self.copy_feedback_remaining =
+                    (self.copy_feedback_remaining - delta_seconds.max(0.0)).max(0.0);
+                self.dirty = true;
+            }
             return;
         }
         if self.disabled {
@@ -1342,6 +1227,130 @@ impl Widget for Typography {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if !self.disabled
+                && (self.copyable.is_some()
+                    || self.editable.is_some()
+                    || self
+                        .ellipsis
+                        .as_ref()
+                        .is_some_and(|ellipsis| ellipsis.expandable || ellipsis.collapsible))
+            {
+                FocusPolicy::Strong
+            } else {
+                FocusPolicy::None
+            },
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.copy_feedback_remaining > 0.0,
+            enabled: !self.disabled,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for Typography {
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        self.editing.then(|| crate::ClipboardSnapshot {
+            edit_revision: self.edit_revision,
+            selected_text: Some(self.edit_buffer.clone()),
+            can_cut: false,
+            can_paste: !self.disabled,
+        })
+    }
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        if edit.target.widget != self.id
+            || edit.target.edit_revision != self.edit_revision
+            || !self.editing
+            || self.disabled
+            || edit.operation != crate::ClipboardOperation::Paste
+        {
+            return None;
+        }
+        let text = edit.text.as_deref()?;
+        let mut update = WidgetUpdate::default();
+        if self.append_edit_text(text) {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+            update.layout_requested = true;
+            update.actions.push(
+                super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text(self.edit_buffer.clone())),
+            );
+        }
+        Some(update)
+    }
+    fn clipboard_copy_completed(&mut self, text: &str) -> WidgetUpdate {
+        let expected = self
+            .copyable
+            .as_ref()
+            .and_then(|copyable| copyable.text.as_deref())
+            .unwrap_or(&self.text);
+        if self.disabled || expected != text {
+            return WidgetUpdate::default();
+        }
+        self.copy_feedback_remaining = COPY_FEEDBACK_SECONDS;
+        self.dirty = true;
+        WidgetUpdate::default().with_action(
+            super::UiAction::new(self.id, UiActionKind::Completed)
+                .with_value(UiActionValue::Text(text.to_owned())),
+        )
+    }
+
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        self.editing.then(|| self.caret_rect.get()).flatten()
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Typography {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(if self.editing {
+            SemanticsRole::TextInput
+        } else {
+            SemanticsRole::Text
+        })
+        .with_label(self.text.clone())
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Typography {
+
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let available = Vec2::new(
+            input.known_outer_size[0].unwrap_or(input.constraints.max.x),
+            input.known_outer_size[1].unwrap_or(input.constraints.max.y),
+        );
+        let mut size = self
+            .compute_layout_with_width(Vec2::ZERO, available, input.known_outer_size[0].is_some())
+            .size;
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        let layout = self.compute_layout_with_width(rect.min, rect.size(), true);
+        self.apply_layout(rect, layout);
+        self.caret_rect.set(None);
+    }
 }
 
 impl Typography {
@@ -1385,6 +1394,7 @@ impl Typography {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{ClipboardWidget, WidgetExt, WidgetSurface};
     use super::*;
     use crate::font::FontAtlas;
     use crate::widgets::{
@@ -1544,7 +1554,16 @@ mod tests {
         assert!(text.needs_frame());
 
         text.mark_clean();
-        text.update_frame(COPY_FEEDBACK_SECONDS, crate::motion::MotionTheme::default());
+        let mut frame_ctx = EventContext::new(UiEventPhase::Target, text.id(), text.id(), &path);
+        text.handle_event(
+            &mut frame_ctx,
+            &UiEvent {
+                kind: UiEventKind::Frame {
+                    delta_seconds: COPY_FEEDBACK_SECONDS,
+                },
+                target: text.id(),
+            },
+        );
         assert_eq!(text.copy_feedback_remaining, 0.0);
         assert!(!text.needs_frame());
         assert_eq!(text.invalidation(), WidgetInvalidation::Paint);

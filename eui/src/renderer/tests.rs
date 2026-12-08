@@ -50,12 +50,25 @@ impl crate::Widget for PaintMeasurementProbe {
         self.observations.borrow_mut().push((stamp, size));
         renderer.draw_text(self.bounds.min, "iiiiWW", Color32::white(), 19.0, None);
     }
-    fn is_dirty(&self) -> bool {
-        true
-    }
     fn invalidation(&self) -> crate::WidgetInvalidation {
         crate::WidgetInvalidation::Paint
     }
+    fn mark_clean(&mut self) {}
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for PaintMeasurementProbe {
     fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
         self.overlay_observations.as_ref()?;
         self.observe_overlay("descriptor");
@@ -70,13 +83,6 @@ impl crate::Widget for PaintMeasurementProbe {
     fn render_overlay(&self, renderer: &mut Renderer) {
         self.observe_overlay("nonportal_paint");
         self.render(renderer);
-    }
-    fn mark_clean(&mut self) {}
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 fn custom_paint_font() -> FontAtlas {

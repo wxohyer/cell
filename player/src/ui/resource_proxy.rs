@@ -4,7 +4,7 @@ use super::runtime_instance::RuntimeInputLease;
 use eui::{
     EventContext, LayoutConstraints, LayoutSupport, Renderer, SemanticsAction, SemanticsNode,
     SemanticsRole, SharedUiMesh, UiEvent, UiEventKind, UiFocusEventKind, Widget, WidgetId,
-    WidgetRef, WidgetSemantics, WidgetUpdate,
+    WidgetRef, WidgetSemantics, WidgetSurface, WidgetUpdate,
 };
 use math::{Rect, Vec2};
 use std::{
@@ -213,20 +213,8 @@ impl Widget for UiResourceProxy {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.preferred_size())
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange(&mut self, rect: Rect) {
-        let mut s = self.view.0.borrow_mut();
-        if s.bounds != rect {
-            s.bounds = rect;
-            s.geometry_generation = s.geometry_generation.wrapping_add(1);
-            s.targets.clear();
-            s.intents.clear();
-        }
     }
     fn bounds(&self) -> Rect {
         self.view.geometry().bounds
@@ -237,15 +225,54 @@ impl Widget for UiResourceProxy {
             let _ = renderer.draw_mesh_translated_clipped(mesh, s.bounds, s.bounds.min);
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.painted != self.stamp()
-    }
     fn mark_clean(&mut self) {
         self.painted = self.stamp();
     }
-    fn is_focusable(&self) -> bool {
-        self.view.0.borrow().lease.is_some()
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.current_target() != self.id {
+            return;
+        }
+        if let UiEventKind::Focus(focus) = &event.kind {
+            self.view.push(UiResourceProxyIntentKind::Focus(
+                focus.kind == UiFocusEventKind::In,
+            ));
+        }
     }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.painted != self.stamp() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if self.view.0.borrow().lease.is_some() { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for UiResourceProxy {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Group,
@@ -311,20 +338,16 @@ impl Widget for UiResourceProxy {
             })
             .then(WidgetUpdate::default)
     }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.current_target() != self.id {
-            return;
+}
+
+impl eui::WidgetSurface for UiResourceProxy {
+    fn arrange(&mut self, rect: Rect) {
+        let mut s = self.view.0.borrow_mut();
+        if s.bounds != rect {
+            s.bounds = rect;
+            s.geometry_generation = s.geometry_generation.wrapping_add(1);
+            s.targets.clear();
+            s.intents.clear();
         }
-        if let UiEventKind::Focus(focus) = &event.kind {
-            self.view.push(UiResourceProxyIntentKind::Focus(
-                focus.kind == UiFocusEventKind::In,
-            ));
-        }
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
     }
 }

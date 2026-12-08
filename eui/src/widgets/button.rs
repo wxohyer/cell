@@ -11,7 +11,7 @@ use super::{
     visual::lerp_color,
     widget::{
         EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInvalidation,
-        WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
+        WidgetSemantics, estimate_text_size_with_options,
     },
     widget::{PointerEventKind, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey},
 };
@@ -429,57 +429,29 @@ impl Button {
 }
 
 impl Widget for Button {
-    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
-        self.activation_focus_policy
-    }
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if let Some(icon) = &self.icon {
-            collector.request(icon, self.icon_bounds);
-        }
-    }
 
     fn id(&self) -> WidgetId {
         self.id
     }
 
-    fn is_focusable(&self) -> bool {
-        self.enabled
-    }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("unlimited built-in semantics")
-    }
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(WidgetSemantics {
-            role: SemanticsRole::Button,
-            label: Some(budget.copy_text(self.semantics_label.as_deref().unwrap_or(&self.label))?),
-            actions: if self.interactive() {
-                vec![crate::SemanticsActionKind::Activate]
-            } else {
-                vec![]
-            },
-            description: if self.loading {
-                Some(budget.copy_text("加载中")?)
-            } else {
-                None
-            },
-            ..Default::default()
-        })
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
-
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let delta_seconds = if delta_seconds.is_finite() {
+                delta_seconds.max(0.)
+            } else {
+                0.
+            };
+            let motion_theme = ctx.motion_theme();
+            self.reduced_motion = motion_theme.reduced_motion;
+            self.advance_motion(delta_seconds, motion_theme);
+            if self.loading && !self.reduced_motion && delta_seconds > 0. {
+                self.spinner_phase = (self.spinner_phase + delta_seconds.min(0.1).max(0.) * 5.)
+                    .rem_euclid(std::f32::consts::TAU);
+                self.dirty = true;
+            }
             return;
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
@@ -600,21 +572,6 @@ impl Widget for Button {
             );
     }
 
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        let delta_seconds = if delta_seconds.is_finite() {
-            delta_seconds.max(0.)
-        } else {
-            0.
-        };
-        self.reduced_motion = motion_theme.reduced_motion;
-        self.advance_motion(delta_seconds, motion_theme);
-        if self.loading && !self.reduced_motion && delta_seconds > 0. {
-            self.spinner_phase = (self.spinner_phase + delta_seconds.min(0.1).max(0.) * 5.)
-                .rem_euclid(std::f32::consts::TAU);
-            self.dirty = true;
-        }
-        WidgetUpdate::default()
-    }
 
     fn preferred_size(&self) -> Vec2 {
         let text_size = self.measure_label();
@@ -646,14 +603,6 @@ impl Widget for Button {
         let height = preferred.y.min(max_size.y.max(0.));
         let size = Vec2::new(width, height);
         self.set_layout_rect(Rect::from_min_max(origin, origin + size), size);
-    }
-
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.set_layout_rect(rect, rect.size());
     }
 
     fn bounds(&self) -> Rect {
@@ -844,10 +793,6 @@ impl Widget for Button {
         renderer.pop_clip();
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -861,10 +806,6 @@ impl Widget for Button {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
-    }
-
-    fn needs_frame(&self) -> bool {
-        (self.loading && !self.reduced_motion) || self.motion.is_active()
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -883,6 +824,71 @@ impl Widget for Button {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            activation_focus_policy: self.activation_focus_policy,
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: (self.loading && !self.reduced_motion) || self.motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Button {
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Button,
+            label: Some(budget.copy_text(self.semantics_label.as_deref().unwrap_or(&self.label))?),
+            actions: if self.interactive() {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                vec![]
+            },
+            description: if self.loading {
+                Some(budget.copy_text("加载中")?)
+            } else {
+                None
+            },
+            ..Default::default()
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Button {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let Some(icon) = &self.icon {
+            collector.request(icon, self.icon_bounds);
+        }
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.set_layout_rect(rect, rect.size());
     }
 }
 
@@ -1145,6 +1151,7 @@ impl Button {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
     use math::Vec2;
 
@@ -1259,6 +1266,7 @@ mod tests {
 
 #[cfg(test)]
 mod icon_action_semantics_tests {
+    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
     #[test]
     fn icon_action_has_an_independent_accessible_label() {

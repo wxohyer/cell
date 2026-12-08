@@ -383,3 +383,42 @@ pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+impl super::WorkbenchViewGrid {
+    pub(super) fn layout_grid(&mut self, origin: Vec2, max_size: Vec2) {
+        self.geometry.bounds = Rect::from_min_max(origin, origin + max_size);
+        self.geometry.splitters.clear();
+        let mut placements = Vec::new();
+        if let Some(group) = self
+            .model
+            .transient_maximized_group
+            .as_ref()
+            .or(self.model.maximized_group.as_ref())
+        {
+            placements.push((group.clone(), self.geometry.bounds));
+        } else if let Some(root) = &self.model.root {
+            compute_layout(
+                root,
+                self.geometry.bounds,
+                &self.style,
+                &mut placements,
+                &mut self.geometry.splitters,
+            );
+        }
+        // Arrange each group once at its final bounds. An active group's
+        // temporary zero layout would cancel captured child gestures before
+        // restoring the same viewport later in this layout pass.
+        for group in &mut self.model.groups {
+            if let Some((_, bounds)) = placements.iter().find(|(key, _)| key == &group.key) {
+                group.bounds = *bounds;
+                group.tabs.layout(bounds.min, bounds.size());
+            } else {
+                group.bounds = zero_rect();
+                group.tabs.layout(origin, Vec2::ZERO);
+            }
+        }
+        self.layout_dirty = false;
+        self.dirty = true;
+    }
+}
+
+

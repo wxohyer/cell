@@ -996,13 +996,11 @@ impl Widget for Slider {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn is_focusable(&self) -> bool {
-        self.enabled && self.max > self.min
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
     fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        if let crate::UiEventKind::Frame { delta_seconds } = &event.kind {
+            self.advance_motion(*delta_seconds, ctx.motion_theme());
+            return;
+        }
         if ctx.phase() != crate::UiEventPhase::Target {
             return;
         }
@@ -1117,7 +1115,7 @@ impl Widget for Slider {
             {
                 p.pressed = false;
             }
-            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            let output = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(output);
             if self.dragging {
                 ctx.set_cursor_icon(crate::CursorIcon::Grabbing);
@@ -1125,131 +1123,6 @@ impl Widget for Slider {
                 ctx.set_cursor_icon(crate::CursorIcon::Default);
             }
         }
-    }
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta: f32,
-        theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let response = self.update_interaction(interaction);
-        self.advance_motion(delta, theme);
-        let mut output = WidgetUpdate::default();
-        if response.drag_started {
-            self.emit(&mut output, UiActionKind::Pressed);
-            self.emit(&mut output, UiActionKind::EditStarted);
-        }
-        if response.changed {
-            self.emit(&mut output, UiActionKind::ValueChanged);
-        }
-        if response.drag_ended {
-            self.emit(&mut output, UiActionKind::Released);
-            self.emit(&mut output, UiActionKind::Completed);
-            self.emit(&mut output, UiActionKind::EditConfirmed);
-        }
-        output
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if !self.enabled || self.dragging || self.keyboard_key.is_some() {
-            return None;
-        }
-        let index = if target == self.id {
-            self.active_handle
-        } else if self.range && target == crate::virtual_semantics_id(self.id, "slider-lower") {
-            0
-        } else if self.range && target == crate::virtual_semantics_id(self.id, "slider-upper") {
-            1
-        } else {
-            return None;
-        };
-        let crate::SemanticsAction::SetValue(text) = action else {
-            return None;
-        };
-        self.active_handle = index;
-        let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
-        let mut output = WidgetUpdate::default();
-        let old = self.values();
-        if self.accept_handle_value(index, value) {
-            self.emit(&mut output, UiActionKind::EditStarted);
-            self.emit(&mut output, UiActionKind::ValueChanged);
-            self.emit(&mut output, UiActionKind::Completed);
-            self.emit(&mut output, UiActionKind::EditConfirmed);
-        } else {
-            debug_assert_eq!(old, self.values());
-        }
-        Some(output)
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: if self.range {
-                SemanticsRole::Group
-            } else {
-                SemanticsRole::Slider
-            },
-            value: Some(if self.range {
-                format!("{},{}", self.value, self.upper)
-            } else {
-                self.value.to_string()
-            }),
-            actions: if self.enabled && !self.range {
-                vec![crate::SemanticsActionKind::SetValue]
-            } else {
-                vec![]
-            },
-            ..Default::default()
-        }
-    }
-    fn semantics_children(&self) -> Vec<super::SemanticsNode> {
-        if !self.range {
-            return vec![];
-        }
-        (0..2)
-            .map(|index| super::SemanticsNode {
-                id: crate::virtual_semantics_id(
-                    self.id,
-                    if index == 0 {
-                        "slider-lower"
-                    } else {
-                        "slider-upper"
-                    },
-                ),
-                owner: self.id,
-                clips_children: false,
-                bounds: self.handle_rect_at(index, true),
-                enabled: self.enabled,
-                focused: self.focus_visible && self.active_handle == index,
-                semantics: WidgetSemantics {
-                    role: SemanticsRole::Slider,
-                    label: Some(
-                        if index == 0 {
-                            "范围下限"
-                        } else {
-                            "范围上限"
-                        }
-                        .into(),
-                    ),
-                    value: Some(self.values()[index].to_string()),
-                    actions: if self.enabled {
-                        vec![crate::SemanticsActionKind::SetValue]
-                    } else {
-                        vec![]
-                    },
-                    ..Default::default()
-                },
-                children: vec![],
-            })
-            .collect()
-    }
-    fn semantics_focus_target(&self) -> Option<WidgetId> {
-        Some(self.id)
-    }
-    fn update_frame(&mut self, delta: f32, theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta, theme);
-        WidgetUpdate::default()
     }
     fn preferred_size(&self) -> Vec2 {
         let mut size = self.style.preferred_size;
@@ -1274,12 +1147,6 @@ impl Widget for Slider {
             origin,
             origin + Vec2::new(p.x.min(max_size.x), p.y.min(max_size.y)),
         ));
-    }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.set_layout_rect(rect);
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -1486,6 +1353,64 @@ impl Widget for Slider {
             }
         }
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            let mut style = SliderStyle::from_theme(theme);
+            if self.orientation == SliderOrientation::Vertical {
+                style.preferred_size = Vec2::new(style.preferred_size.y, style.preferred_size.x);
+            }
+            self.apply_resolved_style(style);
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled && self.max > self.min { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.motion.is_active(),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for Slider {
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.tooltip_visible()
             .then(|| super::overlay::OverlayDescriptor {
@@ -1558,39 +1483,138 @@ impl Widget for Slider {
         );
         renderer.pop_clip();
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.enabled || self.dragging || self.keyboard_key.is_some() {
+            return None;
+        }
+        let index = if target == self.id {
+            self.active_handle
+        } else if self.range && target == crate::virtual_semantics_id(self.id, "slider-lower") {
+            0
+        } else if self.range && target == crate::virtual_semantics_id(self.id, "slider-upper") {
+            1
         } else {
-            WidgetInvalidation::Clean
+            return None;
+        };
+        let crate::SemanticsAction::SetValue(text) = action else {
+            return None;
+        };
+        self.active_handle = index;
+        let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
+        let mut output = WidgetUpdate::default();
+        let old = self.values();
+        if self.accept_handle_value(index, value) {
+            self.emit(&mut output, UiActionKind::EditStarted);
+            self.emit(&mut output, UiActionKind::ValueChanged);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
+        } else {
+            debug_assert_eq!(old, self.values());
+        }
+        Some(output)
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: if self.range {
+                SemanticsRole::Group
+            } else {
+                SemanticsRole::Slider
+            },
+            value: Some(if self.range {
+                format!("{},{}", self.value, self.upper)
+            } else {
+                self.value.to_string()
+            }),
+            actions: if self.enabled && !self.range {
+                vec![crate::SemanticsActionKind::SetValue]
+            } else {
+                vec![]
+            },
+            ..Default::default()
         }
     }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-    fn needs_frame(&self) -> bool {
-        self.motion.is_active()
-    }
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            let mut style = SliderStyle::from_theme(theme);
-            if self.orientation == SliderOrientation::Vertical {
-                style.preferred_size = Vec2::new(style.preferred_size.y, style.preferred_size.x);
-            }
-            self.apply_resolved_style(style);
+    fn semantics_children(&self) -> Vec<super::SemanticsNode> {
+        if !self.range {
+            return vec![];
         }
+        (0..2)
+            .map(|index| super::SemanticsNode {
+                id: crate::virtual_semantics_id(
+                    self.id,
+                    if index == 0 {
+                        "slider-lower"
+                    } else {
+                        "slider-upper"
+                    },
+                ),
+                owner: self.id,
+                clips_children: false,
+                bounds: self.handle_rect_at(index, true),
+                enabled: self.enabled,
+                focused: self.focus_visible && self.active_handle == index,
+                semantics: WidgetSemantics {
+                    role: SemanticsRole::Slider,
+                    label: Some(
+                        if index == 0 {
+                            "范围下限"
+                        } else {
+                            "范围上限"
+                        }
+                        .into(),
+                    ),
+                    value: Some(self.values()[index].to_string()),
+                    actions: if self.enabled {
+                        vec![crate::SemanticsActionKind::SetValue]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                children: vec![],
+            })
+            .collect()
+    }
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        Some(self.id)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Slider {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.set_layout_rect(rect);
+    }
+}
+
+impl Slider {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        delta: f32,
+        theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let response = self.update_interaction(interaction);
+        self.advance_motion(delta, theme);
+        let mut output = WidgetUpdate::default();
+        if response.drag_started {
+            self.emit(&mut output, UiActionKind::Pressed);
+            self.emit(&mut output, UiActionKind::EditStarted);
+        }
+        if response.changed {
+            self.emit(&mut output, UiActionKind::ValueChanged);
+        }
+        if response.drag_ended {
+            self.emit(&mut output, UiActionKind::Released);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
+        }
+        output
     }
 }
 
@@ -1801,6 +1825,7 @@ impl Slider {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
 
     #[test]
@@ -1944,7 +1969,7 @@ mod tests {
         });
 
         assert!(!slider.is_focusable());
-        assert!(!Widget::is_enabled(&slider));
+        assert!(!WidgetExt::is_enabled(&slider));
         assert!(!response.drag_started);
         assert_eq!(slider.value(), 0.0);
     }

@@ -1,3 +1,4 @@
+use eui::WidgetExt;
 use eui::widgets::ScrollView;
 use eui::{
     Button, ColorPicker, ContextMenu, ContextMenuStylePatch, DeclarativeError, Divider,
@@ -294,20 +295,10 @@ impl Widget for NavigationContextPreview {
     fn render(&self, renderer: &mut Renderer) {
         renderer.render_widget(&self.content);
     }
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        self.viewport = Some(viewport);
-        self.place_menu();
-    }
-    fn overlay_escapes_parent_clip(&self) -> bool {
-        true
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.content.is_dirty() || self.menu.is_dirty()
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.content.invalidation() == WidgetInvalidation::Layout {
             WidgetInvalidation::Layout
-        } else if self.is_dirty() {
+        } else if self.dirty || self.content.is_dirty() || self.menu.is_dirty() {
             WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
@@ -326,14 +317,39 @@ impl Widget for NavigationContextPreview {
         visitor(&mut self.content);
         visitor(&mut self.menu);
     }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        eui::WidgetSemantics::with_role(eui::SemanticsRole::Group).with_label("ContextMenu 示例")
-    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for NavigationContextPreview {
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.viewport = Some(viewport);
+        self.place_menu();
+    }
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
+}
+
+impl eui::BoundedSemanticsWidget for NavigationContextPreview {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics::with_role(eui::SemanticsRole::Group).with_label("ContextMenu 示例")
     }
 }
 
@@ -597,10 +613,6 @@ impl Widget for FeedbackOverlayStage {
         );
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.popover.is_dirty() || self.popconfirm.is_dirty() || self.modal.is_dirty()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Layout
@@ -743,10 +755,6 @@ impl Widget for FloatingWindowStage {
             10.0,
             Some((self.bounds.width() - 32.0).max(0.0)),
         );
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.window.is_dirty()
     }
 
     fn invalidation(&self) -> WidgetInvalidation {

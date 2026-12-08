@@ -1,4 +1,5 @@
 //! 结构性可见性包装器；子节点保留身份和精确 Slot。
+use crate::widgets::widget::WidgetSurface;
 use super::{LayoutSupport, MeasureInput};
 use crate::{
     LayoutConstraints, Renderer, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetVisibility,
@@ -58,9 +59,6 @@ impl Widget for Visibility {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn visibility(&self) -> WidgetVisibility {
-        self.state
-    }
     fn preferred_size(&self) -> Vec2 {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
@@ -74,37 +72,9 @@ impl Widget for Visibility {
             .map(|c| c.measure(constraints))
             .unwrap_or(Vec2::ZERO)
     }
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        if input.validate().is_err() || !self.state.participates_in_layout() {
-            return Vec2::ZERO;
-        }
-        self.child
-            .as_ref()
-            .filter(|c| c.visibility().participates_in_layout())
-            .map(|c| c.measure_with(input))
-            .unwrap_or(Vec2::ZERO)
-    }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = self.measure(LayoutConstraints::loose(max_size));
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        if self.state.participates_in_layout()
-            && let Some(child) = self
-                .child
-                .as_mut()
-                .filter(|c| c.visibility().participates_in_layout())
-        {
-            child.arrange_in_slot(rect);
-        }
-        self.dirty = false;
-    }
-    fn hit_test_behavior(&self) -> crate::HitTestBehavior {
-        crate::HitTestBehavior::ChildrenOnly
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -118,22 +88,6 @@ impl Widget for Visibility {
         {
             renderer.render_widget(child.as_ref());
         }
-    }
-    fn surface_paint_bounds(&self, font_scale: f32) -> Option<Rect> {
-        if self.state.is_visible()
-            && let Some(child) = self
-                .child
-                .as_ref()
-                .filter(|child| child.visibility().is_visible())
-        {
-            return child.surface_paint_bounds(font_scale);
-        }
-        Some(self.bounds)
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || (self.state.is_visible() && self.child.as_ref().is_some_and(|c| c.is_dirty()))
-            || (self.state == WidgetVisibility::Hidden && self.hidden_content_needs_layout())
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty
@@ -150,6 +104,49 @@ impl Widget for Visibility {
             child.mark_clean();
         }
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.state.is_visible()
+            && let Some(child) = &self.child
+        {
+            visitor(child.as_ref());
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.state.is_visible()
+            && let Some(child) = &mut self.child
+        {
+            visitor(child.as_mut());
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            visibility: self.state,
+            layout_support: LayoutSupport::Slot,
+            hit_test_behavior: crate::HitTestBehavior::ChildrenOnly,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Visibility {
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(usize::from(self.child.is_some()))
     }
@@ -167,19 +164,41 @@ impl Widget for Visibility {
             .as_mut()
             .map(|child| child.as_mut() as &mut dyn Widget)
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if self.state.is_visible()
-            && let Some(child) = &self.child
-        {
-            visitor(child.as_ref());
+}
+
+impl crate::widgets::widget::WidgetSurface for Visibility {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() || !self.state.participates_in_layout() {
+            return Vec2::ZERO;
         }
+        self.child
+            .as_ref()
+            .filter(|c| c.visibility().participates_in_layout())
+            .map(|c| c.measure_with(input))
+            .unwrap_or(Vec2::ZERO)
     }
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.state.is_visible()
-            && let Some(child) = &mut self.child
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        if self.state.participates_in_layout()
+            && let Some(child) = self
+                .child
+                .as_mut()
+                .filter(|c| c.visibility().participates_in_layout())
         {
-            visitor(child.as_mut());
+            child.arrange_in_slot(rect);
         }
+        self.dirty = false;
+    }
+    fn surface_paint_bounds(&self, font_scale: f32) -> Option<Rect> {
+        if self.state.is_visible()
+            && let Some(child) = self
+                .child
+                .as_ref()
+                .filter(|child| child.visibility().is_visible())
+        {
+            return child.surface_paint_bounds(font_scale);
+        }
+        Some(self.bounds)
     }
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(child) = &self.child {
@@ -191,16 +210,11 @@ impl Widget for Visibility {
             visitor(child.as_mut());
         }
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{BoundedSemanticsWidget, WidgetSurface};
     use super::*;
 
     #[test]

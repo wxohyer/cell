@@ -1,5 +1,6 @@
 //! [`super::Inspector`] 使用的内部组合控件。
 
+use crate::widgets::widget::OverlayWidget;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -317,16 +318,6 @@ impl Widget for InspectorHeader {
         renderer.render_widget(&self.locked);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.title.is_dirty()
-            || self.subtitle.is_dirty()
-            || self.search.is_dirty()
-            || self.filter.is_dirty()
-            || self.advanced.is_dirty()
-            || self.locked.is_dirty()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -366,10 +357,6 @@ impl Widget for InspectorHeader {
         visitor(&mut self.locked);
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Details filters")
-    }
-
     fn apply_theme(&mut self, _theme: &Theme) {}
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -378,6 +365,19 @@ impl Widget for InspectorHeader {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for InspectorHeader {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Details filters")
     }
 }
 
@@ -724,15 +724,6 @@ impl Widget for InspectorPropertyRow {
         renderer.render_widget(&self.reset_button);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.label.is_dirty()
-            || self.description.as_ref().is_some_and(Widget::is_dirty)
-            || editor_is_dirty(&self.editor)
-            || self.favorite_button.is_dirty()
-            || self.reset_button.is_dirty()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -775,10 +766,6 @@ impl Widget for InspectorPropertyRow {
         visitor(&mut self.reset_button);
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label(self.property.label.clone())
-    }
-
     fn apply_theme(&mut self, _theme: &Theme) {}
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -787,6 +774,19 @@ impl Widget for InspectorPropertyRow {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for InspectorPropertyRow {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label(self.property.label.clone())
     }
 }
 
@@ -1097,18 +1097,6 @@ fn render_editor(renderer: &mut Renderer<'_>, editor: &PropertyEditor) {
         }
         PropertyEditor::Choice(editor) => renderer.render_widget(editor.as_ref()),
         PropertyEditor::ReadOnly(editor) => renderer.render_widget(editor.as_ref()),
-    }
-}
-
-fn editor_is_dirty(editor: &PropertyEditor) -> bool {
-    match editor {
-        PropertyEditor::Text(editor) => editor.is_dirty(),
-        PropertyEditor::Number(editor) => editor.is_dirty(),
-        PropertyEditor::Boolean(editor) => editor.is_dirty(),
-        PropertyEditor::Vector2(editors) => editors.iter().any(Widget::is_dirty),
-        PropertyEditor::Vector3(editors) => editors.iter().any(Widget::is_dirty),
-        PropertyEditor::Choice(editor) => editor.is_dirty(),
-        PropertyEditor::ReadOnly(editor) => editor.is_dirty(),
     }
 }
 

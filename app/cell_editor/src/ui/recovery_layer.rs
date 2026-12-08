@@ -1,5 +1,6 @@
 //! Application-global recovery mounting slot. Only the installed Modal owns a portal,
 //! backdrop and focus scope; this layer never captures input independently.
+use eui::WidgetSurface;
 use std::any::Any;
 
 use eui::{
@@ -98,50 +99,14 @@ impl Widget for RecoveryLayer {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(Vec2::ZERO)
     }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
-    fn measure_with(&self, input: eui::layout::MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            Vec2::ZERO
-        } else {
-            input.constraints.constrain(Vec2::ZERO)
-        }
-    }
-    fn layout_participation(&self) -> LayoutParticipation {
-        LayoutParticipation::Overlay
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.arrange_roots(Rect::from_min_max(origin, origin + max_size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.arrange_roots(rect);
     }
     fn bounds(&self) -> Rect {
         self.panel.bounds()
     }
-    fn visibility(&self) -> WidgetVisibility {
-        if self
-            .panel
-            .children()
-            .any(|child| child.visibility().is_visible())
-        {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        HitTestBehavior::ChildrenOnly
-    }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        self.panel.hit_test_children_clip()
-    }
     fn render(&self, renderer: &mut eui::Renderer) {
         self.panel.render(renderer);
-    }
-    fn is_dirty(&self) -> bool {
-        self.panel.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         self.panel.invalidation()
@@ -155,12 +120,6 @@ impl Widget for RecoveryLayer {
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.panel.visit_children_mut(visitor);
     }
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.panel.visit_all_children(visitor);
-    }
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.panel.visit_all_children_mut(visitor);
-    }
     fn apply_theme(&mut self, theme: &Theme) {
         self.panel
             .visit_all_children_mut(&mut |child| child.apply_theme(theme));
@@ -170,6 +129,55 @@ impl Widget for RecoveryLayer {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            layout_participation: LayoutParticipation::Overlay,
+            visibility: {
+
+        if self
+            .panel
+            .children()
+            .any(|child| child.visibility().is_visible())
+        {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
+    
+},
+            hit_test_behavior: HitTestBehavior::ChildrenOnly,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for RecoveryLayer {
+    fn measure_with(&self, input: eui::layout::MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            Vec2::ZERO
+        } else {
+            input.constraints.constrain(Vec2::ZERO)
+        }
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange_roots(rect);
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        self.panel.hit_test_children_clip()
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.panel.visit_all_children(visitor);
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.panel.visit_all_children_mut(visitor);
     }
 }
 

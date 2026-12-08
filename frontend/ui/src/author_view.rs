@@ -1,4 +1,5 @@
 //! UI 作者视图投影；作品事务通过宿主的统一 Project Command 路径执行。
+use eui::{WidgetExt, WidgetSurface};
 #[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 mod inspector_projection;
@@ -2914,21 +2915,6 @@ fn edit_field(slot: StoredSlot, label: &str, value: &str) -> Option<StoredSlot> 
     ui_editor::slot_inspector::parse_slot_field(slot, &field.key, value)
 }
 impl Widget for AuthorView {
-    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
-        if self.palette_controls.is_some() {
-            return;
-        }
-        for (icon, bounds) in self.header_icons() {
-            collector.request(&icon, bounds);
-        }
-        let state = self.state.borrow();
-        for (index, icon) in self.hierarchy_row_icons(&state).iter().enumerate() {
-            let bounds = self.row_icon_bounds(index);
-            if bounds.max.y > self.bounds.min.y + 36. && bounds.min.y < self.bounds.max.y {
-                collector.request(icon, bounds);
-            }
-        }
-    }
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if let Err(error) = (UiAuthorViews {
@@ -2948,33 +2934,8 @@ impl Widget for AuthorView {
     fn bounds(&self) -> Rect {
         self.bounds
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.local_dirty = true;
-        }
-        if let Some(palette) = &mut self.palette_controls {
-            palette.arrange_in_slot(rect);
-        }
-        if matches!(self.kind, Kind::Canvas) {
-            let mut state = self.state.borrow_mut();
-            state.canvas_origin = rect.min;
-            state.canvas_bounds = rect;
-            // 容器在最终布局前可能先产生尺寸为零的中间 Slot。确定正的最终尺寸前，
-            // 保留内层视口及剪贴板租约；实际隐藏边界仍限制所有运行输入。
-            if rect.width() > 0.0 && rect.height() > 0.0 {
-                state.canvas_viewport_known = true;
-                if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
-                    update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
-                }
-            }
-        }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(palette) = &self.palette_controls {
@@ -2986,195 +2947,8 @@ impl Widget for AuthorView {
             visitor(palette);
         }
     }
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.bounds)
-    }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        let s = self.state.borrow();
-        let (role, label, description) = match self.kind {
-            Kind::Hierarchy => (
-                eui::SemanticsRole::Tree,
-                "UI 层级",
-                "上下方向键选择节点；Home 和 End 选择首末节点",
-            ),
-            Kind::Palette => (
-                eui::SemanticsRole::List,
-                "UI 组件库",
-                "上下方向键选择组件，Enter 添加到选中容器",
-            ),
-            Kind::Canvas => (eui::SemanticsRole::Group, "UI 画布", "UI 作者画布"),
-        };
-        eui::WidgetSemantics {
-            role,
-            label: Some(label.into()),
-            description: Some(description.into()),
-            read_only: s.read_only || s.busy,
-            ..Default::default()
-        }
-    }
-    fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
-        if matches!(self.kind, Kind::Canvas) {
-            return preview_semantics::children(self);
-        }
-
-        if self.palette_controls.is_some() {
-            return Vec::new();
-        }
-        let s = self.state.borrow();
-        let mut rows: Vec<_> = match self.kind {
-            Kind::Hierarchy => self
-                .rows(&s)
-                .into_iter()
-                .map(|(label, node)| {
-                    (
-                        format!("node:{node:?}"),
-                        label,
-                        None,
-                        node == s.selected,
-                        eui::SemanticsRole::TreeItem,
-                    )
-                })
-                .collect(),
-            Kind::Palette => s
-                .palette
-                .iter()
-                .enumerate()
-                .map(|(index, tag)| {
-                    (
-                        format!(
-                            "palette:{:?}:{:?}:{}:{tag}",
-                            s.document.as_ref().map(|document| document.root),
-                            s.selected,
-                            s.revision
-                        ),
-                        tag.clone(),
-                        None,
-                        index == self.keyboard_row,
-                        eui::SemanticsRole::Button,
-                    )
-                })
-                .collect(),
-            Kind::Canvas => Vec::new(),
-        };
-        let node_rows = rows.len();
-        if matches!(self.kind, Kind::Hierarchy) {
-            rows.extend(AUTHOR_COMMANDS.iter().enumerate().map(|(index, label)| {
-                (
-                    format!("command:{:?}:{}:{index}", s.selected, s.revision),
-                    (*label).into(),
-                    None,
-                    self.keyboard_row == node_rows + index,
-                    eui::SemanticsRole::Button,
-                )
-            }));
-        }
-        rows.into_iter()
-            .enumerate()
-            .map(|(index, (key, label, value, selected, role))| {
-                let id = eui::virtual_semantics_id(self.id, &key);
-                let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
-                let interactive = if matches!(self.kind, Kind::Hierarchy) {
-                    index < node_rows || hierarchy_command(&s, index - node_rows).is_some()
-                } else if matches!(self.kind, Kind::Palette) {
-                    palette_command(&s, index).is_some()
-                } else {
-                    !s.read_only && !s.busy && !matches!(label.as_str(), "布局工具" | "移入规则")
-                };
-                eui::SemanticsNode {
-                    id,
-                    owner: self.id,
-                    clips_children: false,
-                    bounds: Rect::from_min_max(
-                        Vec2::new(self.bounds.min.x, y),
-                        Vec2::new(self.bounds.max.x, y + 26.),
-                    ),
-                    enabled: interactive,
-                    focused: selected,
-                    semantics: eui::WidgetSemantics {
-                        role,
-                        label: Some(label),
-                        value,
-                        selected: Some(selected),
-                        read_only: s.read_only || s.busy,
-                        actions: if interactive {
-                            vec![
-                                eui::SemanticsActionKind::Focus,
-                                eui::SemanticsActionKind::Activate,
-                            ]
-                        } else {
-                            vec![]
-                        },
-                        ..Default::default()
-                    },
-                    children: vec![],
-                }
-            })
-            .collect()
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &eui::SemanticsAction,
-    ) -> Option<eui::WidgetUpdate> {
-        if self.state.borrow().surface != UiAuthorSurface::Layout {
-            return None;
-        }
-        if matches!(self.kind, Kind::Canvas) {
-            return preview_semantics::perform(self, target, action);
-        }
-
-        if !matches!(
-            action,
-            eui::SemanticsAction::Focus | eui::SemanticsAction::Activate
-        ) {
-            return None;
-        }
-        let index = self
-            .semantics_children()
-            .iter()
-            .position(|node| node.id == target && node.enabled)?;
-        let state = self.state.clone();
-        let mut s = state.borrow_mut();
-        match self.kind {
-            Kind::Hierarchy => {
-                let rows = self.rows(&s);
-                self.keyboard_row = index;
-                if let Some((_, node)) = rows.get(index) {
-                    Self::select(&mut s, *node, Default::default());
-                } else if *action == eui::SemanticsAction::Activate {
-                    let action = hierarchy_command(&s, index - rows.len())?;
-                    s.actions.push(action);
-                }
-            }
-            Kind::Palette => {
-                self.keyboard_row = index;
-                self.keyboard_revision = Some(s.revision);
-                if *action == eui::SemanticsAction::Activate {
-                    let command = palette_command(&s, index)?;
-                    s.actions.push(command);
-                }
-            }
-            _ => return None,
-        }
-        s.epoch = s.epoch.wrapping_add(1);
-        self.reveal_row(index);
-        Some(eui::WidgetUpdate {
-            focus_requested: true,
-            layout_requested: true,
-            ..Default::default()
-        })
-    }
-    fn semantics_focus_target(&self) -> Option<WidgetId> {
-        None
-    }
-    fn is_focusable(&self) -> bool {
-        true
-    }
-    fn is_dirty(&self) -> bool {
-        self.local_dirty || self.painted_epochs != self.state.borrow().paint_epochs(self.kind)
-    }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.is_dirty() {
+        if self.local_dirty || self.painted_epochs != self.state.borrow().paint_epochs(self.kind) {
             eui::WidgetInvalidation::Paint
         } else {
             eui::WidgetInvalidation::Clean
@@ -3186,56 +2960,6 @@ impl Widget for AuthorView {
         if let Some(palette) = &mut self.palette_controls {
             palette.mark_clean();
         }
-    }
-    fn needs_frame(&self) -> bool {
-        let s = self.state.borrow();
-        matches!(self.kind, Kind::Canvas)
-            && s.surface == UiAuthorSurface::Layout
-            && s.mode == UiAuthorMode::Preview
-            && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
-    }
-    fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
-        let stale_transient = {
-            let state = self.state.borrow();
-            self.drag.is_none()
-                && self.transient.is_some()
-                && (self.transient_revision != Some(state.revision)
-                    || !state.inspector.pending_canvas())
-        };
-        if stale_transient {
-            self.clear_transient();
-            self.local_dirty = true;
-        }
-        if self
-            .drag
-            .as_ref()
-            .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
-        {
-            self.state.borrow_mut().set_inspector_draft(&[]);
-            self.drag = None;
-            self.clear_transient();
-            self.local_dirty = true;
-        }
-        if self.needs_frame() {
-            let mut s = self.state.borrow_mut();
-            let viewport = s.viewport;
-            let pointer = s.preview_pointer;
-            let modifiers = s.preview_modifiers;
-            if let Some(p) = &mut s.preview
-                && let Ok(frame) = p.update(
-                    viewport,
-                    eui::UiInput {
-                        pointer,
-                        modifiers,
-                        delta_seconds,
-                        ..Default::default()
-                    },
-                )
-            {
-                s.collect_platform(frame);
-            }
-        }
-        eui::WidgetUpdate::default()
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -3451,6 +3175,10 @@ impl Widget for AuthorView {
         r.pop_clip();
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let eui::UiEventKind::Frame { delta_seconds } = event.kind {
+            self.update_frame(delta_seconds, ctx.motion_theme());
+            return;
+        }
         if self.palette_controls.is_some() {
             return;
         }
@@ -3500,8 +3228,303 @@ impl Widget for AuthorView {
             ctx.request_paint();
         }
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: LayoutSupport::Slot,
+            needs_frame: {
+
+        let s = self.state.borrow();
+        matches!(self.kind, Kind::Canvas)
+            && s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Preview
+            && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
+    
+},
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for AuthorView {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        let s = self.state.borrow();
+        let (role, label, description) = match self.kind {
+            Kind::Hierarchy => (
+                eui::SemanticsRole::Tree,
+                "UI 层级",
+                "上下方向键选择节点；Home 和 End 选择首末节点",
+            ),
+            Kind::Palette => (
+                eui::SemanticsRole::List,
+                "UI 组件库",
+                "上下方向键选择组件，Enter 添加到选中容器",
+            ),
+            Kind::Canvas => (eui::SemanticsRole::Group, "UI 画布", "UI 作者画布"),
+        };
+        eui::WidgetSemantics {
+            role,
+            label: Some(label.into()),
+            description: Some(description.into()),
+            read_only: s.read_only || s.busy,
+            ..Default::default()
+        }
+    }
+    fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
+        if matches!(self.kind, Kind::Canvas) {
+            return preview_semantics::children(self);
+        }
+
+        if self.palette_controls.is_some() {
+            return Vec::new();
+        }
+        let s = self.state.borrow();
+        let mut rows: Vec<_> = match self.kind {
+            Kind::Hierarchy => self
+                .rows(&s)
+                .into_iter()
+                .map(|(label, node)| {
+                    (
+                        format!("node:{node:?}"),
+                        label,
+                        None,
+                        node == s.selected,
+                        eui::SemanticsRole::TreeItem,
+                    )
+                })
+                .collect(),
+            Kind::Palette => s
+                .palette
+                .iter()
+                .enumerate()
+                .map(|(index, tag)| {
+                    (
+                        format!(
+                            "palette:{:?}:{:?}:{}:{tag}",
+                            s.document.as_ref().map(|document| document.root),
+                            s.selected,
+                            s.revision
+                        ),
+                        tag.clone(),
+                        None,
+                        index == self.keyboard_row,
+                        eui::SemanticsRole::Button,
+                    )
+                })
+                .collect(),
+            Kind::Canvas => Vec::new(),
+        };
+        let node_rows = rows.len();
+        if matches!(self.kind, Kind::Hierarchy) {
+            rows.extend(AUTHOR_COMMANDS.iter().enumerate().map(|(index, label)| {
+                (
+                    format!("command:{:?}:{}:{index}", s.selected, s.revision),
+                    (*label).into(),
+                    None,
+                    self.keyboard_row == node_rows + index,
+                    eui::SemanticsRole::Button,
+                )
+            }));
+        }
+        rows.into_iter()
+            .enumerate()
+            .map(|(index, (key, label, value, selected, role))| {
+                let id = eui::virtual_semantics_id(self.id, &key);
+                let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
+                let interactive = if matches!(self.kind, Kind::Hierarchy) {
+                    index < node_rows || hierarchy_command(&s, index - node_rows).is_some()
+                } else if matches!(self.kind, Kind::Palette) {
+                    palette_command(&s, index).is_some()
+                } else {
+                    !s.read_only && !s.busy && !matches!(label.as_str(), "布局工具" | "移入规则")
+                };
+                eui::SemanticsNode {
+                    id,
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: Rect::from_min_max(
+                        Vec2::new(self.bounds.min.x, y),
+                        Vec2::new(self.bounds.max.x, y + 26.),
+                    ),
+                    enabled: interactive,
+                    focused: selected,
+                    semantics: eui::WidgetSemantics {
+                        role,
+                        label: Some(label),
+                        value,
+                        selected: Some(selected),
+                        read_only: s.read_only || s.busy,
+                        actions: if interactive {
+                            vec![
+                                eui::SemanticsActionKind::Focus,
+                                eui::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                    children: vec![],
+                }
+            })
+            .collect()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &eui::SemanticsAction,
+    ) -> Option<eui::WidgetUpdate> {
+        if self.state.borrow().surface != UiAuthorSurface::Layout {
+            return None;
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            return preview_semantics::perform(self, target, action);
+        }
+
+        if !matches!(
+            action,
+            eui::SemanticsAction::Focus | eui::SemanticsAction::Activate
+        ) {
+            return None;
+        }
+        let index = self
+            .semantics_children()
+            .iter()
+            .position(|node| node.id == target && node.enabled)?;
+        let state = self.state.clone();
+        let mut s = state.borrow_mut();
+        match self.kind {
+            Kind::Hierarchy => {
+                let rows = self.rows(&s);
+                self.keyboard_row = index;
+                if let Some((_, node)) = rows.get(index) {
+                    Self::select(&mut s, *node, Default::default());
+                } else if *action == eui::SemanticsAction::Activate {
+                    let action = hierarchy_command(&s, index - rows.len())?;
+                    s.actions.push(action);
+                }
+            }
+            Kind::Palette => {
+                self.keyboard_row = index;
+                self.keyboard_revision = Some(s.revision);
+                if *action == eui::SemanticsAction::Activate {
+                    let command = palette_command(&s, index)?;
+                    s.actions.push(command);
+                }
+            }
+            _ => return None,
+        }
+        s.epoch = s.epoch.wrapping_add(1);
+        self.reveal_row(index);
+        Some(eui::WidgetUpdate {
+            focus_requested: true,
+            layout_requested: true,
+            ..Default::default()
+        })
+    }
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        None
+    }
+}
+
+impl eui::WidgetSurface for AuthorView {
+    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if self.palette_controls.is_some() {
+            return;
+        }
+        for (icon, bounds) in self.header_icons() {
+            collector.request(&icon, bounds);
+        }
+        let state = self.state.borrow();
+        for (index, icon) in self.hierarchy_row_icons(&state).iter().enumerate() {
+            let bounds = self.row_icon_bounds(index);
+            if bounds.max.y > self.bounds.min.y + 36. && bounds.min.y < self.bounds.max.y {
+                collector.request(icon, bounds);
+            }
+        }
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.local_dirty = true;
+        }
+        if let Some(palette) = &mut self.palette_controls {
+            palette.arrange_in_slot(rect);
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            let mut state = self.state.borrow_mut();
+            state.canvas_origin = rect.min;
+            state.canvas_bounds = rect;
+            // 容器在最终布局前可能先产生尺寸为零的中间 Slot。确定正的最终尺寸前，
+            // 保留内层视口及剪贴板租约；实际隐藏边界仍限制所有运行输入。
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                state.canvas_viewport_known = true;
+                if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+                    update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
+                }
+            }
+        }
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
 }
 impl AuthorView {
+    fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        let stale_transient = {
+            let state = self.state.borrow();
+            self.drag.is_none()
+                && self.transient.is_some()
+                && (self.transient_revision != Some(state.revision)
+                    || !state.inspector.pending_canvas())
+        };
+        if stale_transient {
+            self.clear_transient();
+            self.local_dirty = true;
+        }
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
+        {
+            self.state.borrow_mut().set_inspector_draft(&[]);
+            self.drag = None;
+            self.clear_transient();
+            self.local_dirty = true;
+        }
+        if self.needs_frame() {
+            let mut s = self.state.borrow_mut();
+            let viewport = s.viewport;
+            let pointer = s.preview_pointer;
+            let modifiers = s.preview_modifiers;
+            if let Some(p) = &mut s.preview
+                && let Ok(frame) = p.update(
+                    viewport,
+                    eui::UiInput {
+                        pointer,
+                        modifiers,
+                        delta_seconds,
+                        ..Default::default()
+                    },
+                )
+            {
+                s.collect_platform(frame);
+            }
+        }
+        eui::WidgetUpdate::default()
+    }
     fn process_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.current_target() != self.id {
             return;
@@ -4030,6 +4053,7 @@ impl AuthorView {
 }
 #[cfg(test)]
 mod tests {
+    use eui::BoundedSemanticsWidget;
     use super::*;
     use eui::{UiInput, UiKey};
 
@@ -5227,6 +5251,9 @@ mod tests {
         assert!(expected.pressed);
         scene
             .root_mut()
+            .as_any_mut()
+            .downcast_mut::<AuthorView>()
+            .unwrap()
             .update_frame(0.016, eui::MotionTheme::default());
         let after = views.state.borrow().preview_pointer.unwrap();
         assert_eq!(expected.position, after.position);

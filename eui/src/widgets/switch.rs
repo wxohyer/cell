@@ -1,5 +1,6 @@
 //! 即时布尔开关；所有用户输入共用同一个带门禁的值转换入口。
 
+use crate::widgets::widget::WidgetSurface;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -545,58 +546,25 @@ impl Widget for Switch {
     fn id(&self) -> WidgetId {
         self.id
     }
-    fn is_focusable(&self) -> bool {
-        self.enabled && !self.loading
-    }
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
-            .expect("unlimited built-in semantics")
-    }
-
-    fn bounded_semantics(
-        &self,
-        budget: &mut crate::SemanticsBudget,
-    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
-        let text = self.content(self.checked).0;
-        Ok(WidgetSemantics {
-            role: SemanticsRole::Switch,
-            label: self
-                .semantics_label
-                .as_deref()
-                .map(|s| budget.copy_text(s))
-                .transpose()?,
-            value: (!text.is_empty())
-                .then(|| budget.copy_text(text))
-                .transpose()?,
-            description: self
-                .loading
-                .then(|| budget.copy_text("加载中"))
-                .transpose()?,
-            read_only: self.read_only,
-            checked: Some(if self.checked {
-                CheckedState::True
-            } else {
-                CheckedState::False
-            }),
-            actions: if self.interactive() {
-                vec![crate::SemanticsActionKind::Activate]
-            } else {
-                Vec::new()
-            },
-            ..WidgetSemantics::default()
-        })
-    }
-
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
-    }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let motion_theme = ctx.motion_theme();
+            let dt = if delta_seconds.is_finite() {
+                delta_seconds.max(0.)
+            } else {
+                0.
+            };
+            self.reduced_motion = !motion_theme.enabled || motion_theme.reduced_motion;
+            self.advance_motion(dt, motion_theme);
+            if self.loading && !self.reduced_motion && dt > 0. {
+                self.spinner_phase =
+                    (self.spinner_phase + dt.min(0.1) * 5.).rem_euclid(std::f32::consts::TAU);
+                self.dirty = true;
+            }
             return;
         }
         if let UiEventKind::KeyState {
@@ -760,40 +728,6 @@ impl Widget for Switch {
         }
     }
 
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if target != self.id || !matches!(action, crate::SemanticsAction::Activate) {
-            return None;
-        }
-        self.cancel_press_preserving_focus();
-        let update = match self.user_set_checked(!self.checked) {
-            SwitchEvent::Toggled(value) => WidgetUpdate::default().with_action(
-                UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(value)),
-            ),
-            SwitchEvent::None => WidgetUpdate::default(),
-        };
-        Some(update)
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        let dt = if delta_seconds.is_finite() {
-            delta_seconds.max(0.)
-        } else {
-            0.
-        };
-        self.reduced_motion = !motion_theme.enabled || motion_theme.reduced_motion;
-        self.advance_motion(dt, motion_theme);
-        if self.loading && !self.reduced_motion && dt > 0. {
-            self.spinner_phase =
-                (self.spinner_phase + dt.min(0.1) * 5.).rem_euclid(std::f32::consts::TAU);
-            self.dirty = true;
-        }
-        WidgetUpdate::default()
-    }
 
     fn preferred_size(&self) -> Vec2 {
         self.natural_size()
@@ -801,28 +735,12 @@ impl Widget for Switch {
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.natural_size())
     }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-        self.update_control_bounds();
-    }
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = self.measure(LayoutConstraints::loose(max_size));
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-
-    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
-        if let Some(icon) = self.content(self.checked).1 {
-            collector.request(icon, self.icon_bounds(self.checked));
-        }
     }
 
     fn render(&self, renderer: &mut Renderer) {
@@ -1001,9 +919,6 @@ impl Widget for Switch {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -1017,15 +932,118 @@ impl Widget for Switch {
         self.dirty = false;
         self.layout_dirty = false;
     }
-    fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || (self.loading && !self.reduced_motion)
-    }
     fn apply_theme(&mut self, theme: &Theme) {
         self.reduced_motion = !theme.motion.enabled || theme.motion.reduced_motion;
         if self.theme_managed {
             self.apply_resolved_style(SwitchStyle::from_theme_size(theme, self.size));
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if self.enabled && !self.loading { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: {
+
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || (self.loading && !self.reduced_motion)
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Switch {
+
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        let text = self.content(self.checked).0;
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Switch,
+            label: self
+                .semantics_label
+                .as_deref()
+                .map(|s| budget.copy_text(s))
+                .transpose()?,
+            value: (!text.is_empty())
+                .then(|| budget.copy_text(text))
+                .transpose()?,
+            description: self
+                .loading
+                .then(|| budget.copy_text("加载中"))
+                .transpose()?,
+            read_only: self.read_only,
+            checked: Some(if self.checked {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            actions: if self.interactive() {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                Vec::new()
+            },
+            ..WidgetSemantics::default()
+        })
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !matches!(action, crate::SemanticsAction::Activate) {
+            return None;
+        }
+        self.cancel_press_preserving_focus();
+        let update = match self.user_set_checked(!self.checked) {
+            SwitchEvent::Toggled(value) => WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(value)),
+            ),
+            SwitchEvent::None => WidgetUpdate::default(),
+        };
+        Some(update)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Switch {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.update_control_bounds();
+    }
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if let Some(icon) = self.content(self.checked).1 {
+            collector.request(icon, self.icon_bounds(self.checked));
         }
     }
 }

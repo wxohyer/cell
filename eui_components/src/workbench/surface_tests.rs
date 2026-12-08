@@ -52,10 +52,6 @@ impl Widget for SideBarProbe {
         self.counts.1.set(self.counts.1.get() + 1);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.invalidation().needs_paint()
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_requested {
             WidgetInvalidation::Layout

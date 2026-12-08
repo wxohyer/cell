@@ -8,8 +8,9 @@ pub(super) fn commit_event_focus_request(
     window_focused: bool,
     announced_focus: &mut Option<WidgetId>,
     frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
 ) -> bool {
-    let changed = frame.event_focus_request.take().is_some_and(|requested| {
+    let changed = scratch.event_focus_request.take().is_some_and(|requested| {
         let accepted = index
             .active_path(requested)
             .is_some_and(|path| focus.accepts_path(path));
@@ -27,10 +28,11 @@ pub(super) fn commit_event_focus_request(
         current_focus,
         focus.origin(),
         frame,
+        scratch,
     );
     *announced_focus = current_focus;
-    frame.focused_widget = current_focus;
-    frame.focus_visible = window_focused && focus.is_visible();
+    scratch.focused_widget = current_focus;
+    scratch.focus_visible = window_focused && focus.is_visible();
     changed
 }
 
@@ -288,8 +290,9 @@ impl UiScene {
         &mut self,
         modifiers: UiModifiers,
         frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) {
-        if self.pointer_state.capture.as_ref().is_none_or(|path| {
+        if self.pointer_router.capture.as_ref().is_none_or(|path| {
             self.window_focused
                 && self.focus.accepts_path(path)
                 && path.last().is_some_and(|id| {
@@ -301,20 +304,21 @@ impl UiScene {
         }) {
             return;
         }
-        let path = self.pointer_state.capture.take().expect("capture was checked");
+        let path = self.pointer_router.capture.take().expect("capture was checked");
         dispatch_pointer_event_on_path(
             self.root.as_mut(),
             PointerState {
-                position: self.pointer_state.last_position.unwrap_or(Vec2::ZERO),
+                position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
                 pressed: false,
                 released: false,
             },
-            self.pointer_state.capture_button,
+            self.pointer_router.capture_button,
             PointerEventKind::Cancel,
             &path,
             modifiers,
             frame,
+            scratch,
         );
-        frame.pointer_capture_request = None;
+        scratch.pointer_capture_request = None;
     }
 }

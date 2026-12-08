@@ -41,6 +41,7 @@ impl RestorePlan {
         }
         validate_layout(state.layout.as_ref(), &groups)?;
         let current = grid
+            .model
             .groups
             .iter()
             .flat_map(|group| group.tabs.pages())
@@ -118,7 +119,7 @@ impl RestorePlan {
         if state.expanded_restore.is_some() {
             validate_layout(state.expanded_restore.as_ref(), &groups)?;
         }
-        let mut next_split_id = grid.next_split_id;
+        let mut next_split_id = grid.model.next_split_id;
         let root = state
             .layout
             .as_ref()
@@ -130,7 +131,7 @@ impl RestorePlan {
     }
 
     pub(super) fn apply(self, grid: &mut WorkbenchViewGrid, state: &WorkbenchViewGridState) {
-        let mut old_groups = std::mem::take(&mut grid.groups)
+        let mut old_groups = std::mem::take(&mut grid.model.groups)
             .into_iter()
             .map(|group| (group.key.clone(), group))
             .collect::<HashMap<_, _>>();
@@ -171,21 +172,19 @@ impl RestorePlan {
                 group.tabs.set_active_key(active);
             }
             group.locked = group_state.locked;
-            grid.groups.push(group);
+            grid.model.groups.push(group);
         }
-        grid.root = self.root;
-        grid.next_split_id = self.next_split_id;
-        grid.active_group.clone_from(&state.active_group);
-        grid.maximized_group.clone_from(&state.maximized_group);
-        grid.expanded_group.clone_from(&state.expanded_group);
-        grid.expanded_restore.clone_from(&state.expanded_restore);
-        grid.splitters.clear();
+        grid.model.root = self.root;
+        grid.model.next_split_id = self.next_split_id;
+        grid.model.active_group.clone_from(&state.active_group);
+        grid.model.maximized_group.clone_from(&state.maximized_group);
+        grid.model.expanded_group.clone_from(&state.expanded_group);
+        grid.model.expanded_restore.clone_from(&state.expanded_restore);
+        grid.geometry.splitters.clear();
         grid.hovered_splitter = None;
-        grid.split_drag = None;
-        grid.view_drag_candidate = None;
-        grid.view_drag = None;
-        grid.drop_target = None;
-        grid.pending_transfer = None;
+        grid.gesture = ViewGridGestureState::Idle;
+        grid.geometry.drop_target = None;
+        grid.model.pending_transfer = None;
         grid.invalidate_layout();
     }
 }
@@ -273,13 +272,13 @@ mod tests {
         );
         grid.split_group("main", "right", ViewDropDirection::Right, 0.6);
         grid.add_view("right", WorkbenchView::new("b", "B", Box::new(input)));
-        let tab_id = grid.groups[1].tabs.pages()[0].id();
+        let tab_id = grid.model.groups[1].tabs.pages()[0].id();
         let saved = grid.snapshot();
         assert!(grid.move_view("b", "main", 1));
         assert_eq!(grid.group_count(), 1);
         grid.try_restore(&saved).unwrap();
         assert_eq!(grid.snapshot(), saved);
-        assert_eq!(grid.groups[1].tabs.pages()[0].id(), tab_id);
+        assert_eq!(grid.model.groups[1].tabs.pages()[0].id(), tab_id);
         let scene = UiScene::new(grid);
         scene
             .with_widget(editor_id, |w| {

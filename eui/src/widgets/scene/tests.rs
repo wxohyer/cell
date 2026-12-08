@@ -1,3 +1,4 @@
+use crate::widgets::widget::WidgetExt;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -1253,10 +1254,6 @@ impl Widget for TestLeaf {
 
     fn render(&self, _renderer: &mut Renderer) {}
 
-    fn is_dirty(&self) -> bool {
-        false
-    }
-
     fn mark_clean(&mut self) {}
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1265,6 +1262,13 @@ impl Widget for TestLeaf {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if false {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
     }
 }
 
@@ -1297,25 +1301,17 @@ impl Widget for ProtocolLeaf {
         self.0.render(renderer);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.0.is_dirty()
-    }
-
     fn mark_clean(&mut self) {
         self.0.mark_clean();
     }
 
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> super::super::widget::WidgetUpdate {
-        if interaction.pointer.is_some_and(|pointer| pointer.pressed) {
-            super::super::widget::WidgetUpdate::default()
-                .with_action(UiAction::new(self.id(), UiActionKind::Custom))
-        } else {
-            super::super::widget::WidgetUpdate::default()
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target
+            && let Some(interaction) =
+                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            && interaction.pointer.is_some_and(|pointer| pointer.pressed)
+        {
+            ctx.emit_action(UiActionKind::Custom);
         }
     }
 
@@ -1325,6 +1321,13 @@ impl Widget for ProtocolLeaf {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.0.is_dirty() {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
     }
 }
 
@@ -1392,16 +1395,8 @@ impl Widget for EventOutputProbe {
         self.leaf.render(renderer);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.leaf.is_dirty()
-    }
-
     fn mark_clean(&mut self) {
         self.leaf.mark_clean();
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1453,6 +1448,19 @@ impl Widget for EventOutputProbe {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.leaf.is_dirty() {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
     }
 }
 
@@ -1515,7 +1523,7 @@ fn assert_enter_request_preserves_capture(request: BoundaryRequest) {
         owner,
         PointerEventKind::Up
     ));
-    assert!(scene.pointer_state.capture.is_none());
+    assert!(scene.pointer_router.capture.is_none());
     assert!(delivered(
         &feed(&mut scene, inside, false, false, false),
         entered_id,
@@ -1563,12 +1571,12 @@ fn pointer_leave_release_by_capture_owner_still_ends_its_drag() {
     };
     scene.update(size, pointer(start, true, false));
     assert_eq!(
-        scene.pointer_state.capture.as_ref().and_then(|path| path.last()),
+        scene.pointer_router.capture.as_ref().and_then(|path| path.last()),
         Some(&owner)
     );
     scene.update(size, pointer(inside, false, false));
     assert!(
-        scene.pointer_state.capture.is_none(),
+        scene.pointer_router.capture.is_none(),
         "the owner released capture on Leave"
     );
     let up = scene.update(size, pointer(inside, false, true));
@@ -1652,7 +1660,7 @@ fn routed_event_outputs_drive_scene_services_and_pointer_capture() {
             PointerEventKind::Up,
         ]
     );
-    assert!(scene.pointer_state.capture.is_none());
+    assert!(scene.pointer_router.capture.is_none());
 }
 
 #[test]
@@ -1685,7 +1693,7 @@ fn missing_pointer_cancels_capture_before_clearing_the_path() {
     scene.update(Vec2::new(120.0, 80.0), UiInput::default());
 
     assert!(pointer_events.borrow().contains(&PointerEventKind::Cancel));
-    assert!(scene.pointer_state.capture.is_none());
+    assert!(scene.pointer_router.capture.is_none());
 }
 
 #[test]
@@ -1713,18 +1721,18 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
         ..UiInput::default()
     };
     scene.update(size, input.clone());
-    assert!(scene.pointer_state.capture.is_some());
-    assert_eq!(scene.pointer_state.capture_button, PointerButton::Secondary);
+    assert!(scene.pointer_router.capture.is_some());
+    assert_eq!(scene.pointer_router.capture_button, PointerButton::Secondary);
     input.secondary_pointer_pressed = false;
     input.pointer.as_mut().unwrap().position = Vec2::new(110., 70.);
     input.pointer.as_mut().unwrap().released = true;
     scene.update(size, input.clone());
-    assert!(scene.pointer_state.capture.is_some());
+    assert!(scene.pointer_router.capture.is_some());
     assert!(!events.borrow().contains(&PointerEventKind::Up));
     input.pointer.as_mut().unwrap().released = false;
     input.cancel = true;
     scene.update(size, input);
-    assert!(scene.pointer_state.capture.is_none());
+    assert!(scene.pointer_router.capture.is_none());
     events.borrow_mut().clear();
     scene.update(
         size,
@@ -1753,7 +1761,7 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
             PointerEventKind::Down
         ]
     );
-    assert_eq!(scene.pointer_state.capture_button, PointerButton::Secondary);
+    assert_eq!(scene.pointer_router.capture_button, PointerButton::Secondary);
 }
 
 struct CountingContainer {
@@ -1798,10 +1806,6 @@ impl Widget for CountingContainer {
 
     fn render(&self, renderer: &mut Renderer) {
         self.child.render(renderer);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.child.is_dirty()
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -2142,20 +2146,8 @@ impl Widget for EventProbe {
         self.leaf.render(renderer);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.leaf.is_dirty()
-    }
-
     fn mark_clean(&mut self) {
         self.leaf.mark_clean();
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
-    }
-
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        *self.prepared_viewport.borrow_mut() = Some(viewport);
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -2170,6 +2162,32 @@ impl Widget for EventProbe {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.leaf.is_dirty() {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for EventProbe {
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        *self.prepared_viewport.borrow_mut() = Some(viewport);
     }
 }
 
@@ -2199,17 +2217,8 @@ impl Widget for WheelBlocker {
         self.leaf.render(renderer);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.leaf.is_dirty()
-    }
-
     fn mark_clean(&mut self) {
         self.leaf.mark_clean();
-    }
-
-    fn handle_scroll(&mut self, _delta: Vec2) -> bool {
-        self.scroll_calls.set(self.scroll_calls.get() + 1);
-        true
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -2224,6 +2233,27 @@ impl Widget for WheelBlocker {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.leaf.is_dirty() {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for WheelBlocker {
+
+    fn handle_scroll(&mut self, _delta: Vec2) -> bool {
+        self.scroll_calls.set(self.scroll_calls.get() + 1);
+        true
     }
 }
 
@@ -2268,10 +2298,6 @@ impl Widget for Interceptor {
 
     fn render(&self, renderer: &mut Renderer) {
         self.panel.render(renderer);
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.panel.is_dirty()
     }
 
     fn mark_clean(&mut self) {

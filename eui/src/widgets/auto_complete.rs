@@ -517,32 +517,9 @@ impl AutoComplete {
 }
 
 impl Widget for AutoComplete {
-    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
-        if source != self.input.id() || self.last_text == self.input.text() {
-            return WidgetUpdate::default();
-        }
-        self.last_text = self.input.text().to_owned();
-        if !self.options.is_empty() || self.loading {
-            self.set_open(true);
-        }
-        self.dirty = true;
-        WidgetUpdate::default().with_action(
-            super::UiAction::new(self.id, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Text(self.last_text.clone())),
-        )
-    }
 
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::ComboBox,
-            value: Some(self.input.text().to_owned()),
-            expanded: Some(self.open),
-            ..WidgetSemantics::default()
-        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -561,88 +538,6 @@ impl Widget for AutoComplete {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.render_widget(&self.input);
-    }
-
-    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
-        self.open.then(|| {
-            super::overlay::OverlayDescriptor::popup(
-                super::overlay::OverlayKind::AutoComplete,
-                self.popup_bounds,
-            )
-        })
-    }
-
-    fn dismiss_overlay(
-        &mut self,
-        _reason: super::overlay::OverlayDismissReason,
-    ) -> Option<WidgetUpdate> {
-        self.set_open(false).then(|| {
-            WidgetUpdate::default().with_action(super::UiAction::new(self.id, UiActionKind::Closed))
-        })
-    }
-
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        self.set_available_bounds(viewport);
-    }
-
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        if !self.open {
-            return;
-        }
-        renderer.draw_rounded_rect_with_shadow(
-            self.popup_bounds,
-            self.style.popup_corner_radii,
-            Some(self.style.popup_background),
-            Some(StrokeStyle::new(self.style.popup_border, 1.0)),
-            Some(self.style.popup_shadow),
-        );
-        if self.loading && self.options.is_empty() {
-            renderer.draw_text(
-                self.popup_bounds.min + Vec2::new(12.0, 10.0),
-                "Loading…",
-                self.style.loading_color,
-                self.style.font_size,
-                None,
-            );
-            return;
-        }
-        for (index, bounds) in &self.option_bounds {
-            let option = &self.options[*index];
-            let highlighted = self.highlighted == Some(*index) || self.hovered == Some(*index);
-            renderer.draw_rounded_rect(
-                *bounds,
-                self.style.option_corner_radii,
-                highlighted
-                    .then_some(self.style.hover_background)
-                    .or(Some(self.style.popup_background)),
-                None,
-            );
-            let color = if option.disabled {
-                self.style.disabled_color
-            } else {
-                self.style.text_color
-            };
-            renderer.draw_text(
-                bounds.min + self.style.option_padding,
-                &option.label,
-                color,
-                self.style.font_size,
-                Some((bounds.width() * 0.62).max(0.0)),
-            );
-            if let Some(secondary) = &option.secondary {
-                renderer.draw_text(
-                    Vec2::new(bounds.min.x + bounds.width() * 0.64, bounds.min.y + 7.0),
-                    secondary,
-                    self.style.secondary_color,
-                    self.style.secondary_font_size,
-                    Some((bounds.width() * 0.32).max(0.0)),
-                );
-            }
-        }
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.input.is_dirty()
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -833,8 +728,138 @@ impl Widget for AutoComplete {
                     ctx.request_paint();
                 }
             }
-            UiEventKind::FocusNavigation(_) | UiEventKind::Wheel(_) => {}
+            UiEventKind::FocusNavigation(_)
+            | UiEventKind::Wheel(_)
+            | UiEventKind::Frame { .. } => {}
             UiEventKind::Key(_) => {}
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+        Some(self)
+    }
+    fn as_clipboard(&self) -> Option<&dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::OverlayWidget for AutoComplete {
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.open.then(|| {
+            super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::AutoComplete,
+                self.popup_bounds,
+            )
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        self.set_open(false).then(|| {
+            WidgetUpdate::default().with_action(super::UiAction::new(self.id, UiActionKind::Closed))
+        })
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if !self.open {
+            return;
+        }
+        renderer.draw_rounded_rect_with_shadow(
+            self.popup_bounds,
+            self.style.popup_corner_radii,
+            Some(self.style.popup_background),
+            Some(StrokeStyle::new(self.style.popup_border, 1.0)),
+            Some(self.style.popup_shadow),
+        );
+        if self.loading && self.options.is_empty() {
+            renderer.draw_text(
+                self.popup_bounds.min + Vec2::new(12.0, 10.0),
+                "Loading…",
+                self.style.loading_color,
+                self.style.font_size,
+                None,
+            );
+            return;
+        }
+        for (index, bounds) in &self.option_bounds {
+            let option = &self.options[*index];
+            let highlighted = self.highlighted == Some(*index) || self.hovered == Some(*index);
+            renderer.draw_rounded_rect(
+                *bounds,
+                self.style.option_corner_radii,
+                highlighted
+                    .then_some(self.style.hover_background)
+                    .or(Some(self.style.popup_background)),
+                None,
+            );
+            let color = if option.disabled {
+                self.style.disabled_color
+            } else {
+                self.style.text_color
+            };
+            renderer.draw_text(
+                bounds.min + self.style.option_padding,
+                &option.label,
+                color,
+                self.style.font_size,
+                Some((bounds.width() * 0.62).max(0.0)),
+            );
+            if let Some(secondary) = &option.secondary {
+                renderer.draw_text(
+                    Vec2::new(bounds.min.x + bounds.width() * 0.64, bounds.min.y + 7.0),
+                    secondary,
+                    self.style.secondary_color,
+                    self.style.secondary_font_size,
+                    Some((bounds.width() * 0.32).max(0.0)),
+                );
+            }
+        }
+    }
+}
+
+impl crate::widgets::widget::ClipboardWidget for AutoComplete {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source != self.input.id() || self.last_text == self.input.text() {
+            return WidgetUpdate::default();
+        }
+        self.last_text = self.input.text().to_owned();
+        if !self.options.is_empty() || self.loading {
+            self.set_open(true);
+        }
+        self.dirty = true;
+        WidgetUpdate::default().with_action(
+            super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text(self.last_text.clone())),
+        )
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for AutoComplete {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            value: Some(self.input.text().to_owned()),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
         }
     }
 }

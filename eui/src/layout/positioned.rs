@@ -1,5 +1,6 @@
 //! 局部堆叠布局；子节点与父容器拥有的 Slot 一同移动。
 
+use crate::widgets::widget::WidgetSurface;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -301,6 +302,102 @@ impl<S: PositionedSlot> Widget for PositionedPanel<S> {
             known_outer_size: [None, None],
         })
     }
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(origin, origin + max_size));
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.push_clip(self.content);
+        for child in &self.children {
+            if child.widget.visibility().is_visible() {
+                renderer.render_widget(child.widget.as_ref());
+            }
+        }
+        renderer.pop_clip();
+    }
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.dirty {
+            crate::WidgetInvalidation::Layout
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for child in &mut self.children {
+            child.widget.mark_clean();
+        }
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for child in &self.children {
+            visitor(child.widget.as_ref());
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in &mut self.children {
+            visitor(child.widget.as_mut());
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            hit_test_behavior: self.hit_behavior,
+            blocks_disabled_descendants: true,
+            paint_affects_descendant_surfaces: {
+
+        // The renderer sees the current content clip before it can sample a
+        // child surface. This container supplies no other child paint state.
+        false
+    
+},
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl<S: PositionedSlot> crate::widgets::widget::BoundedSemanticsWidget for PositionedPanel<S> {
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.children.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.children.get(index).map(|child| child.widget.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if let Some(child) = self.children.get_mut(index) {
+            Some(child.widget.as_mut())
+        } else {
+            None
+        }
+    }
+}
+
+impl<S: PositionedSlot> crate::widgets::widget::WidgetSurface for PositionedPanel<S> {
     fn measure_with(&self, input: MeasureInput) -> Vec2 {
         if input.validate().is_err() {
             return Vec2::ZERO;
@@ -364,98 +461,19 @@ impl<S: PositionedSlot> Widget for PositionedPanel<S> {
         }
         input.constraints.constrain(size + self.padding.total())
     }
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        self.arrange_in_slot(Rect::from_min_max(origin, origin + max_size));
-    }
     fn arrange_in_slot(&mut self, rect: Rect) {
         if let Err(error) = self.arrange_checked(rect) {
             self.last_error = Some(error);
         }
     }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn hit_test_behavior(&self) -> HitTestBehavior {
-        self.hit_behavior
-    }
-    fn blocks_disabled_descendants(&self) -> bool {
-        true
-    }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.content)
-    }
-    fn render(&self, renderer: &mut Renderer) {
-        renderer.push_clip(self.content);
-        for child in &self.children {
-            if child.widget.visibility().is_visible() {
-                renderer.render_widget(child.widget.as_ref());
-            }
-        }
-        renderer.pop_clip();
-    }
-    fn paint_affects_descendant_surfaces(&self) -> bool {
-        // The renderer sees the current content clip before it can sample a
-        // child surface. This container supplies no other child paint state.
-        false
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.children.iter().any(|child| child.widget.is_dirty())
-    }
-    fn invalidation(&self) -> crate::WidgetInvalidation {
-        if self.dirty {
-            crate::WidgetInvalidation::Layout
-        } else {
-            crate::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        for child in &mut self.children {
-            child.widget.mark_clean();
-        }
-    }
-    fn bounded_semantics(
-        &self,
-        _budget: &mut crate::SemanticsBudget,
-    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
-        Ok(crate::WidgetSemantics::default())
-    }
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(self.children.len())
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        self.children.get(index).map(|child| child.widget.as_ref())
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if let Some(child) = self.children.get_mut(index) {
-            Some(child.widget.as_mut())
-        } else {
-            None
-        }
-    }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        for child in &self.children {
-            visitor(child.widget.as_ref());
-        }
-    }
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for child in &mut self.children {
-            visitor(child.widget.as_mut());
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::{
         Button, EventContext, PointerEventKind, PointerState, UiEvent, UiEventKind, UiEventPhase,
@@ -483,20 +501,11 @@ mod tests {
         fn preferred_size(&self) -> Vec2 {
             Vec2::new(100.0, 60.0)
         }
-        fn layout_support(&self) -> LayoutSupport {
-            LayoutSupport::Slot
-        }
         fn layout(&mut self, origin: Vec2, size: Vec2) {
             self.bounds = Rect::from_min_max(origin, origin + size);
         }
         fn bounds(&self) -> Rect {
             self.bounds
-        }
-        fn is_enabled(&self) -> bool {
-            self.enabled
-        }
-        fn is_dirty(&self) -> bool {
-            false
         }
         fn mark_clean(&mut self) {}
         fn render(&self, _: &mut Renderer) {}
@@ -506,6 +515,20 @@ mod tests {
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if false {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+            crate::widgets::widget::WidgetPolicy {
+                layout_support: LayoutSupport::Slot,
+                enabled: self.enabled,
+                ..crate::widgets::widget::WidgetPolicy::DEFAULT
+            }
         }
     }
     fn fill() -> OverlaySlot {

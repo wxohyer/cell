@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
     Breadcrumb, BreadcrumbItem, ContextMenu, EventContext, EventState, IconRef,
-    IconRequestCollector, LayoutConstraints, MenuItem as ContextMenuItem, MenuItemId,
-    PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle, TextInput, Theme,
+    IconRequestCollector, LayoutConstraints, MenuItem as ContextMenuItem,
+    PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle, Theme,
     TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
     UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey, UiSelectionKey, Widget, WidgetId,
     WidgetInvalidation, WidgetSemantics, WidgetUpdate,
@@ -28,6 +28,7 @@ mod commands;
 mod dragging;
 mod inline_rename;
 mod intents;
+mod interaction;
 mod layout;
 mod model;
 mod navigation;
@@ -35,6 +36,7 @@ mod projection;
 mod reducer;
 mod render;
 mod resizing;
+mod state;
 
 use asset_view::{ProjectAssetThumbnail, ProjectAssetView};
 pub use dragging::{ProjectBrowserDropTarget, ProjectBrowserDropTargetError};
@@ -46,7 +48,11 @@ pub use model::{
     ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
 };
 use render::{toolbar_icon, toolbar_icon_bounds};
-use resizing::SourceSplitterDrag;
+use state::{
+    BrowserGestureState, ProjectBrowserContextMenu, ProjectBrowserDragState,
+    ProjectBrowserGeometry, ProjectBrowserModel, ProjectBrowserPanes, ProjectBrowserRename,
+    ProjectBrowserStyleState,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BrowserPane {
@@ -56,50 +62,14 @@ enum BrowserPane {
 
 pub struct ProjectBrowser {
     id: WidgetId,
-    sources: BTreeMap<String, SourceData>,
-    source_order: Vec<String>,
-    state: ProjectBrowserState,
-    source_tree_scroll: ScrollView,
-    asset_scroll: ScrollView,
-    tree_locations: BTreeMap<String, ProjectBrowserLocation>,
-    tree_entries: BTreeMap<String, ProjectBrowserEntryRef>,
-    style: ProjectBrowserStyle,
-    style_patch: ProjectBrowserStylePatch,
-    bounds: Rect,
-    source_bounds: Rect,
-    asset_bounds: Rect,
-    splitter_bounds: Rect,
-    splitter_hovered: bool,
-    splitter_drag: Option<SourceSplitterDrag>,
-    toolbar_bounds: [Rect; 9],
-    breadcrumb: Breadcrumb,
-    hovered_toolbar: Option<usize>,
-    pressed_toolbar: Option<usize>,
-    rename_input: TextInput,
-    rename_target: Option<ProjectBrowserEntryRef>,
-    rename_was_focused: bool,
-    active_pane: BrowserPane,
-    rename_pane: BrowserPane,
-    context_menu: ContextMenu,
-    context_create: MenuItemId,
-    context_create_folder: MenuItemId,
-    context_create_items: [MenuItemId; 5],
-    creation_availability: BTreeMap<String, BTreeMap<ProjectBrowserAssetTemplate, Option<String>>>,
-    context_import_3d: MenuItemId,
-    context_import_package: MenuItemId,
-    context_export_package: MenuItemId,
-    context_reveal: MenuItemId,
-    file_manager_hosts: BTreeMap<String, (String, u64)>,
-    context_rename: MenuItemId,
-    context_delete: MenuItemId,
-    context_target: Option<ProjectBrowserEntryRef>,
-    context_entries: Vec<ProjectBrowserEntryRef>,
-    context_pointer: Option<Vec2>,
-    drag: crate::project_drag::ProjectDrag<ProjectBrowserEntryRef, ProjectBrowserAction>,
-    drop_targets: Vec<ProjectBrowserDropTarget>,
-    internal_drag_target: Option<ProjectBrowserEntryRef>,
-    external_drag_target: Option<String>,
-    theme_managed: bool,
+    model: ProjectBrowserModel,
+    geometry: ProjectBrowserGeometry,
+    style: ProjectBrowserStyleState,
+    panes: ProjectBrowserPanes,
+    gesture: BrowserGestureState,
+    rename: ProjectBrowserRename,
+    context: ProjectBrowserContextMenu,
+    drag_state: ProjectBrowserDragState,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -112,7 +82,7 @@ impl Default for ProjectBrowser {
 
 impl ProjectBrowser {
     pub(crate) fn declarative_patch_state(&self) -> (ProjectBrowserStylePatch, bool) {
-        (self.style_patch, !self.theme_managed)
+        (self.style.patch, !self.style.theme_managed)
     }
 
     pub fn new() -> Self {
@@ -134,78 +104,63 @@ impl ProjectBrowser {
         let context_delete = context_menu.add_item(ContextMenuItem::new("删除"));
         Self {
             id: Uuid::new_v4(),
-            sources: BTreeMap::new(),
-            source_order: Vec::new(),
-            state: ProjectBrowserState::default(),
-            source_tree_scroll,
-            asset_scroll,
-            tree_locations: BTreeMap::new(),
-            tree_entries: BTreeMap::new(),
-            style,
-            style_patch: ProjectBrowserStylePatch::default(),
-            bounds: zero_rect(),
-            source_bounds: zero_rect(),
-            asset_bounds: zero_rect(),
-            splitter_bounds: zero_rect(),
-            splitter_hovered: false,
-            splitter_drag: None,
-            toolbar_bounds: [zero_rect(); 9],
-            breadcrumb: Breadcrumb::new(Vec::new()),
-            hovered_toolbar: None,
-            pressed_toolbar: None,
-            rename_input: TextInput::new(),
-            rename_target: None,
-            rename_was_focused: false,
-            active_pane: BrowserPane::Assets,
-            rename_pane: BrowserPane::Assets,
-            context_menu,
-            context_create,
-            context_create_folder: Uuid::new_v4(),
-            context_create_items,
-            creation_availability: BTreeMap::new(),
-            context_import_3d,
-            context_import_package,
-            context_export_package,
-            context_reveal,
-            file_manager_hosts: BTreeMap::new(),
-            context_rename,
-            context_delete,
-            context_target: None,
-            context_entries: Vec::new(),
-            context_pointer: None,
-            drag: crate::project_drag::ProjectDrag::default(),
-            drop_targets: Vec::new(),
-            internal_drag_target: None,
-            external_drag_target: None,
-            theme_managed: true,
+            model: ProjectBrowserModel::new(),
+            geometry: ProjectBrowserGeometry::new(),
+            style: ProjectBrowserStyleState::new(style),
+            panes: ProjectBrowserPanes {
+                source_tree_scroll,
+                asset_scroll,
+                breadcrumb: Breadcrumb::new(Vec::new()),
+                active_pane: BrowserPane::Assets,
+                hovered_toolbar: None,
+                splitter_hovered: false,
+            },
+            gesture: BrowserGestureState::Idle,
+            rename: ProjectBrowserRename::new(),
+            context: ProjectBrowserContextMenu {
+                menu: context_menu,
+                create: context_create,
+                create_folder: Uuid::new_v4(),
+                create_items: context_create_items,
+                import_3d: context_import_3d,
+                import_package: context_import_package,
+                export_package: context_export_package,
+                reveal: context_reveal,
+                rename: context_rename,
+                delete: context_delete,
+                target: None,
+                entries: Vec::new(),
+                pointer: None,
+            },
+            drag_state: ProjectBrowserDragState::new(),
             dirty: true,
             layout_dirty: true,
         }
     }
 
     fn source_tree(&self) -> &TreeView {
-        self.source_tree_scroll
+        self.panes.source_tree_scroll
             .content()
             .and_then(|content| content.as_any().downcast_ref::<TreeView>())
             .expect("ProjectBrowser source content must remain a TreeView")
     }
 
     fn source_tree_mut(&mut self) -> &mut TreeView {
-        self.source_tree_scroll
+        self.panes.source_tree_scroll
             .content_mut()
             .and_then(|content| content.as_any_mut().downcast_mut::<TreeView>())
             .expect("ProjectBrowser source content must remain a TreeView")
     }
 
     fn asset_view(&self) -> &ProjectAssetView {
-        self.asset_scroll
+        self.panes.asset_scroll
             .content()
             .and_then(|content| content.as_any().downcast_ref::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
     }
 
     fn asset_view_mut(&mut self) -> &mut ProjectAssetView {
-        self.asset_scroll
+        self.panes.asset_scroll
             .content_mut()
             .and_then(|content| content.as_any_mut().downcast_mut::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
@@ -213,7 +168,7 @@ impl ProjectBrowser {
 
     // Decoded pixels never change row geometry or Widget identity.
     fn asset_view_mut_preserving_layout(&mut self) -> &mut ProjectAssetView {
-        self.asset_scroll
+        self.panes.asset_scroll
             .content_mut_preserving_layout()
             .and_then(|content| content.as_any_mut().downcast_mut::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
@@ -257,17 +212,17 @@ impl ProjectBrowser {
     /// This reads a bounded item slice, without scanning a source or deciding resource types.
     /// Hidden or unavailable Asset Views and views without a viewport return no entries.
     pub fn visible_asset_entries(&self) -> Vec<ProjectBrowserEntryRef> {
-        if !self.state.asset_view_visible || self.body_message().is_some() {
+        if !self.model.state.asset_view_visible || self.body_message().is_some() {
             return Vec::new();
         }
-        let Some(location) = self.state.current_location.as_ref() else {
+        let Some(location) = self.model.state.current_location.as_ref() else {
             return Vec::new();
         };
-        let viewport = self.asset_scroll.viewport_rect();
+        let viewport = self.panes.asset_scroll.viewport_rect();
         if viewport.width() <= 0.0 || viewport.height() <= 0.0 {
             return Vec::new();
         }
-        let offset = self.asset_scroll.scroll_offset();
+        let offset = self.panes.asset_scroll.scroll_offset();
         let clip = Rect::from_min_max(viewport.min + offset, viewport.max + offset);
         let view = self.asset_view();
         view.items[view.visible_range(clip, 1)]
@@ -303,19 +258,19 @@ impl ProjectBrowser {
     /// Inserts or replaces one source without discarding the other mounted
     /// project, library, or package sources.
     pub fn apply_style_patch(&mut self, patch: ProjectBrowserStylePatch) {
-        self.style_patch.merge(patch);
-        patch.apply_to(&mut self.style);
-        let style = self.style;
+        self.style.patch.merge(patch);
+        patch.apply_to(&mut self.style.style);
+        let style = self.style.style;
         self.asset_view_mut().style = style;
         self.layout_dirty = true;
         self.dirty = true;
     }
 
     fn current_breadcrumbs(&self) -> Vec<(ProjectBrowserLocation, String)> {
-        let Some(location) = self.state.current_location.clone() else {
+        let Some(location) = self.model.state.current_location.clone() else {
             return Vec::new();
         };
-        let Some(source) = self.sources.get(&location.source_id) else {
+        let Some(source) = self.model.sources.get(&location.source_id) else {
             return Vec::new();
         };
         let mut current = Some(location.entry_key.clone());
@@ -347,9 +302,9 @@ impl ProjectBrowser {
 
     fn body_message(&self) -> Option<&str> {
         let source = self.source_for_current_location().or_else(|| {
-            self.source_order
+            self.model.source_order
                 .first()
-                .and_then(|id| self.sources.get(id))
+                .and_then(|id| self.model.sources.get(id))
         })?;
         (!matches!(
             source.explorer_state,
@@ -360,13 +315,13 @@ impl ProjectBrowser {
 
     fn toolbar_enabled(&self, index: usize) -> bool {
         match index {
-            0 => !self.state.back_stack.is_empty(),
-            1 => !self.state.forward_stack.is_empty(),
+            0 => !self.model.state.back_stack.is_empty(),
+            1 => !self.model.state.forward_stack.is_empty(),
             2 => self
                 .current_location_item()
                 .is_some_and(|(_, item)| item.parent_key.is_some()),
             3..=7 => true,
-            8 => self.state.current_location.is_some(),
+            8 => self.model.state.current_location.is_some(),
             _ => false,
         }
     }
@@ -389,11 +344,11 @@ impl ProjectBrowser {
                 self.current_location_action()
             }
             3 => {
-                self.set_source_tree_visible(!self.state.source_tree_visible);
+                self.set_source_tree_visible(!self.model.state.source_tree_visible);
                 Some(UiAction::new(self.id, UiActionKind::ViewChanged))
             }
             4 => {
-                self.set_asset_view_visible(!self.state.asset_view_visible);
+                self.set_asset_view_visible(!self.model.state.asset_view_visible);
                 Some(UiAction::new(self.id, UiActionKind::ViewChanged))
             }
             5 => {
@@ -405,10 +360,10 @@ impl ProjectBrowser {
                 Some(UiAction::new(self.id, UiActionKind::ViewChanged))
             }
             7 => {
-                self.set_maximized(!self.state.maximized);
+                self.set_maximized(!self.model.state.maximized);
                 Some(
                     UiAction::new(self.id, UiActionKind::ViewChanged)
-                        .with_value(UiActionValue::Bool(self.state.maximized)),
+                        .with_value(UiActionValue::Bool(self.model.state.maximized)),
                 )
             }
             8 => Some(
@@ -420,7 +375,7 @@ impl ProjectBrowser {
     }
 
     fn current_location_action(&self) -> Option<UiAction> {
-        let location = self.state.current_location.as_ref()?;
+        let location = self.model.state.current_location.as_ref()?;
         Some(
             UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
                 UiActionValue::Selection {
@@ -446,182 +401,25 @@ impl Widget for ProjectBrowser {
     }
 
     fn bounds(&self) -> Rect {
-        self.bounds
-    }
-
-    fn update_frame(
-        &mut self,
-        _delta_seconds: f32,
-        _motion_theme: eui::MotionTheme,
-    ) -> WidgetUpdate {
-        if self.rename_target.is_some() {
-            if self.rename_was_focused && !self.rename_input.is_focused() {
-                self.cancel_rename();
-                return WidgetUpdate {
-                    layout_requested: true,
-                    ..WidgetUpdate::default()
-                };
-            }
-            self.rename_was_focused |= self.rename_input.is_focused();
-            let bounds = self.rename_input.bounds();
-            if self.inline_rename_geometry().map(|(rect, _)| rect) != Some(bounds) {
-                self.layout_inline_rename();
-                return WidgetUpdate {
-                    layout_requested: true,
-                    ..WidgetUpdate::default()
-                };
-            }
-        }
-        WidgetUpdate::default()
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: eui::MotionTheme,
-    ) -> WidgetUpdate {
-        let mut output = WidgetUpdate::default();
-        if let Some(pointer) = interaction.pointer {
-            let toolbar = self
-                .toolbar_bounds
-                .iter()
-                .position(|bounds| rect_contains(*bounds, pointer.position));
-            if self.hovered_toolbar != toolbar {
-                self.hovered_toolbar = toolbar;
-                self.dirty = true;
-            }
-            if pointer.pressed {
-                self.pressed_toolbar = toolbar;
-            }
-            if pointer.released {
-                let pressed_toolbar = self.pressed_toolbar.take();
-                if pressed_toolbar == toolbar
-                    && let Some(index) = toolbar
-                    && let Some(action) = self.activate_toolbar(index)
-                {
-                    output.layout_requested = true;
-                    output.actions.push(action);
-                }
-            }
-        }
-        output
+        self.geometry.bounds
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if self.handle_splitter_event(ctx, event) {
-            return;
-        }
-        if self.handle_drag_event(ctx, event) {
-            return;
-        }
-        if matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
-            && let UiEventKind::Pointer(pointer) = &event.kind
-            && pointer.button == PointerButton::Secondary
-            && pointer.kind == PointerEventKind::Down
-            && self.state.asset_view_visible
-            && rect_contains(self.asset_scroll.viewport_rect(), pointer.position)
-            && self
-                .asset_view()
-                .item_at(pointer.position + self.asset_scroll.scroll_offset())
-                .is_none()
-            && let Some(location) = &self.state.current_location
-        {
-            self.context_pointer = Some(pointer.position);
-            ctx.emit_action_value(
-                UiActionKind::ContextRequested,
-                UiActionValue::Selection {
-                    index: 0,
-                    key: Some(UiSelectionKey::Text(location.entry_key.clone())),
-                },
-            );
-            ctx.request_layout();
-            ctx.stop_propagation();
-            return;
-        }
-        if ctx.phase() == UiEventPhase::Capture {
-            if matches!(&event.kind, UiEventKind::Wheel(_)) && self.rename_target.is_some() {
-                // ScrollView translates its child without relaying out this sibling editor.
-                ctx.request_layout();
-            }
-            if let UiEventKind::Pointer(pointer) = &event.kind
-                && pointer.button == PointerButton::Secondary
-                && pointer.kind == PointerEventKind::Down
-            {
-                self.context_pointer = Some(pointer.position);
-            }
-            if matches!(&event.kind, UiEventKind::Key(key) if key.key == UiKey::Escape)
-                && self.rename_target.is_some()
-            {
-                self.cancel_rename();
-                ctx.request_layout();
-                ctx.stop_propagation();
-            }
-            return;
-        }
-        if ctx.phase() != UiEventPhase::Target {
-            return;
-        }
-        if let UiEventKind::Pointer(pointer) = &event.kind
-            && pointer.button == PointerButton::Primary
-        {
-            match pointer.kind {
-                PointerEventKind::Down => ctx.capture_pointer(),
-                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
-                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
-            }
-        }
-        if let Some(interaction) =
-            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
-        {
-            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
-            ctx.apply_widget_update(update);
-        }
+        self.handle_browser_event(ctx, event);
     }
 
     fn render(&self, renderer: &mut Renderer) {
         self.render_browser(renderer);
     }
 
-    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
-        self.drag_preview()
-            .map(|(_, bounds, _)| crate::project_drag::preview_descriptor(bounds))
-    }
-
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        self.render_drag_overlay(renderer);
-    }
-
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if let Some((item, bounds, _)) = self.drag_preview() {
-            collector.request(
-                &item_kind_icon(&item.kind),
-                render::drag_icon_bounds(bounds),
-            );
-        }
-        for (index, bounds) in self.toolbar_bounds.iter().copied().enumerate() {
-            if let Some(icon) = toolbar_icon(index) {
-                collector.request(&icon, toolbar_icon_bounds(bounds));
-            }
-        }
-    }
-
-    fn is_focusable(&self) -> bool {
-        false
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Project Browser")
-    }
-
     fn invalidation(&self) -> WidgetInvalidation {
         // ScrollView moves its content without layout. The sibling inline
         // editor must explicitly follow that transform (or cancel offscreen),
         // including scrolling performed through the public widget mutation API.
-        let rename_moved = self.rename_target.is_some()
-            && self.bounds.width() > 0.0
+        let rename_moved = self.rename.target.is_some()
+            && self.geometry.bounds.width() > 0.0
             && self.inline_rename_geometry().map(|(rect, _)| rect)
-                != Some(self.rename_input.bounds());
+                != Some(self.rename.input.bounds());
         if self.layout_dirty || rename_moved {
             WidgetInvalidation::Layout
         } else if self.dirty {
@@ -631,10 +429,6 @@ impl Widget for ProjectBrowser {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -642,43 +436,43 @@ impl Widget for ProjectBrowser {
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.breadcrumb);
-        if self.state.source_tree_visible {
-            visitor(&self.source_tree_scroll);
+        visitor(&self.panes.breadcrumb);
+        if self.model.state.source_tree_visible {
+            visitor(&self.panes.source_tree_scroll);
         }
-        if self.state.asset_view_visible {
-            visitor(&self.asset_scroll);
+        if self.model.state.asset_view_visible {
+            visitor(&self.panes.asset_scroll);
         }
-        visitor(&self.context_menu);
-        if self.rename_target.is_some() {
-            visitor(&self.rename_input);
+        visitor(&self.context.menu);
+        if self.rename.target.is_some() {
+            visitor(&self.rename.input);
         }
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.breadcrumb);
-        if self.state.source_tree_visible {
-            visitor(&mut self.source_tree_scroll);
+        visitor(&mut self.panes.breadcrumb);
+        if self.model.state.source_tree_visible {
+            visitor(&mut self.panes.source_tree_scroll);
         }
-        if self.state.asset_view_visible {
-            visitor(&mut self.asset_scroll);
+        if self.model.state.asset_view_visible {
+            visitor(&mut self.panes.asset_scroll);
         }
-        visitor(&mut self.context_menu);
-        if self.rename_target.is_some() {
-            visitor(&mut self.rename_input);
+        visitor(&mut self.context.menu);
+        if self.rename.target.is_some() {
+            visitor(&mut self.rename.input);
         }
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.style = ProjectBrowserStyle::from_theme(theme);
-            self.style_patch.apply_to(&mut self.style);
+        if self.style.theme_managed {
+            self.style.style = ProjectBrowserStyle::from_theme(theme);
+            self.style.patch.apply_to(&mut self.style.style);
             configure_tree_style(self.source_tree_mut(), theme);
-            configure_scroll_style(&mut self.source_tree_scroll, theme);
-            configure_scroll_style(&mut self.asset_scroll, theme);
-            self.context_menu.apply_theme(theme);
-            *self.rename_input.style_mut() = eui::TextInputStyle::from_theme(theme);
-            let style = self.style;
+            configure_scroll_style(&mut self.panes.source_tree_scroll, theme);
+            configure_scroll_style(&mut self.panes.asset_scroll, theme);
+            self.context.menu.apply_theme(theme);
+            *self.rename.input.style_mut() = eui::TextInputStyle::from_theme(theme);
+            let style = self.style.style;
             self.asset_view_mut().style = style;
             self.layout_dirty = true;
             self.dirty = true;
@@ -691,6 +485,66 @@ impl Widget for ProjectBrowser {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if false { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for ProjectBrowser {
+
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.drag_preview()
+            .map(|(_, bounds, _)| crate::project_drag::preview_descriptor(bounds))
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render_drag_overlay(renderer);
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ProjectBrowser {
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Project Browser")
+    }
+}
+
+impl eui::WidgetSurface for ProjectBrowser {
+
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let Some((item, bounds, _)) = self.drag_preview() {
+            collector.request(
+                &item_kind_icon(&item.kind),
+                render::drag_icon_bounds(bounds),
+            );
+        }
+        for (index, bounds) in self.geometry.toolbar_bounds.iter().copied().enumerate() {
+            if let Some(icon) = toolbar_icon(index) {
+                collector.request(&icon, toolbar_icon_bounds(bounds));
+            }
+        }
     }
 }
 

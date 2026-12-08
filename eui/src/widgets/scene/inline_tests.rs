@@ -215,6 +215,7 @@ mod wheel_consumption_tests {
 
 #[cfg(test)]
 mod navigation_delegate_tests {
+    use crate::widgets::widget::WidgetExt;
     use super::super::*;
     use std::any::Any;
     use std::cell::Cell;
@@ -238,14 +239,8 @@ mod navigation_delegate_tests {
         fn render(&self, renderer: &mut crate::Renderer) {
             self.button.render(renderer);
         }
-        fn is_dirty(&self) -> bool {
-            self.button.is_dirty()
-        }
         fn mark_clean(&mut self) {
             self.button.mark_clean();
-        }
-        fn is_focusable(&self) -> bool {
-            true
         }
         fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &UiEvent) {
             if matches!(event.kind, UiEventKind::FocusNavigation(_)) && ctx.is_focused() {
@@ -260,6 +255,19 @@ mod navigation_delegate_tests {
         }
         fn as_any_mut(&mut self) -> &mut dyn Any {
             self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if self.button.is_dirty() {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
+        }
+        fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+            crate::widgets::widget::WidgetPolicy {
+                focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+                ..crate::widgets::widget::WidgetPolicy::DEFAULT
+            }
         }
     }
     #[test]
@@ -332,9 +340,6 @@ mod font_measurement_input_gate_tests {
         fn render(&self, renderer: &mut Renderer) {
             self.renders.set(self.renders.get() + 1);
             renderer.draw_text(Vec2::ZERO, &self.text, math::Color32::white(), 18.0, None);
-        }
-        fn is_dirty(&self) -> bool {
-            self.dirty.needs_paint()
         }
         fn invalidation(&self) -> WidgetInvalidation {
             self.dirty
@@ -442,7 +447,7 @@ mod font_measurement_input_gate_tests {
         );
         assert!(frame.actions.is_empty());
         assert!(frame.ui_events.is_empty());
-        assert!(scene.pointer_state.capture.is_none());
+        assert!(scene.pointer_router.capture.is_none());
         assert_eq!(
             scene.font_atlas().borrow().last_error(),
             Some(crate::FontLoadError::AtlasCapacity)
@@ -551,7 +556,7 @@ mod font_measurement_input_gate_tests {
         assert!(frame.mesh.glyphs.is_empty());
         assert!(scene.is_window_focused());
         assert!(scene.focus_generation() > generation);
-        assert!(scene.pointer_state.capture.is_none());
+        assert!(scene.pointer_router.capture.is_none());
     }
 }
 
@@ -588,9 +593,6 @@ mod font_source_mesh_recovery_repro {
             }
             renderer.render_widget(&self.editor);
         }
-        fn is_dirty(&self) -> bool {
-            self.editor.is_dirty()
-        }
         fn invalidation(&self) -> WidgetInvalidation {
             self.editor.invalidation()
         }
@@ -610,6 +612,21 @@ mod font_source_mesh_recovery_repro {
                 self.at_down.set(self.paints.get());
             }
         }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
+            Some(self)
+        }
+        fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
+            Some(self)
+        }
+    }
+
+impl crate::widgets::widget::OverlayWidget for PaintCounter {
         fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
             self.portal.then(|| {
                 let mut descriptor =
@@ -618,13 +635,7 @@ mod font_source_mesh_recovery_repro {
                 descriptor
             })
         }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-            self
-        }
-    }
+}
     fn run(mode: &str, ax: bool, export: bool) {
         let fixture = crate::font::FontSourceRecoveryFixture::new("scene-source-mesh-recovery");
         let mut editor = crate::TextInput::new();

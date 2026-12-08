@@ -102,16 +102,6 @@ impl Widget for TextProbe {
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_text(self.bounds.min, &self.text, Color32::white(), 18.0, None);
     }
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.portal.then(|| {
-            let mut descriptor = OverlayDescriptor::popup(OverlayKind::CustomPopup, self.bounds);
-            descriptor.portal = true;
-            descriptor
-        })
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
@@ -120,6 +110,29 @@ impl Widget for TextProbe {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for TextProbe {
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.portal.then(|| {
+            let mut descriptor = OverlayDescriptor::popup(OverlayKind::CustomPopup, self.bounds);
+            descriptor.portal = true;
+            descriptor
+        })
     }
 }
 

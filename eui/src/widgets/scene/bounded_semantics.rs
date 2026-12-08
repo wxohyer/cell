@@ -302,6 +302,7 @@ impl UiScene {
         &mut self,
         queued: &crate::semantics::QueuedSemanticsAction,
         frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
         announced_focus: &mut Option<WidgetId>,
     ) {
         use crate::{
@@ -309,7 +310,7 @@ impl UiScene {
             SemanticsRole,
         };
         let Some((guard, ticket)) = &queued.guarded else {
-            self.dispatch_accessibility(&queued.request, frame, announced_focus);
+            self.dispatch_accessibility(&queued.request, frame, scratch, announced_focus);
             return;
         };
         frame.semantics_dispatch = Some(ticket.clone());
@@ -401,7 +402,7 @@ impl UiScene {
                 .ok_or(R::BudgetExceeded)?;
             SemanticsBudget::reserve(&mut budget.children, work, guard.limits.scanned_children)
                 .map_err(snapshot_rejection)?;
-            frame.bounded_semantics_edges = Some(edges);
+            scratch.bounded_semantics_edges = Some(edges);
             let node = SemanticsNode {
                 id: target.id,
                 owner: target.owner,
@@ -418,6 +419,7 @@ impl UiScene {
                 &path,
                 Some(slots),
                 frame,
+                scratch,
                 announced_focus,
             ) {
                 return Err(R::Unhandled);
@@ -466,7 +468,8 @@ impl UiScene {
     pub(super) fn scroll_bounded_semantics_into_view(
         &mut self,
         slots: &[usize],
-        frame: &mut UiFrame,
+        _frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) {
         for depth in (0..=slots.len()).rev() {
             let Some((target, parent_clip)) = bounded_scroll_geometry(self.root(), slots, depth)
@@ -493,7 +496,7 @@ impl UiScene {
                 .is_some_and(|widget| widget.handle_scroll(delta));
             if changed {
                 self.dirty = true;
-                frame.event_paint_requested = true;
+                scratch.event_paint_requested = true;
             }
         }
     }

@@ -444,29 +444,8 @@ impl Widget for SavedPreviewSurface {
         });
     }
 
-    fn is_dirty(&self) -> bool {
-        self.layout_dirty || self.repaint_needed.get()
-    }
-
     fn mark_clean(&mut self) {
         self.layout_dirty = false;
-    }
-
-    fn needs_frame(&self) -> bool {
-        self.repaint_needed.get()
-    }
-
-    fn hit_test_visible(&self) -> bool {
-        false
-    }
-
-    fn semantics(&self) -> eui::WidgetSemantics {
-        eui::WidgetSemantics {
-            role: eui::SemanticsRole::Group,
-            label: Some(self.title.clone()),
-            read_only: true,
-            ..Default::default()
-        }
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -515,5 +494,37 @@ impl Widget for SavedPreviewSurface {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.layout_dirty || self.repaint_needed.get() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            needs_frame: self.repaint_needed.get(),
+            hit_test_visible: false,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for SavedPreviewSurface {
+
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: eui::SemanticsRole::Group,
+            label: Some(self.title.clone()),
+            read_only: true,
+            ..Default::default()
+        }
     }
 }

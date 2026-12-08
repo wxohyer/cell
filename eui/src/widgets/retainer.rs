@@ -239,10 +239,6 @@ impl Widget for RetainerPanel {
         self.rendered_since_clean.set(true);
     }
 
-    fn is_dirty(&self) -> bool {
-        self.dirty || self.content.is_dirty()
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -282,16 +278,18 @@ impl Widget for RetainerPanel {
         visitor(self.content.as_mut());
     }
 
-    fn needs_frame(&self) -> bool {
-        !matches!(self.update_mode, RetainerUpdateMode::WhenDirty)
-    }
-
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            needs_frame: !matches!(self.update_mode, RetainerUpdateMode::WhenDirty),
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
     }
 }
 
@@ -351,7 +349,7 @@ mod tests {
             let frame = scene.update(size, crate::UiInput::default());
             assert_eq!(frame.timings.layout_passes, 0);
             assert_eq!(frame.animations_active, active);
-            assert_eq!(scene.with_widget(id, Widget::needs_frame), Some(active));
+            assert_eq!(scene.with_widget(id, |w| w.needs_frame()), Some(active));
             assert!(
                 renders.get() > before,
                 "policy change must refresh the cache"
@@ -411,7 +409,7 @@ mod tests {
             Some(crate::WidgetInvalidation::Clean)
         );
         assert_eq!(
-            scene.with_widget(retainer_id, Widget::needs_frame),
+            scene.with_widget(retainer_id, |w| w.needs_frame()),
             Some(false)
         );
         for _ in 0..8 {
@@ -536,10 +534,6 @@ mod tests {
             renderer.draw_rect(bounds, Some(Color32::from_rgb(255, 255, 255)), None);
         }
 
-        fn is_dirty(&self) -> bool {
-            self.dirty.get()
-        }
-
         fn mark_clean(&mut self) {
             self.dirty.set(false);
         }
@@ -550,6 +544,13 @@ mod tests {
 
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            if self.dirty.get() {
+                crate::widgets::widget::WidgetInvalidation::Layout
+            } else {
+                crate::widgets::widget::WidgetInvalidation::Clean
+            }
         }
     }
 

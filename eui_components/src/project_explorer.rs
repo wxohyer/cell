@@ -1033,14 +1033,6 @@ impl ProjectExplorer {
 }
 
 impl Widget for ProjectExplorer {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if let (Some(candidate), Some(bounds)) = (&self.drag.candidate, self.drag_preview_bounds())
-            && let Some(item) = self.items.get(&candidate.key)
-            && let Some(icon) = item_icon_ref(&item.kind)
-        {
-            collector.request(&icon, drag_icon_bounds(bounds));
-        }
-    }
 
     fn id(&self) -> WidgetId {
         self.id
@@ -1089,23 +1081,7 @@ impl Widget for ProjectExplorer {
         self.bounds
     }
 
-    fn update_frame(
-        &mut self,
-        _delta_seconds: f32,
-        _motion_theme: eui::MotionTheme,
-    ) -> WidgetUpdate {
-        if self.rename_target.is_some() {
-            if self.rename_was_focused && !self.rename_input.is_focused() {
-                self.cancel_rename();
-                return WidgetUpdate {
-                    layout_requested: true,
-                    ..WidgetUpdate::default()
-                };
-            }
-            self.rename_was_focused |= self.rename_input.is_focused();
-        }
-        WidgetUpdate::default()
-    }
+
 
     fn render(&self, renderer: &mut eui::Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
@@ -1212,6 +1188,224 @@ impl Widget for ProjectExplorer {
         }
     }
 
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == eui::UiEventPhase::Target
+            && matches!(&event.kind, UiEventKind::Frame { .. })
+        {
+            if self.rename_target.is_some() {
+                if self.rename_was_focused && !self.rename_input.is_focused() {
+                    self.cancel_rename();
+                    ctx.request_layout();
+                } else {
+                    self.rename_was_focused |= self.rename_input.is_focused();
+                }
+            }
+            return;
+        }
+        if ctx.phase() == eui::UiEventPhase::Target
+            && let Some(interaction) =
+                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let mut update = WidgetUpdate::default();
+            if let Some(pointer) = interaction.pointer {
+                let hovered = self
+                    .toolbar_bounds
+                    .iter()
+                    .position(|bounds| rect_contains(*bounds, pointer.position));
+                if self.hovered_toolbar != hovered {
+                    self.hovered_toolbar = hovered;
+                    self.dirty = true;
+                }
+                if pointer.pressed {
+                    self.pressed_toolbar = hovered;
+                    self.dirty = true;
+                }
+                if pointer.released {
+                    let pressed = self.pressed_toolbar.take();
+                    if pressed == hovered
+                        && let Some(index) = pressed
+                        && let Some(command) = self.activate_toolbar(index)
+                    {
+                        update.actions.push(
+                            UiAction::new(self.id, UiActionKind::Activated)
+                                .with_value(UiActionValue::Text(command.into())),
+                        );
+                        update.layout_requested |= index == 2 || index == 7;
+                    }
+                    self.dirty = true;
+                }
+            } else if self.hovered_toolbar.take().is_some() {
+                self.dirty = true;
+            }
+            ctx.apply_widget_update(update);
+        }
+        if !project_drag::owns_event(ctx, self.id) {
+            return;
+        }
+        let mut hit = None;
+        let mut start_entries = None;
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            if pointer.button == PointerButton::Secondary
+                && pointer.kind == PointerEventKind::Down
+                && let Some(key) = self.tree_key_at_pointer(pointer.position)
+            {
+                self.open_context_menu(key, pointer.position);
+                ctx.request_paint();
+                return;
+            }
+            if pointer.kind == PointerEventKind::Down && ctx.target() == self.tree().id() {
+                hit = self.tree_key_at_pointer(pointer.position);
+            }
+            if self.drag.should_start(pointer) {
+                let key = self.drag.candidate.as_ref().unwrap().key.clone();
+                if !self.selected_keys().contains(&key) {
+                    self.select_tree_key(&key);
+                }
+                start_entries = Some(self.selected_keys());
+            }
+        }
+        let valid = self
+            .drag
+            .entries
+            .iter()
+            .all(|key| self.items.contains_key(key))
+            && self
+                .drag
+                .candidate
+                .as_ref()
+                .is_none_or(|candidate| self.items.contains_key(&candidate.key));
+        match self.drag.event(ctx, event, hit, start_entries, valid) {
+            DragUpdate::Started | DragUpdate::Moved => {
+                self.tree_mut().cancel_pointer_interaction();
+                let position = self.drag.candidate.as_ref().unwrap().position;
+                self.update_drag_targets(position);
+                self.dirty = true;
+            }
+            DragUpdate::Released { position, copy } => {
+                self.update_drag_targets(position);
+                let keys = std::mem::take(&mut self.drag.entries);
+                let completed = if let Some(destination_key) = self.drag_target.take() {
+                    Some((
+                        ProjectExplorerAction::DropEntries {
+                            keys,
+                            destination_key,
+                            copy,
+                        },
+                        UiActionKind::Moved,
+                        "tree_drop",
+                    ))
+                } else {
+                    self.external_drag_target.take().map(|target| {
+                        (
+                            ProjectExplorerAction::DropOnTarget {
+                                keys,
+                                target,
+                                position,
+                            },
+                            UiActionKind::Custom,
+                            "external_drop",
+                        )
+                    })
+                };
+                if let Some((action, kind, value)) = completed
+                    && self.drag.queue(action)
+                {
+                    ctx.emit_action_value(kind, UiActionValue::Text(value.into()));
+                }
+                self.dirty = true;
+            }
+            DragUpdate::Cancelled => self.cancel_drag(),
+            DragUpdate::None => {}
+        }
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.tree_scroll);
+        visitor(&self.context_menu);
+        if self.rename_target.is_some() {
+            visitor(&self.rename_input);
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.tree_scroll);
+        visitor(&mut self.context_menu);
+        if self.rename_target.is_some() {
+            visitor(&mut self.rename_input);
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if self.theme_managed {
+            let mut style = ProjectExplorerStyle::from_theme(theme);
+            if let Some(value) = self.style_patch.preferred_width {
+                style.preferred_width = value;
+            }
+            if let Some(value) = self.style_patch.header_height {
+                style.header_height = value;
+            }
+            self.style = style;
+            configure_tree_style(self.tree_mut(), theme);
+            configure_scroll_style(&mut self.tree_scroll, theme);
+            self.context_menu.apply_theme(theme);
+            self.rename_input.apply_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: eui::FocusPolicy::None,
+            needs_frame: self.rename_target.is_some(),
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for ProjectExplorer {
+
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.drag_preview_bounds()
             .map(project_drag::preview_descriptor)
@@ -1300,197 +1494,23 @@ impl Widget for ProjectExplorer {
             Some((bounds.width() - 32.0 - trailing_width).max(0.0)),
         );
     }
+}
 
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: eui::MotionTheme,
-    ) -> WidgetUpdate {
-        let mut update = WidgetUpdate::default();
-        if let Some(pointer) = interaction.pointer {
-            let hovered = self
-                .toolbar_bounds
-                .iter()
-                .position(|bounds| rect_contains(*bounds, pointer.position));
-            if self.hovered_toolbar != hovered {
-                self.hovered_toolbar = hovered;
-                self.dirty = true;
-            }
-            if pointer.pressed {
-                self.pressed_toolbar = hovered;
-                self.dirty = true;
-            }
-            if pointer.released {
-                let pressed = self.pressed_toolbar.take();
-                if pressed == hovered
-                    && let Some(index) = pressed
-                    && let Some(command) = self.activate_toolbar(index)
-                {
-                    update.actions.push(
-                        UiAction::new(self.id, UiActionKind::Activated)
-                            .with_value(UiActionValue::Text(command.into())),
-                    );
-                    update.layout_requested |= index == 2 || index == 7;
-                }
-                self.dirty = true;
-            }
-        } else if self.hovered_toolbar.take().is_some() {
-            self.dirty = true;
-        }
-        update
-    }
-
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if !project_drag::owns_event(ctx, self.id) {
-            return;
-        }
-        let mut hit = None;
-        let mut start_entries = None;
-        if let UiEventKind::Pointer(pointer) = &event.kind {
-            if pointer.button == PointerButton::Secondary
-                && pointer.kind == PointerEventKind::Down
-                && let Some(key) = self.tree_key_at_pointer(pointer.position)
-            {
-                self.open_context_menu(key, pointer.position);
-                ctx.request_paint();
-                return;
-            }
-            if pointer.kind == PointerEventKind::Down && ctx.target() == self.tree().id() {
-                hit = self.tree_key_at_pointer(pointer.position);
-            }
-            if self.drag.should_start(pointer) {
-                let key = self.drag.candidate.as_ref().unwrap().key.clone();
-                if !self.selected_keys().contains(&key) {
-                    self.select_tree_key(&key);
-                }
-                start_entries = Some(self.selected_keys());
-            }
-        }
-        let valid = self
-            .drag
-            .entries
-            .iter()
-            .all(|key| self.items.contains_key(key))
-            && self
-                .drag
-                .candidate
-                .as_ref()
-                .is_none_or(|candidate| self.items.contains_key(&candidate.key));
-        match self.drag.event(ctx, event, hit, start_entries, valid) {
-            DragUpdate::Started | DragUpdate::Moved => {
-                self.tree_mut().cancel_pointer_interaction();
-                let position = self.drag.candidate.as_ref().unwrap().position;
-                self.update_drag_targets(position);
-                self.dirty = true;
-            }
-            DragUpdate::Released { position, copy } => {
-                self.update_drag_targets(position);
-                let keys = std::mem::take(&mut self.drag.entries);
-                let completed = if let Some(destination_key) = self.drag_target.take() {
-                    Some((
-                        ProjectExplorerAction::DropEntries {
-                            keys,
-                            destination_key,
-                            copy,
-                        },
-                        UiActionKind::Moved,
-                        "tree_drop",
-                    ))
-                } else {
-                    self.external_drag_target.take().map(|target| {
-                        (
-                            ProjectExplorerAction::DropOnTarget {
-                                keys,
-                                target,
-                                position,
-                            },
-                            UiActionKind::Custom,
-                            "external_drop",
-                        )
-                    })
-                };
-                if let Some((action, kind, value)) = completed
-                    && self.drag.queue(action)
-                {
-                    ctx.emit_action_value(kind, UiActionValue::Text(value.into()));
-                }
-                self.dirty = true;
-            }
-            DragUpdate::Cancelled => self.cancel_drag(),
-            DragUpdate::None => {}
-        }
-    }
-
-    fn is_focusable(&self) -> bool {
-        false
-    }
+impl eui::BoundedSemanticsWidget for ProjectExplorer {
 
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Group).with_label("Project Explorer")
     }
+}
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
+impl eui::WidgetSurface for ProjectExplorer {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let (Some(candidate), Some(bounds)) = (&self.drag.candidate, self.drag_preview_bounds())
+            && let Some(item) = self.items.get(&candidate.key)
+            && let Some(icon) = item_icon_ref(&item.kind)
+        {
+            collector.request(&icon, drag_icon_bounds(bounds));
         }
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-        self.visit_children_mut(&mut |child| child.mark_clean());
-    }
-
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.tree_scroll);
-        visitor(&self.context_menu);
-        if self.rename_target.is_some() {
-            visitor(&self.rename_input);
-        }
-    }
-
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.tree_scroll);
-        visitor(&mut self.context_menu);
-        if self.rename_target.is_some() {
-            visitor(&mut self.rename_input);
-        }
-    }
-
-    fn apply_theme(&mut self, theme: &eui::Theme) {
-        if self.theme_managed {
-            let mut style = ProjectExplorerStyle::from_theme(theme);
-            if let Some(value) = self.style_patch.preferred_width {
-                style.preferred_width = value;
-            }
-            if let Some(value) = self.style_patch.header_height {
-                style.header_height = value;
-            }
-            self.style = style;
-            configure_tree_style(self.tree_mut(), theme);
-            configure_scroll_style(&mut self.tree_scroll, theme);
-            self.context_menu.apply_theme(theme);
-            self.rename_input.apply_theme(theme);
-            self.layout_dirty = true;
-            self.dirty = true;
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -1701,6 +1721,7 @@ fn zero_rect() -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use eui::{OverlayWidget, WidgetSurface};
     use eui::{OverlayKind, OverlayPointerPolicy};
     use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
 
@@ -2777,21 +2798,20 @@ mod tests {
                 name: "Hero".into(),
             }]
         );
-        explorer.rename_input.apply_event_state(
-            EventState {
-                focus: true,
-                ..EventState::default()
-            },
-            0.0,
-            eui::MotionTheme::default(),
-        );
-        explorer.update_frame(0.0, eui::MotionTheme::default());
-        explorer.rename_input.apply_event_state(
-            EventState::default(),
-            0.0,
-            eui::MotionTheme::default(),
-        );
-        explorer.update_frame(0.0, eui::MotionTheme::default());
+        let tree_id = explorer.tree_id();
+        let rename_id = explorer.rename_input_id();
+        let mut scene = eui::UiScene::new(explorer);
+        let size = Vec2::new(260.0, 320.0);
+        scene.update(size, eui::UiInput::default());
+        scene.request_focus(rename_id);
+        scene.update(size, eui::UiInput::default());
+        scene.request_focus(tree_id);
+        scene.update(size, eui::UiInput::default());
+        let explorer = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<ProjectExplorer>()
+            .unwrap();
         assert_eq!(explorer.rename_target(), None);
         assert_eq!(explorer.model().items[2].label, "Player");
 

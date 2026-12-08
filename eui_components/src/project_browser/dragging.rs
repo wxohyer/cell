@@ -52,7 +52,7 @@ impl ProjectBrowser {
         mut targets: Vec<ProjectBrowserDropTarget>,
     ) -> Result<(), ProjectBrowserDropTargetError> {
         project_drag::validate_targets(&mut targets, |entry: &ProjectBrowserEntryRef| {
-            self.sources
+            self.model.sources
                 .get(&entry.source_id)
                 .is_some_and(|source| source.items.contains_key(&entry.entry_key))
         })
@@ -74,11 +74,11 @@ impl ProjectBrowser {
                 ProjectBrowserDropTargetError::UnknownEntry(entry)
             }
         })?;
-        if self.drop_targets == targets {
+        if self.geometry.drop_targets == targets {
             return Ok(());
         }
         let old_ids: BTreeSet<_> = self
-            .drop_targets
+            .geometry.drop_targets
             .iter()
             .map(|target| target.id.as_str())
             .collect();
@@ -86,9 +86,9 @@ impl ProjectBrowser {
         if old_ids != new_ids {
             self.cancel_drag();
         }
-        self.drop_targets = targets;
+        self.geometry.drop_targets = targets;
         if let Some(position) = self
-            .drag
+            .drag_state.drag
             .candidate
             .as_ref()
             .filter(|c| c.active)
@@ -107,9 +107,9 @@ impl ProjectBrowser {
         if !self.valid_entry(entry) || self.body_message().is_some() {
             return None;
         }
-        if self.state.asset_view_visible
+        if self.model.state.asset_view_visible
             && self
-                .state
+                .model.state
                 .current_location
                 .as_ref()
                 .is_some_and(|location| location.source_id == entry.source_id)
@@ -122,17 +122,17 @@ impl ProjectBrowser {
             let bounds = self.asset_view().item_bounds(index)?;
             return clipped_entry(
                 bounds,
-                self.asset_scroll.scroll_offset(),
-                self.asset_scroll.viewport_rect(),
+                self.panes.asset_scroll.scroll_offset(),
+                self.panes.asset_scroll.viewport_rect(),
             );
         }
-        if self.state.source_tree_visible {
+        if self.model.state.source_tree_visible {
             let key = tree_ui_key(&entry.source_id, &entry.entry_key);
             let bounds = self.source_tree().row_bounds_for_key(&key)?;
             return clipped_entry(
                 bounds,
-                self.source_tree_scroll.scroll_offset(),
-                self.source_tree_scroll.viewport_rect(),
+                self.panes.source_tree_scroll.scroll_offset(),
+                self.panes.source_tree_scroll.viewport_rect(),
             );
         }
         None
@@ -142,26 +142,26 @@ impl ProjectBrowser {
         if !project_drag::finite_point(position) || self.body_message().is_some() {
             return None;
         }
-        if self.state.asset_view_visible
-            && rect_contains(self.asset_scroll.viewport_rect(), position)
+        if self.model.state.asset_view_visible
+            && rect_contains(self.panes.asset_scroll.viewport_rect(), position)
         {
             let index = self
                 .asset_view()
-                .item_at(position + self.asset_scroll.scroll_offset())?;
+                .item_at(position + self.panes.asset_scroll.scroll_offset())?;
             return Some(ProjectBrowserEntryRef {
-                source_id: self.state.current_location.as_ref()?.source_id.clone(),
+                source_id: self.model.state.current_location.as_ref()?.source_id.clone(),
                 entry_key: self.asset_view().items[index].key.clone(),
             })
             .filter(|entry| self.valid_entry(entry));
         }
-        if self.state.source_tree_visible
-            && rect_contains(self.source_tree_scroll.viewport_rect(), position)
+        if self.model.state.source_tree_visible
+            && rect_contains(self.panes.source_tree_scroll.viewport_rect(), position)
         {
             let key = self
                 .source_tree()
-                .key_at(position + self.source_tree_scroll.scroll_offset())?;
+                .key_at(position + self.panes.source_tree_scroll.scroll_offset())?;
             return self
-                .tree_entries
+                .model.tree_entries
                 .get(key)
                 .cloned()
                 .filter(|entry| self.valid_entry(entry));
@@ -171,17 +171,17 @@ impl ProjectBrowser {
 
     pub(super) fn drag_entry_valid(&self, entry: &ProjectBrowserEntryRef) -> bool {
         self.valid_entry(entry)
-            && self.sources.get(&entry.source_id).is_some_and(|source| {
+            && self.model.sources.get(&entry.source_id).is_some_and(|source| {
                 source.source.capabilities.mutate || source.source.capabilities.instantiate
             })
     }
 
     fn drag_payload_valid(&self) -> bool {
-        let Some(candidate) = &self.drag.candidate else {
+        let Some(candidate) = &self.drag_state.drag.candidate else {
             return true;
         };
         self.drag_entry_valid(&candidate.key)
-            && self.drag.entries.iter().all(|entry| {
+            && self.drag_state.drag.entries.iter().all(|entry| {
                 entry.source_id == candidate.key.source_id && self.drag_entry_valid(entry)
             })
     }
@@ -195,9 +195,9 @@ impl ProjectBrowser {
         }
         // Asset selection is committed on Up. Read the already displayed selection, but use the
         // actual Down candidate when dragging an unselected item; never reuse an unrelated owner.
-        let mut entries = if self.state.asset_view_visible
+        let mut entries = if self.model.state.asset_view_visible
             && self
-                .state
+                .model.state
                 .current_location
                 .as_ref()
                 .is_some_and(|location| location.source_id == candidate.source_id)
@@ -217,11 +217,11 @@ impl ProjectBrowser {
                     entry_key: key.clone(),
                 })
                 .collect::<Vec<_>>()
-        } else if self.state.selected_entries.contains(candidate) {
-            if self.state.selected_entries.len() > project_drag::MAX_DRAG_ENTRIES {
+        } else if self.model.state.selected_entries.contains(candidate) {
+            if self.model.state.selected_entries.len() > project_drag::MAX_DRAG_ENTRIES {
                 return None;
             }
-            self.state.selected_entries.clone()
+            self.model.state.selected_entries.clone()
         } else {
             vec![candidate.clone()]
         };
@@ -238,13 +238,13 @@ impl ProjectBrowser {
     }
 
     fn internal_target_valid(&self, target: &ProjectBrowserEntryRef) -> bool {
-        !self.drag.entries.is_empty()
-            && self.drag.entries.iter().all(|entry| {
+        !self.drag_state.drag.entries.is_empty()
+            && self.drag_state.drag.entries.iter().all(|entry| {
                 entry.source_id == target.source_id
                     && self.drag_entry_valid(entry)
                     && entry.entry_key != target.entry_key
             })
-            && self.sources.get(&target.source_id).is_some_and(|source| {
+            && self.model.sources.get(&target.source_id).is_some_and(|source| {
                 source.source.capabilities.mutate
                     && source.items.get(&target.entry_key).is_some_and(|item| {
                         matches!(
@@ -252,34 +252,34 @@ impl ProjectBrowser {
                             ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
                         )
                     })
-                    && self.drag.entries.iter().all(|entry| {
+                    && self.drag_state.drag.entries.iter().all(|entry| {
                         !is_descendant_of(&source.items, &target.entry_key, &entry.entry_key)
                     })
             })
     }
 
     fn update_drag_targets(&mut self, position: Vec2) {
-        self.internal_drag_target = None;
-        self.external_drag_target = None;
-        if self.drag.entries.is_empty()
+        self.drag_state.internal_target = None;
+        self.drag_state.external_target = None;
+        if self.drag_state.drag.entries.is_empty()
             || !project_drag::finite_point(position)
             || self
-                .drag
+                .drag_state.drag
                 .entries
                 .iter()
                 .any(|entry| !self.drag_entry_valid(entry))
         {
             return;
         }
-        self.internal_drag_target = self
+        self.drag_state.internal_target = self
             .entry_at_pointer(position)
             .filter(|entry| self.internal_target_valid(entry));
-        if self.internal_drag_target.is_none() {
-            self.external_drag_target = project_drag::external_target(
-                &self.drop_targets,
-                &self.drag.entries,
+        if self.drag_state.internal_target.is_none() {
+            self.drag_state.external_target = project_drag::external_target(
+                &self.geometry.drop_targets,
+                &self.drag_state.drag.entries,
                 position,
-                self.bounds,
+                self.geometry.bounds,
             )
             .map(str::to_owned);
         }
@@ -300,19 +300,19 @@ impl ProjectBrowser {
             // row Widget may arm a resource drag; its ScrollView owns scrollbar capture.
             if pointer.kind == PointerEventKind::Down
                 && (ctx.target() == self.asset_view_id() || ctx.target() == self.source_tree_id())
-                && !self.context_menu.is_visible()
-                && self.rename_target.is_none()
+                && !self.context.menu.is_visible()
+                && self.rename.target.is_none()
             {
                 hit = self
                     .entry_at_pointer(pointer.position)
                     .filter(|entry| self.drag_entry_valid(entry));
             }
-            if self.drag.should_start(pointer) {
-                start_entries = self.entries_for_drag(&self.drag.candidate.as_ref().unwrap().key);
+            if self.drag_state.drag.should_start(pointer) {
+                start_entries = self.entries_for_drag(&self.drag_state.drag.candidate.as_ref().unwrap().key);
             }
         }
         let valid = self.drag_payload_valid();
-        match self.drag.event(ctx, event, hit, start_entries, valid) {
+        match self.drag_state.drag.event(ctx, event, hit, start_entries, valid) {
             DragUpdate::None => false,
             DragUpdate::Started | DragUpdate::Moved => {
                 // The child never receives the eventual Up. Clear its click/double-click draft
@@ -320,19 +320,19 @@ impl ProjectBrowser {
                 self.asset_view_mut().pressed_index = None;
                 self.asset_view_mut().last_click = None;
                 self.source_tree_mut().cancel_pointer_interaction();
-                let position = self.drag.candidate.as_ref().unwrap().position;
+                let position = self.drag_state.drag.candidate.as_ref().unwrap().position;
                 self.update_drag_targets(position);
                 self.dirty = true;
                 true
             }
             DragUpdate::Released { position, copy } => {
                 self.update_drag_targets(position);
-                let entries = std::mem::take(&mut self.drag.entries);
+                let entries = std::mem::take(&mut self.drag_state.drag.entries);
                 let Some(source_id) = entries.first().map(|entry| entry.source_id.clone()) else {
                     return true;
                 };
                 let keys = entries.into_iter().map(|entry| entry.entry_key).collect();
-                let completed = if let Some(target) = self.internal_drag_target.take() {
+                let completed = if let Some(target) = self.drag_state.internal_target.take() {
                     Some((
                         ProjectExplorerAction::DropEntries {
                             keys,
@@ -343,7 +343,7 @@ impl ProjectBrowser {
                         "browser_drop",
                     ))
                 } else {
-                    self.external_drag_target.take().map(|target| {
+                    self.drag_state.external_target.take().map(|target| {
                         (
                             ProjectExplorerAction::DropOnTarget {
                                 keys,
@@ -357,7 +357,7 @@ impl ProjectBrowser {
                 };
                 if let Some((action, kind, value)) = completed
                     && self
-                        .drag
+                        .drag_state.drag
                         .queue(ProjectBrowserAction::Explorer { source_id, action })
                 {
                     ctx.emit_action_value(kind, UiActionValue::Text(value.into()));
@@ -374,12 +374,12 @@ impl ProjectBrowser {
 
     pub(super) fn drag_preview(&self) -> Option<(&ProjectExplorerItem, Rect, bool)> {
         let candidate = self
-            .drag
+            .drag_state.drag
             .candidate
             .as_ref()
             .filter(|candidate| candidate.active)?;
         let item = self
-            .sources
+            .model.sources
             .get(&candidate.key.source_id)?
             .items
             .get(&candidate.key.entry_key)?;
@@ -387,7 +387,7 @@ impl ProjectBrowser {
             item,
             project_drag::preview_bounds(
                 &item.label,
-                self.drag.entries.len(),
+                self.drag_state.drag.entries.len(),
                 candidate.copy,
                 candidate.position,
             ),
@@ -396,7 +396,7 @@ impl ProjectBrowser {
     }
 
     pub(super) fn drag_has_target(&self) -> bool {
-        self.internal_drag_target.is_some() || self.external_drag_target.is_some()
+        self.drag_state.internal_target.is_some() || self.drag_state.external_target.is_some()
     }
 }
 

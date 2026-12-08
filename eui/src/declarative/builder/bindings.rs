@@ -918,6 +918,7 @@ pub(super) fn segmented_binding() -> WidgetBindingAdapter {
 
 #[cfg(test)]
 mod text_input_tests {
+    use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget};
     use super::*;
 
     #[test]

@@ -1071,11 +1071,6 @@ impl Widget for IconLab {
     fn render(&self, renderer: &mut Renderer) {
         self.visit_children(&mut |child| renderer.render_widget(child));
     }
-    fn is_dirty(&self) -> bool {
-        let mut dirty = self.dirty;
-        self.visit_children(&mut |child| dirty |= child.is_dirty());
-        dirty
-    }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Layout
@@ -1099,20 +1094,6 @@ impl Widget for IconLab {
         for &index in &self.visible {
             visitor(&mut self.catalog[index].icon);
             visitor(&mut self.catalog[index].button);
-        }
-    }
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.visit_fixed(visitor);
-        for item in &self.catalog {
-            visitor(&item.icon);
-            visitor(&item.button);
-        }
-    }
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.visit_fixed_mut(visitor);
-        for item in &mut self.catalog {
-            visitor(&mut item.icon);
-            visitor(&mut item.button);
         }
     }
     fn apply_theme(&mut self, theme: &Theme) {
@@ -1147,6 +1128,29 @@ impl Widget for IconLab {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for IconLab {
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.visit_fixed(visitor);
+        for item in &self.catalog {
+            visitor(&item.icon);
+            visitor(&item.button);
+        }
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.visit_fixed_mut(visitor);
+        for item in &mut self.catalog {
+            visitor(&mut item.icon);
+            visitor(&mut item.button);
+        }
     }
 }
 

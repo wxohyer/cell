@@ -619,17 +619,31 @@ mod tests {
         let unrelated = UiAction::new(WidgetId::new_v4(), UiActionKind::ValueChanged)
             .with_value(UiActionValue::Bool(true));
         assert!(controls.action(&unrelated).is_none());
-        let collapse = panel.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+        let mut scene = eui::UiScene::from_boxed(panel);
+        scene.set_motion_theme(eui::MotionTheme {
+            reduced_motion: true,
+            ..Default::default()
+        });
+        let collapse = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<eui::Collapse>()
+            .unwrap();
         assert!(!collapse.items()[0].is_expanded());
         assert!(collapse.set_expanded("display", true));
         assert!(collapse.items()[0].is_expanded());
-        collapse.update_frame(
-            1.,
-            eui::MotionTheme {
-                reduced_motion: true,
+        scene.update(
+            math::Vec2::new(400., 800.),
+            eui::UiInput {
+                delta_seconds: 1.,
                 ..Default::default()
             },
         );
+        let collapse = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<eui::Collapse>()
+            .unwrap();
         assert!(
             collapse.preferred_size().y <= 300.,
             "expanded settings must remain scrollable in a small scene viewport"

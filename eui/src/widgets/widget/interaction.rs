@@ -28,7 +28,10 @@ impl EventState {
             ..Self::default()
         };
         match &event.kind {
-            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
+            UiEventKind::Frame { .. }
+            | UiEventKind::Zoom { .. }
+            | UiEventKind::KeyState { .. }
+            | UiEventKind::Modifiers(_) => {
                 return None;
             }
             UiEventKind::Pointer(pointer) if pointer.button == PointerButton::Secondary => {

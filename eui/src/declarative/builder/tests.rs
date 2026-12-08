@@ -1,3 +1,4 @@
+use crate::widgets::widget::{WidgetExt, WidgetSurface};
 use super::*;
 use crate::{FontAtlas, Theme, UiRuntime};
 
@@ -1182,7 +1183,7 @@ fn declarative_slider_applies_its_declared_step_disabled_and_theme_contract() {
         .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
         .unwrap();
     assert_eq!(slider.value(), 4.0);
-    assert!(!Widget::is_enabled(slider));
+    assert!(!WidgetExt::is_enabled(slider));
 
     scene.set_theme(Theme::light()).unwrap();
     let slider = scene

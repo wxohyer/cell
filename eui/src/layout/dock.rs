@@ -2,6 +2,7 @@
 //!
 //! 可调整大小的 Dock 子区域会保存拖动后的当前尺寸，下一帧布局时继续使用。
 
+use crate::widgets::widget::WidgetSurface;
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -12,12 +13,14 @@ use super::{
 use crate::{
     layout::container::{ContainerStyle, draw_container_background},
     layout::metrics,
-    motion::MotionTheme,
     renderer::Renderer,
     style::Theme,
     widgets::{
         CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
-        widget::{EventState, LayoutConstraints, Widget, WidgetId, WidgetRef, WidgetUpdate},
+        widget::{
+            EventContext, EventState, LayoutConstraints, UiEvent, Widget, WidgetId, WidgetRef,
+            WidgetUpdate, dispatch_event_state,
+        },
     },
 };
 
@@ -897,35 +900,10 @@ impl Widget for DockPanel {
         self.id
     }
 
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let (cursor_icon, resized) = self.update_interaction_output(interaction.pointer);
-        let mut output = WidgetUpdate {
-            cursor_icon,
-            layout_requested: resized.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if let Some((region, size)) = resized {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
-                    UiActionValue::DockSize {
-                        region: match region {
-                            DockRegion::Top => UiDockRegion::Top,
-                            DockRegion::Bottom => UiDockRegion::Bottom,
-                            DockRegion::Left => UiDockRegion::Left,
-                            DockRegion::Right => UiDockRegion::Right,
-                            DockRegion::Center => return output,
-                        },
-                        size,
-                    },
-                ));
-        }
-        output
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        dispatch_event_state(ctx, event, |interaction, _, _| {
+            self.apply_event_state_impl(interaction)
+        });
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -986,100 +964,6 @@ impl Widget for DockPanel {
             constraints,
             known_outer_size: [None, None],
         })
-    }
-
-    fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            return Vec2::ZERO;
-        }
-        let has_slots = self.center_slot.is_some()
-            || [&self.top, &self.bottom, &self.left, &self.right]
-                .into_iter()
-                .flatten()
-                .any(|child| child.slot.is_some());
-        if !has_slots {
-            return input.constraints.constrain(self.preferred_size());
-        }
-        let padding = self.padding().total();
-        let mut remaining = [
-            input.known_outer_size[0].map(|v| (v - padding.x).max(0.0)),
-            input.known_outer_size[1].map(|v| (v - padding.y).max(0.0)),
-        ];
-        let max = Vec2::new(
-            (input.constraints.max.x - padding.x).max(0.0),
-            (input.constraints.max.y - padding.y).max(0.0),
-        );
-        let mut sizes = [Vec2::ZERO; 5];
-        let mut gaps = Vec2::ZERO;
-        for (index, child) in [&self.top, &self.bottom, &self.left, &self.right]
-            .into_iter()
-            .enumerate()
-        {
-            let Some(child) = child else {
-                continue;
-            };
-            let axis = if index < 2 { 1 } else { 0 };
-            let requested = if child.resizable && child.current > f32::EPSILON {
-                Some(child.current)
-            } else {
-                match child.size {
-                    DockSize::Pixels(value) => Some(metrics::extent(value)),
-                    DockSize::Fraction(_) => remaining[axis].map(|basis| child.size.resolve(basis)),
-                }
-            };
-            let extent = requested.map(|value| {
-                value
-                    .max(child.min_size)
-                    .min(child.max_size.unwrap_or(f32::INFINITY))
-                    .min(remaining[axis].unwrap_or(f32::INFINITY))
-            });
-            let mut region = remaining;
-            region[axis] = extent;
-            let slot = child
-                .slot
-                .filter(|(id, _)| *id == child.id())
-                .map(|(_, slot)| slot);
-            sizes[index] = measure_dock_child(child.widget(), slot, region, max)
-                + slot
-                    .map(|slot| slot.item.margin.total())
-                    .unwrap_or(Vec2::ZERO);
-            sizes[index][axis] = extent.unwrap_or(sizes[index][axis]);
-            let gap = if child.resizable {
-                self.style.splitter_size
-            } else {
-                0.0
-            };
-            gaps[axis] += gap;
-            remaining[axis] = remaining[axis]
-                .zip(extent)
-                .map(|(remaining, extent)| (remaining - extent - gap).max(0.0));
-        }
-        if let Some(center) = &self.center {
-            let slot = self
-                .center_slot
-                .filter(|(id, _)| *id == center.id())
-                .map(|(_, slot)| slot);
-            sizes[4] = measure_dock_child(center.as_ref(), slot, remaining, max)
-                + slot
-                    .map(|slot| slot.item.margin.total())
-                    .unwrap_or(Vec2::ZERO);
-        }
-        input.constraints.constrain(
-            Vec2::new(
-                (sizes[2].x + sizes[3].x + sizes[4].x + gaps.x)
-                    .max(sizes[0].x)
-                    .max(sizes[1].x),
-                sizes[0].y + sizes[1].y + sizes[2].y.max(sizes[3].y).max(sizes[4].y) + gaps.y,
-            ) + padding,
-        )
-    }
-
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
-
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.layout(rect.min, rect.size());
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1337,36 +1221,6 @@ impl Widget for DockPanel {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.top
-            .as_ref()
-            .map(|child| child.widget().is_dirty())
-            .unwrap_or(false)
-            || self
-                .bottom
-                .as_ref()
-                .map(|child| child.widget().is_dirty())
-                .unwrap_or(false)
-            || self
-                .left
-                .as_ref()
-                .map(|child| child.widget().is_dirty())
-                .unwrap_or(false)
-            || self
-                .right
-                .as_ref()
-                .map(|child| child.widget().is_dirty())
-                .unwrap_or(false)
-            || self
-                .center
-                .as_ref()
-                .map(|child| child.is_dirty())
-                .unwrap_or(false)
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -1430,10 +1284,6 @@ impl Widget for DockPanel {
         }
     }
 
-    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.hit_test_splitter(position)
-    }
-
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.apply_resolved_style(DockPanelStyle::from_theme(theme));
@@ -1447,9 +1297,144 @@ impl Widget for DockPanel {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for DockPanel {
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let has_slots = self.center_slot.is_some()
+            || [&self.top, &self.bottom, &self.left, &self.right]
+                .into_iter()
+                .flatten()
+                .any(|child| child.slot.is_some());
+        if !has_slots {
+            return input.constraints.constrain(self.preferred_size());
+        }
+        let padding = self.padding().total();
+        let mut remaining = [
+            input.known_outer_size[0].map(|v| (v - padding.x).max(0.0)),
+            input.known_outer_size[1].map(|v| (v - padding.y).max(0.0)),
+        ];
+        let max = Vec2::new(
+            (input.constraints.max.x - padding.x).max(0.0),
+            (input.constraints.max.y - padding.y).max(0.0),
+        );
+        let mut sizes = [Vec2::ZERO; 5];
+        let mut gaps = Vec2::ZERO;
+        for (index, child) in [&self.top, &self.bottom, &self.left, &self.right]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(child) = child else {
+                continue;
+            };
+            let axis = if index < 2 { 1 } else { 0 };
+            let requested = if child.resizable && child.current > f32::EPSILON {
+                Some(child.current)
+            } else {
+                match child.size {
+                    DockSize::Pixels(value) => Some(metrics::extent(value)),
+                    DockSize::Fraction(_) => remaining[axis].map(|basis| child.size.resolve(basis)),
+                }
+            };
+            let extent = requested.map(|value| {
+                value
+                    .max(child.min_size)
+                    .min(child.max_size.unwrap_or(f32::INFINITY))
+                    .min(remaining[axis].unwrap_or(f32::INFINITY))
+            });
+            let mut region = remaining;
+            region[axis] = extent;
+            let slot = child
+                .slot
+                .filter(|(id, _)| *id == child.id())
+                .map(|(_, slot)| slot);
+            sizes[index] = measure_dock_child(child.widget(), slot, region, max)
+                + slot
+                    .map(|slot| slot.item.margin.total())
+                    .unwrap_or(Vec2::ZERO);
+            sizes[index][axis] = extent.unwrap_or(sizes[index][axis]);
+            let gap = if child.resizable {
+                self.style.splitter_size
+            } else {
+                0.0
+            };
+            gaps[axis] += gap;
+            remaining[axis] = remaining[axis]
+                .zip(extent)
+                .map(|(remaining, extent)| (remaining - extent - gap).max(0.0));
+        }
+        if let Some(center) = &self.center {
+            let slot = self
+                .center_slot
+                .filter(|(id, _)| *id == center.id())
+                .map(|(_, slot)| slot);
+            sizes[4] = measure_dock_child(center.as_ref(), slot, remaining, max)
+                + slot
+                    .map(|slot| slot.item.margin.total())
+                    .unwrap_or(Vec2::ZERO);
+        }
+        input.constraints.constrain(
+            Vec2::new(
+                (sizes[2].x + sizes[3].x + sizes[4].x + gaps.x)
+                    .max(sizes[0].x)
+                    .max(sizes[1].x),
+                sizes[0].y + sizes[1].y + sizes[2].y.max(sizes[3].y).max(sizes[4].y) + gaps.y,
+            ) + padding,
+        )
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.hit_test_splitter(position)
+    }
 }
 
 impl DockPanel {
+    fn apply_event_state_impl(&mut self, interaction: EventState) -> WidgetUpdate {
+        let (cursor_icon, resized) = self.update_interaction_output(interaction.pointer);
+        let mut output = WidgetUpdate {
+            cursor_icon,
+            layout_requested: resized.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some((region, size)) = resized {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
+                    UiActionValue::DockSize {
+                        region: match region {
+                            DockRegion::Top => UiDockRegion::Top,
+                            DockRegion::Bottom => UiDockRegion::Bottom,
+                            DockRegion::Left => UiDockRegion::Left,
+                            DockRegion::Right => UiDockRegion::Right,
+                            DockRegion::Center => return output,
+                        },
+                        size,
+                    },
+                ));
+        }
+        output
+    }
+
     fn render_splitter_handle(
         &self,
         renderer: &mut Renderer,
@@ -1634,6 +1619,7 @@ impl DockPanel {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::widgets::{
         Label, UiDockRegion,
@@ -1668,32 +1654,22 @@ mod tests {
         let splitter = panel.splitters[0].hit;
         let start = splitter.min + splitter.size() * 0.5;
 
-        Widget::apply_event_state(
-            &mut panel,
-            EventState {
-                pointer: Some(PointerState {
-                    position: start,
-                    pressed: true,
-                    released: false,
-                }),
-                ..Default::default()
-            },
-            0.0,
-            MotionTheme::default(),
-        );
-        let output = Widget::apply_event_state(
-            &mut panel,
-            EventState {
-                pointer: Some(PointerState {
-                    position: start + Vec2::new(400.0, 0.0),
-                    pressed: false,
-                    released: false,
-                }),
-                ..Default::default()
-            },
-            0.0,
-            MotionTheme::default(),
-        );
+        panel.apply_event_state_impl(EventState {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        let output = panel.apply_event_state_impl(EventState {
+            pointer: Some(PointerState {
+                position: start + Vec2::new(400.0, 0.0),
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
 
         assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
         assert_eq!(output.actions.len(), 1);

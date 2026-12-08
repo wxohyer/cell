@@ -1,4 +1,5 @@
 //! 复用 Scene 共享字体图集、具有明确资源上限的轻量 LaTeX 数学公式。
+use crate::widgets::widget::WidgetSurface;
 use super::widget::text_measure::with_font_measurement_service;
 use crate::{
     font::{
@@ -331,33 +332,12 @@ impl Widget for MathFormula {
     fn preferred_size(&self) -> Vec2 {
         self.desired()
     }
-    fn layout_support(&self) -> crate::layout::LayoutSupport {
-        crate::layout::LayoutSupport::Slot
-    }
-    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
-        if input.validate().is_err() {
-            return Vec2::ZERO;
-        }
-        let mut size = input.constraints.constrain(self.desired());
-        size.x = input.known_outer_size[0].unwrap_or(size.x);
-        size.y = input.known_outer_size[1].unwrap_or(size.y);
-        size
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-    }
     fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
         let size = self.desired();
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn hit_test_visible(&self) -> bool {
-        false
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
@@ -368,9 +348,6 @@ impl Widget for MathFormula {
             WidgetInvalidation::Clean
         }
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
@@ -379,21 +356,6 @@ impl Widget for MathFormula {
         if self.theme_managed {
             self.apply_style(MathFormulaStyle::from_theme(theme));
         }
-    }
-    fn semantics(&self) -> WidgetSemantics {
-        let label = if let Some(label) = &self.semantics_label {
-            label.clone()
-        } else if let Some(error) = self.diagnostic() {
-            format!("公式错误: {}", error.message)
-        } else {
-            self.text
-                .as_deref()
-                .unwrap_or("公式错误")
-                .chars()
-                .take(256)
-                .collect()
-        };
-        WidgetSemantics::with_role(SemanticsRole::Text).with_label(label)
     }
     fn render(&self, renderer: &mut Renderer) {
         let service = renderer.formula_font_atlas().measurement_service();
@@ -472,10 +434,66 @@ impl Widget for MathFormula {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            hit_test_visible: false,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for MathFormula {
+    fn semantics(&self) -> WidgetSemantics {
+        let label = if let Some(label) = &self.semantics_label {
+            label.clone()
+        } else if let Some(error) = self.diagnostic() {
+            format!("公式错误: {}", error.message)
+        } else {
+            self.text
+                .as_deref()
+                .unwrap_or("公式错误")
+                .chars()
+                .take(256)
+                .collect()
+        };
+        WidgetSemantics::with_role(SemanticsRole::Text).with_label(label)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for MathFormula {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let mut size = input.constraints.constrain(self.desired());
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        size
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::{FontAtlas, FontAtlasLimits, FontManager};
 

@@ -555,15 +555,7 @@ fn semantic_source_metadata_reaches_all_phases_without_faking_target_activation(
             }
         }
         fn render(&self, _renderer: &mut Renderer) {}
-        fn is_dirty(&self) -> bool {
-            false
-        }
         fn mark_clean(&mut self) {}
-        fn semantics(&self) -> WidgetSemantics {
-            let mut semantics = WidgetSemantics::with_role(SemanticsRole::Button);
-            semantics.actions = vec![SemanticsActionKind::Activate];
-            semantics
-        }
         fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
             if matches!(event.kind, UiEventKind::Key(_)) {
                 self.records.borrow_mut().push((
@@ -589,7 +581,28 @@ fn semantic_source_metadata_reaches_all_phases_without_faking_target_activation(
         fn as_any_mut(&mut self) -> &mut dyn Any {
             self
         }
+        fn invalidation(&self) -> eui::WidgetInvalidation {
+            if false {
+                eui::WidgetInvalidation::Layout
+            } else {
+                eui::WidgetInvalidation::Clean
+            }
+        }
+        fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+            Some(self)
+        }
+        fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+            Some(self)
+        }
     }
+
+impl eui::BoundedSemanticsWidget for Probe {
+        fn semantics(&self) -> WidgetSemantics {
+            let mut semantics = WidgetSemantics::with_role(SemanticsRole::Button);
+            semantics.actions = vec![SemanticsActionKind::Activate];
+            semantics
+        }
+}
     let records = Rc::new(RefCell::new(Vec::new()));
     let target = Probe {
         id: Button::new("identity").id(),

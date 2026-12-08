@@ -2,6 +2,7 @@
 //!
 //! 布局容器和具体控件都依赖这里的最小抽象，因此它是两类模块之间的连接层。
 
+pub mod capabilities;
 pub mod event_context;
 pub mod event_phase;
 pub mod interaction;
@@ -15,6 +16,9 @@ pub mod ui_event;
 pub mod widget_id;
 pub mod widget_trait;
 
+pub use capabilities::{
+    BoundedSemanticsWidget, ClipboardWidget, OverlayWidget, WidgetExt, WidgetPolicy, WidgetSurface,
+};
 pub use event_context::{EventContext, PointerCaptureRequest};
 pub use event_phase::UiEventPhase;
 pub use interaction::EventState;
@@ -38,4 +42,7 @@ pub use ui_event::{
     UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
 };
 pub use widget_id::WidgetId;
-pub use widget_trait::{HitTestBehavior, LayoutConstraints, Widget, WidgetInvalidation, WidgetRef};
+pub use widget_trait::{
+    HitTestBehavior, LayoutConstraints, Widget, WidgetInvalidation, WidgetRef,
+    dispatch_event_state,
+};

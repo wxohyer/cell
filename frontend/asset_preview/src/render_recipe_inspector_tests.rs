@@ -756,27 +756,41 @@ fn quality_whole_draft_one_real_reducer_preserves_every_other_field() {
 }
 fn widget_number_submit(f: &mut Fixture, key: &str, text: &str) -> Vec<UiAction> {
     let id = f.id(key);
-    let actions =
-        f.ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(id, |w| {
-                w.apply_event_state(
-                    eui::EventState {
-                        focus: true,
-                        text_edit: Some(eui::TextEditState {
-                            select_all: true,
-                            insert: Some(text.into()),
-                            submit: true,
-                            ..Default::default()
-                        }),
+    let scene = f.ui.runtime_mut().scene_mut();
+    let size = scene.root().bounds().size();
+    let size = if size.x > 0. && size.y > 0. {
+        size
+    } else {
+        math::Vec2::new(320., 3000.)
+    };
+    scene.request_focus(id);
+    let mut actions = scene
+        .update(
+            size,
+            eui::UiInput {
+                text_edit: Some(eui::TextEditState {
+                    select_all: true,
+                    insert: Some(text.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .actions;
+    actions.extend(
+        scene
+            .update(
+                size,
+                eui::UiInput {
+                    text_edit: Some(eui::TextEditState {
+                        submit: true,
                         ..Default::default()
-                    },
-                    0.,
-                    eui::MotionTheme::default(),
-                )
-            })
-            .unwrap()
-            .actions;
+                    }),
+                    ..Default::default()
+                },
+            )
+            .actions,
+    );
     for action in &actions {
         f.view.action(&mut f.ui, action);
     }

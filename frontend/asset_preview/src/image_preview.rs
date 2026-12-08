@@ -290,9 +290,6 @@ impl Default for ImagePreviewCanvas {
 }
 
 impl Widget for ImagePreviewCanvas {
-    fn layout_support(&self) -> LayoutSupport {
-        LayoutSupport::Slot
-    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -312,9 +309,6 @@ impl Widget for ImagePreviewCanvas {
 
     fn bounds(&self) -> Rect {
         self.bounds
-    }
-    fn focus_policy(&self) -> FocusPolicy {
-        FocusPolicy::Strong
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -391,6 +385,45 @@ impl Widget for ImagePreviewCanvas {
         renderer.pop_clip();
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+    fn apply_theme(&mut self, _theme: &Theme) {
+        self.dirty = true;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: FocusPolicy::Strong,
+            layout_support: LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for ImagePreviewCanvas {
+
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: eui::SemanticsRole::Group,
@@ -409,32 +442,6 @@ impl Widget for ImagePreviewCanvas {
             actions: vec![eui::SemanticsActionKind::Focus],
             ..Default::default()
         }
-    }
-
-    fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
-            WidgetInvalidation::Layout
-        } else if self.dirty {
-            WidgetInvalidation::Paint
-        } else {
-            WidgetInvalidation::Clean
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.layout_dirty = false;
-    }
-    fn apply_theme(&mut self, _theme: &Theme) {
-        self.dirty = true;
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -465,6 +472,7 @@ fn paint_checker(renderer: &mut Renderer, visible: Rect) {
 
 #[cfg(test)]
 mod tests {
+    use eui::WidgetExt;
     use super::*;
     use cell_graphics::paint_image::{PaintImage, RASTER_IMAGE_MODE};
     use eui::{FontAtlas, PointerState, UiInput, UiRuntime, UiScene};

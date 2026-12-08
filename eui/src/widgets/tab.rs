@@ -1,5 +1,6 @@
 //! 标签页控件：维护页面集合和当前活动页面。
 
+use crate::widgets::widget::WidgetSurface;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
@@ -872,142 +873,9 @@ impl Default for TabView {
 }
 
 impl Widget for TabView {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if self.tab_bar_visibility == TabBarVisibility::Hidden {
-            return;
-        }
-        let clip = collector.clip();
-        for (page, layout) in self.pages.iter().zip(&self.layouts) {
-            if let (Some(icon), Some(rect)) = (page.icon(), layout.icon_rect)
-                && rect.max.x > clip.min.x.max(self.tab_bar_bounds.min.x)
-                && rect.min.x < clip.max.x.min(self.tab_bar_bounds.max.x)
-                && rect.max.y > clip.min.y.max(self.tab_bar_bounds.min.y)
-                && rect.min.y < clip.max.y.min(self.tab_bar_bounds.max.y)
-            {
-                collector.request(icon, rect);
-            }
-        }
-    }
-
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
-        if self.tab_bar_visibility == TabBarVisibility::Hidden {
-            return Vec::new();
-        }
-        self.pages
-            .iter()
-            .enumerate()
-            .filter_map(|(index, page)| {
-                let bounds = self.tab_bounds(page.id())?;
-                Some(crate::SemanticsNode {
-                    id: page.id().as_uuid(),
-                    owner: self.id,
-                    clips_children: false,
-                    bounds,
-                    enabled: self.enabled && page.enabled,
-                    focused: self.focused && self.focused_tab == Some(page.id),
-                    semantics: WidgetSemantics {
-                        role: SemanticsRole::Tab,
-                        label: Some(page.title.clone()),
-                        selected: Some(self.active == Some(index)),
-                        actions: if self.enabled && page.enabled {
-                            vec![
-                                crate::SemanticsActionKind::Focus,
-                                crate::SemanticsActionKind::Activate,
-                            ]
-                        } else {
-                            Vec::new()
-                        },
-                        ..Default::default()
-                    },
-                    children: Vec::new(),
-                })
-            })
-            .collect()
-    }
-    fn perform_semantics_action(
-        &mut self,
-        target: WidgetId,
-        action: &crate::SemanticsAction,
-    ) -> Option<WidgetUpdate> {
-        if !self.enabled
-            || self.tab_bar_visibility == TabBarVisibility::Hidden
-            || !matches!(
-                action,
-                crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
-            )
-        {
-            return None;
-        }
-        let id = self
-            .pages
-            .iter()
-            .find(|page| page.id().as_uuid() == target && page.enabled)?
-            .id();
-        let index = self.pages.iter().position(|page| page.id == id)?;
-        self.focused = true;
-        self.focus_visible = true;
-        self.focus_tab_index(index);
-        if *action == crate::SemanticsAction::Focus {
-            return Some(WidgetUpdate {
-                layout_requested: self.layout_dirty,
-                ..Default::default()
-            });
-        }
-        let previous = self.active;
-        self.set_active(id);
-        self.reveal_active_tab = true;
-        self.dirty = true;
-        self.layout_dirty = true;
-        Some(WidgetUpdate {
-            layout_requested: true,
-            ..self.event_update(if previous == self.active {
-                TabEvent::None
-            } else {
-                TabEvent::Selected(id)
-            })
-        })
-    }
 
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::TabList,
-            value: self.active_page().map(|page| page.title.clone()),
-            ..WidgetSemantics::default()
-        }
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = TabView::update_interaction(self, interaction);
-        let mut output = self.event_update(event);
-        output.layout_requested |= self.layout_dirty;
-        output
-    }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn is_focusable(&self) -> bool {
-        self.enabled
-            && self.tab_bar_visibility == TabBarVisibility::Visible
-            && self.pages.iter().any(|page| page.enabled)
-    }
-
-    fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
-        self.tab_bar_visibility == TabBarVisibility::Visible
-            && self.tab_bar_bounds.width() > f32::EPSILON
-            && self.tab_bar_bounds.height() > f32::EPSILON
-            && self.tab_scroll.max_scroll > f32::EPSILON
-            && rect_contains(self.tab_bar_bounds, position)
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1087,7 +955,7 @@ impl Widget for TabView {
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            let update = self.apply_event_state_impl(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(update);
             if handled_key {
                 ctx.stop_propagation();
@@ -1510,13 +1378,6 @@ impl Widget for TabView {
         }
     }
 
-    fn is_dirty(&self) -> bool {
-        if self.dirty {
-            return true;
-        }
-        self.pages.iter().any(|page| page.content().is_dirty())
-    }
-
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
@@ -1532,6 +1393,146 @@ impl Widget for TabView {
         self.layout_dirty = false;
         for page in &mut self.pages {
             page.content_mut().mark_clean();
+        }
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(page) = self.active_page() {
+            visitor(page.content());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(page) = self.active_page_mut() {
+            visitor(page.content_mut());
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.apply_resolved_style(TabStyle::from_theme(theme));
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            focus_policy: if {
+
+        self.enabled
+            && self.tab_bar_visibility == TabBarVisibility::Visible
+            && self.pages.iter().any(|page| page.enabled)
+    
+} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            enabled: self.enabled,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for TabView {
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        if self.tab_bar_visibility == TabBarVisibility::Hidden {
+            return Vec::new();
+        }
+        self.pages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, page)| {
+                let bounds = self.tab_bounds(page.id())?;
+                Some(crate::SemanticsNode {
+                    id: page.id().as_uuid(),
+                    owner: self.id,
+                    clips_children: false,
+                    bounds,
+                    enabled: self.enabled && page.enabled,
+                    focused: self.focused && self.focused_tab == Some(page.id),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::Tab,
+                        label: Some(page.title.clone()),
+                        selected: Some(self.active == Some(index)),
+                        actions: if self.enabled && page.enabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                })
+            })
+            .collect()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.enabled
+            || self.tab_bar_visibility == TabBarVisibility::Hidden
+            || !matches!(
+                action,
+                crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
+            )
+        {
+            return None;
+        }
+        let id = self
+            .pages
+            .iter()
+            .find(|page| page.id().as_uuid() == target && page.enabled)?
+            .id();
+        let index = self.pages.iter().position(|page| page.id == id)?;
+        self.focused = true;
+        self.focus_visible = true;
+        self.focus_tab_index(index);
+        if *action == crate::SemanticsAction::Focus {
+            return Some(WidgetUpdate {
+                layout_requested: self.layout_dirty,
+                ..Default::default()
+            });
+        }
+        let previous = self.active;
+        self.set_active(id);
+        self.reveal_active_tab = true;
+        self.dirty = true;
+        self.layout_dirty = true;
+        Some(WidgetUpdate {
+            layout_requested: true,
+            ..self.event_update(if previous == self.active {
+                TabEvent::None
+            } else {
+                TabEvent::Selected(id)
+            })
+        })
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::TabList,
+            value: self.active_page().map(|page| page.title.clone()),
+            ..WidgetSemantics::default()
         }
     }
 
@@ -1552,16 +1553,32 @@ impl Widget for TabView {
             None
         }
     }
-    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if let Some(page) = self.active_page() {
-            visitor(page.content());
+}
+
+impl crate::widgets::widget::WidgetSurface for TabView {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if self.tab_bar_visibility == TabBarVisibility::Hidden {
+            return;
+        }
+        let clip = collector.clip();
+        for (page, layout) in self.pages.iter().zip(&self.layouts) {
+            if let (Some(icon), Some(rect)) = (page.icon(), layout.icon_rect)
+                && rect.max.x > clip.min.x.max(self.tab_bar_bounds.min.x)
+                && rect.min.x < clip.max.x.min(self.tab_bar_bounds.max.x)
+                && rect.max.y > clip.min.y.max(self.tab_bar_bounds.min.y)
+                && rect.min.y < clip.max.y.min(self.tab_bar_bounds.max.y)
+            {
+                collector.request(icon, rect);
+            }
         }
     }
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if let Some(page) = self.active_page_mut() {
-            visitor(page.content_mut());
-        }
+    fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
+        self.tab_bar_visibility == TabBarVisibility::Visible
+            && self.tab_bar_bounds.width() > f32::EPSILON
+            && self.tab_bar_bounds.height() > f32::EPSILON
+            && self.tab_scroll.max_scroll > f32::EPSILON
+            && rect_contains(self.tab_bar_bounds, position)
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -1583,20 +1600,6 @@ impl Widget for TabView {
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
         self.tab_bar_visibility == TabBarVisibility::Visible
             && rect_contains(self.tab_bar_bounds(), position)
-    }
-
-    fn apply_theme(&mut self, theme: &Theme) {
-        if self.theme_managed {
-            self.apply_resolved_style(TabStyle::from_theme(theme));
-        }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
     }
 }
 
@@ -1653,6 +1656,18 @@ impl TabView {
 }
 
 impl TabView {
+    fn apply_event_state_impl(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TabView::update_interaction(self, interaction);
+        let mut output = self.event_update(event);
+        output.layout_requested |= self.layout_dirty;
+        output
+    }
+
     fn event_update(&self, event: TabEvent) -> WidgetUpdate {
         let (kind, id) = match event {
             TabEvent::None => return WidgetUpdate::default(),
@@ -1681,6 +1696,7 @@ impl TabView {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::widget::{BoundedSemanticsWidget, WidgetSurface};
     use crate::widgets::Label;
 
     use super::*;
@@ -1875,7 +1891,7 @@ mod tests {
             }),
             ..EventState::default()
         });
-        let update = tabs.apply_event_state(
+        let update = tabs.apply_event_state_impl(
             EventState {
                 pointer: Some(super::super::widget::PointerState {
                     position: (second.min + second.max) * 0.5,

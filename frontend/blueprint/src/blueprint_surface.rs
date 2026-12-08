@@ -1,4 +1,5 @@
 //! 蓝图文档视图输出版本绑定的编辑意图；作者修改由 ProjectSession 管理。
+use eui::WidgetSurface;
 #[cfg(test)]
 #[path = "p1_content_qa_tests.rs"]
 mod p1_content_independent_qa;
@@ -2622,72 +2623,12 @@ fn stroke(c: Color32, width: f32) -> StrokeStyle {
 fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
     r.draw_text(p, s, color(), size, None);
 }
-impl Widget for View {
-    fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.event_once_theme = *theme;
-        self.event_once_menu.apply_theme(theme);
-        self.node_search.apply_theme(theme);
-    }
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn preferred_size(&self) -> Vec2 {
-        Vec2::new(280., 400.)
-    }
-    fn layout_support(&self) -> eui::layout::LayoutSupport {
-        eui::layout::LayoutSupport::Slot
-    }
-    fn layout(&mut self, origin: Vec2, size: Vec2) {
-        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.organization_controls.arrange(rect);
-        self.sync_graph_navigation();
-        if self.bounds != rect {
-            self.bounds = rect;
-            self.dirty = true;
-        }
-        self.arrange_field();
-        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
-            self.close_event_once_menu();
-        }
-    }
-    fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.painted.get() != self.state.borrow().epoch
-            || (matches!(self.kind, Kind::Canvas)
-                && self.painted_debug.get() != self.state.borrow().debug.epoch)
-            || (self.event_once_menu.is_visible() && !self.event_once_menu_valid())
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        if !self.is_dirty() {
-            return eui::WidgetInvalidation::Clean;
-        }
-        if matches!(self.kind, Kind::Canvas) && self.field.is_none() {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Layout
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        // 只有 render 确认实际绘制的代际；清理较早 Web 帧不能丢失迟到作者回执。
-    }
-    fn needs_frame(&self) -> bool {
-        self.node_search.visible()
-            || self.released_fusion.is_some()
-            || self.pin_hover.needs_frame()
-            || (matches!(self.kind, Kind::Canvas)
-                && self
-                    .state
-                    .borrow()
-                    .requested_zoom
-                    .is_some_and(|request| request.geometry.widget == self.id))
-    }
-    fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+impl View {
+    pub(crate) fn update_frame(
+        &mut self,
+        delta: f32,
+        theme: eui::MotionTheme,
+    ) -> eui::WidgetUpdate {
         let popup_was_open = self.node_search.visible();
         self.cancel_stale();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
@@ -2711,61 +2652,49 @@ impl Widget for View {
             ..Default::default()
         }
     }
+}
+impl Widget for View {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.event_once_theme = *theme;
+        self.event_once_menu.apply_theme(theme);
+        self.node_search.apply_theme(theme);
+    }
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(280., 400.)
+    }
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        let dirty = self.dirty
+            || self.painted.get() != self.state.borrow().epoch
+            || (matches!(self.kind, Kind::Canvas)
+                && self.painted_debug.get() != self.state.borrow().debug.epoch)
+            || (self.event_once_menu.is_visible() && !self.event_once_menu_valid());
+        if !dirty {
+            return eui::WidgetInvalidation::Clean;
+        }
+        if matches!(self.kind, Kind::Canvas) && self.field.is_none() {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Layout
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        // 只有 render 确认实际绘制的代际；清理较早 Web 帧不能丢失迟到作者回执。
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
-    }
-    fn semantics(&self) -> eui::WidgetSemantics {
-        eui::WidgetSemantics {
-            role: match self.kind {
-                Kind::Hierarchy => eui::SemanticsRole::Tree,
-                _ => eui::SemanticsRole::Group,
-            },
-            label: Some(
-                match self.kind {
-                    Kind::Canvas => "Blueprint 画布",
-                    Kind::Hierarchy => "Blueprint Hierarchy",
-                }
-                .into(),
-            ),
-            description: self
-                .state
-                .borrow()
-                .current_operation_error()
-                .map(str::to_owned),
-            read_only: {
-                let s = self.state.borrow();
-                s.read_only || s.busy || s.context.is_none()
-            },
-            ..Default::default()
-        }
-    }
-    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
-        if matches!(self.kind, Kind::Canvas)
-            && let Some(d) = &self.state.borrow().document
-            && d.nodes
-                .iter()
-                .any(|n| n.template == blueprint_editor::NodeTemplate::BeginPlay)
-        {
-            let (_, scale) = self.transform(d);
-            let size = Vec2::splat(16. * scale);
-            let min = self.bounds.min;
-            collector.request(
-                &cell_icons::builtin::editor::NODE,
-                Rect::from_min_max(min, min + size),
-            );
-        }
-        if let Some(point) = self.state.borrow().disconnect_cursor {
-            collector.request(
-                &cell_icons::builtin::editor::PIN_DISCONNECT,
-                disconnect_icon_rect(point),
-            );
-        }
-        for (icon, rect, _) in self.icons(&self.state.borrow()) {
-            collector.request(&icon, rect);
-        }
     }
     fn render(&self, r: &mut Renderer) {
         self.publish_geometry();
@@ -3150,9 +3079,6 @@ impl Widget for View {
         }
         r.pop_clip();
     }
-    fn is_focusable(&self) -> bool {
-        true
-    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if self.node_search.visible() {
             visitor(&self.node_search);
@@ -3213,32 +3139,13 @@ impl Widget for View {
             }
         }
     }
-    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.node_search);
-        if matches!(self.kind, Kind::Canvas) {
-            self.visit_organization_properties(visitor);
-            self.organization_controls.visit(visitor);
-            visitor(&self.organization_menu);
-            visitor(&self.field_input);
-            visitor(&self.field_select);
-            visitor(&self.field_checkbox);
-            visitor(&self.event_once_menu);
-        }
-    }
-    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.node_search);
-        if matches!(self.kind, Kind::Canvas) {
-            self.visit_organization_properties_mut(visitor);
-            self.organization_controls.visit_mut(visitor);
-            visitor(&mut self.organization_menu);
-            visitor(&mut self.field_input);
-            visitor(&mut self.field_select);
-            visitor(&mut self.field_checkbox);
-            visitor(&mut self.event_once_menu);
-        }
-    }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.current_target() != self.id {
+            return;
+        }
+        if let eui::UiEventKind::Frame { delta_seconds } = event.kind {
+            let update = self.update_frame(delta_seconds, ctx.motion_theme());
+            ctx.apply_widget_update(update);
             return;
         }
         self.apply_requested_zoom();
@@ -4130,6 +4037,130 @@ impl Widget for View {
         ctx.request_focus();
         ctx.request_paint();
         ctx.stop_propagation();
+    }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            layout_support: eui::layout::LayoutSupport::Slot,
+            needs_frame: {
+
+        self.node_search.visible()
+            || self.released_fusion.is_some()
+            || self.pin_hover.needs_frame()
+            || (matches!(self.kind, Kind::Canvas)
+                && self
+                    .state
+                    .borrow()
+                    .requested_zoom
+                    .is_some_and(|request| request.geometry.widget == self.id))
+    
+},
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::BoundedSemanticsWidget for View {
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: match self.kind {
+                Kind::Hierarchy => eui::SemanticsRole::Tree,
+                _ => eui::SemanticsRole::Group,
+            },
+            label: Some(
+                match self.kind {
+                    Kind::Canvas => "Blueprint 画布",
+                    Kind::Hierarchy => "Blueprint Hierarchy",
+                }
+                .into(),
+            ),
+            description: self
+                .state
+                .borrow()
+                .current_operation_error()
+                .map(str::to_owned),
+            read_only: {
+                let s = self.state.borrow();
+                s.read_only || s.busy || s.context.is_none()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+impl eui::WidgetSurface for View {
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.organization_controls.arrange(rect);
+        self.sync_graph_navigation();
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.arrange_field();
+        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+            self.close_event_once_menu();
+        }
+    }
+    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if matches!(self.kind, Kind::Canvas)
+            && let Some(d) = &self.state.borrow().document
+            && d.nodes
+                .iter()
+                .any(|n| n.template == blueprint_editor::NodeTemplate::BeginPlay)
+        {
+            let (_, scale) = self.transform(d);
+            let size = Vec2::splat(16. * scale);
+            let min = self.bounds.min;
+            collector.request(
+                &cell_icons::builtin::editor::NODE,
+                Rect::from_min_max(min, min + size),
+            );
+        }
+        if let Some(point) = self.state.borrow().disconnect_cursor {
+            collector.request(
+                &cell_icons::builtin::editor::PIN_DISCONNECT,
+                disconnect_icon_rect(point),
+            );
+        }
+        for (icon, rect, _) in self.icons(&self.state.borrow()) {
+            collector.request(&icon, rect);
+        }
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.node_search);
+        if matches!(self.kind, Kind::Canvas) {
+            self.visit_organization_properties(visitor);
+            self.organization_controls.visit(visitor);
+            visitor(&self.organization_menu);
+            visitor(&self.field_input);
+            visitor(&self.field_select);
+            visitor(&self.field_checkbox);
+            visitor(&self.event_once_menu);
+        }
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.node_search);
+        if matches!(self.kind, Kind::Canvas) {
+            self.visit_organization_properties_mut(visitor);
+            self.organization_controls.visit_mut(visitor);
+            visitor(&mut self.organization_menu);
+            visitor(&mut self.field_input);
+            visitor(&mut self.field_select);
+            visitor(&mut self.field_checkbox);
+            visitor(&mut self.event_once_menu);
+        }
     }
 }
 

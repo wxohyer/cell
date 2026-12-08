@@ -1376,13 +1376,15 @@ impl Widget for View {
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
             focus_policy: eui::FocusPolicy::Strong,
-            escape_cancels_pointer_capture: matches!(
-                self.gesture,
-                Some(Gesture::Node { .. } | Gesture::Wire { .. })
-            ) || self
-                .deferred_drag
-                .as_ref()
-                .is_some_and(|drag| !drag.released),
+            escape_cancels_pointer_capture: self.marquee.is_some()
+                || matches!(
+                    self.gesture,
+                    Some(Gesture::Node { .. } | Gesture::Wire { .. })
+                )
+                || self
+                    .deferred_drag
+                    .as_ref()
+                    .is_some_and(|drag| !drag.released),
             layout_support: eui::layout::LayoutSupport::Slot,
             needs_frame: {
 

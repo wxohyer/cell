@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod flow_returns;
 mod host_signature_types;
 mod trial;
 pub use host_signature_types::{
@@ -1396,7 +1397,21 @@ fn stage2_lower_graphs(
                     ("a".into(), Value::Str(String::new())),
                     ("b".into(), Value::Str(String::new())),
                 ],
-                _ => Vec::new(),
+                _ => {
+                    let mut defaults = Vec::new();
+                    for index in 0..node.pin_count() {
+                        let pin = node.pin(index).unwrap();
+                        if pin.direction == PinDirection::Input
+                            && let Some(value) = node.template.flow_input_default(&pin.id)
+                        {
+                            let value = crate::typed_compiler::compile_author_value_with_context(
+                                definition, context, &program.types, &value, pin.data_type,
+                            )?;
+                            defaults.push((pin.id.to_string(), value));
+                        }
+                    }
+                    defaults
+                }
             };
             for (key, value) in defaults.drain(..) {
                 let pin_index = (0..node.pin_count()).find(|i| runtime_port(node, *i) == key);
@@ -1464,8 +1479,16 @@ fn stage2_lower_graphs(
                 if !flow_sources.insert((from.id, edge.from_pin)) {
                     return Err(error("execution output has multiple targets"));
                 }
+                let target_id = runtime_id(to.id);
+                let target_pin = to.pin(ti).unwrap();
+                // 原有节点只有一个执行入口；多入口指令需要保留目标角色。
+                let target_role = if matches!(runtime.nodes[&target_id].kind, NodeKind::FlowControl(_)) {
+                    target_pin.id.as_ref()
+                } else {
+                    "exec"
+                };
                 runtime
-                    .connect_execution(&from_id, &from_port, &runtime_id(to.id))
+                    .connect_execution_pin(&from_id, &from_port, &target_id, target_role)
                     .map_err(error)?;
             } else {
                 runtime
@@ -1902,6 +1925,7 @@ fn validate_entry_returns(
     program: &CompiledProgram,
     definition: &BlueprintDefinition,
 ) -> Result<(), ProgramCompileError> {
+    let mut fallthrough = BTreeMap::new();
     for (key, entry) in &program.entries {
         let data = definition.graph(entry.graph).unwrap();
         for node in data.nodes.iter().filter(|n| n.enabled) {
@@ -1916,38 +1940,12 @@ fn validate_entry_returns(
             continue;
         }
         let graph = &program.graphs[&entry.graph];
-        let mut stack = vec![entry.node.clone()];
-        let mut seen = BTreeSet::new();
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let node = &graph.nodes[&id];
-            if matches!(node.kind, NodeKind::Return { .. }) {
-                continue;
-            }
-            let outputs: [&str; 2] = ["true", "false"];
-            let expected: Vec<&str> = if matches!(node.kind, NodeKind::Branch) {
-                outputs.to_vec()
-            } else if node.kind.has_execution_output("completed") {
-                let mut branches = vec!["completed"];
-                if node.kind.has_execution_output("failed") {
-                    branches.push("failed");
-                }
-                branches
-            } else if node.kind.has_execution_output("then") {
-                vec!["then"]
-            } else {
-                Vec::new()
-            };
-            if expected.is_empty()
-                || expected
-                    .iter()
-                    .any(|pin| !node.execution_outputs.contains_key(*pin))
-            {
-                return Err(error("exported output path ends without a typed Return"));
-            }
-            stack.extend(node.execution_outputs.values().cloned());
+        if fallthrough
+            .entry(entry.graph)
+            .or_insert_with(|| flow_returns::may_fall_through(graph))
+            .contains(entry.node.as_str())
+        {
+            return Err(error("exported output path ends without a typed Return"));
         }
     }
     Ok(())

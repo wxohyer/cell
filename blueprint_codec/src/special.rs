@@ -248,6 +248,8 @@ pub(crate) struct NodeData {
     pub(crate) kind: NodeKindData,
     inputs: Vec<(String, (String, String))>,
     execution_outputs: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    execution_input_pins: Vec<(String, String)>,
 }
 impl Codec for Node {
     type Data = NodeData;
@@ -288,6 +290,7 @@ impl Codec for Node {
             kind: self.kind.encode(c)?,
             inputs: self.inputs.encode(c)?,
             execution_outputs: self.execution_outputs.encode(c)?,
+            execution_input_pins: self.execution_input_pins.encode(c)?,
         })
     }
     fn decode(d: Self::Data, c: &mut DecodeContext) -> Result<Self, String> {
@@ -316,6 +319,7 @@ impl Codec for Node {
             .ok_or("program materialized pin budget exceeded")?;
         node.inputs = std::collections::HashMap::decode(d.inputs, c)?;
         node.execution_outputs = std::collections::HashMap::decode(d.execution_outputs, c)?;
+        node.execution_input_pins = std::collections::HashMap::decode(d.execution_input_pins, c)?;
         // Labels belong to optional symbols. They do not affect execution.
         Ok(node)
     }

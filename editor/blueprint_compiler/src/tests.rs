@@ -615,3 +615,78 @@ fn nominal_types_still_require_exact_frozen_source_context() {
         "source owner definition mismatch"
     );
 }
+
+#[test]
+fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(99_340_000);
+    let graph = &mut definition.graphs[0].data;
+    let begin = graph.nodes[0].id;
+    let print = graph.nodes[1].id;
+    graph.connections.clear();
+    let templates = [
+        NodeTemplate::SwitchOnInt,
+        NodeTemplate::SwitchOnString,
+        NodeTemplate::DoN,
+        NodeTemplate::DoOnce,
+        NodeTemplate::FlipFlop,
+        NodeTemplate::ForLoop,
+        NodeTemplate::ForLoopWithBreak,
+        NodeTemplate::Gate,
+        NodeTemplate::MultiGate,
+        NodeTemplate::Sequence,
+        NodeTemplate::WhileLoop,
+    ];
+    let nodes = templates.map(|template| NodeData::new(ids.generate(), template));
+    let gate = nodes[7].id;
+    let sequence = nodes[9].id;
+    graph.nodes.extend(nodes);
+    let pin = |node_id: NodeId, role: &str| {
+        let node = graph.nodes.iter().find(|node| node.id == node_id).unwrap();
+        let index = (0..node.pin_count())
+            .find(|&i| node.pin(i).unwrap().id == role)
+            .unwrap();
+        node.pins[index]
+    };
+    let edges = [
+        (begin, "then", sequence, "exec"),
+        (sequence, "out_0", gate, "open"),
+        (sequence, "out_1", gate, "exec"),
+        (gate, "exit", print, "exec"),
+    ]
+    .map(|(from_node, from, to_node, to)| ConnectionData {
+        from_node,
+        from_pin: pin(from_node, from),
+        to_node,
+        to_pin: pin(to_node, to),
+    });
+    graph.connections.extend(edges);
+    let program = compile(&definition, owner, source).unwrap();
+    let compiled = &program.graphs[&definition.main_event_graph.unwrap()];
+    assert_eq!(
+        compiled.nodes.values()
+            .filter(|n| matches!(n.kind, blueprint::NodeKind::FlowControl(_)))
+            .count(),
+        templates.len(),
+    );
+    let sequence_id = format!("editor_{sequence}");
+    assert_eq!(compiled.nodes[&sequence_id].execution_input_pins["out_0"], "open");
+    let (step, host) = run_startup_vm(program);
+    assert!(matches!(step.state, blueprint::InvocationState::Completed(_)));
+    assert_eq!(host.console_messages, ["pure compiler output"]);
+
+    // 禁用序列后其所有出入边均不参与编译，作者图仍保留接线。
+    let node = definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == sequence)
+        .unwrap();
+    node.enabled = false;
+    let disabled = compile(&definition, owner, source).unwrap();
+    let compiled = &disabled.graphs[&definition.main_event_graph.unwrap()];
+    assert!(!compiled.nodes.contains_key(&sequence_id));
+    assert!(compiled.nodes[&format!("editor_{begin}")].execution_outputs.is_empty());
+    assert!(run_startup_vm(disabled).1.console_messages.is_empty());
+    assert_eq!(definition.graphs[0].data.connections.len(), 4);
+}

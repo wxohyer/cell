@@ -755,3 +755,61 @@ fn long_library_port_metadata_is_measured_before_executable_node_materialization
     let released = decode_program(&bytes, Default::default()).unwrap();
     assert_eq!(run(&p), run(&released));
 }
+
+#[test]
+fn released_flow_nodes_preserve_order_roles_and_named_control_inputs() {
+    let mut p = fixture();
+    let graph = Arc::make_mut(p.graphs.values_mut().next().unwrap());
+    let controls = [
+        (
+            "int",
+            FlowControl::SwitchOnInt {
+                start_index: -3,
+                has_default: false,
+                cases: vec!["case_7".into()],
+            },
+        ),
+        (
+            "string",
+            FlowControl::SwitchOnString {
+                has_default: true,
+                cases: vec![("case_9".into(), "设置".into())],
+            },
+        ),
+        ("once", FlowControl::DoOnce),
+        ("times", FlowControl::DoN),
+        ("alternate", FlowControl::FlipFlop),
+        ("count", FlowControl::ForLoop),
+        ("breakable", FlowControl::ForLoopWithBreak),
+        ("gate", FlowControl::Gate),
+        (
+            "multi",
+            FlowControl::MultiGate {
+                outputs: vec!["out_4".into()],
+            },
+        ),
+        (
+            "seq",
+            FlowControl::Sequence {
+                outputs: vec!["out_8".into(), "out_2".into()],
+            },
+        ),
+        ("while", FlowControl::WhileLoop),
+    ];
+    for (id, flow) in &controls {
+        graph.add_node(Node::new(*id, NodeKind::FlowControl(flow.clone())));
+    }
+    graph.connect_execution("begin", "then", "seq").unwrap();
+    graph
+        .connect_execution_pin("seq", "out_8", "gate", "open")
+        .unwrap();
+    graph.connect_execution("seq", "out_2", "gate").unwrap();
+    graph.connect_execution("gate", "exit", "print").unwrap();
+    let restored = roundtrip(&p);
+    let graph = restored.graphs.values().next().unwrap();
+    for (id, expected) in controls {
+        assert!(matches!(&graph.nodes[id].kind, NodeKind::FlowControl(flow) if flow == &expected));
+    }
+    assert_eq!(graph.nodes["seq"].execution_input_pins["out_8"], "open");
+    assert_eq!(run(&restored), ["release codec VM"]);
+}

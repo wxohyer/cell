@@ -27,11 +27,12 @@ Handle/Resource 是独立类型；Object 字符串不会取得运行引用权限
 Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求 AudioSource，
 事件参数固定为 `serial: Integer` 和 `reason: Text`。其他宿主家族不取得这项能力。
 
-独立 Blueprint 的 `InputEvent` 将同一键鼠绑定的按下、松开声明挂在一个节点上，提供
+独立 Blueprint 的 `InputEvent` 将同一输入绑定的开始、结束声明挂在一个节点上，提供
 `Pressed`、`Released` 和 `Key` 输出。规范宿主名称示例为
 `blueprint.input.pressed.key.a` 和 `blueprint.input.released.mouse.primary`，
 宿主事件参数为空。旧工程保留原有的单边沿声明和节点。输入包括 ASCII 字母和数字、
-常用导航键、F2，以及鼠标左键、右键和中键。键盘和鼠标都可配置 Command、Control、Alt、Shift。
+常用导航键、F2、鼠标左键、右键和中键，以及桌面触控板的捏合和旋转。
+所有绑定都可配置 Command、Control、Alt、Shift。
 启用的修饰键以此顺序附在事件名称末尾，例如 `blueprint.input.pressed.key.a.command.shift`。
 运行时要求完全匹配所选组合，未配置修饰键的事件名称保持原样。定义层提供稳定 ID 和显示名称。
 

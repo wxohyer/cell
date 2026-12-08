@@ -337,6 +337,7 @@ impl UiRuntime {
                             event.kind,
                             UiInputEventKind::WindowFocus(_)
                                 | UiInputEventKind::PointerButton { .. }
+                                | UiInputEventKind::Gesture { .. }
                         ))
                 {
                     sources.push((transactions.len(), event, transaction.is_none()));
@@ -484,7 +485,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
     let mut focus = None;
     let mut semantic = Vec::new();
     match &event.kind {
-        UiInputEventKind::KeyBindingOnly => return None,
+        UiInputEventKind::KeyBindingOnly | UiInputEventKind::Gesture { .. } => return None,
         UiInputEventKind::PointerMove => {}
         UiInputEventKind::PointerLeave => input.pointer = None,
         UiInputEventKind::PointerButton { button, pressed } => match (button, pressed) {

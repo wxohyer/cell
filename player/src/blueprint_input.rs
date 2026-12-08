@@ -1,8 +1,8 @@
 //! Narrow adapter from ordered, normalized host input to Blueprint host events.
 use blueprint::InstanceHandle;
 use blueprint_definition::{
-    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
-    BlueprintKey, BlueprintMouseButton,
+    BlueprintGesture, BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers,
+    BlueprintInputPhase, BlueprintKey, BlueprintMouseButton,
 };
 use cell_runtime::{RunSession, RunState, RuntimeError, RuntimeResult};
 use input::{UiInputEvent, UiInputEventKind, UiInputKey, UiKeyStroke, UiPointerButton};
@@ -25,6 +25,7 @@ enum Source {
     Key(UiKeyStroke),
     LogicalKey(BlueprintKey),
     Mouse(BlueprintMouseButton),
+    Gesture(BlueprintGesture),
 }
 
 #[derive(Default)]
@@ -78,7 +79,7 @@ impl BlueprintInputRoutes {
             self.retire();
         } else if !keyboard_available {
             self.held
-                .retain(|source, _| matches!(source, Source::Mouse(_)));
+                .retain(|source, _| matches!(source, Source::Mouse(_) | Source::Gesture(_)));
         }
     }
 
@@ -149,6 +150,19 @@ fn input_edge(event: &UiInputEvent) -> Option<(Source, BlueprintInput, bool, boo
             binding.pressed,
             binding.repeat,
             binding.cancelled,
+        ));
+    }
+    if let UiInputEventKind::Gesture { gesture, phase } = event.kind {
+        let gesture = match gesture {
+            input::UiGesture::Pinch => BlueprintGesture::Pinch,
+            input::UiGesture::Rotate => BlueprintGesture::Rotate,
+        };
+        return Some((
+            Source::Gesture(gesture),
+            BlueprintInput::Gesture(gesture),
+            phase == input::UiGesturePhase::Started,
+            false,
+            phase == input::UiGesturePhase::Cancelled,
         ));
     }
     let UiInputEventKind::PointerButton { button, pressed } = event.kind else {

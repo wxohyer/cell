@@ -397,12 +397,14 @@ impl InputManager {
                 }
             }
             WindowEvent::PinchGesture { delta, phase, .. } => {
+                observe_gesture(&mut self.ui, crate::UiGesture::Pinch, *phase);
                 let amount = *delta as f32;
                 if should_process_touchpad_axis(amount, *phase) {
                     return self.handle_input_event(InputEvent::TouchpadPinch(amount));
                 }
             }
             WindowEvent::RotationGesture { delta, phase, .. } => {
+                observe_gesture(&mut self.ui, crate::UiGesture::Rotate, *phase);
                 if should_process_touchpad_axis(*delta, *phase) {
                     return self.handle_input_event(InputEvent::TouchpadRotate(*delta));
                 }
@@ -579,7 +581,17 @@ impl InputManager {
         self.reconcile_all_action_states(&current);
         self.ui.focus_lost();
     }
+}
 
+fn observe_gesture(ui: &mut crate::UiInputCollector, gesture: crate::UiGesture, phase: TouchPhase) {
+    use crate::UiGesturePhase;
+    let phase = match phase {
+        TouchPhase::Started => UiGesturePhase::Started,
+        TouchPhase::Ended => UiGesturePhase::Ended,
+        TouchPhase::Cancelled => UiGesturePhase::Cancelled,
+        TouchPhase::Moved => return,
+    };
+    ui.gesture(gesture, phase);
 }
 
 pub(super) fn should_process_touchpad_axis(amount: f32, phase: TouchPhase) -> bool {

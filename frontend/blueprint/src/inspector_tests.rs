@@ -202,8 +202,8 @@ fn key_event_definition(
 fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability() {
     use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
     use blueprint_editor::{
-        BlueprintEditKind, BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
-        BlueprintMouseButton,
+        BlueprintEditKind, BlueprintGesture, BlueprintInput, BlueprintInputEvent,
+        BlueprintInputPhase, BlueprintKey,
     };
     use input::{UiInputCollector, UiInputKey};
 
@@ -260,16 +260,19 @@ fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability()
             && widget.popup_row_limit() == Some(8)
             && widget.option_groups()
                 == [
-                    eui::SelectGroup::new("keyboard", "键盘")
-                        .with_icon_ref(cell_icons::builtin::editor::INPUT_KEYBOARD),
                     eui::SelectGroup::new("mouse", "鼠标")
                         .with_icon_ref(cell_icons::builtin::editor::INPUT_MOUSE),
+                    eui::SelectGroup::new("gesture", "手势")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_GESTURE),
+                    eui::SelectGroup::new("keyboard", "键盘")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_KEYBOARD),
                 ]
             && widget.options().len() == BlueprintInput::ALL.len()
             && BlueprintInput::ALL.iter().all(|input| {
                 let group = match input {
                     BlueprintInput::Keyboard(_) => "keyboard",
                     BlueprintInput::Mouse(_) => "mouse",
+                    BlueprintInput::Gesture(_) => "gesture",
                 };
                 widget
                     .options()
@@ -314,7 +317,7 @@ fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability()
     input.key_input(UiInputKey::Space, true, false);
     frame(&mut input);
     input.key_input(UiInputKey::Space, false, false);
-    input.insert_text("Left Mouse Button");
+    input.insert_text("Pinch");
     frame(&mut input);
     assert!(views.take_edit_actions().is_empty());
     input.key_input(UiInputKey::Enter, true, false);
@@ -326,7 +329,7 @@ fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability()
         edits[0].kind,
         BlueprintEditKind::SetKeyEventInput {
             node,
-            input: BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+            input: BlueprintInput::Gesture(BlueprintGesture::Pinch),
         }
     );
     assert_eq!(

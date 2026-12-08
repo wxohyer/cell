@@ -1,9 +1,10 @@
-//! Stable host-event names for the keyboard and mouse inputs a Blueprint can bind.
+//! Stable host-event names for the keyboard, mouse and trackpad gesture inputs a Blueprint can bind.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum BlueprintInput {
     Keyboard(BlueprintKey),
     Mouse(BlueprintMouseButton),
+    Gesture(BlueprintGesture),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -11,6 +12,12 @@ pub enum BlueprintMouseButton {
     Primary,
     Secondary,
     Middle,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum BlueprintGesture {
+    Pinch,
+    Rotate,
 }
 
 macro_rules! keyboard_inputs {
@@ -26,6 +33,8 @@ macro_rules! keyboard_inputs {
                 Self::Mouse(BlueprintMouseButton::Primary),
                 Self::Mouse(BlueprintMouseButton::Secondary),
                 Self::Mouse(BlueprintMouseButton::Middle),
+                Self::Gesture(BlueprintGesture::Pinch),
+                Self::Gesture(BlueprintGesture::Rotate),
             ];
 
             pub const fn id(self) -> &'static str {
@@ -34,6 +43,8 @@ macro_rules! keyboard_inputs {
                     Self::Mouse(BlueprintMouseButton::Primary) => "mouse.primary",
                     Self::Mouse(BlueprintMouseButton::Secondary) => "mouse.secondary",
                     Self::Mouse(BlueprintMouseButton::Middle) => "mouse.middle",
+                    Self::Gesture(BlueprintGesture::Pinch) => "gesture.pinch",
+                    Self::Gesture(BlueprintGesture::Rotate) => "gesture.rotate",
                 }
             }
 
@@ -43,6 +54,8 @@ macro_rules! keyboard_inputs {
                     "mouse.primary" => Some(Self::Mouse(BlueprintMouseButton::Primary)),
                     "mouse.secondary" => Some(Self::Mouse(BlueprintMouseButton::Secondary)),
                     "mouse.middle" => Some(Self::Mouse(BlueprintMouseButton::Middle)),
+                    "gesture.pinch" => Some(Self::Gesture(BlueprintGesture::Pinch)),
+                    "gesture.rotate" => Some(Self::Gesture(BlueprintGesture::Rotate)),
                     _ => None,
                 }
             }
@@ -53,6 +66,8 @@ macro_rules! keyboard_inputs {
                     Self::Mouse(BlueprintMouseButton::Primary) => "Left Mouse Button",
                     Self::Mouse(BlueprintMouseButton::Secondary) => "Right Mouse Button",
                     Self::Mouse(BlueprintMouseButton::Middle) => "Middle Mouse Button",
+                    Self::Gesture(BlueprintGesture::Pinch) => "Pinch",
+                    Self::Gesture(BlueprintGesture::Rotate) => "Rotate",
                 }
             }
         }
@@ -124,7 +139,7 @@ impl BlueprintKey {
         let id = [b'k', b'e', b'y', b'.', byte.to_ascii_lowercase()];
         match BlueprintInput::from_id(std::str::from_utf8(&id).ok()?)? {
             BlueprintInput::Keyboard(key) => Some(key),
-            BlueprintInput::Mouse(_) => None,
+            _ => None,
         }
     }
 }

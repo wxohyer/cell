@@ -454,7 +454,7 @@ impl NodeTemplate {
     pub const fn description(self) -> &'static str {
         match self {
             Self::BeginPlay => "蓝图开始运行时触发",
-            Self::InputEvent => "键盘或鼠标输入按下、松开时触发",
+            Self::InputEvent => "键盘、鼠标或触控板手势开始、结束时触发",
             Self::FunctionEntry => "函数调用入口；输出当前调用的输入参数",
             Self::Branch => "根据布尔值选择执行路径",
             Self::Boolean => "提供 true 或 false",

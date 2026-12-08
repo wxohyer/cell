@@ -105,7 +105,7 @@ pub use standalone_host::{NoLocalTarget, StandaloneBehaviorHost};
 
 pub use blueprint_definition::{
     BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
-    BlueprintKey, BlueprintMouseButton,
+    BlueprintGesture, BlueprintKey, BlueprintMouseButton,
 };
 pub use blueprint_definition::{
     CompareMode, HostCallProperty, HostOperation, HostOperationKind, HostSignature, node_signature,

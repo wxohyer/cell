@@ -94,13 +94,13 @@ fn run_id(app: &CellEditor) -> ::blueprint::RunId {
 }
 
 #[test]
-fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
+fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use blueprint_editor::{
         BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
         BlueprintKey, BlueprintMouseButton,
     };
-    use input::{UiInputCollector, UiInputKey};
+    use input::{UiGesture, UiGesturePhase, UiInputCollector, UiInputKey};
     use winit::keyboard::ModifiersState as M;
 
     let (_temporary, mut app, asset) = fixture();
@@ -138,6 +138,19 @@ fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
             context: app.project_controller.blueprint_edit_context().unwrap(),
             kind: BlueprintEditKind::CreateKeyEvent {
                 binding,
+                position: Vec2::new(300., 80.),
+            },
+        });
+        settle(&mut app, None);
+    }
+    for gesture in [
+        blueprint_editor::BlueprintGesture::Pinch,
+        blueprint_editor::BlueprintGesture::Rotate,
+    ] {
+        app.apply_blueprint_action(BlueprintEditAction {
+            context: app.project_controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::CreateInputEvent {
+                input: BlueprintInput::Gesture(gesture),
                 position: Vec2::new(300., 80.),
             },
         });
@@ -220,6 +233,21 @@ fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
     input.middle_button(false);
     assert_eq!(deliver(&mut app, &mut input), 1);
     frame(&mut app);
+    input.modifiers_changed(M::empty());
+    for gesture in [UiGesture::Pinch, UiGesture::Rotate] {
+        input.gesture(gesture, UiGesturePhase::Ended);
+        assert_eq!(deliver(&mut app, &mut input), 0);
+        input.gesture(gesture, UiGesturePhase::Started);
+        input.gesture(gesture, UiGesturePhase::Started);
+        input.gesture(gesture, UiGesturePhase::Ended);
+        assert_eq!(deliver(&mut app, &mut input), 2);
+        frame(&mut app);
+        input.gesture(gesture, UiGesturePhase::Started);
+        input.gesture(gesture, UiGesturePhase::Cancelled);
+        input.gesture(gesture, UiGesturePhase::Ended);
+        assert_eq!(deliver(&mut app, &mut input), 1);
+        frame(&mut app);
+    }
     assert_eq!(state(&app).state, RunState::Running);
     let after = author(&session, asset);
     assert_eq!(after.document.revision, before.document.revision);

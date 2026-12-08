@@ -272,6 +272,9 @@ impl BlueprintViews {
                     blueprint_editor::BlueprintInputEvent::from_host_event(&handler.host_event)?
                         .input;
                 let icon = match input {
+                    blueprint_editor::BlueprintInput::Gesture(_) => {
+                        cell_icons::builtin::editor::INPUT_GESTURE
+                    }
                     blueprint_editor::BlueprintInput::Keyboard(_) => {
                         cell_icons::builtin::editor::INPUT_KEYBOARD
                     }

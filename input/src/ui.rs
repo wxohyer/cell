@@ -62,6 +62,19 @@ pub enum UiInputCommand {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiGesture {
+    Pinch,
+    Rotate,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiGesturePhase {
+    Started,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiPointerButton {
     Primary,
     Secondary,
@@ -71,6 +84,10 @@ pub enum UiPointerButton {
 /// One ordered, platform-neutral interaction. It never contains widget identities.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiInputEventKind {
+    Gesture {
+        gesture: UiGesture,
+        phase: UiGesturePhase,
+    },
     PointerMove,
     PointerLeave,
     PointerButton {
@@ -381,6 +398,10 @@ impl UiInputCollector {
             events,
             ..Self::default()
         };
+    }
+
+    pub fn gesture(&mut self, gesture: UiGesture, phase: UiGesturePhase) {
+        self.emit(UiInputEventKind::Gesture { gesture, phase });
     }
 
     fn emit(&mut self, kind: UiInputEventKind) {

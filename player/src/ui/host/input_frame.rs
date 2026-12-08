@@ -477,7 +477,8 @@ impl RuntimeUiHost {
                     {
                         let available = match event.kind {
                             _ if event.key_binding.is_some() => !keyboard_blocked,
-                            input::UiInputEventKind::PointerButton { .. } => {
+                            input::UiInputEventKind::PointerButton { .. }
+                            | input::UiInputEventKind::Gesture { .. } => {
                                 !pointer_blocked
                                     && !captured
                                     && point.is_some_and(|point| inside_region(*bounds, point))

@@ -4,7 +4,7 @@
 纯编译已下沉至 [blueprint_compiler](../blueprint_compiler/README.md)，本包保留兼容重导出。
 生产模块不创建窗口、不拥有作品保存、Undo/Redo、权限或 Revision；这些职责归统一 ProjectSession。
 
-独立 Blueprint 的主事件图通过 `blueprint.input_event_create` 创建键盘或鼠标
+独立 Blueprint 的主事件图通过 `blueprint.input_event_create` 创建键盘、鼠标或触控板手势
 `InputEvent`。该节点有 `Pressed` 和 `Released` 执行输出，以及 `Name` 类型的
 `Key` 输出。通过 `blueprint.key_event_set_input` 更换输入，通过
 `blueprint.key_event_set_modifiers` 修改 Command、Control、Alt、Shift 的组合。

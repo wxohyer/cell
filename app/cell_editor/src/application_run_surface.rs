@@ -97,7 +97,7 @@ impl ApplicationRunSurface {
         };
         let keyboard = scene.focused_widget() == Some(view) && !scene.overlay_keyboard_owned();
         let pointer = event.pointer_position.filter(|point| {
-            matches!(event.kind, K::PointerButton { .. })
+            matches!(event.kind, K::PointerButton { .. } | K::Gesture { .. })
                 && !scene.has_active_pointer_capture()
                 && scene.hit_test_widget(*point) == Some(view)
         });
@@ -158,7 +158,8 @@ impl ApplicationRunSurface {
         }
         let available = match event.kind {
             _ if event.key_binding.is_some() => keyboard,
-            input::UiInputEventKind::PointerButton { .. } => pointer_available,
+            input::UiInputEventKind::PointerButton { .. }
+            | input::UiInputEventKind::Gesture { .. } => pointer_available,
             _ => false,
         };
         routes

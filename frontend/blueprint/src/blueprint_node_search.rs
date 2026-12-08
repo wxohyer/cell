@@ -23,11 +23,14 @@ impl Candidate {
 
     fn caption(self, registry: &blueprint_editor::BlueprintNodeRegistry) -> String {
         match self {
-            Self::Template(template) => format!(
-                "{} · {}",
-                registry.definition(template).label,
-                template.title()
-            ),
+            Self::Template(template) => {
+                let label = &registry.definition(template).label;
+                if label == template.title() {
+                    label.clone()
+                } else {
+                    format!("{label} · {}", template.title())
+                }
+            }
             Self::InputEvent => "InputEvent · 输入事件".into(),
         }
     }
@@ -226,9 +229,12 @@ impl NodeSearch {
                     caption.push_str(" · 当前图不可用");
                 }
                 let mut b = Button::new(caption);
-                if *candidate == Candidate::InputEvent {
-                    b.set_icon_ref(Some(cell_icons::builtin::editor::INPUT_KEYBOARD));
-                }
+                b.set_icon_ref(match candidate {
+                    Candidate::InputEvent => Some(cell_icons::builtin::editor::INPUT_KEYBOARD),
+                    Candidate::Template(template) => {
+                        crate::blueprint_paint::flow_control_icon(*template)
+                    }
+                });
                 b.set_enabled(allowed);
                 b.apply_theme(&self.theme);
                 b.style_mut().font_size = 13.;
@@ -1172,9 +1178,20 @@ mod tests {
         assert_eq!(popup.search.text(), "分支");
         assert_eq!(popup.query, "分支");
         assert_eq!(
-            popup.candidates,
-            vec![Candidate::Template(NodeTemplate::Branch)]
+            popup.candidates.first(),
+            Some(&Candidate::Template(NodeTemplate::Branch))
         );
+        for template in [NodeTemplate::SwitchOnInt, NodeTemplate::SwitchOnString] {
+            let row = popup
+                .candidates
+                .iter()
+                .position(|candidate| *candidate == Candidate::Template(template))
+                .unwrap();
+            assert_eq!(
+                popup.buttons[row].icon_ref().cloned(),
+                crate::blueprint_paint::flow_control_icon(template)
+            );
+        }
         assert!(views.take_edit_actions().is_empty());
         key(&mut scene, eui::UiKey::Enter);
         assert!(matches!(

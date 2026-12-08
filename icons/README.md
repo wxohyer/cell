@@ -197,6 +197,13 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 参照本轮用户提供的UMG事件面板截图绘制。两者是纯图标操作状态，附带16px描边变体，
 由Inspector统一着色；事件本身仍使用已有 `cell/editor/event` 身份。
 
+## Blueprint 流程控制图标
+
+`cell/editor/` 下的 `switch-on-int`、`switch-on-string`、`do-n`、`do-once`、`flip-flop`、
+`for-loop`、`for-loop-with-break`、`gate`、`multi-gate`、`sequence`、`while-loop`
+为原创 Cell-owned Symbolic 图标，各提供 24 px 源和独立的 16 px 光学源。
+数字与对话框区分开关输入，转臂表示门控，回环和离开回环的箭头区分普通循环与可中断循环。
+
 ## Blueprint 输入类型图标
 
 `cell/editor/input-keyboard`、`cell/editor/input-mouse`、`cell/editor/input-gesture`

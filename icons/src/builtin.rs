@@ -50,15 +50,22 @@ pub mod editor {
         IconRef::from_static("cell/editor/distribute-horizontal");
     pub const DISTRIBUTE_VERTICAL: IconRef =
         IconRef::from_static("cell/editor/distribute-vertical");
+    pub const DO_N: IconRef = IconRef::from_static("cell/editor/do-n");
+    pub const DO_ONCE: IconRef = IconRef::from_static("cell/editor/do-once");
     pub const EVENT: IconRef = IconRef::from_static("cell/editor/event");
     pub const EVENT_BOUND: IconRef = IconRef::from_static("cell/editor/event-bound");
     pub const EVENT_UNBOUND: IconRef = IconRef::from_static("cell/editor/event-unbound");
     pub const EXPAND_NODES: IconRef = IconRef::from_static("cell/editor/expand-nodes");
     pub const EXTRACT_FUNCTION: IconRef = IconRef::from_static("cell/editor/extract-function");
+    pub const FLIP_FLOP: IconRef = IconRef::from_static("cell/editor/flip-flop");
+    pub const FOR_LOOP: IconRef = IconRef::from_static("cell/editor/for-loop");
+    pub const FOR_LOOP_WITH_BREAK: IconRef =
+        IconRef::from_static("cell/editor/for-loop-with-break");
     pub const FUNCTION: IconRef = IconRef::from_static("cell/editor/function");
     pub const FUNCTION_ASYNC: IconRef = IconRef::from_static("cell/editor/function-async");
     pub const FUNCTION_IMPURE: IconRef = IconRef::from_static("cell/editor/function-impure");
     pub const FUNCTION_PURE: IconRef = IconRef::from_static("cell/editor/function-pure");
+    pub const GATE: IconRef = IconRef::from_static("cell/editor/gate");
     pub const HIERARCHY: IconRef = IconRef::from_static("cell/editor/hierarchy");
     pub const INPUT_GESTURE: IconRef = IconRef::from_static("cell/editor/input-gesture");
     pub const INPUT_KEYBOARD: IconRef = IconRef::from_static("cell/editor/input-keyboard");
@@ -68,6 +75,7 @@ pub mod editor {
     pub const MODEL_HIERARCHY: IconRef = IconRef::from_static("cell/editor/model-hierarchy");
     pub const MODEL_MESH_NODE: IconRef = IconRef::from_static("cell/editor/model-mesh-node");
     pub const MOVE: IconRef = IconRef::from_static("cell/editor/move");
+    pub const MULTI_GATE: IconRef = IconRef::from_static("cell/editor/multi-gate");
     pub const NAMED_REROUTE: IconRef = IconRef::from_static("cell/editor/named-reroute");
     pub const NODE: IconRef = IconRef::from_static("cell/editor/node");
     pub const NODE_ADD: IconRef = IconRef::from_static("cell/editor/node-add");
@@ -85,8 +93,11 @@ pub mod editor {
     pub const SCALE: IconRef = IconRef::from_static("cell/editor/scale");
     pub const SCENE_HIERARCHY: IconRef = IconRef::from_static("cell/editor/scene-hierarchy");
     pub const SELECT: IconRef = IconRef::from_static("cell/editor/select");
+    pub const SEQUENCE: IconRef = IconRef::from_static("cell/editor/sequence");
     pub const SETTINGS: IconRef = IconRef::from_static("cell/editor/settings");
     pub const SNAP: IconRef = IconRef::from_static("cell/editor/snap");
+    pub const SWITCH_ON_INT: IconRef = IconRef::from_static("cell/editor/switch-on-int");
+    pub const SWITCH_ON_STRING: IconRef = IconRef::from_static("cell/editor/switch-on-string");
     pub const TRANSFORM: IconRef = IconRef::from_static("cell/editor/transform");
     pub const UI_HIERARCHY: IconRef = IconRef::from_static("cell/editor/ui-hierarchy");
     pub const VARIABLE: IconRef = IconRef::from_static("cell/editor/variable");
@@ -94,6 +105,7 @@ pub mod editor {
     pub const VIEW_MATERIAL: IconRef = IconRef::from_static("cell/editor/view-material");
     pub const VIEW_TRACE: IconRef = IconRef::from_static("cell/editor/view-trace");
     pub const VIEW_WIRE: IconRef = IconRef::from_static("cell/editor/view-wire");
+    pub const WHILE_LOOP: IconRef = IconRef::from_static("cell/editor/while-loop");
     pub const WIREFRAME: IconRef = IconRef::from_static("cell/editor/wireframe");
 }
 pub mod menu {
@@ -395,6 +407,12 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/distribute-vertical.svg" => {
                 include_bytes!("../packs/cell/assets/editor/distribute-vertical.svg")
             }
+            // sha256: 47bc9d29ab1618e787edd2418082272b2f78d8b54c18c3b88b498b254ec51f6b
+            "assets/editor/do-n.svg" => include_bytes!("../packs/cell/assets/editor/do-n.svg"),
+            // sha256: 80ba57213f43911847c007e5b83f6dafae2cd39329ee7d1f3b707a0b560cb3f6
+            "assets/editor/do-once.svg" => {
+                include_bytes!("../packs/cell/assets/editor/do-once.svg")
+            }
             // sha256: a428dc669c35152e46b900e25fd7befd8afd37bf64c998481a772be69b109a0d
             "assets/editor/event-bound.svg" => {
                 include_bytes!("../packs/cell/assets/editor/event-bound.svg")
@@ -413,6 +431,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/extract-function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/extract-function.svg")
             }
+            // sha256: fcb27f121b0fd3a57840fab825d3eda0f14f26ac8c4ba4e873a74a74889c7f28
+            "assets/editor/flip-flop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/flip-flop.svg")
+            }
+            // sha256: 627e6ff3424e08b32ccb92892ba88c7ec6b1b69d8cd45eda8e3b25ff58651cb5
+            "assets/editor/for-loop-with-break.svg" => {
+                include_bytes!("../packs/cell/assets/editor/for-loop-with-break.svg")
+            }
+            // sha256: f155fda073cbf58ab5cdbbf01aa420b85182f5442465377f0d7d7173fd3b1fe6
+            "assets/editor/for-loop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/for-loop.svg")
+            }
             // sha256: 3280c7ea2fb534a50cbb740c762180ab6678f553d1c978122bbd84add9b17676
             "assets/editor/function-async.svg" => {
                 include_bytes!("../packs/cell/assets/editor/function-async.svg")
@@ -429,6 +459,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/function.svg")
             }
+            // sha256: 8f0ae225f38dd4ab3aac89f26a8452ca26facd3705be39fc7e01ca0aa5de2348
+            "assets/editor/gate.svg" => include_bytes!("../packs/cell/assets/editor/gate.svg"),
             // sha256: 590bbe514ebf735e214cff3de95e335f2412cbbd0df9915ab04b1023bc5c726e
             "assets/editor/hierarchy.svg" => {
                 include_bytes!("../packs/cell/assets/editor/hierarchy.svg")
@@ -463,6 +495,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: 285813f522fcf3b06ac40a6d08345b86cdb7f750eb8760cf8a8ec8e08b2afcbd
             "assets/editor/move.svg" => include_bytes!("../packs/cell/assets/editor/move.svg"),
+            // sha256: 18bc141e495c8e3c5b3c4c60c38f441271507aedc2991bba1ab01890d5924f89
+            "assets/editor/multi-gate.svg" => {
+                include_bytes!("../packs/cell/assets/editor/multi-gate.svg")
+            }
             // sha256: 88f1bcde1c42ecff1d2309d577c542993d92699809c3093bfca3432167730c6c
             "assets/editor/named-reroute.svg" => {
                 include_bytes!("../packs/cell/assets/editor/named-reroute.svg")
@@ -519,12 +555,24 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: d698a00b20651c48c17c1c5b2b05aaf92a637d4e74efe60f348487b8adbbbd45
             "assets/editor/select.svg" => include_bytes!("../packs/cell/assets/editor/select.svg"),
+            // sha256: ab0f5d4dcef90c8c32975b58af287f00ea4a73b05bdd14df66e7ef365b06c325
+            "assets/editor/sequence.svg" => {
+                include_bytes!("../packs/cell/assets/editor/sequence.svg")
+            }
             // sha256: 6516658c046bcad14e7c1d3fdbcb19297c2763e29280d31861887b39838ea7ec
             "assets/editor/settings.svg" => {
                 include_bytes!("../packs/cell/assets/editor/settings.svg")
             }
             // sha256: c7b43c7d03eaf30e1e04f4d17057a881276f1ae2d8fd265dc7f6fe6af271645e
             "assets/editor/snap.svg" => include_bytes!("../packs/cell/assets/editor/snap.svg"),
+            // sha256: fd9673d803e4000c34ec3d4c1ce5bfcda83dd21765e61b3bc21748e384492c6d
+            "assets/editor/switch-on-int.svg" => {
+                include_bytes!("../packs/cell/assets/editor/switch-on-int.svg")
+            }
+            // sha256: 60bdd1c3d84163e185ae19b224cb6378babb64e962f66f449304ebff9085fad3
+            "assets/editor/switch-on-string.svg" => {
+                include_bytes!("../packs/cell/assets/editor/switch-on-string.svg")
+            }
             // sha256: b1e785b9865e83c87263aa04b6de8ca5d8806a90e72bafb28601e2b5d3801d15
             "assets/editor/transform.svg" => {
                 include_bytes!("../packs/cell/assets/editor/transform.svg")
@@ -613,6 +661,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/distribute-vertical.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/distribute-vertical.svg")
             }
+            // sha256: 7d853dc04b958d4ad21dfef2758249b9ecefa79d8de180ddc41e5f92bdd80c14
+            "assets/editor/variants/16/do-n.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/do-n.svg")
+            }
+            // sha256: db463125dc5a2ae0c565fe7bc1213c1e9dd1d48321bfee49cbc28b2c1ec2d4f9
+            "assets/editor/variants/16/do-once.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/do-once.svg")
+            }
             // sha256: 95581ccdad6b58aca8288e28ead6fc0d4d83f869a9818926502816db48aa558a
             "assets/editor/variants/16/event-bound.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/event-bound.svg")
@@ -633,6 +689,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/extract-function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/extract-function.svg")
             }
+            // sha256: 0f643f95d2b9eac66dc97a1b47f50051049255a946c8c1a86b357816c07a7f1f
+            "assets/editor/variants/16/flip-flop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/flip-flop.svg")
+            }
+            // sha256: 8f9df6d3253a5355065a2e097115815ddfe2bb36baa3ae979d7e6296734e2c6f
+            "assets/editor/variants/16/for-loop-with-break.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/for-loop-with-break.svg")
+            }
+            // sha256: 6bc5a0201aa60cb5145c9acc7cb6ea89293ab76acc9dcb4b013a833d02cb3979
+            "assets/editor/variants/16/for-loop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/for-loop.svg")
+            }
             // sha256: a94c08fe469fe3037204bb3d62439d155b80c73cc4cc1d3838d5026363ed5771
             "assets/editor/variants/16/function-async.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/function-async.svg")
@@ -648,6 +716,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 1b82fa40cd90045d7fdfff9d77e271603d680dc1701b6fe330091b5b6b8ae2d4
             "assets/editor/variants/16/function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/function.svg")
+            }
+            // sha256: 7a48d005627ea795e504ad157f9479e26e7d10585993042d724f841a74e88c6c
+            "assets/editor/variants/16/gate.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/gate.svg")
             }
             // sha256: 0289db675e8733fabb31a174beb4d29498c7a07bc8d66edbfbc945f2409188c6
             "assets/editor/variants/16/input-gesture.svg" => {
@@ -680,6 +752,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 24f5c18062d3d58bc11ca521be4de6dc48deb65b5999b3edd88184216fd9580f
             "assets/editor/variants/16/move.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/move.svg")
+            }
+            // sha256: 01b3e2c3c614ee7ada551e91568e32d4360ecf9dd015ff706f595f917ac7ff5e
+            "assets/editor/variants/16/multi-gate.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/multi-gate.svg")
             }
             // sha256: eb60af1c644a7c4446a4068f49c6b0a92ee58b026035e2c931635bc46524c462
             "assets/editor/variants/16/named-reroute.svg" => {
@@ -725,9 +801,21 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/select.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/select.svg")
             }
+            // sha256: 8639ef0d34006e82bffb8424197f47996e3365b5a608266265b7a11a73b4d067
+            "assets/editor/variants/16/sequence.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/sequence.svg")
+            }
             // sha256: 75b74a2b171fee655b2f85fb9b915f382a86a05bad6ece2c554f474f8a09edb9
             "assets/editor/variants/16/snap.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/snap.svg")
+            }
+            // sha256: 4f1e2a3d8b7df3e86a79bf9f9e93aaf997ddac5636efa1e4f202a9c49a06bac5
+            "assets/editor/variants/16/switch-on-int.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/switch-on-int.svg")
+            }
+            // sha256: e386acbdb768ea33cc00a825343624941e2b1cafd5ef06b360161d0c11125dba
+            "assets/editor/variants/16/switch-on-string.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/switch-on-string.svg")
             }
             // sha256: 5c3bf9a523c92b369aa12c9c1abdc0f4926b4751f0bd75981b6496dbe65868f9
             "assets/editor/variants/16/transform.svg" => {
@@ -740,6 +828,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 65b7951bdfa757f5862d103328a9e84d7f73b4c8c99ff5d0de93824ab6869be1
             "assets/editor/variants/16/variable.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/variable.svg")
+            }
+            // sha256: 1990b77494ee51ba807333d86d49c124349d2a81f03e08bbeebac9489ac16c4c
+            "assets/editor/variants/16/while-loop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/while-loop.svg")
             }
             // sha256: 17a84764c791316a28a7b27fe749653c0506ac0ad1abeaf2c742f0de39786ca2
             "assets/editor/variants/16/wireframe.svg" => {
@@ -872,6 +964,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: f6c9365400ce9b69f51a6b6d7a5d446287dc02765a93004f3cf8911491da745a
             "assets/editor/view-wire.svg" => {
                 include_bytes!("../packs/cell/assets/editor/view-wire.svg")
+            }
+            // sha256: 0b205fcd60dfb8ccf15fd491a3423618c29b1ca8cfcfeb6405b9078b00c2a9c6
+            "assets/editor/while-loop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/while-loop.svg")
             }
             // sha256: 8d5ef949b9052e857ca9df85b986b5103dce45ccf650035c78c25305a9622726
             "assets/editor/wireframe.svg" => {

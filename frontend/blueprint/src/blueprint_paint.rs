@@ -1254,12 +1254,31 @@ pub fn pin_color(data_type: PinType) -> Color32 {
     }
 }
 
+/// 同一节点在节点库、画布、层级和属性面板使用同一流程符号。
+pub(crate) fn flow_control_icon(template: NodeTemplate) -> Option<eui::IconRef> {
+    use cell_icons::builtin::editor as icons;
+    Some(match template {
+        NodeTemplate::SwitchOnInt => icons::SWITCH_ON_INT,
+        NodeTemplate::SwitchOnString => icons::SWITCH_ON_STRING,
+        NodeTemplate::DoN => icons::DO_N,
+        NodeTemplate::DoOnce => icons::DO_ONCE,
+        NodeTemplate::FlipFlop => icons::FLIP_FLOP,
+        NodeTemplate::ForLoop => icons::FOR_LOOP,
+        NodeTemplate::ForLoopWithBreak => icons::FOR_LOOP_WITH_BREAK,
+        NodeTemplate::Gate => icons::GATE,
+        NodeTemplate::MultiGate => icons::MULTI_GATE,
+        NodeTemplate::Sequence => icons::SEQUENCE,
+        NodeTemplate::WhileLoop => icons::WHILE_LOOP,
+        _ => return None,
+    })
+}
+
 pub(crate) fn default_header_icon(template: NodeTemplate) -> Option<eui::IconRef> {
     use cell_icons::builtin::editor as icons;
     match template {
         NodeTemplate::BeginPlay => Some(icons::NODE),
         NodeTemplate::InputEvent => Some(icons::INPUT_KEYBOARD),
-        _ => None,
+        _ => flow_control_icon(template),
     }
 }
 
@@ -1273,9 +1292,20 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         | NodeTemplate::StructSet
         | NodeTemplate::EnumConst
         | NodeTemplate::EnumIs => Color32::from_rgb(56, 115, 127),
-        NodeTemplate::ForEach => Color32::from_rgb(52, 71, 94),
         NodeTemplate::BeginPlay | NodeTemplate::InputEvent => Color32::from_rgb(121, 49, 60),
-        NodeTemplate::Branch => Color32::from_rgb(52, 71, 94),
+        NodeTemplate::Branch
+        | NodeTemplate::ForEach
+        | NodeTemplate::SwitchOnInt
+        | NodeTemplate::SwitchOnString
+        | NodeTemplate::DoN
+        | NodeTemplate::DoOnce
+        | NodeTemplate::FlipFlop
+        | NodeTemplate::ForLoop
+        | NodeTemplate::ForLoopWithBreak
+        | NodeTemplate::Gate
+        | NodeTemplate::MultiGate
+        | NodeTemplate::Sequence
+        | NodeTemplate::WhileLoop => Color32::from_rgb(52, 71, 94),
         NodeTemplate::Boolean => Color32::from_rgb(94, 54, 57),
         NodeTemplate::Integer => Color32::from_rgb(34, 102, 111),
         NodeTemplate::Float => Color32::from_rgb(37, 111, 101),

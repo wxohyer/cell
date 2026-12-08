@@ -763,6 +763,358 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/switch-on-int",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "switch-on-int"
+      ],
+      "description": "用数字匹配执行出口",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/switch-on-int.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/switch-on-int.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/switch-on-string",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "switch-on-string"
+      ],
+      "description": "用字符串匹配执行出口",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/switch-on-string.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/switch-on-string.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/do-n",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "do-n"
+      ],
+      "description": "计数闸门，最多放行 N 次",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/do-n.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/do-n.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/do-once",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "do-once"
+      ],
+      "description": "一次闸门，只放行首个执行输入",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/do-once.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/do-once.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/flip-flop",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "flip-flop"
+      ],
+      "description": "两个方向相反的箭头表示交替输出",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/flip-flop.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/flip-flop.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/for-loop",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "for-loop"
+      ],
+      "description": "沿索引范围逐项回环",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/for-loop.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/for-loop.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/for-loop-with-break",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "for-loop-with-break"
+      ],
+      "description": "回环上的出口箭头表示提前中断",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/for-loop-with-break.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/for-loop-with-break.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/gate",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "gate"
+      ],
+      "description": "带转轴的活动门控制通行",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/gate.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/gate.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/multi-gate",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "multi-gate"
+      ],
+      "description": "转臂在多个出口之间选择",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/multi-gate.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/multi-gate.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/sequence",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "sequence"
+      ],
+      "description": "向下的箭头依次经过三个执行出口",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/sequence.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/sequence.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/while-loop",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "flow-control",
+        "while-loop"
+      ],
+      "description": "条件菱形与回环表示每轮重新判断",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/while-loop.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/while-loop.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/delay",
       "category": "editor",
       "tags": [

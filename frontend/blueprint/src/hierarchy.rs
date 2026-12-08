@@ -243,7 +243,8 @@ pub fn roots(document: &BlueprintEditor) -> Vec<TreeNode> {
                         cell_icons::builtin::editor::VARIABLE
                     }
                     NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
-                    _ => cell_icons::builtin::editor::FUNCTION,
+                    _ => crate::blueprint_paint::flow_control_icon(node.template)
+                        .unwrap_or(cell_icons::builtin::editor::FUNCTION),
                 }))
         })
         .collect()

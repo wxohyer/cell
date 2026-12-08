@@ -179,7 +179,8 @@ impl BlueprintViews {
                 .or_else(|| {
                     (node.template == NodeTemplate::InputEvent)
                         .then_some(cell_icons::builtin::editor::INPUT_KEYBOARD)
-                }),
+                })
+                .or_else(|| crate::blueprint_paint::flow_control_icon(node.template)),
             editability: state.inspector_editability(context, node.id),
             pending: state
                 .pending_field

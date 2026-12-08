@@ -565,7 +565,7 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
             icons::VARIABLE
         }
         blueprint_editor::NodeTemplate::Boolean => icons::BOOLEAN,
-        _ => icons::FUNCTION,
+        _ => crate::blueprint_paint::flow_control_icon(template).unwrap_or(icons::FUNCTION),
     }
 }
 fn color() -> Color32 {

@@ -386,7 +386,10 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
             (i::FUNCTION, Color32::from_rgb(166, 120, 226))
         }
         NodeTemplate::PublicCall => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
-        _ => (i::FUNCTION, muted()),
+        _ => (
+            crate::blueprint_paint::flow_control_icon(template).unwrap_or(i::FUNCTION),
+            muted(),
+        ),
     }
 }
 fn muted() -> Color32 {
@@ -1285,7 +1288,10 @@ mod tests {
                 all.contains(&t),
                 !matches!(
                     t,
-                    NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::LibraryCall
+                    NodeTemplate::FunctionEntry
+                        | NodeTemplate::Return
+                        | NodeTemplate::LibraryCall
+                        | NodeTemplate::InputEvent
                 )
             );
         }

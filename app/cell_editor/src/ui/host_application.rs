@@ -378,7 +378,10 @@ impl EuiApplication for CellEditor {
                 .application_run_ui
                 .graph_trial_canvas
                 .as_ref()
-                .is_some_and(|trial| trial.views.pan_inertia_active())
+                .is_some_and(|trial| {
+                    self.application_run_ui.graph_trial_canvas_visible()
+                        && trial.views.pan_inertia_active()
+                })
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
             || (self.material_overlay.inspector_pending
@@ -592,7 +595,9 @@ impl EuiApplication for CellEditor {
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
         }
-        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas {
+        if self.application_run_ui.graph_trial_canvas_visible()
+            && let Some(canvas) = &self.application_run_ui.graph_trial_canvas
+        {
             let _ = canvas.views.encode_grid(self.declarative.runtime().scene(), frame);
         }
 

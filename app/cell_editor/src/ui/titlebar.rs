@@ -168,6 +168,27 @@ impl CellEditor {
                         false,
                     ),
                 ]);
+                if self
+                    .application_run_ui
+                    .graph_trial_canvas
+                    .as_ref()
+                    .is_some_and(|canvas| canvas.alternate_view.is_some())
+                {
+                    let (command, label, icon) = if self.application_run_ui.graph_trial_canvas_visible() {
+                        (
+                            PrimaryAction::GraphTrialShowRuntime,
+                            "显示运行画面",
+                            "cell/editor/preview",
+                        )
+                    } else {
+                        (
+                            PrimaryAction::GraphTrialShowCanvas,
+                            "显示调试画布",
+                            "cell/resources/blueprint-scene",
+                        )
+                    };
+                    actions.push(action(command, label, icon, true, false));
+                }
             }
             actions.push(action(
                 PrimaryAction::ApplicationStop,
@@ -887,6 +908,8 @@ impl CellEditor {
                 self.control_graph_trial_debugger(DebuggerIntent::Out)
             }
             PrimaryAction::GraphTrialReset => self.reset_graph_trial(),
+            PrimaryAction::GraphTrialShowCanvas => self.set_graph_trial_canvas_visible(true),
+            PrimaryAction::GraphTrialShowRuntime => self.set_graph_trial_canvas_visible(false),
 
             PrimaryAction::SpatialLayout => self.set_spatial_author_surface(
                 crate::spatial_author_document::SceneAuthorSurface::Layout,

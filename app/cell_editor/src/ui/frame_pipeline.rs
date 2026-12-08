@@ -50,22 +50,23 @@ impl CellEditor {
                 .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
         });
         let run_view_visible = self.ui_behavior_test_view_visible() && run_view_bounds.is_some();
+        let graph_visible = self.application_run_ui.graph_trial_canvas_visible();
         let overlay_keyboard_owned = self.declarative.runtime().scene().overlay_keyboard_owned();
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let retire_scene_input = (!focused && live.window_focused)
                 || (!run_view_visible && live.surface_visible)
                 || overlay_keyboard_owned;
             live.window_focused = focused;
-            live.surface_visible = run_view_visible;
-            if self.application_run_ui.graph_trial_canvas.is_some()
-                && let Some(bounds) = run_view_bounds
-            {
+            live.surface_visible = run_view_visible && !graph_visible;
+            if graph_visible && let Some(bounds) = run_view_bounds {
                 live.bounds = bounds;
             }
             if !run_view_visible {
                 live.run.blueprint_input_parts().1.retire();
             }
-            if (retire_scene_input || live.run.session().state() != cell_runtime::RunState::Running)
+            if (retire_scene_input
+                || !run_view_visible
+                || live.run.session().state() != cell_runtime::RunState::Running)
                 && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas
             {
                 canvas.pointer_click.cancel();
@@ -148,7 +149,7 @@ impl CellEditor {
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
-        if let Some(trial) = &self.application_run_ui.graph_trial_canvas {
+        if graph_visible && let Some(trial) = &self.application_run_ui.graph_trial_canvas {
             trial
                 .views
                 .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
@@ -465,13 +466,14 @@ impl CellEditor {
                 .shared
                 .borrow()
                 .as_ref()
-                .is_some_and(|live| live.surface_visible && live.run.has_blueprint_input())
+                .is_some_and(|live| run_view_visible && live.run.has_blueprint_input())
         });
         let prepare_pointer = input.pointer_pressed() && self.blueprint_inspector_active();
         let mut graph_trial_focus =
             self.application_run_ui
                 .graph_trial_canvas
                 .as_mut()
+                .filter(|_| graph_visible)
                 .map(|canvas| {
                     (
                         &mut canvas.input_focus_generation,

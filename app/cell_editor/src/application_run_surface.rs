@@ -140,6 +140,18 @@ impl ApplicationRunSurface {
         self.pending_commit = None;
     }
 
+    /// The retained surface may be parked while the run and its mounts stay alive.
+    pub(crate) fn retire_input(&mut self) {
+        if let Some(live) = self.shared.borrow_mut().as_mut() {
+            Self::blur(live);
+            live.platform = Default::default();
+        }
+        self.capture = None;
+        self.pending_commit = None;
+        self.composition = None;
+        self.pointers.clear();
+    }
+
     pub(crate) fn filter_blueprint_input(
         scene: &mut eui::UiScene,
         view: WidgetId,
@@ -170,7 +182,6 @@ impl ApplicationRunSurface {
             shared.as_mut().map_or(Ok(false), |live| {
                 let ready = window_focused
                     && live.authorized
-                    && live.surface_visible
                     && live.run.session().state() == RunState::Running;
                 if !ready {
                     click.cancel();
@@ -248,7 +259,8 @@ impl ApplicationRunSurface {
                     })
                 })
         });
-        Self::route_blueprint_input(live, event, window_focused, keyboard, pointer_available)
+        let active = window_focused && live.surface_visible;
+        Self::route_blueprint_input(live, event, active, keyboard, pointer_available)
     }
 
     fn route_blueprint_input(
@@ -258,9 +270,7 @@ impl ApplicationRunSurface {
         keyboard: bool,
         pointer_available: bool,
     ) -> Result<bool, String> {
-        let authorized = live.authorized
-            && live.surface_visible
-            && live.run.session().state() == RunState::Running;
+        let authorized = live.authorized && live.run.session().state() == RunState::Running;
         let (session, routes) = live.run.blueprint_input_parts();
         routes.synchronize_focus(window_focused && authorized, keyboard);
         if !window_focused || !authorized {

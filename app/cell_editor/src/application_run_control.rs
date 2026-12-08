@@ -38,6 +38,8 @@ pub(crate) struct GraphTrialCanvas {
     pub views: blueprint_editor_frontend::blueprint_surface::BlueprintViews,
     pub source: blueprint::DefinitionSourceKey,
     pub graph: blueprint_editor::GraphId,
+    /// In visual trials, keep the inactive body while the workbench owns the visible one.
+    pub alternate_view: Option<eui::WidgetRef>,
     pub last_trace: Option<cell_runtime::DebugHistoryLease>,
     pub input_focus_generation: Option<u64>,
     pub pointer_click: crate::application_run_surface::TrialPointerClick,
@@ -187,6 +189,12 @@ impl Drop for ApplicationRunUi {
     }
 }
 impl ApplicationRunUi {
+    pub(crate) fn graph_trial_canvas_visible(&self) -> bool {
+        self.graph_trial_canvas.as_ref().is_some_and(|canvas| {
+            self.view.is_some() && canvas.views.debug_canvas_widget() == self.view
+        })
+    }
+
     pub(crate) fn bind_runtime_progress_waker(
         &mut self,
         wake: eui_winit::HostWaker,

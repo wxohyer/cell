@@ -555,7 +555,10 @@ impl InputNumber {
     /// 仅在存在实际数字草稿或未确认 IME 组合文本时返回 true。
     /// 单纯聚焦、导航、选择或显示舍入不算编辑。
     pub fn has_unconfirmed_edit(&self) -> bool {
-        self.is_editing()
+        // 横向拖动也有待确认值，但不进入显示文本光标的编辑模式。
+        self.edit.focused
+            && self.model.enabled
+            && !self.model.read_only
             && (self.edit.composition_pending
                 || self.edit.buffer_modified
                 || (self.gesture.is_dragging()

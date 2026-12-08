@@ -51,9 +51,33 @@ impl Fixture {
     fn text(&mut self, text: &str) {
         self.ui.runtime_mut().focus_widget(self.id);
         self.frame();
+        self.replace_text(text);
+    }
+
+    fn replace_text(&mut self, text: &str) {
         self.input.command(UiInputCommand::SelectAll);
         self.input.insert_text(text);
         self.frame();
+    }
+
+    fn number_field_point(&self) -> Vec2 {
+        self.ui
+            .runtime()
+            .scene()
+            .with_widget(self.id, |widget| {
+                let bounds = widget.bounds();
+                Vec2::new(bounds.min.x + 8., (bounds.min.y + bounds.max.y) * 0.5)
+            })
+            .unwrap()
+    }
+
+    fn click_number_field(&mut self) {
+        self.input.pointer_moved(self.number_field_point());
+        self.input.primary_pressed();
+        self.frame();
+        self.input.primary_released();
+        self.frame();
+        assert_eq!(self.ui.runtime().scene().focused_widget(), Some(self.id));
     }
 
     fn key(&mut self, key: UiInputKey) {
@@ -184,17 +208,8 @@ fn inspector_secondary_geometry_drag_preserves_precision_and_confirms_or_cancels
     f.sync();
     f.show_advanced();
     f.id = f.control(Field::Y);
-    let origin =
-        f.ui.runtime()
-            .scene()
-            .with_widget(f.id, |widget| {
-                let bounds = widget.bounds();
-                Vec2::new(bounds.min.x + 25., (bounds.min.y + bounds.max.y) * 0.5)
-            })
-            .unwrap();
 
-    f.ui.runtime_mut().focus_widget(f.id);
-    f.frame();
+    f.click_number_field();
     f.key(UiInputKey::Enter);
     assert!(f.views.take_edit_actions().is_empty());
     assert_eq!(f.widget(eui::InputNumber::value), f64::from(original.y));
@@ -203,14 +218,23 @@ fn inspector_secondary_geometry_drag_preserves_precision_and_confirms_or_cancels
     f.frame();
 
     for confirm in [false, true] {
+        let origin = f.number_field_point();
+        assert_eq!(
+            f.ui.runtime().scene().hit_test_widget(origin),
+            Some(f.id),
+            "geometry drag origin {origin:?}, confirm={confirm}"
+        );
         f.input.pointer_moved(origin);
         f.input.primary_pressed();
         f.frame();
-        for distance in [8., 24.] {
-            f.input.pointer_moved(origin + Vec2::new(distance, 0.));
+        for offset in [Vec2::new(8., 0.), Vec2::new(24., -40.)] {
+            f.input.pointer_moved(origin + offset);
             f.frame();
             f.sync();
-            assert!(f.draft());
+            assert!(
+                f.draft(),
+                "geometry drag offset {offset:?}, confirm={confirm}"
+            );
             assert!(f.views.take_edit_actions().is_empty());
             assert_eq!(
                 f.views.node_inspector_field(Field::Y).unwrap().value,
@@ -276,7 +300,8 @@ fn inspector_geometry_rows_follow_their_own_capabilities_and_confirm_once() {
         f.sync();
         f.id = f.control(field);
         assert!(f.widget(eui::InputNumber::is_read_only));
-        f.text("125.5");
+        f.click_number_field();
+        f.replace_text("125.5");
         assert!(!f.draft());
         assert!(f.rows.draft_leases.is_empty());
         f.key(UiInputKey::Enter);
@@ -290,7 +315,8 @@ fn inspector_geometry_rows_follow_their_own_capabilities_and_confirm_once() {
         assert_eq!(snapshot.position_editable, move_nodes);
         assert_eq!(snapshot.editable, set_property);
         let before = f.graph.node(f.node).unwrap().position;
-        f.text("125.5");
+        f.click_number_field();
+        f.replace_text("125.5");
         assert!(f.draft());
         f.views.set_operation_availability(BlueprintAvailability {
             context: Some(f.context),
@@ -353,7 +379,8 @@ fn inspector_geometry_rechecks_same_context_capabilities_at_confirm_and_dispatch
         f.id = f.control(field);
         let before = f.widget(eui::InputNumber::value);
 
-        f.text("125.5");
+        f.click_number_field();
+        f.replace_text("125.5");
         assert!(f.draft());
         // 操作准入可在上一帧绘制完成后变化。
         f.allow(!move_nodes, !set_property);
@@ -364,7 +391,8 @@ fn inspector_geometry_rechecks_same_context_capabilities_at_confirm_and_dispatch
 
         f.allow(move_nodes, set_property);
         f.sync();
-        f.text("125.5");
+        f.click_number_field();
+        f.replace_text("125.5");
         f.key(UiInputKey::Enter);
         assert!(f.views.inspector_snapshot().unwrap().pending.is_some());
         f.allow(!move_nodes, !set_property);

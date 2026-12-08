@@ -1,6 +1,10 @@
+use super::types::zero_rect;
 use super::*;
 use eui::widgets::ScrollView;
-use eui::{FocusPolicy, PointerState, Select, SizeBox, TextInput, UiInput, UiScene, VBox};
+use eui::{
+    EventContext, FocusPolicy, PointerEventKind, PointerState, Select, SizeBox, TextInput, UiEvent,
+    UiEventKind, UiEventPhase, UiInput, UiScene, VBox,
+};
 use std::{cell::Cell, rc::Rc};
 
 struct AnimatedCapture {

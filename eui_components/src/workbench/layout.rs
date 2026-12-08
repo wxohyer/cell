@@ -1,3 +1,5 @@
+use eui::{PointerEvent, PointerEventKind, WidgetUpdate};
+
 use super::*;
 
 impl Workbench {

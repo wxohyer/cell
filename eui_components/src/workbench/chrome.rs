@@ -1,3 +1,7 @@
+use eui::{EventState, Renderer, WidgetUpdate};
+use math::Color32;
+
+use super::types::splitter_handle_centers;
 use super::*;
 
 impl Workbench {

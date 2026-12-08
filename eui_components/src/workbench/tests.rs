@@ -1,8 +1,12 @@
-use eui::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use eui::{
-    FontAtlas, Label, Menu, MenuEntry, MenuMode, NavigationSubMenu, PointerState, UiInput, UiScene,
+    BoundedSemanticsWidget, EventState, FontAtlas, IconRequestCollector, Label, Menu, MenuEntry,
+    MenuMode, NavigationSubMenu, OverlayKind, OverlayWidget, PointerButton, PointerEvent,
+    PointerEventKind, PointerState, Renderer, Theme, UiEventKind, UiEventPhase, UiInput, UiScene,
+    WidgetExt, WidgetInvalidation, WidgetSurface,
 };
+use math::Color32;
 
+use super::types::splitter_handle_centers;
 use super::*;
 use crate::workbench_bar::{WorkbenchBarEdge, layout_control_icon_geometry};
 use crate::{ActivityIcon, ActivityItem};

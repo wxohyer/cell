@@ -10,7 +10,7 @@ fn sampling_source_run_fixture() -> (FontAtlas, FontId, FontId) {
     let secondary = manager
         .register_font(
             "Run Secondary",
-            include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+            include_bytes!("../../eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
         )
         .unwrap();
     (FontAtlas::with_manager(manager), primary, secondary)
@@ -33,12 +33,10 @@ fn sampling_source_run_rejects_without_publication(atlas: &mut FontAtlas, layout
     let pixels = atlas.texture_data().to_vec();
     let version = atlas.texture_version();
     let before = atlas.manager.backend_cache_stats();
-    let mut renderer = crate::Renderer::new(atlas, None);
     assert_eq!(
-        renderer.draw_text_layout(layout, math::Color32::white()),
-        Err(crate::renderer::StaleMeshError::FontAtlas)
+        atlas.layout_pixel_uvs(layout),
+        Err(FontProjectionError::StaleFontAtlas)
     );
-    assert!(renderer.into_mesh().glyphs.is_empty());
     assert_eq!(
         atlas.take_error(),
         Some(FontLoadError::Invalid(
@@ -81,11 +79,6 @@ fn sampling_source_run_long_and_real_aba_keep_uvs_without_backend_work() {
     assert_ne!(aba.glyphs[0].key.source, aba.glyphs[1].key.source);
     let before = atlas.manager.backend_cache_stats();
     assert_eq!(atlas.layout_pixel_uvs(&aba).unwrap(), expected);
-    let mut renderer = crate::Renderer::new(&mut atlas, None);
-    renderer
-        .draw_text_layout(&aba, math::Color32::white())
-        .unwrap();
-    assert_eq!(renderer.into_mesh().glyphs.len(), 3);
     assert_eq!(atlas.manager.backend_cache_stats(), before);
 }
 
@@ -162,7 +155,7 @@ fn sampling_source_run_preserves_error_layout_and_foreign_atlas_priority() {
     let before = atlas.manager.backend_cache_stats();
     assert_eq!(
         atlas.layout_pixel_uvs(&foreign),
-        Err(crate::font::FontProjectionError::StaleFontAtlas)
+        Err(FontProjectionError::StaleFontAtlas)
     );
     assert_eq!(atlas.take_error(), None);
     foreign.error = Some(FontLoadError::AtlasDimensions);
@@ -246,41 +239,6 @@ fn trailing_line_breaks_keep_f0_canonical_carets_without_duplicate_x_aliases() {
 }
 
 #[test]
-fn trailing_controls_remain_source_cursor_and_selection_bytes_even_when_caret_is_canonical() {
-    use unicode_segmentation::UnicodeSegmentation;
-    for text in ["\n", "\r\n", "A\n", "A\r\n", "A\n\n", "A\r\n\r\n"] {
-        let mut editor = crate::TextInput::new();
-        editor.set_multiline(true);
-        editor.set_text(text);
-        editor.set_cursor(text.len());
-        assert_eq!(editor.cursor(), text.len());
-        editor.update_interaction(crate::EventState {
-            focus: true,
-            text_edit: Some(crate::TextEditState {
-                move_left: 1,
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-        assert_eq!(
-            editor.cursor(),
-            text.grapheme_indices(true).last().unwrap().0
-        );
-        editor.update_interaction(crate::EventState {
-            focus: true,
-            text_edit: Some(crate::TextEditState {
-                select_all: true,
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-        assert_eq!(editor.cursor(), text.len());
-        assert_eq!(editor.selection_range(), Some(0..text.len()));
-        assert_eq!(editor.text(), text);
-    }
-}
-
-#[test]
 fn malformed_measured_dimensions_reject_before_commit_and_remain_rejected_after_retry() {
     let mut atlas = FontAtlas::with_manager(FontManager::new());
     let measured = atlas
@@ -351,7 +309,7 @@ fn retained_layout_rejects_reused_font_id_after_manager_replacement_but_allows_a
     for _ in 0..2 {
         assert_eq!(
             atlas.layout_pixel_uvs(&old),
-            Err(crate::font::FontProjectionError::StaleFontAtlas)
+            Err(FontProjectionError::StaleFontAtlas)
         );
         assert!(atlas.take_error().is_some());
         assert_eq!(atlas.texture_data(), pixels);
@@ -402,25 +360,6 @@ fn logical_measurement_never_changes_pixels_and_paint_uses_the_same_geometry() {
         .prepare_measured_text(&again, Vec2::new(5.0, 7.0))
         .unwrap();
     assert_eq!(atlas.glyph_rasterizations(), rasters);
-}
-
-#[test]
-fn cloned_logical_service_measures_while_renderer_exclusively_borrows_the_atlas() {
-    let mut atlas = FontAtlas::with_manager(FontManager::new());
-    let service = atlas.measurement_service();
-    let mut renderer = crate::Renderer::new(&mut atlas, None);
-    let measured = service
-        .try_measure_text_with_request_and_options(
-            "Renderer 中文",
-            16.0,
-            TextLayoutOptions::default(),
-            &FontRequest::default(),
-        )
-        .unwrap();
-    renderer
-        .draw_measured_text(&measured, Vec2::ZERO, math::Color32::white())
-        .unwrap();
-    assert!(!renderer.into_mesh().glyphs.is_empty());
 }
 
 #[test]
@@ -1383,9 +1322,6 @@ mod working_set_f3_tests {
 #[cfg(test)]
 mod uv_streaming_tests {
     use super::*;
-    use crate::Renderer;
-    use cell_graphics::{GlyphQuad, UiMeshBuilder};
-    use math::Color32;
 
     fn atlas() -> FontAtlas {
         let mut manager = FontManager::new();
@@ -1471,7 +1407,7 @@ mod uv_streaming_tests {
         );
     }
     #[test]
-    fn streamed_public_rects_and_uvs_match_collect_and_final_sampling_after_growth() {
+    fn streamed_public_rects_and_uvs_match_collect_after_atlas_growth() {
         let mut atlas = atlas();
         let mut layout = atlas.layout_text("AB", 18.0, Vec2::ZERO, None);
         layout.glyphs.reverse();
@@ -1494,59 +1430,6 @@ mod uv_streaming_tests {
         );
         assert_eq!(stream_pixels(&mut atlas, &layout, true), pixels);
         assert_eq!(atlas.layout_pixel_uvs(&layout).unwrap(), pixels);
-        // 先提交旧布局，再由后续字形触发另一轮扩容。
-        atlas.cursor_x = atlas.width - 1;
-        atlas.cursor_y = atlas.height - 1;
-        atlas.row_height = 1;
-        let color = Color32::white();
-        let clip = Rect::from_min_max(Vec2::ZERO, Vec2::splat(2000.0));
-        let mut expected = UiMeshBuilder::new();
-        for (glyph, &(uv_min, uv_max)) in layout.glyphs.iter().zip(&pixels) {
-            expected.add_glyph(GlyphQuad {
-                min: glyph.rect.min,
-                max: glyph.rect.max,
-                uv_min,
-                uv_max,
-                color,
-                clip_min: clip.min,
-                clip_max: clip.max,
-            });
-        }
-        let mut renderer = Renderer::new(&mut atlas, None);
-        renderer.push_clip(clip);
-        renderer.draw_text_layout(&layout, color).unwrap();
-        let later = renderer.draw_text(Vec2::new(2.0, 3.0), "Z", color, 40.0, None);
-        assert_eq!(later.error(), None);
-        assert!(later.version.dimensions.1 > 1024);
-        let final_version = later.version;
-        for glyph in &later.glyphs {
-            expected.add_glyph(GlyphQuad {
-                min: glyph.rect.min,
-                max: glyph.rect.max,
-                uv_min: Vec2::new(
-                    glyph.uv_min.x * final_version.dimensions.0 as f32,
-                    glyph.uv_min.y * final_version.dimensions.1 as f32,
-                ),
-                uv_max: Vec2::new(
-                    glyph.uv_max.x * final_version.dimensions.0 as f32,
-                    glyph.uv_max.y * final_version.dimensions.1 as f32,
-                ),
-                color,
-                clip_min: clip.min,
-                clip_max: clip.max,
-            });
-        }
-        let actual = renderer.into_mesh();
-        let mut expected = expected.finish();
-        for glyph in &mut expected.glyphs {
-            glyph.uv_min.x *= 1.0 / final_version.dimensions.0 as f32;
-            glyph.uv_min.y *= 1.0 / final_version.dimensions.1 as f32;
-            glyph.uv_max.x *= 1.0 / final_version.dimensions.0 as f32;
-            glyph.uv_max.y *= 1.0 / final_version.dimensions.1 as f32;
-        }
-        assert_eq!(actual.glyphs, expected.glyphs);
-        assert_eq!(actual.draw_ranges, expected.draw_ranges);
-        assert_eq!(actual.font_mapping, Some(final_version.mapping()));
     }
     #[test]
     fn epoch_rebuild_finishes_keys_and_all_pixels_before_any_stream_output() {

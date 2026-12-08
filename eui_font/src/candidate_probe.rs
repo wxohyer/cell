@@ -34,7 +34,7 @@ fn candidate_cold_scenario_probe() {
     assert!(hold <= 3600);
     let corpus = config["corpus"].as_str().unwrap_or("mixed");
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/font-memory/corpora.json"
+        "../../eui/tests/fixtures/font-memory/corpora.json"
     ))
     .unwrap();
     let unique = config["unique"].as_u64().unwrap_or(0) as usize;

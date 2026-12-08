@@ -21,7 +21,8 @@ const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
 const UI_FAMILY: &str = "Cell Inter";
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 /// 显式数学专用字族，不加入普通 UI 后备链。
-pub(crate) const MATH_FAMILY: &str = "Cell Math";
+#[doc(hidden)]
+pub const MATH_FAMILY: &str = "Cell Math";
 include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
 
 /// 目录拥有的不可变来源载荷。平台映射/数据库堆不可观测，不报告为零；
@@ -977,8 +978,9 @@ impl Default for FontManager {
 
 /// 原生来源适配器回归夹具。测试运行器将 TMPDIR 放入生成物根目录；
 /// 字节来自未修改内置字体，不替换目录。
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) struct FontSourceRecoveryFixture {
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub struct FontSourceRecoveryFixture {
     pub manager: FontManager,
     pub primary: FontId,
     pub fallback: FontId,
@@ -987,9 +989,9 @@ pub(crate) struct FontSourceRecoveryFixture {
     path: std::path::PathBuf,
     hidden: std::path::PathBuf,
 }
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
 impl FontSourceRecoveryFixture {
-    pub(crate) fn new(label: &str) -> Self {
+    pub fn new(label: &str) -> Self {
         let directory =
             std::env::temp_dir().join(format!("cell-font-source-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
@@ -1027,16 +1029,16 @@ impl FontSourceRecoveryFixture {
         }
     }
     /// 读取列表中的字族优先顺序。
-    pub(crate) fn families() -> FontFamilyList {
+    pub fn families() -> FontFamilyList {
         FontFamilyList::new([
             FontFamily::named("Transient Mono"),
             FontFamily::named("Stable Inter"),
         ])
     }
-    pub(crate) fn primary_file_path(&self) -> &std::path::Path {
+    pub fn primary_file_path(&self) -> &std::path::Path {
         &self.path
     }
-    pub(crate) fn reloaded_manager(&self) -> FontManager {
+    pub fn reloaded_manager(&self) -> FontManager {
         let mut database = fontdb::Database::new();
         database.load_font_file(&self.path).unwrap();
         let id = database.faces().next().unwrap().id;
@@ -1058,14 +1060,14 @@ impl FontSourceRecoveryFixture {
         assert_eq!(primary, FontId(0));
         manager
     }
-    pub(crate) fn hide(&self) {
+    pub fn hide(&self) {
         std::fs::rename(&self.path, &self.hidden).unwrap();
     }
-    pub(crate) fn restore(&self) {
+    pub fn restore(&self) {
         std::fs::rename(&self.hidden, &self.path).unwrap();
     }
 }
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
 impl Drop for FontSourceRecoveryFixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.directory);

@@ -1,0 +1,8 @@
+[package]
+name = "eui_declarative"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+quick-xml = { workspace = true }
+thiserror = { workspace = true }

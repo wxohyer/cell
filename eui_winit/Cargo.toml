@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = { workspace = true }
+cell_core = { workspace = true }
 env_logger = { workspace = true }
 eui = { path = "../eui", default-features = false }
 input = { path = "../input", default-features = false }

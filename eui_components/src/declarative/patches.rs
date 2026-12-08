@@ -11,226 +11,149 @@ use crate::{
 
 use super::helpers::{number, parse_color, property};
 
+macro_rules! register_style_patches {
+    ($registry:expr; $( $tag:literal => ($widget:ty, $patch:ty, $parser:ident) ),+ $(,)?) => {{
+        $(
+            $registry.register_style_adapter(
+                $tag,
+                patch_adapter::<$widget, $patch>($tag, $parser, <$widget>::apply_style_patch),
+            )?;
+        )+
+        Ok(())
+    }};
+}
+
+macro_rules! apply_style_patch_field {
+    ($patch:expr, $element:expr, $style:expr, number, $field:ident, $name:literal) => {
+        if let Some(value) = property($element, $style, $name) {
+            $patch.$field = Some(number(value, $element, $name)?);
+        }
+    };
+    ($patch:expr, $element:expr, $style:expr, number_min($min:expr), $field:ident, $name:literal) => {
+        if let Some(value) = property($element, $style, $name) {
+            $patch.$field = Some(number(value, $element, $name)?.max($min));
+        }
+    };
+    ($patch:expr, $element:expr, $style:expr, color, $field:ident, $name:literal) => {
+        if let Some(value) = property($element, $style, $name) {
+            $patch.$field = Some(parse_color(value, $element, $name)?);
+        }
+    };
+    ($patch:expr, $element:expr, $style:expr, color_or_none, $field:ident, $name:literal) => {
+        if let Some(value) = property($element, $style, $name) {
+            $patch.$field = Some(if value == "none" {
+                Color32::transparent()
+            } else {
+                parse_color(value, $element, $name)?
+            });
+        }
+    };
+}
+
+macro_rules! define_style_patch_parser {
+    (
+        $fn_name:ident -> $patch:ty {
+            $( $field:ident : $name:literal => $kind:ident $(($arg:expr))? ),* $(,)?
+        }
+    ) => {
+        pub(super) fn $fn_name(
+            element: &UiElement,
+            style: &eui::ResolvedStyle,
+        ) -> Result<$patch, DeclarativeError> {
+            let mut patch = <$patch>::default();
+            $(
+                apply_style_patch_field!(patch, element, style, $kind $(($arg))?, $field, $name);
+            )*
+            Ok(patch)
+        }
+    };
+}
+
 pub(super) fn register_style_adapters(
     registry: &mut WidgetFactoryRegistry,
 ) -> Result<(), DeclarativeError> {
-    registry.register_style_adapter(
-        "SideBarHost",
-        patch_adapter::<SideBarHost, crate::SideBarHostStylePatch>(
-            "SideBarHost",
-            sidebar_patch,
-            SideBarHost::apply_style_patch,
-        ),
-    )?;
-    registry.register_style_adapter(
-        "ProjectBrowser",
-        patch_adapter::<ProjectBrowser, ProjectBrowserStylePatch>(
-            "ProjectBrowser",
-            browser_patch,
-            ProjectBrowser::apply_style_patch,
-        ),
-    )?;
-    registry.register_style_adapter(
-        "ProjectExplorer",
-        patch_adapter::<ProjectExplorer, ProjectExplorerStylePatch>(
-            "ProjectExplorer",
-            explorer_patch,
-            ProjectExplorer::apply_style_patch,
-        ),
-    )?;
-    registry.register_style_adapter(
-        "ActivityBar",
-        patch_adapter::<ActivityBar, ActivityBarStylePatch>(
-            "ActivityBar",
-            activity_patch,
-            ActivityBar::apply_style_patch,
-        ),
-    )?;
-    registry.register_style_adapter(
-        "Workbench",
-        patch_adapter::<Workbench, WorkbenchStylePatch>(
-            "Workbench",
-            workbench_patch,
-            Workbench::apply_style_patch,
-        ),
-    )?;
-    registry.register_style_adapter(
-        "LogView",
-        patch_adapter::<LogView, LogViewStylePatch>(
-            "LogView",
-            log_patch,
-            LogView::apply_style_patch,
-        ),
-    )?;
-    Ok(())
+    register_style_patches!(registry;
+        "SideBarHost" => (SideBarHost, crate::SideBarHostStylePatch, sidebar_patch),
+        "ProjectBrowser" => (ProjectBrowser, ProjectBrowserStylePatch, browser_patch),
+        "ProjectExplorer" => (ProjectExplorer, ProjectExplorerStylePatch, explorer_patch),
+        "ActivityBar" => (ActivityBar, ActivityBarStylePatch, activity_patch),
+        "Workbench" => (Workbench, WorkbenchStylePatch, workbench_patch),
+        "LogView" => (LogView, LogViewStylePatch, log_patch),
+    )
 }
 
-pub(super) fn browser_patch(
-    element: &UiElement,
-    style: &eui::ResolvedStyle,
-) -> Result<ProjectBrowserStylePatch, DeclarativeError> {
-    let mut patch = ProjectBrowserStylePatch::default();
-    if let Some(value) = property(element, style, "header-height") {
-        patch.header_height = Some(number(value, element, "header-height")?);
-    }
-    if let Some(value) = property(element, style, "source-width") {
-        patch.source_width = Some(number(value, element, "source-width")?);
-    }
-    if let Some(value) = property(element, style, "tile-width") {
-        patch.tile_width = Some(number(value, element, "tile-width")?);
-    }
+define_style_patch_parser!(browser_patch -> ProjectBrowserStylePatch {
+    header_height: "header-height" => number,
+    source_width: "source-width" => number,
+    tile_width: "tile-width" => number,
+});
 
-    Ok(patch)
-}
+define_style_patch_parser!(explorer_patch -> ProjectExplorerStylePatch {
+    preferred_width: "preferred-width" => number,
+    header_height: "header-height" => number,
+});
 
-pub(super) fn explorer_patch(
-    element: &UiElement,
-    style: &eui::ResolvedStyle,
-) -> Result<ProjectExplorerStylePatch, DeclarativeError> {
-    let mut patch = ProjectExplorerStylePatch::default();
-    if let Some(value) = property(element, style, "preferred-width") {
-        patch.preferred_width = Some(number(value, element, "preferred-width")?);
-    }
-    if let Some(value) = property(element, style, "header-height") {
-        patch.header_height = Some(number(value, element, "header-height")?);
-    }
+define_style_patch_parser!(activity_patch -> ActivityBarStylePatch {
+    width: "width" => number_min(1.0),
+    item_height: "item-height" => number_min(1.0),
+    icon_size: "icon-size" => number_min(1.0),
+});
 
-    Ok(patch)
-}
+define_style_patch_parser!(workbench_patch -> WorkbenchStylePatch {
+    title_bar_height: "title-bar-height" => number,
+    title_bar_leading_inset: "title-bar-leading-inset" => number,
+    activity_bar_width: "activity-bar-width" => number,
+    status_bar_height: "status-bar-height" => number,
+    primary_min_size: "primary-min-size" => number,
+    primary_max_size: "primary-max-size" => number,
+    secondary_min_size: "secondary-min-size" => number,
+    secondary_max_size: "secondary-max-size" => number,
+    panel_min_size: "panel-min-size" => number,
+    panel_max_size: "panel-max-size" => number,
+    editor_min_width: "editor-min-width" => number,
+    editor_min_height: "editor-min-height" => number,
+    splitter_size: "splitter-size" => number,
+    splitter_hit_extend: "splitter-hit-extend" => number,
+    splitter_collapse_threshold: "splitter-collapse-threshold" => number,
+    region_border_width: "region-border-width" => number,
+    region_corner_radius: "region-corner-radius" => number,
+    layout_control_width: "layout-control-width" => number,
+    layout_control_gap: "layout-control-gap" => number,
+    layout_control_inset: "layout-control-inset" => number,
+    layout_control_corner_radius: "layout-control-corner-radius" => number,
+    background: "background" => color,
+    title_background: "title-background" => color,
+    activity_background: "activity-background" => color,
+    side_bar_background: "side-bar-background" => color,
+    editor_background: "editor-background" => color,
+    panel_background: "panel-background" => color,
+    status_background: "status-background" => color,
+    border: "border-color" => color,
+    splitter_hover: "splitter-hover-color" => color,
+    splitter_active: "splitter-active-color" => color,
+    text: "color" => color,
+    muted_text: "muted-color" => color,
+    command_center_background: "command-center-background" => color,
+    layout_control_hover_background: "layout-control-hover-background" => color,
+    layout_control_icon: "layout-control-icon-color" => color,
+});
 
-pub(super) fn activity_patch(
-    element: &UiElement,
-    style: &eui::ResolvedStyle,
-) -> Result<ActivityBarStylePatch, DeclarativeError> {
-    let mut style_patch = ActivityBarStylePatch::default();
-    if let Some(value) = property(element, style, "width") {
-        style_patch.width = Some(number(value, element, "width")?.max(1.0));
-    }
-    if let Some(value) = property(element, style, "item-height") {
-        style_patch.item_height = Some(number(value, element, "item-height")?.max(1.0));
-    }
-    if let Some(value) = property(element, style, "icon-size") {
-        style_patch.icon_size = Some(number(value, element, "icon-size")?.max(1.0));
-    }
+define_style_patch_parser!(log_patch -> LogViewStylePatch {
+    row_height: "row-height" => number_min(1.0),
+    message_offset: "message-offset" => number_min(0.0),
+    sequence_font_size: "sequence-font-size" => number_min(1.0),
+    kind_font_size: "kind-font-size" => number_min(1.0),
+    message_font_size: "message-font-size" => number_min(1.0),
+});
 
-    Ok(style_patch)
-}
-
-pub(super) fn workbench_patch(
-    element: &UiElement,
-    style: &eui::ResolvedStyle,
-) -> Result<WorkbenchStylePatch, DeclarativeError> {
-    let mut style_patch = WorkbenchStylePatch::default();
-    macro_rules! style_number {
-        ($field:ident, $name:literal) => {
-            if let Some(value) = property(element, style, $name) {
-                style_patch.$field = Some(number(value, element, $name)?);
-            }
-        };
-    }
-    macro_rules! style_color {
-        ($field:ident, $name:literal) => {
-            if let Some(value) = property(element, style, $name) {
-                style_patch.$field = Some(parse_color(value, element, $name)?);
-            }
-        };
-    }
-    style_number!(title_bar_height, "title-bar-height");
-    style_number!(title_bar_leading_inset, "title-bar-leading-inset");
-    style_number!(activity_bar_width, "activity-bar-width");
-    style_number!(status_bar_height, "status-bar-height");
-    style_number!(primary_min_size, "primary-min-size");
-    style_number!(primary_max_size, "primary-max-size");
-    style_number!(secondary_min_size, "secondary-min-size");
-    style_number!(secondary_max_size, "secondary-max-size");
-    style_number!(panel_min_size, "panel-min-size");
-    style_number!(panel_max_size, "panel-max-size");
-    style_number!(editor_min_width, "editor-min-width");
-    style_number!(editor_min_height, "editor-min-height");
-    style_number!(splitter_size, "splitter-size");
-    style_number!(splitter_hit_extend, "splitter-hit-extend");
-    style_number!(splitter_collapse_threshold, "splitter-collapse-threshold");
-    style_number!(region_border_width, "region-border-width");
-    style_number!(region_corner_radius, "region-corner-radius");
-    style_number!(layout_control_width, "layout-control-width");
-    style_number!(layout_control_gap, "layout-control-gap");
-    style_number!(layout_control_inset, "layout-control-inset");
-    style_number!(layout_control_corner_radius, "layout-control-corner-radius");
-    style_color!(background, "background");
-    style_color!(title_background, "title-background");
-    style_color!(activity_background, "activity-background");
-    style_color!(side_bar_background, "side-bar-background");
-    style_color!(editor_background, "editor-background");
-    style_color!(panel_background, "panel-background");
-    style_color!(status_background, "status-background");
-    style_color!(border, "border-color");
-    style_color!(splitter_hover, "splitter-hover-color");
-    style_color!(splitter_active, "splitter-active-color");
-    style_color!(text, "color");
-    style_color!(muted_text, "muted-color");
-    style_color!(command_center_background, "command-center-background");
-    style_color!(
-        layout_control_hover_background,
-        "layout-control-hover-background"
-    );
-    style_color!(layout_control_icon, "layout-control-icon-color");
-
-    Ok(style_patch)
-}
-
-pub(super) fn log_patch(
-    element: &UiElement,
-    style: &eui::ResolvedStyle,
-) -> Result<LogViewStylePatch, DeclarativeError> {
-    Ok(LogViewStylePatch {
-        row_height: property(element, style, "row-height")
-            .map(|value| number(value, element, "row-height").map(|value| value.max(1.0)))
-            .transpose()?,
-        message_offset: property(element, style, "message-offset")
-            .map(|value| number(value, element, "message-offset").map(|value| value.max(0.0)))
-            .transpose()?,
-        sequence_font_size: property(element, style, "sequence-font-size")
-            .map(|value| number(value, element, "sequence-font-size").map(|value| value.max(1.0)))
-            .transpose()?,
-        kind_font_size: property(element, style, "kind-font-size")
-            .map(|value| number(value, element, "kind-font-size").map(|value| value.max(1.0)))
-            .transpose()?,
-        message_font_size: property(element, style, "message-font-size")
-            .map(|value| number(value, element, "message-font-size").map(|value| value.max(1.0)))
-            .transpose()?,
-        ..LogViewStylePatch::default()
-    })
-}
-
-pub(super) fn sidebar_patch(
-    element: &UiElement,
-    style: &eui::ResolvedStyle,
-) -> Result<crate::SideBarHostStylePatch, DeclarativeError> {
-    let mut patch = crate::SideBarHostStylePatch::default();
-    for (field, target) in [
-        ("preferred-width", &mut patch.preferred_width),
-        ("title-height", &mut patch.title_height),
-    ] {
-        if let Some(value) = property(element, style, field) {
-            *target = Some(number(value, element, field)?);
-        }
-    }
-    for (field, target) in [
-        ("background", &mut patch.background),
-        ("title-background", &mut patch.title_background),
-        ("border-color", &mut patch.border),
-        ("color", &mut patch.title),
-    ] {
-        if let Some(value) = property(element, style, field) {
-            *target = Some(if value == "none" {
-                Color32::transparent()
-            } else {
-                parse_color(value, element, field)?
-            });
-        }
-    }
-    Ok(patch)
-}
+define_style_patch_parser!(sidebar_patch -> crate::SideBarHostStylePatch {
+    preferred_width: "preferred-width" => number,
+    title_height: "title-height" => number,
+    background: "background" => color_or_none,
+    title_background: "title-background" => color_or_none,
+    border: "border-color" => color_or_none,
+    title: "color" => color_or_none,
+});
 
 trait PatchOwner<P> {
     fn validate_patch(&self, _patch: &P, _theme: &eui::Theme) -> Result<(), DeclarativeError> {

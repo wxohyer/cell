@@ -2036,21 +2036,17 @@ dependencies = [
  "cell_icons",
  "chrono",
  "criterion",
- "fontdb",
- "harfrust",
+ "eui_declarative",
+ "eui_font",
  "image",
  "input",
  "log",
- "lru",
  "math",
- "quick-xml",
  "serde_json",
  "sha2",
- "skrifa",
  "thiserror 2.0.20",
  "unicode-segmentation",
  "uuid",
- "vello_cpu",
  "web-time",
 ]
 
@@ -2071,11 +2067,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "eui_control"
+name = "eui_declarative"
 version = "0.1.0"
 dependencies = [
- "cell_core",
- "render",
+ "quick-xml",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "eui_font"
+version = "0.1.0"
+dependencies = [
+ "cell_graphics",
+ "fontdb",
+ "harfrust",
+ "image",
+ "log",
+ "lru",
+ "math",
+ "serde_json",
+ "sha2",
+ "skrifa",
+ "thiserror 2.0.20",
+ "unicode-segmentation",
+ "uuid",
+ "vello_cpu",
 ]
 
 [[package]]
@@ -2102,6 +2118,7 @@ dependencies = [
  "accesskit_macos",
  "anyhow",
  "arboard",
+ "cell_core",
  "console_log",
  "env_logger",
  "eui",
@@ -5513,7 +5530,6 @@ dependencies = [
  "criterion",
  "eui",
  "eui_components",
- "eui_control",
  "eui_winit",
  "input",
  "math",

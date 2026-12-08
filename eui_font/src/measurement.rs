@@ -30,7 +30,8 @@ pub struct MeasurementStamp {
 
 /// 逻辑测量阶段的单字形结果，拥有来源 key 与墨迹/绘制矩形，不包含位图或 UV。
 #[derive(Clone, Debug)]
-pub(crate) struct MeasuredGlyph {
+#[doc(hidden)]
+pub struct MeasuredGlyph {
     #[cfg_attr(not(feature = "math-formula"), allow(dead_code))]
     pub ink_rect: Option<Rect>,
     pub paint_rect: Option<Rect>,
@@ -43,7 +44,8 @@ pub(crate) struct MeasuredGlyph {
 /// 与原点无关的几何，由唯一逻辑 LRU 及其消费者保留。
 /// 有意不含 UV 或像素图集版本，也不是公开 TextLayout。
 #[derive(Clone, Debug)]
-pub(crate) struct MeasuredText {
+#[doc(hidden)]
+pub struct MeasuredText {
     pub geometry: Arc<TextGeometry>,
     pub bounds: Rect,
     pub stamp: MeasurementStamp,
@@ -119,7 +121,8 @@ impl Drop for PaintProjectionOwner {
 /// 测量期间遇到的具体字体来源错误；保留诊断以阻止暂时失败结果被永久复用。
 #[derive(Clone, Debug)]
 #[allow(dead_code)] // 保留完整来源错误诊断供调试输出与测试检查
-pub(crate) struct MeasuredSourceDiagnostic {
+#[doc(hidden)]
+pub struct MeasuredSourceDiagnostic {
     pub font: FontId,
     pub source: uuid::Uuid,
     pub error: FontLoadError,
@@ -127,7 +130,8 @@ pub(crate) struct MeasuredSourceDiagnostic {
 impl MeasuredText {
     /// 成功后备可用于当前候选，但来源暂不可用时，
     /// 即使文本和目录戳相同，下次仍须重新考虑它。
-    pub(crate) fn is_reusable(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_reusable(&self) -> bool {
         self.source_diagnostics.is_empty()
     }
     fn checked_heap_bytes(&self, include_coordinate_owners: bool) -> Option<usize> {
@@ -211,7 +215,8 @@ pub struct LogicalMeasurementResidency {
 /// Scene、控件测量和图集共享的逻辑布局服务句柄。
 /// 唯一锁内状态拥有目录快照与有界 LRU；共享错误锁存向宿主传播整候选失败。
 #[derive(Clone)]
-pub(crate) struct LogicalMeasurementService {
+#[doc(hidden)]
+pub struct LogicalMeasurementService {
     state: Arc<Mutex<State>>,
     error: SharedFontError,
 }
@@ -939,7 +944,7 @@ mod tests {
     #[test]
     fn legacy_admission_control_retains_fallback_after_the_same_source_file_is_restored() {
         let fixture =
-            crate::font::FontSourceRecoveryFixture::new("legacy-logical-admission-control");
+            crate::FontSourceRecoveryFixture::new("legacy-logical-admission-control");
         let mut atlas = crate::FontAtlas::with_manager(fixture.manager.clone());
         let service = atlas.measurement_service();
         let stamp = service.measurement_stamp();

@@ -140,8 +140,8 @@ impl FaceData {
 #[cfg(test)]
 pub(super) fn test_two_face_collection() -> Vec<u8> {
     let fonts: [&[u8]; 2] = [
-        include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf"),
-        include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+        include_bytes!("../../eui/assets/fonts/inter/Inter-Regular.ttf"),
+        include_bytes!("../../eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
     ];
     let mut collection = vec![0u8; 20];
     collection[0..4].copy_from_slice(b"ttcf");

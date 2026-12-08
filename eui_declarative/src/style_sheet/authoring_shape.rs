@@ -31,7 +31,8 @@ pub struct StyleDeclarationShape {
     pub value_bytes: u64,
     pub maps: u64,
     pub btree_nodes_upper: u64,
-    pub(crate) fields: crate::declarative::AuthoringFieldSources,
+    #[doc(hidden)]
+    pub fields: crate::AuthoringFieldSources,
 }
 impl StyleDeclarationShape {
     fn entry(&mut self, key: CssSpan<'_>, value: CssSpan<'_>) -> Result<(), DeclarativeError> {
@@ -53,7 +54,7 @@ impl StyleDeclarationShape {
             if value.comments && raw.contains("/*") {
                 u16::MAX as u64
             } else {
-                crate::widgets::label_format_precision(raw)
+                crate::label_format_precision(raw)
                     .unwrap_or(0)
                     .min(u16::MAX as usize) as u64
             }

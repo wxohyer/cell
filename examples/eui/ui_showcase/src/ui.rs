@@ -13,8 +13,7 @@ use eui_components::{
     ActiveStatGroups, CommandSuggestion, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind,
     StatOverlay, StatSnapshot,
 };
-use eui_control::{FramePolicy, UiFrameControl};
-use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
+use eui_winit::{EuiApplication, FrameOutput, FramePolicy, HostFrameStats, UiFrameControl};
 use input::{InputConfig, InputFrame};
 use math::Vec2;
 

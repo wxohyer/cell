@@ -14,7 +14,7 @@ watch = [
     "../../id", "../../permission", "../../semantics", "../../storage",
     "../../db", "../../project", "../../core", "../../math",
     "../../graphics", "../../icons", "../../input", "../../animation", "../../audio",
-    "../../eui", "../../eui_components", "../../eui_project", "../../eui_control",
+    "../../eui", "../../eui_components", "../../eui_project",
     "../../eui_winit", "../../render", "../../vendor/wgpu", "../../editor", "../../frontend",
     "../../three_d", "../../three_d_tools",
     "../../blueprint", "../../blueprint_definition", "../../blueprint_function",

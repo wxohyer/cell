@@ -550,6 +550,58 @@ impl Default for Theme {
     }
 }
 
+impl eui_declarative::ThemeTokenResolver for Theme {
+    fn resolve_token(&self, name: &str) -> Result<String, eui_declarative::DeclarativeError> {
+        let palette = self.palette;
+        let color = match name {
+            "color.canvas" => Some(palette.canvas),
+            "color.surface" => Some(palette.surface),
+            "color.elevated" => Some(palette.elevated),
+            "color.field" => Some(palette.field),
+            "color.border" => Some(palette.border),
+            "color.text" => Some(palette.text),
+            "color.muted" => Some(palette.muted),
+            "color.accent" => Some(palette.accent),
+            "color.on-accent" => Some(palette.on_accent),
+            "color.success" => Some(palette.success),
+            "color.warning" => Some(palette.warning),
+            "color.danger" => Some(palette.danger),
+            _ => None,
+        };
+        if let Some(color) = color {
+            let [red, green, blue, alpha] = color.to_rgba();
+            return Ok(if alpha == u8::MAX {
+                format!("#{red:02X}{green:02X}{blue:02X}")
+            } else {
+                format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
+            });
+        }
+        let number = match name {
+            "metric.control-height-compact" => Some(self.metrics.control_height_compact),
+            "metric.control-height" => Some(self.metrics.control_height),
+            "metric.control-height-emphasized" => Some(self.metrics.control_height_emphasized),
+            "metric.corner-radius" => Some(self.metrics.corner_radius),
+            "metric.overlay-corner-radius" => Some(self.metrics.overlay_corner_radius),
+            "metric.focus-ring-width" => Some(self.metrics.focus_ring_width),
+            "metric.focus-ring-gap" => Some(self.metrics.focus_ring_gap),
+            "metric.spacing" => Some(self.metrics.spacing),
+            "typography.text-size" => Some(self.typography.text.font_size),
+            "typography.text-line-height" => Some(self.typography.text.line_height),
+            "typography.paragraph-size" => Some(self.typography.paragraph.font_size),
+            "typography.paragraph-line-height" => Some(self.typography.paragraph.line_height),
+            "typography.title-1-size" => Some(self.typography.title(1).font_size),
+            "typography.title-2-size" => Some(self.typography.title(2).font_size),
+            "typography.title-3-size" => Some(self.typography.title(3).font_size),
+            "typography.title-4-size" => Some(self.typography.title(4).font_size),
+            "typography.title-5-size" => Some(self.typography.title(5).font_size),
+            _ => None,
+        };
+        number
+            .map(|value| value.to_string())
+            .ok_or_else(|| eui_declarative::DeclarativeError::Css(format!("unknown theme token '{name}'")))
+    }
+}
+
 impl Default for ThemeMetrics {
     fn default() -> Self {
         Self {
@@ -822,5 +874,50 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn default_theme_tokens_match_default_theme_exactly() {
+        use eui_declarative::{DefaultThemeTokens, ThemeTokenResolver};
+        let theme = Theme::default();
+        for name in [
+            "color.canvas",
+            "color.surface",
+            "color.elevated",
+            "color.field",
+            "color.border",
+            "color.text",
+            "color.muted",
+            "color.accent",
+            "color.on-accent",
+            "color.success",
+            "color.warning",
+            "color.danger",
+            "metric.control-height-compact",
+            "metric.control-height",
+            "metric.control-height-emphasized",
+            "metric.corner-radius",
+            "metric.overlay-corner-radius",
+            "metric.focus-ring-width",
+            "metric.focus-ring-gap",
+            "metric.spacing",
+            "typography.text-size",
+            "typography.text-line-height",
+            "typography.paragraph-size",
+            "typography.paragraph-line-height",
+            "typography.title-1-size",
+            "typography.title-2-size",
+            "typography.title-3-size",
+            "typography.title-4-size",
+            "typography.title-5-size",
+        ] {
+            assert_eq!(
+                theme.resolve_token(name).unwrap(),
+                DefaultThemeTokens.resolve_token(name).unwrap(),
+                "token mismatch for {name}"
+            );
+        }
+        assert!(theme.resolve_token("unknown.token").is_err());
+        assert!(DefaultThemeTokens.resolve_token("unknown.token").is_err());
     }
 }

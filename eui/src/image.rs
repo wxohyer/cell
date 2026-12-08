@@ -52,38 +52,7 @@ impl NineSlice {
     }
 }
 
-/// 自上次 GPU 同步以来图集变化像素的包围矩形。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TextureDirtyRegion {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-impl TextureDirtyRegion {
-    pub(crate) const fn full(width: u32, height: u32) -> Self {
-        Self {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        }
-    }
-
-    pub(crate) fn include(self, x: u32, y: u32, width: u32, height: u32) -> Self {
-        let min_x = self.x.min(x);
-        let min_y = self.y.min(y);
-        let max_x = (self.x + self.width).max(x + width);
-        let max_y = (self.y + self.height).max(y + height);
-        Self {
-            x: min_x,
-            y: min_y,
-            width: max_x - min_x,
-            height: max_y - min_y,
-        }
-    }
-}
+pub use eui_font::texture_state::TextureDirtyRegion;
 
 /// UI 纹理句柄。在 [`UiTextureAtlas`] 中成功插入一张图片后获得。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

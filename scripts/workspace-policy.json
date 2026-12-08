@@ -55,9 +55,16 @@
     "cell_perf": [
       "cell_core"
     ],
+    "eui_font": [
+      "cell_graphics",
+      "math"
+    ],
+    "eui_declarative": [],
     "eui": [
       "animation",
       "cell_icons",
+      "eui_declarative",
+      "eui_font",
       "input",
       "math",
       "cell_graphics"
@@ -73,10 +80,6 @@
       "eui",
       "eui_components",
       "db"
-    ],
-    "eui_control": [
-      "cell_core",
-      "render"
     ],
     "eui_winit": [
       "cell_core",

@@ -15,7 +15,6 @@ cell_console = { workspace = true }
 cell_core = { workspace = true }
 eui = { path = "../../../eui", default-features = false, features = ["all-widgets"] }
 eui_components = { path = "../../../eui_components" }
-eui_control = { workspace = true }
 eui_winit = { workspace = true }
 input = { path = "../../../input" }
 math = { path = "../../../math" }

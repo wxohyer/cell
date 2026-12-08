@@ -1,6 +1,5 @@
 use super::*;
-use crate::font::{FontAtlas, TextLayout, data, manager};
-use math::Color32;
+use crate::{FontAtlas, TextLayout, data, manager};
 
 fn atlas() -> FontAtlas {
     let mut manager = FontManager::new();
@@ -69,16 +68,6 @@ fn alternating_public_paint_keeps_one_logical_entry_per_text_and_respects_public
         (2, 2)
     );
     assert_eq!(atlas.glyph_rasterizations(), rasters);
-    let mut edited = a.clone();
-    edited.glyphs[0].rect.min += Vec2::new(40.0, 20.0);
-    edited.glyphs[0].rect.max += Vec2::new(40.0, 20.0);
-    let mut renderer = crate::Renderer::new(&mut atlas, None);
-    renderer
-        .draw_text_layout(&edited, Color32::white())
-        .unwrap();
-    let mesh = renderer.into_mesh();
-    assert_eq!(mesh.glyphs[0].min, edited.glyphs[0].rect.min);
-    assert_eq!(mesh.glyphs[0].max, edited.glyphs[0].rect.max);
 }
 #[test]
 fn cloned_same_stamp_measured_cannot_bypass_late_dimension_source_or_instance_checks() {
@@ -335,7 +324,7 @@ fn ttc_face_index_and_same_fontid_in_another_manager_remain_full_identity_checks
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn unavailable_source_fallback_does_not_acquire_a_locator_or_projection_and_recovery_can_cache() {
-    let fixture = crate::font::FontSourceRecoveryFixture::new("paint-projection-source-recovery");
+    let fixture = crate::FontSourceRecoveryFixture::new("paint-projection-source-recovery");
     let mut atlas = FontAtlas::with_manager(fixture.manager.clone());
     fixture.hide();
     let fallback = measure(&mut atlas, "iiiiWW");
@@ -419,24 +408,24 @@ fn raster_target_refuses_replacing_a_published_key_under_the_same_epoch() {
     let old = atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
     let pixels = atlas.atlas.clone();
     let version = atlas.texture_version();
-    let pending = [crate::font::PendingGlyph {
+    let pending = [crate::PendingGlyph {
         key: measured.glyphs[0].key.clone(),
         expected: None,
     }];
-    let requests = [crate::font::RasterBatchRequest {
+    let requests = [crate::RasterBatchRequest {
         token: 0,
         source: pending[0].key.source,
         collection_index: pending[0].key.collection_index,
         glyph: pending[0].key.glyph_index as u32,
         instance: &pending[0].key.instance,
     }];
-    let mut target = crate::font::AtlasRasterTarget {
+    let mut target = crate::AtlasRasterTarget {
         atlas: &mut atlas,
         pending: &pending,
         journal: Vec::new(),
     };
     assert!(matches!(
-        crate::font::RasterBatchTarget::begin(&mut target, &requests),
+        crate::RasterBatchTarget::begin(&mut target, &requests),
         Err(FontLoadError::Invalid(_))
     ));
     drop(target);
@@ -450,7 +439,7 @@ fn raster_target_refuses_replacing_a_published_key_under_the_same_epoch() {
 }
 
 struct UvBitProducer;
-impl crate::font::ProjectedUvProducer for UvBitProducer {
+impl crate::ProjectedUvProducer for UvBitProducer {
     type Output = (usize, [u32; 4]);
     #[inline(always)]
     fn produce(&mut self, sample: &PaintSample, min: Vec2, max: Vec2) -> Self::Output {
@@ -668,8 +657,8 @@ fn private_copy_values(
     measured: &MeasuredText,
     projection: &PaintProjection,
     origin: Vec2,
-) -> Vec<crate::font::TextGlyph> {
-    let mut output = crate::font::TextGlyphPaintOutput { origin };
+) -> Vec<crate::TextGlyph> {
+    let mut output = crate::TextGlyphPaintOutput { origin };
     let mut values = Vec::new();
     values.try_reserve_exact(projection.samples.len()).unwrap();
     let reserved = (values.as_ptr(), values.capacity());
@@ -684,11 +673,11 @@ fn private_copy_values(
     values
 }
 fn assert_copied_key_and_geometry(
-    actual: &crate::font::TextGlyph,
-    expected: &crate::font::TextGlyph,
+    actual: &crate::TextGlyph,
+    expected: &crate::TextGlyph,
 ) {
     use std::hash::{Hash, Hasher};
-    let hash = |key: &crate::font::GlyphKey| {
+    let hash = |key: &crate::GlyphKey| {
         let mut state = std::collections::hash_map::DefaultHasher::new();
         key.hash(&mut state);
         state.finish()
@@ -705,7 +694,7 @@ fn assert_copied_key_and_geometry(
     );
     assert_eq!(actual.key.instance, expected.key.instance); // 比较包含 hint/坐标，不包含容量
     assert_eq!(actual.logical_px.to_bits(), expected.logical_px.to_bits());
-    let bits = |glyph: &crate::font::TextGlyph| {
+    let bits = |glyph: &crate::TextGlyph| {
         [
             glyph.rect.min.x,
             glyph.rect.min.y,
@@ -728,7 +717,7 @@ fn actual_empty_output_matches_ordinary_clone_for_all_identity_fields_and_instan
         for hint in [false, true] {
             let mut private = (*original).clone();
             for (index, glyph) in private.glyphs.iter_mut().enumerate() {
-                glyph.key.instance = crate::font::InstanceKey::new(ppem, &[], hint).unwrap();
+                glyph.key.instance = crate::InstanceKey::new(ppem, &[], hint).unwrap();
                 glyph.logical_px = ppem;
                 // 只复制的身份有意不同；不访问字体，也不渲染。
                 glyph.key.font_id = index as u16;
@@ -760,7 +749,7 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
         let last = private.glyphs.len() - 1;
         for (index, glyph) in private.glyphs.iter_mut().enumerate() {
             glyph.key.instance = if mode == 2 {
-                crate::font::InstanceKey::reserved_empty_coordinates_for_test(18.25, false, 8)
+                crate::InstanceKey::reserved_empty_coordinates_for_test(18.25, false, 8)
             } else {
                 let coords: &[i16] = match mode {
                     0 => &[0, 0],
@@ -768,7 +757,7 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
                     3 if index == last => &[4096],
                     _ => &[],
                 };
-                crate::font::InstanceKey::new(18.25, coords, false).unwrap()
+                crate::InstanceKey::new(18.25, coords, false).unwrap()
             };
             glyph.logical_px = 18.25;
         }
@@ -779,9 +768,9 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
         );
         let origin = Vec2::new(-4.0, 9.5);
         let actual = private_copy_values(&atlas, &private, &projection, origin);
-        let mut baseline = crate::font::TextGlyphPaintOutput { origin };
+        let mut baseline = crate::TextGlyphPaintOutput { origin };
         for (sample, value) in projection.samples.iter().zip(&actual) {
-            let info = crate::font::GlyphInfo {
+            let info = crate::GlyphInfo {
                 uv_min: Vec2::new(
                     sample.pixel_min.x / atlas.width as f32,
                     sample.pixel_min.y / atlas.height as f32,
@@ -793,7 +782,7 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
                 size: sample.pixel_max - sample.pixel_min,
             };
             let glyph = &private.glyphs[sample.glyph];
-            let expected = crate::font::MeasuredPaintOutput::make::<false>(
+            let expected = crate::MeasuredPaintOutput::make::<false>(
                 &mut baseline,
                 glyph,
                 glyph.paint_rect.unwrap(),
@@ -803,7 +792,7 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
         }
         assert_eq!(actual.len(), private.glyphs.len());
         // 公式不复制 key，不依赖坐标模式。
-        let mut quads = crate::font::PixelQuadPaintOutput {
+        let mut quads = crate::PixelQuadPaintOutput {
             origin,
             size: Vec2::new(atlas.width as f32, atlas.height as f32),
         };
@@ -861,7 +850,7 @@ fn published_empty_proof_obeys_exact_pointer_fixed_slot_budget_and_retirement() 
     );
     let mut cloned = (*measured).clone();
     cloned.glyphs[0].key.instance =
-        crate::font::InstanceKey::reserved_empty_coordinates_for_test(26.0, true, 8);
+        crate::InstanceKey::reserved_empty_coordinates_for_test(26.0, true, 8);
     assert!(
         service
             .with_paint_projection(
@@ -1269,12 +1258,12 @@ fn coordinate_owner_shallow_layout_is_smaller_than_the_inline_vec_reference_on_t
     // Native 运行打印两种真实布局，不假定 64 位 ABI。
     const _: () = {
         assert!(
-            std::mem::size_of::<crate::font::InstanceKey>()
+            std::mem::size_of::<crate::InstanceKey>()
                 < std::mem::size_of::<BeforeInstanceKey>()
         );
         assert!(std::mem::size_of::<GlyphKey>() < std::mem::size_of::<BeforeGlyphKey>());
         assert!(
-            std::mem::size_of::<crate::font::TextGlyph>() < std::mem::size_of::<BeforeTextGlyph>()
+            std::mem::size_of::<crate::TextGlyph>() < std::mem::size_of::<BeforeTextGlyph>()
         );
     };
     let before = [
@@ -1283,9 +1272,9 @@ fn coordinate_owner_shallow_layout_is_smaller_than_the_inline_vec_reference_on_t
         std::mem::size_of::<BeforeTextGlyph>(),
     ];
     let after = [
-        std::mem::size_of::<crate::font::InstanceKey>(),
+        std::mem::size_of::<crate::InstanceKey>(),
         std::mem::size_of::<GlyphKey>(),
-        std::mem::size_of::<crate::font::TextGlyph>(),
+        std::mem::size_of::<crate::TextGlyph>(),
     ];
     eprintln!(
         "coordinate-owner target pointerbytes={} old_instance_key_glyph={before:?} new_instance_key_glyph={after:?}",
@@ -1337,7 +1326,7 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
     for glyph in &mut private.glyphs {
         let prior = glyph.key.instance.clone();
         glyph.key.instance =
-            crate::font::InstanceKey::reserved_empty_coordinates_for_test(prior.ppem(), true, 8);
+            crate::InstanceKey::reserved_empty_coordinates_for_test(prior.ppem(), true, 8);
         assert_eq!(glyph.key.instance, prior); // 真实空位置，不向静态字体伪造轴
     }
     let capacity = private

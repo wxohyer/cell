@@ -44,7 +44,7 @@ fn ligature_fixture_faces() -> Vec<BackendFace> {
     use super::data::{FaceBytes, FaceData};
     let source = FaceData::new(
         FaceBytes::Static(include_bytes!(
-            "../../tests/fixtures/font-memory/shaping/NotoSerif-Regular.ttf"
+            "../../eui/tests/fixtures/font-memory/shaping/NotoSerif-Regular.ttf"
         )),
         0,
     )
@@ -212,7 +212,7 @@ fn candidate_multiline_vertical_positions_match_frozen_f0_metrics() {
     // F0 commit988b72b7、内置字体、夹具 v1、size18/DPR1/width360/line-height1.15。
     // 数值来自独立旧后端 p4-shaping 与 p4-cjk-bundled 报告。
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/font-memory/corpora.json"
+        "../../eui/tests/fixtures/font-memory/corpora.json"
     ))
     .unwrap();
     let faces = faces(false);

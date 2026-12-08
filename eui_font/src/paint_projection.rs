@@ -113,7 +113,8 @@ impl<O: MeasuredPaintOutput, const EMPTY_COORDINATES: bool> ProjectedUvProducer
 
 impl FontAtlas {
     /// 把已有逻辑结果准备为当前图集上的绘制布局；只有完整采样资格匹配才复用投影。
-    pub(crate) fn prepare_measured_text(
+    #[doc(hidden)]
+    pub fn prepare_measured_text(
         &mut self,
         measured: &MeasuredText,
         origin: Vec2,
@@ -439,7 +440,8 @@ impl FontAtlas {
         Ok((width.round() as usize, height.round() as usize))
     }
     /// 整段测量结果准备完毕后才最终确定像素坐标。
-    pub(crate) fn measured_pixel_quads(
+    #[doc(hidden)]
+    pub fn measured_pixel_quads(
         &mut self,
         measured: &MeasuredText,
         origin: Vec2,
@@ -480,7 +482,8 @@ impl FontAtlas {
 
     /// 将保留布局解析为像素采样坐标。
     /// 调用者可平移几何而不丢失栅格来源；图集重置后按当前设备倍率重建引用字形。
-    pub(crate) fn layout_pixel_uvs(
+    #[doc(hidden)]
+    pub fn layout_pixel_uvs(
         &mut self,
         layout: &TextLayout,
     ) -> Result<Vec<(Vec2, Vec2)>, FontProjectionError> {
@@ -488,7 +491,8 @@ impl FontAtlas {
     }
 
     /// 全部字体源与重建失败都发生在唯一的同步消费者调用前。
-    pub(crate) fn with_layout_pixel_uvs<T>(
+    #[doc(hidden)]
+    pub fn with_layout_pixel_uvs<T>(
         &mut self,
         layout: &TextLayout,
         consume: impl for<'uv> FnOnce(LayoutPixelUvView<'uv>) -> T,

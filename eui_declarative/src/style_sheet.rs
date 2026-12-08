@@ -2,15 +2,64 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-use crate::style::Theme;
-
-use super::{DeclarativeError, UiElement};
+use crate::{DeclarativeError, UiElement};
 
 mod authoring_shape;
 use authoring_shape::{CssSpan, SelectorPart, visit_blocks, visit_declarations, visit_selector};
 pub use authoring_shape::{
     StyleDeclarationShape, StyleMatchWork, StyleParseShape, StyleResolveShape, StyleSheetShape,
 };
+
+/// 主题语义令牌解析接口；由 `eui::style::Theme` 实现，使 `eui_declarative` 不依赖具体主题类型。
+pub trait ThemeTokenResolver {
+    fn resolve_token(&self, name: &str) -> Result<String, DeclarativeError>;
+}
+
+/// 默认深色主题令牌表，供 `StyleSheet::resolve` 在未显式传入 `Theme` 时使用。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DefaultThemeTokens;
+
+impl ThemeTokenResolver for DefaultThemeTokens {
+    fn resolve_token(&self, name: &str) -> Result<String, DeclarativeError> {
+        let value = match name {
+            "color.canvas" => "#0F1318",
+            "color.surface" => "#1A1F27",
+            "color.elevated" => "#222A34",
+            "color.field" => "#11161D",
+            "color.border" => "#3A4553",
+            "color.text" => "#E7EDF5",
+            "color.muted" => "#93A0B2",
+            "color.accent" => "#3FB2FF",
+            "color.on-accent" => "#0F1318",
+            "color.success" => "#58D88B",
+            "color.warning" => "#F2B84B",
+            "color.danger" => "#EB5D64",
+            "metric.control-height-compact" => "28",
+            "metric.control-height" => "32",
+            "metric.control-height-emphasized" => "40",
+            "metric.corner-radius" => "6",
+            "metric.overlay-corner-radius" => "10",
+            "metric.focus-ring-width" => "2",
+            "metric.focus-ring-gap" => "2",
+            "metric.spacing" => "8",
+            "typography.text-size" => "14",
+            "typography.text-line-height" => "1.5714285",
+            "typography.paragraph-size" => "14",
+            "typography.paragraph-line-height" => "1.5714285",
+            "typography.title-1-size" => "38",
+            "typography.title-2-size" => "30",
+            "typography.title-3-size" => "24",
+            "typography.title-4-size" => "20",
+            "typography.title-5-size" => "16",
+            _ => {
+                return Err(DeclarativeError::Css(format!(
+                    "unknown theme token '{name}'"
+                )));
+            }
+        };
+        Ok(value.to_owned())
+    }
+}
 
 /// CSS 级联后字段的作者来源，用于区分继承、字面值和主题令牌。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,13 +84,14 @@ impl StyleSource {
     }
 
     /// 按主题解析来源；继承返回 None，未知令牌报错，字面值原样返回。
-    pub fn resolve(&self, theme: &Theme) -> Result<Option<String>, DeclarativeError> {
+    pub fn resolve(
+        &self,
+        theme: &impl ThemeTokenResolver,
+    ) -> Result<Option<String>, DeclarativeError> {
         match self {
             Self::Inherited => Ok(None),
             Self::Literal(value) => Ok(Some(value.clone())),
-            Self::ThemeToken(name) => {
-                resolve_theme_token(&format!("token({name})"), theme).map(Some)
-            }
+            Self::ThemeToken(name) => theme.resolve_token(name).map(Some),
         }
     }
 }
@@ -77,7 +127,7 @@ impl ResolvedStyle {
     /// 按指定主题解析全部字段来源，完整成功后返回值与来源；未知令牌不生成部分样式。
     pub fn from_sources(
         sources: BTreeMap<String, StyleSource>,
-        theme: &Theme,
+        theme: &impl ThemeTokenResolver,
     ) -> Result<Self, DeclarativeError> {
         let mut properties = BTreeMap::new();
         for (name, source) in &sources {
@@ -92,11 +142,12 @@ impl ResolvedStyle {
     }
 
     /// XML 样式属性按控件属性的相同规则覆盖 CSS，并保留表达式供后续主题重算。
-    pub(crate) fn override_attribute(
+    #[doc(hidden)]
+    pub fn override_attribute(
         &mut self,
         name: &str,
         value: &str,
-        theme: &Theme,
+        theme: &impl ThemeTokenResolver,
     ) -> Result<(), DeclarativeError> {
         let source = StyleSource::parse(value);
         if let Some(value) = source.resolve(theme)? {
@@ -107,7 +158,8 @@ impl ResolvedStyle {
     }
 
     /// 显示文本属于作者字面数据，保留空白及形似 token 的内容。
-    pub(crate) fn override_literal_attribute(&mut self, name: &str, value: &str) {
+    #[doc(hidden)]
+    pub fn override_literal_attribute(&mut self, name: &str, value: &str) {
         self.properties.insert(name.to_owned(), value.to_owned());
         self.sources
             .insert(name.to_owned(), StyleSource::Literal(value.to_owned()));
@@ -256,7 +308,7 @@ impl StyleSheet {
 
     /// 使用默认主题执行同一规则级联；需要首帧自定义主题时调用 resolve_with_theme。
     pub fn resolve(&self, element: &UiElement) -> Result<ResolvedStyle, DeclarativeError> {
-        self.resolve_with_theme(element, &Theme::default())
+        self.resolve_with_theme(element, &DefaultThemeTokens)
     }
 
     /// 按特异度和出现顺序级联规则，再叠加行内 style 并解析主题令牌。
@@ -264,7 +316,7 @@ impl StyleSheet {
     pub fn resolve_with_theme(
         &self,
         element: &UiElement,
-        theme: &Theme,
+        theme: &impl ThemeTokenResolver,
     ) -> Result<ResolvedStyle, DeclarativeError> {
         let mut matches = self
             .rules
@@ -288,65 +340,6 @@ impl StyleSheet {
             theme,
         )
     }
-}
-
-/// 将已支持的语义颜色、尺寸或排版令牌解析为字面值；未知令牌明确报错。
-fn resolve_theme_token(value: &str, theme: &Theme) -> Result<String, DeclarativeError> {
-    let value = value.trim();
-    let Some(name) = value
-        .strip_prefix("token(")
-        .and_then(|value| value.strip_suffix(')'))
-        .map(str::trim)
-    else {
-        return Ok(value.to_owned());
-    };
-    let palette = theme.palette;
-    let color = match name {
-        "color.canvas" => Some(palette.canvas),
-        "color.surface" => Some(palette.surface),
-        "color.elevated" => Some(palette.elevated),
-        "color.field" => Some(palette.field),
-        "color.border" => Some(palette.border),
-        "color.text" => Some(palette.text),
-        "color.muted" => Some(palette.muted),
-        "color.accent" => Some(palette.accent),
-        "color.on-accent" => Some(palette.on_accent),
-        "color.success" => Some(palette.success),
-        "color.warning" => Some(palette.warning),
-        "color.danger" => Some(palette.danger),
-        _ => None,
-    };
-    if let Some(color) = color {
-        let [red, green, blue, alpha] = color.to_rgba();
-        return Ok(if alpha == u8::MAX {
-            format!("#{red:02X}{green:02X}{blue:02X}")
-        } else {
-            format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
-        });
-    }
-    let number = match name {
-        "metric.control-height-compact" => Some(theme.metrics.control_height_compact),
-        "metric.control-height" => Some(theme.metrics.control_height),
-        "metric.control-height-emphasized" => Some(theme.metrics.control_height_emphasized),
-        "metric.corner-radius" => Some(theme.metrics.corner_radius),
-        "metric.overlay-corner-radius" => Some(theme.metrics.overlay_corner_radius),
-        "metric.focus-ring-width" => Some(theme.metrics.focus_ring_width),
-        "metric.focus-ring-gap" => Some(theme.metrics.focus_ring_gap),
-        "metric.spacing" => Some(theme.metrics.spacing),
-        "typography.text-size" => Some(theme.typography.text.font_size),
-        "typography.text-line-height" => Some(theme.typography.text.line_height),
-        "typography.paragraph-size" => Some(theme.typography.paragraph.font_size),
-        "typography.paragraph-line-height" => Some(theme.typography.paragraph.line_height),
-        "typography.title-1-size" => Some(theme.typography.title(1).font_size),
-        "typography.title-2-size" => Some(theme.typography.title(2).font_size),
-        "typography.title-3-size" => Some(theme.typography.title(3).font_size),
-        "typography.title-4-size" => Some(theme.typography.title(4).font_size),
-        "typography.title-5-size" => Some(theme.typography.title(5).font_size),
-        _ => None,
-    };
-    number
-        .map(|value| value.to_string())
-        .ok_or_else(|| DeclarativeError::Css(format!("unknown theme token '{name}'")))
 }
 
 fn strip_comments(source: &str) -> Result<String, DeclarativeError> {
@@ -383,7 +376,7 @@ fn parse_declaration_span(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::declarative::UiDocument;
+    use crate::UiDocument;
 
     #[test]
     fn resolves_cascade_by_specificity_then_order() {
@@ -404,14 +397,26 @@ mod tests {
     }
 
     #[test]
-    fn resolves_semantic_color_and_metric_tokens_for_the_selected_theme() {
+    fn resolves_semantic_color_and_metric_tokens_for_custom_theme_resolver() {
+        struct LightStub;
+        impl ThemeTokenResolver for LightStub {
+            fn resolve_token(&self, name: &str) -> Result<String, DeclarativeError> {
+                match name {
+                    "color.on-accent" => Ok("#FFFFFF".into()),
+                    "typography.title-3-size" => Ok("24".into()),
+                    _ => Err(DeclarativeError::Css(format!(
+                        "unknown theme token '{name}'"
+                    ))),
+                }
+            }
+        }
         let sheet = StyleSheet::parse(
             "Label { color: token(color.on-accent); font-size: token(typography.title-3-size); }",
         )
         .unwrap();
         let document = UiDocument::parse("<Label/>").unwrap();
         let style = sheet
-            .resolve_with_theme(&document.root, &Theme::light())
+            .resolve_with_theme(&document.root, &LightStub)
             .unwrap();
         assert_eq!(style.get("color"), Some("#FFFFFF"));
         assert_eq!(style.get("font-size"), Some("24"));

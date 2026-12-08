@@ -456,17 +456,6 @@ impl FontAtlas {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn insert_glyph(
-        &mut self,
-        key: GlyphKey,
-        metrics: &GlyphBitmapMetrics,
-        bitmap: &[u8],
-    ) -> Result<(), FontLoadError> {
-        let placement = self.plan_glyph(metrics.width, metrics.height)?;
-        self.commit_glyph(key, metrics, bitmap, placement)
-    }
-
     pub(super) fn commit_glyph(
         &mut self,
         key: GlyphKey,
@@ -587,5 +576,16 @@ impl FontAtlas {
         self.glyphs.clear();
         self.texture_state
             .invalidate_coordinates(self.width, self.height, true);
+    }
+
+    #[cfg(test)]
+    pub(super) fn insert_glyph(
+        &mut self,
+        key: GlyphKey,
+        metrics: &GlyphBitmapMetrics,
+        bitmap: &[u8],
+    ) -> Result<(), FontLoadError> {
+        let placement = self.plan_glyph(metrics.width, metrics.height)?;
+        self.commit_glyph(key, metrics, bitmap, placement)
     }
 }

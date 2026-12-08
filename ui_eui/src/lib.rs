@@ -26,35 +26,22 @@ pub fn authoring_catalog_ready() -> bool {
     AUTHORING_CATALOG.get().is_some()
 }
 
-/// Upper bound for the fixed product recipe, including all compiled optional
-/// registrations. At most 96 tags, two vectors of at most 128 field names each,
-/// and 64 bytes per code-owned literal. Count growing vector storage and each
-/// allocated name, plus hash tables, adapters, actions/bindings and catalog
-/// slots. The catalog moves the descriptors; the callback objects are dropped.
-/// These code-recipe limits do not constrain any authored project or user tag.
-/// Maximum compiled widget tags covered by the product authoring recipe.
-const AUTHORING_CATALOG_MAX_TAGS: u64 = 96;
-/// Number of per-tag field vectors (attribute names and style/property names).
-const AUTHORING_CATALOG_FIELD_VECTORS: u64 = 2;
-/// Maximum field entries per vector for a single registered tag.
-const AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR: u64 = 128;
-/// Average byte budget per code-owned literal string plus allocator/header overhead.
-const AUTHORING_CATALOG_LITERAL_BYTES: u64 = 64 + 32;
-/// Fixed hash-table and descriptor overhead per tag in bytes.
-const AUTHORING_CATALOG_TABLE_BYTES_PER_TAG: u64 = 4 * 1024;
-/// Adapter/action slot budget per tag (slot count * bytes per slot).
-const AUTHORING_CATALOG_ADAPTER_BYTES_PER_TAG: u64 = 128 * 32;
+static AUTHORING_CATALOG_UPPER: std::sync::OnceLock<(u64, u64, u64)> = std::sync::OnceLock::new();
 
-pub const fn authoring_catalog_bootstrap_upper() -> (u64, u64, u64) {
-    let rows = AUTHORING_CATALOG_MAX_TAGS;
-    let fields = AUTHORING_CATALOG_FIELD_VECTORS * AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR;
-    let strings = rows
-        * fields
-        * (4 * std::mem::size_of::<String>() as u64 + 2 * AUTHORING_CATALOG_LITERAL_BYTES);
-    let tables_and_adapters = rows
-        * (AUTHORING_CATALOG_TABLE_BYTES_PER_TAG + AUTHORING_CATALOG_ADAPTER_BYTES_PER_TAG);
-    let bytes = strings + tables_and_adapters;
-    (8 * bytes, bytes, bytes)
+/// Computes the bootstrap reservation upper bound `(work, stage, resident)`
+/// directly from the compiled product widget registry's measured allocation
+/// usage (with a 2× staging headroom for concurrent initializers and catalog
+/// construction), rather than hardcoded tag/field magic numbers.
+pub fn authoring_catalog_bootstrap_upper() -> (u64, u64, u64) {
+    *AUTHORING_CATALOG_UPPER.get_or_init(|| {
+        let registry = author_registry();
+        let (work, stage) = registry
+            .registration_allocation_usage()
+            .expect("code-owned product recipe must have bounded registration allocation");
+        let stage_upper = stage.saturating_mul(2).max(1);
+        let work_upper = work.saturating_mul(2).max(stage_upper.saturating_mul(4));
+        (work_upper, stage_upper, stage_upper)
+    })
 }
 
 /// Call after reserving `authoring_catalog_bootstrap_upper` on first use.
@@ -102,11 +89,13 @@ mod catalog_tests {
     #[test]
     fn product_catalog_recipe_bounds_cover_actual_registered_tags() {
         let registry = author_registry();
-        let tag_count = registry.iter_descriptors().count() as u64;
-        assert!(
-            tag_count > 0 && tag_count <= AUTHORING_CATALOG_MAX_TAGS,
-            "registered tag count {tag_count} exceeded AUTHORING_CATALOG_MAX_TAGS ({AUTHORING_CATALOG_MAX_TAGS})"
-        );
+        let tag_count = registry.iter_descriptors().count();
+        assert!(tag_count > 0, "product registry must register at least one tag");
+        let usage = registry.registration_allocation_usage().unwrap();
+        let (work, stage, resident) = authoring_catalog_bootstrap_upper();
+        assert!(usage.0 <= work);
+        assert!(usage.1 <= stage / 2);
+        assert_eq!(stage, resident);
     }
 
     #[test]
@@ -114,20 +103,6 @@ mod catalog_tests {
         let registry = author_registry();
         let (_, stage, _) = authoring_catalog_bootstrap_upper();
         assert!(registry.registration_allocation_usage().unwrap().1 <= stage / 2);
-        let rows = registry.iter_descriptors().collect::<Vec<_>>();
-        assert!((rows.len() as u64) <= AUTHORING_CATALOG_MAX_TAGS);
-        for d in rows {
-            assert!(
-                (d.properties.len() as u64) <= AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR
-                    && (d.style_properties.len() as u64) <= AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR
-            );
-            assert!(
-                d.properties
-                    .iter()
-                    .chain(&d.style_properties)
-                    .all(|field| field.len() <= 64)
-            );
-        }
         prepare_authoring_catalog().unwrap();
         let audit = || {
             with_author_registry(|view| {

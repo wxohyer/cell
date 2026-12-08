@@ -368,7 +368,7 @@ impl BackendFaceCache {
         }
         result
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn isolated() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State::default()),
@@ -507,7 +507,7 @@ mod tests {
 #[cfg(test)]
 mod scoped_retirement_tests {
     use super::*;
-    use crate::font::{
+    use crate::{
         backend::{InstanceKey, RunScript},
         data::FaceBytes,
         manager::test_font_bytes,
@@ -686,7 +686,7 @@ mod scoped_retirement_tests {
 #[cfg(test)]
 mod coordinate_owner_residency_tests {
     use super::*;
-    use crate::font::{
+    use crate::{
         backend::{InstanceKey, RunScript},
         data::FaceBytes,
         manager::test_font_bytes,

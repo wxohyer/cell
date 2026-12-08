@@ -3,15 +3,14 @@
 //! 字体模块把字形栅格化到共享灰度图集，并缓存字形在图集中的位置，
 //! 让多个控件可以复用同一套纹理资源。
 
-use crate::texture_state::{TextureState, TextureVersion};
+pub mod texture_state;
+use crate::texture_state::{TextureDirtyRegion, TextureState, TextureVersion};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use math::{Rect, Vec2};
 use thiserror::Error;
-
-use crate::image::TextureDirtyRegion;
 
 mod atlas_api;
 mod atlas_raster;
@@ -36,21 +35,25 @@ use backend::{
     RasterGlyph,
 };
 pub use cache::{BackendCacheResidency, BackendCacheStats};
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use manager::FontSourceRecoveryFixture;
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub use manager::FontSourceRecoveryFixture;
 #[cfg(feature = "math-formula")]
-pub(crate) use manager::MATH_FAMILY;
+#[doc(hidden)]
+pub use manager::MATH_FAMILY;
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
     FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontSourceMemoryStats,
     FontStyle, FontWeight,
 };
 pub use measurement::LogicalMeasurementResidency;
-#[cfg(test)]
-pub(crate) use measurement::MeasuredSourceDiagnostic;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use measurement::MeasuredSourceDiagnostic;
 pub use measurement::MeasurementStamp;
 pub use measurement::author_validation_empty_font_allocation;
-pub(crate) use measurement::{LogicalMeasurementService, MeasuredText};
+#[doc(hidden)]
+pub use measurement::{LogicalMeasurementService, MeasuredGlyph, MeasuredText};
 use measurement::{SharedFontError, backend_error};
 
 #[cfg(test)]
@@ -95,7 +98,8 @@ impl TextLayout {
 
 /// 仅在整个保留布局通过资格校验后创建的同步采样视图。
 /// 重建存储直接复用已完成的 UV Vec；采样视图不逃出当前调用。
-pub(crate) enum LayoutPixelUvView<'a> {
+#[doc(hidden)]
+pub enum LayoutPixelUvView<'a> {
     SameEpoch {
         glyphs: &'a [TextGlyph],
         size: Vec2,
@@ -106,7 +110,8 @@ pub(crate) enum LayoutPixelUvView<'a> {
     },
 }
 impl LayoutPixelUvView<'_> {
-    pub(crate) fn for_each(self, mut output: impl FnMut(&TextGlyph, Vec2, Vec2)) {
+    #[doc(hidden)]
+    pub fn for_each(self, mut output: impl FnMut(&TextGlyph, Vec2, Vec2)) {
         match self {
             Self::SameEpoch { glyphs, size } => {
                 for glyph in glyphs {
@@ -317,7 +322,8 @@ fn finite_non_negative(value: f32) -> f32 {
     }
 }
 
-pub(crate) fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
+#[doc(hidden)]
+pub fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
     if origin == Vec2::ZERO {
         return layout.clone();
     }

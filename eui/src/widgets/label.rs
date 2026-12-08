@@ -213,21 +213,7 @@ impl Label {
 }
 
 pub(crate) fn decimal_places(format: &str) -> Option<usize> {
-    if let Some(percent) = format.rfind('%')
-        && let Some(dot) = format[percent..].find('.')
-    {
-        let tail = &format[percent + dot + 1..];
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 {
-            return tail[..digits].parse().ok();
-        }
-    }
-    let dot = format.rfind('.')?;
-    let digits = format[dot + 1..]
-        .chars()
-        .take_while(|ch| *ch == '0' || *ch == '#')
-        .count();
-    (digits > 0).then_some(digits)
+    eui_declarative::label_format_precision(format)
 }
 
 impl Widget for Label {

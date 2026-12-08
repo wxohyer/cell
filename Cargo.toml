@@ -44,9 +44,10 @@ members = [
     "three_d",
     "three_d_tools",
     "eui",
+    "eui_font",
+    "eui_declarative",
     "eui_components",
     "eui_project",
-    "eui_control",
     "eui_winit",
     "animation",
     "audio",
@@ -126,7 +127,6 @@ cell_storage = { path = "storage" }
 db = { path = "db" }
 cell_core = { path = "core" }
 cell_console = { path = "console" }
-eui_control = { path = "eui_control" }
 anyhow = "1.0.104"
 arboard = { version = "3.6.1", default-features = false }
 accesskit = "0.25.0"
@@ -211,6 +211,8 @@ web-sys = { version = "0.3", features = [
     "WritableStream",
     "Window",
 ] }
+eui_font = { path = "eui_font" }
+eui_declarative = { path = "eui_declarative" }
 eui_winit = { path = "eui_winit" }
 eui_components = { path = "eui_components" }
 
@@ -238,7 +240,19 @@ opt-level = 3
 [profile.dev.package.eui]
 opt-level = 1
 
+[profile.dev.package.eui_font]
+opt-level = 1
+
+[profile.dev.package.eui_declarative]
+opt-level = 1
+
 [profile.web-dev.package.eui]
+opt-level = 2
+
+[profile.web-dev.package.eui_font]
+opt-level = 2
+
+[profile.web-dev.package.eui_declarative]
 opt-level = 2
 
 # 桌面开发构建也需在前台维持火焰固定步的 CPU 预算。
@@ -249,6 +263,12 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.eui]
+opt-level = 0
+
+[profile.test.package.eui_font]
+opt-level = 0
+
+[profile.test.package.eui_declarative]
 opt-level = 0
 
 # Text shaping and outline decoding share the desktop UI frame budget.

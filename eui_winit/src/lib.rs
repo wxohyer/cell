@@ -7,6 +7,7 @@
 mod accessibility;
 mod app;
 mod clipboard;
+pub mod control;
 mod frame_admission;
 mod host_state;
 mod input_trace;
@@ -47,6 +48,7 @@ pub use platform::{
 pub use render::core::frame_resources::{
     FrameDemand, FrameResourceBudget, FrameResourceLimits, FrameResourceStats, GpuReadbackSignal,
 };
+pub use control::UiFrameControl;
 pub use render::{FramePolicy, UiDebugMode, core::device_profile::GpuRequirements};
 #[cfg(target_arch = "wasm32")]
 pub use web_host::{WebHostHandle, run_app, run_multi_window_app, run_web_app};

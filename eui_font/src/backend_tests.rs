@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod hint_compatibility_tests {
     use super::super::*;
-    use crate::font::data::{FaceBytes, FaceData};
+    use crate::data::{FaceBytes, FaceData};
     use skrifa::raw::tables::glyf::Glyph;
 
-    const INTER: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf");
+    const INTER: &[u8] = include_bytes!("../../eui/assets/fonts/inter/Inter-Regular.ttf");
 
     fn inter() -> BackendFace {
         BackendFace::new(FaceData::new(FaceBytes::Static(INTER), 0).unwrap())
@@ -123,10 +123,10 @@ mod hint_compatibility_tests {
     #[test]
     fn inter_compatibility_measure_and_paint_share_bounds_and_keep_budgets() {
         let face = inter();
-        let measured = crate::font::layout::measure(
+        let measured = crate::layout::measure(
             "↺",
             std::slice::from_ref(&face),
-            crate::font::layout::LayoutOptions {
+            crate::layout::LayoutOptions {
                 font_size: 26.0,
                 ..Default::default()
             },
@@ -728,7 +728,7 @@ mod f3_batch_tests {
     }
     fn face_and_glyphs() -> (BackendFace, InstanceKey, Vec<u32>) {
         let source = FaceData::new(
-            FaceBytes::Static(crate::font::manager::test_font_bytes()),
+            FaceBytes::Static(crate::manager::test_font_bytes()),
             0,
         )
         .unwrap();
@@ -889,12 +889,12 @@ mod f3_batch_tests {
         std::fs::create_dir_all(root.parent().unwrap()).unwrap();
         std::fs::create_dir(&root).expect("mutable-font artifact directory must be new");
         let path = root.join("Mutable.ttf");
-        std::fs::write(&path, crate::font::manager::test_font_bytes()).unwrap();
+        std::fs::write(&path, crate::manager::test_font_bytes()).unwrap();
         let load_face = || {
             let mut database = fontdb::Database::new();
             database.load_font_file(&path).unwrap();
             let id = database.faces().next().unwrap().id;
-            BackendFace::new(crate::font::data::system_data(Arc::new(database), id).unwrap())
+            BackendFace::new(crate::data::system_data(Arc::new(database), id).unwrap())
         };
         let face = load_face();
         let key = InstanceKey::new(24.0, &[], true).unwrap();
@@ -1052,7 +1052,7 @@ mod f3_batch_tests {
     #[test]
     fn batch_retains_typed_cvt_compatibility_without_skipping_structure_validation() {
         let source = FaceData::new(
-            FaceBytes::Static(crate::font::manager::test_font_bytes()),
+            FaceBytes::Static(crate::manager::test_font_bytes()),
             0,
         )
         .unwrap();

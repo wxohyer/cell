@@ -62,7 +62,7 @@ use crate::widgets::{
 #[cfg(feature = "time-picker")]
 use crate::widgets::{TimePicker, TimeValue};
 
-use super::document::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES};
+use eui_declarative::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES};
 use super::{
     DeclarativeError, PreparedWidgetStyle, ResolvedStyle, SourceElementKey, StyleSheet,
     StyleSource, UiDocument, UiElement, WidgetStyleAdapter,

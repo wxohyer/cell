@@ -22,7 +22,7 @@ descriptions = []
 color-picker = []
 date-picker = ["dep:chrono"]
 time-picker = ["dep:chrono"]
-math-formula = []
+math-formula = ["eui_font/math-formula"]
 inspector = []
 floating-window = []
 retainer = []
@@ -33,24 +33,19 @@ cell_graphics = { workspace = true }
 cell_icons = { workspace = true }
 animation = { path = "../animation", default-features = false }
 chrono = { workspace = true, optional = true }
+eui_font = { path = "../eui_font" }
+eui_declarative = { path = "../eui_declarative" }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
-skrifa = { workspace = true }
-harfrust = { workspace = true }
-vello_cpu = { workspace = true }
 unicode-segmentation = { workspace = true }
-lru = { workspace = true }
 image = { workspace = true, features = ["png"] }
 input = { path = "../input", default-features = false }
-quick-xml = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 web-time = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-fontdb = { workspace = true }
-
 [dev-dependencies]
+eui_font = { path = "../eui_font", features = ["test-support"] }
 sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

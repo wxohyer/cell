@@ -35,7 +35,9 @@ pub mod declarative;
 /// UI 网格诊断与 DCC 导出。
 pub mod export;
 /// 字体资源与字形缓存。
-pub mod font;
+pub use eui_font as font;
+#[cfg(test)]
+mod font_tests;
 /// 供原生 UI 显示的有界 LaTeX 数学公式。
 #[cfg(feature = "math-formula")]
 pub mod formula;

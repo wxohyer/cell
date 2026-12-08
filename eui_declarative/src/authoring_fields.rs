@@ -2,19 +2,30 @@
 //! and a typed parent Slot are separate sources, even on the same element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AuthoringFieldSources {
-    pub(crate) values: u64,
-    pub(crate) entries: u64,
-    pub(crate) tokens: u64,
-    pub(crate) content: u64,
-    pub(crate) families: u64,
-    pub(crate) format_precision: u64,
-    pub(crate) marks: u64,
-    pub(crate) json: u64,
-    pub(crate) colors: u64,
-    pub(crate) gradient: u64,
+    #[doc(hidden)]
+    pub values: u64,
+    #[doc(hidden)]
+    pub entries: u64,
+    #[doc(hidden)]
+    pub tokens: u64,
+    #[doc(hidden)]
+    pub content: u64,
+    #[doc(hidden)]
+    pub families: u64,
+    #[doc(hidden)]
+    pub format_precision: u64,
+    #[doc(hidden)]
+    pub marks: u64,
+    #[doc(hidden)]
+    pub json: u64,
+    #[doc(hidden)]
+    pub colors: u64,
+    #[doc(hidden)]
+    pub gradient: u64,
 }
 impl AuthoringFieldSources {
-    pub(crate) fn add_value(
+    #[doc(hidden)]
+    pub fn add_value(
         &mut self,
         key: &str,
         bytes: u64,
@@ -46,7 +57,8 @@ impl AuthoringFieldSources {
         *target = target.checked_add(resolved)?;
         Some(())
     }
-    pub(crate) fn plus(self, rhs: Self) -> Option<Self> {
+    #[doc(hidden)]
+    pub fn plus(self, rhs: Self) -> Option<Self> {
         Some(Self {
             values: self.values.checked_add(rhs.values)?,
             entries: self.entries.checked_add(rhs.entries)?,
@@ -60,7 +72,8 @@ impl AuthoringFieldSources {
             gradient: self.gradient.checked_add(rhs.gradient)?,
         })
     }
-    pub(crate) fn times(self, n: u64) -> Option<Self> {
+    #[doc(hidden)]
+    pub fn times(self, n: u64) -> Option<Self> {
         Some(Self {
             values: self.values.checked_mul(n)?,
             entries: self.entries.checked_mul(n)?,
@@ -74,7 +87,8 @@ impl AuthoringFieldSources {
             gradient: self.gradient.checked_mul(n)?,
         })
     }
-    pub(crate) fn unknown(bytes: u64, entries: u64, formatted: bool) -> Option<Self> {
+    #[doc(hidden)]
+    pub fn unknown(bytes: u64, entries: u64, formatted: bool) -> Option<Self> {
         Some(Self {
             // Every unknown category separately takes its full bound.
             values: bytes.checked_mul(7)?,

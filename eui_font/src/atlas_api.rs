@@ -105,7 +105,8 @@ impl FontAtlas {
         self.glyph_rasterizations
     }
     /// 锁存当前候选的字体错误，供后续绘制和宿主整帧失败路径读取。
-    pub(crate) fn record_error(&self, error: FontLoadError) {
+    #[doc(hidden)]
+    pub fn record_error(&self, error: FontLoadError) {
         self.measurement.record_error(error);
     }
 
@@ -204,16 +205,19 @@ impl FontAtlas {
     }
 
     /// 同步管理器目录后克隆共享逻辑测量服务，供测量时避开图集二次借用。
-    pub(crate) fn measurement_service(&mut self) -> LogicalMeasurementService {
+    #[doc(hidden)]
+    pub fn measurement_service(&mut self) -> LogicalMeasurementService {
         self.measurement.sync_catalog(&self.manager);
         self.measurement.clone()
     }
     /// 读取逻辑布局资格戳，不受仅像素裁减或扩容影响。
-    pub(crate) fn measurement_stamp(&self) -> MeasurementStamp {
+    #[doc(hidden)]
+    pub fn measurement_stamp(&self) -> MeasurementStamp {
         self.measurement.measurement_stamp()
     }
     /// 通过唯一逻辑服务测量文本，返回共享不可变几何；不准备位图或写图集。
-    pub(crate) fn try_measure_text_with_request_and_options(
+    #[doc(hidden)]
+    pub fn try_measure_text_with_request_and_options(
         &mut self,
         text: &str,
         font_size: f32,

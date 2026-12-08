@@ -1,7 +1,7 @@
 //! Independent oracles preserve the previous parser/matcher/cascade rules.
-use super::super::{ResolvedStyle, Selector, StyleRule, StyleSource, strip_comments};
+use super::super::{DefaultThemeTokens, ResolvedStyle, Selector, StyleRule, StyleSource, strip_comments};
 use super::*;
-use crate::{UiDocument, style::Theme};
+use crate::UiDocument;
 use std::collections::BTreeMap;
 
 fn old_selector(source: &str) -> Result<Selector, DeclarativeError> {
@@ -135,7 +135,7 @@ fn old_resolve(sheet: &StyleSheet, element: &UiElement) -> Result<ResolvedStyle,
             .into_iter()
             .map(|(k, v)| (k, StyleSource::parse(&v)))
             .collect(),
-        &Theme::default(),
+        &DefaultThemeTokens,
     )
 }
 fn parsed_dump(

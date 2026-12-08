@@ -5,8 +5,10 @@ use std::{collections::BTreeMap, fs, path::Path};
 use quick_xml::{Reader, XmlVersion, events::Event};
 use thiserror::Error;
 
-pub(super) const MAX_DOCUMENT_NODES: usize = 10_000;
-pub(super) const MAX_DOCUMENT_DEPTH: usize = 128;
+#[doc(hidden)]
+pub const MAX_DOCUMENT_NODES: usize = 10_000;
+#[doc(hidden)]
+pub const MAX_DOCUMENT_DEPTH: usize = 128;
 
 /// 声明式 UI 在读取、解析或构建阶段产生的错误。
 #[derive(Debug, Error)]

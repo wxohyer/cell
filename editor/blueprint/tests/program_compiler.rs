@@ -1490,8 +1490,16 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
             .iter()
             .any(|node| node.template == T::FunctionEntry)
     );
-    for node in nodes.iter().take(T::BASIC_ALL.len()) {
-        assert!(node.get("dynamic_pins").is_none());
+    for template in T::BASIC_ALL {
+        let tag = serde_json::to_value(template).unwrap();
+        let node = nodes
+            .iter()
+            .find(|node| node["template"] == tag)
+            .unwrap_or_else(|| panic!("缺少模板 {template:?}"));
+        let expected = template
+            .has_editable_flow_outputs()
+            .then(|| serde_json::to_value(template.pins()).unwrap());
+        assert_eq!(node.get("dynamic_pins"), expected.as_ref(), "{template:?}");
     }
 }
 

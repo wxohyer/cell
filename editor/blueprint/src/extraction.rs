@@ -452,6 +452,28 @@ pub fn extract_selection(
                 "nested calls, imported interfaces and iteration need a transitive semantic proof before extraction",
             ));
         }
+        // 提取器把每个选区出口接到 Return。隐式终止、多次执行及跨次状态
+        // 都需要额外证明，不能把它们直接改写为一次函数返回。
+        if matches!(
+            n.template,
+            NodeTemplate::DoN
+                | NodeTemplate::DoOnce
+                | NodeTemplate::FlipFlop
+                | NodeTemplate::ForLoop
+                | NodeTemplate::ForLoopWithBreak
+                | NodeTemplate::Gate
+                | NodeTemplate::MultiGate
+                | NodeTemplate::Sequence
+                | NodeTemplate::WhileLoop
+        ) || (n.template.is_flow_switch()
+            && matches!(&n.property, NodeProperty::FlowOutputs(layout) if !layout.has_default))
+        {
+            return Err(at(
+                n.id,
+                ExtractionErrorCode::Unsupported,
+                "此流程节点需要保留隐式终止、多次执行或跨次状态，当前无法提取为函数或任务",
+            ));
+        }
         if n.template.has_dynamic_signature() {
             let signature = node_signature(definition, graph, n, &host)
                 .map_err(|e| at(n.id, ExtractionErrorCode::Signature, &e.to_string()))?;

@@ -209,7 +209,7 @@ mod slot_ops;
 mod slot_quotes;
 
 pub use host_quotes::{HostCheckQuote, HostUpper};
-use host_quotes::{fee_locator, initial_binding, sum_upper, visit_new_host_records, zero_upper};
+use host_quotes::{fee_locator, initial_binding, sum_upper, visit_new_host_records};
 pub use slot_ops::SlotEffect;
 use slot_ops::exact;
 pub use slot_quotes::{SlotQuote, first_handler_seed};
@@ -221,3 +221,4 @@ mod tests;
 
 #[path = "attachment_working/sequence_host.rs"]
 mod sequence_host;
+pub use sequence_host::sequence_final_scratch_upper;

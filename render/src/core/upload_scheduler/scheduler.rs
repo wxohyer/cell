@@ -732,7 +732,7 @@ impl UploadScheduler {
     }
 }
 impl Drop for UploadScheduler {
-    pub(super) fn drop(&mut self) {
+    fn drop(&mut self) {
         self.close();
     }
 }

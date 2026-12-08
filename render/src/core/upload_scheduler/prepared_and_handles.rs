@@ -225,7 +225,7 @@ impl PreparedUpload {
             .ok_or(UploadError::Invalid("verified mip size overflow"))?;
         let fingerprint = *verified.fingerprint().as_bytes();
         let format = verified[0].format();
-        let key = super::gpu_texture::texture_key_from_format_fingerprint(format, fingerprint);
+        let key = super::super::gpu_texture::texture_key_from_format_fingerprint(format, fingerprint);
         let mips = verified
             .iter()
             .map(|mip| SourceMip {
@@ -353,7 +353,7 @@ pub struct ReadyUpload {
 impl ReadyUpload {
     pub fn pin_frame(
         &self,
-        pins: &mut super::resource_budget::FramePins,
+        pins: &mut super::super::resource_budget::FramePins,
     ) -> Result<(), ResourceBudgetError> {
         pins.retain_resource(&self.lease)
     }

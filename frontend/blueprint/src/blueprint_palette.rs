@@ -112,6 +112,10 @@ impl BlueprintPalette {
     pub fn new() -> Self {
         Self::default()
     }
+    /// 构造绑定当前共享状态的节点库独立 Widget 实例。
+    pub fn widget(&self) -> eui::WidgetRef {
+        Box::new(Palette::new(self.state.clone()))
+    }
     /// 组合根提供只读目录；替换目录退役旧拖放租约，不改变蓝图文档或作者修订。
     pub fn set_library_catalog(&self, catalog: Vec<LibraryCatalogEntry>) {
         let mut state = self.state.borrow_mut();

@@ -1,0 +1,563 @@
+//! 蓝图目标图切换、节点选择、片段复制、快照保留与文档结果应用。
+
+use super::*;
+
+impl ProjectController {
+    pub fn blueprint_graph_target(&self) -> Option<GraphTarget> {
+        self.current_project_id()
+            .zip(self.active_document().map(|(asset, _)| asset))
+            .and_then(|key| self.blueprint_author.graph_targets.get(&key).copied())
+    }
+    /// View routing only. The owning Adapter validates graph existence and permissions.
+    pub fn select_blueprint_graph_target(&mut self, graph: GraphTarget) -> bool {
+        let Some(key) = self
+            .current_project_id()
+            .zip(self.active_document().map(|(asset, _)| asset))
+        else {
+            return false;
+        };
+        if self.blueprint_graph_target() == Some(graph) {
+            return false;
+        }
+        self.blueprint_author.graph_targets.insert(key, graph);
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.blueprint_author.declaration_projection = self
+                .blueprint_author
+                .snapshot
+                .take()
+                .or(self.blueprint_author.declaration_projection.take());
+        }
+        self.blueprint_author.snapshot = None;
+        self.blueprint_author.attempted = None;
+        self.blueprint_author.selected = None;
+        self.blueprint_author.selected_nodes.clear();
+        self.blueprint_author.created_selection = None;
+        self.blueprint_author.applied_receipt = None;
+        self.blueprint_author.error = None;
+        // The complete key retires presentation. Do not bump the shared dispatch guard:
+        // that would cancel a confirmed write still preparing on the worker.
+        true
+    }
+    #[cfg(all(feature = "memory-authoring-test", test))]
+    pub fn enable_blueprint_session_edits_for_test(&mut self) {
+        self.blueprint_author.session_edits = true;
+        self.blueprint_author.snapshot = None;
+        self.blueprint_author.attempted = None;
+    }
+
+    pub(in crate::project_controller) fn blueprint_author_has_error(&self) -> bool {
+        self.blueprint_author.error.is_some()
+    }
+
+    pub(super) fn blueprint_key(&self) -> Option<(ProjectId, AssetId, u64, Option<GraphTarget>)> {
+        let (asset, kind) = self.active_document()?;
+        if kind != EditorKind::Blueprint
+            && !(matches!(
+                kind,
+                EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
+            ) && (self
+                .blueprint_author
+                .graph_targets
+                .get(&(self.current_project_id()?, asset))
+                .is_some_and(|target| matches!(target, GraphTarget::Definition { .. }))
+                || self
+                    .blueprint_author
+                    .owner_graph_requested
+                    .contains(&(self.current_project_id()?, asset))))
+        {
+            return None;
+        }
+        Some((
+            self.current_project_id()?,
+            asset,
+            self.document_revision?.value(),
+            self.blueprint_graph_target(),
+        ))
+    }
+    pub fn blueprint_snapshot(&self) -> Option<&BlueprintAuthorSnapshot> {
+        let key = self.blueprint_key()?;
+        self.blueprint_author.snapshot.as_deref().filter(|s| {
+            (
+                s.project,
+                s.asset,
+                s.project_revision.value(),
+                Some(s.graph),
+            ) == key
+        })
+    }
+    /// Activate a retained graph without a new author read when the exact
+    /// intervening Scene edits cannot affect its Catalog dependency closure.
+    pub(in crate::project_controller) fn try_rebase_retained_blueprint(
+        &mut self,
+        asset: AssetId,
+        current: &ProjectExplorerSnapshot,
+    ) -> bool {
+        let Some(snapshot) = self.blueprint_author.snapshot.as_ref() else {
+            return false;
+        };
+        if self.blueprint_author.pending_edit || self.blueprint_author.error.is_some() {
+            return false;
+        }
+        let target_revision = ProjectRevision::new(current.generation);
+        if snapshot.project == current.project_id
+            && snapshot.asset == asset
+            && snapshot.project_revision == target_revision
+        {
+            let graph = snapshot.graph;
+            #[cfg(feature = "memory-authoring-test")]
+            if let Some(previous_cursor) = snapshot.edit_cursor {
+                let Some(session) = self.session.as_ref() else {
+                    return false;
+                };
+                let Ok(cursor) = session.edit_cursor() else {
+                    return false;
+                };
+                let metadata = session.session_author_image(
+                    current.project_id,
+                    asset,
+                    target_revision,
+                    cursor,
+                    32 * 1024 * 1024,
+                );
+                let dirty = match metadata {
+                    Ok(image) if image.document.revision == snapshot.document_revision => {
+                        image.document.dirty
+                    }
+                    Err(error)
+                        if error.code() == ProjectSessionErrorCode::Unsupported
+                            && previous_cursor == cursor =>
+                    {
+                        snapshot.dirty
+                    }
+                    _ => {
+                        self.blueprint_author.attempted = None;
+                        self.blueprint_author.read_retry_requested = false;
+                        return false;
+                    }
+                };
+                let retained = Arc::make_mut(
+                    self.blueprint_author
+                        .snapshot
+                        .as_mut()
+                        .expect("retained snapshot"),
+                );
+                retained.edit_cursor = Some(cursor);
+                retained.dirty = dirty;
+                if self.blueprint_author.read_lease
+                    == Some((self.session_binding_generation, Some(previous_cursor)))
+                {
+                    self.blueprint_author.read_lease =
+                        Some((self.session_binding_generation, Some(cursor)));
+                }
+            }
+            self.blueprint_author.attempted =
+                Some((current.project_id, asset, current.generation, Some(graph)));
+            return true;
+        }
+        if snapshot.project != current.project_id
+            || snapshot.asset != asset
+            || snapshot.project_revision.value() > target_revision.value()
+        {
+            return false;
+        }
+        let Some(changed_assets) = self.verified_changed_assets(
+            current.project_id,
+            snapshot.project_revision,
+            target_revision,
+        ) else {
+            return false;
+        };
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Ok(catalog) = session.current_catalog() else {
+            return false;
+        };
+        if catalog.project_id != current.project_id
+            || !session.current_explorer_snapshot().is_ok_and(|latest| {
+                latest.project_id == current.project_id && latest.generation == current.generation
+            })
+            || catalog
+                .assets
+                .get(&asset)
+                .is_none_or(|record| record.id != asset || record.kind != AssetKind::Blueprint)
+            || changed_assets.iter().any(|changed| {
+                catalog
+                    .assets
+                    .get(changed)
+                    .is_none_or(|record| record.id != *changed || record.kind != AssetKind::Scene)
+            })
+            || super::scoped_invalidation::dependent_closure(changed_assets, &catalog.dependencies)
+                .contains(&asset)
+        {
+            return false;
+        }
+        let graph = snapshot.graph;
+        Arc::make_mut(
+            self.blueprint_author
+                .snapshot
+                .as_mut()
+                .expect("checked snapshot"),
+        )
+        .project_revision = target_revision;
+        self.blueprint_author.attempted =
+            Some((current.project_id, asset, current.generation, Some(graph)));
+        true
+    }
+    pub fn blueprint_applied_receipt(
+        &self,
+    ) -> Option<crate::blueprint_actions::BlueprintAppliedReceipt> {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(receipt) = self.blueprint_geometry_receipt() {
+            return Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+                before: receipt.before,
+                after: receipt.after,
+            });
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(receipt) = self.blueprint_content_receipt() {
+            return Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+                before: receipt.before,
+                after: receipt.after,
+            });
+        }
+        let receipt = self.blueprint_author.applied_receipt?;
+        self.blueprint_edit_context()
+            .filter(|current| *current == receipt.after)
+            .map(|_| receipt)
+    }
+    /// Install an exact accepted document edit from its resident author source. A background
+    /// recovery publication and the command ticket are still consumed by CommandCompleted.
+    pub(in crate::project_controller) fn try_apply_document_blueprint_result(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        let Some(source) = self
+            .session
+            .as_ref()
+            .and_then(|source| source.document_session())
+        else {
+            return false;
+        };
+        let Some((project, asset, _, Some(target))) = self.blueprint_key() else {
+            return false;
+        };
+        let Some(snapshot) = self.blueprint_author.snapshot.as_deref() else {
+            return false;
+        };
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset: changed,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+                ..
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset,
+                dirty,
+            },
+        ] = result.diff.changes.as_slice()
+        else {
+            return false;
+        };
+        if result.status != ProjectCommandStatus::AcceptedInSession
+            || result.diff.to_revision != result.revision
+            || result.diff.from_revision != snapshot.project_revision
+            || snapshot.project != project
+            || snapshot.asset != asset
+            || snapshot.graph != target
+            || (*changed, *dirty_asset, *before) != (asset, asset, snapshot.document_revision)
+            || result.diff.from_revision.value().checked_add(1) != Some(result.revision.value())
+        {
+            return false;
+        }
+        let Ok(author) = source.current_open_document(asset) else {
+            return false;
+        };
+        let from = cell_project::ProjectEditCursor {
+            session: author.baseline.session(),
+            seq: result.diff.from_revision.value(),
+        };
+        let to = cell_project::ProjectEditCursor {
+            session: from.session,
+            seq: result.revision.value(),
+        };
+        if author.baseline.project() != project
+            || author.baseline.asset() != asset
+            || author.baseline.project_revision() != result.revision
+            || author.baseline.document_revision() != *after
+            || author.dirty != *dirty
+            || self.blueprint_author.read_lease
+                != Some((self.session_binding_generation, Some(from)))
+        {
+            return false;
+        }
+        let body = cell_project::ProjectDocumentBytes::from_working_state(author.working);
+        let Some(graph) = blueprint_editor::project_working_graph(&body, target) else {
+            return self.reload_accepted_blueprint_owner(result.revision);
+        };
+        if graph.asset() != asset {
+            return false;
+        }
+        let geometry = verified_geometry_patches(snapshot, &graph, &result.diff.changes, *after);
+        let content = if geometry.is_none() {
+            verified_content_patches(snapshot, &graph, &result.diff.changes, *after)
+        } else {
+            None
+        };
+        let before_context = BlueprintEditContext {
+            project,
+            asset,
+            graph: target,
+            project_revision: snapshot.project_revision,
+            document_revision: *before,
+        };
+        // Another consumer may hold an immutable snapshot. Preserve it using COW
+        // after checking the entire affected closure, before writing any fields.
+        let GraphTarget::Definition {
+            graph: graph_id, ..
+        } = target;
+        if source.current_revision().ok() != Some(result.revision) {
+            return false;
+        }
+        if geometry.is_none() && content.is_none()
+            || content.as_ref().is_some_and(|patches| {
+                snapshot
+                    .author_definition
+                    .as_ref()
+                    .is_some_and(|definition| {
+                        definition.graph(graph_id).is_none_or(|data| {
+                            patches
+                                .iter()
+                                .any(|patch| !data.nodes.iter().any(|node| node.id == patch.id))
+                        })
+                    })
+            })
+        {
+            return self.reload_accepted_blueprint_owner(result.revision);
+        }
+        let snapshot = Arc::make_mut(
+            self.blueprint_author
+                .snapshot
+                .as_mut()
+                .expect("checked snapshot"),
+        );
+        if let Some((nodes, groups)) = geometry {
+            apply_geometry_patches(Arc::make_mut(&mut snapshot.document), &nodes, &groups);
+        } else if let Some(nodes) = content {
+            let document = Arc::make_mut(&mut snapshot.document);
+            for patch in &nodes {
+                patch.apply(document.node_mut(patch.id).expect("verified node"));
+            }
+            if let Some(definition) = &mut snapshot.author_definition {
+                let GraphTarget::Definition { graph: id, .. } = target;
+                let data = &mut Arc::make_mut(definition)
+                    .graphs
+                    .iter_mut()
+                    .find(|item| item.id == id)
+                    .expect("installed definition graph")
+                    .data;
+                for patch in &nodes {
+                    let node = data
+                        .nodes
+                        .iter_mut()
+                        .find(|item| item.id == patch.id)
+                        .expect("installed definition node");
+                    if let Some((_, value)) = &patch.title {
+                        node.title.clone_from(value);
+                    }
+                    if let Some((_, value)) = patch.enabled {
+                        node.enabled = value;
+                    }
+                    if let Some((_, value)) = &patch.property {
+                        node.property.clone_from(value);
+                    }
+                }
+            }
+        } else {
+            return false;
+        }
+        snapshot.project_revision = result.revision;
+        snapshot.document_revision = *after;
+        snapshot.dirty = author.dirty;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            snapshot.edit_cursor = Some(to);
+        }
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
+        self.blueprint_author.applied_receipt =
+            Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+                before: before_context,
+                after: BlueprintEditContext {
+                    project_revision: result.revision,
+                    document_revision: *after,
+                    ..before_context
+                },
+            });
+        self.blueprint_author.attempted =
+            Some((project, asset, result.revision.value(), Some(target)));
+        self.document_revision = Some(result.revision);
+        self.blueprint_author.error = None;
+        true
+    }
+
+    /// SaveAll advances the project sequence while preserving the author document revision.
+    /// Keep the installed body and selection only when the same authorized view certifies
+    /// that exact edge. The ordinary completion still consumes the publication and ticket.
+    pub(in crate::project_controller) fn retain_document_blueprint_after_save(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) {
+        use cell_project::ProjectChange;
+        if result.status != ProjectCommandStatus::Applied
+            || result.diff.to_revision != result.revision
+            || result.diff.from_revision.value().checked_add(1) != Some(result.revision.value())
+            || result.diff.changes.is_empty()
+            || !result.diff.changes.iter().all(|change| {
+                matches!(
+                    change,
+                    ProjectChange::SettingsSavedSelectionChanged { .. }
+                        | ProjectChange::ResourceSavedSelectionChanged { .. }
+                        | ProjectChange::AssetRevisionChanged { .. }
+                        | ProjectChange::WorkingCopyChanged { dirty: false, .. }
+                )
+            })
+        {
+            return;
+        }
+        let Some((project, asset, _, Some(graph))) = self.blueprint_key() else {
+            return;
+        };
+        let Some(snapshot) = self.blueprint_author.snapshot.as_mut() else {
+            return;
+        };
+        let Some(source) = self.session.as_ref().and_then(|s| s.document_session()) else {
+            return;
+        };
+        let Ok(author) = source.current_open_document(asset) else {
+            return;
+        };
+        let from = cell_project::ProjectEditCursor {
+            session: author.baseline.session(),
+            seq: result.diff.from_revision.value(),
+        };
+        if (snapshot.project, snapshot.asset, snapshot.graph) != (project, asset, graph)
+            || snapshot.project_revision != result.diff.from_revision
+            || author.baseline.project() != project
+            || author.baseline.asset() != asset
+            || author.baseline.project_revision() != result.revision
+            || author.baseline.document_revision() != snapshot.document_revision
+            || author.dirty
+            || self.blueprint_author.read_lease
+                != Some((self.session_binding_generation, Some(from)))
+            || source.current_revision().ok() != Some(result.revision)
+        {
+            return;
+        }
+        let to = cell_project::ProjectEditCursor {
+            seq: result.revision.value(),
+            ..from
+        };
+        let snapshot = Arc::make_mut(snapshot);
+        snapshot.project_revision = result.revision;
+        snapshot.dirty = false;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            snapshot.edit_cursor = Some(to);
+        }
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
+        self.blueprint_author.attempted =
+            Some((project, asset, result.revision.value(), Some(graph)));
+    }
+
+    /// Only reached after matching the resident project, session, graph and exact version
+    /// edge. Retain selection IDs while the new graph is read. Loaded checks each ID
+    /// on that graph; no command or stale view becomes authorized during the read.
+    pub(super) fn reload_accepted_blueprint_owner(&mut self, revision: ProjectRevision) -> bool {
+        self.document_revision = Some(revision);
+        self.blueprint_author.attempted = None;
+        self.blueprint_author.applied_receipt = None;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.blueprint_author.declaration_projection = None;
+            self.blueprint_author.root_lease = None;
+            self.blueprint_author.geometry_receipt = None;
+            self.blueprint_author.content_receipt = None;
+            self.blueprint_author.accepted_presentation = None;
+            self.blueprint_author.full_declaration_read = true;
+        }
+        true
+    }
+    pub fn blueprint_selected_node(&self) -> Option<NodeId> {
+        self.blueprint_snapshot()
+            .and(self.blueprint_author.selected)
+    }
+    pub fn blueprint_select_node(&mut self, node: Option<NodeId>) -> ProjectControllerOutcome {
+        self.blueprint_select_nodes(node.into_iter().collect(), node)
+    }
+    pub fn blueprint_selected_nodes(&self) -> Vec<NodeId> {
+        self.blueprint_snapshot()
+            .map(|_| self.blueprint_author.selected_nodes.clone())
+            .unwrap_or_default()
+    }
+    pub fn blueprint_select_nodes(
+        &mut self,
+        mut nodes: Vec<NodeId>,
+        primary: Option<NodeId>,
+    ) -> ProjectControllerOutcome {
+        if self.author_surface_suspended() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "蓝图作者表面当前未激活",
+            );
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        if nodes.iter().any(|id| {
+            !self
+                .blueprint_snapshot()
+                .is_some_and(|s| s.document.node(*id).is_some())
+        }) {
+            return outcome("蓝图节点已不可用");
+        }
+        self.blueprint_author.selected = primary
+            .filter(|id| nodes.contains(id))
+            .or_else(|| nodes.last().copied());
+        self.blueprint_author.selected_nodes = nodes;
+        self.blueprint_author.created_selection = None;
+        outcome("已选择蓝图节点")
+    }
+    /// Immutable author fragment; copying also works in an authorized read-only session.
+    pub fn blueprint_copy_fragment(&self, nodes: &[NodeId]) -> Result<String, String> {
+        let snapshot = self.blueprint_snapshot().ok_or("蓝图作者文档尚未加载")?;
+        blueprint_editor::copy_blueprint_fragment_with_context(
+            &snapshot.document,
+            snapshot
+                .author_definition
+                .as_ref()
+                .map_or(&[], |definition| definition.library_imports.as_slice()),
+            nodes,
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub fn blueprint_status(&self) -> String {
+        if self.blueprint_key().is_none() {
+            return "从 Projects 打开 Blueprint 资源".into();
+        }
+        if self.blueprint_author.attempted == self.blueprint_key()
+            && let Some(error) = &self.blueprint_author.error
+        {
+            return error.clone();
+        }
+        match self.blueprint_snapshot() {
+            Some(s) => format!(
+                "{} 个节点 · {} 条连接{}",
+                s.document.nodes.len(),
+                s.document.connections.len(),
+                if s.dirty { " · 未保存" } else { "" }
+            ),
+            None => "正在读取 Blueprint…".into(),
+        }
+    }
+}

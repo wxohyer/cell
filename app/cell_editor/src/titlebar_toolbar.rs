@@ -982,7 +982,7 @@ fn shorten(text: &str, width: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{SemanticsAction, SemanticsActionRequest, UiRuntime, UiScene};
+    use eui::{BoundedSemanticsWidget, SemanticsAction, SemanticsActionRequest, UiRuntime, UiScene};
 
     fn zoom_model() -> ToolbarModel {
         let mut model = model(0);

@@ -184,7 +184,7 @@ impl eui::WidgetSurface for RecoveryLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{ApplicationLayerHost, Button, Modal, UiInput, UiScene};
+    use eui::{ApplicationLayerHost, Button, Modal, UiInput, UiScene, WidgetExt};
 
     #[test]
     fn declarative_global_overlays_accept_registered_recovery_layer() {
@@ -222,7 +222,7 @@ mod tests {
                 let mut hidden = Modal::new(Box::new(Button::new("Hidden")));
                 hidden.set_visible(false);
                 layer.install_root(Box::new(hidden)).unwrap();
-                assert!(layer.overlay_descriptor().is_none());
+                assert!((layer as &dyn Widget).overlay_descriptor().is_none());
                 assert_eq!(layer.visibility(), WidgetVisibility::Collapsed);
             })
             .unwrap();

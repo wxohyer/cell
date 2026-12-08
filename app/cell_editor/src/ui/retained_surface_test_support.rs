@@ -1,5 +1,5 @@
 //! Shared regression exercise for App's two retained author-surface adapters.
-use eui::{PointerState, UiInput, Widget, WidgetId, WidgetInvalidation, WidgetRef};
+use eui::{PointerState, UiInput, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetSurface};
 use math::{Rect, Vec2};
 use std::{cell::Cell, rc::Rc};
 struct Probe {

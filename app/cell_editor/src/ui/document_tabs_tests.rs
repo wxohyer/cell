@@ -4,7 +4,7 @@ use crate::{
     command::ProjectSelection, editor_registry::EditorKind,
     project_controller::ProjectAssetTemplate,
 };
-use eui::{TabView, UiAction, Widget};
+use eui::{TabView, UiAction, Widget, WidgetSurface};
 use eui_winit::PlatformKind;
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);

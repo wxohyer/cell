@@ -6,17 +6,54 @@ pub fn trial_definition(
     graph: GraphId,
     selected: Option<NodeId>,
 ) -> Result<BlueprintDefinition, ProgramCompileError> {
+    entry_closure(definition, graph, selected, false)
+}
+
+pub fn graph_run_definition(
+    definition: &BlueprintDefinition,
+    graph: GraphId,
+    selected: Option<NodeId>,
+) -> Result<BlueprintDefinition, ProgramCompileError> {
+    entry_closure(definition, graph, selected, true)
+}
+
+fn entry_closure(
+    definition: &BlueprintDefinition,
+    graph: GraphId,
+    selected: Option<NodeId>,
+    allow_input: bool,
+) -> Result<BlueprintDefinition, ProgramCompileError> {
     // Preserve author identity, signature and budget checks, but leave executable
     // completeness to the entry closure rather than unrelated function drafts.
     definition
         .validate(DefinitionLimits::default())
         .map_err(|e| error(e.to_string()))?;
-    let mut entries = BTreeSet::new();
+    let enabled = definition
+        .graph(graph)
+        .into_iter()
+        .flat_map(|data| &data.nodes)
+        .filter(|node| node.enabled)
+        .map(|node| node.id)
+        .collect::<BTreeSet<_>>();
+    let interactive = allow_input
+        && definition.handlers.iter().any(|handler| {
+            handler.graph == graph
+                && BlueprintInputEvent::from_host_event(&handler.host_event).is_some()
+                && enabled.contains(&handler.entry)
+        });
     let handlers: Vec<_> = definition
         .handlers
         .iter()
         .filter(|handler| handler.graph == graph)
-        .filter(|handler| selected.is_none_or(|node| handler.entry == node))
+        .filter(|handler| {
+            if interactive {
+                (handler.host_event == "blueprint.ready"
+                    || BlueprintInputEvent::from_host_event(&handler.host_event).is_some())
+                    && enabled.contains(&handler.entry)
+            } else {
+                selected.is_none_or(|node| handler.entry == node)
+            }
+        })
         .filter(|handler| {
             definition
                 .events
@@ -26,10 +63,11 @@ pub fn trial_definition(
         })
         .cloned()
         .collect();
-    for handler in &handlers {
-        entries.insert(handler.entry);
-    }
-    if entries.len() != 1 {
+    let entries = handlers
+        .iter()
+        .map(|handler| handler.entry)
+        .collect::<BTreeSet<_>>();
+    if !interactive && entries.len() != 1 {
         return Err(error(
             "请选择一个零参数事件入口进行试跑；带参数事件请通过实际界面交互触发",
         ));

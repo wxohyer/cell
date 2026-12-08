@@ -1,6 +1,6 @@
 //! 精简的单值下拉选择器。
 //!
-//! 核心只负责稳定选项、单选、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
+//! 核心只负责稳定选项、单选、滚动、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
 //! `SelectOption` 和弹层协议之上扩展，不进入当前最小契约。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -92,6 +92,9 @@ pub struct Select {
     allow_clear: bool,
     show_search: bool,
     search_query: String,
+    popup_row_limit: Option<usize>,
+    first_visible_row: usize,
+    visible_rows: usize,
     highlighted: Option<usize>,
     hovered: Option<usize>,
     pointer_down: bool,
@@ -196,6 +199,9 @@ impl Select {
             allow_clear: false,
             show_search: false,
             search_query: String::new(),
+            popup_row_limit: None,
+            first_visible_row: 0,
+            visible_rows: 0,
             highlighted: None,
             hovered: None,
             pointer_down: false,
@@ -233,7 +239,8 @@ impl Select {
                 .iter()
                 .position(|option| option.value == value && !option.disabled)
         });
-        self.refresh_filtered_geometry();
+        self.update_popup_bounds();
+        self.reveal_highlight();
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -312,7 +319,7 @@ impl Select {
             if !show_search {
                 self.search_query.clear();
             }
-            self.refresh_filtered_geometry();
+            self.update_popup_bounds();
             self.dirty = true;
         }
     }
@@ -320,6 +327,22 @@ impl Select {
     /// 查询是否启用弹层搜索。
     pub fn show_search(&self) -> bool {
         self.show_search
+    }
+
+    /// Limit the number of rows shown at once and enable scrolling in the popup.
+    pub fn set_popup_row_limit(&mut self, limit: Option<usize>) {
+        let limit = limit.map(|rows| rows.max(1));
+        if self.popup_row_limit != limit {
+            self.popup_row_limit = limit;
+            self.first_visible_row = 0;
+            self.update_popup_bounds();
+            self.reveal_highlight();
+            self.dirty = true;
+        }
+    }
+
+    pub fn popup_row_limit(&self) -> Option<usize> {
+        self.popup_row_limit
     }
 
     /// 返回当前弹层搜索文本。
@@ -338,6 +361,7 @@ impl Select {
         if self.open != open {
             self.open = open;
             self.hovered = None;
+            self.first_visible_row = 0;
             if open {
                 self.highlighted = self
                     .selected
@@ -350,6 +374,7 @@ impl Select {
             // 关闭会清空弹层边界；重新打开时即使外围视口未变，
             // 也必须恢复锚点和范围。
             self.update_popup_bounds();
+            self.reveal_highlight();
             self.dirty = true;
         }
     }
@@ -373,6 +398,7 @@ impl Select {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
             self.update_popup_bounds();
+            self.reveal_highlight();
         }
     }
 
@@ -415,36 +441,51 @@ impl Select {
             self.option_bounds.clear();
             return;
         }
-        let row_count = self.filtered_indices().len().max(1);
+        let indices = self.filtered_indices();
+        let row_count = indices.len().max(1);
         let width = self.style.popup_width.max(self.field_bounds.width());
-        let height = self.style.popup_padding.y * 2.0 + self.style.option_height * row_count as f32;
+        let padding = self.style.popup_padding.y * 2.0;
+        let row_height = self.style.option_height;
+        let mut rows = row_count.min(self.popup_row_limit.unwrap_or(row_count));
         let mut min = Vec2::new(
             self.field_bounds.min.x,
             self.field_bounds.max.y + self.style.popup_gap,
         );
         if let Some(viewport) = self.available_bounds {
-            if min.y + height > viewport.max.y
-                && self.field_bounds.min.y - self.style.popup_gap - height >= viewport.min.y
-            {
-                min.y = self.field_bounds.min.y - self.style.popup_gap - height;
+            let above_edge = self.field_bounds.min.y - self.style.popup_gap;
+            let above = above_edge - viewport.min.y;
+            let below = viewport.max.y - min.y;
+            let desired = padding + row_height * rows as f32;
+            let opens_up = desired > below
+                && (desired <= above || self.popup_row_limit.is_some() && above > below);
+            if self.popup_row_limit.is_some() {
+                let space = if opens_up { above } else { below };
+                rows = rows.min(((space - padding) / row_height).floor().max(1.0) as usize);
+            }
+            if opens_up {
+                min.y = above_edge - (padding + row_height * rows as f32);
             }
             min.x = min
                 .x
                 .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
         }
+        self.visible_rows = rows;
+        let height = padding + row_height * rows as f32;
         self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
-        self.refresh_filtered_geometry();
+        self.refresh_filtered_geometry(&indices);
     }
 
-    fn refresh_filtered_geometry(&mut self) {
-        if !self.open {
-            self.option_bounds.clear();
-            return;
-        }
-        let indices = self.filtered_indices();
+    fn refresh_filtered_geometry(&mut self, indices: &[usize]) {
+        self.first_visible_row = self
+            .first_visible_row
+            .min(indices.len().saturating_sub(self.visible_rows));
         self.option_bounds.clear();
         let mut y = self.popup_bounds.min.y + self.style.popup_padding.y;
-        for index in indices {
+        for &index in indices
+            .iter()
+            .skip(self.first_visible_row)
+            .take(self.visible_rows)
+        {
             let rect = Rect::from_min_max(
                 Vec2::new(self.popup_bounds.min.x + self.style.popup_padding.x, y),
                 Vec2::new(
@@ -455,6 +496,54 @@ impl Select {
             self.option_bounds.push((index, rect));
             y += self.style.option_height;
         }
+    }
+
+    fn reveal_highlight(&mut self) {
+        if self.popup_row_limit.is_none() || !self.open {
+            return;
+        }
+        let indices = self.filtered_indices();
+        if let Some(row) = self
+            .highlighted
+            .and_then(|index| indices.iter().position(|&i| i == index))
+        {
+            self.first_visible_row = self
+                .first_visible_row
+                .clamp((row + 1).saturating_sub(self.visible_rows), row);
+            self.refresh_filtered_geometry(&indices);
+        }
+    }
+
+    fn scroll_popup(&mut self, position: Vec2, delta: f32) -> bool {
+        if self.popup_row_limit.is_none()
+            || !self.open
+            || !delta.is_finite()
+            || delta == 0.0
+            || !rect_contains(self.popup_bounds, position)
+        {
+            return false;
+        }
+        let indices = self.filtered_indices();
+        if indices.len() <= self.visible_rows {
+            return false;
+        }
+        let step = (delta.abs() / self.style.option_height).ceil() as usize;
+        let next = if delta > 0.0 {
+            self.first_visible_row.saturating_sub(step)
+        } else {
+            self.first_visible_row
+                .saturating_add(step)
+                .min(indices.len() - self.visible_rows)
+        };
+        if next == self.first_visible_row {
+            return false;
+        }
+        self.first_visible_row = next;
+        self.refresh_filtered_geometry(&indices);
+        self.hovered = self.hit_option(position);
+        self.highlighted = self.hovered.filter(|&index| !self.options[index].disabled);
+        self.dirty = true;
+        true
     }
 
     fn hit_option(&self, position: Vec2) -> Option<usize> {
@@ -480,6 +569,7 @@ impl Select {
         if self.search_query == before {
             return false;
         }
+        self.first_visible_row = 0;
         self.update_popup_bounds();
         self.highlighted = self.first_visible_enabled();
         self.dirty = true;
@@ -531,6 +621,7 @@ impl Select {
         };
         if self.highlighted != next {
             self.highlighted = next;
+            self.reveal_highlight();
             self.dirty = true;
         }
     }
@@ -671,6 +762,14 @@ impl Widget for Select {
     }
 
     fn handle_event(&mut self, ctx: &mut super::widget::EventContext<'_>, event: &super::widget::UiEvent) {
+        if ctx.phase() == super::widget::UiEventPhase::Target
+            && let super::widget::UiEventKind::Wheel(wheel) = &event.kind
+            && self.scroll_popup(wheel.position, wheel.delta.y)
+        {
+            ctx.request_paint();
+            ctx.stop_propagation();
+            return;
+        }
         if ctx.phase() == super::widget::UiEventPhase::Target
             && let Some(interaction) =
                 EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())

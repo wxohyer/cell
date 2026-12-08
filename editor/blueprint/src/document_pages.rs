@@ -39,6 +39,8 @@ const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
     "blueprint.node_create",
+    "blueprint.key_event_create",
+    "blueprint.key_event_set_input",
     "blueprint.node_delete",
     "blueprint.nodes_delete",
     "blueprint.node_move",
@@ -630,6 +632,7 @@ fn edit_event_declarations(
         .inline_definition_mut()
         .ok_or_else(|| invalid("Program shell is missing its inline definition"))?;
     if definition.id != before.id()
+        || definition.main_event_graph != before.main_event_graph()
         || !definition.events.iter().eq(before.events())
         || !definition.handlers.iter().eq(before.handlers())
     {
@@ -637,11 +640,13 @@ fn edit_event_declarations(
             "Program shell declarations differ from author state",
         ));
     }
-    if definition.events.iter().eq(after.events())
+    if definition.main_event_graph == after.main_event_graph()
+        && definition.events.iter().eq(after.events())
         && definition.handlers.iter().eq(after.handlers())
     {
         return Ok(());
     }
+    definition.main_event_graph = after.main_event_graph();
     definition.events = after.events().cloned().collect();
     definition.handlers = after.handlers().cloned().collect();
     splices.push(ProjectDocumentPageSplice {

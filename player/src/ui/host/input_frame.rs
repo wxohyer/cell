@@ -54,6 +54,7 @@ impl RuntimeUiHost {
             }],
             input,
             None,
+            None,
             |_| RuntimeUiInputDisposition::default(),
         )?;
         Ok(batch.frames.remove(0).1)
@@ -86,6 +87,38 @@ impl RuntimeUiHost {
         session: &mut RunSession,
         regions: &[(OwnerHandle, math::Rect, bool)],
         input: &input::UiInputFrame,
+        observer: impl FnMut(RuntimeUiInputStep<'_>) -> RuntimeUiInputDisposition,
+    ) -> Result<RuntimeUiInputBatch> {
+        self.update_window_regions(session, regions, input, None, observer)
+    }
+
+    pub fn update_application_input_frame(
+        &mut self,
+        session: &mut RunSession,
+        regions: &[(OwnerHandle, math::Rect, bool)],
+        input: &input::UiInputFrame,
+        blueprint_input: &mut crate::blueprint_input::BlueprintInputRoutes,
+        bounds: math::Rect,
+        observer: impl FnMut(RuntimeUiInputStep<'_>) -> RuntimeUiInputDisposition,
+    ) -> Result<RuntimeUiInputBatch> {
+        self.update_window_regions(
+            session,
+            regions,
+            input,
+            Some((blueprint_input, bounds)),
+            observer,
+        )
+    }
+
+    fn update_window_regions(
+        &mut self,
+        session: &mut RunSession,
+        regions: &[(OwnerHandle, math::Rect, bool)],
+        input: &input::UiInputFrame,
+        blueprint_input: Option<(
+            &mut crate::blueprint_input::BlueprintInputRoutes,
+            math::Rect,
+        )>,
         observer: impl FnMut(RuntimeUiInputStep<'_>) -> RuntimeUiInputDisposition,
     ) -> Result<RuntimeUiInputBatch> {
         if regions.len() > self.limits.instances {
@@ -122,7 +155,7 @@ impl RuntimeUiHost {
             });
         }
         self.append_world_regions(&mut normalized);
-        self.update_canonical_regions(session, normalized, input, None, observer)
+        self.update_canonical_regions(session, normalized, input, None, blueprint_input, observer)
     }
 
     /// A single active spatial pointer uses the same ordered keyboard, clipboard,
@@ -140,9 +173,14 @@ impl RuntimeUiHost {
         }
         let mut regions = Vec::new();
         self.append_world_regions(&mut regions);
-        self.update_canonical_regions(session, regions, input, Some((rays, idle_ray)), |_| {
-            RuntimeUiInputDisposition::default()
-        })
+        self.update_canonical_regions(
+            session,
+            regions,
+            input,
+            Some((rays, idle_ray)),
+            None,
+            |_| RuntimeUiInputDisposition::default(),
+        )
     }
 
     fn append_world_regions(&self, regions: &mut Vec<FrameRegion>) {
@@ -293,6 +331,10 @@ impl RuntimeUiHost {
             &[Option<cell_3d::picking::PickRay>],
             Option<cell_3d::picking::PickRay>,
         )>,
+        mut blueprint_input: Option<(
+            &mut crate::blueprint_input::BlueprintInputRoutes,
+            math::Rect,
+        )>,
         mut observer: impl FnMut(RuntimeUiInputStep<'_>) -> RuntimeUiInputDisposition,
     ) -> Result<RuntimeUiInputBatch> {
         if input.events().len() > 4096 {
@@ -425,7 +467,36 @@ impl RuntimeUiHost {
                             .get(r)
                             .is_some_and(|(a, b)| *a || *b)
                 });
-                let decision = observer(RuntimeUiInputStep {
+                let mut blueprint_consumed = false;
+                if let Some((routes, bounds)) = blueprint_input.as_mut()
+                    && !routes.is_empty()
+                {
+                    routes.synchronize_focus(self.canonical_window_focused, !keyboard_blocked);
+                    if self.canonical_window_focused
+                        && let Some(event) = raw
+                    {
+                        let available = match event.kind {
+                            input::UiInputEventKind::Key { .. } => !keyboard_blocked,
+                            input::UiInputEventKind::PointerButton { .. } => {
+                                !pointer_blocked
+                                    && !captured
+                                    && point.is_some_and(|point| inside_region(*bounds, point))
+                            }
+                            _ => false,
+                        };
+                        match routes.route(session, event, available) {
+                            Ok(consumed) => blueprint_consumed = consumed,
+                            Err(error) => routes.report_failure(session, &error),
+                        }
+                    }
+                }
+                let decision = if blueprint_consumed {
+                    RuntimeUiInputDisposition {
+                        consumed: true,
+                        ..Default::default()
+                    }
+                } else {
+                    observer(RuntimeUiInputStep {
                     index,
                     event: raw,
                     events: &view,
@@ -434,7 +505,8 @@ impl RuntimeUiHost {
                     ui_wheel_blocked: wheel_blocked,
                     ui_keyboard_blocked: keyboard_blocked,
                     ui_pointer_captured: captured,
-                });
+                    })
+                };
                 if eui::input_diagnostics::enabled() && raw.is_some() {
                     eui::input_diagnostics::emit(
                         "runtime_route",
@@ -494,7 +566,15 @@ impl RuntimeUiHost {
                 let Some(raw) = raw else {
                     break;
                 };
-                if decision.consumed {
+                if decision.consumed
+                    || matches!(
+                        raw.kind,
+                        input::UiInputEventKind::PointerButton {
+                            button: input::UiPointerButton::Middle,
+                            ..
+                        }
+                    )
+                {
                     continue;
                 }
                 if matches!(
@@ -726,6 +806,7 @@ impl RuntimeUiHost {
                 let held = match button {
                     B::Primary => captured.0,
                     B::Secondary => captured.1,
+                    B::Middle => return None,
                 };
                 if !inside && (*pressed || !held) {
                     return None;
@@ -734,6 +815,7 @@ impl RuntimeUiHost {
                 match button {
                     B::Primary => state.0 = *pressed,
                     B::Secondary => state.1 = *pressed,
+                    B::Middle => return None,
                 }
                 if !state.0 && !state.1 {
                     self.canonical_region_capture.remove(&root);
@@ -842,6 +924,7 @@ pub(super) fn observer_events(raw: Option<&input::UiInputEvent>) -> Vec<UiEventK
             match button {
                 input::UiPointerButton::Primary => eui::PointerButton::Primary,
                 input::UiPointerButton::Secondary => eui::PointerButton::Secondary,
+                input::UiPointerButton::Middle => return events,
             },
         )),
         _ => None,

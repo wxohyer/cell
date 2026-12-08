@@ -473,6 +473,9 @@ impl Working {
         delta: &serde_json::Value,
         reverse: bool,
     ) -> Result<Self, ProjectCommandError> {
+        if delta.get("definition_declarations").is_some() {
+            return self.transition_program_declaration_batch(delta, reverse);
+        }
         if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
             return Err(invalid("no-op proof cannot be replayed"));
         }
@@ -536,6 +539,14 @@ impl Working {
         context: Option<&cell_project::ProjectDomainPrepareContext>,
         candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.key_event_create" | "blueprint.key_event_set_input"
+        ) {
+            return self
+                .prepare_program_input_event(asset, revision, request, context, candidate)
+                .map(Some);
+        }
         if matches!(
             request.operation.as_str(),
             "blueprint.node_create" | "blueprint.library_call_create"
@@ -635,6 +646,16 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.key_event_set_input" {
+            if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
+                return Ok(false);
+            }
+            let verified =
+                self.prepare_program_input_event(asset, revision, request, None, None)?;
+            return Ok(verified.diff.changes.is_empty()
+                && verified.reverse_diff.changes.is_empty()
+                && exact_json_eq(&verified.delta, &prepared.delta));
+        }
         if request.operation.as_str() == "blueprint.property_set"
             && (self.indexed_definition()
                 || crate::project_adapter::argument_text(request, "blueprint.property_name")

@@ -233,6 +233,16 @@ pub(super) fn choice_values(
         });
     }
     match field {
+        Field::InputKey if ctx.input_event(node).is_some() => {
+            result.extend(
+                crate::BlueprintInput::ALL
+                    .iter()
+                    .map(|input| ReferenceChoice {
+                        label: input.label().into(),
+                        value: V::Text(input.id().into()),
+                    }),
+            );
+        }
         Field::LibraryContext => {
             if library_choice_context(node, ctx)
                 .is_ok_and(|(_, _, spec, _)| spec.host_context.is_some())
@@ -616,6 +626,9 @@ pub fn field_value(
         return None;
     }
     match field {
+        Field::InputKey => ChoiceContext::from(ctx)
+            .input_event(node)
+            .map(|binding| V::Text(binding.input.id().into())),
         Field::LibraryContext => library_context(node, ctx).ok().map(|(call, _, _, _)| {
             call.context_target
                 .map(|target| match target {
@@ -760,6 +773,12 @@ pub fn parse_typed_field(
 ) -> Result<BlueprintEditKind, String> {
     if !choices(node, field, ctx).iter().any(|c| &c.value == value) {
         return Err("选项已失效或属于另一份定义".into());
+    }
+    if let (Field::InputKey, cell_semantics::SemanticValue::Text(input)) = (field, value) {
+        return Ok(BlueprintEditKind::SetKeyEventInput {
+            node: node.id,
+            input: crate::BlueprintInput::from_id(input).ok_or("未知键鼠输入")?,
+        });
     }
     if field == Field::LibraryContext {
         let (call, _, _, _) = library_context(node, ctx)?;

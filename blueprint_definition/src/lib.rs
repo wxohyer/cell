@@ -12,6 +12,7 @@ pub mod work_observation;
 pub use work_observation::{
     DefinitionWorkCapture, DefinitionWorkSnapshot, start_definition_work_capture,
 };
+mod host_input;
 mod host_operation;
 mod library_call;
 mod presentation;
@@ -29,6 +30,7 @@ pub use controlled_types::*;
 pub use data::*;
 pub use default_source::*;
 pub use function_library::{HostContextObjectKind, HostContextSpec};
+pub use host_input::*;
 pub use host_operation::*;
 pub use library_call::*;
 pub use presentation::*;

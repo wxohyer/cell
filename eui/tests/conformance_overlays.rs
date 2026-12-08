@@ -107,6 +107,63 @@ fn select_trigger_toggles_once_and_its_outside_click_does_not_activate_the_backg
 }
 
 #[test]
+fn limited_select_popup_fits_the_viewport_and_scrolls_to_a_clickable_option() {
+    let mut select = Select::new((1..=30).map(|row| row.to_string()).collect());
+    select.set_popup_row_limit(Some(16));
+    let id = select.id();
+    let mut runtime = UiRuntime::new(UiScene::new(select));
+    runtime.update(SIZE);
+    let trigger = center(runtime.scene(), id);
+    let mut input = UiInputCollector::default();
+    let opened = click(&mut runtime, &mut input, trigger);
+    assert_eq!(action_kinds(&opened, id), vec![UiActionKind::Opened]);
+    let popup = runtime
+        .scene()
+        .with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Select>()
+                .unwrap()
+                .popup_bounds()
+                .unwrap()
+        })
+        .unwrap();
+    assert!(popup.max.y <= SIZE.y);
+
+    let tree = runtime.scene().semantics_tree().unwrap();
+    let initial = &tree.find(id).unwrap().children;
+    assert!(initial.len() < 16);
+    assert_eq!(initial[0].semantics.label.as_deref(), Some("1"));
+    input.pointer_moved((popup.min + popup.max) * 0.5);
+    input.scroll(Vec2::new(0., -2_000.));
+    let scrolled = frame(&mut runtime, &mut input);
+    assert!(scrolled.wheel_consumed);
+    assert!(action_kinds(&scrolled, id).is_empty());
+
+    let tree = runtime.scene().semantics_tree().unwrap();
+    let last_option = tree.find(id).unwrap().children.last().unwrap();
+    assert_eq!(last_option.semantics.label.as_deref(), Some("30"));
+    let position = (last_option.bounds.min + last_option.bounds.max) * 0.5;
+    let selected = click(&mut runtime, &mut input, position);
+    assert_eq!(
+        action_kinds(&selected, id),
+        vec![UiActionKind::SelectionChanged]
+    );
+    assert_eq!(
+        selected
+            .actions
+            .iter()
+            .find(|action| action.source == id)
+            .unwrap()
+            .value,
+        UiActionValue::Selection {
+            index: 29,
+            key: Some(UiSelectionKey::Text("30".into()))
+        }
+    );
+}
+
+#[test]
 fn disabled_select_never_arms_the_new_trigger_route_and_programmatic_open_is_silent() {
     let mut select = Select::new(vec![]);
     select.set_options(vec!["one".into()]);

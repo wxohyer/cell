@@ -124,6 +124,9 @@ impl BlueprintWorkingDefinition {
             Document::Library(_) | Document::Definition(_) => None,
         }
     }
+    pub(crate) fn main_event_graph(&self) -> Option<GraphId> {
+        self.state.current_members.main_event_graph()
+    }
     pub fn graph(&self, target: GraphTarget) -> Option<BlueprintWorkingGraph> {
         let GraphTarget::Definition { definition, graph } = target;
         if definition != self.id() {

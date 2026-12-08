@@ -431,12 +431,13 @@ pub(super) static ATTACHMENT_SEGMENTS: [&[OperationSource<'static>]; 5] = [
     TYPE_OPERATIONS,
     ATTACHMENT_EXTRA_OPERATIONS,
 ];
-pub(super) static CURRENT_PROJECT_SEGMENTS: [&[OperationSource<'static>]; 5] = [
+pub(super) static CURRENT_PROJECT_SEGMENTS: [&[OperationSource<'static>]; 6] = [
     PROJECT_OPERATIONS,
     BEHAVIOR_OPERATIONS,
     LOCAL_OPERATIONS,
     TYPE_OPERATIONS,
     ATTACHMENT_EXTRA_OPERATIONS,
+    PROGRAM_INPUT_OPERATIONS,
 ];
 pub(super) static LOCAL_SEGMENTS: [&[OperationSource<'static>]; 1] = [LOCAL_OPERATIONS];
 pub(super) static TYPE_SEGMENTS: [&[OperationSource<'static>]; 1] = [TYPE_OPERATIONS];

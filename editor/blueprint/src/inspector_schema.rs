@@ -23,6 +23,7 @@ pub enum Field {
     PrintKey,
     Symbol,
     ReceiverEvent,
+    InputKey,
     HostOperation,
     HostVersion,
     ConversionType,
@@ -72,6 +73,7 @@ impl Field {
             Self::PrintKey => "print.key",
             Self::Symbol => "symbol",
             Self::ReceiverEvent => "receiver.event",
+            Self::InputKey => "input.key",
             Self::HostOperation => "host.operation",
             Self::HostVersion => "host.version",
             Self::ConversionType => "conversion.type",
@@ -130,6 +132,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         | Field::LibraryContext => FieldEditorKind::ReadOnly,
         Field::Symbol
         | Field::ReceiverEvent
+        | Field::InputKey
         | Field::HostOperation
         | Field::HostVersion
         | Field::ConversionType
@@ -493,6 +496,7 @@ pub fn parse_field(
         Field::LibraryDiagnostic => return Err("函数库合同信息为只读".into()),
         Field::Symbol
         | Field::ReceiverEvent
+        | Field::InputKey
         | Field::HostOperation
         | Field::HostVersion
         | Field::ConversionType

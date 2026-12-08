@@ -85,6 +85,87 @@ impl ApplicationRunSurface {
         self.pending_commit = None;
     }
 
+    pub(crate) fn filter_blueprint_input(
+        scene: &mut eui::UiScene,
+        view: WidgetId,
+        event: &input::UiInputEvent,
+    ) -> Result<bool, String> {
+        use input::UiInputEventKind as K;
+        let window_focused = match event.kind {
+            K::WindowFocus(focused) => focused,
+            _ => scene.is_window_focused(),
+        };
+        let keyboard = scene.focused_widget() == Some(view) && !scene.overlay_keyboard_owned();
+        let pointer = event.pointer_position.filter(|point| {
+            matches!(event.kind, K::PointerButton { .. })
+                && !scene.has_active_pointer_capture()
+                && scene.hit_test_widget(*point) == Some(view)
+        });
+        let consumed = scene
+            .with_widget(view, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Self>()
+                    .map_or(Ok(false), |surface| {
+                        surface.route_blueprint_input(event, window_focused, keyboard, pointer)
+                    })
+            })
+            .unwrap_or(Ok(false))?;
+        if consumed
+            && matches!(event.kind, K::PointerButton { pressed: true, .. })
+            && scene.focused_widget() != Some(view)
+        {
+            scene.request_keyboard_focus(view);
+        }
+        Ok(consumed)
+    }
+
+    fn route_blueprint_input(
+        &self,
+        event: &input::UiInputEvent,
+        window_focused: bool,
+        keyboard: bool,
+        pointer: Option<Vec2>,
+    ) -> Result<bool, String> {
+        let mut shared = self.shared.borrow_mut();
+        let Some(live) = shared.as_mut() else {
+            return Ok(false);
+        };
+        let authorized = live.authorized
+            && live.surface_visible
+            && live.run.session().state() == RunState::Running;
+        let keyboard = keyboard
+            && live.focused.is_none_or(|root| {
+                let owner = live.host.effective_focused_owner(root).unwrap_or(root);
+                live.host.scene(owner).is_ok_and(|scene| {
+                    !scene.overlay_keyboard_owned() && scene.focused_widget().is_none()
+                })
+            });
+        let pointer_available = pointer.is_some_and(|point| {
+            self.capture.is_none()
+                && !live.host.world_input().is_captured()
+                && live.host.world_pointer_at(point).is_none()
+                && !Self::region_at(live, point).is_some_and(|owner| {
+                    live.host.scene(owner).is_ok_and(|scene| {
+                        scene.blocks_host_pointer_at(point - live.regions[&owner].min)
+                    })
+                })
+        });
+        let (session, routes) = live.run.blueprint_input_parts();
+        routes.synchronize_focus(window_focused && authorized, keyboard);
+        if !window_focused || !authorized {
+            return Ok(false);
+        }
+        let available = match event.kind {
+            input::UiInputEventKind::Key { .. } => keyboard,
+            input::UiInputEventKind::PointerButton { .. } => pointer_available,
+            _ => false,
+        };
+        routes
+            .route(session, event, available)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn take_navigation_warning(&mut self) -> Option<String> {
         self.navigation_warning.take()
     }
@@ -448,6 +529,7 @@ impl Widget for ApplicationRunSurface {
         let mut shared = self.shared.borrow_mut();
         let Some(live) = shared.as_mut() else { return };
         if matches!(&event.kind,UiEventKind::Focus(focus) if focus.kind==UiFocusEventKind::Out) {
+            live.run.blueprint_input_parts().1.retire();
             let _ = live
                 .scene_presentation
                 .apply_intent(eui_components::ViewportIntent::Cancel);

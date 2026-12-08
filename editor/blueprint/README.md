@@ -4,6 +4,11 @@
 纯编译已下沉至 [blueprint_compiler](../blueprint_compiler/README.md)，本包保留兼容重导出。
 生产模块不创建窗口、不拥有作品保存、Undo/Redo、权限或 Revision；这些职责归统一 ProjectSession。
 
+独立 Blueprint 的主事件图支持键盘及鼠标按下和松开事件。通过
+`blueprint.key_event_create` 创建事件入口，通过 `blueprint.key_event_set_input`
+修改已有入口的 Input Key。重绑保留触发边沿、节点、Pin 和连线，确认后由同一
+Project Command 同步更新事件和处理器声明。已存在的自定义节点标题保留。
+
 ## 当前文件格式
 
 独立 Blueprint 只使用 `BlueprintProgramDocument`：必填

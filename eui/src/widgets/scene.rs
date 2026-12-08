@@ -658,17 +658,18 @@ impl UiScene {
         if self.overlays.topmost_blocking(position).is_some() {
             return true;
         }
-        if self.pointer_router.capture.as_ref().is_some_and(|path| {
+        self.has_active_pointer_capture() || routing::blocks_host_pointer_at(self.root(), position)
+    }
+
+    pub fn has_active_pointer_capture(&self) -> bool {
+        self.pointer_router.capture.as_ref().is_some_and(|path| {
             !path.is_empty()
                 && path.iter().all(|id| {
                     self.widget_index
                         .active_state(*id)
                         .is_some_and(WidgetState::accepts_pointer)
                 })
-        }) {
-            return true;
-        }
-        routing::blocks_host_pointer_at(self.root(), position)
+        })
     }
 
     /// 针对上次排列的场景进行只读目标仲裁，复用保留路由器的浮层、裁剪、平移与不可交互节点处理顺序；

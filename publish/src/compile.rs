@@ -169,6 +169,25 @@ pub fn prepare_graph_trial(
     builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
     context: TrialSelection,
 ) -> Result<CompiledRunInput, String> {
+    prepare_trial(input, specs, builtin_catalog, context, false)
+}
+
+pub fn prepare_interactive_graph_trial(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
+    context: TrialSelection,
+) -> Result<CompiledRunInput, String> {
+    prepare_trial(input, specs, builtin_catalog, context, true)
+}
+
+fn prepare_trial(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
+    context: TrialSelection,
+    allow_input: bool,
+) -> Result<CompiledRunInput, String> {
     let selected = context.selected;
     if input.project != context.project
         || input.root.asset != context.asset
@@ -181,13 +200,27 @@ pub fn prepare_graph_trial(
     {
         return Err("图试跑来源版本已变化".into());
     }
-    let mut prepared = prepare_run_internal(input, specs, builtin_catalog, true, Some(context))?;
+    let interactive = allow_input && input.assets[&input.root].kind == AssetKind::Blueprint;
+    let mut prepared = prepare_run_internal(
+        input,
+        specs,
+        builtin_catalog,
+        true,
+        Some((context, interactive)),
+    )?;
     let program = prepared
         .programs
         .get(&prepared.frozen.root)
         .ok_or("当前图没有行为程序")?;
     if program.owner.definition != context.definition {
         return Err("图试跑 Definition 来源不匹配".into());
+    }
+    if interactive
+        && program.handlers.iter().any(|handler| {
+            blueprint_editor::BlueprintInputEvent::from_host_event(&handler.host_event).is_some()
+        })
+    {
+        return Ok(prepared);
     }
     let graph = context.graph;
     let mut seen_entries = std::collections::BTreeSet::new();
@@ -236,7 +269,7 @@ fn prepare_run_internal(
     specs: &[HostOperationSpec],
     builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
     allow_prefab: bool,
-    trial: Option<TrialSelection>,
+    trial: Option<(TrialSelection, bool)>,
 ) -> Result<CompiledRunInput, String> {
     let root = input.assets.get(&input.root).ok_or("冻结入口缺失")?;
     let entry = match root.kind {
@@ -259,7 +292,7 @@ fn prepare_run_internal(
     for (key, asset) in &input.assets {
         let trial_entry = trial
             .filter(|_| *key == input.root)
-            .map(|context| (context.graph, context.selected));
+            .map(|(context, interactive)| (context.graph, context.selected, interactive));
         let program = match asset.kind {
             AssetKind::Blueprint => {
                 let document =

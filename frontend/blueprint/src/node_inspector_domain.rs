@@ -4,6 +4,7 @@ use super::{
     InspectorEditability, NodeId, State,
 };
 use blueprint_editor::inspector_schema::{self, FieldSpec};
+use blueprint_editor::{BlueprintInputEvent, BlueprintInputPhase, GraphTarget, NodeTemplate};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -34,6 +35,7 @@ pub(crate) struct NodeInspectorCursor {
     view: u64,
     metadata: u64,
     projection: u64,
+    key_event: Option<BlueprintInputEvent>,
 }
 
 /// 独立于字段结构的选择、命令准入和待确认反馈。写入需要原编辑租约。
@@ -126,6 +128,29 @@ impl NodeInspectorProjection {
 }
 
 impl State {
+    fn inspector_key_event(&self, node: &BlueprintNode) -> Option<BlueprintInputEvent> {
+        if node.template != NodeTemplate::BeginPlay {
+            return None;
+        }
+        let metadata = self.qualified_inspector_metadata()?;
+        let GraphTarget::Definition { graph, .. } = metadata.context.graph;
+        let mut handlers = metadata
+            .definition
+            .handlers
+            .iter()
+            .filter(|handler| handler.graph == graph && handler.entry == node.id);
+        let handler = handlers.next()?;
+        if handlers.next().is_some() {
+            return None;
+        }
+        let event = metadata
+            .definition
+            .events
+            .iter()
+            .find(|event| event.id == handler.event)?;
+        BlueprintInputEvent::from_declarations(handler, event)
+    }
+
     pub(super) fn note_inspector_document_change(
         &mut self,
         next: Option<&BlueprintEditor>,
@@ -159,7 +184,11 @@ impl BlueprintViews {
         Some(NodeInspectorFrame {
             context,
             node: node.id,
-            type_title: node.template.title(),
+            type_title: match state.inspector_key_event(node).map(|event| event.phase) {
+                Some(BlueprintInputPhase::Pressed) => "按键事件 · 按下",
+                Some(BlueprintInputPhase::Released) => "按键事件 · 释放",
+                None => node.template.title(),
+            },
             editability: state.inspector_editability(context, node.id),
             pending: state
                 .pending_field
@@ -182,13 +211,16 @@ impl BlueprintViews {
             view: state.field_view_generation,
             projection: state.node_inspector.generation,
             metadata: state.inspector_metadata_epoch,
+            key_event: state.inspector_key_event(node),
         };
         let previous = previous.filter(|old| {
             old.owner.ptr_eq(&cursor.owner)
                 && old.node == cursor.node
                 && old.view == cursor.view
                 && old.context.same_graph(context)
-                && (old.metadata == cursor.metadata || !node.template.requires_definition_context())
+                && old.key_event == cursor.key_event
+                && (old.metadata == cursor.metadata
+                    || old.key_event.is_none() && !node.template.requires_definition_context())
         });
         let change = match previous {
             Some(old) if old.projection == cursor.projection => NodeInspectorChange::Context,

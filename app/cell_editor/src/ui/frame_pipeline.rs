@@ -59,6 +59,9 @@ impl CellEditor {
                 || overlay_keyboard_owned;
             live.window_focused = focused;
             live.surface_visible = run_view_visible;
+            if !run_view_visible {
+                live.run.blueprint_input_parts().1.retire();
+            }
             if retire_scene_input {
                 live.host.scene_host.cancel_camera_navigation();
                 live.scene_presentation.retire_input();
@@ -444,23 +447,48 @@ impl CellEditor {
         if input.cancel_requested() {
             self.sync_blueprint_inspector_group_interaction();
         }
-        let mut frame = if input.pointer_pressed() && self.blueprint_inspector_active() {
-            let inspector = &self.inspector_host.blueprint;
-            let views = &self.blueprint_views;
-            self.declarative
-                .runtime_mut()
-                .update_with_pointer_preparation(
-                    size,
-                    input,
-                    Some(&mut |scene| {
-                        inspector.sync_group_interaction(scene, views);
-                    }),
-                )
-        } else {
-            self.declarative
-                .runtime_mut()
-                .update_with_input(size, input)
+        let blueprint_input_view = self.application_run_ui.view.filter(|_| {
+            self.application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| live.surface_visible && live.run.has_blueprint_input())
+        });
+        let prepare_pointer = input.pointer_pressed() && self.blueprint_inspector_active();
+        let inspector = &self.inspector_host.blueprint;
+        let views = &self.blueprint_views;
+        let mut prepare = |scene: &mut eui::UiScene| {
+            inspector.sync_group_interaction(scene, views);
         };
+        let mut input_error = None;
+        let mut filter = |scene: &mut eui::UiScene, event: &input::UiInputEvent| {
+            let Some(view) = blueprint_input_view else {
+                return false;
+            };
+            match crate::application_run_surface::ApplicationRunSurface::filter_blueprint_input(
+                scene, view, event,
+            ) {
+                Ok(consumed) => consumed,
+                Err(error) => {
+                    input_error = Some(error);
+                    false
+                }
+            }
+        };
+        let mut frame = self.declarative.runtime_mut().update_with_input_filter(
+            size,
+            input,
+            prepare_pointer.then_some(&mut prepare),
+            blueprint_input_view.is_some().then_some(&mut filter),
+        );
+        if let Some(error) = input_error {
+            self.show_project_message(
+                "blueprint-run-input",
+                format!("蓝图输入处理失败：{error}"),
+                eui::MessageKind::Error,
+                false,
+            );
+        }
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
             frame.cursor_icon = Some(if cursor_visible {

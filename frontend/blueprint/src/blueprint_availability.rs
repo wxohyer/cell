@@ -5,10 +5,14 @@ use std::collections::BTreeMap;
 
 const NODES_MOVE: &str = "blueprint.nodes_move";
 const PROPERTY_SET: &str = "blueprint.property_set";
+pub(crate) const NODE_CREATE: &str = "blueprint.node_create";
+pub(crate) const KEY_EVENT_CREATE: &str = "blueprint.key_event_create";
+const KEY_EVENT_REBIND: &str = "blueprint.key_event_set_input";
 
 pub(crate) fn operation_for_inspector_field(field: Field) -> &'static str {
     match field {
         Field::X | Field::Y => NODES_MOVE,
+        Field::InputKey => KEY_EVENT_REBIND,
         _ => PROPERTY_SET,
     }
 }
@@ -17,6 +21,7 @@ pub(crate) fn operation_for_inspector_field(field: Field) -> &'static str {
 pub(crate) struct InspectorEditability {
     pub(crate) position: bool,
     pub(crate) property: bool,
+    input_key: bool,
 }
 
 impl InspectorEditability {
@@ -24,14 +29,15 @@ impl InspectorEditability {
         Self {
             position: allowed(NODES_MOVE),
             property: allowed(PROPERTY_SET),
+            input_key: allowed(KEY_EVENT_REBIND),
         }
     }
 
     pub(crate) fn allows(self, field: Field) -> bool {
-        if operation_for_inspector_field(field) == NODES_MOVE {
-            self.position
-        } else {
-            self.property
+        match field {
+            Field::X | Field::Y => self.position,
+            Field::InputKey => self.input_key,
+            _ => self.property,
         }
     }
 }
@@ -79,7 +85,9 @@ pub(crate) fn operation_for_edit(
 ) -> &'static str {
     use crate::blueprint_actions::BlueprintEditKind::*;
     match kind {
-        Create { .. } => "blueprint.node_create",
+        Create { .. } => NODE_CREATE,
+        CreateKeyEvent { .. } => KEY_EVENT_CREATE,
+        SetKeyEventInput { .. } => KEY_EVENT_REBIND,
         CreateLibraryCall { .. } => "blueprint.library_call_create",
         RebindLibraryCall { .. } => "blueprint.library_call_rebind",
         SetLibraryErrorMode { .. } => "blueprint.library_error_mode",

@@ -627,6 +627,10 @@ fn preparation_rechecks_namespace_when_a_loaded_metadata_candidate_is_modified()
 }
 
 fn many_inline_programs(count: usize) -> Vec<u8> {
+    inline_program_package(count, |_| {})
+}
+
+fn inline_program_package(count: usize, change: impl Fn(&mut CompiledProgram)) -> Vec<u8> {
     let original = package(false, false);
     let reader = ReleaseReader::open(
         SliceSource(&original),
@@ -666,6 +670,7 @@ fn many_inline_programs(count: usize) -> Vec<u8> {
         for location in program.sources.nodes.values_mut() {
             location.owner = program.owner;
         }
+        change(&mut program);
         let mut plan = template.plan.clone();
         plan.endpoint_source = source;
         plan.binding_owner.asset = source.resource;
@@ -896,6 +901,40 @@ pub(crate) fn native_runtime_fixture(fault: bool) -> Vec<u8> {
         &OperationContext::default(),
     )
     .unwrap()
+}
+
+pub(crate) fn native_blueprint_input_fixture() -> Vec<u8> {
+    use blueprint_definition::{
+        BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
+        BlueprintMouseButton,
+    };
+    inline_program_package(1, |program| {
+        let entry = program.startup.pop().unwrap();
+        let key = BlueprintInput::Keyboard(BlueprintKey::K);
+        let middle = BlueprintInput::Mouse(BlueprintMouseButton::Middle);
+        for (order, (input, phase)) in [
+            (key, BlueprintInputPhase::Pressed),
+            (key, BlueprintInputPhase::Released),
+            (middle, BlueprintInputPhase::Released),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let event = blueprint_definition::EventId::from_raw(
+                db::AssetId::from_bytes([175 + order as u8; 16])
+                    .unwrap()
+                    .into_raw(),
+            );
+            program.event_schemas.insert(event, Vec::new());
+            program.handlers.push(CompiledHandler {
+                event,
+                entry,
+                order: order as u32,
+                host_event: BlueprintInputEvent { input, phase }.host_event(),
+                target: None,
+            });
+        }
+    })
 }
 
 pub(crate) fn native_builtin_service_fixture(rounds: i64) -> Vec<u8> {

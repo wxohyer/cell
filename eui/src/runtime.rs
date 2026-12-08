@@ -297,6 +297,18 @@ impl UiRuntime {
         input: &UiInputFrame,
         before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
     ) -> UiFrame {
+        self.update_with_input_filter(size, input, before_pointer_press, None)
+    }
+
+    /// Offers the original canonical input to an embedded application after
+    /// earlier transactions settle. A claimed event is omitted from Widget dispatch.
+    pub fn update_with_input_filter(
+        &mut self,
+        size: Vec2,
+        input: &UiInputFrame,
+        before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
+        mut filter: Option<&mut dyn FnMut(&mut UiScene, &UiInputEvent) -> bool>,
+    ) -> UiFrame {
         // 本次调用前排队的应用焦点请求先于平台事件流落定。
         // 平台事件流严格按序且只消费一次。
         let mut transactions = std::mem::take(&mut self.events);
@@ -308,6 +320,7 @@ impl UiRuntime {
         }
         actions.sort_by_key(|(position, _)| *position);
         let mut actions = actions.into_iter().peekable();
+        let mut sources = Vec::new();
         for position in 0..=input.events().len() {
             while let Some((_, request)) =
                 actions.next_if(|(at, _)| (*at).min(input.events().len()) <= position)
@@ -316,12 +329,21 @@ impl UiRuntime {
                 transaction.accessibility = Some(request);
                 transactions.push(transaction);
             }
-            if let Some(event) = input
-                .events()
-                .get(position)
-                .and_then(transaction_from_event)
-            {
-                transactions.push(event);
+            if let Some(event) = input.events().get(position) {
+                let transaction = transaction_from_event(event);
+                if filter.is_some()
+                    && matches!(
+                        event.kind,
+                        UiInputEventKind::WindowFocus(_)
+                            | UiInputEventKind::Key { .. }
+                            | UiInputEventKind::PointerButton { .. }
+                    )
+                {
+                    sources.push((transactions.len(), event, transaction.is_none()));
+                    transactions.push(transaction.unwrap_or_else(|| self.idle_transaction()));
+                } else if let Some(transaction) = transaction {
+                    transactions.push(transaction);
+                }
             }
         }
         self.pointer_position = input.pointer_position();
@@ -330,12 +352,22 @@ impl UiRuntime {
             transactions.push(self.idle_transaction());
         }
         self.delta_seconds = 0.0;
+        let filter_active = !sources.is_empty();
+        let mut sources = sources.into_iter().peekable();
+        let mut observe = |index, scene: &mut UiScene| {
+            sources
+                .next_if(|(position, _, _)| *position == index)
+                .is_some_and(|(_, event, unhandled)| {
+                    filter.as_mut().is_some_and(|filter| filter(scene, event)) || unhandled
+                })
+        };
         self.scene.update_transactions_with_paint_mode(
             size,
             transactions,
             input.delta_seconds(),
             false,
             before_pointer_press,
+            filter_active.then_some(&mut observe),
         )
     }
 
@@ -462,6 +494,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             }
             (UiPointerButton::Secondary, true) => input.secondary_pointer_pressed = true,
             (UiPointerButton::Secondary, false) => input.secondary_pointer_released = true,
+            (UiPointerButton::Middle, _) => return None,
         },
         UiInputEventKind::Wheel(delta) => input.scroll_delta = *delta,
         UiInputEventKind::Pinch(delta) => {

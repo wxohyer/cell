@@ -195,11 +195,8 @@ impl View {
             })
     }
     pub(super) fn open_node_search(&mut self, point: Vec2, ctx: &mut EventContext<'_>) -> bool {
-        if self
-            .state
-            .borrow_mut()
-            .deny_operation("blueprint.node_create")
-        {
+        if !self.state.borrow().can_open_node_search() {
+            self.state.borrow_mut().deny_operation(NODE_CREATE);
             ctx.request_paint();
             ctx.stop_propagation();
             return true;
@@ -357,11 +354,7 @@ impl View {
     pub(super) fn cancel_stale(&mut self) {
         if let Some(geometry) = self.node_search.geometry {
             let current = self.capture_gesture_geometry(geometry.context);
-            if self
-                .state
-                .borrow()
-                .operation_reason("blueprint.node_create")
-                .is_some()
+            if !self.node_search.retains_admission()
                 || current.is_none_or(|now| {
                     now.widget != geometry.widget
                         || now.bounds != geometry.bounds

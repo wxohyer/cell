@@ -15,7 +15,7 @@ mod trial;
 pub use host_signature_types::{
     host_signature_for_operation, host_signatures_for_definition, host_signatures_with_context,
 };
-pub use trial::trial_definition;
+pub use trial::{graph_run_definition, trial_definition};
 struct HostEventParameterRule {
     name: &'static str,
     data_type: PinType,
@@ -48,6 +48,20 @@ fn validate_host_event_rule(
     event: &EventDeclaration,
     required_bindings: &BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
 ) -> Result<(), ProgramCompileError> {
+    if handler
+        .host_event
+        .starts_with(blueprint_definition::BlueprintInputEvent::HOST_PREFIX)
+    {
+        if !matches!(module, CompileModuleKind::Blueprint { .. })
+            || blueprint_definition::BlueprintInputEvent::from_host_event(&handler.host_event)
+                .is_none()
+            || handler.target.is_some()
+            || !event.parameters.is_empty()
+        {
+            return Err(error("invalid standalone Blueprint input event contract"));
+        }
+        return Ok(());
+    }
     let Some(rule) = HOST_EVENT_RULES
         .iter()
         .find(|rule| rule.host_event == handler.host_event)

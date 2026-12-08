@@ -137,6 +137,11 @@ IME 批次在同一入口结束；剪贴板回执先进入有界队列，在已�
 唯一实现：只把 canonical UI 语义转换为 `NavigationIntent`，不读取作品或改变作者历史。
 Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、来源和模式的生命周期。
 
+独立 Blueprint 主入口的键鼠绑定沿同一有序 Input 批次进入该次 Run 的 Host 事件队列。
+编辑器使用运行表面的真实焦点和命中，独立运行器使用窗口焦点及运行区域。已获得焦点或捕获的
+运行 UI 优先。每次新按下至多接纳一次；释放必须对应同一输入作用域内接纳的按下。失焦、暂停
+或表面退役会清除按下资格。声明有效键鼠绑定的运行在空闲时仍等待输入。
+
 通用函数绘图通过[Plot运行适配](docs/plot-runtime.md)复用现有RunSession及typed Host。
 独立采样协调器只提交有界波次，控件与运行变量/时钟分离，实际阶段验收见
 [Plot实施记录](../docs/development/plot-implementation-progress.md)。

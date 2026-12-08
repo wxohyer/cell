@@ -136,6 +136,150 @@ fn click_group(ui: &mut DeclarativeUi, group: WidgetId) -> Vec<UiAction> {
 }
 
 #[test]
+fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+    use blueprint_editor::{
+        BlueprintDefinition, BlueprintEditKind, BlueprintInput, BlueprintInputEvent,
+        BlueprintInputPhase, BlueprintKey, BlueprintMouseButton, EventDeclaration,
+        EventHandlerDeclaration, GraphDefinition, GraphTarget,
+    };
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use input::{UiInputCollector, UiInputKey};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::BeginPlay);
+    let GraphTarget::Definition {
+        definition,
+        graph: graph_id,
+    } = context.graph;
+    let mut ids = SequenceIdGenerator::new(821_000);
+    let event = ids.generate();
+    let binding = BlueprintInputEvent {
+        input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+        phase: BlueprintInputPhase::Released,
+    };
+    let mut definition = BlueprintDefinition::new(definition);
+    definition.main_event_graph = Some(graph_id);
+    definition.graphs.push(GraphDefinition {
+        id: graph_id,
+        name: "Events".into(),
+        locals: Vec::new(),
+        data: graph.to_graph_data().unwrap(),
+    });
+    definition.events.push(EventDeclaration {
+        id: event,
+        name: binding.label(),
+        host_event: Some(binding.host_event()),
+        entry: Some(node),
+        parameters: Vec::new(),
+    });
+    definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph: graph_id,
+        entry: node,
+        host_event: binding.host_event(),
+        target: None,
+    });
+    views
+        .set_author_metadata_source(context, Some(Arc::new(definition)), vec![], None)
+        .unwrap();
+    let grant = |enabled| {
+        views.set_operation_availability(BlueprintAvailability {
+            context: Some(context),
+            operations: [(
+                "blueprint.key_event_set_input".into(),
+                BlueprintOperationState {
+                    enabled,
+                    reason: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+    };
+    grant(false);
+    rows.sync(&mut ui, &views).unwrap();
+    let choice = control(&mut rows, "input.key", "blueprint-row-choice");
+    let select = |ui: &DeclarativeUi, read: fn(&eui::Select) -> bool| {
+        ui.runtime()
+            .scene()
+            .with_widget(choice, |widget| {
+                read(widget.as_any().downcast_ref::<eui::Select>().unwrap())
+            })
+            .unwrap()
+    };
+    assert!(!select(&ui, eui::Select::is_enabled));
+
+    grant(true);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        control(&mut rows, "input.key", "blueprint-row-choice"),
+        choice
+    );
+    assert!(select(&ui, |widget| {
+        widget.is_enabled()
+            && widget.show_search()
+            && widget.popup_row_limit() == Some(8)
+            && widget
+                .options()
+                .iter()
+                .any(|option| Some(option.value()) == widget.value() && option.label() == "Enter")
+    }));
+    settle_group_motion(&mut ui);
+    ui.runtime_mut().focus_widget(choice);
+    let mut input = UiInputCollector::default();
+    let mut frame = |input: &mut UiInputCollector| {
+        let output = ui.runtime_mut().update_with_input(
+            Vec2::new(400., 600.),
+            &input.next_frame_with_delta(None, 0.),
+        );
+        for action in &output.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        output.actions
+    };
+    frame(&mut input);
+    input.key_input(UiInputKey::Space, true, false);
+    assert!(
+        frame(&mut input)
+            .iter()
+            .any(|action| { action.source == choice && action.kind == UiActionKind::Opened })
+    );
+    input.key_input(UiInputKey::Space, false, false);
+    input.insert_text("Space");
+    input.key_input(UiInputKey::Escape, true, false);
+    assert!(
+        frame(&mut input)
+            .iter()
+            .any(|action| { action.source == choice && action.kind == UiActionKind::Closed })
+    );
+    assert!(views.take_edit_actions().is_empty());
+    input.key_input(UiInputKey::Escape, false, false);
+    input.key_input(UiInputKey::Space, true, false);
+    frame(&mut input);
+    input.key_input(UiInputKey::Space, false, false);
+    input.insert_text("Left Mouse Button");
+    frame(&mut input);
+    assert!(views.take_edit_actions().is_empty());
+    input.key_input(UiInputKey::Enter, true, false);
+    frame(&mut input);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0].context, context);
+    assert_eq!(
+        edits[0].kind,
+        BlueprintEditKind::SetKeyEventInput {
+            node,
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+        }
+    );
+    assert_eq!(
+        views.node_inspector_frame().unwrap().type_title,
+        "按键事件 · 释放"
+    );
+}
+
+#[test]
 fn collapse_headers_keep_the_native_layout_and_skip_closed_field_subscriptions() {
     let (views, mut ui, mut rows, graph, node, mut context) = fixture_for(NodeTemplate::Float);
     let palette = ui.theme().palette;

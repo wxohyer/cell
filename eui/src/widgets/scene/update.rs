@@ -28,6 +28,7 @@ impl UiScene {
             delta_seconds,
             defer_paint,
             None,
+            None,
         );
         if defer_paint {
             frame.mesh = SharedUiMesh::default();
@@ -82,7 +83,7 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
     ) -> UiFrame {
-        self.update_transactions_with_paint_mode(size, inputs, delta_seconds, false, None)
+        self.update_transactions_with_paint_mode(size, inputs, delta_seconds, false, None, None)
     }
 
     pub(crate) fn update_transactions_with_paint_mode(
@@ -92,6 +93,7 @@ impl UiScene {
         delta_seconds: f32,
         defer_paint: bool,
         before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
+        filter: Option<&mut dyn FnMut(usize, &mut UiScene) -> bool>,
     ) -> UiFrame {
         let font = self.resources.font.clone();
         crate::widgets::widget::with_font_measurement_context(&font, || {
@@ -101,6 +103,7 @@ impl UiScene {
                 delta_seconds,
                 defer_paint,
                 before_pointer_press,
+                filter,
             )
         })
     }
@@ -111,6 +114,7 @@ impl UiScene {
         delta_seconds: f32,
         defer_paint: bool,
         mut before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
+        mut filter: Option<&mut dyn FnMut(usize, &mut UiScene) -> bool>,
     ) -> UiFrame {
         if self.resources.font.borrow().last_error().is_some() {
             return self.reject_unpresentable_transactions(&inputs);
@@ -121,7 +125,7 @@ impl UiScene {
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let idle_input = inputs.iter().all(|transaction| {
+        let idle_input = filter.is_none() && inputs.iter().all(|transaction| {
             transaction.accessibility.is_none()
                 && transaction.focus.is_none()
                 && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
@@ -239,7 +243,8 @@ impl UiScene {
             {
                 prepare(self);
             }
-            let content_transaction = transaction.accessibility.is_some()
+            let content_transaction = filter.is_some()
+                || transaction.accessibility.is_some()
                 || transaction.focus.is_some()
                 || transaction
                     .semantic
@@ -286,10 +291,6 @@ impl UiScene {
                     }
                 }
             }
-            // 每个事务的新绘制请求与累计帧记录分开，
-            // 防止已经准备过的拥有者在之后的每个门禁重复触发准备。
-            let prior_paint_requested = std::mem::take(&mut scratch.event_paint_requested);
-            let prior_paint_owners = std::mem::take(&mut scratch.event_paint_owners);
             let scopes =
                 collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
             self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
@@ -304,6 +305,34 @@ impl UiScene {
                 self.focus.take_traversal();
                 self.dirty |= self.focus.set_keyboard_focus(Some(widget));
             }
+            let filtered = filter
+                .as_mut()
+                .is_some_and(|filter| filter(transaction_index, self));
+            let neutral = filtered.then(|| UiInputTransaction {
+                pointer_move: false,
+                input: UiInput {
+                    pointer: self
+                        .pointer_router
+                        .last_position
+                        .map(|position| PointerState {
+                            position,
+                            pressed: input.pointer.is_some_and(|pointer| pointer.pressed)
+                                && !input.pointer_pressed,
+                            released: false,
+                        }),
+                    modifiers: input.modifiers,
+                    ..Default::default()
+                },
+                focus: None,
+                semantic: Some(Vec::new()),
+                accessibility: None,
+            });
+            let transaction = neutral.as_ref().unwrap_or(transaction);
+            let input = &transaction.input;
+            // 每个事务的新绘制请求与累计帧记录分开，
+            // 防止已经准备过的拥有者在之后的每个门禁重复触发准备。
+            let prior_paint_requested = std::mem::take(&mut scratch.event_paint_requested);
+            let prior_paint_owners = std::mem::take(&mut scratch.event_paint_owners);
             let navigation = match transaction.focus {
                 Some(UiFocusRequest::Next) => Some(input::UiFocusNavigation::Next),
                 Some(UiFocusRequest::Previous) => Some(input::UiFocusNavigation::Previous),

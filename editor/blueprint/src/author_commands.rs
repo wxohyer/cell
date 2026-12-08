@@ -23,6 +23,14 @@ pub enum BlueprintEditKind {
         template: NodeTemplate,
         position: Vec2,
     },
+    CreateKeyEvent {
+        binding: crate::BlueprintInputEvent,
+        position: Vec2,
+    },
+    SetKeyEventInput {
+        node: NodeId,
+        input: crate::BlueprintInput,
+    },
     CreateLibraryCall {
         entry: crate::LibraryCatalogEntry,
         position: Vec2,
@@ -289,6 +297,39 @@ impl BlueprintAuthorPlan {
                     SemanticValue::Number(position.y as f64),
                 );
                 (graph_ref(), "blueprint.node_create", "创建蓝图节点")
+            }
+            BlueprintEditKind::CreateKeyEvent { binding, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                arguments.insert(
+                    name("behavior.host_event"),
+                    SemanticValue::Text(binding.host_event()),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(f64::from(position.x)),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(f64::from(position.y)),
+                );
+                (
+                    graph_ref(),
+                    "blueprint.key_event_create",
+                    "创建键鼠输入事件",
+                )
+            }
+            BlueprintEditKind::SetKeyEventInput { node, input } => {
+                arguments.insert(
+                    name("blueprint.input_key"),
+                    SemanticValue::Text(input.id().into()),
+                );
+                (
+                    node_ref(node),
+                    "blueprint.key_event_set_input",
+                    "设置键鼠输入",
+                )
             }
             BlueprintEditKind::Move { node, position } => {
                 // One confirmed move uses the same graph-qualified Command as

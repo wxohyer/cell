@@ -378,6 +378,8 @@ impl InputManager {
                     } else {
                         self.ui.secondary_released();
                     }
+                } else if *button == MouseButton::Middle {
+                    self.ui.middle_button(*state == ElementState::Pressed);
                 }
                 return self.handle_input_event(InputEvent::MouseButton {
                     button: *button,

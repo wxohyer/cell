@@ -12,7 +12,7 @@ use crate::blueprint_actions::{
     BlueprintAppliedReceipt, BlueprintEditAction, BlueprintEditContext, BlueprintEditKind,
 };
 use crate::blueprint_availability::{
-    InspectorEditability, operation_for_edit, operation_for_inspector_field,
+    InspectorEditability, NODE_CREATE, operation_for_edit, operation_for_inspector_field,
 };
 use crate::blueprint_debug::DebugProjection;
 pub use crate::blueprint_debug::{
@@ -20,6 +20,7 @@ pub use crate::blueprint_debug::{
 };
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::input_intent as editor_input;
+use crate::inspector_metadata::BlueprintInspectorMetadata;
 use blueprint_editor::inspector_schema::{
     Field, FieldEditorKind, field_editor_kind, fields, parse_field,
 };
@@ -145,7 +146,7 @@ struct State {
     context: Option<BlueprintEditContext>,
     graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     author_context: Option<BlueprintEditContext>,
-    inspector_metadata: Option<crate::inspector_metadata::BlueprintInspectorMetadata>,
+    inspector_metadata: Option<BlueprintInspectorMetadata>,
     inspector_validation: Option<InspectorValidation>,
     inspector_metadata_epoch: u64,
     inspector_values_receipt: Option<BlueprintAppliedReceipt>,
@@ -266,13 +267,16 @@ impl State {
             self.selection_actions.push((nodes, primary));
         }
     }
+    fn qualified_inspector_metadata(&self) -> Option<&BlueprintInspectorMetadata> {
+        self.inspector_metadata.as_ref().filter(|metadata| {
+            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
+        })
+    }
     fn inspector_fields(
         &self,
         node: &BlueprintNode,
     ) -> Vec<blueprint_editor::inspector_schema::FieldSpec> {
-        if let Some(metadata) = self.inspector_metadata.as_ref().filter(|metadata| {
-            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
-        }) {
+        if let Some(metadata) = self.qualified_inspector_metadata() {
             let context = metadata.declaration_context();
             return blueprint_editor::inspector_schema::fields_with_context(node, &context)
                 .into_iter()
@@ -309,9 +313,7 @@ impl State {
         node: &BlueprintNode,
         requested: Field,
     ) -> Option<blueprint_editor::inspector_schema::FieldSpec> {
-        if let Some(metadata) = self.inspector_metadata.as_ref().filter(|metadata| {
-            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
-        }) {
+        if let Some(metadata) = self.qualified_inspector_metadata() {
             let context = metadata.declaration_context();
             let mut field =
                 blueprint_editor::inspector_schema::field_with_context(node, requested, &context)?;
@@ -358,9 +360,7 @@ impl State {
         node: &BlueprintNode,
         field: Field,
     ) -> Vec<BlueprintInspectorChoice> {
-        let Some(metadata) = self.inspector_metadata.as_ref().filter(|metadata| {
-            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
-        }) else {
+        let Some(metadata) = self.qualified_inspector_metadata() else {
             return Vec::new();
         };
         blueprint_editor::inspector_schema::choices(node, field, &metadata.declaration_context())

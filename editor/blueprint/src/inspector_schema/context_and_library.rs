@@ -120,6 +120,21 @@ impl<'a> From<&'a InspectorContext> for ChoiceContext<'a> {
     }
 }
 impl ChoiceContext<'_> {
+    pub(super) fn input_event(&self, node: &BlueprintNode) -> Option<crate::BlueprintInputEvent> {
+        let crate::GraphTarget::Definition { graph, .. } = self.graph;
+        if node.template != crate::NodeTemplate::BeginPlay || !choice_context_valid(self) {
+            return None;
+        }
+        let mut handlers = self.handlers()
+            .filter(|handler| handler.entry == node.id && handler.graph == graph);
+        let handler = handlers.next()?;
+        if handlers.next().is_some() {
+            return None;
+        }
+        let event = self.events().find(|event| event.id == handler.event)?;
+        crate::BlueprintInputEvent::from_declarations(handler, event)
+    }
+
     pub(super) fn variables(&self) -> impl Iterator<Item = &crate::VariableDeclaration> {
         self.current
             .into_iter()
@@ -237,6 +252,16 @@ pub fn field_with_context(
     ctx: &InspectorContext,
 ) -> Option<FieldSpec> {
     match requested {
+        Field::InputKey => {
+            let event = ChoiceContext::from(ctx).input_event(node)?;
+            Some(FieldSpec {
+                field: requested,
+                key: requested.key(),
+                label: "Input Key".into(),
+                editor: FieldEditorKind::Reference,
+                value: event.input.label().into(),
+            })
+        }
         Field::LibraryInput(_) | Field::LibraryParameter(_) => {
             let (_, import, _, _) = library_context(node, ctx).ok()?;
             library_row(
@@ -264,6 +289,7 @@ pub fn fields_with_context(node: &BlueprintNode, ctx: &InspectorContext) -> Vec<
     for field in &mut result {
         contextualize_field(node, field, ctx);
     }
+    result.extend(field_with_context(node, Field::InputKey, ctx));
     if matches!(node.property, crate::NodeProperty::LibraryCall(_)) {
         match library_fields(node, ctx) {
             Ok((diagnostic, fields)) => {

@@ -27,6 +27,11 @@ Handle/Resource 是独立类型；Object 字符串不会取得运行引用权限
 Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求 AudioSource，
 事件参数固定为 `serial: Integer` 和 `reason: Text`。其他宿主家族不取得这项能力。
 
+独立 Blueprint 的键鼠事件沿用宿主事件声明。规范名称示例为
+`blueprint.input.pressed.key.a` 和 `blueprint.input.released.mouse.primary`。
+每个事件配置一个输入及一个按下或松开边沿，参数为空。输入包括 ASCII 字母和数字、
+常用导航键、F2，以及鼠标左键、右键和中键。定义层提供稳定 ID 和显示名称。
+
 
 `BehaviorIdentityMap` 统一重写当前定义的图、节点、Pin、声明、类型、局部变量和内部引用。
 正常新建使用新身份；确定性映射用于一次完整复制及其镜像。外部资源和精确版本由 owning Adapter 映射。

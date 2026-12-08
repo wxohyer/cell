@@ -192,6 +192,9 @@ impl EuiApplication for CellEditor {
         self.author_views.set_preview_host_window_focused(focused);
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.window_focused = focused;
+            if !focused {
+                live.run.blueprint_input_parts().1.retire();
+            }
             if let Err(error) = live.host.observe_display_suspended_window_focus(focused) {
                 log::error!("failed to observe actual focus on suspended runtime UI: {error}");
             }

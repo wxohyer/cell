@@ -250,14 +250,23 @@ impl BlueprintNodeInspector {
                 }
                 let enabled = editable
                     && (spec.editor != FieldEditorKind::Reference || !binding.choices.is_empty());
+                let show_search = field == Field::InputKey;
+                let popup_row_limit = show_search.then_some(8);
                 updates.patch::<eui::Select>(
                     ui.runtime_mut().scene_mut(),
                     id,
                     &key.field,
-                    |w| w.value() != Some(value) || w.is_enabled() != enabled,
+                    |w| {
+                        w.value() != Some(value)
+                            || w.is_enabled() != enabled
+                            || w.show_search() != show_search
+                            || w.popup_row_limit() != popup_row_limit
+                    },
                     |w| {
                         w.set_value(Some(value));
                         w.set_enabled(enabled);
+                        w.set_show_search(show_search);
+                        w.set_popup_row_limit(popup_row_limit);
                     },
                 );
             }

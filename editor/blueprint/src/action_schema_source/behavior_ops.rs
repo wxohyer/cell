@@ -2,6 +2,21 @@
 
 use super::*;
 
+const fn key_event_parameter(
+    name: &'static str,
+    kind: SemanticValueKind,
+) -> ParameterSource<'static> {
+    ParameterSource {
+        name,
+        label: name,
+        description: None,
+        schema: ValueSchemaSource {
+            required: true,
+            ..ValueSchemaSource::kind(kind)
+        },
+    }
+}
+
 pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
     OperationSource {
         target_kinds: &["blueprint.graph"],
@@ -1509,6 +1524,44 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     },
                 },
             ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+];
+
+pub(super) const PROGRAM_INPUT_OPERATIONS: &[OperationSource<'static>] = &[
+    OperationSource {
+        target_kinds: &["blueprint.graph"],
+        action: ActionSource {
+            operation: "blueprint.key_event_create",
+            label: "创建键鼠输入事件",
+            description: Some(
+                "Create a keyboard or mouse press/release handler on the main event canvas of a standalone Blueprint.",
+            ),
+            parameters: &[
+                key_event_parameter("behavior.host_event", SemanticValueKind::Text),
+                key_event_parameter("blueprint.position_x", SemanticValueKind::Number),
+                key_event_parameter("blueprint.position_y", SemanticValueKind::Number),
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+    OperationSource {
+        target_kinds: &["blueprint.node"],
+        action: ActionSource {
+            operation: "blueprint.key_event_set_input",
+            label: "设置键鼠输入",
+            description: Some(
+                "Rebind the input of a standalone Blueprint press/release handler while preserving its phase and execution connections.",
+            ),
+            parameters: &[key_event_parameter(
+                "blueprint.input_key",
+                SemanticValueKind::Text,
+            )],
             permission: Some("project.domain.edit"),
             risk: ActionRisk::Reversible,
             reversible: true,

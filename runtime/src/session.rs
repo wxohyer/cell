@@ -100,6 +100,10 @@ pub struct RunSession {
     pub(crate) inflight_allocation: Option<(InvocationScope, usize)>,
 }
 impl RunSession {
+    pub fn state(&self) -> RunState {
+        self.state
+    }
+
     pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
         Self::new_with_bytes_limits(limits, execution_limits, BytesLimits::default())
     }

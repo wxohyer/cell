@@ -54,6 +54,47 @@ pub(crate) fn snapshot_with_host(
         node.affordances
             .retain(|a| a.operation.as_str() != "behavior.remove");
     }
+    if let Some(definition) = document.attachment.inline_definition() {
+        let target = GraphTarget::Definition {
+            definition: definition.id,
+            graph: document.main_graph,
+        };
+        let events = definition
+            .events
+            .iter()
+            .map(|event| (event.id, event))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut input_nodes = std::collections::BTreeMap::new();
+        for handler in definition
+            .handlers
+            .iter()
+            .filter(|handler| handler.graph == document.main_graph)
+        {
+            let event = events
+                .get(&handler.event)
+                .and_then(|event| BlueprintInputEvent::from_declarations(handler, event));
+            input_nodes
+                .entry(handler.entry)
+                .and_modify(|admitted| *admitted = false)
+                .or_insert(event.is_some());
+        }
+        let graph_ref = graph_semantic_ref(asset.into_raw(), target);
+        let can_create = !definition
+            .interfaces
+            .iter()
+            .any(|interface| interface.graph == Some(document.main_graph));
+        for row in &mut snapshot.nodes {
+            if row.reference == graph_ref && can_create {
+                add_program_input_affordance(row, "blueprint.key_event_create");
+            } else if parse_node_target(&row.reference).is_some_and(|(owner, graph, node)| {
+                owner == asset.into_raw()
+                    && graph == target
+                    && input_nodes.get(&node) == Some(&true)
+            }) {
+                add_program_input_affordance(row, "blueprint.key_event_set_input");
+            }
+        }
+    }
     let root = snapshot
         .nodes
         .iter_mut()
@@ -70,6 +111,19 @@ pub(crate) fn snapshot_with_host(
     );
     snapshot.canonicalize();
     Ok(snapshot)
+}
+
+pub(crate) fn add_program_input_affordance(row: &mut SemanticNode, operation: &str) {
+    let schema = crate::schema_environment::schema(
+        crate::action_schema_source::ActionSchemaFlavor::CurrentProject,
+    );
+    if let Some(entry) = schema
+        .operations
+        .iter()
+        .find(|entry| entry.action.operation.as_str() == operation)
+    {
+        row.affordances.push(entry.action.clone());
+    }
 }
 pub(crate) fn query_with_host(
     project: db::ProjectId,

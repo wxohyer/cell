@@ -100,6 +100,22 @@ pub fn prepare_graph_trial_selection(
     Ok(prepared)
 }
 
+pub fn prepare_interactive_graph_trial(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    selection: cell_publish::compile::TrialSelection,
+) -> Result<PreparedRunInput, String> {
+    let mut prepared: PreparedRunInput = cell_publish::compile::prepare_interactive_graph_trial(
+        input,
+        specs,
+        crate::builtin_function_libraries::catalog(),
+        selection,
+    )?
+    .into();
+    prepared.trial_graph = Some(selection);
+    Ok(prepared)
+}
+
 #[cfg(test)]
 #[path = "run_compile/shared_tests.rs"]
 mod shared_tests;

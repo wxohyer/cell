@@ -94,6 +94,109 @@ fn run_id(app: &CellEditor) -> ::blueprint::RunId {
 }
 
 #[test]
+fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+    use blueprint_editor::{
+        BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
+        BlueprintMouseButton,
+    };
+    use input::{UiInputCollector, UiInputKey};
+
+    let (_temporary, mut app, asset) = fixture();
+    for binding in [
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::K),
+            phase: BlueprintInputPhase::Pressed,
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::K),
+            phase: BlueprintInputPhase::Released,
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Middle),
+            phase: BlueprintInputPhase::Released,
+        },
+    ] {
+        app.apply_blueprint_action(BlueprintEditAction {
+            context: app.project_controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::CreateKeyEvent {
+                binding,
+                position: Vec2::new(300., 80.),
+            },
+        });
+        settle(&mut app, None);
+    }
+    let session = port(&app);
+    let before = author(&session, asset);
+    let cursor = session.author_cursor().unwrap();
+
+    let ready = completion(&mut app);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.start_application_graph(context).unwrap();
+    ready
+        .recv_timeout(Duration::from_secs(30))
+        .expect("graph trial preparation");
+    frame(&mut app);
+    frame(&mut app);
+    let state = |app: &CellEditor| {
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .observe()
+    };
+    assert_eq!(state(&app).state, RunState::Running);
+    assert_eq!(state(&app).queued_events, 0);
+    let run_view = app.application_run_ui.view.unwrap();
+    let scene = app.declarative.runtime().scene();
+    let point = scene
+        .with_widget(run_view, |widget| {
+            let bounds = widget.bounds();
+            bounds.min + bounds.size() * 0.5
+        })
+        .unwrap();
+    assert_eq!(scene.focused_widget(), Some(run_view));
+
+    let mut input = UiInputCollector::default();
+    let deliver = |app: &mut CellEditor, input: &mut UiInputCollector| {
+        let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        let queued = state(app).queued_events;
+        app.process_frame(frame, SIZE);
+        queued
+    };
+    let key = UiInputKey::Character("K".into());
+    input.focus_gained();
+    input.key_input(key.clone(), true, false);
+    input.key_input(key.clone(), true, true);
+    input.key_input(key.clone(), false, false);
+    assert_eq!(deliver(&mut app, &mut input), 2);
+    frame(&mut app);
+
+    input.key_input(key.clone(), true, false);
+    assert_eq!(deliver(&mut app, &mut input), 1);
+    frame(&mut app);
+    input.focus_lost();
+    input.focus_gained();
+    input.key_input(key.clone(), true, true);
+    input.key_input(key, false, false);
+    input.pointer_moved(point);
+    input.middle_button(false);
+    assert_eq!(deliver(&mut app, &mut input), 0);
+
+    input.middle_button(true);
+    input.middle_button(false);
+    assert_eq!(deliver(&mut app, &mut input), 1);
+    frame(&mut app);
+    assert_eq!(state(&app).state, RunState::Running);
+    let after = author(&session, asset);
+    assert_eq!(after.document.revision, before.document.revision);
+    assert_eq!(after.document.bytes, before.document.bytes);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+}
+
+#[test]
 fn application_control_ui_value_print_reaches_alert_without_another_user_input() {
     use crate::automation::{RuntimeIntent, RuntimeUiAction, RuntimeUiScalar};
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};

@@ -60,6 +60,7 @@ pub enum UiInputCommand {
 pub enum UiPointerButton {
     Primary,
     Secondary,
+    Middle,
 }
 
 /// One ordered, platform-neutral interaction. It never contains widget identities.
@@ -431,6 +432,13 @@ impl UiInputCollector {
         self.emit(UiInputEventKind::PointerButton {
             button: UiPointerButton::Secondary,
             pressed: false,
+        });
+    }
+
+    pub fn middle_button(&mut self, pressed: bool) {
+        self.emit(UiInputEventKind::PointerButton {
+            button: UiPointerButton::Middle,
+            pressed,
         });
     }
 

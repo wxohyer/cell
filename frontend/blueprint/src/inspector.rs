@@ -39,8 +39,9 @@ type Key = RowKey<Target>;
 type MountedGroup = InspectorPanel<Key, TemplateInstance>;
 const PARAMETERS_GROUP: usize = 1;
 const ADVANCED_GROUP: usize = 2;
-const GROUP_KEYS: [&str; 3] = ["node", "parameters", "advanced"];
-const DEFAULT_EXPANDED: [bool; 3] = [true, true, false];
+const INPUT_GROUP: usize = 3;
+const GROUP_KEYS: [&str; 4] = ["node", "parameters", "advanced", "input"];
+const DEFAULT_EXPANDED: [bool; GROUP_KEYS.len()] = [true, true, false, true];
 
 fn subject(frame: &NodeInspectorFrame) -> Target {
     (
@@ -69,7 +70,7 @@ impl InspectorDomain for Fields {
 }
 
 struct Rows {
-    groups: [MountedGroup; 3],
+    groups: [MountedGroup; GROUP_KEYS.len()],
     group_for: BTreeMap<Key, usize>,
 }
 impl Rows {
@@ -107,7 +108,8 @@ pub struct BlueprintNodeInspector {
     title: WidgetId,
     sections: WidgetId,
     parameters: WidgetId,
-    group_controls: [WidgetId; 3],
+    input: WidgetId,
+    group_controls: [WidgetId; GROUP_KEYS.len()],
     frame: Option<NodeInspectorFrame>,
     source: Option<NodeInspectorCursor>,
     controller: InspectorController<Fields>,
@@ -116,7 +118,7 @@ pub struct BlueprintNodeInspector {
     current: Vec<Key>,
     work: BlueprintInspectorWork,
     structure_dirty: bool,
-    expanded: [bool; 3],
+    expanded: [bool; GROUP_KEYS.len()],
     draft_editability: InspectorEditability,
     show_permission_labels: bool,
     submitted: Option<Key>,
@@ -148,6 +150,7 @@ impl BlueprintNodeInspector {
                     MountedGroup::new(id("blueprint-node-fields")?),
                     MountedGroup::new(id("blueprint-parameter-fields")?),
                     MountedGroup::new(id("blueprint-advanced-fields")?),
+                    MountedGroup::new(id("blueprint-input-fields")?),
                 ],
                 group_for: BTreeMap::new(),
             },
@@ -155,10 +158,12 @@ impl BlueprintNodeInspector {
             title: id("blueprint-inspector")?,
             sections: id("blueprint-inspector-sections")?,
             parameters: id("blueprint-parameters-visible")?,
+            input: id("blueprint-input-visible")?,
             group_controls: [
                 id("blueprint-inspector-node")?,
                 id("blueprint-inspector-parameter")?,
                 id("blueprint-inspector-advanced")?,
+                id("blueprint-inspector-input")?,
             ],
             frame: None,
             source: None,
@@ -269,11 +274,12 @@ impl BlueprintNodeInspector {
         frame: Option<&NodeInspectorFrame>,
         trace: &mut presentation::Updates,
     ) -> Result<(), DeclarativeError> {
-        let mut grouped: [Vec<Key>; 3] = Default::default();
+        let mut grouped: [Vec<Key>; GROUP_KEYS.len()] = Default::default();
         let mut bindings = BTreeMap::new();
         let mut visible = Vec::new();
         let mut specs = Vec::new();
         let mut has_parameters = false;
+        let mut has_input = false;
         if let Some(frame) = frame
             && let Some(snapshot) = views.inspector_snapshot()
         {
@@ -283,14 +289,14 @@ impl BlueprintNodeInspector {
             let mut choices: BTreeMap<_, _> = snapshot.choices.into_iter().collect();
             for spec in snapshot.fields {
                 let field = spec.field;
-                let group = if field.is_advanced() {
-                    ADVANCED_GROUP
-                } else if matches!(field, Field::Title | Field::Enabled) {
-                    0
-                } else {
-                    PARAMETERS_GROUP
+                let group = match field {
+                    Field::Title | Field::Enabled => 0,
+                    Field::InputKey => INPUT_GROUP,
+                    _ if field.is_advanced() => ADVANCED_GROUP,
+                    _ => PARAMETERS_GROUP,
                 };
                 has_parameters |= group == PARAMETERS_GROUP;
+                has_input |= group == INPUT_GROUP;
                 if !self.expanded[group] {
                     continue;
                 }
@@ -371,6 +377,7 @@ impl BlueprintNodeInspector {
         views.set_inspector_title_widget(title_input);
         trace.visible(ui, self.sections, frame.is_some());
         trace.visible(ui, self.parameters, has_parameters);
+        trace.visible(ui, self.input, has_input);
         Ok(())
     }
 
@@ -556,7 +563,7 @@ impl BlueprintNodeInspector {
         &self,
         scene: &mut eui::UiScene,
         views: &BlueprintViews,
-        expanded: Option<[bool; 3]>,
+        expanded: Option<[bool; GROUP_KEYS.len()]>,
         updates: &mut presentation::Updates,
     ) {
         let can_toggle = self.frame.is_some()

@@ -769,11 +769,7 @@ impl Widget for View {
                 return;
             }
             if self.blank_canvas_point(&document, position)
-                && self
-                    .state
-                    .borrow()
-                    .operation_reason("blueprint.node_create")
-                    .is_some()
+                && !self.state.borrow().can_open_node_search()
             {
                 self.blocked_search_secondary = Some(position);
                 self.organization_secondary_start = None;
@@ -800,9 +796,7 @@ impl Widget for View {
                     self.blocked_search_secondary = None;
                     self.drag = None;
                     ctx.release_pointer();
-                    self.state
-                        .borrow_mut()
-                        .deny_operation("blueprint.node_create");
+                    self.state.borrow_mut().deny_operation(NODE_CREATE);
                     ctx.request_paint();
                     ctx.stop_propagation();
                     return;

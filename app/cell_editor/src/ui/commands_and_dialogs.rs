@@ -1161,6 +1161,7 @@ impl CellEditor {
     pub(super) fn retire_font_failed_runtime_surface(&mut self) {
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.surface_visible = false;
+            live.run.blueprint_input_parts().1.retire();
             live.host.scene_host.cancel_camera_navigation();
             live.scene_presentation.retire_input();
             if let Some(owner) = live.focused.take() {

@@ -15,6 +15,7 @@ pub enum AuthorRunEntry {
     Asset(db::AssetId),
     UiTest(db::AssetId),
     GraphTrial(TrialSelection),
+    InteractiveGraphTrial(TrialSelection),
 }
 /// The caller captures this baseline from its authorized original Session. A
 /// stale baseline is rejected, never replaced with a newer cursor or Saved root.
@@ -48,7 +49,9 @@ pub async fn prepare_source(
     if cursor != request.author_cursor {
         return Err("运行准备期间作者游标已变化，请重新读取运行来源".into());
     }
-    if let AuthorRunEntry::GraphTrial(selection) = request.entry {
+    if let AuthorRunEntry::GraphTrial(selection)
+    | AuthorRunEntry::InteractiveGraphTrial(selection) = request.entry
+    {
         if selection.project != request.project || selection.project_revision != request.revision {
             return Err("试跑选择与原运行来源不一致".into());
         }
@@ -75,7 +78,8 @@ pub async fn prepare_source(
             )
             .await
         }
-        AuthorRunEntry::GraphTrial(selection) => {
+        AuthorRunEntry::GraphTrial(selection)
+        | AuthorRunEntry::InteractiveGraphTrial(selection) => {
             crate::run_input::resolve_asset(
                 session,
                 selection.asset,
@@ -108,6 +112,9 @@ pub async fn prepare_source(
     let mut prepared = match request.entry {
         AuthorRunEntry::GraphTrial(selection) => {
             crate::run_compile::prepare_graph_trial_selection(Arc::new(input), &specs, selection)?
+        }
+        AuthorRunEntry::InteractiveGraphTrial(selection) => {
+            crate::run_compile::prepare_interactive_graph_trial(Arc::new(input), &specs, selection)?
         }
         _ => crate::run_compile::prepare_run(Arc::new(input), &specs)?,
     };

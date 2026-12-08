@@ -290,8 +290,9 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
-        if state.deny_operation("blueprint.property_set") {
-            return Err(state.operation_reason("blueprint.property_set").unwrap());
+        let operation = operation_for_inspector_field(field);
+        if state.deny_operation(operation) {
+            return Err(state.operation_reason(operation).unwrap());
         }
         let author = state
             .document

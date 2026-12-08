@@ -770,6 +770,7 @@ impl RunSession {
                     .map(|i| {
                         i.variable_bytes
                             .saturating_add(i.plan_bytes)
+                            .saturating_add(BehaviorInstance::flow_state_bytes(i.flow_states.len()))
                             .saturating_add(
                                 i.bindings
                                     .values()

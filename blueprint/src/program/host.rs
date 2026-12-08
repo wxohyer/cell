@@ -172,6 +172,16 @@ impl RuntimeMessage {
     }
 }
 pub trait Host {
+    /// 正式宿主按实例、图和节点保存流程状态。独立执行器可使用帧内状态。
+    fn flow_state(
+        &mut self,
+        _scope: &InvocationScope,
+        _graph: blueprint_definition::GraphId,
+        _node: &str,
+    ) -> Result<Option<&mut crate::FlowNodeState>, String> {
+        Ok(None)
+    }
+
     fn validate_local_value(
         &mut self,
         _scope: &InvocationScope,

@@ -119,6 +119,57 @@ fn fifo_same_events_are_not_overwritten_and_two_instances_have_independent_varia
 }
 
 #[test]
+fn do_once_remembers_each_instance_across_events_and_resets_without_firing() {
+    let mut ids = SequenceIdGenerator::new(71_010_000);
+    let (mut program, count, event, enter) = counter(&mut ids);
+    let code = Arc::make_mut(&mut program);
+    let graph_id = code.entries[&enter].graph;
+    let graph = Arc::make_mut(code.graphs.get_mut(&graph_id).unwrap());
+    graph.add_node(Node::new(
+        "once",
+        NodeKind::FlowControl(FlowControl::DoOnce),
+    ));
+    graph.add_node(Node::new("reset", NodeKind::BeginPlay));
+    graph.connect_execution("begin", "then", "once").unwrap();
+    graph.connect_execution("once", "completed", "set").unwrap();
+    graph
+        .connect_execution_pin("reset", "then", "once", "reset")
+        .unwrap();
+    let reset = EntryKey::Task(ids.generate());
+    code.entries.insert(
+        reset,
+        CompiledEntry {
+            graph: graph_id,
+            node: "reset".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    let b = instance(&mut session, &mut host, OwnerKind::Ui, program);
+    for target in [a, a, b] {
+        session.emit(target, event, Default::default()).unwrap();
+        drain(&mut session, &mut host);
+    }
+    assert_eq!(session.variable(a, count).unwrap(), Value::Int(1));
+    assert_eq!(session.variable(b, count).unwrap(), Value::Int(1));
+
+    session.start(a, reset, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(a, count).unwrap(), Value::Int(1));
+    for target in [a, b] {
+        session.emit(target, event, Default::default()).unwrap();
+        drain(&mut session, &mut host);
+    }
+    assert_eq!(session.variable(a, count).unwrap(), Value::Int(2));
+    assert_eq!(session.variable(b, count).unwrap(), Value::Int(1));
+    assert!(session.observe().diagnostics.is_empty());
+}
+
+#[test]
 fn tiny_slices_keep_owner_sync_segment_and_are_fair_to_other_owners() {
     let mut ids = SequenceIdGenerator::new(71_100_000);
     let (program, var, event, _) = counter(&mut ids);

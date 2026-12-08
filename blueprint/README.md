@@ -60,6 +60,27 @@ cargo check --locked --offline -p blueprint --target wasm32-unknown-unknown --al
 
 ## 多入口程序与可恢复执行
 
+### 流程控制节点
+
+在节点搜索中输入下表的英文名称即可创建节点。选中 Switch、MultiGate 或 Sequence，可以在检查器的「参数」中添加或移除引脚。整数开关可以调整起始整数，字符串开关可以编辑每个分支的匹配文本。两个开关都支持可选的 Default 输出。
+
+| 节点 | 验收示例 |
+| --- | --- |
+| Switch on Int | 起始值设为 3，添加两个输出。输入 4 时走第二个分支，输入 2 时走 Default。 |
+| Switch on String | 添加两个分支并命名为 Idle 和 Run。输入 Run 时走对应输出；重命名后匹配新文本，原连线保留。 |
+| DoN | N 接整数 2。连续三次 Enter 仅前两次触发 Exit；Reset 后下一次 Enter 再次放行。 |
+| DoOnce | 连续两次主输入仅第一次触发 Completed。Reset 恢复下一次机会。 |
+| FlipFlop | 连续触发三次得到 A、B、A。相应 Is A 值为真、假、真。 |
+| ForLoop | First Index 接 2，Last Index 接 4，Loop Body 依次读到 2、3、4，然后触发 Completed。 |
+| ForLoopWithBreak | 使用同一范围，在索引 3 时接回 Break，随后走 Completed。 |
+| Gate | 保留 Start Closed 的默认值，Enter 被拦截。Open 后 Enter 放行，Close 后再次被拦截。 |
+| MultiGate | 保留两个输出，关闭随机和循环。连续三次输入依次走 Out 0、Out 1、无输出；Reset 后可再次选择。 |
+| Sequence | 给两个输出分别接打印 A 和 B，一次输入按 A、B 顺序执行。 |
+| WhileLoop | 将条件接到可变计数器的小于比较，在循环体中递增计数器。条件首次为假时直接走 Completed。 |
+
+DoN、DoOnce、FlipFlop、Gate 和 MultiGate 的状态属于当前运行实例。循环沿用程序的步数预算和取消机制，CPU 时间片结束后由宿主继续推进。
+同一调用帧内的 Sequence 分支遇到 Delay，后续就绪分支会先执行。WaitEvent、HostTask 和挂起的子任务沿用 Cell 的调用级等待语义，恢复后才继续后续分支。
+
 ### 调用帧、Pin 检查与有界诊断
 
 `debug_snapshot` 和 `debug_watch` 校验暂停 generation、实际 FrameId 和完整作者

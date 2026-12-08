@@ -95,6 +95,41 @@ impl RuntimeHost<'_> {
     }
 }
 impl Host for RuntimeHost<'_> {
+    fn flow_state(
+        &mut self,
+        scope: &InvocationScope,
+        graph: blueprint_definition::GraphId,
+        node: &str,
+    ) -> Result<Option<&mut FlowNodeState>, String> {
+        use crate::instance::BehaviorInstance;
+        self.scope(scope)?;
+        let instance = self
+            .session
+            .instance(scope.instance)
+            .map_err(|e| e.to_string())?;
+        let index = instance
+            .prepared
+            .node_index(graph, node)
+            .ok_or("unknown flow node")?;
+        let key = (graph, index);
+        if !instance.flow_states.contains_key(&key) {
+            let len = instance.flow_states.len();
+            let growth = BehaviorInstance::flow_state_bytes(len + 1)
+                - BehaviorInstance::flow_state_bytes(len);
+            if self.session.bytes_budget_live().saturating_add(growth)
+                > self.session.limits.live_bytes
+            {
+                return Err("session flow state storage exceeded".into());
+            }
+        }
+        let instance = self
+            .session
+            .instances
+            .get_mut(&scope.instance.instance)
+            .ok_or("unknown behavior instance")?;
+        Ok(Some(instance.flow_states.entry(key).or_default()))
+    }
+
     fn validate_local_value(
         &mut self,
         scope: &InvocationScope,

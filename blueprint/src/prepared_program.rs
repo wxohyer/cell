@@ -115,6 +115,29 @@ impl IndexBudget {
         self.bytes = next;
         Ok(())
     }
+    /// 预留冻结布局复制执行入口和动态输出配置的空间。
+    fn flow_node(&mut self, node: &Node) -> Result<(), String> {
+        self.rows::<(String, String)>(
+            node.execution_input_pins.len(),
+            node.execution_input_pins.iter()
+                .map(|(pin, input)| pin.len() + input.len())
+                .sum(),
+        )?;
+        match &node.kind {
+            NodeKind::FlowControl(FlowControl::SwitchOnString { cases, .. }) => {
+                self.rows::<(String, String)>(
+                    cases.len(),
+                    cases.iter().map(|(role, label)| role.len() + label.len()).sum(),
+                )
+            }
+            NodeKind::FlowControl(FlowControl::SwitchOnInt { cases, .. }
+                | FlowControl::MultiGate { outputs: cases }
+                | FlowControl::Sequence { outputs: cases }) => {
+                self.rows::<String>(cases.len(), cases.iter().map(String::len).sum())
+            }
+            _ => Ok(()),
+        }
+    }
     // Conservative reservation includes bucket slack, allocator/Arc overhead and
     // temporary construction vectors. This is not allocator telemetry.
     fn rows<T>(&mut self, count: usize, text: usize) -> Result<(), String> {
@@ -221,6 +244,7 @@ impl PreparedProgram {
                     .keys()
                     .map(String::len)
                     .fold(0usize, usize::saturating_add);
+                budget.flow_node(node)?;
                 budget.rows::<(NodeId, NodeLayout)>(1, id.len())?;
                 budget.rows::<String>(node.input_types.len().max(1), key_text)?;
                 let mut keys: Vec<_> = node.input_types.keys().cloned().collect();
@@ -511,6 +535,13 @@ impl PreparedProgram {
     }
     pub fn source_location(&self, graph: GraphId, node: &str) -> Option<&SourceLocation> {
         self.node_sources.get(&graph)?.get(node)
+    }
+    /// 索引在本次冻结程序的生命周期内稳定，可作为实例私有状态的键。
+    pub fn node_index(&self, graph: GraphId, node: &str) -> Option<usize> {
+        let graph = self.program.graphs.get(&graph)?;
+        self.graphs
+            .get(&(Arc::as_ptr(graph) as usize))?
+            .index_of(node)
     }
     pub fn validate_debug_policy(&self, policy: &DebugPolicy) -> Result<(), String> {
         self.bind_debug_policy(policy).map(|_| ())

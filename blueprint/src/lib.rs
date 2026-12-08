@@ -12,6 +12,8 @@ mod library_projection;
 mod library_projection_tests;
 pub use library::*;
 pub use library_projection::{LibraryProjectionCost, LibraryProjectionLimits};
+mod flow_control;
+pub use flow_control::{FlowControl, FlowNodeState};
 pub mod graph;
 pub mod host_catalog;
 pub mod invocation;

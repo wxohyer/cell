@@ -2,7 +2,7 @@ use crate::events::value_bytes;
 use crate::{RunSession, RuntimeError, RuntimeErrorKind, RuntimeResult};
 use blueprint::BytesCopyReservation;
 use blueprint::*;
-use blueprint_definition::{BindingId, VariableId};
+use blueprint_definition::{BindingId, GraphId, VariableId};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) struct BehaviorInstance {
@@ -10,6 +10,7 @@ pub(crate) struct BehaviorInstance {
     pub program: Arc<CompiledProgram>,
     pub prepared: Arc<PreparedProgram>,
     pub variables: BTreeMap<VariableId, Value>,
+    pub flow_states: BTreeMap<(GraphId, usize), FlowNodeState>,
     pub bindings: BTreeMap<BindingId, Value>,
     pub variable_bytes: usize,
     pub plan_bytes: usize,
@@ -114,6 +115,7 @@ impl BehaviorInstance {
             program,
             prepared,
             variables,
+            flow_states: BTreeMap::new(),
             bindings,
             variable_bytes,
             plan_bytes: 0,
@@ -129,6 +131,7 @@ impl BehaviorInstance {
         self.bindings.values().try_fold(
             self.variable_bytes
                 .checked_add(self.plan_bytes)
+                .and_then(|n| n.checked_add(Self::flow_state_bytes(self.flow_states.len())))
                 .ok_or_else(|| {
                     RuntimeError::new(RuntimeErrorKind::Budget, "instance storage overflow")
                 })?,
@@ -141,6 +144,17 @@ impl BehaviorInstance {
                 })
             },
         )
+    }
+    pub(crate) fn flow_state_bytes(count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        // 为根节点预留空间，并按半满树节点估算后续增长；状态本身无堆分配。
+        let slot = size_of::<((GraphId, usize), FlowNodeState)>() + 2 * size_of::<usize>();
+        count
+            .saturating_mul(2)
+            .saturating_add(11)
+            .saturating_mul(slot)
     }
     pub fn get(&self, id: VariableId) -> RuntimeResult<Value> {
         self.variables.get(&id).cloned().ok_or_else(|| {

@@ -604,6 +604,10 @@ pub fn parse_field(
             match &node.property {
                 P::Float(_) => V::Number(number(value)?),
                 P::Integer(_) => V::Integer(value.trim().parse().map_err(|_| error())?),
+                P::Text(_) if node.template == crate::NodeTemplate::Timeline => {
+                    blueprint_definition::TimelineCurve::parse(value).map_err(str::to_owned)?;
+                    V::Text(value.into())
+                }
                 P::Text(_) | P::Object(_) => V::Text(value.into()),
                 P::Boolean(_) => V::Bool(boolean(value)?),
                 P::Duration(_) => {

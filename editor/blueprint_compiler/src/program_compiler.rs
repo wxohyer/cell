@@ -1392,6 +1392,7 @@ fn stage2_lower_graphs(
                         )
                         .collect()
                 }
+                (NodeTemplate::Timeline, _) => vec![("time".into(), Value::Float(0.0))],
                 (NodeTemplate::Append, _) => vec![
                     ("a".into(), Value::Str(String::new())),
                     ("b".into(), Value::Str(String::new())),

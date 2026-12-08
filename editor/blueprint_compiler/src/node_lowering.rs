@@ -126,6 +126,13 @@ pub fn runtime_kind_for_node(node: &NodeData) -> Result<RuntimeNodeKind, Compile
             arguments: node.format_text_arguments,
         },
         NodeTemplate::Append => RuntimeNodeKind::Append,
+        NodeTemplate::Timeline => match &node.property {
+            NodeProperty::Text(value) => RuntimeNodeKind::Timeline(std::sync::Arc::new(
+                blueprint_definition::TimelineCurve::parse(value)
+                    .map_err(|_| CompileError::InvalidProperty(node.id))?,
+            )),
+            _ => return Err(CompileError::InvalidProperty(node.id)),
+        },
         _ => return Err(CompileError::InvalidProperty(node.id)),
     };
 

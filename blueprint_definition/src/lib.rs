@@ -8,6 +8,7 @@ mod controlled_types;
 mod data;
 mod default_source;
 mod flow_control;
+mod timeline;
 pub mod function_library;
 pub mod work_observation;
 pub use work_observation::{
@@ -31,6 +32,7 @@ pub use controlled_types::*;
 pub use data::*;
 pub use default_source::*;
 pub use flow_control::*;
+pub use timeline::{DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, TimelineCurve, TimelineKey};
 pub use function_library::{HostContextObjectKind, HostContextSpec};
 pub use host_input::*;
 pub use host_operation::*;

@@ -176,6 +176,7 @@ pub enum NodeKind {
         arguments: usize,
     },
     Append,
+    Timeline(std::sync::Arc<blueprint_definition::TimelineCurve>),
     SubGraph {
         graph: Arc<Graph>,
         entry: NodeId,
@@ -435,6 +436,11 @@ impl Node {
                     input_types.insert(format!("arg{index}"), ValueType::Str);
                 }
                 output_types.insert("out".into(), ValueType::Str);
+                vec!["out".into()]
+            }
+            NodeKind::Timeline(_) => {
+                input_types.insert("time".into(), ValueType::Float);
+                output_types.insert("out".into(), ValueType::Float);
                 vec!["out".into()]
             }
             NodeKind::Append => {

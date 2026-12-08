@@ -87,6 +87,9 @@ impl NodeData {
             }
         }
         let finite = match &self.property {
+            NodeProperty::Text(value) if self.template == NodeTemplate::Timeline => {
+                crate::TimelineCurve::parse(value).is_ok()
+            }
             NodeProperty::Float(value) => value.is_finite(),
             NodeProperty::Duration(value) => std::time::Duration::try_from_secs_f64(*value).is_ok(),
             NodeProperty::PrintString(value) => {

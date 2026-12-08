@@ -813,3 +813,18 @@ fn released_flow_nodes_preserve_order_roles_and_named_control_inputs() {
     assert_eq!(graph.nodes["seq"].execution_input_pins["out_8"], "open");
     assert_eq!(run(&restored), ["release codec VM"]);
 }
+
+#[test]
+fn timeline_curve_survives_runtime_package_roundtrip() {
+    let mut program = fixture();
+    let graph = Arc::make_mut(program.graphs.values_mut().next().unwrap());
+    let timeline = def::TimelineCurve::parse("v1;2;loop;0:1;1:3;2:5").unwrap();
+    graph.add_node(Node::new("timeline", NodeKind::Timeline(Arc::new(timeline.clone()))));
+    let decoded = roundtrip(&program);
+    let graph = decoded.graphs.values().next().unwrap();
+    let NodeKind::Timeline(curve) = &graph.nodes["timeline"].kind else {
+        panic!("Timeline package kind lost");
+    };
+    assert_eq!(curve.as_ref(), &timeline);
+    assert_eq!(curve.sample(2.5), Some(2.0));
+}

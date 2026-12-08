@@ -723,3 +723,28 @@ fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
     assert!(run_startup_vm(disabled).1.console_messages.is_empty());
     assert_eq!(definition.graphs[0].data.connections.len(), 4);
 }
+
+#[test]
+fn timeline_lowers_with_typed_pins_and_a_zero_time_default() {
+    let (mut definition, owner, source) = fixture();
+    let graph = definition.main_event_graph.unwrap();
+    let mut ids = SequenceIdGenerator::new(98_900_000);
+    let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    let id = format!("editor_{}", timeline.id);
+    definition.graphs[0].data.nodes.push(timeline);
+
+    let program = compile(&definition, owner, source).unwrap();
+    let graph = &program.graphs[&graph];
+    let node = &graph.nodes[&id];
+    let blueprint::NodeKind::Timeline(curve) = &node.kind else {
+        panic!("Timeline was not lowered");
+    };
+    assert_eq!(curve.sample(0.5), Some(0.5));
+    assert_eq!(node.input_types["time"], blueprint::ValueType::Float);
+    assert_eq!(node.output_types["out"], blueprint::ValueType::Float);
+    let (input, _) = &node.inputs["time"];
+    assert!(matches!(
+        &graph.nodes[input].kind,
+        blueprint::NodeKind::Const { value: blueprint::Value::Float(value) } if *value == 0.0
+    ));
+}

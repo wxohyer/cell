@@ -433,7 +433,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/hierarchy.svg" => {
                 include_bytes!("../packs/cell/assets/editor/hierarchy.svg")
             }
-            // sha256: 26c7e078a5501421e2209083ff0a5673d93677dcab1071736267a90b79bdb2b5
+            // sha256: 90e706ef4fdd1154d83998bcd1757029283fba76125f1757cd5ea89d05200174
             "assets/editor/input-gesture.svg" => {
                 include_bytes!("../packs/cell/assets/editor/input-gesture.svg")
             }
@@ -649,7 +649,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/function.svg")
             }
-            // sha256: f52c7372684f7d6228441139944152c709c28c92fb32b2946c31598eaf812625
+            // sha256: 2736537421a7fffaca769b1cb8676d54745dee084d8b1181590ed254b8354e06
             "assets/editor/variants/16/input-gesture.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/input-gesture.svg")
             }

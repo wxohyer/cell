@@ -568,7 +568,7 @@ impl CellEditor {
         self.debugger_ui.start_session = self.project_controller.application_session_generation();
         Ok(())
     }
-    fn runtime_debugger_visible(&self) -> bool {
+    pub(super) fn runtime_debugger_visible(&self) -> bool {
         let Some((region, host_id, container)) = self.tool_view_owner("debugger") else {
             return false;
         };
@@ -1015,6 +1015,7 @@ impl CellEditor {
 
     pub(super) fn show_runtime_debugger_panel(&mut self) {
         if let Some((region, host, container)) = self.tool_view_owner("debugger") {
+            self.remember_graph_trial_auxiliary(region, host);
             self.declarative
                 .runtime_mut()
                 .scene_mut()
@@ -1032,6 +1033,17 @@ impl CellEditor {
                     workbench.set_exclusive_auxiliary_region(Some(region));
                 }
             });
+        }
+    }
+
+    pub(super) fn toggle_graph_trial_debugger(&mut self) -> Result<(), String> {
+        if self.runtime_debugger_visible() {
+            self.with_workbench_mut(|workbench| {
+                workbench.set_exclusive_auxiliary_region(None);
+            });
+            Ok(())
+        } else {
+            self.open_runtime_debugger()
         }
     }
 }

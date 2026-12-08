@@ -88,6 +88,7 @@ impl ApplicationRunSurface {
     pub(crate) fn filter_blueprint_input(
         scene: &mut eui::UiScene,
         view: WidgetId,
+        graph: Option<&SharedApplicationRun>,
         event: &input::UiInputEvent,
     ) -> Result<bool, String> {
         use input::UiInputEventKind as K;
@@ -101,16 +102,23 @@ impl ApplicationRunSurface {
                 && !scene.has_active_pointer_capture()
                 && scene.hit_test_widget(*point) == Some(view)
         });
-        let consumed = scene
-            .with_widget(view, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<Self>()
-                    .map_or(Ok(false), |surface| {
-                        surface.route_blueprint_input(event, window_focused, keyboard, pointer)
-                    })
+        let consumed = if let Some(shared) = graph {
+            let mut shared = shared.borrow_mut();
+            shared.as_mut().map_or(Ok(false), |live| {
+                Self::route_blueprint_input(live, event, window_focused, keyboard, pointer.is_some())
             })
-            .unwrap_or(Ok(false))?;
+        } else {
+            scene
+                .with_widget(view, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Self>()
+                        .map_or(Ok(false), |surface| {
+                            surface.route_runtime_surface_input(event, window_focused, keyboard, pointer)
+                        })
+                })
+                .unwrap_or(Ok(false))
+        }?;
         if consumed
             && matches!(event.kind, K::PointerButton { pressed: true, .. })
             && scene.focused_widget() != Some(view)
@@ -120,7 +128,7 @@ impl ApplicationRunSurface {
         Ok(consumed)
     }
 
-    fn route_blueprint_input(
+    fn route_runtime_surface_input(
         &self,
         event: &input::UiInputEvent,
         window_focused: bool,
@@ -131,9 +139,6 @@ impl ApplicationRunSurface {
         let Some(live) = shared.as_mut() else {
             return Ok(false);
         };
-        let authorized = live.authorized
-            && live.surface_visible
-            && live.run.session().state() == RunState::Running;
         let keyboard = keyboard
             && live.focused.is_none_or(|root| {
                 let owner = live.host.effective_focused_owner(root).unwrap_or(root);
@@ -151,6 +156,19 @@ impl ApplicationRunSurface {
                     })
                 })
         });
+        Self::route_blueprint_input(live, event, window_focused, keyboard, pointer_available)
+    }
+
+    fn route_blueprint_input(
+        live: &mut LiveApplicationUi,
+        event: &input::UiInputEvent,
+        window_focused: bool,
+        keyboard: bool,
+        pointer_available: bool,
+    ) -> Result<bool, String> {
+        let authorized = live.authorized
+            && live.surface_visible
+            && live.run.session().state() == RunState::Running;
         let (session, routes) = live.run.blueprint_input_parts();
         routes.synchronize_focus(window_focused && authorized, keyboard);
         if !window_focused || !authorized {

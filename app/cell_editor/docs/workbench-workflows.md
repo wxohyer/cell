@@ -50,7 +50,9 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 | 预览当前资源 | UI 布局交互、Scene 行为预演或 Prefab 定义预览。Scene 预演不允许全局场景切换命令。 |
 | 测试当前界面 | 冻结当前 UI 和其蓝图，不要求项目主入口。使用[测试浮窗](ui-test-window.md)，关闭或停止回收运行实例。 |
 | 触发此事件一次 | 事件节点右键，零参数事件可通过临时 Host 执行；参数化事件使用完整 UI 测试。 |
-| 试跑当前图 | 冻结指定所属资源、Definition、Graph 和作者版本。独立 Blueprint 当前图包含启用的键鼠事件时，运行视图持续等待实际输入，并执行该图的启动入口。 |
+| 试跑当前图 | 冻结指定所属资源、Definition、Graph 和作者版本。独立 Blueprint 使用占满工作区的只读调试画布显示冻结的当前图。启用的键盘、鼠标和手势事件继续接收实际输入。 |
+
+独立蓝图试跑时，运行工具栏提供「调试」和「输出」，可在画布旁查看调试现场和运行消息。画布用绿色边框标记最近完成执行的节点。命中断点时，用黄色边框标记当前暂停位置。
 
 运行视图显示冻结来源，并提供暂停、继续、终止；作者页签或作者修改不会替换正在运行的冻结代码。输出控制台隐藏时继续采集，停止后仍可复制输出；屏幕消息和日志按 PrintString 的独立开关路由。调试从真实 Run／Owner／Invocation 读取栈、局部变量、Pin 监视与轨迹；私有值需单独授权，不能用作者画布状态替代运行结果。见[调用现场](../../../docs/architecture/blueprint-debug-inspection.md)、[跨实例调用](../../../docs/architecture/blueprint-debug-calls.md)和[个人断点](../../../docs/architecture/blueprint-personal-breakpoints.md)。
 

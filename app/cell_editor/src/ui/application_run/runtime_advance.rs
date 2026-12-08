@@ -598,12 +598,26 @@ impl CellEditor {
             self.application_run_ui.purpose,
             crate::application_run_control::RunPurpose::EventOnce(_)
         );
+        let graph_trial_canvas = match self.build_graph_trial_canvas(&input) {
+            Ok(canvas) => canvas,
+            Err(error) => {
+                run.stop(&mut host);
+                return Err(error);
+            }
+        };
         let mut surface_id = None;
         let label = if quiet_once {
             self.application_run_ui.event_once_started = Some(web_time::Instant::now());
             self.application_run_ui.event_once_paused = None;
             self.application_run_ui.event_once_steps = 0;
             format!("触发事件一次 · {source_name}")
+        } else if let Some((canvas, views)) = graph_trial_canvas {
+            surface_id = Some(canvas.id());
+            self.with_workbench_mut(|workbench| {
+                workbench.set_exclusive_body(Some(canvas));
+            });
+            self.application_run_ui.graph_trial_canvas = Some(views);
+            format!("图试跑 · {source_name}")
         } else {
             let surface = crate::application_run_surface::ApplicationRunSurface::widget(
                 self.application_run_ui.shared.clone(),
@@ -702,7 +716,7 @@ impl CellEditor {
         }
     }
     pub(in super::super) fn encode_application_scene(&mut self, post: &mut eui_winit::UiSurfaceGpuFrame<'_>) {
-        for image in self.application_run_ui.retired_scene_images.drain(..) {
+        for image in self.application_run_ui.retired_images.drain(..) {
             post.frame.images.unregister(image);
         }
         let mut shared = self.application_run_ui.shared.borrow_mut();

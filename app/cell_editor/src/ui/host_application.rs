@@ -579,6 +579,9 @@ impl EuiApplication for CellEditor {
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
         }
+        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas {
+            let _ = canvas.views.encode_grid(self.declarative.runtime().scene(), frame);
+        }
 
         self.asset_thumbnail_host
             .set_device_resources(frame.context.device_resources().clone());

@@ -273,7 +273,11 @@ impl State {
         })
     }
     fn input_event_icons(&self) -> Option<&BTreeMap<NodeId, eui::IconRef>> {
-        self.qualified_inspector_metadata()?;
+        // Author icons follow the inspector lease. A frozen canvas supplies
+        // its icons directly from the already authorized definition.
+        if self.inspector_metadata.is_some() {
+            self.qualified_inspector_metadata()?;
+        }
         (!self.input_event_icons.is_empty()).then_some(&self.input_event_icons)
     }
 

@@ -331,6 +331,10 @@ impl BlueprintViews {
         }
         focused
     }
+    pub fn grid_image(&self) -> eui::ExternalImageId {
+        self.state.borrow().grid.image
+    }
+
     pub fn encode_grid(
         &self,
         scene: &eui::UiScene,

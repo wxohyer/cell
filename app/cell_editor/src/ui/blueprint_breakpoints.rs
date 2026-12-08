@@ -33,6 +33,7 @@ pub(super) struct BreakpointCanvasUi {
     records: Vec<BreakpointRecord>,
     main: Option<ProjectionKey>,
     modal: Option<ProjectionKey>,
+    trial: Option<ProjectionKey>,
     pause: Option<cell_runtime::DebugTaskLease>,
     current: Option<CurrentNode>,
 }
@@ -122,6 +123,18 @@ impl CellEditor {
                     source: self.breakpoint_canvas.author_source,
                 }
             });
+        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas {
+            let context = live.map(|_| BlueprintDebugContext {
+                project,
+                asset: db::AssetId::from_raw(canvas.source.resource.resource),
+                definition: canvas.source.definition,
+                graph: canvas.graph,
+                session_generation,
+                config_generation,
+                source: Some(canvas.source),
+            });
+            canvas.views.set_debug_context(context);
+        }
         drop(shared);
         self.blueprint_views.set_debug_context(context);
         if let Some(views) = &self.shared_event_navigation.views {
@@ -162,6 +175,13 @@ impl CellEditor {
             views.request_toggle_selected_breakpoint();
             return;
         }
+        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas
+            && scopes.is_empty()
+            && canvas.views.debug_canvas_widget() == focused
+        {
+            canvas.views.request_toggle_selected_breakpoint();
+            return;
+        }
         if self.debug_author_canvas_visible()
             && scopes.is_empty()
             && self.blueprint_views.debug_canvas_widget().is_some()
@@ -194,12 +214,13 @@ impl CellEditor {
                 return Err("断点节点已不存在".into());
             }
         } else {
-            let modal = self
+            let current = self
                 .shared_event_navigation
                 .views
-                .as_ref()
-                .ok_or("断点画布已退休")?;
-            if modal.debug_context() != Some(context) {
+                .iter()
+                .chain(self.application_run_ui.graph_trial_canvas.iter().map(|canvas| &canvas.views))
+                .any(|views| views.debug_context() == Some(context));
+            if !current {
                 return Err("断点画布来源已变化".into());
             }
             self.authorize_debug_access(super::debugger::DebugAccess::Inspect)?;
@@ -261,6 +282,9 @@ impl CellEditor {
             if let Some(views) = &self.shared_event_navigation.views {
                 views.set_debug_context(None);
             }
+            if let Some(canvas) = &self.application_run_ui.graph_trial_canvas {
+                canvas.views.set_debug_context(None);
+            }
             self.breakpoint_canvas = Default::default();
             return false;
         }
@@ -270,6 +294,11 @@ impl CellEditor {
         }
         if let Some(views) = &self.shared_event_navigation.views {
             while let Some(request) = views.take_debug_request() {
+                requests.push(request);
+            }
+        }
+        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas {
+            while let Some(request) = canvas.views.take_debug_request() {
                 requests.push(request);
             }
         }
@@ -326,6 +355,10 @@ impl CellEditor {
             (
                 self.shared_event_navigation.views.as_ref(),
                 &mut self.breakpoint_canvas.modal,
+            ),
+            (
+                self.application_run_ui.graph_trial_canvas.as_ref().map(|canvas| &canvas.views),
+                &mut self.breakpoint_canvas.trial,
             ),
         ] {
             let Some(views) = views else {

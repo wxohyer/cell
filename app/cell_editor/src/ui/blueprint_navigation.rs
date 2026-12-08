@@ -32,6 +32,7 @@ struct PauseNavigation {
     lease: cell_runtime::DebugTaskLease,
     close: Option<WidgetId>,
     author_context: Option<crate::blueprint_actions::BlueprintEditContext>,
+    trial_canvas: bool,
     node: blueprint_editor::NodeId,
     pending_focus: bool,
     views: crate::blueprint_surface::BlueprintViews,
@@ -98,6 +99,27 @@ pub(super) fn frozen_pause_definition(
     }) {
         return Err("暂停位置没有对应的完整冻结作者调试位置".into());
     }
+    let definition = frozen_blueprint_definition(input, source)?;
+    if !definition.graphs.iter().any(|graph| {
+        graph.id == location.graph
+            && graph
+                .data
+                .nodes
+                .iter()
+                .any(|node| Some(node.id) == location.node)
+    }) {
+        return Err("冻结作者定义、图或节点身份与暂停位置不匹配".into());
+    }
+    Ok(definition)
+}
+
+pub(super) fn frozen_blueprint_definition(
+    input: &crate::run_compile::PreparedRunInput,
+    source: ::blueprint::DefinitionSourceKey,
+) -> Result<BlueprintDefinition, String> {
+    if source.resource.project != input.frozen.project.into_raw() {
+        return Err("冻结代码来源属于其他项目".into());
+    }
     let asset = input
         .frozen
         .assets
@@ -148,17 +170,8 @@ pub(super) fn frozen_pause_definition(
         _ => None,
     }
     .ok_or("冻结代码来源不包含独立或内嵌作者定义")?;
-    if definition.id != source.definition
-        || !definition.graphs.iter().any(|graph| {
-            graph.id == location.graph
-                && graph
-                    .data
-                    .nodes
-                    .iter()
-                    .any(|node| Some(node.id) == location.node)
-        })
-    {
-        return Err("冻结作者定义、图或节点身份与暂停位置不匹配".into());
+    if definition.id != source.definition {
+        return Err("冻结作者定义身份不匹配".into());
     }
     Ok(definition)
 }
@@ -402,6 +415,26 @@ fn key(level: &Level, serial: u64) -> String {
     )
 }
 impl CellEditor {
+    fn close_previous_pause_modal(&mut self) {
+        let Some(previous) = self.blueprint_navigation.debugger_pause.take() else {
+            return;
+        };
+        if previous.close.is_none() || self.shared_event_navigation.close != previous.close {
+            return;
+        }
+        previous.views.set_debug_context(None);
+        if let Some(modal) = self.shared_event_modal() {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(modal, |widget| {
+                    widget.as_any_mut().downcast_mut::<eui::Modal>().unwrap().set_visible(false);
+                });
+        }
+        self.shared_event_navigation.views = None;
+        self.shared_event_navigation.close = None;
+    }
+
     pub(super) fn debug_author_canvas_visible(&self) -> bool {
         self.editor_area_visible()
             && self
@@ -425,7 +458,7 @@ impl CellEditor {
     ) -> Result<(), String> {
         use blueprint_editor_frontend::blueprint_debug::BlueprintDebugContext;
         let proof = self.authorize_debug_access(super::debugger::DebugAccess::Inspect)?;
-        let (source, endpoint, location, definition) = {
+        let (source, endpoint, location, runtime_node) = {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref().ok_or("调试运行已退休")?;
             let session = live.run.session();
@@ -444,13 +477,32 @@ impl CellEditor {
                 return Err("暂停游标属于其他调用".into());
             }
             let source = target.code_source.ok_or("暂停调用没有冻结代码来源")?;
-            let definition = frozen_pause_definition(
-                live.run.prepared_input(),
-                source,
-                &cursor.source,
-                &cursor.runtime_node,
-            )?;
-            (source, target.endpoint_source, cursor.source, definition)
+            (source, target.endpoint_source, cursor.source, cursor.runtime_node)
+        };
+        let node = location.node.ok_or("暂停位置没有作者节点")?;
+        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas
+            && canvas.source == source
+            && canvas.graph == location.graph
+        {
+            let views = canvas.views.clone();
+            self.close_previous_pause_modal();
+            self.blueprint_navigation.debugger_pause = Some(PauseNavigation {
+                proof,
+                lease: lease.clone(),
+                close: None,
+                author_context: None,
+                trial_canvas: true,
+                node,
+                pending_focus: true,
+                views,
+            });
+            self.poll_debugger_pause_navigation();
+            return Ok(());
+        }
+        let definition = {
+            let shared = self.application_run_ui.shared.borrow();
+            let live = shared.as_ref().ok_or("调试运行已退休")?;
+            frozen_pause_definition(live.run.prepared_input(), source, &location, &runtime_node)?
         };
         let config_generation = self
             .project_controller
@@ -464,7 +516,6 @@ impl CellEditor {
             .ok_or("冻结代码图不存在")?;
         let editor = blueprint_editor::BlueprintEditor::from_graph_data(&graph.data)
             .map_err(|e| e.to_string())?;
-        let node = location.node.ok_or("暂停位置没有作者节点")?;
         // Do not force a modal into every step when the visible author's exact
         // version already matches this frozen code. Other versions stay read-only.
         if let Some(context) = self
@@ -489,28 +540,13 @@ impl CellEditor {
                     config_generation,
                     source: Some(source),
                 }));
-            if let Some(previous) = self.blueprint_navigation.debugger_pause.take()
-                && previous.close.is_some()
-                && self.shared_event_navigation.close == previous.close
-            {
-                previous.views.set_debug_context(None);
-                self.declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut(modal, |w| {
-                        w.as_any_mut()
-                            .downcast_mut::<eui::Modal>()
-                            .unwrap()
-                            .set_visible(false);
-                    });
-                self.shared_event_navigation.views = None;
-                self.shared_event_navigation.close = None;
-            }
+            self.close_previous_pause_modal();
             self.blueprint_navigation.debugger_pause = Some(PauseNavigation {
                 proof,
                 lease: lease.clone(),
                 close: None,
                 author_context: Some(context),
+                trial_canvas: false,
                 node,
                 pending_focus: true,
                 views: self.blueprint_views.clone(),
@@ -577,7 +613,7 @@ impl CellEditor {
         self.blueprint_navigation.read_source = None;
         self.blueprint_navigation.selecting = None;
         if let Some(previous) = self.blueprint_navigation.debugger_pause.take()
-            && previous.author_context.is_none()
+            && previous.close.is_some()
         {
             previous.views.set_debug_context(None);
             previous.views.set_debug_markers(Vec::new());
@@ -601,6 +637,7 @@ impl CellEditor {
             lease: lease.clone(),
             close: Some(close_id),
             author_context: None,
+            trial_canvas: false,
             node,
             pending_focus: true,
             views: document.views,
@@ -624,7 +661,11 @@ impl CellEditor {
                     .is_some_and(eui::Modal::is_visible)
             }) == Some(true)
         });
-        let valid_surface = if let Some(context) = navigation.author_context {
+        let valid_surface = if navigation.trial_canvas {
+            self.application_run_ui.graph_trial_canvas.as_ref().is_some_and(|canvas| {
+                canvas.views.debug_canvas_widget() == navigation.views.debug_canvas_widget()
+            })
+        } else if let Some(context) = navigation.author_context {
             self.project_controller.blueprint_edit_context() == Some(context)
                 && self.debug_author_canvas_visible()
         } else {
@@ -649,7 +690,7 @@ impl CellEditor {
                     .is_ok()
                 });
         if !valid {
-            if navigation.author_context.is_none() {
+            if navigation.close.is_some() {
                 navigation.views.set_debug_context(None);
                 navigation.views.set_debug_markers(Vec::new());
             }

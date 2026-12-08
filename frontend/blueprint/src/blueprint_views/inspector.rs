@@ -2,7 +2,36 @@
 
 use super::*;
 
+fn input_event_icons(
+    definition: &blueprint_editor::BlueprintDefinition,
+) -> BTreeMap<NodeId, eui::IconRef> {
+    use blueprint_editor::{BlueprintInput, BlueprintInputEvent};
+    use cell_icons::builtin::editor::{INPUT_GESTURE, INPUT_KEYBOARD, INPUT_MOUSE};
+    definition
+        .handlers
+        .iter()
+        .filter_map(|handler| {
+            let icon = match BlueprintInputEvent::from_host_event(&handler.host_event)?.input {
+                BlueprintInput::Gesture(_) => INPUT_GESTURE,
+                BlueprintInput::Keyboard(_) => INPUT_KEYBOARD,
+                BlueprintInput::Mouse(_) => INPUT_MOUSE,
+            };
+            Some((handler.entry, icon))
+        })
+        .collect()
+}
+
 impl BlueprintViews {
+    /// Project device icons from a frozen definition without an author inspector lease.
+    pub fn sync_input_event_icons(&self, definition: &blueprint_editor::BlueprintDefinition) {
+        let icons = input_event_icons(definition);
+        let mut state = self.state.borrow_mut();
+        if state.input_event_icons != icons {
+            state.input_event_icons = icons;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
     pub fn inspector_identity(&self) -> Option<(BlueprintEditContext, NodeId)> {
         let s = self.state.borrow();
         let context = s.context?;
@@ -265,26 +294,8 @@ impl BlueprintViews {
         };
         state.input_event_icons = metadata
             .as_ref()
-            .into_iter()
-            .flat_map(|metadata| &metadata.definition.handlers)
-            .filter_map(|handler| {
-                let input =
-                    blueprint_editor::BlueprintInputEvent::from_host_event(&handler.host_event)?
-                        .input;
-                let icon = match input {
-                    blueprint_editor::BlueprintInput::Gesture(_) => {
-                        cell_icons::builtin::editor::INPUT_GESTURE
-                    }
-                    blueprint_editor::BlueprintInput::Keyboard(_) => {
-                        cell_icons::builtin::editor::INPUT_KEYBOARD
-                    }
-                    blueprint_editor::BlueprintInput::Mouse(_) => {
-                        cell_icons::builtin::editor::INPUT_MOUSE
-                    }
-                };
-                Some((handler.entry, icon))
-            })
-            .collect();
+            .map(|metadata| input_event_icons(&metadata.definition))
+            .unwrap_or_default();
         state.inspector_metadata = metadata;
         state.inspector_metadata_epoch = next_epoch;
         state.epoch = state.epoch.wrapping_add(1);

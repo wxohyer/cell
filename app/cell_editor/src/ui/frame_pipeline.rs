@@ -40,18 +40,15 @@ impl CellEditor {
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
-        let run_view_visible = self.ui_behavior_test_view_visible()
-            && self.application_run_ui.view.is_some_and(|id| {
-                self.declarative
-                    .runtime()
-                    .scene()
-                    .with_widget(id, |w| {
-                        w.visibility().is_visible()
-                            && w.bounds().width() > 0.
-                            && w.bounds().height() > 0.
-                    })
-                    .unwrap_or(false)
-            });
+        let run_view_bounds = self.application_run_ui.view.and_then(|id| {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.visibility().is_visible().then(|| w.bounds()))
+                .flatten()
+                .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
+        });
+        let run_view_visible = self.ui_behavior_test_view_visible() && run_view_bounds.is_some();
         let overlay_keyboard_owned = self.declarative.runtime().scene().overlay_keyboard_owned();
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let retire_scene_input = (!focused && live.window_focused)
@@ -59,6 +56,11 @@ impl CellEditor {
                 || overlay_keyboard_owned;
             live.window_focused = focused;
             live.surface_visible = run_view_visible;
+            if self.application_run_ui.graph_trial_canvas.is_some()
+                && let Some(bounds) = run_view_bounds
+            {
+                live.bounds = bounds;
+            }
             if !run_view_visible {
                 live.run.blueprint_input_parts().1.retire();
             }
@@ -455,6 +457,12 @@ impl CellEditor {
                 .is_some_and(|live| live.surface_visible && live.run.has_blueprint_input())
         });
         let prepare_pointer = input.pointer_pressed() && self.blueprint_inspector_active();
+        let mut graph_trial_focus = self
+            .application_run_ui
+            .graph_trial_canvas
+            .as_mut()
+            .map(|canvas| &mut canvas.input_focus_generation);
+        let run = &self.application_run_ui.shared;
         let inspector = &self.inspector_host.blueprint;
         let views = &self.blueprint_views;
         let mut prepare = |scene: &mut eui::UiScene| {
@@ -465,8 +473,24 @@ impl CellEditor {
             let Some(view) = blueprint_input_view else {
                 return false;
             };
+            let graph_trial_input = graph_trial_focus.as_mut().map(|previous| {
+                let current = (scene.focused_widget() == Some(view)
+                    && !scene.overlay_keyboard_owned())
+                .then(|| scene.focus_generation());
+                if previous.is_some()
+                    && **previous != current
+                    && let Some(live) = run.borrow_mut().as_mut()
+                {
+                    live.run.blueprint_input_parts().1.retire();
+                }
+                **previous = current;
+                run
+            });
             match crate::application_run_surface::ApplicationRunSurface::filter_blueprint_input(
-                scene, view, event,
+                scene,
+                view,
+                graph_trial_input,
+                event,
             ) {
                 Ok(consumed) => consumed,
                 Err(error) => {

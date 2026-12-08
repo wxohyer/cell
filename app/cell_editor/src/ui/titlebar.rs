@@ -112,6 +112,47 @@ impl CellEditor {
                 .next()
                 .unwrap_or(source.path.as_str());
             let state = live.run.observe().state;
+            let mut actions = vec![
+                action(
+                    PrimaryAction::ApplicationPause,
+                    "暂停运行",
+                    "cell/actions/pause",
+                    state == cell_runtime::RunState::Running,
+                    false,
+                ),
+                action(
+                    PrimaryAction::ApplicationResume,
+                    "继续运行",
+                    "cell/actions/play",
+                    state == cell_runtime::RunState::Paused,
+                    false,
+                ),
+                action(
+                    PrimaryAction::ApplicationStop,
+                    "终止运行",
+                    "cell/actions/stop",
+                    true,
+                    false,
+                ),
+            ];
+            if self.application_run_ui.graph_trial_canvas.is_some() {
+                actions.extend([
+                    action(
+                        PrimaryAction::ApplicationDebugger,
+                        "调试",
+                        "cell/actions/play",
+                        true,
+                        self.runtime_debugger_visible(),
+                    ),
+                    action(
+                        PrimaryAction::ApplicationOutput,
+                        "输出",
+                        "cell/editor/output",
+                        true,
+                        self.run_output_visible(),
+                    ),
+                ]);
+            }
             return Some(ToolbarModel {
                 owner: ToolbarOwner::ApplicationRun {
                     project: input.frozen.project,
@@ -138,29 +179,7 @@ impl CellEditor {
                 ),
                 icon: "cell/actions/play",
                 status: self.application_run_ui.status.clone(),
-                actions: vec![
-                    action(
-                        PrimaryAction::ApplicationPause,
-                        "暂停运行",
-                        "cell/actions/pause",
-                        state == cell_runtime::RunState::Running,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::ApplicationResume,
-                        "继续运行",
-                        "cell/actions/play",
-                        state == cell_runtime::RunState::Paused,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::ApplicationStop,
-                        "终止运行",
-                        "cell/actions/stop",
-                        true,
-                        false,
-                    ),
-                ],
+                actions,
             });
         }
         let (project, asset, kind, root, group, name) = self
@@ -781,6 +800,11 @@ impl CellEditor {
             PrimaryAction::ApplicationResume => self.resume_application_run(),
             PrimaryAction::ApplicationStop => {
                 self.stop_application_run();
+                Ok(())
+            }
+            PrimaryAction::ApplicationDebugger => self.toggle_graph_trial_debugger(),
+            PrimaryAction::ApplicationOutput => {
+                self.toggle_output_console();
                 Ok(())
             }
 

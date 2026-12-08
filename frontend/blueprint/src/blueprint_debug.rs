@@ -49,6 +49,7 @@ pub(crate) struct DebugProjection {
     pub context: Option<BlueprintDebugContext>,
     pub nodes: BTreeSet<NodeId>,
     pub markers: BTreeMap<NodeId, BlueprintBreakpointMarker>,
+    pub last_executed: Option<NodeId>,
     pub epoch: u64,
     requests: VecDeque<BlueprintDebugRequest>,
 }
@@ -72,9 +73,18 @@ impl DebugProjection {
     pub fn sync_nodes(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
         self.nodes = nodes.into_iter().collect();
         self.markers.retain(|node, _| self.nodes.contains(node));
+        self.last_executed = self.last_executed.filter(|node| self.nodes.contains(node));
         // 新文档投影会退役菜单及未消费请求，即使节点集合恰好相同。
         self.requests.clear();
         self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    pub fn set_last_executed(&mut self, node: Option<NodeId>) {
+        let node = node.filter(|node| self.nodes.contains(node));
+        if self.last_executed != node {
+            self.last_executed = node;
+            self.epoch = self.epoch.wrapping_add(1);
+        }
     }
 
     pub fn set_markers(&mut self, markers: Vec<BlueprintBreakpointMarker>) {

@@ -61,6 +61,45 @@ mod debug_projection_tests {
     }
 
     #[test]
+    fn frozen_canvas_uses_device_icons_without_author_inspector_metadata() {
+        use blueprint_editor::{
+            BlueprintDefinition, BlueprintGesture, BlueprintInput, BlueprintInputEvent,
+            BlueprintInputPhase, BlueprintMouseButton, EventHandlerDeclaration, NodeTemplate,
+        };
+        let mut document = BlueprintEditor::new();
+        let gesture = document.add_node(NodeTemplate::InputEvent, Vec2::ZERO);
+        let mouse = document.add_node(NodeTemplate::InputEvent, Vec2::new(300., 0.));
+        let graph = SystemIdGenerator.generate();
+        let mut definition = BlueprintDefinition::new(SystemIdGenerator.generate());
+        for (entry, input) in [
+            (gesture, BlueprintInput::Gesture(BlueprintGesture::Pinch)),
+            (mouse, BlueprintInput::Mouse(BlueprintMouseButton::Secondary)),
+        ] {
+            definition.handlers.push(EventHandlerDeclaration {
+                id: SystemIdGenerator.generate(),
+                event: SystemIdGenerator.generate(),
+                graph,
+                entry,
+                target: None,
+                host_event: BlueprintInputEvent {
+                    input,
+                    phase: BlueprintInputPhase::Pressed,
+                    modifiers: Default::default(),
+                }
+                .host_event(),
+            });
+        }
+        let views = BlueprintViews::new();
+        views.sync(Some(Arc::new(document)), None, String::new());
+        views.set_edit_context(None, true, false);
+        views.sync_input_event_icons(&definition);
+        let state = views.state.borrow();
+        assert!(state.qualified_inspector_metadata().is_none());
+        assert_eq!(state.input_event_icon(gesture), Some(&cell_icons::builtin::editor::INPUT_GESTURE));
+        assert_eq!(state.input_event_icon(mouse), Some(&cell_icons::builtin::editor::INPUT_MOUSE));
+    }
+
+    #[test]
     fn stale_menu_and_missing_nodes_cannot_enqueue() {
         let (views, mut view, node, context) = fixture();
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));

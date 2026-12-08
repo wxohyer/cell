@@ -237,6 +237,18 @@ impl Widget for View {
                     }
                     self.draw_organization_groups(r, d, origin, scale);
                     // 动态调试绘制不进入 NodeSlice 或平移/移动 Mesh。
+                    if let Some(node) = s.debug.last_executed.and_then(|id| d.node(id))
+                        && crate::organization_view::node_visible(d, s.group_scope, node.id)
+                    {
+                        let rect = self.node_rect(node, origin, scale);
+                        if rects_overlap(rect, self.bounds) {
+                            r.draw_rect(
+                                rect,
+                                None,
+                                Some(stroke(Color32::from_rgb(94, 226, 168), 2.)),
+                            );
+                        }
+                    }
                     for marker in s.debug.markers.values() {
                         let Some(node) = d.node(marker.node) else {
                             continue;

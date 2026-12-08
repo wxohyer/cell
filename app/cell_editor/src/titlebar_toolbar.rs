@@ -64,6 +64,8 @@ pub(crate) enum PrimaryAction {
     ApplicationPause,
     ApplicationResume,
     ApplicationStop,
+    ApplicationDebugger,
+    ApplicationOutput,
     SceneRun,
     ScenePause,
     SceneStop,

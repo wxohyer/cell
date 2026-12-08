@@ -159,10 +159,20 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     let session = port(&app);
     let before = author(&session, asset);
     let cursor = session.author_cursor().unwrap();
+    let author_canvas = app.blueprint_views.debug_canvas_widget().unwrap();
+    let mut expected_nodes: Vec<_> = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .collect();
+    expected_nodes.sort_unstable();
 
     let ready = completion(&mut app);
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    app.start_application_graph(context).unwrap();
+    app.try_current_graph().unwrap();
     ready
         .recv_timeout(Duration::from_secs(30))
         .expect("graph trial preparation");
@@ -180,10 +190,24 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     assert_eq!(state(&app).state, RunState::Running);
     assert_eq!(state(&app).queued_events, 0);
     let run_view = app.application_run_ui.view.unwrap();
+    let canvas = app.application_run_ui.graph_trial_canvas.as_ref().unwrap();
+    assert_ne!(run_view, author_canvas);
+    assert_eq!(canvas.views.debug_canvas_widget(), Some(run_view));
+    assert_eq!(canvas.views.debug_node_ids(), expected_nodes);
+    assert_eq!(canvas.views.operation_owner_context(), None);
     let scene = app.declarative.runtime().scene();
+    let title = scene
+        .with_widget(app.ids.workbench, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            workbench.region_bounds(WorkbenchRegion::TitleBar)
+        })
+        .unwrap();
     let point = scene
         .with_widget(run_view, |widget| {
             let bounds = widget.bounds();
+            assert_eq!(bounds.min, Vec2::new(0., title.max.y));
+            assert_eq!(bounds.max, SIZE);
+            assert_eq!(widget.semantics().label.as_deref(), Some("Blueprint 画布"));
             bounds.min + bounds.size() * 0.5
         })
         .unwrap();
@@ -203,6 +227,9 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     input.key_input(key.clone(), false, false);
     assert_eq!(deliver(&mut app, &mut input), 2);
     frame(&mut app);
+    frame(&mut app);
+    let trace = app.application_run_ui.graph_trial_canvas.as_ref().unwrap().last_trace;
+    assert!(trace.is_some(), "the visible graph projects actual execution");
 
     input.modifiers_changed(M::CONTROL | M::SHIFT);
     input.key_input(key.clone(), true, false);
@@ -249,10 +276,88 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
         frame(&mut app);
     }
     assert_eq!(state(&app).state, RunState::Running);
+    app.stop_application_run();
+    frame(&mut app);
+    assert!(app.application_run_ui.graph_trial_canvas.is_none());
+    assert_eq!(app.blueprint_views.debug_canvas_widget(), Some(author_canvas));
+    assert_eq!(app.project_controller.active_document(), Some((asset, EditorKind::Blueprint)));
     let after = author(&session, asset);
     assert_eq!(after.document.revision, before.document.revision);
     assert_eq!(after.document.bytes, before.document.bytes);
     assert_eq!(session.author_cursor().unwrap(), cursor);
+}
+
+#[test]
+fn standalone_graph_trial_focuses_real_debug_pause_in_its_canvas() {
+    let (_temporary, mut app, asset) = fixture();
+    let (debug_region, debug_host, _) = app.tool_view_owner("debugger").unwrap();
+    let (output_region, output_host, _) = app.tool_view_owner("run-output").unwrap();
+    let selected_tool = |app: &CellEditor, host| {
+        app.declarative.runtime().scene().with_widget(host, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::SideBarHost>()
+                .unwrap()
+                .active_key()
+                .map(str::to_owned)
+        }).flatten()
+    };
+    let previous_debug = selected_tool(&app, debug_host);
+    let previous_output = selected_tool(&app, output_host);
+    app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(debug_region, false);
+        workbench.set_region_visible(output_region, false);
+    });
+    let ready = completion(&mut app);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.start_application_graph_debug(context).unwrap();
+    ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    frame(&mut app);
+    frame(&mut app);
+    frame(&mut app);
+
+    let canvas = app.application_run_ui.graph_trial_canvas.as_ref().unwrap();
+    let run_view = app.application_run_ui.view.unwrap();
+    assert_eq!(canvas.views.debug_canvas_widget(), Some(run_view));
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_eq!(live.run.observe().state, RunState::Paused);
+    let lease = live.run.session().debug_selection().unwrap();
+    assert!(lease.core_pause_generation.is_some());
+    let pause = live
+        .run
+        .session()
+        .debug_frames(
+            &lease,
+            ::blueprint::DebugSnapshotLimits {
+                frames: 1,
+                values: 1,
+                bytes: 1024,
+            },
+        )
+        .unwrap()
+        .pause;
+    assert_eq!(canvas.graph, pause.cursor.source.graph);
+    assert!(canvas.views.debug_node_ids().contains(&pause.cursor.source.node.unwrap()));
+    drop(shared);
+    assert!(app.runtime_debugger_visible());
+    assert!(app.shared_event_navigation.close.is_none());
+    app.show_run_output();
+    assert!(app.run_output_visible());
+
+    app.resume_application_run().unwrap();
+    frame(&mut app);
+    assert_eq!(app.application_run_ui.view, Some(run_view));
+    app.stop_application_run();
+    frame(&mut app);
+    assert!(app.application_run_ui.view.is_none());
+    assert_eq!(app.project_controller.active_document(), Some((asset, EditorKind::Blueprint)));
+    assert_eq!(selected_tool(&app, debug_host), previous_debug);
+    assert_eq!(selected_tool(&app, output_host), previous_output);
+    app.with_workbench_mut(|workbench| {
+        assert_eq!(workbench.region_bounds(debug_region).size(), Vec2::ZERO);
+        assert_eq!(workbench.region_bounds(output_region).size(), Vec2::ZERO);
+    });
 }
 
 #[test]

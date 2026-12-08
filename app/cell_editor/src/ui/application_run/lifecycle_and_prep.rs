@@ -8,6 +8,9 @@ impl CellEditor {
         let live = shared.as_mut().ok_or("项目尚未完成运行准备")?;
         live.scene_presentation.retire_input();
         live.run.pause()?;
+        if let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+            canvas.pointer_click.cancel();
+        }
         live.host
             .synchronize_gate(RunState::Paused)
             .map_err(|error| error.to_string())?;
@@ -22,6 +25,9 @@ impl CellEditor {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let live = shared.as_mut().ok_or("没有可继续的项目运行")?;
         live.run.resume()?;
+        if let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+            canvas.pointer_click.cancel();
+        }
         self.application_run_ui.request_runtime_progress();
         live.scene_presentation.retry_render();
         live.host

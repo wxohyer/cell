@@ -190,6 +190,9 @@ impl EuiApplication for CellEditor {
             .scene_mut()
             .observe_suspended_window_focus(focused);
         self.author_views.set_preview_host_window_focused(focused);
+        if !focused && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+            canvas.pointer_click.cancel();
+        }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.window_focused = focused;
             if !focused {

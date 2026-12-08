@@ -64,6 +64,11 @@ impl CellEditor {
             if !run_view_visible {
                 live.run.blueprint_input_parts().1.retire();
             }
+            if (retire_scene_input || live.run.session().state() != cell_runtime::RunState::Running)
+                && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas
+            {
+                canvas.pointer_click.cancel();
+            }
             if retire_scene_input {
                 live.host.scene_host.cancel_camera_navigation();
                 live.scene_presentation.retire_input();

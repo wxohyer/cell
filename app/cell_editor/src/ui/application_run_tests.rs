@@ -288,6 +288,12 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
         "a click delivers both edges"
     );
     frame(&mut app);
+    input.secondary_pressed();
+    assert_eq!(deliver(&mut app, &mut input), 0);
+    app.pause_application_run().unwrap();
+    app.resume_application_run().unwrap();
+    input.secondary_released();
+    assert_eq!(deliver(&mut app, &mut input), 0, "a pause retires the buffered press");
     let zoom = |app: &CellEditor| {
         app.application_run_ui
             .graph_trial_canvas

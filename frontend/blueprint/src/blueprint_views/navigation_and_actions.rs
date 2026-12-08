@@ -1,0 +1,672 @@
+//! BlueprintViews 画布缩放平移惯性、网格编码、焦点定位与 UI 动作分发方法。
+
+use super::*;
+
+impl BlueprintViews {
+    pub fn begin_navigation_frame(&self) {
+        self.state.borrow_mut().suppress_wheel = false;
+    }
+
+    pub fn tick_pan_inertia(&self, scene: &mut eui::UiScene, delta_seconds: f32) {
+        let ids = self.state.borrow().view_ids.clone();
+        let mut active = false;
+        for id in ids {
+            let has_inertia = scene
+                .with_widget(id, |widget| {
+                    widget.as_any().downcast_ref::<View>().is_some_and(|view| {
+                        matches!(view.kind, Kind::Canvas) && view.pan_inertia.is_active()
+                    })
+                })
+                .unwrap_or(false);
+            if !has_inertia {
+                continue;
+            }
+            if !delta_seconds.is_finite() || delta_seconds <= 0. {
+                active = true;
+                continue;
+            }
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let delta = view.pan_inertia.advance(delta_seconds);
+                if delta != Vec2::ZERO {
+                    view.pan += delta;
+                    view.clear_hover();
+                    view.dirty = true;
+                }
+                active |= view.pan_inertia.is_active();
+            });
+        }
+        self.state.borrow_mut().pan_inertia_active = active;
+    }
+
+    pub fn pan_inertia_active(&self) -> bool {
+        self.state.borrow().pan_inertia_active
+    }
+    pub fn pan_counters_for_test(&self, scene: &eui::UiScene) -> (u64, u64, u64) {
+        let Some(geometry) = self.state.borrow().painted_canvas else {
+            return (0, 0, 0);
+        };
+        scene
+            .with_widget(geometry.widget, |widget| {
+                let view = widget.as_any().downcast_ref::<View>().unwrap();
+                let cache = view.pan_cache.borrow();
+                (cache.rebuilds, cache.hits, view.pan_gpu.borrow().uploads)
+            })
+            .unwrap_or_default()
+    }
+    pub fn reset_pan_gpu_for_test(&self, scene: &mut eui::UiScene) {
+        let Some(geometry) = self.state.borrow().painted_canvas else {
+            return;
+        };
+        scene.with_widget_mut_preserving_structure(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            *view.pan_gpu.get_mut() = Default::default();
+            view.dirty = true;
+        });
+    }
+    pub fn pan_gpu_stats_for_test(&self, scene: &eui::UiScene) -> Option<render::UiRenderStats> {
+        let geometry = self.state.borrow().painted_canvas?;
+        scene
+            .with_widget(geometry.widget, |widget| {
+                let view = widget.as_any().downcast_ref::<View>().unwrap();
+                let gpu = view.pan_gpu.borrow();
+                gpu.ready()
+                    .then(|| gpu.renderer().current_frame_stats(false))
+            })
+            .flatten()
+    }
+    /// 提供指针前，由 Host 先解析可见性与浮层路由。
+    pub fn update_disconnect_cursor(&self, point: Option<Vec2>) -> Option<eui::CursorIcon> {
+        let mut s = self.state.borrow_mut();
+        let before = s.disconnect_cursor;
+        s.disconnect_cursor = point.filter(|_| {
+            s.input_actions.disconnect
+                && (!s.input_actions.author_shortcuts_managed
+                    || s.input_actions.disconnect_modifiers.is_some())
+                && s.context.is_some()
+                && !s.read_only
+                && !s.busy
+        });
+        if before != s.disconnect_cursor {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        if s.disconnect_cursor.is_some() {
+            Some(eui::CursorIcon::Hidden)
+        } else if before.is_some() {
+            Some(eui::CursorIcon::Default)
+        } else {
+            None
+        }
+    }
+
+    pub fn set_input_actions(&self, actions: BlueprintInputActions) {
+        let mut state = self.state.borrow_mut();
+        if state.input_actions != actions {
+            state.input_actions = actions;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    /// 最近已呈现画布的实际逻辑像素缩放，1 表示 100%（1:1）。
+    /// 大图适配可低于 10%；排队请求尚未呈现，观察交接时使用 `requested_zoom_factor`。
+    pub fn zoom_factor(&self) -> f32 {
+        self.state
+            .borrow()
+            .painted_canvas
+            .map_or(1., |geometry| geometry.scale)
+    }
+
+    /// 待处理视图意图，由 Host 失效通知或下一输入/帧投影。
+    pub fn requested_zoom_factor(&self) -> Option<f32> {
+        self.state
+            .borrow()
+            .requested_zoom
+            .map(|request| request.factor)
+    }
+
+    /// 以画布中心排队绝对 10%–800% 视图缩放；无效输入、画布不可用或无实际变化返回 false。
+    /// Host 接受请求后调用 `invalidate_changed_views` 让保留场景观察到变化；不使用作者数据、历史或写权限。
+    pub fn set_zoom_factor(&self, factor: f32) -> bool {
+        if !factor.is_finite() || factor <= 0. {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        let Some(geometry) = state.geometry else {
+            return false;
+        };
+        if geometry.bounds.width() <= 0. || geometry.bounds.height() <= 0. {
+            return false;
+        }
+        let factor = factor.clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
+        let current = state
+            .requested_zoom
+            .map_or(geometry.scale, |request| request.factor);
+        if (current - factor).abs() <= f32::EPSILON {
+            return false;
+        }
+        state.requested_zoom = Some(CanvasZoomRequest { geometry, factor });
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+
+    /// 相对缩放与已排队请求组合，遵循相同绝对范围。
+    pub fn zoom_by(&self, factor: f32) -> bool {
+        if !factor.is_finite() || factor <= 0. || (factor - 1.).abs() <= f32::EPSILON {
+            return false;
+        }
+        let current = self
+            .requested_zoom_factor()
+            .unwrap_or_else(|| self.zoom_factor());
+        self.set_zoom_factor((current * factor).clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM))
+    }
+    pub fn navigate_canvas(
+        &self,
+        scene: &mut eui::UiScene,
+        point: Vec2,
+        pan: Vec2,
+        zoom_factor: f32,
+        suppress_wheel: bool,
+    ) -> bool {
+        if !point.x.is_finite()
+            || !point.y.is_finite()
+            || !pan.x.is_finite()
+            || !pan.y.is_finite()
+            || !zoom_factor.is_finite()
+            || zoom_factor <= 0.
+        {
+            return false;
+        }
+        let Some(geometry) = self.canvas_hit(point) else {
+            return false;
+        };
+        fn visible(widget: &dyn Widget, target: WidgetId) -> bool {
+            if widget.id() == target {
+                return widget.bounds().width() > 0. && widget.bounds().height() > 0.;
+            }
+            let mut found = false;
+            widget.visit_children(&mut |child| {
+                if !found {
+                    found = visible(child, target);
+                }
+            });
+            found
+        }
+        if !visible(scene.root(), geometry.widget) {
+            return false;
+        }
+        let moved = scene
+            .with_widget_mut_preserving_structure(geometry.widget, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return false;
+                };
+                if !matches!(view.kind, Kind::Canvas) || view.bounds != geometry.bounds {
+                    return false;
+                }
+                let Some(document) = view.state.borrow().document.clone() else {
+                    return false;
+                };
+                view.apply_requested_zoom();
+                view.cancel_pointer_intents(false);
+                view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
+                view.gesture = None;
+                view.drag = None;
+                view.clear_hover();
+                view.zoom_by(point, zoom_factor, &document);
+                view.pan += pan;
+                if pan != Vec2::ZERO {
+                    view.pan_inertia.push(pan, 1. / 60.);
+                }
+                view.dirty = true;
+                if suppress_wheel {
+                    view.state.borrow_mut().suppress_wheel = true;
+                }
+                true
+            })
+            .unwrap_or(false);
+        if moved && pan != Vec2::ZERO {
+            self.state.borrow_mut().pan_inertia_active = true;
+        }
+        moved
+    }
+    pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
+        let ids = self.state.borrow().view_ids.clone();
+        for id in ids {
+            if scene
+                .with_widget(id, |widget| widget.is_dirty())
+                .unwrap_or(false)
+            {
+                scene.with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                        // Host 可在处理动作后、下一输入/更新前立即绘制；现在投影排队视图意图，避免绘制在尚未应用时清理其代际。
+                        view.apply_requested_zoom();
+                        view.cancel_stale();
+                    }
+                });
+            }
+        }
+    }
+    pub fn fit_canvas(&self, scene: &mut eui::UiScene) {
+        self.state.borrow_mut().requested_zoom = None;
+        let ids = self.state.borrow().view_ids.clone();
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>()
+                    && matches!(view.kind, Kind::Canvas)
+                {
+                    view.cancel_pointer_intents(false);
+                    view.pan = Vec2::ZERO;
+                    view.zoom = 1.;
+                    view.fitted.set(None);
+                    view.gesture = None;
+                    view.drag = None;
+                    view.clear_hover();
+                    view.pan_inertia.cancel();
+                    view.dirty = true;
+                    view.state.borrow_mut().geometry = None;
+                }
+            });
+        }
+    }
+    /// 仅移动本文档临时相机，使已有节点可见。
+    pub fn focus_node(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
+        let (document, ids) = {
+            let s = self.state.borrow();
+            (s.document.clone(), s.view_ids.clone())
+        };
+        let Some(document) = document else {
+            return false;
+        };
+        let Some(target) = document.node(node) else {
+            return false;
+        };
+        let center = target.position + target.size * 0.5;
+        let mut focused = false;
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return;
+                };
+                if !matches!(view.kind, Kind::Canvas)
+                    || view.bounds.width() <= 0.
+                    || view.bounds.height() <= 0.
+                {
+                    return;
+                }
+                view.cancel_pointer_intents(false);
+                view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
+                view.gesture = None;
+                view.drag = None;
+                view.clear_hover();
+                let mut scope = None;
+                for _ in 0..64 {
+                    let Some(group) =
+                        crate::organization_view::group_for_node(&document, scope, node)
+                    else {
+                        break;
+                    };
+                    scope = Some(group.id);
+                }
+                view.state.borrow_mut().group_scope = scope;
+                view.sync_organization_controls();
+                let (origin, scale) = view.transform(&document);
+                let visible_center =
+                    (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+                view.pan += visible_center - (origin + center * scale);
+                view.dirty = true;
+                focused = true;
+            });
+        }
+        if focused {
+            let mut s = self.state.borrow_mut();
+            if s.selected != Some(node) || s.selected_nodes.as_slice() != [node] {
+                s.cancel_unsubmitted_move();
+            }
+            s.selected = Some(node);
+            s.selected_nodes = vec![node];
+            s.selection_actions.clear();
+            s.actions.push(Some(node));
+            s.geometry = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        focused
+    }
+    pub fn encode_grid(
+        &self,
+        scene: &eui::UiScene,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+    ) -> Result<bool, String> {
+        let Some(geometry) = self.state.borrow().painted_canvas else {
+            return Ok(false);
+        };
+        fn visible(widget: &dyn Widget, id: WidgetId) -> bool {
+            if widget.id() == id {
+                return widget.bounds().width() > 0. && widget.bounds().height() > 0.;
+            }
+            let mut found = false;
+            widget.visit_children(&mut |child| {
+                if !found {
+                    found = visible(child, id);
+                }
+            });
+            found
+        }
+        if !visible(scene.root(), geometry.widget)
+            || !scene
+                .with_widget(geometry.widget, |widget| widget.bounds() == geometry.bounds)
+                .unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        let font = scene.font_atlas();
+        let images = scene.image_atlas();
+        scene
+            .with_widget(geometry.widget, |widget| -> Result<(), String> {
+                let view = widget
+                    .as_any()
+                    .downcast_ref::<View>()
+                    .ok_or("蓝图视图已变化")?;
+                let mut gpu = view.pan_gpu.borrow_mut();
+                let result = (|| {
+                    if view.cache_presented.get() {
+                        let outcome = gpu.prepare(
+                            frame,
+                            &font,
+                            &images,
+                            view.pan_cache.borrow().mesh(),
+                            geometry.bounds.size(),
+                            geometry.origin - geometry.bounds.min,
+                        )?;
+                        frame.resources.report_renderer_preparation(outcome);
+                        if matches!(
+                            outcome,
+                            render::core::frame_resources::RendererPreparationOutcome::Deferred(_)
+                        ) {
+                            gpu.invalidate();
+                            view.gpu_presented.set(false);
+                            let mut state = self.state.borrow_mut();
+                            frame.images.unregister(state.grid.image);
+                            state.epoch = state.epoch.wrapping_add(1);
+                            return Ok(());
+                        }
+                        if view.gpu_presented.get() {
+                            gpu.renderer()
+                                .pin_frame(frame.pins)
+                                .map_err(|error| error.to_string())?;
+                        }
+                    }
+                    self.state.borrow_mut().grid.encode_with_mesh(
+                        frame,
+                        geometry.bounds,
+                        geometry.origin,
+                        geometry.scale,
+                        view.gpu_presented.get().then(|| gpu.renderer()),
+                    )
+                })();
+                if result.is_err() {
+                    // 目标或图集失败时，不能把旧节点留在网格目标内，影响下一帧 CPU 回退。
+                    gpu.invalidate();
+                    view.gpu_presented.set(false);
+                    let mut state = self.state.borrow_mut();
+                    frame.images.unregister(state.grid.image);
+                    state.epoch = state.epoch.wrapping_add(1);
+                }
+                result
+            })
+            .unwrap_or(Ok(()))?;
+        Ok(true)
+    }
+    pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
+        let mut state = self.state.borrow_mut();
+        let edits = std::mem::take(&mut state.edits);
+        edits
+            .into_iter()
+            .filter(|edit| {
+                let op = operation_for_edit(&edit.kind);
+                if state.deny_operation(op) {
+                    // 尚未交给 Host 的本地候选才退役；已提交回执不在此队列中。
+                    if state
+                        .pending_move
+                        .as_ref()
+                        .is_some_and(|p| !p.accepted && p.matches(edit))
+                    {
+                        state.pending_move = None;
+                    }
+                    if state.pending_wire.as_ref().is_some_and(|p| {
+                        !p.accepted && p.context == edit.context && p.kind == edit.kind
+                    }) {
+                        state.pending_wire = None;
+                    }
+                    if state.pending_field.as_ref().is_some_and(|p| {
+                        !p.accepted
+                            && p.lease.context == edit.context
+                            && field_feedback::same_field_edit(&p.kind, &edit.kind)
+                    }) {
+                        state.pending_field = None;
+                    }
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect()
+    }
+    pub fn take_event_once_requests(&self) -> Vec<EventOnceRequest> {
+        std::mem::take(&mut self.state.borrow_mut().event_once_requests)
+    }
+    pub fn take_widget_getter_requests(&self) -> Vec<WidgetGetterRequest> {
+        std::mem::take(&mut self.state.borrow_mut().widget_getter_requests)
+    }
+    pub fn has_pending_widget_getter_requests(&self) -> bool {
+        !self.state.borrow().widget_getter_requests.is_empty()
+    }
+    pub fn set_widget_reference_capabilities(
+        &self,
+        context: Option<BlueprintEditContext>,
+        capabilities: std::collections::BTreeMap<NodeId, (bool, bool)>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.widget_reference_context != context
+            || state.widget_reference_capabilities != capabilities
+        {
+            state.event_once_menu = None;
+            state.widget_getter_requests.clear();
+            state.widget_reference_context = context;
+            state.widget_reference_capabilities = capabilities;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    /// 实时名称和就绪状态只是投影，作者标题与绑定身份保持不变。
+    pub fn set_widget_reference_labels(
+        &self,
+        context: Option<BlueprintEditContext>,
+        labels: std::collections::BTreeMap<NodeId, (String, bool)>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        let labels = if context.is_some() && state.context.or(state.author_context) == context {
+            labels
+        } else {
+            Default::default()
+        };
+        if state.widget_reference_labels != labels
+            || state.widget_reference_label_context != context
+        {
+            state.widget_reference_labels = labels;
+            state.widget_reference_label_context = context;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    /// Host 隐藏逻辑表面时调用，不改变作者状态。
+    pub fn retire_event_once_menu(&self) {
+        let mut state = self.state.borrow_mut();
+        let debug_menu = state.debug_menu.take().is_some();
+        if state.event_once_menu.take().is_some() || debug_menu {
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    /// 选择控件表达设备无关选择，经与文字字段相同的版本绑定编辑意图转换。
+    pub fn handle_action(&self, action: &UiAction) -> bool {
+        if self.handle_organization_action(action) {
+            return true;
+        }
+        let mut s = self.state.borrow_mut();
+        if let Some(lease) = s.debug_menu.filter(|lease| lease.menu == action.source) {
+            let selected = match &action.value {
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::StableId(id)),
+                    ..
+                } if action.kind == UiActionKind::SelectionChanged => Some(*id),
+                _ => None,
+            };
+            let debug_action = selected.and_then(|id| {
+                if id == lease.toggle_or_remove {
+                    Some(if lease.remove {
+                        BlueprintDebugAction::Remove
+                    } else {
+                        BlueprintDebugAction::Toggle
+                    })
+                } else {
+                    lease
+                        .enabled
+                        .filter(|(item, _)| *item == id)
+                        .map(|(_, enabled)| BlueprintDebugAction::SetEnabled(enabled))
+                }
+            });
+            if let Some(debug_action) = debug_action {
+                if lease.valid(&s) {
+                    s.debug.enqueue(BlueprintDebugRequest {
+                        context: lease.context,
+                        node: lease.node,
+                        action: debug_action,
+                    });
+                }
+                s.debug_menu = None;
+                s.event_once_menu = None;
+                s.debug.epoch = s.debug.epoch.wrapping_add(1);
+                return true;
+            }
+            if action.kind == UiActionKind::Dismissed || selected.is_some() {
+                s.debug_menu = None;
+                s.debug.epoch = s.debug.epoch.wrapping_add(1);
+                if s.event_once_menu.is_none() {
+                    return true;
+                }
+            }
+        }
+        if let Some(lease) = s
+            .event_once_menu
+            .filter(|lease| lease.menu == action.source)
+        {
+            if action.kind == UiActionKind::Dismissed {
+                s.event_once_menu = None;
+                s.epoch = s.epoch.wrapping_add(1);
+                return true;
+            }
+            if action.kind == UiActionKind::SelectionChanged {
+                let selected = matches!(&action.value,
+                    UiActionValue::Selection { key: Some(UiSelectionKey::StableId(id)), .. }
+                        if *id == lease.item);
+                if selected
+                    && lease.valid(&s)
+                    && s.document.as_ref().is_some_and(|document| {
+                        document.node(lease.request.node).is_some_and(|node| {
+                            node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        })
+                    })
+                {
+                    s.event_once_requests.push(lease.request);
+                }
+                if lease.valid(&s) {
+                    let operation = match &action.value {
+                        UiActionValue::Selection {
+                            key: Some(UiSelectionKey::StableId(id)),
+                            ..
+                        } if Some(*id) == lease.get_value => Some(WidgetGetterOperation::Value),
+                        UiActionValue::Selection {
+                            key: Some(UiSelectionKey::StableId(id)),
+                            ..
+                        } if Some(*id) == lease.get_text => Some(WidgetGetterOperation::Text),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        s.widget_getter_requests.push(WidgetGetterRequest {
+                            context: lease.request.context,
+                            node: lease.request.node,
+                            operation,
+                            geometry: lease.geometry,
+                        });
+                    }
+                }
+                s.event_once_menu = None;
+                s.epoch = s.epoch.wrapping_add(1);
+                return true;
+            }
+        }
+        let (source, lease, value) = match (&action.kind, &action.value) {
+            (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(value)),
+                    ..
+                },
+            ) => {
+                let Some((source, lease)) = s.field_select else {
+                    return false;
+                };
+                (source, lease, value.clone())
+            }
+            (UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
+                let Some((source, lease)) = s.field_checkbox else {
+                    return false;
+                };
+                (source, lease, value.to_string())
+            }
+            _ => return false,
+        };
+        if source != action.source
+            || s.context != Some(lease.context)
+            || s.read_only
+            || s.busy
+            || s.pending_field.is_some()
+            || s.pending_wire.is_some()
+        {
+            return false;
+        }
+        let Some(node) = s
+            .document
+            .as_ref()
+            .and_then(|document| document.node(lease.node))
+        else {
+            if action.kind == UiActionKind::SelectionChanged {
+                s.field_select = None;
+            } else {
+                s.field_checkbox = None;
+            }
+            return true;
+        };
+        match parse_field(node, lease.field, &value) {
+            Ok(kind) => {
+                if !field_feedback::unchanged(node, lease.field, &kind) {
+                    s.queue_field(lease, value, kind);
+                }
+                if action.kind == UiActionKind::SelectionChanged {
+                    s.field_select = None;
+                } else {
+                    s.field_checkbox = None;
+                }
+            }
+            Err(_) => return false,
+        }
+        true
+    }
+    pub fn canvas_hit(&self, point: Vec2) -> Option<CanvasGeometry> {
+        self.state
+            .borrow()
+            .geometry
+            .filter(|g| g.screen_to_document(point).is_some())
+    }
+    pub fn canvas_geometry(&self) -> Option<CanvasGeometry> {
+        self.state.borrow().geometry
+    }
+    pub fn take_actions(&self) -> Vec<Option<NodeId>> {
+        std::mem::take(&mut self.state.borrow_mut().actions)
+    }
+}

@@ -139,6 +139,100 @@ fn paged_scene_ensure_creates_one_empty_graph_and_keeps_existing_identity() {
     assert_eq!(repeated.candidate.encode(), image);
 }
 
+#[test]
+fn paged_scene_ready_handler_survives_reopen_and_is_idempotent() {
+    let mut ids = SequenceIdGenerator::new(43_000);
+    let adapter = SceneProjectAdapter::new();
+    let asset = ids.generate();
+    let bytes = adapter.create_document(asset).unwrap();
+    let pages = adapter
+        .encode_document_pages(asset, &AssetKind::Scene, &bytes)
+        .unwrap();
+    let root = adapter
+        .open_document_pages(asset, &AssetKind::Scene, &pages)
+        .unwrap();
+    let mut operation = request(
+        &mut ids,
+        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+        "behavior.event_handler_ensure",
+        vec![(
+            "behavior.host_event",
+            SemanticValue::Text("scene.ready".into()),
+        )],
+    );
+    assert!(
+        adapter
+            .document_operation_schema()
+            .unwrap()
+            .operations
+            .iter()
+            .any(|entry| entry.action.operation == operation.operation)
+    );
+    let cursor = cell_project::ProjectEditCursor {
+        session: ids.generate(),
+        seq: 0,
+    };
+    let context = cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        cursor,
+    );
+    let created = adapter
+        .prepare_document_page_changes(asset, 0, &root, &pages, &operation, &context)
+        .unwrap();
+    assert!(!created.splices.is_empty());
+    assert!(!created.result.diff.changes.is_empty());
+    assert!(!created.result.reverse_diff.changes.is_empty());
+    let image = created.candidate.encode();
+    let replay = adapter
+        .prepare_document_page_changes(asset, 0, &root, &pages, &operation, &context)
+        .unwrap();
+    assert_eq!(replay.candidate.encode(), image);
+
+    let saved = adapter
+        .encode_document_pages(asset, &AssetKind::Scene, &image)
+        .unwrap();
+    let reopened = adapter
+        .open_document_pages(asset, &AssetKind::Scene, &saved)
+        .unwrap();
+    let scene = adapter.decode(&reopened.encode()).unwrap();
+    let definition = scene
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    assert_eq!(definition.handlers.len(), 1);
+    let handler = &definition.handlers[0];
+    assert_eq!(handler.host_event, "scene.ready");
+    assert!(handler.target.is_none());
+    assert_eq!(Some(handler.graph), definition.main_event_graph);
+    assert!(
+        definition
+            .graph(handler.graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|node| node.id == handler.entry)
+    );
+
+    operation.request_id = ids.generate();
+    operation.expected_revision = Some(1);
+    let next = cell_project::ProjectDomainPrepareContext::new(
+        context.project(),
+        asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor { seq: 1, ..cursor },
+    );
+    let repeated = adapter
+        .prepare_document_page_changes(asset, 1, &reopened, &saved, &operation, &next)
+        .unwrap();
+    assert!(repeated.splices.is_empty());
+    assert!(repeated.result.diff.changes.is_empty());
+    assert_eq!(repeated.candidate.encode(), image);
+}
+
 fn request(
     ids: &mut SequenceIdGenerator,
     target: SemanticRef,

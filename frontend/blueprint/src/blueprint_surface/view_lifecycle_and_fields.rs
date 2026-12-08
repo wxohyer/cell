@@ -71,6 +71,7 @@ impl View {
             field_inline: None,
             field_selection: Vec::new(),
             field_error: None,
+            timeline_cursor: 0.0,
             last_value_click: None,
             hovered_node: None,
             hovered_value: None,
@@ -246,6 +247,7 @@ impl View {
         }
         self.field = None;
         self.field_inline = None;
+        self.timeline_cursor = 0.0;
         self.field_input
             .update_interaction(eui::EventState::default());
         self.field_input.set_enabled(false);
@@ -609,6 +611,11 @@ impl View {
         true
     }
     pub(super) fn arrange_field(&mut self) {
+        if let Some(panel) = self.timeline_panel() {
+            self.field_input.style_mut().min_size = panel.input.size();
+            self.field_input.layout(panel.input.min, panel.input.size());
+            return;
+        }
         if let (Some(anchor), Some(field)) = (self.field_inline, self.field) {
             // 打印文本在原行编辑。其它节点继续使用固定屏幕尺寸的浮层。
             let in_place = field.field == Field::PrintText;

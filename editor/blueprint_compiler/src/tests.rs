@@ -723,3 +723,58 @@ fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
     assert!(run_startup_vm(disabled).1.console_messages.is_empty());
     assert_eq!(definition.graphs[0].data.connections.len(), 4);
 }
+
+#[test]
+fn timeline_lowers_with_typed_pins_and_a_zero_time_default() {
+    let (mut definition, owner, source) = fixture();
+    let graph = definition.main_event_graph.unwrap();
+    let mut ids = SequenceIdGenerator::new(98_900_000);
+    let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    let id = format!("editor_{}", timeline.id);
+    definition.graphs[0].data.nodes.push(timeline);
+
+    let program = compile(&definition, owner, source).unwrap();
+    let graph = &program.graphs[&graph];
+    let node = &graph.nodes[&id];
+    let blueprint::NodeKind::Timeline(curve) = &node.kind else {
+        panic!("Timeline was not lowered");
+    };
+    assert_eq!(curve.sample(0.5), Some(0.5));
+    assert_eq!(node.input_types["time"], blueprint::ValueType::Float);
+    assert_eq!(node.output_types["out"], blueprint::ValueType::Float);
+    let (input, _) = &node.inputs["time"];
+    assert!(matches!(
+        &graph.nodes[input].kind,
+        blueprint::NodeKind::Const { value: blueprint::Value::Float(value) } if *value == 0.0
+    ));
+}
+
+#[test]
+fn timeline_samples_a_connected_time_in_the_vm() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_950_000);
+    let mut time = NodeData::new(ids.generate(), NodeTemplate::Float);
+    time.property = NodeProperty::Float(0.25);
+    let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    let data = &mut definition.graphs[0].data;
+    let print = &data.nodes[1];
+    data.connections.extend([
+        ConnectionData {
+            from_node: time.id,
+            from_pin: time.pins[0],
+            to_node: timeline.id,
+            to_pin: timeline.pins[0],
+        },
+        ConnectionData {
+            from_node: timeline.id,
+            from_pin: timeline.pins[1],
+            to_node: print.id,
+            to_pin: print.pins[1],
+        },
+    ]);
+    data.nodes.extend([time, timeline]);
+
+    let (result, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
+    assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
+    assert_eq!(host.console_messages, ["0.25"]);
+}

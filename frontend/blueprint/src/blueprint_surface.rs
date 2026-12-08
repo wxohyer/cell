@@ -502,6 +502,7 @@ struct View {
     field_inline: Option<Rect>,
     field_selection: Vec<NodeId>,
     field_error: Option<String>,
+    timeline_cursor: f64,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
     hovered_node: Option<NodeId>,
     hovered_value: Option<NodeId>,
@@ -582,6 +583,8 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
     r.draw_text(p, s, color(), size, None);
 }
 
+#[path = "blueprint_timeline_editor.rs"]
+mod timeline_editor;
 mod surface_impl;
 mod view_canvas_paint;
 mod view_hover_and_hit;

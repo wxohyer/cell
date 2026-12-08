@@ -365,6 +365,11 @@ impl BlueprintPaint {
         scale: f32,
         label: &str,
     ) {
+        let label = if node.template == NodeTemplate::Timeline {
+            "双击编辑关键帧"
+        } else {
+            label
+        };
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
             renderer.draw_rounded_rect(
                 pill,
@@ -1373,6 +1378,7 @@ pub(crate) fn default_header_icon(template: NodeTemplate) -> Option<eui::IconRef
     match template {
         NodeTemplate::BeginPlay => Some(icons::NODE),
         NodeTemplate::InputEvent => Some(icons::INPUT_KEYBOARD),
+        NodeTemplate::Timeline => Some(icons::DELAY),
         _ => flow_control_icon(template),
     }
 }
@@ -1413,6 +1419,7 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::Add | NodeTemplate::Multiply => Color32::from_rgb(37, 88, 95),
         NodeTemplate::PrintString => Color32::from_rgb(88, 61, 106),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
+        NodeTemplate::Timeline => Color32::from_rgb(133, 76, 30),
         NodeTemplate::FormatText | NodeTemplate::Append => Color32::from_rgb(53, 103, 138),
         NodeTemplate::GetLocal
         | NodeTemplate::SetLocal

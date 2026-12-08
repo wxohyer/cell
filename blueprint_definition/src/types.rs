@@ -162,6 +162,10 @@ static FORMAT_TEXT_PINS: [PinDefinition; 10] = [
     PinDefinition::new("arg7", "{7}", PinType::String, PinDirection::Input),
     PinDefinition::new("out", "Result", PinType::String, PinDirection::Output),
 ];
+static TIMELINE_PINS: [PinDefinition; 2] = [
+    PinDefinition::new("time", "Time (s)", PinType::Number, PinDirection::Input),
+    PinDefinition::new("value", "Value", PinType::Number, PinDirection::Output),
+];
 static APPEND_PINS: [PinDefinition; 3] = [
     PinDefinition::new("a", "A", PinType::String, PinDirection::Input),
     PinDefinition::new("b", "B", PinType::String, PinDirection::Input),
@@ -285,10 +289,11 @@ pub enum NodeTemplate {
     MultiGate,
     Sequence,
     WhileLoop,
+    Timeline,
 }
 
 impl NodeTemplate {
-    pub const BASIC_ALL: [Self; 28] = [
+    pub const BASIC_ALL: [Self; 29] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -317,9 +322,10 @@ impl NodeTemplate {
         Self::MultiGate,
         Self::Sequence,
         Self::WhileLoop,
+        Self::Timeline,
     ];
 
-    pub const ALL: [Self; 66] = [
+    pub const ALL: [Self; 67] = [
         Self::BeginPlay,
         Self::InputEvent,
         Self::FunctionEntry,
@@ -386,6 +392,7 @@ impl NodeTemplate {
         Self::MultiGate,
         Self::Sequence,
         Self::WhileLoop,
+        Self::Timeline,
     ];
     pub fn requires_definition_context(self) -> bool {
         !Self::BASIC_ALL.contains(&self)
@@ -464,6 +471,7 @@ impl NodeTemplate {
             Self::PrintString => "Print String",
             Self::Delay => "延迟",
             Self::FormatText => "Format Text",
+            Self::Timeline => "Timeline",
             Self::Append => "Append",
             Self::GetVariable => "读取变量",
             Self::ArrayMake => "创建数组",
@@ -535,6 +543,7 @@ impl NodeTemplate {
             Self::PrintString => "向屏幕和运行日志输出调试字符串",
             Self::Delay => "等待指定秒数后继续执行",
             Self::FormatText => "使用 {0}、{1}… 格式化文本",
+            Self::Timeline => "时间轴曲线：按秒取样；双击节点编辑关键帧",
             Self::Append => "串接两个字符串",
             Self::GetVariable => "读取变量；引用声明与注册的类型签名",
             Self::ArrayMake => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
@@ -583,7 +592,8 @@ impl NodeTemplate {
             | Self::EmitEvent
             | Self::WaitEvent
             | Self::SubscribePublicSignal => NodeCategory::Events,
-            Self::ForEach
+            Self::Timeline
+            | Self::ForEach
             | Self::FunctionEntry
             | Self::Branch
             | Self::SwitchOnInt
@@ -667,6 +677,7 @@ impl NodeTemplate {
             Self::PrintString => [240.0, 246.0],
             Self::Delay => [210.0, 142.0],
             Self::FormatText => [230.0, 170.0],
+            Self::Timeline => [240.0, 118.0],
             Self::Append => [210.0, 142.0],
             _ => [240.0, 152.0],
         }
@@ -701,6 +712,7 @@ impl NodeTemplate {
             Self::PrintString => &PRINT_PINS,
             Self::Delay => &DELAY_PINS,
             Self::FormatText => &FORMAT_TEXT_PINS,
+            Self::Timeline => &TIMELINE_PINS,
             Self::Append => &APPEND_PINS,
             Self::Subtract | Self::Divide => &MATH_PINS,
             Self::Compare => &COMPARE_PINS,

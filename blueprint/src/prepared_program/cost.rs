@@ -124,6 +124,9 @@ fn graph_cost(
             )?,
             NodeKind::PublicCall { inputs, .. } => budget
                 .rows::<(String, PortId)>(inputs.len(), inputs.keys().map(String::len).sum())?,
+            NodeKind::Timeline(curve) => {
+                budget.rows::<blueprint_definition::TimelineKey>(curve.keys().len(), 0)?
+            }
             NodeKind::SubGraph { graph, .. } => {
                 budget.rows::<Arc<Graph>>(1, 0)?;
                 graph_cost(program, graph, budget, seen, count, nodes, pins, depth + 1)?

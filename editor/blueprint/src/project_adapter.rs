@@ -1549,6 +1549,11 @@ fn apply_scoped_reducer(
                         editor.presentation.nodes.insert(id, layout);
                     }
                 }
+                "blueprint.value" if node.template == NodeTemplate::Timeline => {
+                    let text = text_value(value)?;
+                    blueprint_definition::TimelineCurve::parse(text).map_err(invalid_request)?;
+                    node.property = NodeProperty::Text(text.into());
+                }
                 "blueprint.value" => set_node_value(&mut node.property, value)?,
                 "blueprint.print_to_screen"
                 | "blueprint.print_to_log"

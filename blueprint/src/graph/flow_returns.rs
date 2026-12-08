@@ -1,5 +1,5 @@
 //! 带返回值的入口必须在结束前经过 Return。序列的一条支路结束后还会执行下一条支路。
-use blueprint::{FlowControl, Graph, NodeKind};
+use crate::{FlowControl, Graph, NodeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 enum Fallthrough<'a> {
@@ -63,7 +63,7 @@ fn routes(kind: &NodeKind) -> Fallthrough<'_> {
 }
 
 /// 从能自然结束的叶子逆推，环和共享后继都只按实际连线计算，不展开执行路径。
-pub(super) fn may_fall_through(graph: &Graph) -> BTreeSet<&str> {
+pub fn nodes_with_implicit_exit(graph: &Graph) -> BTreeSet<&str> {
     let mut waiting = BTreeMap::new();
     let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut queue = Vec::new();
@@ -116,7 +116,7 @@ pub(super) fn may_fall_through(graph: &Graph) -> BTreeSet<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use blueprint::Node;
+    use crate::Node;
 
     #[test]
     fn sequence_can_fall_through_only_if_every_output_can_finish_without_returning() {
@@ -140,8 +140,8 @@ mod tests {
             .unwrap();
         graph.connect_execution("seq", "out_1", "branch").unwrap();
         graph.connect_execution("branch", "true", "return").unwrap();
-        assert!(may_fall_through(&graph).contains("seq"));
+        assert!(nodes_with_implicit_exit(&graph).contains("seq"));
         graph.connect_execution("branch", "false", "return").unwrap();
-        assert!(!may_fall_through(&graph).contains("seq"));
+        assert!(!nodes_with_implicit_exit(&graph).contains("seq"));
     }
 }

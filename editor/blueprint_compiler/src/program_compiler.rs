@@ -10,7 +10,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-mod flow_returns;
 mod host_signature_types;
 mod trial;
 pub use host_signature_types::{
@@ -1942,7 +1941,7 @@ fn validate_entry_returns(
         let graph = &program.graphs[&entry.graph];
         if fallthrough
             .entry(entry.graph)
-            .or_insert_with(|| flow_returns::may_fall_through(graph))
+            .or_insert_with(|| blueprint::graph::nodes_with_implicit_exit(graph))
             .contains(entry.node.as_str())
         {
             return Err(error("exported output path ends without a typed Return"));

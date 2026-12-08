@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use crate::value::{Value, ValueType};
 
+mod flow_returns;
+pub use flow_returns::nodes_with_implicit_exit;
+
 pub type NodeId = String;
 
 /// 节点类型定义。

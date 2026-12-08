@@ -1016,7 +1016,14 @@ mod tests {
 
     #[test]
     fn queued_move_invalidation_and_accepted_move_author_input_gate() {
-        for change in 0..4 {
+        for change in [
+            "missing context",
+            "busy",
+            "new revision",
+            "read only",
+            "suspended presentation",
+            "busy then ready before dispatch",
+        ] {
             let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
             let geometry = views.canvas_geometry().unwrap();
             let start = geometry.origin
@@ -1037,13 +1044,23 @@ mod tests {
             let mut next = action.context;
             next.document_revision += 1;
             match change {
-                0 => views.set_edit_context(None, false, true),
-                1 => views.set_edit_context(Some(action.context), false, true),
-                2 => views.set_edit_context(Some(next), false, false),
-                _ => views.set_edit_context(Some(action.context), true, false),
+                "missing context" => views.set_edit_context(None, false, true),
+                "busy" => views.set_edit_context(Some(action.context), false, true),
+                "new revision" => views.set_edit_context(Some(next), false, false),
+                "read only" => views.set_edit_context(Some(action.context), true, false),
+                "suspended presentation" => views.set_presentation_state(
+                    crate::blueprint_actions::BlueprintPresentationState::BusySuspended,
+                    false,
+                    true,
+                ),
+                "busy then ready before dispatch" => {
+                    views.set_edit_context(Some(action.context), false, true);
+                    views.set_edit_context(Some(action.context), false, false);
+                }
+                _ => unreachable!(),
             }
-            assert!(views.take_edit_actions().is_empty());
-            assert!(views.state.borrow().pending_move.is_none());
+            assert!(views.take_edit_actions().is_empty(), "{change}");
+            assert!(views.state.borrow().pending_move.is_none(), "{change}");
             // 队列失效后到达的确认回执不能复活该队列项。
             views.move_submission_result(&action, true);
             views.set_edit_context(Some(action.context), false, false);
@@ -1052,8 +1069,9 @@ mod tests {
 
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let action = release_move(&views, &mut scene, &graph, first);
-        views.move_submission_result(&action, true);
         views.set_edit_context(None, false, true);
+        assert!(!views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        views.move_submission_result(&action, true);
         views.set_edit_context(Some(action.context), false, false);
         assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
         let BlueprintEditKind::Move { position, .. } = action.kind else {
@@ -1102,6 +1120,32 @@ mod tests {
         );
         assert!(views.take_edit_actions().is_empty());
         assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+    }
+
+    #[test]
+    fn busy_canvas_does_not_cancel_a_queued_inspector_position_confirmation() {
+        let (views, _, graph, node, _) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().context.unwrap();
+        views.sync_author_snapshot(graph.clone(), context, Some(node), "ready".into());
+        assert_eq!(
+            views.submit_inspector_field(context, node, Field::X, "56".into()),
+            Ok(true)
+        );
+
+        views.set_presentation_state(
+            crate::blueprint_actions::BlueprintPresentationState::BusySuspended,
+            false,
+            true,
+        );
+        views.set_edit_context(Some(context), false, false);
+
+        let edits = views.take_edit_actions();
+        assert!(matches!(
+            edits.as_slice(),
+            [BlueprintEditAction { context: source, kind: BlueprintEditKind::Move { node: target, position } }]
+                if *source == context && *target == node && *position == Vec2::new(56., 40.)
+        ));
+        assert_eq!(graph.node(node).unwrap().position, Vec2::new(40., 40.));
     }
 
     #[test]

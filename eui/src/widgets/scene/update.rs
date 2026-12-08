@@ -802,6 +802,40 @@ impl UiScene {
             } else {
                 false
             };
+            let cancel_consumed = cancel_consumed
+                || input.cancel
+                    && self
+                        .pointer_router
+                        .capture
+                        .as_ref()
+                        .and_then(|path| path.last())
+                        .is_some_and(|&id| {
+                            self.with_widget(id, |widget| {
+                                widget.widget_policy().escape_cancels_pointer_capture
+                            })
+                            .unwrap_or(false)
+                        })
+                    && {
+                        let path = self.pointer_router.capture.take().expect("capture checked");
+                        let position = self.pointer_router.last_position.unwrap_or(Vec2::ZERO);
+                        let button = self.pointer_router.capture_button;
+                        dispatch_pointer_event_on_path(
+                            self.root_mut_for_input(),
+                            PointerState {
+                                position,
+                                pressed: false,
+                                released: false,
+                            },
+                            button,
+                            PointerEventKind::Cancel,
+                            &path,
+                            input.modifiers,
+                            &mut frame,
+                            &mut scratch,
+                        );
+                        scratch.pointer_capture_request = None;
+                        true
+                    };
             self.dirty |= cancel_consumed;
 
             self.refresh_overlay_keyboard_owner();

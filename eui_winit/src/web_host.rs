@@ -2,23 +2,21 @@
 
 #[cfg(target_arch = "wasm32")]
 use std::sync::Arc;
-#[cfg(target_arch = "wasm32")]
-use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_arch = "wasm32")]
-use eui::{CursorIcon, UiFrame, UiRuntime};
+use eui::{UiFrame, UiRuntime};
 #[cfg(target_arch = "wasm32")]
-use input::InputFrame;
+use input::{InputConfig, InputFrame, UiInputFrame};
 #[cfg(target_arch = "wasm32")]
 use math::Vec2;
 #[cfg(target_arch = "wasm32")]
 use render::{
     ActivityTransition, FramePolicy, FrameScheduler, SurfaceErrorAction, UiDebugMode,
-    core::device_profile::GpuRequirements, core::frame_resources::{FrameResourceBudget, FrameResourceLimits, FrameResourceStats},
+    core::frame_resources::{FrameDemand, FrameResourceLimits},
     frame_time_seconds, surface_error_action,
 };
 #[cfg(target_arch = "wasm32")]
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 #[cfg(target_arch = "wasm32")]
 use winit::event::WindowEvent;
 
@@ -27,13 +25,17 @@ use crate::app::{
     EuiApplication, FrameOutput, HostFrameStats, HostUserEvent, HostWaker,
     MultiWindowEuiApplication, PendingApplicationWork, UiGpuFrame, UiSurfaceGpuFrame, WindowSpec,
     WindowTitleBarStyle, application_waker, application_work_requires_frame,
+    deferred_application_work_flow,
 };
 #[cfg(target_arch = "wasm32")]
-use crate::frame_admission::physical_size_for_css_size;
+use crate::frame_admission::{physical_size_for_css_size, window_event_needs_ui_frame};
 #[cfg(target_arch = "wasm32")]
 use crate::host_state::{HostRenderError, HostState};
 #[cfg(target_arch = "wasm32")]
 use crate::native_loop::{request_redraw_on_resume, retry_occluded_surface, trace_window_event};
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{clear_startup_status, set_startup_status};
 
 #[cfg(target_arch = "wasm32")]
 struct WebMultiWindowApplication<U: MultiWindowEuiApplication> {
@@ -335,7 +337,7 @@ mod web {
         application::ApplicationHandler,
         event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
         platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys},
-        window::WindowId,
+        window::{Window, WindowAttributes, WindowId},
     };
 
     struct WebPinchInput {
@@ -905,7 +907,7 @@ mod web {
         }
     }
 
-    pub(super) fn set_startup_status(message: &str) {
+    pub(crate) fn set_startup_status(message: &str) {
         if GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Failed) {
             return;
         }
@@ -940,7 +942,7 @@ mod web {
         }
     }
 
-    pub(super) fn clear_startup_status() {
+    pub(crate) fn clear_startup_status() {
         if !GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Ready) {
             return;
         }

@@ -188,10 +188,7 @@ impl CellEditor {
             return true;
         }
         if let Some(result) = self.handle_explicit_run_command(command) {
-            let status = result
-                .err()
-                .unwrap_or_else(|| self.application_run_ui.status.clone());
-            self.with_workbench_mut(|w| w.chrome_mut().status_left = status);
+            self.report_application_command_result(result);
             return true;
         }
         if matches!(
@@ -211,10 +208,7 @@ impl CellEditor {
                 }
                 _ => unreachable!(),
             };
-            let status = result
-                .err()
-                .unwrap_or_else(|| self.application_run_ui.status.clone());
-            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+            self.report_application_command_result(result);
             return true;
         }
 

@@ -15,6 +15,8 @@ pub(crate) use types::{
 };
 
 use std::sync::Arc;
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::AtomicBool;
 
 use eui::CursorIcon;
 use input::{InputConfig, InputFrame, InputManager};

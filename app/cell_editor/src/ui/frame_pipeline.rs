@@ -542,11 +542,17 @@ impl CellEditor {
         for request in self.blueprint_views.take_event_once_requests() {
             if let Err(error) = self.trigger_event_once(request) {
                 self.run_output.fail(&error);
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.show_application_prompt(error);
             }
             changed = true;
         }
         for message in self.blueprint_views.take_ui_feedback() {
+            self.show_project_message(
+                "blueprint-input",
+                &message,
+                eui::MessageKind::Warning,
+                false,
+            );
             self.set_status_left(message);
             changed = true;
         }

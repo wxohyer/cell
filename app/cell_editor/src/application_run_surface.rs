@@ -60,6 +60,7 @@ pub(crate) struct ApplicationRunSurface {
     pending_commit: Option<Option<RuntimeUiInputLease>>,
     painted: (bool, Vec<(OwnerHandle, u64, u64, Rect)>),
     diagnostic: Option<String>,
+    navigation_warning: Option<String>,
 }
 impl ApplicationRunSurface {
     pub(crate) fn widget(shared: SharedApplicationRun) -> WidgetRef {
@@ -76,11 +77,16 @@ impl ApplicationRunSurface {
             pending_commit: None,
             painted: (false, Vec::new()),
             diagnostic: None,
+            navigation_warning: None,
         })
     }
     /// Root closes the ordered outer input batch after forwarding its transactions.
     pub(crate) fn finish_input_batch(&mut self) {
         self.pending_commit = None;
+    }
+
+    pub(crate) fn take_navigation_warning(&mut self) -> Option<String> {
+        self.navigation_warning.take()
     }
 
     pub(crate) fn has_diagnostic(&self, diagnostic: &Option<String>) -> bool {
@@ -343,24 +349,6 @@ impl Widget for ApplicationRunSurface {
                 }
             }
         }
-        if let Some(message) = &self.diagnostic {
-            let width = (self.bounds.width() - 24.).max(0.);
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    self.bounds.min + Vec2::splat(12.),
-                    self.bounds.min + Vec2::new(width + 12., 72.),
-                ),
-                Some(math::Color32::from_rgb(24, 27, 34)),
-                None,
-            );
-            renderer.draw_text(
-                self.bounds.min + Vec2::new(24., 24.),
-                message,
-                math::Color32::from_rgb(255, 218, 180),
-                14.,
-                Some((width - 24.).max(0.)),
-            );
-        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target || ctx.current_target() != self.id {
@@ -599,7 +587,7 @@ impl Widget for ApplicationRunSurface {
             );
         let navigation = live.scene_presentation.take_navigation();
         if let Err(error) = live.host.scene_host.camera_navigation(navigation) {
-            self.diagnostic = Some(error.to_string());
+            self.navigation_warning = Some(error.to_string());
         }
         if camera_consumed {
             if matches!(&event.kind,UiEventKind::Pointer(p) if p.kind==PointerEventKind::Down) {
@@ -1221,6 +1209,37 @@ mod tests {
         let tail = runtime.update(Vec2::new(900., 500.));
         assert!(!tail.mesh_changed);
         assert!(!runtime.scene().needs_frame());
+    }
+
+    #[test]
+    fn navigation_warning_survives_surface_update_until_host_consumes_it() {
+        let (_, mut runtime, ..) = fixture();
+        let id = runtime.scene().root().id();
+        runtime
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                let surface = widget
+                    .as_any_mut()
+                    .downcast_mut::<ApplicationRunSurface>()
+                    .unwrap();
+                surface.navigation_warning = Some("camera lease expired".into());
+            })
+            .unwrap();
+        runtime.update(Vec2::new(900., 500.));
+        runtime
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                let surface = widget
+                    .as_any_mut()
+                    .downcast_mut::<ApplicationRunSurface>()
+                    .unwrap();
+                assert_eq!(
+                    surface.take_navigation_warning().as_deref(),
+                    Some("camera lease expired")
+                );
+                assert!(surface.take_navigation_warning().is_none());
+            })
+            .unwrap();
     }
 
     #[test]

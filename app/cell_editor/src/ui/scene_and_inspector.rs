@@ -485,27 +485,31 @@ impl CellEditor {
         kind: eui::MessageKind,
         persistent: bool,
     ) {
+        self.with_project_messages(|messages| {
+            let config = eui::MessageConfig::new(content, kind)
+                .with_key(key)
+                .closable(true);
+            messages.open(if persistent {
+                config.persistent()
+            } else {
+                config.with_duration(8.0)
+            });
+        });
+    }
+
+    pub(super) fn with_project_messages(&mut self, update: impl FnOnce(&mut eui::Message)) {
         let Some(id) = self.declarative.output().id("project-import-messages") else {
             return;
-        };
-        let mut config = eui::MessageConfig::new(content, kind)
-            .with_key(key)
-            .closable(true);
-        config = if persistent {
-            config.persistent()
-        } else {
-            config.with_duration(8.0)
         };
         self.declarative
             .runtime_mut()
             .scene_mut()
             .with_widget_mut(id, |widget| {
-                widget
+                let host = widget
                     .as_any_mut()
                     .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
-                    .expect("project import message host")
-                    .message
-                    .open(config);
+                    .expect("project message host");
+                update(&mut host.message);
             });
     }
 

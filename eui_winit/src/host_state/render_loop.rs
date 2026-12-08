@@ -1,6 +1,8 @@
 //! Surface resizing, GPU completion polling, resource scheduling, and frame encoding/present.
 
 use std::sync::Arc;
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::Ordering;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
@@ -172,7 +174,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
     }
 
-    pub(super) fn collect_resource_completions(&mut self, drawing_allowed: bool) {
+    pub(crate) fn collect_resource_completions(&mut self, drawing_allowed: bool) {
         self.drain_retired_images();
         let receipts_changed = self.app.retire_gpu_receipts();
         let completed = self
@@ -264,7 +266,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             });
     }
 
-    fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
+    pub(crate) fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
         let resources = self.bootstrap.context.device_resources();
         let budget_valid = resources.budget().is_valid();
         let frames_pending = resources.has_pending_frames();

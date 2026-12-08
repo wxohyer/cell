@@ -953,6 +953,15 @@ impl CellEditor {
         };
         if let Err(error) = result {
             if matches!(
+                command,
+                PrimaryAction::UiTest
+                    | PrimaryAction::ApplicationPause
+                    | PrimaryAction::ApplicationResume
+                    | PrimaryAction::SceneRun
+                    | PrimaryAction::ScenePause
+            ) {
+                self.show_application_prompt(error);
+            } else if matches!(
                 current.owner,
                 ToolbarOwner::ApplicationRun { .. }
                     | ToolbarOwner::ApplicationPreparing { .. }

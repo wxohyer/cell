@@ -436,6 +436,52 @@ fn runtime_status(app: &CellEditor) -> String {
         .unwrap()
 }
 
+pub(super) fn project_notice(
+    app: &CellEditor,
+    key: &str,
+) -> Option<(eui::MessageId, eui::MessageKind, String)> {
+    let host = app
+        .declarative
+        .output()
+        .id("project-import-messages")
+        .unwrap();
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(host, |widget| {
+            let messages = widget
+                .as_any()
+                .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                .unwrap();
+            messages
+                .message
+                .items()
+                .iter()
+                .find(|item| item.key() == Some(key))
+                .map(|item| (item.id(), item.kind(), item.content().into()))
+        })
+        .flatten()
+}
+
+#[test]
+fn application_control_runtime_command_rejections_are_message_warnings() {
+    let mut app = CellEditor::new();
+    let expected = app.try_current_graph().unwrap_err();
+    app.handle_blueprint_command("blueprint-run");
+    let (id, kind, text) = project_notice(&app, "run-prompt").unwrap();
+    assert_eq!(kind, eui::MessageKind::Warning);
+    assert_eq!(text, expected);
+    assert_eq!(runtime_status(&app), expected);
+
+    let expected = app.stop_current_graph_trial().unwrap_err();
+    app.handle_blueprint_command("blueprint-stop");
+    assert_eq!(
+        project_notice(&app, "run-prompt"),
+        Some((id, eui::MessageKind::Warning, expected.clone()))
+    );
+    assert_eq!(runtime_status(&app), expected);
+}
+
 #[test]
 fn application_control_runtime_diagnostic_survives_frames_and_retires_with_authorization() {
     let (_temp, mut app, ui, _) = ui_main();

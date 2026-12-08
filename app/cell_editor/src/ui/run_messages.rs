@@ -141,6 +141,9 @@ impl CellEditor {
             self.run_output.push_error(run, error);
         }
         self.stop_application_run();
+        if let Some(message) = &error {
+            self.show_project_message("run-prompt", message, eui::MessageKind::Error, false);
+        }
         self.application_run_ui.status = error
             .clone()
             .unwrap_or_else(|| "单次事件已完成 · 临时实例已清理".into());
@@ -190,5 +193,19 @@ mod breakpoint_budget_tests {
             seconds(10)
         );
         assert!(paused.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn event_once_budget_error_is_published_as_a_message() {
+        let mut app = super::CellEditor::new();
+        app.application_run_ui.event_once_started = Some(web_time::Instant::now());
+        app.application_run_ui.event_once_steps = 1_000_000;
+        app.finish_event_once_if_ready();
+        assert!(app.application_run_ui.event_once_started.is_none());
+        let (_, kind, text) =
+            super::super::application_run_tests::project_notice(&app, "run-prompt").unwrap();
+        assert_eq!(kind, eui::MessageKind::Error);
+        assert_eq!(text, "单次事件超过 1000000 步总执行预算，临时实例已清理");
     }
 }

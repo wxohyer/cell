@@ -22,7 +22,8 @@ use blueprint_editor::inspector_schema::{
     Field, FieldEditorKind, field_editor_kind, fields, parse_field,
 };
 use blueprint_editor::{
-    BlueprintEditor, BlueprintNode, BlueprintPinId, GraphTarget, NodeId, PinDirection,
+    BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintPinId, GraphTarget, NodeId,
+    PinDirection,
 };
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
@@ -199,6 +200,26 @@ impl State {
         // 取消预览时不得留下稍后分派的动作；此处不取消其它动作种类或身份。
         self.edits.retain(|action| !pending.matches(action));
         self.pending_move = None;
+    }
+
+    fn cancel_queued_canvas_move(&mut self) {
+        let Some(pending) = self
+            .pending_move
+            .as_ref()
+            .filter(|pending| !pending.accepted)
+        else {
+            return;
+        };
+        let queued = self.edits.iter().any(|action| {
+            pending.matches(action)
+                && !self.pending_field.as_ref().is_some_and(|field| {
+                    field.lease.context == action.context
+                        && field_feedback::same_field_edit(&field.kind, &action.kind)
+                })
+        });
+        if queued {
+            self.cancel_unsubmitted_move();
+        }
     }
 
     fn select_target(&mut self, target: Option<NodeId>, intent: editor_input::SelectionIntent) {
@@ -3550,35 +3571,6 @@ impl Widget for View {
                         self.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
-                            if let Gesture::Wire {
-                                node,
-                                pin,
-                                origin,
-                                scale,
-                                ..
-                            } = &gesture
-                            {
-                                if let Some(candidate) = self.wire_candidate(
-                                    &document,
-                                    *node,
-                                    *pin,
-                                    pointer.position,
-                                    *origin,
-                                    *scale,
-                                ) {
-                                    if !candidate.compatible
-                                        && (candidate.node != *node || candidate.pin != *pin)
-                                    {
-                                        let mut state = self.state.borrow_mut();
-                                        let text =
-                                            "无法连接：请选择方向相反且类型兼容的引脚".to_string();
-                                        state.operation_feedback =
-                                            Some((Some(context), text.clone()));
-                                        state.ui_feedback.push(text);
-                                        state.epoch = state.epoch.wrapping_add(1);
-                                    }
-                                }
-                            }
                             let kind = match gesture {
                                 Gesture::Node {
                                     node,
@@ -3648,8 +3640,13 @@ impl Widget for View {
                                         origin,
                                         scale,
                                     )
-                                    .filter(|candidate| candidate.compatible)
                                     .and_then(|candidate| {
+                                        if !candidate.compatible {
+                                            self.state.borrow_mut().ui_feedback.push(
+                                                "无法连接：请选择方向相反且类型兼容的引脚".into(),
+                                            );
+                                            return None;
+                                        }
                                         let other = candidate.node;
                                         let other_pin = candidate.pin;
                                         let first = document.node(node)?;
@@ -3676,6 +3673,18 @@ impl Widget for View {
                                         ) {
                                             return None;
                                         }
+                                        let data_type = from.pin(fp)?.data_type;
+                                        if document.connections.contains(&BlueprintConnection {
+                                            from_node: from.id,
+                                            from_pin: fp,
+                                            to_node: to.id,
+                                            to_pin: tp,
+                                            data_type,
+                                        }) {
+                                            return None;
+                                        }
+                                        let from_pin = from.pin_id(fp)?;
+                                        let to_pin = to.pin_id(tp)?;
                                         self.released_fusion = Some(ReleasedFusion {
                                             context,
                                             node: other,
@@ -3686,21 +3695,16 @@ impl Widget for View {
                                             scale,
                                             bounds: self.bounds,
                                             elapsed: 0.,
-                                            data_type: from.pin(fp)?.data_type,
-                                            edge: (
-                                                from.id,
-                                                from.pin_id(fp)?,
-                                                to.id,
-                                                to.pin_id(tp)?,
-                                            ),
+                                            data_type,
+                                            edge: (from.id, from_pin, to.id, to_pin),
                                             fixed: self.pin_position(first, pin, origin, scale),
                                             output_drag: a.direction == PinDirection::Output,
                                         });
                                         Some(BlueprintEditKind::Connect {
                                             from_node: from.id,
-                                            from_pin: from.pin_id(fp)?,
+                                            from_pin,
                                             to_node: to.id,
-                                            to_pin: to.pin_id(tp)?,
+                                            to_pin,
                                         })
                                     }),
                                 Gesture::DisconnectWire { node, pin, .. } => {
@@ -3887,6 +3891,9 @@ impl Widget for View {
                 // 选择后不能立即返回：共享节点路径须立刻捕获本次按下；只有未拖动的双次释放才激活输入。
             }
             if value_target.is_none()
+                && self
+                    .hit_pin(&document, pointer.position, origin, scale)
+                    .is_none()
                 && let Some((node, pin_index)) =
                     self.hit_wire(&document, pointer.position, origin, scale)
                 && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
@@ -4040,7 +4047,14 @@ impl Widget for View {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
-            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            focus_policy: eui::FocusPolicy::Strong,
+            escape_cancels_pointer_capture: matches!(
+                self.gesture,
+                Some(Gesture::Node { .. } | Gesture::Wire { .. })
+            ) || self
+                .deferred_drag
+                .as_ref()
+                .is_some_and(|drag| !drag.released),
             layout_support: eui::layout::LayoutSupport::Slot,
             needs_frame: {
 

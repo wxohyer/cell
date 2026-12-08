@@ -4,6 +4,8 @@ use input::InputFrame;
 
 use crate::app::EuiApplication;
 use crate::ui_font_preparation;
+#[cfg(target_arch = "wasm32")]
+use crate::web_host::{clear_startup_status, set_startup_status};
 
 use super::HostState;
 
@@ -35,7 +37,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
             log::error!("UI candidate rejected; content input suspended: {error}");
             #[cfg(target_arch = "wasm32")]
-            web::set_startup_status(&format!("UI 字体准备失败：{error}"));
+            set_startup_status(&format!("UI 字体准备失败：{error}"));
             self.app.ui_preparation_failed(error);
             // One possible explicit application cleanup frame. No unchanged-content retry.
             self.window.request_redraw();
@@ -96,7 +98,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.accessibility
             .publish(true, || app.accessibility_tree());
         #[cfg(target_arch = "wasm32")]
-        web::clear_startup_status();
+        clear_startup_status();
     }
 
 }

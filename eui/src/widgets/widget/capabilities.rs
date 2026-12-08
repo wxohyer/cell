@@ -31,6 +31,8 @@ pub struct WidgetPolicy {
     pub tab_index: i32,
     pub hit_test_visible: bool,
     pub hit_test_behavior: HitTestBehavior,
+    /// Escape cancels this widget's active pointer capture before keyboard focus routing.
+    pub escape_cancels_pointer_capture: bool,
     pub blocks_disabled_descendants: bool,
     pub paint_affects_descendant_surfaces: bool,
     pub layout_support: crate::layout::LayoutSupport,
@@ -48,6 +50,7 @@ impl WidgetPolicy {
         tab_index: 0,
         hit_test_visible: true,
         hit_test_behavior: HitTestBehavior::SelfAndChildren,
+        escape_cancels_pointer_capture: false,
         blocks_disabled_descendants: false,
         paint_affects_descendant_surfaces: true,
         layout_support: crate::layout::LayoutSupport::LegacyIntrinsic,

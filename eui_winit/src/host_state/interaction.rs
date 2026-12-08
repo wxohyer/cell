@@ -24,7 +24,9 @@ use crate::{input_trace, ui_font_preparation};
 #[cfg(target_os = "macos")]
 use crate::{macos_drawable_recovery, macos_titlebar_zoom};
 
-use super::{HostState, OverlayTitleBarAction};
+use super::HostState;
+#[cfg(not(target_arch = "wasm32"))]
+use super::OverlayTitleBarAction;
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
     pub(crate) fn collect_input(&mut self, event: &WindowEvent) {

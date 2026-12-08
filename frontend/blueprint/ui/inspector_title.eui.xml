@@ -1,0 +1,6 @@
+<HBox padding="10 12" spacing="6" slot-cross-align="stretch">
+  <Visibility id="blueprint-inspector-icon-visible" state="collapsed" slot-cross-align="center">
+    <Icon id="blueprint-inspector-icon" icon-ref="" size="14" color="token(color.muted)"/>
+  </Visibility>
+  <Label id="blueprint-inspector" class="inspector-title bp-inspector-title" padding="0" text="请选择节点" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+</HBox>

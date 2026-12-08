@@ -76,6 +76,9 @@ pub(super) fn control(rows: &mut BlueprintNodeInspector, field: &str, name: &str
         .find(|key| key.field == field)
         .unwrap()
         .clone();
+    if name == "blueprint-row-number" {
+        return rows.rows.number(&key).unwrap();
+    }
     rows.rows.row(&key).unwrap().id(name).unwrap()
 }
 
@@ -196,6 +199,80 @@ fn key_event_definition(
         });
     }
     Arc::new(definition)
+}
+
+#[test]
+fn input_event_device_icons_follow_the_selected_binding_and_clear_without_a_node() {
+    use blueprint_editor::{
+        BlueprintGesture, BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
+        BlueprintMouseButton,
+    };
+    use cell_icons::builtin::editor::{INPUT_GESTURE, INPUT_KEYBOARD, INPUT_MOUSE};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::InputEvent);
+    let icon_id = ui.output().id("blueprint-inspector-icon").unwrap();
+    let title_icon = |ui: &DeclarativeUi| {
+        ui.runtime()
+            .scene()
+            .with_widget(icon_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Icon>()
+                    .unwrap()
+                    .icon_ref()
+                    .cloned()
+            })
+            .unwrap()
+    };
+    let bindings = [
+        (
+            BlueprintInput::Keyboard(BlueprintKey::Enter),
+            INPUT_KEYBOARD,
+        ),
+        (
+            BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+            INPUT_MOUSE,
+        ),
+        (
+            BlueprintInput::Gesture(BlueprintGesture::Pinch),
+            INPUT_GESTURE,
+        ),
+    ];
+    for (input, icon) in bindings {
+        let definition = key_event_definition(
+            &graph,
+            node,
+            context,
+            BlueprintInputEvent {
+                input,
+                phase: BlueprintInputPhase::Pressed,
+                modifiers: Default::default(),
+            },
+        );
+        views
+            .set_author_metadata_source(context, Some(definition), vec![], None)
+            .unwrap();
+        rows.sync(&mut ui, &views).unwrap();
+        assert_eq!(title_icon(&ui), Some(icon.clone()));
+        let choice = control(&mut rows, "input.key", "blueprint-row-choice");
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(choice, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Select>()
+                        .unwrap()
+                        .selected_group_icon()
+                        .cloned()
+                })
+                .unwrap(),
+            Some(icon),
+        );
+    }
+    views.set_selections(&[], None);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(title_icon(&ui), None);
 }
 
 #[test]
@@ -402,7 +479,8 @@ fn key_event_modifiers_show_author_values_and_confirm_one_checkbox_edit() {
         rows.current
             .iter()
             .filter_map(|key| {
-                (rows.rows.group_for[key] == MODIFIERS_GROUP).then_some(key.field.as_str())
+                (rows.rows.group_for.get(key) == Some(&MODIFIERS_GROUP))
+                    .then_some(key.field.as_str())
             })
             .collect::<Vec<_>>(),
         modifier_keys,

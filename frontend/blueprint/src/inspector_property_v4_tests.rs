@@ -668,7 +668,7 @@ fn s2_real_field_addition_preserves_the_surviving_focused_control() {
     let geometry = [Field::X, Field::Y, Field::Width, Field::Height];
     assert_eq!(
         rows.work().rows_created,
-        before.rows_created + geometry.len() as u64
+        before.rows_created + GEOMETRY_PAIRS.len() as u64
     );
     for field in geometry {
         tests::control(&mut rows, &field.key(), "blueprint-row-number");
@@ -687,7 +687,7 @@ fn s2_real_field_addition_preserves_the_surviving_focused_control() {
     );
     assert_eq!(
         rows.work().rows_removed,
-        before.rows_removed + geometry.len() as u64
+        before.rows_removed + GEOMETRY_PAIRS.len() as u64
     );
     assert!(
         geometry

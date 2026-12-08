@@ -8,6 +8,8 @@ use input::{UiInputCollector, UiInputCommand, UiInputKey};
 use math::Vec2;
 use std::sync::Arc;
 
+const INPUT: &str = "blueprint-row-number";
+
 struct Fixture {
     views: BlueprintViews,
     ui: DeclarativeUi,
@@ -123,6 +125,118 @@ impl Fixture {
             "{edits:?}"
         );
         edits.into_iter().next().unwrap()
+    }
+}
+
+#[test]
+fn inspector_geometry_pairs_remain_distinct_and_accessible_at_narrow_width() {
+    let mut f = Fixture::new();
+    let before = f.rows.work();
+    f.show_advanced();
+    // Print String also has a diagnostic field in Advanced.
+    assert_eq!(f.rows.work().rows_created - before.rows_created, 3);
+    let ids = [Field::X, Field::Y, Field::Width, Field::Height].map(|field| f.control(field));
+    let scene = f.ui.runtime_mut().scene_mut();
+    let width = 220.;
+    scene.update(Vec2::new(width, 600.), Default::default());
+    let bounds = ids.map(|id| scene.with_widget(id, |widget| widget.bounds()).unwrap());
+    for (first, second) in [(bounds[0], bounds[1]), (bounds[2], bounds[3])] {
+        assert_eq!(first.min.y, second.min.y);
+        assert!(
+            first.max.x <= second.min.x && second.max.x <= width,
+            "{bounds:?}"
+        );
+        assert!(first.width() > 40. && second.width() > 40., "{bounds:?}");
+    }
+    assert!(bounds[0].min.y < bounds[2].min.y);
+    for ((id, prefix), label) in ids
+        .into_iter()
+        .zip(["x", "y", "w", "h"])
+        .zip(["位置 x", "位置 y", "尺寸 w", "尺寸 h"])
+    {
+        scene
+            .with_widget(id, |widget| {
+                let number = widget.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+                assert_eq!(number.prefix(), prefix);
+                assert_eq!(number.format(), Some("%.0f"));
+                assert!(number.drag_to_adjust());
+            })
+            .unwrap();
+        let snapshot = scene
+            .semantics_subtree_bounded(id, Default::default())
+            .unwrap();
+        assert_eq!(snapshot.nodes[0].semantics.label.as_deref(), Some(label));
+    }
+}
+
+#[test]
+fn inspector_secondary_geometry_drag_preserves_precision_and_confirms_or_cancels_once() {
+    let mut f = Fixture::new();
+    let original = Vec2::new(-19.75, 10.25);
+    Arc::make_mut(&mut f.graph)
+        .node_mut(f.node)
+        .unwrap()
+        .position = original;
+    f.context.document_revision += 1;
+    f.views.set_edit_context(Some(f.context), false, false);
+    f.views
+        .sync_author_snapshot(f.graph.clone(), f.context, Some(f.node), String::new());
+    f.sync();
+    f.show_advanced();
+    f.id = f.control(Field::Y);
+    let origin =
+        f.ui.runtime()
+            .scene()
+            .with_widget(f.id, |widget| {
+                let bounds = widget.bounds();
+                Vec2::new(bounds.min.x + 25., (bounds.min.y + bounds.max.y) * 0.5)
+            })
+            .unwrap();
+
+    f.ui.runtime_mut().focus_widget(f.id);
+    f.frame();
+    f.key(UiInputKey::Enter);
+    assert!(f.views.take_edit_actions().is_empty());
+    assert_eq!(f.widget(eui::InputNumber::value), f64::from(original.y));
+    let other = f.control(Field::PrintDuration);
+    f.ui.runtime_mut().focus_widget(other);
+    f.frame();
+
+    for confirm in [false, true] {
+        f.input.pointer_moved(origin);
+        f.input.primary_pressed();
+        f.frame();
+        for distance in [8., 24.] {
+            f.input.pointer_moved(origin + Vec2::new(distance, 0.));
+            f.frame();
+            f.sync();
+            assert!(f.draft());
+            assert!(f.views.take_edit_actions().is_empty());
+            assert_eq!(
+                f.views.node_inspector_field(Field::Y).unwrap().value,
+                "10.25"
+            );
+        }
+        assert_eq!(f.widget(eui::InputNumber::value), 34.);
+        if !confirm {
+            f.key(UiInputKey::Escape);
+        }
+        f.input.primary_released();
+        f.frame();
+        let actions = f.views.take_edit_actions();
+        if confirm {
+            assert!(
+                matches!(actions.as_slice(), [action]
+                    if action.context == f.context
+                    && action.kind == BlueprintEditKind::Move { node: f.node, position: Vec2::new(original.x, 34.) }
+                ),
+                "{actions:?}"
+            );
+        } else {
+            assert!(actions.is_empty());
+            assert_eq!(f.widget(eui::InputNumber::value), f64::from(original.y));
+            assert!(!f.draft());
+        }
     }
 }
 

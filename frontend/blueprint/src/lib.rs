@@ -36,11 +36,12 @@ pub mod spatial_index;
 
 /// 声明式蓝图属性槽；节点族字段规则仍归领域层。
 pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
+    @header
     "blueprint",
     "蓝图属性",
     "blueprint",
     "bp",
-    "请选择节点",
+    include_str!("../ui/inspector_title.eui.xml"),
     include_str!("../ui/inspector.eui.xml")
 );
 pub const INSPECTOR_STYLES: &str =

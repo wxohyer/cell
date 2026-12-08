@@ -1,7 +1,5 @@
 use super::*;
 
-const INPUT: &str = "blueprint-row-number";
-
 #[cfg(test)]
 #[path = "number_tests.rs"]
 mod tests;
@@ -31,7 +29,7 @@ impl BlueprintNodeInspector {
         views: &BlueprintViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
-        if self.rows.row(&key).and_then(|row| row.id(INPUT)) != Some(action.source) {
+        if self.rows.number(&key) != Some(action.source) {
             return false;
         }
         let Some(&field) = self.field_for.get(&key) else {
@@ -108,7 +106,7 @@ impl BlueprintNodeInspector {
             })
             .or_else(|| self.baseline_values.get(key))
             .and_then(|value| value.parse::<f64>().ok());
-        let Some(id) = self.rows.row(key).and_then(|row| row.id(INPUT)) else {
+        let Some(id) = self.rows.number(key) else {
             return;
         };
         let scene = ui.runtime_mut().scene_mut();

@@ -56,6 +56,20 @@ impl Updates {
             |w| w.set_text(value),
         );
     }
+    pub(super) fn icon(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        id: WidgetId,
+        icon: Option<&eui::IconRef>,
+    ) {
+        self.patch::<eui::Icon>(
+            ui.runtime_mut().scene_mut(),
+            id,
+            "header",
+            |w| w.icon_ref() != icon,
+            |w| w.set_ref(icon.cloned()),
+        );
+    }
     pub(super) fn visible(&mut self, ui: &mut DeclarativeUi, id: WidgetId, show: bool) {
         let state = if show {
             eui::WidgetVisibility::Visible
@@ -152,19 +166,28 @@ impl BlueprintNodeInspector {
         if own && pending.is_none() {
             self.submitted = None;
         }
-        let row = self.rows.row(&key).expect("mounted field");
         let editable = self.draft_editability.allows(field);
-        let label = if self.show_permission_labels && !editable {
-            format!("{} · 只读", spec.label)
-        } else {
-            spec.label.to_string()
-        };
-        updates.label(
-            ui,
-            row.id("blueprint-row-label").unwrap(),
-            &label,
-            &key.field,
-        );
+        let is_second = self.rows.second_numbers.contains_key(&key);
+        let number = self.rows.number(&key);
+        let row = self.rows.row(&key).expect("mounted field");
+        if !is_second {
+            let label = match field {
+                Field::X => "位置",
+                Field::Width => "尺寸",
+                _ => &spec.label,
+            };
+            let label = if self.show_permission_labels && !editable {
+                format!("{label} · 只读")
+            } else {
+                label.to_owned()
+            };
+            updates.label(
+                ui,
+                row.id("blueprint-row-label").unwrap(),
+                &label,
+                &key.field,
+            );
+        }
         if field == Field::LibraryErrorMode {
             let snapshot = self.field_snapshot(views, &key);
             let spec = snapshot.as_ref().and_then(|s| s.fields.first());
@@ -191,7 +214,7 @@ impl BlueprintNodeInspector {
                 },
             );
         }
-        if let Some(id) = row.id("blueprint-row-number") {
+        if let Some(id) = number {
             if !editable {
                 self.draft_leases.remove(&key);
             }
@@ -276,6 +299,7 @@ impl BlueprintNodeInspector {
                             &key.field,
                             |_| true,
                             |w| {
+                                w.set_show_selected_group_icon(input_key);
                                 w.set_option_groups(groups);
                                 w.set_option_items(options);
                             },

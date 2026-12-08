@@ -2,21 +2,26 @@
 
 use super::*;
 
+pub(crate) fn input_device_icon(input: blueprint_editor::BlueprintInput) -> eui::IconRef {
+    use blueprint_editor::BlueprintInput;
+    use cell_icons::builtin::editor::{INPUT_GESTURE, INPUT_KEYBOARD, INPUT_MOUSE};
+    match input {
+        BlueprintInput::Gesture(_) => INPUT_GESTURE,
+        BlueprintInput::Keyboard(_) => INPUT_KEYBOARD,
+        BlueprintInput::Mouse(_) => INPUT_MOUSE,
+    }
+}
+
 fn input_event_icons(
     definition: &blueprint_editor::BlueprintDefinition,
 ) -> BTreeMap<NodeId, eui::IconRef> {
-    use blueprint_editor::{BlueprintInput, BlueprintInputEvent};
-    use cell_icons::builtin::editor::{INPUT_GESTURE, INPUT_KEYBOARD, INPUT_MOUSE};
+    use blueprint_editor::BlueprintInputEvent;
     definition
         .handlers
         .iter()
         .filter_map(|handler| {
-            let icon = match BlueprintInputEvent::from_host_event(&handler.host_event)?.input {
-                BlueprintInput::Gesture(_) => INPUT_GESTURE,
-                BlueprintInput::Keyboard(_) => INPUT_KEYBOARD,
-                BlueprintInput::Mouse(_) => INPUT_MOUSE,
-            };
-            Some((handler.entry, icon))
+            let event = BlueprintInputEvent::from_host_event(&handler.host_event)?;
+            Some((handler.entry, input_device_icon(event.input)))
         })
         .collect()
 }

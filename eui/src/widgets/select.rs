@@ -162,6 +162,7 @@ pub struct Select {
     enabled: bool,
     allow_clear: bool,
     show_search: bool,
+    show_selected_group_icon: bool,
     search_query: String,
     popup_row_limit: Option<usize>,
     first_visible_row: usize,
@@ -272,6 +273,7 @@ impl Select {
             enabled: true,
             allow_clear: false,
             show_search: false,
+            show_selected_group_icon: false,
             search_query: String::new(),
             popup_row_limit: None,
             first_visible_row: 0,
@@ -296,6 +298,49 @@ impl Select {
     /// 返回按显示顺序登记的分组配置。
     pub fn option_groups(&self) -> &[SelectGroup] {
         &self.groups
+    }
+
+    /// 在选中的文字前显示所属分组的图标。未分组或没有图标时保留原字段布局。
+    pub fn set_show_selected_group_icon(&mut self, show: bool) {
+        if self.show_selected_group_icon != show {
+            self.show_selected_group_icon = show;
+            self.dirty = true;
+        }
+    }
+
+    pub fn selected_group_icon(&self) -> Option<&crate::IconRef> {
+        if !self.show_selected_group_icon {
+            return None;
+        }
+        let group = self.options.get(self.selected?)?.group()?;
+        self.groups
+            .iter()
+            .find(|item| item.key() == group)?
+            .icon
+            .as_ref()
+    }
+
+    fn field_icon_rect(&self) -> Option<Rect> {
+        let bounds = self.field_bounds;
+        let width = bounds.width() - self.style.padding.x * 2.0 - self.field_action_space();
+        let size = self.style.font_size.min(bounds.height() - 4.0);
+        if size <= 0.0 || width < size + 10.0 {
+            return None;
+        }
+        let min = Vec2::new(
+            bounds.min.x + self.style.padding.x,
+            bounds.min.y + (bounds.height() - size) * 0.5,
+        );
+        Some(Rect::from_min_max(min, min + Vec2::splat(size)))
+    }
+
+    fn field_action_space(&self) -> f32 {
+        self.style.action_width
+            * if self.allow_clear && self.selected.is_some() {
+                2.0
+            } else {
+                1.0
+            }
     }
 
     /// 静默登记分组；同 key 保留当前展开状态。重复 key 采用首个配置。
@@ -1042,7 +1087,16 @@ impl Widget for Select {
         } else {
             self.style.disabled_text_color
         };
-        let origin_x = self.field_bounds.min.x + self.style.padding.x;
+        let mut origin_x = self.field_bounds.min.x + self.style.padding.x;
+        if let (Some(icon), Some(rect)) = (self.selected_group_icon(), self.field_icon_rect()) {
+            let color = if self.enabled {
+                self.style.icon_color
+            } else {
+                self.style.disabled_text_color
+            };
+            renderer.draw_icon(icon, rect, color);
+            origin_x = rect.max.x + 5.0;
+        }
         let base = renderer.layout_text(text, self.style.font_size, Vec2::new(origin_x, 0.), None);
         let ink = base
             .glyphs
@@ -1062,18 +1116,13 @@ impl Widget for Select {
         let center_y = (self.field_bounds.min.y + self.field_bounds.max.y) * 0.5;
         let label =
             crate::font::translate_text_layout(&base, Vec2::new(0., center_y - text_center));
-        let action_space = self.style.action_width
-            * if self.allow_clear && self.selected.is_some() {
-                2.0
-            } else {
-                1.0
-            };
         // 选中标签占一行；长选项不能覆盖箭头或超出紧凑工具栏字段。
         // 弹层和辅助功能值仍保留完整选项。
         let text_clip = Rect::from_min_max(
             Vec2::new(origin_x, self.field_bounds.min.y),
             Vec2::new(
-                (self.field_bounds.max.x - self.style.padding.x - action_space).max(origin_x),
+                (self.field_bounds.max.x - self.style.padding.x - self.field_action_space())
+                    .max(origin_x),
                 self.field_bounds.max.y,
             ),
         );
@@ -1188,6 +1237,9 @@ impl Widget for Select {
 
 impl crate::widgets::widget::WidgetSurface for Select {
     fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if let (Some(icon), Some(rect)) = (self.selected_group_icon(), self.field_icon_rect()) {
+            collector.request(icon, rect);
+        }
         for &(row, bounds) in &self.row_bounds {
             if let SelectRow::Group(index) = row
                 && let Some(icon) = &self.groups[index].icon

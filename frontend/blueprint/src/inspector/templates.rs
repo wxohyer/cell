@@ -35,6 +35,11 @@ thread_local! {
         include_str!("../../ui/inspector_number_row.eui.xml"),
         crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint number field");
+    static GEOMETRY_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-geometry", 1,
+        include_str!("../../ui/inspector_geometry_row.eui.xml"),
+        crate::INSPECTOR_STYLES,
+    ).expect("valid Blueprint geometry fields");
     static BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-boolean", 1,
         include_str!("../../ui/inspector_boolean_row.eui.xml"),
@@ -82,6 +87,11 @@ pub(super) fn build(
 ) -> Result<InspectorRow<TemplateInstance>, DeclarativeError> {
     let mut factories = eui::WidgetFactoryRegistry::new();
     eui_components::inspector::register_row_factory(&mut factories)?;
+    let components = match key.field.as_str() {
+        field if field == Field::X.key() => Some(["x", "y"]),
+        field if field == Field::Width.key() => Some(["w", "h"]),
+        _ => None,
+    };
     let template = match key.variant.as_str() {
         "library-error-mode-v1" => &LIBRARY_ERROR_MODE_ROW,
         "library-value-v1" => &LIBRARY_VALUE_ROW,
@@ -89,11 +99,40 @@ pub(super) fn build(
         "library-boolean-v1" => &LIBRARY_BOOLEAN_ROW,
         "color-v1" => &COLOR_ROW,
         "boolean-v1" => &BOOLEAN_ROW,
+        "number-v1" if components.is_some() => &GEOMETRY_ROW,
         "number-v1" => &NUMBER_ROW,
         "choice-v1" | "reference-v1" => &CHOICE_ROW,
         _ => &TEXT_ROW,
     };
     let mut instance = template.with(|row| row.instantiate(&factories, theme))?;
+    if let Some(components) = components {
+        let caption = instance.id("blueprint-row-label").unwrap();
+        let inputs = ["blueprint-row-number", "blueprint-row-number-second"]
+            .map(|name| instance.id(name).unwrap());
+        instance.with_unmounted_root_mut(|root| {
+            let mut label = None;
+            visit_widget(root, caption, &mut |widget| {
+                label = Some(
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Label>()
+                        .unwrap()
+                        .field_label(),
+                );
+            });
+            let label = label.expect("geometry caption");
+            for (id, axis) in inputs.into_iter().zip(components) {
+                visit_widget(root, id, &mut |widget| {
+                    widget.set_field_label(label.clone().with_component(axis));
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::InputNumber>()
+                        .unwrap()
+                        .set_prefix(axis);
+                });
+            }
+        });
+    }
     let ids = instance
         .output()
         .source_widgets()
@@ -101,4 +140,16 @@ pub(super) fn build(
         .copied()
         .collect::<Vec<_>>();
     Ok(InspectorRow::new(instance.take_root(), ids, instance))
+}
+
+fn visit_widget(
+    widget: &mut dyn eui::Widget,
+    id: WidgetId,
+    update: &mut impl FnMut(&mut dyn eui::Widget),
+) {
+    if widget.id() == id {
+        update(widget);
+    } else {
+        widget.visit_children_mut(&mut |child| visit_widget(child, id, update));
+    }
 }

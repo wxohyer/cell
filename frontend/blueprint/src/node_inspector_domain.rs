@@ -4,7 +4,7 @@ use super::{
     InspectorEditability, NodeId, State,
 };
 use blueprint_editor::inspector_schema::{self, FieldSpec};
-use blueprint_editor::{BlueprintInputEvent, GraphTarget};
+use blueprint_editor::{BlueprintInputEvent, GraphTarget, NodeTemplate};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -44,6 +44,7 @@ pub(crate) struct NodeInspectorFrame {
     pub context: BlueprintEditContext,
     pub node: NodeId,
     pub type_title: &'static str,
+    pub title_icon: Option<eui::IconRef>,
     pub editability: InspectorEditability,
     pub pending: Option<(Field, String)>,
 }
@@ -164,14 +165,21 @@ impl BlueprintViews {
     pub(crate) fn node_inspector_frame(&self) -> Option<NodeInspectorFrame> {
         let state = self.state.borrow();
         let (context, node) = state.qualified_inspector_target()?;
+        let key_event = state.inspector_key_event(node);
         Some(NodeInspectorFrame {
             context,
             node: node.id,
-            type_title: if state.inspector_key_event(node).is_some() {
+            type_title: if key_event.is_some() {
                 "InputEvent"
             } else {
                 node.template.title()
             },
+            title_icon: key_event
+                .map(|event| super::blueprint_views::input_device_icon(event.input))
+                .or_else(|| {
+                    (node.template == NodeTemplate::InputEvent)
+                        .then_some(cell_icons::builtin::editor::INPUT_KEYBOARD)
+                }),
             editability: state.inspector_editability(context, node.id),
             pending: state
                 .pending_field

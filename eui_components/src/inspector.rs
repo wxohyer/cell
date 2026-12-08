@@ -47,6 +47,16 @@ pub const BASE_STYLES: &str = inspector_styles!();
 #[macro_export]
 macro_rules! inspector_panel_xml {
     ($tab:literal, $title:literal, $id:literal, $style:literal, $empty:literal, $groups:expr $(,)?) => {
+        $crate::inspector_panel_xml!(
+            @header $tab, $title, $id, $style,
+            concat!(
+                "<Label id=\"", $id, "-inspector\" class=\"inspector-title ", $style,
+                "-inspector-title\" text=\"", $empty, "\" slot-cross-align=\"stretch\"/>"
+            ),
+            $groups
+        )
+    };
+    (@header $tab:literal, $title:literal, $id:literal, $style:literal, $header:expr, $groups:expr $(,)?) => {
         concat!(
             "<Tab key=\"",
             $tab,
@@ -61,13 +71,7 @@ macro_rules! inspector_panel_xml {
             "<VBox id=\"",
             $id,
             "-inspector-rows\" padding=\"0\" spacing=\"0\">",
-            "<Label id=\"",
-            $id,
-            "-inspector\" class=\"inspector-title ",
-            $style,
-            "-inspector-title\" text=\"",
-            $empty,
-            "\" slot-cross-align=\"stretch\"/>",
+            $header,
             $groups,
             "</VBox></ScrollView></Tab>"
         )

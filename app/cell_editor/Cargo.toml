@@ -73,6 +73,7 @@ cell_resources = { workspace = true }
 cell_publish = { workspace = true, features = ["all-widgets"] }
 cell_blueprint_function = { workspace = true }
 cell_permission = { workspace = true }
+cell_editor_protocol = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_graphics = { workspace = true }

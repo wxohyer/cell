@@ -4,35 +4,9 @@ use cell_project::{
     ProjectSessionPort, ProjectSessionPortError, ResourcePackageSourceEvidence,
 };
 use cell_storage::OperationContext;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
-pub enum ResourcePackageSource {
-    #[default]
-    #[serde(rename = "author")]
-    Author,
-    #[serde(rename = "saved")]
-    Saved,
-}
-impl<'de> Deserialize<'de> for ResourcePackageSource {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct SourceVisitor;
-        impl<'de> serde::de::Visitor<'de> for SourceVisitor {
-            type Value = ResourcePackageSource;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("author or saved")
-            }
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                match value {
-                    "author" => Ok(ResourcePackageSource::Author),
-                    "saved" => Ok(ResourcePackageSource::Saved),
-                    _ => Err(E::unknown_variant(value, &["author", "saved"])),
-                }
-            }
-        }
-        deserializer.deserialize_str(SourceVisitor)
-    }
-}
+pub use cell_editor_protocol::wire_types::ResourcePackageSource;
 #[derive(Clone, Debug, Serialize)]
 pub struct ResourceExchangeReport {
     pub project: db::ProjectId,

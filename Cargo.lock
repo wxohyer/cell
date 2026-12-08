@@ -827,6 +827,7 @@ dependencies = [
  "cell_audio",
  "cell_blueprint_function",
  "cell_blueprint_function_wasm",
+ "cell_editor_protocol",
  "cell_graphics",
  "cell_icons",
  "cell_id",
@@ -893,6 +894,16 @@ dependencies = [
  "pollster",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "cell_editor_protocol"
+version = "0.1.0"
+dependencies = [
+ "cell_blueprint_function",
+ "cell_id",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

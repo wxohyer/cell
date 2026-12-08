@@ -1,66 +1,9 @@
 //! Product publication assembly shared by GUI, connected and local CLI Hosts.
 //! The original Session/Publish pipeline owns source reads, compilation and validation.
-use cell_blueprint_function::LibraryTarget;
 use cell_project::{ProjectDocumentSource, ProjectRevision, ProjectSessionPort};
 use cell_storage::OperationContext;
-use serde::{Deserialize, Serialize};
 
-/// Fixed supported product profiles. Labels never grant runtime capabilities.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
-pub enum PublicationProfile {
-    #[default]
-    #[serde(rename = "native.raster")]
-    NativeRaster,
-    #[serde(rename = "web.raster")]
-    WebRaster,
-}
-impl<'de> Deserialize<'de> for PublicationProfile {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ProfileString;
-        impl<'de> serde::de::Visitor<'de> for ProfileString {
-            type Value = PublicationProfile;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a native.raster or web.raster profile string")
-            }
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                value.parse().map_err(E::custom)
-            }
-        }
-        // Unit-enum derive also accepts externally tagged maps. The declared
-        // publication wire contract permits only the exact profile string.
-        deserializer.deserialize_str(ProfileString)
-    }
-}
-impl PublicationProfile {
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::NativeRaster => "native.raster",
-            Self::WebRaster => "web.raster",
-        }
-    }
-    pub const fn target(self) -> LibraryTarget {
-        match self {
-            Self::NativeRaster => LibraryTarget::Native,
-            Self::WebRaster => LibraryTarget::Web,
-        }
-    }
-    pub const fn from_target(target: LibraryTarget) -> Self {
-        match target {
-            LibraryTarget::Native => Self::NativeRaster,
-            LibraryTarget::Web => Self::WebRaster,
-        }
-    }
-}
-impl std::str::FromStr for PublicationProfile {
-    type Err = String;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "native.raster" => Ok(Self::NativeRaster),
-            "web.raster" => Ok(Self::WebRaster),
-            _ => Err("publication profile must be native.raster or web.raster".into()),
-        }
-    }
-}
+pub use cell_editor_protocol::wire_types::PublicationProfile;
 
 /// The actual product's immutable builtin/function-profile contract. No execution approval.
 pub(crate) fn publication_contracts() -> cell_publish::PublishContracts<'static> {

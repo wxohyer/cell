@@ -17,9 +17,8 @@ mod tests {
     }
     #[test]
     fn published_blueprint_input_waits_for_focus_and_preserves_same_frame_edges() {
-        let directory = PathBuf::from("/Volumes/App/codex/key-bp");
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("published-player-input.cellapp");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("published-player-input.cellapp");
         std::fs::write(
             &path,
             crate::package::tests::native_blueprint_input_fixture(),
@@ -81,10 +80,8 @@ mod tests {
     fn published_blueprint_input_matches_exact_modifiers_at_each_edge() {
         use input::UiModifiers;
 
-        let path = std::env::temp_dir().join(format!(
-            "cell-published-modified-input-{}.cellapp",
-            std::process::id(),
-        ));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("published-modified-input.cellapp");
         std::fs::write(
             &path,
             crate::package::tests::native_blueprint_input_fixture(),
@@ -187,8 +184,6 @@ mod tests {
         collector.pointer_moved(Vec2::new(-1., 240.));
         collector.middle_button(false);
         deliver(&mut collector, 1);
-        drop(app);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

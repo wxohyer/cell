@@ -47,7 +47,12 @@ pub(super) fn fixture_for(
     let node = graph.add_node(template, Vec2::new(10., 10.));
     let graph = Arc::new(graph);
     let context = BlueprintEditContext {
-        graph: crate::test_support::current_graph(&graph),
+        graph: if template == NodeTemplate::InputEvent {
+            // The paired event fixture installs its matching declarations below.
+            crate::test_support::current_graph(&BlueprintEditor::new())
+        } else {
+            crate::test_support::current_graph(&graph)
+        },
         project: ProjectId::from_bytes([1; 16]).unwrap(),
         asset: AssetId::from_bytes([2; 16]).unwrap(),
         project_revision: cell_project::ProjectRevision::new(1),
@@ -152,7 +157,6 @@ fn key_event_definition(
         graph: graph_id,
     } = context.graph;
     let mut ids = SequenceIdGenerator::new(821_000);
-    let event = ids.generate();
     let mut definition = BlueprintDefinition::new(definition);
     definition.main_event_graph = Some(graph_id);
     definition.graphs.push(GraphDefinition {
@@ -161,21 +165,36 @@ fn key_event_definition(
         locals: Vec::new(),
         data: graph.to_graph_data().unwrap(),
     });
-    definition.events.push(EventDeclaration {
-        id: event,
-        name: binding.label(),
-        host_event: Some(binding.host_event()),
-        entry: Some(node),
-        parameters: Vec::new(),
-    });
-    definition.handlers.push(EventHandlerDeclaration {
-        id: ids.generate(),
-        event,
-        graph: graph_id,
-        entry: node,
-        host_event: binding.host_event(),
-        target: None,
-    });
+    let phases: &[_] = if graph
+        .node(node)
+        .is_some_and(|node| node.template == NodeTemplate::InputEvent)
+    {
+        &[
+            blueprint_editor::BlueprintInputPhase::Pressed,
+            blueprint_editor::BlueprintInputPhase::Released,
+        ]
+    } else {
+        std::slice::from_ref(&binding.phase)
+    };
+    for &phase in phases {
+        let binding = blueprint_editor::BlueprintInputEvent { phase, ..binding };
+        let event = ids.generate();
+        definition.events.push(EventDeclaration {
+            id: event,
+            name: binding.label(),
+            host_event: Some(binding.host_event()),
+            entry: Some(node),
+            parameters: Vec::new(),
+        });
+        definition.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph: graph_id,
+            entry: node,
+            host_event: binding.host_event(),
+            target: None,
+        });
+    }
     Arc::new(definition)
 }
 
@@ -188,7 +207,7 @@ fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability()
     };
     use input::{UiInputCollector, UiInputKey};
 
-    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::BeginPlay);
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::InputEvent);
     let definition = key_event_definition(
         &graph,
         node,
@@ -241,8 +260,10 @@ fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability()
             && widget.popup_row_limit() == Some(8)
             && widget.option_groups()
                 == [
-                    eui::SelectGroup::new("keyboard", "键盘"),
-                    eui::SelectGroup::new("mouse", "鼠标"),
+                    eui::SelectGroup::new("keyboard", "键盘")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_KEYBOARD),
+                    eui::SelectGroup::new("mouse", "鼠标")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_MOUSE),
                 ]
             && widget.options().len() == BlueprintInput::ALL.len()
             && BlueprintInput::ALL.iter().all(|input| {
@@ -310,7 +331,7 @@ fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability()
     );
     assert_eq!(
         views.node_inspector_frame().unwrap().type_title,
-        "按键事件 · 释放"
+        "InputEvent"
     );
 }
 

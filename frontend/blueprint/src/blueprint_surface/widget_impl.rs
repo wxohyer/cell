@@ -134,6 +134,7 @@ impl Widget for View {
                             selection,
                             scale,
                             self.wire_preview(d),
+                            s.input_event_icons(),
                         )
                     {
                         self.cache_presented.set(true);
@@ -749,7 +750,11 @@ impl Widget for View {
                 })
                 .filter(|node| {
                     self.state.borrow().debug.context.is_some()
-                        || node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        || matches!(
+                            node.template,
+                            blueprint_editor::NodeTemplate::BeginPlay
+                                | blueprint_editor::NodeTemplate::InputEvent
+                        )
                         || (node.template == blueprint_editor::NodeTemplate::GetBinding
                             && self.state.borrow().widget_reference_context
                                 == self.state.borrow().context
@@ -1409,4 +1414,3 @@ impl Widget for View {
         Some(self)
     }
 }
-

@@ -224,28 +224,29 @@ fn prepare_trial(
     }
     let graph = context.graph;
     let mut seen_entries = std::collections::BTreeSet::new();
-    if selected.is_some_and(|node| {
-        program.entries.iter().any(|(key, entry)| {
-            entry.graph == graph
-                && matches!(key, blueprint::EntryKey::Handler(_))
-                && entry.node == format!("editor_{node}")
-                && !entry.inputs.is_empty()
-        })
-    }) {
+    let entries = program.entries.iter().filter(|(key, entry)| {
+        entry.graph == graph
+            && matches!(key, blueprint::EntryKey::Handler(_))
+            && program
+                .sources
+                .nodes
+                .get(&(graph, entry.node.clone()))
+                .and_then(|source| source.node)
+                .is_some_and(|node| {
+                    // The primary authored entry is Pressed for a two-phase Input Event.
+                    selected.is_none_or(|selected| selected == node)
+                        && entry.node == format!("editor_{node}")
+                })
+    });
+    if selected.is_some() && entries.clone().any(|(_, entry)| !entry.inputs.is_empty()) {
         return Err(
             "此事件带参数，单次触发目前仅支持零参数事件；请用“测试当前界面”操作控件触发它".into(),
         );
     }
-    let entries = program
-        .entries
-        .iter()
+    let entries = entries
         .filter_map(|(key, entry)| {
-            (entry.graph == graph
-                && matches!(key, blueprint::EntryKey::Handler(_))
-                && entry.inputs.is_empty()
-                && selected.is_none_or(|node| entry.node == format!("editor_{node}"))
-                && seen_entries.insert((entry.graph, entry.node.clone())))
-            .then_some(*key)
+            (entry.inputs.is_empty() && seen_entries.insert((entry.graph, entry.node.clone())))
+                .then_some(*key)
         })
         .collect::<Vec<_>>();
     if entries.len() != 1 {

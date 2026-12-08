@@ -82,6 +82,7 @@ impl SelectOption {
 pub struct SelectGroup {
     key: String,
     label: String,
+    icon: Option<cell_icons::IconRef>,
     initially_expanded: bool,
 }
 
@@ -91,8 +92,15 @@ impl SelectGroup {
         Self {
             key: key.into(),
             label: label.into(),
+            icon: None,
             initially_expanded: false,
         }
+    }
+
+    /// 为组头设置与文字并排的设备或类别图标。
+    pub fn with_icon_ref(mut self, icon: cell_icons::IconRef) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// 设置首次登记时的展开状态。
@@ -1159,6 +1167,12 @@ impl Widget for Select {
     fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
         Some(self)
     }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
     fn as_overlay_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::OverlayWidget> {
         Some(self)
     }
@@ -1169,6 +1183,18 @@ impl Widget for Select {
         &mut self,
     ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Select {
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        for &(row, bounds) in &self.row_bounds {
+            if let SelectRow::Group(index) = row
+                && let Some(icon) = &self.groups[index].icon
+            {
+                collector.request(icon, group_icon_rect(&self.style, bounds));
+            }
+        }
     }
 }
 
@@ -1411,6 +1437,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
 }
 
 /// 由 Scene 在普通内容之后绘制，避免 Popup 被父容器裁剪。
+fn group_icon_rect(style: &SelectStyle, row: Rect) -> Rect {
+    let size = style.font_size.min((row.height() - 4.0).max(0.0));
+    let min = Vec2::new(
+        row.min.x + style.option_padding.x + style.font_size + 4.0,
+        row.min.y + (row.height() - size) * 0.5,
+    );
+    Rect::from_min_max(min, min + Vec2::splat(size))
+}
+
 pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) {
     if !select.open {
         return;
@@ -1469,10 +1504,17 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
                         select.group_is_expanded(index),
                     );
                 }
+                let label_inset = if let Some(icon) = &select.groups[index].icon {
+                    let icon_rect = group_icon_rect(&select.style, rect);
+                    renderer.draw_icon(icon, icon_rect, select.style.icon_color);
+                    group_inset + icon_rect.width() + 6.0
+                } else {
+                    group_inset
+                };
                 (
                     select.groups[index].label(),
                     select.style.icon_color,
-                    group_inset,
+                    label_inset,
                 )
             }
             SelectRow::Option(index) => {

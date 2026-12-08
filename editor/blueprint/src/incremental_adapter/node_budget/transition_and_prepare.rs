@@ -154,7 +154,10 @@ pub(super) fn property_before_node_value<'a>(
         })
 }
 #[cfg(test)]
-pub(super) fn property_old_pins_value(request: &serde_json::Value, image: &serde_json::Value) -> usize {
+pub(super) fn property_old_pins_value(
+    request: &serde_json::Value,
+    image: &serde_json::Value,
+) -> usize {
     if let Some(node) = property_before_node_value(request, image) {
         return property_scope_budget::node_pins(node).len();
     }
@@ -575,7 +578,8 @@ pub(in super::super) fn prepare_upper(
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
     if matches!(
         request.operation.as_str(),
-        "blueprint.key_event_create"
+        INPUT_EVENT_CREATE_ACTION
+            | "blueprint.key_event_create"
             | "blueprint.key_event_set_input"
             | KEY_EVENT_SET_MODIFIERS_ACTION
     ) {
@@ -782,7 +786,9 @@ pub(in super::super) fn prepare_upper(
     })
 }
 
-pub(in super::super) fn variable_native(v: &VariableDeclaration) -> Result<u64, ProjectCommandError> {
+pub(in super::super) fn variable_native(
+    v: &VariableDeclaration,
+) -> Result<u64, ProjectCommandError> {
     let spare = match &v.default {
         AuthorValue::String(s) | AuthorValue::Text(s) | AuthorValue::Name(s) => s.capacity() as u64,
         _ => 0,
@@ -794,7 +800,9 @@ pub(in super::super) fn variable_native(v: &VariableDeclaration) -> Result<u64, 
         spare,
     ])
 }
-pub(in super::super) fn interface_native(v: &InterfaceDeclaration) -> Result<u64, ProjectCommandError> {
+pub(in super::super) fn interface_native(
+    v: &InterfaceDeclaration,
+) -> Result<u64, ProjectCommandError> {
     sum(&[
         native(v, true)?,
         native(&v.name, false)?,
@@ -928,7 +936,9 @@ pub(in super::super) fn registry_native(
     }
     Ok(bytes)
 }
-pub(in super::super) fn profiles_native(profiles: &CreateProfiles) -> Result<u64, ProjectCommandError> {
+pub(in super::super) fn profiles_native(
+    profiles: &CreateProfiles,
+) -> Result<u64, ProjectCommandError> {
     Ok(if profiles.0.is_some() {
         program_profiles_shallow()?
     } else {
@@ -972,6 +982,7 @@ pub(crate) fn validate_program_action_source(
     if !matches!(
         request.operation.as_str(),
         "blueprint.node_create"
+            | INPUT_EVENT_CREATE_ACTION
             | "blueprint.key_event_create"
             | "blueprint.key_event_set_input"
             | KEY_EVENT_SET_MODIFIERS_ACTION

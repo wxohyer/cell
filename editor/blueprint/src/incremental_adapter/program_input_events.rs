@@ -2,11 +2,27 @@
 //! other behavior entries. A standalone Program owns the rows and Slot.
 use super::*;
 use crate::{
-    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers,
+    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
     author_commands::KEY_EVENT_MODIFIER_ARGUMENTS,
 };
 use cell_project::ProjectDomainPrepareContext;
 use cell_semantics::{SemanticSnapshot, diff_complete_snapshots};
+
+const MAX_INPUT_EVENT_EDITS: usize = 6;
+
+struct InputRow<'a> {
+    event: &'a EventDeclaration,
+    handler: &'a EventHandlerDeclaration,
+    binding: BlueprintInputEvent,
+}
+
+fn entry_label(template: NodeTemplate, binding: BlueprintInputEvent) -> String {
+    if template == NodeTemplate::InputEvent {
+        binding.binding_label()
+    } else {
+        binding.label()
+    }
+}
 
 pub(crate) fn validate_program_declaration_delta(
     asset: AssetId,
@@ -20,6 +36,13 @@ impl Payload {
     // declarations are reduced by the owning Definition component.
     fn validate_program_rows(&self) -> Result<(), ProjectCommandError> {
         if self.edits.is_empty()
+            || self.edits.len() > MAX_INPUT_EVENT_EDITS
+            || self
+                .edits
+                .iter()
+                .filter(|edit| matches!(edit.key, DeclKey::Node(..)))
+                .count()
+                > 1
             || self.edits.iter().any(|edit| {
                 !matches!(
                     edit.key,
@@ -32,16 +55,19 @@ impl Payload {
         {
             return Err(invalid("unsupported standalone Blueprint declaration rows"));
         }
+        for edit in &self.edits {
+            for value in [&edit.before, &edit.after].into_iter().flatten() {
+                if let DeclValue::Node { node, .. } = value
+                    && (!node.template.is_event_entry()
+                        || node.pins.len() > 3
+                        || node.validate().is_err())
+                {
+                    return Err(invalid("invalid input entry node row"));
+                }
+            }
+        }
         Ok(())
     }
-}
-
-fn check_event_pair(
-    event: &EventDeclaration,
-    handler: &EventHandlerDeclaration,
-) -> Result<BlueprintInputEvent, ProjectCommandError> {
-    BlueprintInputEvent::from_declarations(handler, event)
-        .ok_or_else(|| invalid("incompatible input event and handler contracts"))
 }
 
 fn rebound_rows(
@@ -61,29 +87,84 @@ fn rebound_rows(
 }
 
 impl Working {
+    fn input_rows(
+        &self,
+        graph: GraphId,
+        entry: NodeId,
+        template: NodeTemplate,
+    ) -> Result<(BlueprintInputEvent, Vec<InputRow<'_>>), ProjectCommandError> {
+        use super::super::node_indexes::AttachmentRef;
+
+        let invalid_pair = || invalid("input event handler rows do not match the entry");
+        let mut rows = Vec::new();
+        let mut event_count = 0;
+        if let Some(refs) = self.current_members.references.node_refs((graph, entry)) {
+            for (reference, ()) in refs.iter() {
+                match *reference {
+                    AttachmentRef::EventEntry(_) => event_count += 1,
+                    AttachmentRef::Handler(id) => {
+                        let handler = self.current_members.handler(id).ok_or_else(invalid_pair)?;
+                        let event = self
+                            .current_members
+                            .event(handler.event)
+                            .ok_or_else(invalid_pair)?;
+                        let binding = BlueprintInputEvent::from_declarations(handler, event)
+                            .ok_or_else(invalid_pair)?;
+                        if handler.graph != graph || handler.entry != entry || rows.len() >= 2 {
+                            return Err(invalid_pair());
+                        }
+                        rows.push(InputRow {
+                            event,
+                            handler,
+                            binding,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if template == NodeTemplate::InputEvent && event_count != rows.len() {
+            return Err(invalid_pair());
+        }
+        let binding = BlueprintInputEvent::from_entry_bindings(
+            template,
+            rows.iter().map(|row| Some(row.binding)),
+        )
+        .ok_or_else(invalid_pair)?;
+        Ok((binding, rows))
+    }
+
     pub(in super::super) fn program_input_event_upper(
         &self,
         wire: u64,
         declared_rows: Option<&serde_json::Value>,
     ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-        let (stage, retained) = self.declaration_paths_upper(3, 2, 1, 0)?;
-        let scan = (self.current_members.handlers_len() + self.interfaces.len() + 1) as u64;
+        let (stage, retained) = self.declaration_paths_upper(MAX_INPUT_EVENT_EDITS, 3, 1, 0)?;
         let shape = if let Some(rows) = declared_rows {
-            crate::BlueprintDefinitionWitnessShape::from_value(rows)?
+            let mut shape = crate::BlueprintDefinitionWitnessShape::from_value(rows)?;
+            shape.records = MAX_INPUT_EVENT_EDITS as u64;
+            shape
         } else {
-            // At most one entry with its presentation and flow Pin, plus
-            // the event, handler and optional existing main graph selector.
+            // At most one entry with its presentation and three Pins, two
+            // event/handler pairs and the optional main graph selector.
             crate::BlueprintDefinitionWitnessShape {
-                records: 8,
-                objects: 32,
-                fields: 128,
-                arrays: 20,
-                items: 24,
-                strings: 128,
-                compact_bytes: 12 * 1024,
+                records: MAX_INPUT_EVENT_EDITS as u64,
+                objects: 64,
+                fields: 256,
+                arrays: 32,
+                items: 48,
+                strings: 256,
+                compact_bytes: 24 * 1024,
             }
         };
         let payload = shape.upper()?;
+        let scan = cost_math::sum(&[
+            self.interfaces.len() as u64,
+            cost_math::mul(
+                shape.records,
+                self.current_members.references.max_node_refs() as u64 + 5,
+            )?,
+        ])?;
         let stage_bytes = cost_math::sum(&[stage, payload.staged_bytes, wire])?;
         Ok(cell_project::ProjectDomainTypedActionUpperBound {
             work_units: cost_math::sum(&[
@@ -130,7 +211,11 @@ impl Working {
             original: None,
             edits: Vec::new(),
         };
-        if request.operation.as_str() == "blueprint.key_event_create" {
+        let operation = request.operation.as_str();
+        if matches!(
+            operation,
+            INPUT_EVENT_CREATE_ACTION | "blueprint.key_event_create"
+        ) {
             if request.target != graph_semantic_ref(asset.into_raw(), target)
                 || self.indexes().is_function_graph(graph)
                 || self
@@ -140,9 +225,24 @@ impl Working {
             {
                 return Err(invalid("input event requires the owning main event canvas"));
             }
-            let source = behavior::required_text(request, "behavior.host_event")?;
-            let binding = BlueprintInputEvent::from_host_event(source)
-                .ok_or_else(|| invalid("unknown keyboard or mouse input event"))?;
+            let (template, binding) = if operation == INPUT_EVENT_CREATE_ACTION {
+                let chosen = behavior::required_text(request, "blueprint.input_key")?;
+                let input = BlueprintInput::from_id(chosen)
+                    .ok_or_else(|| invalid("unknown keyboard or mouse input"))?;
+                (
+                    NodeTemplate::InputEvent,
+                    BlueprintInputEvent {
+                        input,
+                        phase: BlueprintInputPhase::Pressed,
+                        modifiers: BlueprintInputModifiers::default(),
+                    },
+                )
+            } else {
+                let source = behavior::required_text(request, "behavior.host_event")?;
+                let binding = BlueprintInputEvent::from_host_event(source)
+                    .ok_or_else(|| invalid("unknown keyboard or mouse input event"))?;
+                (NodeTemplate::BeginPlay, binding)
+            };
             let [x, y] = ["blueprint.position_x", "blueprint.position_y"].map(|name| match request
                 .arguments
                 .get(name)
@@ -167,34 +267,53 @@ impl Working {
                         plan.append(DeclKey::MainEventGraph, DeclValue::MainEventGraph(graph))?;
                     }
                     let entry = behavior::author_identity::confirmed_fresh("input-event-entry")?;
-                    let event =
-                        behavior::author_identity::confirmed_fresh("input-event-declaration")?;
-                    let handler =
-                        behavior::author_identity::confirmed_fresh("input-event-handler")?;
-                    let mut node = NodeData::new(entry, NodeTemplate::BeginPlay);
-                    node.title = binding.label();
+                    let mut node = NodeData::new(entry, template);
+                    node.title = entry_label(template, binding);
                     let presentation = NodePresentation::for_node(&node, position);
-                    plan.append(
-                        DeclKey::Event(event),
-                        DeclValue::Event(EventDeclaration {
-                            id: event,
-                            name: node.title.clone(),
-                            parameters: Vec::new(),
-                            host_event: Some(source.into()),
-                            entry: Some(entry),
-                        }),
-                    )?;
-                    plan.append(
-                        DeclKey::Handler(handler),
-                        DeclValue::Handler(EventHandlerDeclaration {
-                            id: handler,
-                            graph,
-                            event,
-                            entry,
-                            target: None,
-                            host_event: source.into(),
-                        }),
-                    )?;
+                    let phases = if template == NodeTemplate::InputEvent {
+                        &[BlueprintInputPhase::Pressed, BlueprintInputPhase::Released][..]
+                    } else {
+                        std::slice::from_ref(&binding.phase)
+                    };
+                    for &phase in phases {
+                        let (event_namespace, handler_namespace) = match (template, phase) {
+                            (NodeTemplate::InputEvent, BlueprintInputPhase::Pressed) => (
+                                "input-event-pressed-declaration",
+                                "input-event-pressed-handler",
+                            ),
+                            (NodeTemplate::InputEvent, BlueprintInputPhase::Released) => (
+                                "input-event-released-declaration",
+                                "input-event-released-handler",
+                            ),
+                            _ => ("input-event-declaration", "input-event-handler"),
+                        };
+                        let event = behavior::author_identity::confirmed_fresh(event_namespace)?;
+                        let handler =
+                            behavior::author_identity::confirmed_fresh(handler_namespace)?;
+                        let edge = BlueprintInputEvent { phase, ..binding };
+                        let source = edge.host_event();
+                        plan.append(
+                            DeclKey::Event(event),
+                            DeclValue::Event(EventDeclaration {
+                                id: event,
+                                name: edge.label(),
+                                parameters: Vec::new(),
+                                host_event: Some(source.clone()),
+                                entry: Some(entry),
+                            }),
+                        )?;
+                        plan.append(
+                            DeclKey::Handler(handler),
+                            DeclValue::Handler(EventHandlerDeclaration {
+                                id: handler,
+                                graph,
+                                event,
+                                entry,
+                                target: None,
+                                host_event: source,
+                            }),
+                        )?;
+                    }
                     plan.append(
                         DeclKey::Node(graph, entry),
                         DeclValue::Node {
@@ -207,26 +326,13 @@ impl Working {
             )?;
         } else {
             let ((owner_graph, entry), image) = self.image(&request.target)?;
-            if owner_graph != graph || image.node.template != NodeTemplate::BeginPlay {
+            let template = image.node.template;
+            if owner_graph != graph || !template.is_event_entry() {
                 return Err(invalid(
                     "input binding target is not an entry in the owning main canvas",
                 ));
             }
-            let mut handlers = self
-                .current_members
-                .handlers()
-                .filter(|row| row.entry == entry && row.graph == graph);
-            let handler = handlers
-                .next()
-                .ok_or_else(|| invalid("input handler is absent"))?;
-            if handlers.next().is_some() {
-                return Err(invalid("input event entry has multiple handlers"));
-            }
-            let event = self
-                .current_members
-                .event(handler.event)
-                .ok_or_else(|| invalid("input event is absent"))?;
-            let previous = check_event_pair(event, handler)?;
+            let (previous, rows) = self.input_rows(graph, entry, template)?;
             let binding = match request.operation.as_str() {
                 "blueprint.key_event_set_input" => {
                     let chosen = behavior::required_text(request, "blueprint.input_key")?;
@@ -268,16 +374,22 @@ impl Working {
                     reverse_diff: diff,
                 });
             }
-            let (event, handler) = rebound_rows(event, handler, previous, binding);
-            for (key, value) in [
-                (DeclKey::Event(event.id), DeclValue::Event(event)),
-                (DeclKey::Handler(handler.id), DeclValue::Handler(handler)),
-            ] {
-                plan.push(plan.working.replace_decl(key, Some(value))?)?;
+            for row in rows {
+                let edge = BlueprintInputEvent {
+                    phase: row.binding.phase,
+                    ..binding
+                };
+                let (event, handler) = rebound_rows(row.event, row.handler, row.binding, edge);
+                for (key, value) in [
+                    (DeclKey::Event(event.id), DeclValue::Event(event)),
+                    (DeclKey::Handler(handler.id), DeclValue::Handler(handler)),
+                ] {
+                    plan.push(plan.working.replace_decl(key, Some(value))?)?;
+                }
             }
-            if image.node.title == previous.label() {
+            if image.node.title == entry_label(template, previous) {
                 let mut node = image.node.as_ref().clone();
-                node.title = binding.label();
+                node.title = entry_label(template, binding);
                 let value = DeclValue::Node {
                     node,
                     presentation: image.presentation,
@@ -365,7 +477,9 @@ impl Working {
             return Err(invalid("declaration batch exceeds Blueprint author limits"));
         }
         let event_canvas = next.current_members.main_event_graph();
-        if event_canvas.is_some_and(|graph| graph != main) {
+        if event_canvas.is_some_and(|graph| graph != main)
+            || (event_canvas.is_none() && next.current_members.handlers_len() != 0)
+        {
             return Err(invalid(
                 "declaration batch changed the owning program canvas",
             ));
@@ -374,9 +488,25 @@ impl Working {
             event_canvas
                 .and_then(|graph| next.node_tables.get(&graph))
                 .and_then(|nodes| nodes.get(&entry))
-                .is_some_and(|image| image.node.template == NodeTemplate::BeginPlay)
+                .is_some_and(|image| image.node.template.is_event_entry())
         };
+        let mut affected_entries = BTreeSet::new();
         for edit in &payload.edits {
+            for value in [&edit.before, &edit.after].into_iter().flatten() {
+                match value {
+                    DeclValue::Event(event) => affected_entries.extend(event.entry),
+                    DeclValue::Handler(handler) => {
+                        affected_entries.insert(handler.entry);
+                    }
+                    DeclValue::Node { node, .. } if node.template == NodeTemplate::InputEvent => {
+                        if !matches!(edit.key, DeclKey::Node(graph, _) if graph == main) {
+                            return Err(invalid("Input Event is outside the main canvas"));
+                        }
+                        affected_entries.insert(node.id);
+                    }
+                    _ => {}
+                }
+            }
             let row = if reverse { &edit.before } else { &edit.after };
             match row {
                 Some(DeclValue::Event(event))
@@ -407,6 +537,16 @@ impl Working {
                     )?;
                 }
                 _ => {}
+            }
+        }
+        for entry in affected_entries {
+            if next
+                .node_tables
+                .get(&main)
+                .and_then(|nodes| nodes.get(&entry))
+                .is_some_and(|image| image.node.template == NodeTemplate::InputEvent)
+            {
+                next.input_rows(main, entry, NodeTemplate::InputEvent)?;
             }
         }
         Ok(())

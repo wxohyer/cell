@@ -568,7 +568,11 @@ impl BlueprintViews {
                     && lease.valid(&s)
                     && s.document.as_ref().is_some_and(|document| {
                         document.node(lease.request.node).is_some_and(|node| {
-                            node.template == blueprint_editor::NodeTemplate::BeginPlay
+                            matches!(
+                                node.template,
+                                blueprint_editor::NodeTemplate::BeginPlay
+                                    | blueprint_editor::NodeTemplate::InputEvent
+                            )
                         })
                     })
                 {

@@ -263,6 +263,25 @@ impl BlueprintViews {
                 .checked_add(1)
                 .ok_or_else(|| "属性选项租约已耗尽".to_owned())?
         };
+        state.input_event_icons = metadata
+            .as_ref()
+            .into_iter()
+            .flat_map(|metadata| &metadata.definition.handlers)
+            .filter_map(|handler| {
+                let input =
+                    blueprint_editor::BlueprintInputEvent::from_host_event(&handler.host_event)?
+                        .input;
+                let icon = match input {
+                    blueprint_editor::BlueprintInput::Keyboard(_) => {
+                        cell_icons::builtin::editor::INPUT_KEYBOARD
+                    }
+                    blueprint_editor::BlueprintInput::Mouse(_) => {
+                        cell_icons::builtin::editor::INPUT_MOUSE
+                    }
+                };
+                Some((handler.entry, icon))
+            })
+            .collect();
         state.inspector_metadata = metadata;
         state.inspector_metadata_epoch = next_epoch;
         state.epoch = state.epoch.wrapping_add(1);

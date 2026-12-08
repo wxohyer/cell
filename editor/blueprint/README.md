@@ -4,12 +4,14 @@
 纯编译已下沉至 [blueprint_compiler](../blueprint_compiler/README.md)，本包保留兼容重导出。
 生产模块不创建窗口、不拥有作品保存、Undo/Redo、权限或 Revision；这些职责归统一 ProjectSession。
 
-独立 Blueprint 的主事件图支持键盘及鼠标按下和松开事件。通过
-`blueprint.key_event_create` 创建事件入口，通过 `blueprint.key_event_set_input`
-修改已有入口的 Input Key，通过 `blueprint.key_event_set_modifiers` 修改 Command、Control、Alt、
-Shift 的组合。两项操作各自保留另一项配置、触发边沿、节点、Pin 和连线，每次确认由一个
-Project Command 同步更新事件和处理器声明。节点默认标题显示当前绑定，自定义标题保留。
-新建 Event BeginPlay 和按键事件入口默认宽 200、高 80（画布单位）。带参数的事件入口按引脚行数增高。
+独立 Blueprint 的主事件图通过 `blueprint.input_event_create` 创建键盘或鼠标
+`InputEvent`。该节点有 `Pressed` 和 `Released` 执行输出，以及 `Name` 类型的
+`Key` 输出。通过 `blueprint.key_event_set_input` 更换输入，通过
+`blueprint.key_event_set_modifiers` 修改 Command、Control、Alt、Shift 的组合。
+一次 Project Command 同时更新两个边沿的事件与处理器，保留节点、Pin、连线和自定义标题。
+默认标题显示当前绑定。已有单边沿节点继续使用原来的声明和连线，
+`blueprint.key_event_create` 兼容原来的命令调用。新建 `InputEvent` 默认宽 200、高 126，
+普通 Event BeginPlay 默认宽 200、高 80（画布单位）。
 
 ## 当前文件格式
 

@@ -19,6 +19,7 @@ pub(super) const POINT_SCHEMA: ValueSchemaSource<'static> = ValueSchemaSource {
 pub(crate) const fn blueprint_node_kind(template: crate::NodeTemplate) -> &'static str {
     match template {
         crate::NodeTemplate::BeginPlay => "blueprint.event.begin_play",
+        crate::NodeTemplate::InputEvent => "blueprint.event.input",
         crate::NodeTemplate::FunctionEntry => "blueprint.function.entry",
         crate::NodeTemplate::LibraryCall => "blueprint.library.call",
         crate::NodeTemplate::Branch => "blueprint.flow.branch",

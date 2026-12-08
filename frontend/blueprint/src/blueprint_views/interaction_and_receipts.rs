@@ -659,6 +659,7 @@ impl BlueprintViews {
                 context.is_none_or(|next| !metadata.context.same_graph(next))
             }) {
                 s.inspector_metadata = None;
+                s.input_event_icons.clear();
                 s.inspector_metadata_epoch = s.inspector_metadata_epoch.saturating_add(1);
             }
             if context.is_none() || read_only || busy {

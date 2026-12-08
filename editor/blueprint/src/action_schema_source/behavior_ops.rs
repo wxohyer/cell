@@ -1535,6 +1535,24 @@ pub(super) const PROGRAM_INPUT_OPERATIONS: &[OperationSource<'static>] = &[
     OperationSource {
         target_kinds: &["blueprint.graph"],
         action: ActionSource {
+            operation: crate::INPUT_EVENT_CREATE_ACTION,
+            label: "创建输入事件",
+            description: Some(
+                "Create a keyboard or mouse event with Pressed, Released, and Key outputs on the main event canvas of a standalone Blueprint.",
+            ),
+            parameters: &[
+                key_event_parameter("blueprint.input_key", SemanticValueKind::Text),
+                key_event_parameter("blueprint.position_x", SemanticValueKind::Number),
+                key_event_parameter("blueprint.position_y", SemanticValueKind::Number),
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+    OperationSource {
+        target_kinds: &["blueprint.graph"],
+        action: ActionSource {
             operation: "blueprint.key_event_create",
             label: "创建键鼠输入事件",
             description: Some(
@@ -1556,7 +1574,7 @@ pub(super) const PROGRAM_INPUT_OPERATIONS: &[OperationSource<'static>] = &[
             operation: "blueprint.key_event_set_input",
             label: "设置键鼠输入",
             description: Some(
-                "Rebind the input of a standalone Blueprint press/release handler while preserving its phase and execution connections.",
+                "Rebind the keyboard or mouse key while preserving phases and pin connections.",
             ),
             parameters: &[key_event_parameter(
                 "blueprint.input_key",

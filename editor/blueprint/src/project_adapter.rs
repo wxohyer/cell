@@ -1,5 +1,5 @@
 use crate::{
-    BlueprintEditor, BlueprintNodeRegistry, BlueprintSemanticAdapter,
+    BlueprintEditor, BlueprintNodeRegistry, BlueprintSemanticAdapter, INPUT_EVENT_CREATE_ACTION,
     KEY_EVENT_SET_MODIFIERS_ACTION, NodeId, NodeProperty, NodeTemplate,
 };
 use cell_project::{
@@ -589,6 +589,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             delta_version: 1,
             operations: &[
                 "blueprint.node_create",
+                INPUT_EVENT_CREATE_ACTION,
                 "blueprint.key_event_create",
                 "blueprint.key_event_set_input",
                 KEY_EVENT_SET_MODIFIERS_ACTION,
@@ -1253,6 +1254,11 @@ pub(crate) fn planned_node_create(
         .find_kind(&kind)
         .ok_or_else(|| invalid_request(format!("unknown Blueprint node kind {kind}")))?
         .template;
+    if template == NodeTemplate::InputEvent {
+        return Err(invalid_request(
+            "Input Event requires the input event create operation",
+        ));
+    }
     if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
         || (function_graph
             && matches!(

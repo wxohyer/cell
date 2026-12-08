@@ -225,7 +225,10 @@ fn current_node(
         NodeProperty::Parameter(Some(port)) => state
             .current_members
             .parameter_source_summary(graph, *port)?,
-        _ => state.current_members.entry_source_summary(graph, id)?,
+        _ if image.node.template == NodeTemplate::BeginPlay => {
+            state.current_members.entry_source_summary(graph, id)?
+        }
+        _ => Default::default(),
     };
     c.signature_work = add(c.signature_work, signature_source_work(source)?)?;
     let shape = state

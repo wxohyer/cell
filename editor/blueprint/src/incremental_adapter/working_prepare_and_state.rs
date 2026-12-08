@@ -541,7 +541,8 @@ impl Working {
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if matches!(
             request.operation.as_str(),
-            "blueprint.key_event_create"
+            INPUT_EVENT_CREATE_ACTION
+                | "blueprint.key_event_create"
                 | "blueprint.key_event_set_input"
                 | KEY_EVENT_SET_MODIFIERS_ACTION
         ) {

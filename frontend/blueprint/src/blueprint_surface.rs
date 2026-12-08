@@ -36,7 +36,7 @@ use eui::{
 use math::{Color32, Rect, Vec2};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
 };
@@ -147,6 +147,7 @@ struct State {
     graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     author_context: Option<BlueprintEditContext>,
     inspector_metadata: Option<BlueprintInspectorMetadata>,
+    input_event_icons: BTreeMap<NodeId, eui::IconRef>,
     inspector_validation: Option<InspectorValidation>,
     inspector_metadata_epoch: u64,
     inspector_values_receipt: Option<BlueprintAppliedReceipt>,
@@ -272,6 +273,15 @@ impl State {
             Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
         })
     }
+    fn input_event_icons(&self) -> Option<&BTreeMap<NodeId, eui::IconRef>> {
+        self.qualified_inspector_metadata()?;
+        (!self.input_event_icons.is_empty()).then_some(&self.input_event_icons)
+    }
+
+    fn input_event_icon(&self, node: NodeId) -> Option<&eui::IconRef> {
+        self.input_event_icons()?.get(&node)
+    }
+
     fn inspector_fields(
         &self,
         node: &BlueprintNode,
@@ -524,7 +534,6 @@ impl Drop for View {
     }
 }
 
-
 fn contains(r: Rect, p: Vec2) -> bool {
     p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
 }
@@ -537,6 +546,7 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
         blueprint_editor::NodeTemplate::BeginPlay
         | blueprint_editor::NodeTemplate::EventParameter
         | blueprint_editor::NodeTemplate::EmitEvent => icons::EVENT,
+        blueprint_editor::NodeTemplate::InputEvent => icons::INPUT_KEYBOARD,
         blueprint_editor::NodeTemplate::Branch
         | blueprint_editor::NodeTemplate::Compare
         | blueprint_editor::NodeTemplate::Not => icons::BRANCH,

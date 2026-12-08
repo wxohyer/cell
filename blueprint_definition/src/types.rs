@@ -45,6 +45,11 @@ static BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
     PinType::Flow,
     PinDirection::Output,
 )];
+static INPUT_EVENT_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("pressed", "Pressed", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("released", "Released", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("key", "Key", PinType::Name, PinDirection::Output),
+];
 static BRANCH_PINS: [PinDefinition; 4] = [
     PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
     PinDefinition::new("condition", "条件", PinType::Boolean, PinDirection::Input),
@@ -210,6 +215,7 @@ impl NodeCategory {
 #[serde(rename_all = "snake_case")]
 pub enum NodeTemplate {
     BeginPlay,
+    InputEvent,
     FunctionEntry,
     Branch,
     Boolean,
@@ -286,8 +292,9 @@ impl NodeTemplate {
         Self::Append,
     ];
 
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::BeginPlay,
+        Self::InputEvent,
         Self::FunctionEntry,
         Self::Branch,
         Self::Boolean,
@@ -345,6 +352,9 @@ impl NodeTemplate {
     pub fn requires_definition_context(self) -> bool {
         !Self::BASIC_ALL.contains(&self)
     }
+    pub const fn is_event_entry(self) -> bool {
+        matches!(self, Self::BeginPlay | Self::InputEvent)
+    }
     pub fn has_dynamic_signature(self) -> bool {
         matches!(
             self,
@@ -384,6 +394,7 @@ impl NodeTemplate {
     pub const fn title(self) -> &'static str {
         match self {
             Self::BeginPlay => "Event BeginPlay",
+            Self::InputEvent => "InputEvent",
             Self::FunctionEntry => "函数入口",
             Self::Branch => "分支",
             Self::Boolean => "布尔常量",
@@ -443,6 +454,7 @@ impl NodeTemplate {
     pub const fn description(self) -> &'static str {
         match self {
             Self::BeginPlay => "蓝图开始运行时触发",
+            Self::InputEvent => "键盘或鼠标输入按下、松开时触发",
             Self::FunctionEntry => "函数调用入口；输出当前调用的输入参数",
             Self::Branch => "根据布尔值选择执行路径",
             Self::Boolean => "提供 true 或 false",
@@ -502,6 +514,7 @@ impl NodeTemplate {
     pub const fn category(self) -> NodeCategory {
         match self {
             Self::BeginPlay
+            | Self::InputEvent
             | Self::EventParameter
             | Self::EmitEvent
             | Self::WaitEvent
@@ -561,6 +574,7 @@ impl NodeTemplate {
     pub const fn default_size_array(self) -> [f32; 2] {
         match self {
             Self::BeginPlay => [200.0, 80.0],
+            Self::InputEvent => [200.0, 126.0],
             Self::Branch => [220.0, 166.0],
             Self::Boolean
             | Self::Integer
@@ -583,6 +597,7 @@ impl NodeTemplate {
     pub fn pins(self) -> &'static [PinDefinition] {
         match self {
             Self::BeginPlay | Self::FunctionEntry => &BEGIN_PLAY_PINS,
+            Self::InputEvent => &INPUT_EVENT_PINS,
             Self::Branch => &BRANCH_PINS,
             Self::Boolean => &BOOLEAN_PINS,
             Self::Integer => &INTEGER_PINS,

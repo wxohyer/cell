@@ -219,6 +219,58 @@ pub struct EmbeddedBehavior<R, L> {
 }
 
 impl BlueprintDefinition {
+    fn validate_input_event_entries(&self) -> Result<(), DefinitionError> {
+        let invalid = || {
+            DefinitionError::InvalidDeclaration(
+                "Input Event requires matching Pressed and Released bindings on the main event canvas"
+                    .into(),
+            )
+        };
+        let mut entries = BTreeMap::new();
+        for graph in &self.graphs {
+            for node in &graph.data.nodes {
+                if node.template == NodeTemplate::InputEvent {
+                    if self.main_event_graph != Some(graph.id) {
+                        return Err(invalid());
+                    }
+                    entries.insert(node.id, (BTreeMap::new(), Vec::new()));
+                }
+            }
+        }
+        if entries.is_empty() {
+            return Ok(());
+        }
+        for event in &self.events {
+            if let Some((events, _)) = event.entry.and_then(|entry| entries.get_mut(&entry)) {
+                events.insert(event.id, event);
+                if events.len() > 2 {
+                    return Err(invalid());
+                }
+            }
+        }
+        for handler in &self.handlers {
+            if let Some((events, bindings)) = entries.get_mut(&handler.entry) {
+                bindings.push(
+                    events
+                        .remove(&handler.event)
+                        .and_then(|event| BlueprintInputEvent::from_declarations(handler, event)),
+                );
+                if bindings.len() > 2 {
+                    return Err(invalid());
+                }
+            }
+        }
+        for (unbound_events, bindings) in entries.into_values() {
+            if !unbound_events.is_empty()
+                || BlueprintInputEvent::from_entry_bindings(NodeTemplate::InputEvent, bindings)
+                    .is_none()
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_declarations(
         &self,
         limits: DefinitionLimits,
@@ -413,9 +465,10 @@ impl BlueprintDefinition {
                     .main_event_graph
                     .and_then(|graph| self.graph(graph))
                     .is_some_and(|graph| {
-                        graph.nodes.iter().any(|node| {
-                            node.id == entry && node.template == NodeTemplate::BeginPlay
-                        })
+                        graph
+                            .nodes
+                            .iter()
+                            .any(|node| node.id == entry && node.template.is_event_entry())
                     })
             {
                 return Err(DefinitionError::InvalidDeclaration(
@@ -445,9 +498,10 @@ impl BlueprintDefinition {
                 DefinitionError::InvalidDeclaration("handler graph is missing".into())
             })?;
             if !self.events.iter().any(|event| event.id == handler.event)
-                || !graph.nodes.iter().any(|node| {
-                    node.id == handler.entry && node.template == NodeTemplate::BeginPlay
-                })
+                || !graph
+                    .nodes
+                    .iter()
+                    .any(|node| node.id == handler.entry && node.template.is_event_entry())
                 || handler.target.is_some_and(|id| {
                     !self
                         .bindings
@@ -462,6 +516,7 @@ impl BlueprintDefinition {
             }
             bytes = bytes.saturating_add(handler.host_event.len());
         }
+        self.validate_input_event_entries()?;
         let mut exports = BTreeSet::new();
         for export in &self.interfaces {
             if export.name.trim().is_empty()

@@ -56,7 +56,9 @@ pub struct ReferenceChoice {
 
 /// Labels are presentation only. Keep the original eligible declaration order
 /// and exact BindingId value independently of normalized, potentially repeated names.
-pub(super) fn library_context_choices(bindings: &[crate::BindingDeclaration]) -> Vec<ReferenceChoice> {
+pub(super) fn library_context_choices(
+    bindings: &[crate::BindingDeclaration],
+) -> Vec<ReferenceChoice> {
     const UNCONFIGURED: &str = "未配置对象绑定";
     let eligible = bindings
         .iter()
@@ -122,17 +124,18 @@ impl<'a> From<&'a InspectorContext> for ChoiceContext<'a> {
 impl ChoiceContext<'_> {
     pub(super) fn input_event(&self, node: &BlueprintNode) -> Option<crate::BlueprintInputEvent> {
         let crate::GraphTarget::Definition { graph, .. } = self.graph;
-        if node.template != crate::NodeTemplate::BeginPlay || !choice_context_valid(self) {
+        if !node.template.is_event_entry() || !choice_context_valid(self) {
             return None;
         }
-        let mut handlers = self.handlers()
-            .filter(|handler| handler.entry == node.id && handler.graph == graph);
-        let handler = handlers.next()?;
-        if handlers.next().is_some() {
-            return None;
-        }
-        let event = self.events().find(|event| event.id == handler.event)?;
-        crate::BlueprintInputEvent::from_declarations(handler, event)
+        crate::BlueprintInputEvent::from_entry_bindings(
+            node.template,
+            self.handlers()
+                .filter(|handler| handler.entry == node.id && handler.graph == graph)
+                .map(|handler| {
+                    let event = self.events().find(|event| event.id == handler.event)?;
+                    crate::BlueprintInputEvent::from_declarations(handler, event)
+                }),
+        )
     }
 
     pub(super) fn variables(&self) -> impl Iterator<Item = &crate::VariableDeclaration> {
@@ -217,7 +220,11 @@ pub(super) fn choice_port_ref(
         .unwrap(),
     )))
 }
-pub(super) fn contextualize_field(node: &BlueprintNode, field: &mut FieldSpec, ctx: &InspectorContext) {
+pub(super) fn contextualize_field(
+    node: &BlueprintNode,
+    field: &mut FieldSpec,
+    ctx: &InspectorContext,
+) {
     if matches!(
         field.field,
         Field::Symbol

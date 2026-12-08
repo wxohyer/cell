@@ -481,9 +481,10 @@ impl CellEditor {
                         self.project_controller
                             .blueprint_selected_node()
                             .filter(|id| {
-                                snapshot.document.node(*id).is_some_and(|node| {
-                                    node.template == blueprint_editor::NodeTemplate::BeginPlay
-                                })
+                                snapshot
+                                    .document
+                                    .node(*id)
+                                    .is_some_and(|node| node.template.is_event_entry())
                             })
                     })
             })

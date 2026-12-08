@@ -8,6 +8,7 @@ use math::Vec2;
 
 use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, NodeTemplate};
 
+pub const INPUT_EVENT_CREATE_ACTION: &str = "blueprint.input_event_create";
 pub const KEY_EVENT_SET_MODIFIERS_ACTION: &str = "blueprint.key_event_set_modifiers";
 pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
     "blueprint.input_command",
@@ -29,6 +30,10 @@ pub enum BlueprintEditKind {
     },
     Create {
         template: NodeTemplate,
+        position: Vec2,
+    },
+    CreateInputEvent {
+        input: crate::BlueprintInput,
         position: Vec2,
     },
     CreateKeyEvent {
@@ -309,6 +314,24 @@ impl BlueprintAuthorPlan {
                     SemanticValue::Number(position.y as f64),
                 );
                 (graph_ref(), "blueprint.node_create", "创建蓝图节点")
+            }
+            BlueprintEditKind::CreateInputEvent { input, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                arguments.insert(
+                    name("blueprint.input_key"),
+                    SemanticValue::Text(input.id().into()),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(f64::from(position.x)),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(f64::from(position.y)),
+                );
+                (graph_ref(), INPUT_EVENT_CREATE_ACTION, "创建输入事件")
             }
             BlueprintEditKind::CreateKeyEvent { binding, position } => {
                 if !position_valid(position) || document.nodes.len() >= 4096 {

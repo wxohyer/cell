@@ -28,18 +28,18 @@ fn entry_closure(
     definition
         .validate(DefinitionLimits::default())
         .map_err(|e| error(e.to_string()))?;
-    let enabled = definition
+    let nodes = definition
         .graph(graph)
         .into_iter()
         .flat_map(|data| &data.nodes)
-        .filter(|node| node.enabled)
-        .map(|node| node.id)
-        .collect::<BTreeSet<_>>();
+        .map(|node| (node.id, node))
+        .collect::<BTreeMap<_, _>>();
+    let enabled = |entry| nodes.get(&entry).is_some_and(|node| node.enabled);
     let interactive = allow_input
         && definition.handlers.iter().any(|handler| {
             handler.graph == graph
                 && BlueprintInputEvent::from_host_event(&handler.host_event).is_some()
-                && enabled.contains(&handler.entry)
+                && enabled(handler.entry)
         });
     let handlers: Vec<_> = definition
         .handlers
@@ -49,9 +49,13 @@ fn entry_closure(
             if interactive {
                 (handler.host_event == "blueprint.ready"
                     || BlueprintInputEvent::from_host_event(&handler.host_event).is_some())
-                    && enabled.contains(&handler.entry)
+                    && enabled(handler.entry)
+            } else if let Some(selected) = selected {
+                handler.entry == selected
             } else {
-                selected.is_none_or(|node| handler.entry == node)
+                !nodes
+                    .get(&handler.entry)
+                    .is_some_and(|node| node.template == NodeTemplate::InputEvent && !node.enabled)
             }
         })
         .filter(|handler| {
@@ -61,7 +65,6 @@ fn entry_closure(
                 .find(|event| event.id == handler.event)
                 .is_some_and(|event| event.parameters.is_empty())
         })
-        .cloned()
         .collect();
     let entries = handlers
         .iter()
@@ -99,7 +102,11 @@ fn entry_closure(
                 .and_then(|index| from.pin(index))
                 .ok_or_else(|| error("试跑连线引用的引脚不存在"))?;
             if pin.data_type == PinType::Flow {
-                execution.entry(from.id).or_default().push(to.id);
+                // A one-shot Input Event trial starts at Pressed. Interactive
+                // runs wait for both host edges.
+                if interactive || from.template != NodeTemplate::InputEvent || pin.id == "pressed" {
+                    execution.entry(from.id).or_default().push(to.id);
+                }
             } else {
                 dependencies.entry(to.id).or_default().push(from.id);
             }
@@ -182,13 +189,26 @@ fn entry_closure(
         }
         closures.entry(graph_id).or_default().extend(reachable);
     }
+    let selected_handlers = handlers
+        .into_iter()
+        .map(|handler| handler.id)
+        .collect::<BTreeSet<_>>();
     let mut trial = definition.clone();
+    let mut retained_input_events = BTreeSet::new();
     trial
         .graphs
         .retain(|graph| closures.contains_key(&graph.id));
     for graph in &mut trial.graphs {
         let nodes = &closures[&graph.id];
         graph.data.nodes.retain(|node| nodes.contains(&node.id));
+        retained_input_events.extend(
+            graph
+                .data
+                .nodes
+                .iter()
+                .filter(|node| node.template == NodeTemplate::InputEvent)
+                .map(|node| (graph.id, node.id)),
+        );
         graph
             .data
             .connections
@@ -196,7 +216,12 @@ fn entry_closure(
         // Presentation has no role in execution and may refer to omitted nodes.
         graph.data.presentation = Default::default();
     }
-    trial.handlers = handlers;
+    // An Input Event can be retained solely as a shared Key data dependency.
+    // Its two bindings are part of the node's validated authored definition.
+    trial.handlers.retain(|handler| {
+        selected_handlers.contains(&handler.id)
+            || retained_input_events.contains(&(handler.graph, handler.entry))
+    });
     for event in &mut trial.events {
         if event
             .entry

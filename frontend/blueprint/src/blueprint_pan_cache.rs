@@ -23,6 +23,7 @@ pub(crate) struct PanCache {
     selected: Vec<NodeId>,
     scale: f32,
     icons: Option<eui::IconPaintStamp>,
+    input_icons: Option<BTreeMap<NodeId, eui::IconRef>>,
     mesh: Arc<UiMesh>,
     rejected: bool,
     byte_budget: usize,
@@ -34,6 +35,7 @@ struct NodeSlice {
     node: blueprint_editor::BlueprintNode,
     selected: bool,
     connected: Vec<usize>,
+    header_icon: Option<eui::IconRef>,
     mesh: Arc<UiMesh>,
 }
 
@@ -51,6 +53,7 @@ impl Default for PanCache {
             selected: Vec::new(),
             scale: 0.,
             icons: None,
+            input_icons: None,
             mesh: Arc::default(),
             rejected: false,
             byte_budget: 64 * 1024 * 1024,
@@ -131,7 +134,7 @@ impl PanCache {
         selected: &[NodeId],
         scale: f32,
     ) -> bool {
-        self.prepare_selection_with_wires(r, document, epoch, selected, scale, None)
+        self.prepare_selection_with_wires(r, document, epoch, selected, scale, None, None)
     }
 
     pub(crate) fn prepare_selection_with_wires(
@@ -142,6 +145,7 @@ impl PanCache {
         selected: &[NodeId],
         scale: f32,
         wire_preview: Option<WirePreview>,
+        input_icons: Option<&BTreeMap<NodeId, eui::IconRef>>,
     ) -> bool {
         // 更大文档沿用仅处理可见内容的路径，不分配无界缓存。
         if document.nodes.len() > 1024
@@ -156,6 +160,7 @@ impl PanCache {
             .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(document)))
             && self.epoch == epoch
             && self.wire_preview == wire_preview
+            && self.input_icons.as_ref() == input_icons
             && self.selected == selected
             && self.scale == scale
             && self.icons == r.icon_paint_stamp()
@@ -216,17 +221,19 @@ impl PanCache {
                     .range((node.id, 0)..=(node.id, usize::MAX))
                     .map(|(_, pin)| *pin)
                     .collect();
+                let header_icon = input_icons.and_then(|icons| icons.get(&node.id));
                 let valid = self.node_meshes.get(&node.id).is_some_and(|cached| {
                     crate::organization_view::same_node_paint(&cached.node, node)
                         && cached.selected == selected
                         && cached.connected == pins
+                        && cached.header_icon.as_ref() == header_icon
                         && self.scale == scale
                         && atlas_same
                         && r.mesh_is_reusable(&cached.mesh)
                 });
                 if !valid {
                     let piece = r.capture_unclipped(|r| {
-                        BlueprintPaint::draw_node_with_pin_state(
+                        BlueprintPaint::draw_node_with_pin_state_and_icon(
                             r,
                             &connected,
                             all,
@@ -234,6 +241,7 @@ impl PanCache {
                             selected,
                             node.position,
                             (Vec2::ZERO, scale),
+                            header_icon,
                         );
                     });
                     self.node_meshes.insert(
@@ -242,6 +250,7 @@ impl PanCache {
                             node: node.clone(),
                             selected,
                             connected: pins,
+                            header_icon: header_icon.cloned(),
                             mesh: Arc::new(piece),
                         },
                     );
@@ -276,6 +285,7 @@ impl PanCache {
             }
             self.epoch = epoch;
             self.wire_preview = wire_preview;
+            self.input_icons = input_icons.cloned();
             self.selected = selected.to_vec();
             self.scale = scale;
             self.icons = r.icon_paint_stamp();

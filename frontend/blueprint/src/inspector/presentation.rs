@@ -230,8 +230,10 @@ impl BlueprintNodeInspector {
                 if structure {
                     let groups = if input_key {
                         vec![
-                            eui::SelectGroup::new("keyboard", "键盘"),
-                            eui::SelectGroup::new("mouse", "鼠标"),
+                            eui::SelectGroup::new("keyboard", "键盘")
+                                .with_icon_ref(cell_icons::builtin::editor::INPUT_KEYBOARD),
+                            eui::SelectGroup::new("mouse", "鼠标")
+                                .with_icon_ref(cell_icons::builtin::editor::INPUT_MOUSE),
                         ]
                     } else {
                         Vec::new()

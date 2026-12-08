@@ -402,7 +402,10 @@ pub fn extract_selection(
         }
         if matches!(
             n.template,
-            NodeTemplate::BeginPlay | NodeTemplate::Return | NodeTemplate::EventParameter
+            NodeTemplate::BeginPlay
+                | NodeTemplate::InputEvent
+                | NodeTemplate::Return
+                | NodeTemplate::EventParameter
         ) {
             return Err(at(
                 n.id,

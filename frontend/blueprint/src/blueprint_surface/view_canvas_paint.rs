@@ -175,7 +175,7 @@ impl View {
                 .as_ref()
                 .filter(|p| p.lease.node == node.id);
             let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
-            BlueprintPaint::draw_node_with_pin_state(
+            BlueprintPaint::draw_node_with_pin_state_and_icon(
                 renderer,
                 &connected,
                 self.bounds,
@@ -183,6 +183,7 @@ impl View {
                 selected.contains(&node.id),
                 position,
                 (origin, scale),
+                state.input_event_icon(node.id),
             );
             if let Some(pending) =
                 pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
@@ -293,10 +294,8 @@ impl View {
         renderer
             .draw_mesh(&cache.nodes_before_moving)
             .expect("validated static Blueprint node mesh");
-        let node = document
-            .node(moving)
-            .expect("moving Draft must reference a Blueprint node");
-        BlueprintPaint::draw_node(
+        let node = &document.nodes[moving_index];
+        BlueprintPaint::draw_node_with_icon(
             renderer,
             document,
             self.bounds,
@@ -304,6 +303,7 @@ impl View {
             state.selected_nodes.contains(&node.id),
             self.node_position(node),
             (origin, scale),
+            state.input_event_icon(node.id),
         );
         renderer
             .draw_mesh(&cache.nodes_after_moving)
@@ -321,14 +321,21 @@ impl View {
                 {
                     continue;
                 }
-                if matches!(self.kind, Kind::Canvas)
-                    && n.template != blueprint_editor::NodeTemplate::BeginPlay
-                {
-                    continue;
-                }
+                let input_icon = s.input_event_icon(n.id);
+                let icon = if matches!(self.kind, Kind::Canvas) {
+                    let Some(icon) = input_icon
+                        .cloned()
+                        .or_else(|| crate::blueprint_paint::default_header_icon(n.template))
+                    else {
+                        continue;
+                    };
+                    icon
+                } else {
+                    input_icon.cloned().unwrap_or_else(|| node_icon(n.template))
+                };
                 let (min, size) = match self.kind {
                     Kind::Canvas => (
-                        self.node_rect(n, origin, scale).min + Vec2::new(11., 10.) * scale,
+                        self.node_rect(n, origin, scale).min + Vec2::new(11., 7.) * scale,
                         16. * scale,
                     ),
                     Kind::Hierarchy => {
@@ -340,11 +347,7 @@ impl View {
                     }
                 };
                 icons.push((
-                    if matches!(self.kind, Kind::Canvas) {
-                        cell_icons::builtin::editor::NODE
-                    } else {
-                        node_icon(n.template)
-                    },
+                    icon,
                     Rect::from_min_max(min, min + Vec2::new(size, size)),
                     if matches!(self.kind, Kind::Canvas) {
                         if n.enabled {

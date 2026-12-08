@@ -365,7 +365,7 @@ impl CellEditor {
                 snapshot
                     .document
                     .node(request.node)
-                    .is_some_and(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+                    .is_some_and(|node| node.template.is_event_entry())
             })
         {
             return Err("此节点不是可触发的事件入口".into());

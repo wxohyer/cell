@@ -18,6 +18,7 @@ pub(crate) struct NodeDefinitionSource<'a> {
 pub(crate) fn definition_source(template: NodeTemplate) -> NodeDefinitionSource<'static> {
     let (intent, aliases): (NodeIntent, &[&str]) = match template {
         NodeTemplate::BeginPlay => (NodeIntent::Trigger, &["开始", "程序启动"]),
+        NodeTemplate::InputEvent => (NodeIntent::Trigger, &["键盘", "鼠标", "keyboard", "mouse"]),
         NodeTemplate::FunctionEntry => (NodeIntent::Trigger, &[]),
         NodeTemplate::LibraryCall => (NodeIntent::Transform, &[]),
         NodeTemplate::Branch => (NodeIntent::Decide, &["如果", "判断", "二选一"]),

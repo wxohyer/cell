@@ -704,6 +704,21 @@ impl BlueprintPaint {
         position: Vec2,
         transform: (Vec2, f32),
     ) {
+        Self::draw_node_with_icon(
+            renderer, editor, viewport, node, selected, position, transform, None,
+        );
+    }
+
+    pub(crate) fn draw_node_with_icon(
+        renderer: &mut Renderer<'_>,
+        editor: &BlueprintEditor,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        input_icon: Option<&eui::IconRef>,
+    ) {
         let (origin, scale) = transform;
         Self::draw_node_with_connectivity(
             renderer,
@@ -718,6 +733,7 @@ impl BlueprintPaint {
             selected,
             position,
             (origin, scale),
+            input_icon,
         );
     }
 
@@ -730,6 +746,21 @@ impl BlueprintPaint {
         position: Vec2,
         transform: (Vec2, f32),
     ) {
+        Self::draw_node_with_pin_state_and_icon(
+            renderer, connected, viewport, node, selected, position, transform, None,
+        );
+    }
+
+    pub(crate) fn draw_node_with_pin_state_and_icon(
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        input_icon: Option<&eui::IconRef>,
+    ) {
         let (origin, scale) = transform;
         Self::draw_node_with_connectivity(
             renderer,
@@ -739,6 +770,7 @@ impl BlueprintPaint {
             selected,
             position,
             (origin, scale),
+            input_icon,
         );
     }
 
@@ -799,6 +831,7 @@ impl BlueprintPaint {
         selected: bool,
         position: Vec2,
         transform: (Vec2, f32),
+        input_icon: Option<&eui::IconRef>,
     ) {
         let (origin, scale) = transform;
         let min = origin + position * scale;
@@ -886,10 +919,13 @@ impl BlueprintPaint {
             template_color(node.template, node.enabled),
         );
 
-        let icon_slot = if node.template == NodeTemplate::BeginPlay {
+        let icon_slot = if let Some(icon) = input_icon
+            .cloned()
+            .or_else(|| default_header_icon(node.template))
+        {
             let min = rect.min + Vec2::new(11.0, 7.0) * scale;
             renderer.draw_icon(
-                &cell_icons::builtin::editor::NODE,
+                &icon,
                 Rect::from_min_max(min, min + Vec2::new(16.0, 16.0) * scale),
                 if node.enabled {
                     Color32::white()
@@ -1218,6 +1254,15 @@ pub fn pin_color(data_type: PinType) -> Color32 {
     }
 }
 
+pub(crate) fn default_header_icon(template: NodeTemplate) -> Option<eui::IconRef> {
+    use cell_icons::builtin::editor as icons;
+    match template {
+        NodeTemplate::BeginPlay => Some(icons::NODE),
+        NodeTemplate::InputEvent => Some(icons::INPUT_KEYBOARD),
+        _ => None,
+    }
+}
+
 pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
     let color = match template {
         NodeTemplate::ArrayMake
@@ -1229,7 +1274,7 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         | NodeTemplate::EnumConst
         | NodeTemplate::EnumIs => Color32::from_rgb(56, 115, 127),
         NodeTemplate::ForEach => Color32::from_rgb(52, 71, 94),
-        NodeTemplate::BeginPlay => Color32::from_rgb(121, 49, 60),
+        NodeTemplate::BeginPlay | NodeTemplate::InputEvent => Color32::from_rgb(121, 49, 60),
         NodeTemplate::Branch => Color32::from_rgb(52, 71, 94),
         NodeTemplate::Boolean => Color32::from_rgb(94, 54, 57),
         NodeTemplate::Integer => Color32::from_rgb(34, 102, 111),

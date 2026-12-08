@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 const NODES_MOVE: &str = "blueprint.nodes_move";
 const PROPERTY_SET: &str = "blueprint.property_set";
 pub(crate) const NODE_CREATE: &str = "blueprint.node_create";
-pub(crate) const KEY_EVENT_CREATE: &str = "blueprint.key_event_create";
+pub(crate) const INPUT_EVENT_CREATE: &str = "blueprint.input_event_create";
 const KEY_EVENT_REBIND: &str = "blueprint.key_event_set_input";
 
 pub(crate) fn operation_for_inspector_field(field: Field) -> &'static str {
@@ -90,7 +90,8 @@ pub(crate) fn operation_for_edit(
     use crate::blueprint_actions::BlueprintEditKind::*;
     match kind {
         Create { .. } => NODE_CREATE,
-        CreateKeyEvent { .. } => KEY_EVENT_CREATE,
+        CreateKeyEvent { .. } => "blueprint.key_event_create",
+        CreateInputEvent { .. } => INPUT_EVENT_CREATE,
         SetKeyEventInput { .. } => KEY_EVENT_REBIND,
         SetKeyEventModifiers { .. } => KEY_EVENT_SET_MODIFIERS_ACTION,
         CreateLibraryCall { .. } => "blueprint.library_call_create",

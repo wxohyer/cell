@@ -57,7 +57,9 @@ mod project_adapter;
 mod semantics;
 mod wire_rules;
 
-pub use author_commands::{BlueprintEditKind, KEY_EVENT_SET_MODIFIERS_ACTION};
+pub use author_commands::{
+    BlueprintEditKind, INPUT_EVENT_CREATE_ACTION, KEY_EVENT_SET_MODIFIERS_ACTION,
+};
 pub use fragment::{
     copy_blueprint_fragment, copy_blueprint_fragment_for_definition,
     copy_blueprint_fragment_with_context,

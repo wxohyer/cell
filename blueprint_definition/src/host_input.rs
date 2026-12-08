@@ -230,6 +230,68 @@ impl BlueprintInputEvent {
         Self::from_host_event(&handler.host_event)
     }
 
+    /// Returns the binding of an authored input node, using Pressed to
+    /// represent the shared binding of a two-phase entry.
+    pub fn for_entry(
+        definition: &crate::BlueprintDefinition,
+        graph: crate::GraphId,
+        entry: crate::NodeId,
+    ) -> Option<Self> {
+        if definition.main_event_graph != Some(graph) {
+            return None;
+        }
+        let template = definition
+            .graph(graph)?
+            .nodes
+            .iter()
+            .find(|node| node.id == entry)?
+            .template;
+        Self::from_entry_bindings(
+            template,
+            definition
+                .handlers
+                .iter()
+                .filter(|handler| handler.entry == entry)
+                .map(|handler| {
+                    if handler.graph != graph {
+                        return None;
+                    }
+                    let event = definition
+                        .events
+                        .iter()
+                        .find(|event| event.id == handler.event)?;
+                    Self::from_declarations(handler, event)
+                }),
+        )
+    }
+
+    /// Validates the complete set of handler bindings of one entry.
+    pub fn from_entry_bindings(
+        template: crate::NodeTemplate,
+        bindings: impl IntoIterator<Item = Option<Self>>,
+    ) -> Option<Self> {
+        let mut bindings = bindings.into_iter();
+        let first = bindings.next()??;
+        match template {
+            crate::NodeTemplate::BeginPlay if bindings.next().is_none() => Some(first),
+            crate::NodeTemplate::InputEvent => {
+                let second = bindings.next()??;
+                if bindings.next().is_some()
+                    || first.input != second.input
+                    || first.modifiers != second.modifiers
+                    || first.phase == second.phase
+                {
+                    return None;
+                }
+                Some(Self {
+                    phase: BlueprintInputPhase::Pressed,
+                    ..first
+                })
+            }
+            _ => None,
+        }
+    }
+
     pub fn host_event(self) -> String {
         let phase = match self.phase {
             BlueprintInputPhase::Pressed => "pressed",
@@ -244,6 +306,10 @@ impl BlueprintInputEvent {
     }
 
     pub fn label(self) -> String {
+        format!("{} {}", self.binding_label(), self.phase.label())
+    }
+
+    pub fn binding_label(self) -> String {
         let input = match self.input {
             BlueprintInput::Mouse(BlueprintMouseButton::Primary) => "LMB",
             BlueprintInput::Mouse(BlueprintMouseButton::Secondary) => "RMB",
@@ -256,8 +322,6 @@ impl BlueprintInputEvent {
             label.push_str(" + ");
         }
         label.push_str(input);
-        label.push(' ');
-        label.push_str(self.phase.label());
         label
     }
 }

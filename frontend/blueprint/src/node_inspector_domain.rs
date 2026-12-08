@@ -4,7 +4,7 @@ use super::{
     InspectorEditability, NodeId, State,
 };
 use blueprint_editor::inspector_schema::{self, FieldSpec};
-use blueprint_editor::{BlueprintInputEvent, BlueprintInputPhase, GraphTarget, NodeTemplate};
+use blueprint_editor::{BlueprintInputEvent, GraphTarget};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -129,26 +129,9 @@ impl NodeInspectorProjection {
 
 impl State {
     fn inspector_key_event(&self, node: &BlueprintNode) -> Option<BlueprintInputEvent> {
-        if node.template != NodeTemplate::BeginPlay {
-            return None;
-        }
         let metadata = self.qualified_inspector_metadata()?;
         let GraphTarget::Definition { graph, .. } = metadata.context.graph;
-        let mut handlers = metadata
-            .definition
-            .handlers
-            .iter()
-            .filter(|handler| handler.graph == graph && handler.entry == node.id);
-        let handler = handlers.next()?;
-        if handlers.next().is_some() {
-            return None;
-        }
-        let event = metadata
-            .definition
-            .events
-            .iter()
-            .find(|event| event.id == handler.event)?;
-        BlueprintInputEvent::from_declarations(handler, event)
+        BlueprintInputEvent::for_entry(&metadata.definition, graph, node.id)
     }
 
     pub(super) fn note_inspector_document_change(
@@ -184,10 +167,10 @@ impl BlueprintViews {
         Some(NodeInspectorFrame {
             context,
             node: node.id,
-            type_title: match state.inspector_key_event(node).map(|event| event.phase) {
-                Some(BlueprintInputPhase::Pressed) => "按键事件 · 按下",
-                Some(BlueprintInputPhase::Released) => "按键事件 · 释放",
-                None => node.template.title(),
+            type_title: if state.inspector_key_event(node).is_some() {
+                "InputEvent"
+            } else {
+                node.template.title()
             },
             editability: state.inspector_editability(context, node.id),
             pending: state

@@ -517,7 +517,7 @@ impl Working {
                 if self.current_members.main_event_graph() != Some(graph)
                     || !members
                         .get(&entry)
-                        .is_some_and(|image| image.node.template == NodeTemplate::BeginPlay)
+                        .is_some_and(|image| image.node.template.is_event_entry())
                 {
                     return Err(invalid(
                         "delete output event entry identity/template differs",
@@ -535,7 +535,7 @@ impl Working {
                     || current.host_event.trim().is_empty()
                     || !members
                         .get(&current.entry)
-                        .is_some_and(|image| image.node.template == NodeTemplate::BeginPlay)
+                        .is_some_and(|image| image.node.template.is_event_entry())
                     || event.entry.is_some_and(|entry| entry != current.entry)
                     || event
                         .host_event

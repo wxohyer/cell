@@ -1,30 +1,22 @@
 //! 画布搜索弹层：标准输入框和按钮，只排版本绑定的 Create，不持有作者正文。
 use super::*;
-use crate::blueprint_availability::KEY_EVENT_CREATE;
-use blueprint_editor::{
-    BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey, NodeTemplate,
-};
+use crate::blueprint_availability::INPUT_EVENT_CREATE;
+use blueprint_editor::{BlueprintInput, BlueprintKey, NodeTemplate};
 use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Candidate {
     Template(NodeTemplate),
-    KeyEvent(BlueprintInputPhase),
+    InputEvent,
 }
 
 impl Candidate {
     fn matches(self, query: &str) -> bool {
         match self {
             Self::Template(template) => crate::blueprint_palette::matches(template, query),
-            Self::KeyEvent(phase) => {
-                let phase_aliases = match phase {
-                    BlueprintInputPhase::Pressed => "按下 pressed press",
-                    BlueprintInputPhase::Released => "释放 松开 released release",
-                };
-                const ALIASES: &str = "按键事件 按键 事件 输入 键盘 鼠标 keyevent key event input keyboard mouse enter";
-                query
-                    .split_whitespace()
-                    .all(|word| ALIASES.contains(word) || phase_aliases.contains(word))
+            Self::InputEvent => {
+                const ALIASES: &str = "输入事件 按键事件 按键 事件 输入 键盘 鼠标 按下 释放 松开 inputevent keyevent key event input keyboard mouse enter pressed released";
+                query.split_whitespace().all(|word| ALIASES.contains(word))
             }
         }
     }
@@ -36,20 +28,15 @@ impl Candidate {
                 registry.definition(template).label,
                 template.title()
             ),
-            Self::KeyEvent(BlueprintInputPhase::Pressed) => "按键事件 · 按下".into(),
-            Self::KeyEvent(BlueprintInputPhase::Released) => "按键事件 · 释放".into(),
+            Self::InputEvent => "InputEvent · 输入事件".into(),
         }
     }
 
     fn edit(self, position: Vec2) -> BlueprintEditKind {
         match self {
             Self::Template(template) => BlueprintEditKind::Create { template, position },
-            Self::KeyEvent(phase) => BlueprintEditKind::CreateKeyEvent {
-                binding: BlueprintInputEvent {
-                    input: BlueprintInput::Keyboard(BlueprintKey::Enter),
-                    phase,
-                    modifiers: Default::default(),
-                },
+            Self::InputEvent => BlueprintEditKind::CreateInputEvent {
+                input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                 position,
             },
         }
@@ -60,7 +47,7 @@ impl Candidate {
 struct SearchAdmission {
     template: bool,
     input_graph: bool,
-    key_event: bool,
+    input_event: bool,
 }
 
 impl State {
@@ -86,19 +73,19 @@ impl State {
             on_event_canvas
                 && self.availability.as_ref().is_none_or(|availability| {
                     availability.context == Some(metadata.context)
-                        && availability.operations.contains_key(KEY_EVENT_CREATE)
+                        && availability.operations.contains_key(INPUT_EVENT_CREATE)
                 })
         });
         SearchAdmission {
             template: self.operation_reason(NODE_CREATE).is_none(),
             input_graph,
-            key_event: input_graph && self.operation_reason(KEY_EVENT_CREATE).is_none(),
+            input_event: input_graph && self.operation_reason(INPUT_EVENT_CREATE).is_none(),
         }
     }
 
     pub(super) fn can_open_node_search(&self) -> bool {
         let admission = self.node_search_admission();
-        admission.template || admission.key_event
+        admission.template || admission.input_event
     }
 }
 
@@ -199,19 +186,17 @@ impl NodeSearch {
             .filter(|t| {
                 !matches!(
                     t,
-                    NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::LibraryCall
+                    NodeTemplate::FunctionEntry
+                        | NodeTemplate::Return
+                        | NodeTemplate::LibraryCall
+                        | NodeTemplate::InputEvent
                 )
             })
             .map(Candidate::Template);
         self.candidates = templates
             .next()
             .into_iter()
-            .chain(
-                [BlueprintInputPhase::Pressed, BlueprintInputPhase::Released]
-                    .into_iter()
-                    .filter(|_| self.admission.input_graph)
-                    .map(Candidate::KeyEvent),
-            )
+            .chain(self.admission.input_graph.then_some(Candidate::InputEvent))
             .chain(templates)
             .filter(|candidate| candidate.matches(&self.query))
             .collect();
@@ -234,13 +219,16 @@ impl NodeSearch {
                                     NodeTemplate::BeginPlay | NodeTemplate::EventParameter
                                 ))
                     }
-                    Candidate::KeyEvent(_) => self.admission.key_event,
+                    Candidate::InputEvent => self.admission.input_event,
                 };
                 let mut caption = candidate.caption(&registry);
                 if !allowed {
                     caption.push_str(" · 当前图不可用");
                 }
                 let mut b = Button::new(caption);
+                if *candidate == Candidate::InputEvent {
+                    b.set_icon_ref(Some(cell_icons::builtin::editor::INPUT_KEYBOARD));
+                }
                 b.set_enabled(allowed);
                 b.apply_theme(&self.theme);
                 b.style_mut().font_size = 13.;
@@ -772,7 +760,7 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
     #[test]
-    fn node_search_adds_either_key_event_phase_with_enter_and_its_own_capability() {
+    fn node_search_adds_one_input_event_for_new_and_legacy_searches() {
         use blueprint_editor::{BlueprintDefinition, GraphDefinition};
 
         let (views, mut scene) = fixture();
@@ -798,7 +786,7 @@ mod tests {
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
             context: Some(context),
             operations: [(
-                KEY_EVENT_CREATE.into(),
+                INPUT_EVENT_CREATE.into(),
                 crate::blueprint_availability::BlueprintOperationState {
                     enabled: true,
                     reason: None,
@@ -809,10 +797,7 @@ mod tests {
         });
 
         let point = Vec2::new(760., 520.);
-        for (query_text, phase) in [
-            ("KeyEvent Pressed", BlueprintInputPhase::Pressed),
-            ("按键事件 释放", BlueprintInputPhase::Released),
-        ] {
+        for query_text in ["InputEvent", "KeyEvent Pressed", "按键事件 释放"] {
             scene.update(SIZE, Default::default());
             let geometry = views.canvas_geometry().unwrap();
             open(&mut scene, point);
@@ -824,15 +809,11 @@ mod tests {
                 views.take_edit_actions().as_slice(),
                 [BlueprintEditAction {
                     context: accepted,
-                    kind: BlueprintEditKind::CreateKeyEvent {
-                        binding: BlueprintInputEvent {
-                            input: BlueprintInput::Keyboard(BlueprintKey::Enter),
-                            phase: actual,
-                            modifiers,
-                        },
+                    kind: BlueprintEditKind::CreateInputEvent {
+                        input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                         position,
                     },
-                }] if *accepted == context && *actual == phase && *modifiers == Default::default()
+                }] if *accepted == context
                     && (*position - (point - geometry.origin) / geometry.scale).length() < 0.01
             ));
         }

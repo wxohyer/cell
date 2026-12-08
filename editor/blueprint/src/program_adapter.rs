@@ -64,7 +64,7 @@ pub(crate) fn snapshot_with_host(
             .iter()
             .map(|event| (event.id, event))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let mut input_nodes = std::collections::BTreeMap::new();
+        let mut input_rows = std::collections::BTreeMap::<_, Vec<_>>::new();
         for handler in definition
             .handlers
             .iter()
@@ -73,11 +73,20 @@ pub(crate) fn snapshot_with_host(
             let event = events
                 .get(&handler.event)
                 .and_then(|event| BlueprintInputEvent::from_declarations(handler, event));
-            input_nodes
-                .entry(handler.entry)
-                .and_modify(|admitted| *admitted = false)
-                .or_insert(event.is_some());
+            input_rows.entry(handler.entry).or_default().push(event);
         }
+        let input_nodes = definition
+            .graph(document.main_graph)
+            .into_iter()
+            .flat_map(|graph| &graph.nodes)
+            .filter_map(|node| {
+                BlueprintInputEvent::from_entry_bindings(
+                    node.template,
+                    input_rows.remove(&node.id)?,
+                )
+                .map(|_| node.id)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
         let graph_ref = graph_semantic_ref(asset.into_raw(), target);
         let can_create = !definition
             .interfaces
@@ -85,11 +94,10 @@ pub(crate) fn snapshot_with_host(
             .any(|interface| interface.graph == Some(document.main_graph));
         for row in &mut snapshot.nodes {
             if row.reference == graph_ref && can_create {
+                add_program_input_affordance(row, INPUT_EVENT_CREATE_ACTION);
                 add_program_input_affordance(row, "blueprint.key_event_create");
             } else if parse_node_target(&row.reference).is_some_and(|(owner, graph, node)| {
-                owner == asset.into_raw()
-                    && graph == target
-                    && input_nodes.get(&node) == Some(&true)
+                owner == asset.into_raw() && graph == target && input_nodes.contains(&node)
             }) {
                 add_program_input_rebind_affordances(row);
             }

@@ -289,7 +289,7 @@ impl Default for DockPanel {
 mod panel_methods;
 mod widget_impl;
 
-use widget_impl::{arrange_dock_child, measure_dock_child, rect_contains, splitter_handle_centers, validate_dock_slot, with_alpha};
+use widget_impl::{arrange_dock_child, rect_contains, splitter_handle_centers, validate_dock_slot, with_alpha};
 
 #[cfg(test)]
 mod tests;

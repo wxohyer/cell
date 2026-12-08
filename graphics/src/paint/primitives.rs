@@ -1,0 +1,594 @@
+//! UI 网格构建器的基础图元、矩形、文本字形与网格拼接方法。
+
+use super::*;
+
+impl UiMeshBuilder {
+    pub fn new() -> Self {
+        Self {
+            mesh: UiMesh::default(),
+            tessellation_tolerance: 0.25,
+        }
+    }
+
+    pub fn with_tolerance(mut self, tolerance: f32) -> Self {
+        self.tessellation_tolerance = tolerance.max(1.0e-4);
+        self
+    }
+
+    /// 解析 SVG 文本并将其中的路径几何绘制到目标矩形内。
+    pub fn add_svg_icon_from_str(
+        &mut self,
+        svg: &str,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        self.add_svg_icon_from_str_with_clip(svg, rect, options, None)
+    }
+
+    pub fn add_svg_icon_from_str_with_clip(
+        &mut self,
+        svg: &str,
+        rect: Rect,
+        options: SvgIconOptions,
+        clip: Option<Rect>,
+    ) -> Result<&mut Self, SvgIconError> {
+        let icon = SvgIcon::parse(svg)?;
+        self.add_svg_icon_with_clip(&icon, rect, options, clip)
+    }
+
+    /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内。
+    pub fn add_svg_icon(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        self.add_svg_icon_with_clip(icon, rect, options, None)
+    }
+
+    /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内，并应用可选裁剪。
+    pub fn add_svg_icon_with_clip(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+        clip: Option<Rect>,
+    ) -> Result<&mut Self, SvgIconError> {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return Ok(self);
+        }
+
+        let view_box = icon.view_box();
+        let view_size = view_box.size;
+        if view_size.x <= 0.0 || view_size.y <= 0.0 {
+            return Err(SvgIconError::InvalidViewBox);
+        }
+
+        let target_size = rect.size();
+        let mut scale = Vec2::new(target_size.x / view_size.x, target_size.y / view_size.y);
+        let offset = if options.preserve_aspect_ratio {
+            let uniform = scale.x.min(scale.y);
+            scale = Vec2::splat(uniform);
+            Vec2::new(
+                rect.min.x + (target_size.x - view_size.x * uniform) * 0.5,
+                rect.min.y + (target_size.y - view_size.y * uniform) * 0.5,
+            )
+        } else {
+            rect.min
+        };
+
+        let stroke_scale = if options.preserve_aspect_ratio {
+            scale.x.abs()
+        } else {
+            ((scale.x.abs() + scale.y.abs()) * 0.5).max(1.0e-6)
+        };
+
+        let checkpoint = self.mesh.checkpoint();
+        for svg_path in icon.paths() {
+            let transformed = transform_svg_path(svg_path.path(), view_box.min, scale, offset);
+
+            let fill_color = options.fill.or(svg_path.fill());
+            let stroke_info = svg_path.stroke().copied();
+            let path_stroke_color = stroke_info.map(|s| s.color);
+            let path_stroke_width = stroke_info.map(|s| s.width);
+            let path_line_cap = stroke_info.map(|s| s.line_cap);
+
+            let stroke_color = options.stroke_color.or(path_stroke_color);
+            let stroke_width = options.stroke_width.or(path_stroke_width);
+
+            let stroke = stroke_color.and_then(|color| {
+                let width = stroke_width.unwrap_or(1.0);
+                if width <= 0.0 {
+                    return None;
+                }
+                let mut stroke = Stroke::new(width * stroke_scale, color);
+                if let Some(line_cap) = path_line_cap {
+                    stroke.line_cap = line_cap;
+                }
+                Some(stroke)
+            });
+
+            if fill_color.is_none() && stroke.is_none() {
+                continue;
+            }
+
+            if let Err(error) = self.add_path_with_clip(&transformed, fill_color, stroke, clip) {
+                self.mesh.truncate(checkpoint);
+                return Err(SvgIconError::Geometry(error));
+            }
+            if self.mesh.vertices.len() - checkpoint.vertices > math::path::MAX_PATH_POINTS {
+                self.mesh.truncate(checkpoint);
+                return Err(SvgIconError::Geometry(PathError::BudgetExceeded));
+            }
+        }
+
+        Ok(self)
+    }
+
+    pub fn add_rect(
+        &mut self,
+        rect: Rect,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+    ) -> &mut Self {
+        self.add_rect_with_clip(rect, fill, stroke, None)
+    }
+
+    pub fn add_rect_with_clip(
+        &mut self,
+        rect: Rect,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if let Some(color) = fill.filter(|_| !bounds_outside_clip(rect, clip)) {
+            let base = self.mesh.vertices.len() as u32;
+            let corners = rect.corners();
+            for corner in corners {
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(corner, color).with_clip(clip));
+            }
+            let start = self.mesh.indices.len();
+            self.mesh.indices.extend_from_slice(&[
+                base,
+                base + 1,
+                base + 2,
+                base,
+                base + 2,
+                base + 3,
+            ]);
+            self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        }
+
+        if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
+            let corners = rect.corners();
+            self.stroke_polyline(&corners, stroke, true, stroke.kind, clip);
+        }
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_quad_with_attributes(
+        &mut self,
+        rect: Rect,
+        color: Color32,
+        uv_min: Vec2,
+        uv_max: Vec2,
+        mode: f32,
+        data: [f32; 4],
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if bounds_outside_clip(rect, clip) {
+            return self;
+        }
+        let base = self.mesh.vertices.len() as u32;
+        let corners = [
+            (
+                Vec2::new(rect.min.x, rect.min.y),
+                Vec2::new(uv_min.x, uv_min.y),
+            ),
+            (
+                Vec2::new(rect.max.x, rect.min.y),
+                Vec2::new(uv_max.x, uv_min.y),
+            ),
+            (
+                Vec2::new(rect.max.x, rect.max.y),
+                Vec2::new(uv_max.x, uv_max.y),
+            ),
+            (
+                Vec2::new(rect.min.x, rect.max.y),
+                Vec2::new(uv_min.x, uv_max.y),
+            ),
+        ];
+        for (position, uv) in &corners {
+            let vertex = Vertex::new(*position, color)
+                .with_clip(clip)
+                .with_uv(*uv)
+                .with_mode(mode)
+                .with_data(data);
+            self.mesh.vertices.push(vertex);
+        }
+        let start = self.mesh.indices.len();
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
+    /// Adds an already convex, consistently wound attributed contour as a fan.
+    ///
+    /// The caller owns the attribute/shader contract. This bounded entry is used
+    /// by small procedural UI paints; it does not triangulate arbitrary paths.
+    pub fn add_convex_polygon_with_attributes(
+        &mut self,
+        vertices: &[Vertex],
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if !(3..=128).contains(&vertices.len())
+            || vertices.iter().any(|vertex| {
+                !finite_paint_point(vertex.pos)
+                    || !finite_paint_point(vertex.uv)
+                    || !vertex.mode.is_finite()
+                    || vertex.data.iter().any(|value| !value.is_finite())
+            })
+            || points_outside_clip(vertices.iter().map(|vertex| vertex.pos), clip)
+        {
+            return self;
+        }
+        let base = self.mesh.vertices.len() as u32;
+        self.mesh.vertices.extend(
+            vertices
+                .iter()
+                .copied()
+                .map(|vertex| vertex.with_clip(clip)),
+        );
+        let start = self.mesh.indices.len();
+        for index in 1..vertices.len() - 1 {
+            self.mesh.indices.extend_from_slice(&[
+                base,
+                base + index as u32,
+                base + index as u32 + 1,
+            ]);
+        }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
+    /// Adds a 3x3 image grid with 16 shared vertices instead of nine duplicated quads.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_nine_slice_grid(
+        &mut self,
+        cols: [f32; 4],
+        rows: [f32; 4],
+        u: [f32; 4],
+        v: [f32; 4],
+        color: Color32,
+        mode: f32,
+        data: [f32; 4],
+        fill_center: bool,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if points_outside_clip(
+            cols.iter()
+                .map(|&x| Vec2::new(x, rows[0]))
+                .chain(rows.iter().map(|&y| Vec2::new(cols[0], y))),
+            clip,
+        ) {
+            return self;
+        }
+        let base = self.mesh.vertices.len() as u32;
+        for row in 0..4 {
+            for col in 0..4 {
+                self.mesh.vertices.push(
+                    Vertex::new(Vec2::new(cols[col], rows[row]), color)
+                        .with_clip(clip)
+                        .with_uv(Vec2::new(u[col], v[row]))
+                        .with_mode(mode)
+                        .with_data(data),
+                );
+            }
+        }
+        let start = self.mesh.indices.len();
+        for row in 0..3 {
+            for col in 0..3 {
+                if row == 1 && col == 1 && !fill_center {
+                    continue;
+                }
+                let top_left = base + (row * 4 + col) as u32;
+                let top_right = top_left + 1;
+                let bottom_left = top_left + 4;
+                let bottom_right = bottom_left + 1;
+                self.mesh.indices.extend_from_slice(&[
+                    top_left,
+                    top_right,
+                    bottom_right,
+                    top_left,
+                    bottom_right,
+                    bottom_left,
+                ]);
+            }
+        }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.mesh.vertices.len()
+    }
+
+    pub fn index_count(&self) -> usize {
+        self.mesh.indices.len()
+    }
+
+    pub fn glyph_count(&self) -> usize {
+        self.mesh.glyphs.len()
+    }
+
+    /// Translates geometry appended after the supplied checkpoints without
+    /// rebuilding or re-tessellating it. Source clips move with the subtree and
+    /// are intersected with `destination_clip` in final paint coordinates.
+    pub fn translate_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        delta: Vec2,
+        destination_clip: Option<Rect>,
+    ) {
+        debug_assert!(vertex_start <= self.mesh.vertices.len());
+        debug_assert!(glyph_start <= self.mesh.glyphs.len());
+        if delta.length_squared() <= f32::EPSILON {
+            return;
+        }
+
+        for vertex in &mut self.mesh.vertices[vertex_start..] {
+            vertex.pos += delta;
+            let (clip_min, clip_max) =
+                translate_subtree_clip(vertex.clip_min, vertex.clip_max, delta, destination_clip);
+            vertex.clip_min = clip_min;
+            vertex.clip_max = clip_max;
+        }
+        for glyph in &mut self.mesh.glyphs[glyph_start..] {
+            glyph.min += delta;
+            glyph.max += delta;
+            let (clip_min, clip_max) =
+                translate_subtree_clip(glyph.clip_min, glyph.clip_max, delta, destination_clip);
+            glyph.clip_min = clip_min;
+            glyph.clip_max = clip_max;
+        }
+    }
+
+    /// Transforms only appended geometry with `p * scale + delta`. Analytic
+    /// rounded primitives carry pixel-space UV/data, while sampled images and
+    /// glyphs keep their sampling coordinates. Invalid input or overflow leaves
+    /// the entire mesh unchanged.
+    pub fn scale_translate_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        delta: Vec2,
+        scale: f32,
+        destination_clip: Option<Rect>,
+    ) -> Result<(), &'static str> {
+        if !scale.is_finite() || scale <= 0.0 || !finite_paint_point(delta) {
+            return Err("transform requires a finite positive scale and finite translation");
+        }
+        if vertex_start > self.mesh.vertices.len() || glyph_start > self.mesh.glyphs.len() {
+            return Err("transform checkpoint exceeds mesh bounds");
+        }
+        if destination_clip.is_some_and(|clip| {
+            !finite_paint_point(clip.min)
+                || !finite_paint_point(clip.max)
+                || clip.min.x > clip.max.x
+                || clip.min.y > clip.max.y
+        }) {
+            return Err("destination clip must be finite and ordered");
+        }
+        // Check every result before mutating so even numeric overflow is atomic.
+        for vertex in &self.mesh.vertices[vertex_start..] {
+            scaled_vertex(*vertex, delta, scale, destination_clip)?;
+        }
+        for glyph in &self.mesh.glyphs[glyph_start..] {
+            scaled_glyph(*glyph, delta, scale, destination_clip)?;
+        }
+        for vertex in &mut self.mesh.vertices[vertex_start..] {
+            *vertex = scaled_vertex(*vertex, delta, scale, destination_clip)?;
+        }
+        for glyph in &mut self.mesh.glyphs[glyph_start..] {
+            *glyph = scaled_glyph(*glyph, delta, scale, destination_clip)?;
+        }
+        Ok(())
+    }
+
+    /// Saves all append-only paint buffers, including merged draw-range tails.
+    pub fn checkpoint(&self) -> UiMeshCheckpoint {
+        self.mesh.checkpoint()
+    }
+
+    pub fn truncate(&mut self, checkpoint: UiMeshCheckpoint) {
+        self.mesh.truncate(checkpoint);
+    }
+
+    pub fn split_since(
+        &mut self,
+        vertex_start: usize,
+        index_start: usize,
+        glyph_start: usize,
+    ) -> UiMesh {
+        debug_assert!(vertex_start <= self.mesh.vertices.len());
+        debug_assert!(index_start <= self.mesh.indices.len());
+        debug_assert!(glyph_start <= self.mesh.glyphs.len());
+
+        let vertices = self.mesh.vertices.split_off(vertex_start);
+        let mut indices = self.mesh.indices.split_off(index_start);
+        let glyphs = self.mesh.glyphs.split_off(glyph_start);
+        let primitive_split = {
+            let index_threshold = index_start as u32;
+            self.mesh
+                .primitives
+                .iter()
+                .position(|range| range.index_start >= index_threshold)
+                .unwrap_or(self.mesh.primitives.len())
+        };
+        let mut primitives = self.mesh.primitives.split_off(primitive_split);
+
+        let base = vertex_start as u32;
+        for index in &mut indices {
+            debug_assert!(*index >= base);
+            *index -= base;
+        }
+
+        let index_offset = index_start as u32;
+        for range in &mut primitives {
+            debug_assert!(range.index_start >= index_offset);
+            range.index_start -= index_offset;
+        }
+
+        let mut retained_draw_ranges = Vec::new();
+        let mut split_draw_ranges = Vec::new();
+        for range in self.mesh.draw_ranges.drain(..) {
+            let threshold = match range.kind {
+                UiDrawKind::Geometry => index_start as u32,
+                UiDrawKind::Glyph => glyph_start as u32,
+            };
+            let offset = threshold;
+            let end = range.start + range.count;
+            if end <= threshold {
+                retained_draw_ranges.push(range);
+            } else if range.start >= threshold {
+                split_draw_ranges.push(UiDrawRange {
+                    start: range.start - offset,
+                    ..range
+                });
+            } else {
+                retained_draw_ranges.push(UiDrawRange {
+                    count: threshold - range.start,
+                    ..range
+                });
+                split_draw_ranges.push(UiDrawRange {
+                    start: 0,
+                    count: end - threshold,
+                    kind: range.kind,
+                });
+            }
+        }
+        self.mesh.draw_ranges = retained_draw_ranges;
+
+        let mut result = UiMesh {
+            paint_images: self.mesh.paint_images.clone(),
+            vertices,
+            indices,
+            glyphs,
+            primitives,
+            draw_ranges: split_draw_ranges,
+            font_mapping: self.mesh.font_mapping,
+            image_mapping: self.mesh.image_mapping,
+        };
+        self.mesh.compact_paint_images();
+        result.compact_paint_images();
+        result
+    }
+
+    pub fn can_add_prepared_image(&self) -> bool {
+        self.mesh.paint_images.len() < 4096
+    }
+
+    pub fn add_prepared_image(
+        &mut self,
+        image: crate::paint_image::PaintImage,
+        rect: Rect,
+        color: Color32,
+        clip: Option<Rect>,
+        radians: f32,
+    ) {
+        if !self.can_add_prepared_image()
+            || !radians.is_finite()
+            || !rect.min.x.is_finite()
+            || !rect.min.y.is_finite()
+            || !rect.max.x.is_finite()
+            || !rect.max.y.is_finite()
+            || !rect.width().is_finite()
+            || !rect.height().is_finite()
+            || rect.width() <= 0.0
+            || rect.height() <= 0.0
+        {
+            return;
+        }
+        let mode = match &image {
+            crate::paint_image::PaintImage::Vector(_) => crate::paint_image::VECTOR_IMAGE_MODE,
+            crate::paint_image::PaintImage::Raster { .. } => crate::paint_image::RASTER_IMAGE_MODE,
+            crate::paint_image::PaintImage::External(_) => crate::paint_image::EXTERNAL_IMAGE_MODE,
+        };
+        let center = rect.min + (rect.max - rect.min) * 0.5;
+        let (sin, cos) = radians.sin_cos();
+        let corners = [
+            (rect.min, Vec2::ZERO),
+            (Vec2::new(rect.max.x, rect.min.y), Vec2::new(1.0, 0.0)),
+            (rect.max, Vec2::new(1.0, 1.0)),
+            (Vec2::new(rect.min.x, rect.max.y), Vec2::new(0.0, 1.0)),
+        ]
+        .map(|(point, uv)| {
+            let p = point - center;
+            let position = center + Vec2::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+            (position, uv)
+        });
+        if corners.iter().any(|(point, _)| !finite_paint_point(*point)) {
+            return;
+        }
+        if let Some(clip) = clip {
+            let min = Vec2::new(
+                corners
+                    .iter()
+                    .map(|(p, _)| p.x)
+                    .fold(f32::INFINITY, f32::min),
+                corners
+                    .iter()
+                    .map(|(p, _)| p.y)
+                    .fold(f32::INFINITY, f32::min),
+            );
+            let max = Vec2::new(
+                corners
+                    .iter()
+                    .map(|(p, _)| p.x)
+                    .fold(f32::NEG_INFINITY, f32::max),
+                corners
+                    .iter()
+                    .map(|(p, _)| p.y)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            );
+            // Test rotated bounds before retaining the source: an invisible image must not
+            // consume a frame slot or trigger a later CPU/GPU preparation/upload.
+            if !(clip.width() > 0. && clip.height() > 0.)
+                || max.x <= clip.min.x
+                || min.x >= clip.max.x
+                || max.y <= clip.min.y
+                || min.y >= clip.max.y
+            {
+                return;
+            }
+        }
+        let image_index = self.mesh.paint_images.len() as f32;
+        self.mesh.paint_images.push(image);
+        let base = self.mesh.vertices.len() as u32;
+        for (position, uv) in corners {
+            self.mesh.vertices.push(
+                Vertex::new(position, color)
+                    .with_uv(uv)
+                    .with_mode(mode)
+                    .with_clip(clip)
+                    .with_data([image_index, 0.0, 0.0, 0.0]),
+            );
+        }
+        let start = self.mesh.indices.len();
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+    }
+
+    pub fn append_mesh(&mut self, mesh: &UiMesh) {
+        self.mesh.append(mesh);
+    }
+
+}

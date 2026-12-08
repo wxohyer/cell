@@ -1,0 +1,185 @@
+//! UI 网格渲染器与网格编译的单元测试。
+
+use super::{
+    GpuVertex, ScreenUniform, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange,
+    UiRenderPlanStats, buffer_capacity, compile_ui_mesh, surface_encoded_clear_color,
+    ui_render_stats,
+};
+use cell_graphics::{GlyphQuad, UiMeshBuilder, Vertex};
+use math::{Color32, Rect, Vec2, linear_f32_from_gamma_u8};
+use wgpu::Color;
+
+#[test]
+fn authored_srgb_vertex_colors_are_linearized_once_for_the_gpu() {
+    let vertex = GpuVertex::from_geometry(Vertex::new(
+        Vec2::ZERO,
+        Color32::from_rgba_unmultiplied(128, 64, 32, 128),
+    ));
+
+    assert_eq!(vertex.color[0], linear_f32_from_gamma_u8(128));
+    assert_eq!(vertex.color[1], linear_f32_from_gamma_u8(64));
+    assert_eq!(vertex.color[2], linear_f32_from_gamma_u8(32));
+    assert_eq!(vertex.color[3], 128.0 / 255.0);
+}
+
+#[test]
+fn cached_srgb_channels_match_original_conversion_bits_for_every_byte() {
+    let mut mesh = cell_graphics::UiMesh::default();
+    let mut expected = Vec::new();
+    for red in 0u8..=255 {
+        // Every byte appears in each RGB channel and alpha. Differing
+        // permutations also detect accidental channel swaps or premultiplication.
+        let green = red.wrapping_add(83);
+        let blue = red.wrapping_mul(73);
+        let alpha = red.wrapping_add(127);
+        let color = Color32::from_rgba_unmultiplied(red, green, blue, alpha);
+        expected.push(
+            [
+                linear_f32_from_gamma_u8(red),
+                linear_f32_from_gamma_u8(green),
+                linear_f32_from_gamma_u8(blue),
+                f32::from(alpha) / 255.,
+            ]
+            .map(f32::to_bits),
+        );
+        mesh.vertices
+            .push(Vertex::new(Vec2::new(f32::from(red), 0.), color));
+        mesh.glyphs.push(GlyphQuad {
+            min: Vec2::ZERO,
+            max: Vec2::splat(4.),
+            uv_min: Vec2::ZERO,
+            uv_max: Vec2::splat(1.),
+            color,
+            clip_min: Vec2::ZERO,
+            clip_max: Vec2::splat(100.),
+        });
+    }
+    let compiled = compile_ui_mesh(&mesh);
+    assert_eq!(compiled.vertices.len(), 256 * 5);
+    for (index, expected) in expected.into_iter().enumerate() {
+        assert_eq!(compiled.vertices[index].color.map(f32::to_bits), expected);
+        for corner in 0..4 {
+            assert_eq!(
+                compiled.vertices[256 + index * 4 + corner]
+                    .color
+                    .map(f32::to_bits),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_buffer_capacity_grows_geometrically() {
+    assert_eq!(buffer_capacity(1), 256);
+    assert_eq!(buffer_capacity(256), 256);
+    assert_eq!(buffer_capacity(257), 512);
+}
+
+#[test]
+fn screen_uniform_and_non_srgb_clear_color_match_web_surface_contract() {
+    assert_eq!(std::mem::size_of::<ScreenUniform>(), 32);
+    assert_eq!(std::mem::offset_of!(ScreenUniform, translation), 16);
+    assert_eq!(std::mem::size_of::<super::WireframeUniform>(), 32);
+    assert_eq!(std::mem::size_of::<super::WireframeOverlayUniform>(), 64);
+    let linear = Color {
+        r: 0.035,
+        g: 0.05,
+        b: 0.075,
+        a: 1.0,
+    };
+    assert_eq!(surface_encoded_clear_color(linear, false), linear);
+    let encoded = surface_encoded_clear_color(linear, true);
+    assert!(encoded.r > linear.r);
+    assert!(encoded.g > linear.g);
+    assert!(encoded.b > linear.b);
+    assert_eq!(encoded.a, linear.a);
+}
+
+#[test]
+fn ui_stats_follow_the_actual_debug_draw_plan() {
+    let ranges = [
+        UiPrimitiveRange {
+            kind: UiPrimitiveKind::Fill,
+            index_start: 0,
+            index_count: 6,
+        },
+        UiPrimitiveRange {
+            kind: UiPrimitiveKind::Stroke,
+            index_start: 6,
+            index_count: 12,
+        },
+    ];
+
+    let stats = |mode, includes_grid| {
+        ui_render_stats(UiRenderPlanStats {
+            mode,
+            wireframe_supported: true,
+            includes_grid,
+            buffers_ready: true,
+            vertices: 12,
+            indices: 18,
+            primitive_ranges: &ranges,
+            draw_range_count: 1,
+            normal_indices: 18,
+            paint_range_count: 9,
+            mesh_upload_bytes: 128,
+            atlas_upload_bytes: 64,
+        })
+    };
+    let normal = stats(UiDebugMode::Normal, false);
+    assert_eq!(normal.draw_calls, 1);
+    assert_eq!(normal.batches, 1);
+    assert_eq!(normal.paint_ranges, 9);
+    assert_eq!(normal.mesh_upload_bytes, 128);
+    assert_eq!(normal.atlas_upload_bytes, 64);
+    assert_eq!(normal.submitted_triangles, 6);
+
+    let wireframe = stats(UiDebugMode::Wireframe, false);
+    assert_eq!(wireframe.draw_calls, 2);
+    assert_eq!(wireframe.submitted_triangles, 6);
+
+    let overlay = stats(UiDebugMode::Overlay, true);
+    assert_eq!(overlay.draw_calls, 4);
+    assert_eq!(overlay.submitted_triangles, 13);
+}
+
+#[test]
+fn interleaved_geometry_and_text_compile_to_one_ordered_index_stream() {
+    let mut builder = UiMeshBuilder::new();
+    builder.add_rect(
+        Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+        Some(Color32::from_rgb(255, 255, 255)),
+        None,
+    );
+    builder.add_glyph(GlyphQuad {
+        min: Vec2::new(1.0, 1.0),
+        max: Vec2::new(5.0, 8.0),
+        uv_min: Vec2::ZERO,
+        uv_max: Vec2::new(0.5, 0.5),
+        color: Color32::from_rgb(255, 255, 255),
+        clip_min: Vec2::ZERO,
+        clip_max: Vec2::new(100.0, 100.0),
+    });
+    builder.add_rect(
+        Rect::from_min_max(Vec2::new(2.0, 2.0), Vec2::new(8.0, 8.0)),
+        Some(Color32::from_rgb(0, 0, 0)),
+        None,
+    );
+    let mesh = builder.finish();
+
+    let compiled = compile_ui_mesh(&mesh);
+    assert_eq!(compiled.paint_range_count, 3);
+    assert_eq!(compiled.indices.len(), mesh.indices.len() + 6);
+    let glyph_vertex_start = mesh.vertices.len() as u32;
+    assert!(
+        compiled.indices[6..12]
+            .iter()
+            .all(|index| *index >= glyph_vertex_start)
+    );
+    assert!(
+        compiled.indices[12..]
+            .iter()
+            .all(|index| *index < glyph_vertex_start)
+    );
+}

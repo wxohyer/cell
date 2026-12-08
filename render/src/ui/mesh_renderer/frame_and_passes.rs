@@ -1,0 +1,534 @@
+//! UI 网格渲染器的帧生命周期、绘制计划统计与渲染通道编码。
+
+use super::*;
+
+impl UiMeshRenderer {
+    /// Resets counters which describe data transferred during one host frame.
+    pub fn begin_frame(&mut self) {
+        self.mesh_upload_bytes = 0;
+        self.atlas_upload_bytes = 0;
+    }
+
+    /// Returns the exact UI draw plan used by the current renderer state.
+    ///
+    /// Call this only after a successful render. `includes_grid` must match the
+    /// render entry point used for that frame.
+    pub fn current_frame_stats(&self, includes_grid: bool) -> UiRenderStats {
+        let mut stats = ui_render_stats(UiRenderPlanStats {
+            mode: self.debug_mode,
+            wireframe_supported: self.wireframe_supported,
+            includes_grid,
+            buffers_ready: self.vertex_buffer.is_some() && self.index_buffer.is_some(),
+            vertices: self.num_vertices,
+            indices: self.num_indices,
+            primitive_ranges: &self.primitive_ranges,
+            draw_range_count: self
+                .draw_images
+                .iter()
+                .filter(|i| self.image_available(i))
+                .count(),
+            normal_indices: self
+                .draw_ranges
+                .iter()
+                .zip(&self.draw_images)
+                .filter(|(_, image)| self.image_available(image))
+                .map(|(range, _)| u64::from(range.end - range.start))
+                .sum(),
+            paint_range_count: self.paint_range_count,
+            mesh_upload_bytes: self.mesh_upload_bytes,
+            atlas_upload_bytes: self.atlas_upload_bytes,
+        });
+        stats.vector = self.vector_stats();
+        stats
+    }
+
+    pub fn render_to_surface(
+        &self,
+        ctx: &RenderContext,
+        clear_color: Color,
+    ) -> Result<(), CurrentSurfaceTexture> {
+        self.render_to_surface_with_grid(ctx, clear_color, None)
+    }
+
+    pub fn render_to_surface_with_grid(
+        &self,
+        ctx: &RenderContext,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) -> Result<(), CurrentSurfaceTexture> {
+        let surface = ctx
+            .surface()
+            .expect("UiMeshRenderer requires an active surface");
+        let output = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            error => return Err(error),
+        };
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_to_view_with_grid(ctx, &view, clear_color, grid);
+        ctx.queue().present(output);
+        Ok(())
+    }
+
+    pub fn render_to_view(&self, ctx: &RenderContext, view: &TextureView, clear_color: Color) {
+        self.render_to_view_with_grid(ctx, view, clear_color, None);
+    }
+
+    pub fn render_to_view_with_grid(
+        &self,
+        ctx: &RenderContext,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) {
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("render.ui.encoder"),
+            });
+
+        let mut pins = match ctx.device_resources().new_frame() {
+            Ok(pins) => pins,
+            Err(_) => return,
+        };
+        if self.pin_frame(&mut pins).is_err()
+            || grid.is_some_and(|grid| grid.pin_frame(&mut pins).is_err())
+        {
+            return;
+        }
+        self.encode_to_view_with_grid(&mut encoder, view, clear_color, grid);
+        let _ = ctx
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins);
+    }
+
+    /// Toggle whole-window retained UI layer compositing (default: enabled).
+    pub fn set_retained_layer_enabled(&mut self, enabled: bool) {
+        self.retained_layer.set_enabled(enabled);
+    }
+
+    pub fn retained_layer_enabled(&self) -> bool {
+        self.retained_layer.enabled()
+    }
+
+    pub fn retained_layer_stats(&self) -> RetainedUiStats {
+        self.retained_layer.stats()
+    }
+
+    /// Prepare the whole-window retained UI layer for the upcoming swapchain pass.
+    ///
+    /// - Frame 0 after any UI change: draws directly (zero extra pass during resize/drag).
+    /// - Frame 1 with unchanged UI: bakes static UI segment(s) once into offscreen textures.
+    /// - Frames 2+ with unchanged UI (e.g. continuous 3D/pathtrace rendering): skips all UI
+    ///   rasterization and composites via 1 fullscreen triangle per static segment + live
+    ///   `ExternalImage` viewport quad(s).
+    pub fn prepare_retained_layer(
+        &mut self,
+        ctx: &RenderContext,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        physical_size: (u32, u32),
+        clear_color: Color,
+    ) -> Result<bool, ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if !self.retained_layer.enabled()
+            || self.debug_mode != UiDebugMode::Normal
+            || self.num_indices == 0
+            || self.vertex_buffer.is_none()
+            || self.index_buffer.is_none()
+        {
+            self.retained_layer.clear_frame_activation();
+            return Ok(false);
+        }
+
+        let mut segment_plans: Vec<RetainedSegmentPlan> = Vec::new();
+        let mut steps: Vec<RetainedCompositeStep> = Vec::new();
+        let mut surface_target_ptrs: Vec<(ExternalImageId, usize)> = Vec::new();
+        let mut current_start: Option<usize> = None;
+        let mut current_indices: u64 = 0;
+
+        let flush_static = |start: &mut Option<usize>,
+                            end: usize,
+                            index_count: &mut u64,
+                            segment_plans: &mut Vec<RetainedSegmentPlan>,
+                            steps: &mut Vec<RetainedCompositeStep>| {
+            if let Some(s) = start.take() {
+                let segment_index = segment_plans.len();
+                let opaque_clear = steps.is_empty();
+                segment_plans.push(RetainedSegmentPlan {
+                    draw_indices: s..end,
+                    opaque_clear,
+                    index_count: *index_count,
+                });
+                steps.push(RetainedCompositeStep::BlitSegment {
+                    segment_index,
+                    opaque_replace: opaque_clear,
+                });
+                *index_count = 0;
+            }
+        };
+
+        for (draw_index, (range, image)) in
+            self.draw_ranges.iter().zip(&self.draw_images).enumerate()
+        {
+            let is_live_external = match image {
+                DrawImage::External(id) => {
+                    if let Some(surface_target) = self.surface_targets.get(*id) {
+                        surface_target_ptrs.push((*id, Arc::as_ptr(surface_target) as usize));
+                        false
+                    } else {
+                        true
+                    }
+                }
+                DrawImage::Atlas | DrawImage::Prepared(_) => false,
+            };
+            if is_live_external {
+                flush_static(
+                    &mut current_start,
+                    draw_index,
+                    &mut current_indices,
+                    &mut segment_plans,
+                    &mut steps,
+                );
+                steps.push(RetainedCompositeStep::LiveExternalDraw { draw_index });
+            } else {
+                if current_start.is_none() {
+                    current_start = Some(draw_index);
+                }
+                current_indices =
+                    current_indices.saturating_add(u64::from(range.end - range.start));
+            }
+        }
+        flush_static(
+            &mut current_start,
+            self.draw_ranges.len(),
+            &mut current_indices,
+            &mut segment_plans,
+            &mut steps,
+        );
+
+        if segment_plans.is_empty() || segment_plans.len() > MAX_RETAINED_SEGMENTS {
+            self.retained_layer.clear_frame_activation();
+            return Ok(false);
+        }
+
+        let key = RetainedUiKey::new(
+            self.mesh_content_revision,
+            physical_size,
+            self.logical_size,
+            self.translation,
+            clear_color,
+            self.target_format,
+            self.uploaded_font,
+            self.uploaded_images,
+            surface_target_ptrs,
+        );
+
+        let bake_plans = self.retained_layer.begin_prepare(
+            ctx.device(),
+            &self.scope,
+            pins,
+            key,
+            segment_plans,
+            steps,
+        )?;
+        if let Some(plans) = bake_plans {
+            let encoded_clear = self.surface_encoded_clear_color(clear_color);
+            for (seg_index, plan) in plans.iter().enumerate() {
+                let target_view = &self
+                    .retained_layer
+                    .segment_target(seg_index)
+                    .expect("allocated retained UI segment")
+                    .view;
+                let load_color = if plan.opaque_clear {
+                    encoded_clear
+                } else {
+                    Color::TRANSPARENT
+                };
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("render.ui.retained_layer.bake"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: target_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(load_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.draw_main_range(&mut pass, plan.draw_indices.clone());
+            }
+        }
+        Ok(self.retained_layer.is_active_for_frame())
+    }
+
+    /// Resolve whether the encoder carrying any newly baked retained UI layer entered the GPU queue.
+    pub fn finish_retained_layer_frame(&mut self, submitted: bool) {
+        self.retained_layer.finish_frame(submitted);
+    }
+
+    /// Appends the UI pass after producer passes in the same command encoder.
+    /// The caller owns submission and presentation.
+    pub fn encode_to_view_with_grid(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) {
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("render.ui.pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(self.surface_encoded_clear_color(clear_color)),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            if let Some(grid_renderer) = grid {
+                grid_renderer.draw(&mut pass);
+            }
+
+            match self.debug_mode {
+                UiDebugMode::Normal => {
+                    if grid.is_none() && self.retained_layer.is_active_for_frame() {
+                        self.draw_retained_composite(&mut pass);
+                    } else {
+                        self.draw_main(&mut pass);
+                    }
+                }
+                UiDebugMode::Wireframe => {
+                    self.draw_wireframe(&mut pass);
+                }
+                UiDebugMode::Overlay => {
+                    self.draw_main(&mut pass);
+                    if self.wireframe_supported {
+                        self.draw_wireframe(&mut pass);
+                    } else {
+                        self.draw_wireframe_overlay(&mut pass);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compatibility setter. Failure retains the last complete mode and records the normal
+    /// renderer resource error; Hosts should use try_set_debug_mode to reject that render turn.
+    pub fn set_debug_mode(&mut self, mode: UiDebugMode) {
+        if let Err(error) = self.try_set_debug_mode(mode) {
+            self.resource_error = Some(error);
+        }
+    }
+
+    /// The mutable demand boundary prepares only the representation actually requested.
+    /// Creation mapping initializes uniforms without queue writes or a tracked submission.
+    /// Drawing/encoding stays &self and never creates resources inside an active render pass.
+    pub fn try_set_debug_mode(&mut self, mode: UiDebugMode) -> Result<(), ResourceBudgetError> {
+        if !self.scope.consumer.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost);
+        }
+        let needs_wireframe = mode == UiDebugMode::Wireframe
+            || (mode == UiDebugMode::Overlay && self.wireframe_supported);
+        if needs_wireframe && self.debug_wireframe.is_none() {
+            let debug = WireframeResources::new(
+                &self.scope,
+                self.target_format,
+                self.wireframe_supported,
+                self.logical_size,
+                self.translation,
+            )?;
+            self.debug_wireframe = Some(debug);
+            #[cfg(test)]
+            {
+                self.debug_creations.0 += 1;
+            }
+        } else if mode == UiDebugMode::Overlay
+            && !self.wireframe_supported
+            && self.debug_overlay.is_none()
+        {
+            let debug = OverlayResources::new(
+                &self.scope,
+                self.target_format,
+                self.logical_size,
+                self.translation,
+            )?;
+            self.debug_overlay = Some(debug);
+            #[cfg(test)]
+            {
+                self.debug_creations.1 += 1;
+            }
+        }
+        self.debug_mode = mode;
+        Ok(())
+    }
+
+    pub fn debug_mode(&self) -> UiDebugMode {
+        self.debug_mode
+    }
+
+    fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        self.draw_main_range(pass, 0..self.draw_ranges.len());
+    }
+
+    fn draw_main_range<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range_slice: Range<usize>) {
+        if self.num_indices == 0 || range_slice.is_empty() {
+            return;
+        }
+        if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
+            pass.set_pipeline(&self.pipeline_main);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.image_bind_group, &[]);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            for (range, image) in self.draw_ranges[range_slice.clone()]
+                .iter()
+                .zip(&self.draw_images[range_slice])
+            {
+                let binding = match image {
+                    DrawImage::Atlas => &self.image_bind_group,
+                    DrawImage::Prepared(image) => &image.bind_group,
+                    DrawImage::External(id) => {
+                        let Some(binding) = self.resolve_image_bind_group(*id) else {
+                            continue;
+                        };
+                        binding
+                    }
+                };
+                // The ID can be registered/replaced after mesh upload. Representation
+                // belongs to the live target, never to stale vertex data or a global flag.
+                let encoded = matches!(image, DrawImage::External(id)
+                    if self.resolve_image_target(*id).is_some_and(|target|
+                        target.encoding() != ExternalImageEncoding::LinearPremultiplied));
+                pass.set_pipeline(if encoded {
+                    &self.pipeline_external_srgb
+                } else {
+                    &self.pipeline_main
+                });
+                pass.set_bind_group(2, binding, &[]);
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
+        }
+    }
+
+    fn draw_retained_composite<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        let mut ui_buffers_bound = false;
+        for &step in self.retained_layer.steps() {
+            match step {
+                RetainedCompositeStep::BlitSegment {
+                    segment_index,
+                    opaque_replace,
+                } => {
+                    let Some(segment) = self.retained_layer.segment_target(segment_index) else {
+                        continue;
+                    };
+                    pass.set_pipeline(if opaque_replace {
+                        self.retained_layer.pipeline_replace()
+                    } else {
+                        self.retained_layer.pipeline_premultiplied()
+                    });
+                    pass.set_bind_group(0, &segment.bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                    ui_buffers_bound = false;
+                }
+                RetainedCompositeStep::LiveExternalDraw { draw_index } => {
+                    let Some(range) = self.draw_ranges.get(draw_index) else {
+                        continue;
+                    };
+                    let Some(DrawImage::External(id)) = self.draw_images.get(draw_index) else {
+                        continue;
+                    };
+                    let Some(binding) = self.resolve_image_bind_group(*id) else {
+                        continue;
+                    };
+                    let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer)
+                    else {
+                        continue;
+                    };
+                    let encoded = self.resolve_image_target(*id).is_some_and(|target| {
+                        target.encoding() != ExternalImageEncoding::LinearPremultiplied
+                    });
+                    pass.set_pipeline(if encoded {
+                        &self.pipeline_external_srgb
+                    } else {
+                        &self.pipeline_main
+                    });
+                    if !ui_buffers_bound {
+                        pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                        pass.set_vertex_buffer(0, vertex.slice(..));
+                        pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+                        ui_buffers_bound = true;
+                    }
+                    pass.set_bind_group(2, binding, &[]);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
+            }
+        }
+    }
+
+    fn draw_wireframe<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        if self.primitive_ranges.is_empty() {
+            return;
+        }
+        if let (Some(vertex), Some(index), Some(debug)) = (
+            &self.vertex_buffer,
+            &self.index_buffer,
+            &self.debug_wireframe,
+        ) {
+            pass.set_pipeline(&debug.pipeline);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            let mut current_kind: Option<UiPrimitiveKind> = None;
+            for range in &self.primitive_ranges {
+                if current_kind != Some(range.kind) {
+                    match range.kind {
+                        UiPrimitiveKind::Fill => {
+                            pass.set_bind_group(0, &debug.fill_bind_group, &[]);
+                        }
+                        UiPrimitiveKind::Stroke => {
+                            pass.set_bind_group(0, &debug.stroke_bind_group, &[]);
+                        }
+                    }
+                    current_kind = Some(range.kind);
+                }
+                let start = range.index_start;
+                let end = range.index_start + range.index_count;
+                pass.draw_indexed(start..end, 0, 0..1);
+            }
+        }
+    }
+
+    fn draw_wireframe_overlay<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        if self.num_indices == 0 {
+            return;
+        }
+        if let (Some(vertex), Some(index), Some(debug)) =
+            (&self.vertex_buffer, &self.index_buffer, &self.debug_overlay)
+        {
+            pass.set_pipeline(&debug.pipeline);
+            pass.set_bind_group(0, &debug.bind_group, &[]);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..self.num_indices, 0, 0..1);
+        }
+    }
+}

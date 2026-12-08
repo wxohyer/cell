@@ -2,8 +2,19 @@
 use super::FunctionExecutionGrant;
 use blueprint::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind};
 use cell_blueprint_function::LibraryCatalogEntry;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
 pub use cell_blueprint_function_wasm::sync_reuse::PreparedSyncCode as PlatformCode;
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "native-wasm-runtime")))]
+#[derive(Clone, Debug)]
+pub struct PlatformCode;
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "native-wasm-runtime")))]
+impl PlatformCode {
+    pub fn compile(
+        _certificate: &cell_blueprint_function_wasm::sync_policy::CertifiedSyncModule,
+    ) -> Result<Self, String> {
+        Err("当前构建未启用 native-wasm-runtime，无法准备外部同步 WASM 函数".into())
+    }
+}
 #[cfg(target_arch = "wasm32")]
 pub use cell_blueprint_function_wasm::sync_web::PreparedSyncCode as PlatformCode;
 use cell_blueprint_function_wasm::{

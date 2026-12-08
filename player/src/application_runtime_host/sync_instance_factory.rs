@@ -5,8 +5,54 @@ use blueprint::OwnerHandle;
 use cell_blueprint_function_wasm::sync_execution::{
     CallIdentity, CallScope, ReuseMode, Statistics, SyncError,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
 use cell_blueprint_function_wasm::sync_reuse::NativeSyncRuntime as PlatformRuntime;
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "native-wasm-runtime")))]
+pub(crate) struct PlatformRuntime;
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "native-wasm-runtime")))]
+impl PlatformRuntime {
+    fn unsupported() -> SyncError {
+        SyncError {
+            kind: cell_blueprint_function_wasm::sync_execution::FailureKind::Protocol,
+            business_index: None,
+            gas_used: 0,
+            gas_remaining: 0,
+            initialization_remaining: 0,
+            output_remaining_bytes: 0,
+            message: "native-wasm-runtime feature is disabled in this build".into(),
+        }
+    }
+    pub fn from_prepared(
+        _code: Arc<PlatformCode>,
+        _identity: CallIdentity,
+        _mode: ReuseMode,
+    ) -> Result<Self, SyncError> {
+        Err(Self::unsupported())
+    }
+    pub fn retire_idle(&mut self) {}
+    pub fn statistics(&self) -> Statistics {
+        Statistics::default()
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn invoke<H>(
+        &mut self,
+        _admission: cell_blueprint_function_wasm::sync_execution::CallAdmission,
+        _identity: &CallIdentity,
+        _input: f64,
+        _budget: cell_blueprint_function_wasm::sync_execution::CallBudget,
+        _ledger: &mut cell_blueprint_function_wasm::sync_execution::Ledger,
+        _cancel: cell_blueprint_function_wasm::sync_execution::Cancellation,
+        _hook: H,
+        _preflight: impl FnMut(
+            &CallIdentity,
+            cell_blueprint_function_wasm::sync_execution::AuthorizationStage,
+        ) -> Result<(), ()>,
+        _execution_credit: Box<dyn Send>,
+        _output_credit: Box<dyn Send>,
+    ) -> Result<cell_blueprint_function_wasm::sync_execution::SyncOutput, SyncError> {
+        Err(Self::unsupported())
+    }
+}
 #[cfg(target_arch = "wasm32")]
 use cell_blueprint_function_wasm::sync_web::WebSyncRuntime as PlatformRuntime;
 use std::sync::Arc;
@@ -107,6 +153,6 @@ impl SyncInstanceFactory {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
 #[path = "sync_instance_factory_tests.rs"]
 mod tests;

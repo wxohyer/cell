@@ -9,11 +9,11 @@ pub(crate) struct BackendPolicy {
 }
 impl BackendPolicy {
     pub(super) fn create(&self) -> Result<platform::Backend, LibraryCallError> {
-        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
         {
             platform::Backend::new_with_provider(self.native_helper.as_ref())
         }
-        #[cfg(any(not(unix), target_arch = "wasm32"))]
+        #[cfg(not(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime")))]
         {
             platform::Backend::new()
         }

@@ -258,7 +258,7 @@ impl ApplicationRuntimeHost {
     /// Does not invoke a helper provider, initialize a backend, clear quarantine,
     /// cancel tasks, or retire any caller-owned credit.
     pub fn native_helper_drain_state(&self) -> NativeHelperDrainObservation {
-        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
         {
             match function_tasks::native::drain_state() {
                 None => NativeHelperDrainObservation::NotInitialized,
@@ -269,7 +269,7 @@ impl ApplicationRuntimeHost {
                 },
             }
         }
-        #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+        #[cfg(not(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime")))]
         {
             NativeHelperDrainObservation::Unsupported
         }

@@ -6,7 +6,9 @@ publish = false
 description = "Cell 已发布项目的独立光栅运行器"
 
 [features]
-default = []
+default = ["native-file-dialog", "wasm-functions"]
+native-file-dialog = ["dep:rfd"]
+wasm-functions = ["cell_player/native-wasm-runtime"]
 all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 border-beam = ["eui/border-beam", "cell_ui_eui/border-beam", "cell_player/border-beam"]
 color-picker = ["eui/color-picker", "cell_ui_eui/color-picker", "cell_player/color-picker"]
@@ -29,7 +31,6 @@ cell_player = { workspace = true, features = ["hosts"] }
 cell_ui = { workspace = true }
 cell_ui_eui = { workspace = true }
 cell_graphics = { workspace = true }
-eui_components = { workspace = true }
 cell_3d = { workspace = true }
 cell_runtime = { workspace = true }
 cell_blueprint_function = { workspace = true, default-features = false }
@@ -52,8 +53,11 @@ web-sys = { workspace = true, features = ["HtmlCanvasElement", "AbortController"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }
-rfd = { workspace = true }
+rfd = { workspace = true, optional = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+eui_components = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

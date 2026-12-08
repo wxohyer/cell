@@ -449,17 +449,25 @@ impl PlayerShell {
                 return;
             }
         };
-        // Construct on the running Host thread with its exact window. The
-        // macOS bridge rejects every context that could make rfd runModal.
-        let selection = rfd::AsyncFileDialog::new()
-            .set_parent(parent.as_ref())
-            .add_filter("Cell 已发布项目", &["cellapp"])
-            .pick_file();
-        log::debug!(target: "cell_host_trace", "native_open_dialog created explicit_parent=true controller_generation={}", self.generation());
-        self.begin_open_dialog(
-            Box::pin(async move { selection.await.map(|file| file.path().to_path_buf()) }),
-            wake,
-        );
+        #[cfg(feature = "native-file-dialog")]
+        {
+            // Construct on the running Host thread with its exact window. The
+            // macOS bridge rejects every context that could make rfd runModal.
+            let selection = rfd::AsyncFileDialog::new()
+                .set_parent(parent.as_ref())
+                .add_filter("Cell 已发布项目", &["cellapp"])
+                .pick_file();
+            log::debug!(target: "cell_host_trace", "native_open_dialog created explicit_parent=true controller_generation={}", self.generation());
+            self.begin_open_dialog(
+                Box::pin(async move { selection.await.map(|file| file.path().to_path_buf()) }),
+                wake,
+            );
+        }
+        #[cfg(not(feature = "native-file-dialog"))]
+        {
+            let _ = (parent, wake);
+            eprintln!("Cell 文件选择不可用：当前构建未启用 native-file-dialog feature");
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn begin_open_dialog(
@@ -501,7 +509,11 @@ impl PlayerShell {
         }
         true
     }
-    pub(super) fn compose(&mut self, frame: UiFrame, scene: Option<blueprint::OwnerHandle>) -> UiFrame {
+    pub(super) fn compose(
+        &mut self,
+        frame: UiFrame,
+        scene: Option<blueprint::OwnerHandle>,
+    ) -> UiFrame {
         let font = self.runtime.font_atlas();
         let images = self.runtime.image_atlas();
         let mut font = font.borrow_mut();

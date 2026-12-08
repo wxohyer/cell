@@ -68,7 +68,7 @@ crc32fast = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_runtime = { workspace = true }
-cell_player = { workspace = true, features = ["hosts", "all-widgets"] }
+cell_player = { workspace = true, features = ["hosts", "native-wasm-runtime", "all-widgets"] }
 cell_resources = { workspace = true }
 cell_publish = { workspace = true, features = ["all-widgets"] }
 cell_blueprint_function = { workspace = true }

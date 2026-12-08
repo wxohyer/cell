@@ -18,6 +18,7 @@ descriptions = ["ui", "eui/descriptions", "cell_ui_eui/descriptions"]
 default = []
 test-support = ["dep:serde_json"]
 functions = ["dep:math", "dep:cell_blueprint_function", "dep:cell_blueprint_function_wasm", "dep:sha2", "dep:web-time"]
+native-wasm-runtime = ["functions", "cell_blueprint_function_wasm?/native-process-profiles"]
 ui = ["dep:cell_ui", "dep:cell_ui_eui", "dep:eui", "dep:math"]
 hosts = ["ui", "functions", "scene", "dep:input", "dep:cell_resources", "dep:db", "dep:cell_3d", "dep:cell_storage", "dep:uuid", "dep:serde", "dep:serde_json", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
 scene = ["ui", "dep:cell_resources", "dep:cell_3d", "dep:cell_storage", "dep:db", "dep:cell_graphics", "dep:cell_audio", "dep:render", "dep:eui_winit", "dep:wgpu", "dep:web-sys", "dep:wasm-bindgen"]
@@ -48,8 +49,11 @@ render = { path = "../render", optional = true }
 eui_winit = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cell_blueprint_function_wasm = { workspace = true, optional = true, features = ["native-process-profiles"] }
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+cell_blueprint_function_wasm = { workspace = true, optional = true, features = ["native-process"] }
+
+[target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
+cell_blueprint_function_wasm = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cell_blueprint_function_wasm = { workspace = true, optional = true, features = ["web-backend"] }

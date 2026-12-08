@@ -56,7 +56,7 @@ impl PreparedNodeV2Libraries {
 pub struct UnifiedNodeV2Host {
     libraries: PreparedNodeV2Libraries,
     grant: FunctionExecutionGrant,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
     executor: cell_blueprint_function_wasm::unified_v2::native_executor::UnifiedV2Executor,
 }
 
@@ -68,7 +68,7 @@ impl UnifiedNodeV2Host {
         Ok(Self {
             libraries,
             grant,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
             executor:
                 cell_blueprint_function_wasm::unified_v2::native_executor::UnifiedV2Executor::new()
                     .map_err(|e| e.to_string())?,
@@ -79,7 +79,7 @@ impl UnifiedNodeV2Host {
         &self.libraries
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
     pub fn invoke_host_free(
         &self,
         module_digest: &str,
@@ -94,7 +94,7 @@ impl UnifiedNodeV2Host {
         )
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
     pub fn invoke_with_gate<
         G: cell_blueprint_function_wasm::unified_v2::CapabilityGate + 'static,
     >(
@@ -122,7 +122,7 @@ impl UnifiedNodeV2Host {
             .map_err(|e| e.to_string())
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", not(feature = "native-wasm-runtime")))]
     pub fn invoke_host_free(
         &self,
         _module_digest: &str,
@@ -132,11 +132,14 @@ impl UnifiedNodeV2Host {
         if !self.grant.is_active() {
             return Err("cell.node.v2 execution grant has been revoked".into());
         }
-        Err("synchronous cell.node.v2 execution on wasm32 uses async Worker bridge".into())
+        Err(
+            "cell.node.v2 native execution requires the `native-wasm-runtime` feature (wasm32 uses async Worker bridge)"
+                .into(),
+        )
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
 mod tests {
     use super::*;
     use cell_blueprint_function::node_v2::{

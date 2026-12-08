@@ -117,7 +117,7 @@ pub fn start(
     if backend.is_none() {
         *backend = Some(policy.create()?);
     }
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
     backend.as_mut().unwrap().set_launch(
         pending
             .launch

@@ -131,7 +131,7 @@ pub(super) enum OrganizationIntent {
     RouteName(WireRoute),
     Extract {
         nodes: Vec<NodeId>,
-        name: String,
+        name: Option<String>,
         task: bool,
         pure: bool,
     },
@@ -236,8 +236,10 @@ impl State {
                     || self.pending_wire.is_some()
                     || !self.edits.is_empty()
                     || nodes.is_empty()
-                    || name.trim().is_empty()
-                    || name.len() > blueprint_editor::organization::MAX_ORGANIZATION_TEXT
+                    || name.as_deref().is_some_and(|label| {
+                        label.trim().is_empty()
+                            || label.len() > blueprint_editor::organization::MAX_ORGANIZATION_TEXT
+                    })
                 {
                     return false;
                 }
@@ -305,7 +307,7 @@ impl BlueprintViews {
             context,
             OrganizationIntent::Extract {
                 nodes,
-                name,
+                name: Some(name),
                 task,
                 pure,
             },
@@ -985,7 +987,7 @@ impl View {
                 writable && extraction.is_some(),
                 OrganizationIntent::Extract {
                     nodes: extraction.clone().unwrap_or_default(),
-                    name: "新函数".into(),
+                    name: None,
                     task,
                     pure,
                 },

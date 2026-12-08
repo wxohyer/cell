@@ -492,7 +492,7 @@ fn extraction_menu_queues_the_shared_graph_scoped_contract() {
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert!(
-        matches!(&edits[0].kind, BlueprintEditKind::ExtractFunction { nodes: selected, task: false, pure: false, .. } if selected == &nodes)
+        matches!(&edits[0].kind, BlueprintEditKind::ExtractFunction { nodes: selected, name: None, task: false, pure: false } if selected == &nodes)
     );
 }
 

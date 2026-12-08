@@ -1,7 +1,10 @@
 //! Keyboard and mouse handlers use the same retained declaration records as
 //! other behavior entries. A standalone Program owns the rows and Slot.
 use super::*;
-use crate::{BlueprintInput, BlueprintInputEvent};
+use crate::{
+    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers,
+    author_commands::KEY_EVENT_MODIFIER_ARGUMENTS,
+};
 use cell_project::ProjectDomainPrepareContext;
 use cell_semantics::{SemanticSnapshot, diff_complete_snapshots};
 
@@ -224,10 +227,34 @@ impl Working {
                 .event(handler.event)
                 .ok_or_else(|| invalid("input event is absent"))?;
             let previous = check_event_pair(event, handler)?;
-            let chosen = behavior::required_text(request, "blueprint.input_key")?;
-            let input = BlueprintInput::from_id(chosen)
-                .ok_or_else(|| invalid("unknown keyboard or mouse input"))?;
-            if previous.input == input {
+            let binding = match request.operation.as_str() {
+                "blueprint.key_event_set_input" => {
+                    let chosen = behavior::required_text(request, "blueprint.input_key")?;
+                    let input = BlueprintInput::from_id(chosen)
+                        .ok_or_else(|| invalid("unknown keyboard or mouse input"))?;
+                    BlueprintInputEvent { input, ..previous }
+                }
+                KEY_EVENT_SET_MODIFIERS_ACTION => {
+                    let [command, control, alt, shift] =
+                        KEY_EVENT_MODIFIER_ARGUMENTS.map(|argument| {
+                            match request.arguments.get(argument) {
+                                Some(SemanticValue::Bool(value)) => Ok(*value),
+                                _ => Err(invalid(format!("missing or invalid Boolean {argument}"))),
+                            }
+                        });
+                    BlueprintInputEvent {
+                        modifiers: BlueprintInputModifiers {
+                            command: command?,
+                            control: control?,
+                            alt: alt?,
+                            shift: shift?,
+                        },
+                        ..previous
+                    }
+                }
+                _ => return Err(invalid("unknown input event operation")),
+            };
+            if previous == binding {
                 let diff = SemanticDiff::default();
                 return Ok(ProjectDomainDeltaResult {
                     delta: json(&Envelope {
@@ -241,7 +268,6 @@ impl Working {
                     reverse_diff: diff,
                 });
             }
-            let binding = BlueprintInputEvent { input, ..previous };
             let (event, handler) = rebound_rows(event, handler, previous, binding);
             for (key, value) in [
                 (DeclKey::Event(event.id), DeclValue::Event(event)),
@@ -435,9 +461,8 @@ impl Working {
                             .nodes
                             .extend(family.nodes.into_iter().map(|mut row| {
                                 if row.reference == reference {
-                                    crate::program_adapter::add_program_input_affordance(
+                                    crate::program_adapter::add_program_input_rebind_affordances(
                                         &mut row,
-                                        "blueprint.key_event_set_input",
                                     );
                                 }
                                 row

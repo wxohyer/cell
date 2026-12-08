@@ -3,8 +3,8 @@
 
 use crate::{
     BehaviorSource, BlueprintProgramDocument, BlueprintWorkingGraph, DefinitionLimits, GraphData,
-    GraphDefinition, GraphId, GraphPresentation, GraphTarget, NodeData, NodeId, NodePresentation,
-    parse_graph_target, parse_node_target, parse_pin_target,
+    GraphDefinition, GraphId, GraphPresentation, GraphTarget, KEY_EVENT_SET_MODIFIERS_ACTION,
+    NodeData, NodeId, NodePresentation, parse_graph_target, parse_node_target, parse_pin_target,
     program_adapter::incremental::{self, BlueprintWorkingDefinition},
     standalone_host::PreparedProgramHost,
 };
@@ -41,6 +41,7 @@ const OPERATIONS: &[&str] = &[
     "blueprint.node_create",
     "blueprint.key_event_create",
     "blueprint.key_event_set_input",
+    KEY_EVENT_SET_MODIFIERS_ACTION,
     "blueprint.node_delete",
     "blueprint.nodes_delete",
     "blueprint.node_move",

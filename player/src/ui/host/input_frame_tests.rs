@@ -232,6 +232,7 @@ fn consumed_camera_drag_blurs_ime_and_never_replays_final_pointer_idle() {
 fn observer_release_preserves_its_last_global_position() {
     use super::input_frame::observer_events;
     let raw = input::UiInputEvent {
+        key_binding: None,
         kind: input::UiInputEventKind::PointerButton {
             button: input::UiPointerButton::Primary,
             pressed: false,

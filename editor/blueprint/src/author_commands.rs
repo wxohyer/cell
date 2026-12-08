@@ -8,6 +8,14 @@ use math::Vec2;
 
 use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, NodeTemplate};
 
+pub const KEY_EVENT_SET_MODIFIERS_ACTION: &str = "blueprint.key_event_set_modifiers";
+pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
+    "blueprint.input_command",
+    "blueprint.input_control",
+    "blueprint.input_alt",
+    "blueprint.input_shift",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlueprintEditKind {
     Organize {
@@ -30,6 +38,10 @@ pub enum BlueprintEditKind {
     SetKeyEventInput {
         node: NodeId,
         input: crate::BlueprintInput,
+    },
+    SetKeyEventModifiers {
+        node: NodeId,
+        modifiers: crate::BlueprintInputModifiers,
     },
     CreateLibraryCall {
         entry: crate::LibraryCatalogEntry,
@@ -329,6 +341,25 @@ impl BlueprintAuthorPlan {
                     node_ref(node),
                     "blueprint.key_event_set_input",
                     "设置键鼠输入",
+                )
+            }
+            BlueprintEditKind::SetKeyEventModifiers { node, modifiers } => {
+                let values = [
+                    modifiers.command,
+                    modifiers.control,
+                    modifiers.alt,
+                    modifiers.shift,
+                ];
+                arguments.extend(
+                    KEY_EVENT_MODIFIER_ARGUMENTS
+                        .into_iter()
+                        .zip(values)
+                        .map(|(argument, value)| (name(argument), SemanticValue::Bool(value))),
+                );
+                (
+                    node_ref(node),
+                    KEY_EVENT_SET_MODIFIERS_ACTION,
+                    "设置键鼠修饰键",
                 )
             }
             BlueprintEditKind::Move { node, position } => {

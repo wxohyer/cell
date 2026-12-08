@@ -476,7 +476,7 @@ impl RuntimeUiHost {
                         && let Some(event) = raw
                     {
                         let available = match event.kind {
-                            input::UiInputEventKind::Key { .. } => !keyboard_blocked,
+                            _ if event.key_binding.is_some() => !keyboard_blocked,
                             input::UiInputEventKind::PointerButton { .. } => {
                                 !pointer_blocked
                                     && !captured

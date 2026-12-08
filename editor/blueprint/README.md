@@ -6,8 +6,9 @@
 
 独立 Blueprint 的主事件图支持键盘及鼠标按下和松开事件。通过
 `blueprint.key_event_create` 创建事件入口，通过 `blueprint.key_event_set_input`
-修改已有入口的 Input Key。重绑保留触发边沿、节点、Pin 和连线，确认后由同一
-Project Command 同步更新事件和处理器声明。已存在的自定义节点标题保留。
+修改已有入口的 Input Key，通过 `blueprint.key_event_set_modifiers` 修改 Command、Control、Alt、
+Shift 的组合。两项操作各自保留另一项配置、触发边沿、节点、Pin 和连线，每次确认由一个
+Project Command 同步更新事件和处理器声明。节点默认标题显示当前绑定，自定义标题保留。
 
 ## 当前文件格式
 

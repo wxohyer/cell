@@ -541,7 +541,9 @@ impl Working {
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if matches!(
             request.operation.as_str(),
-            "blueprint.key_event_create" | "blueprint.key_event_set_input"
+            "blueprint.key_event_create"
+                | "blueprint.key_event_set_input"
+                | KEY_EVENT_SET_MODIFIERS_ACTION
         ) {
             return self
                 .prepare_program_input_event(asset, revision, request, context, candidate)
@@ -646,7 +648,10 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
-        if request.operation.as_str() == "blueprint.key_event_set_input" {
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.key_event_set_input" | KEY_EVENT_SET_MODIFIERS_ACTION
+        ) {
             if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
                 return Ok(false);
             }

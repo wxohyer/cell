@@ -1,6 +1,6 @@
 use crate::{
-    BlueprintEditor, BlueprintNodeRegistry, BlueprintSemanticAdapter, NodeId, NodeProperty,
-    NodeTemplate,
+    BlueprintEditor, BlueprintNodeRegistry, BlueprintSemanticAdapter,
+    KEY_EVENT_SET_MODIFIERS_ACTION, NodeId, NodeProperty, NodeTemplate,
 };
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
@@ -591,6 +591,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "blueprint.node_create",
                 "blueprint.key_event_create",
                 "blueprint.key_event_set_input",
+                KEY_EVENT_SET_MODIFIERS_ACTION,
                 "blueprint.library_call_create",
                 "blueprint.node_move",
                 "blueprint.nodes_move",
@@ -630,6 +631,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             request.operation.as_str(),
             "blueprint.nodes_move"
                 | "blueprint.key_event_set_input"
+                | KEY_EVENT_SET_MODIFIERS_ACTION
                 | "blueprint.pin_connect"
                 | "blueprint.pin_disconnect"
                 | "blueprint.property_set"

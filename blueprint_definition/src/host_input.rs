@@ -144,10 +144,51 @@ impl BlueprintInputPhase {
     }
 }
 
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintInputModifiers {
+    pub command: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+impl BlueprintInputModifiers {
+    // The order is part of the persisted host-event name.
+    const NAMES: [(&'static str, &'static str); 4] = [
+        ("command", "Command"),
+        ("control", "Control"),
+        ("alt", "Alt"),
+        ("shift", "Shift"),
+    ];
+
+    fn from_suffix(suffix: &str) -> Option<Self> {
+        let mut parts = suffix.split('.').peekable();
+        let [command, control, alt, shift] =
+            Self::NAMES.map(|(id, _)| parts.next_if_eq(&id).is_some());
+        parts.next().is_none().then_some(Self {
+            command,
+            control,
+            alt,
+            shift,
+        })
+    }
+
+    fn enabled_names(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        Self::NAMES
+            .into_iter()
+            .zip([self.command, self.control, self.alt, self.shift])
+            .filter_map(|(names, enabled)| enabled.then_some(names))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct BlueprintInputEvent {
     pub input: BlueprintInput,
     pub phase: BlueprintInputPhase,
+    pub modifiers: BlueprintInputModifiers,
 }
 
 impl BlueprintInputEvent {
@@ -155,13 +196,22 @@ impl BlueprintInputEvent {
 
     pub fn from_host_event(event: &str) -> Option<Self> {
         let (phase, input) = event.strip_prefix(Self::HOST_PREFIX)?.split_once('.')?;
+        let mut parts = input.splitn(3, '.');
+        let kind = parts.next()?;
+        let key = parts.next()?;
+        let input_id = &input[..kind.len() + 1 + key.len()];
+        let modifiers = match parts.next() {
+            Some(suffix) => BlueprintInputModifiers::from_suffix(suffix)?,
+            None => BlueprintInputModifiers::default(),
+        };
         Some(Self {
-            input: BlueprintInput::from_id(input)?,
+            input: BlueprintInput::from_id(input_id)?,
             phase: match phase {
                 "pressed" => BlueprintInputPhase::Pressed,
                 "released" => BlueprintInputPhase::Released,
                 _ => return None,
             },
+            modifiers,
         })
     }
 
@@ -185,7 +235,12 @@ impl BlueprintInputEvent {
             BlueprintInputPhase::Pressed => "pressed",
             BlueprintInputPhase::Released => "released",
         };
-        format!("{}{phase}.{}", Self::HOST_PREFIX, self.input.id())
+        let mut event = format!("{}{phase}.{}", Self::HOST_PREFIX, self.input.id());
+        for (id, _) in self.modifiers.enabled_names() {
+            event.push('.');
+            event.push_str(id);
+        }
+        event
     }
 
     pub fn label(self) -> String {
@@ -195,7 +250,15 @@ impl BlueprintInputEvent {
             BlueprintInput::Mouse(BlueprintMouseButton::Middle) => "MMB",
             input => input.label(),
         };
-        format!("{input} {}", self.phase.label())
+        let mut label = String::new();
+        for (_, modifier) in self.modifiers.enabled_names() {
+            label.push_str(modifier);
+            label.push_str(" + ");
+        }
+        label.push_str(input);
+        label.push(' ');
+        label.push_str(self.phase.label());
+        label
     }
 }
 
@@ -210,13 +273,24 @@ mod tests {
         for &input in BlueprintInput::ALL {
             assert_eq!(BlueprintInput::from_id(input.id()), Some(input));
             for phase in [BlueprintInputPhase::Pressed, BlueprintInputPhase::Released] {
-                let event = BlueprintInputEvent { input, phase };
-                let host_name = event.host_event();
-                assert!(names.insert(host_name.clone()));
-                assert_eq!(
-                    BlueprintInputEvent::from_host_event(&host_name),
-                    Some(event)
-                );
+                for bits in 0..16 {
+                    let event = BlueprintInputEvent {
+                        input,
+                        phase,
+                        modifiers: BlueprintInputModifiers {
+                            command: bits & 1 != 0,
+                            control: bits & 2 != 0,
+                            alt: bits & 4 != 0,
+                            shift: bits & 8 != 0,
+                        },
+                    };
+                    let host_name = event.host_event();
+                    assert!(names.insert(host_name.clone()));
+                    assert_eq!(
+                        BlueprintInputEvent::from_host_event(&host_name),
+                        Some(event)
+                    );
+                }
             }
         }
 
@@ -227,6 +301,12 @@ mod tests {
             "blueprint.input.pressed.key.",
             "blueprint.input.released.mouse.other",
             "blueprint.input.released.key.a.more",
+            "blueprint.input.released.key.a.",
+            "blueprint.input.released.key.a.Shift",
+            "blueprint.input.released.key.a.shift.command",
+            "blueprint.input.released.key.a.alt.alt",
+            "blueprint.input.released.key.a.control..shift",
+            "blueprint.input.released.key.a.shift.",
         ] {
             assert_eq!(BlueprintInputEvent::from_host_event(invalid), None);
         }
@@ -238,5 +318,33 @@ mod tests {
         );
         assert_eq!(BlueprintKey::from_character("あ"), None);
         assert_eq!(BlueprintKey::from_character("aa"), None);
+    }
+
+    #[test]
+    fn modifier_names_and_labels_preserve_the_legacy_empty_binding() {
+        let legacy = "blueprint.input.pressed.key.a";
+        let binding = BlueprintInputEvent::from_host_event(legacy).unwrap();
+        assert_eq!(binding.modifiers, BlueprintInputModifiers::default());
+        assert_eq!(binding.host_event(), legacy);
+        assert_eq!(binding.label(), "A Pressed");
+
+        let modified = BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+            phase: BlueprintInputPhase::Released,
+            modifiers: BlueprintInputModifiers {
+                command: true,
+                control: true,
+                alt: true,
+                shift: true,
+            },
+        };
+        assert_eq!(
+            modified.host_event(),
+            "blueprint.input.released.mouse.primary.command.control.alt.shift"
+        );
+        assert_eq!(
+            modified.label(),
+            "Command + Control + Alt + Shift + LMB Released"
+        );
     }
 }

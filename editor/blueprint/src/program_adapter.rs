@@ -91,7 +91,7 @@ pub(crate) fn snapshot_with_host(
                     && graph == target
                     && input_nodes.get(&node) == Some(&true)
             }) {
-                add_program_input_affordance(row, "blueprint.key_event_set_input");
+                add_program_input_rebind_affordances(row);
             }
         }
     }
@@ -113,7 +113,12 @@ pub(crate) fn snapshot_with_host(
     Ok(snapshot)
 }
 
-pub(crate) fn add_program_input_affordance(row: &mut SemanticNode, operation: &str) {
+pub(crate) fn add_program_input_rebind_affordances(row: &mut SemanticNode) {
+    add_program_input_affordance(row, "blueprint.key_event_set_input");
+    add_program_input_affordance(row, KEY_EVENT_SET_MODIFIERS_ACTION);
+}
+
+fn add_program_input_affordance(row: &mut SemanticNode, operation: &str) {
     let schema = crate::schema_environment::schema(
         crate::action_schema_source::ActionSchemaFlavor::CurrentProject,
     );

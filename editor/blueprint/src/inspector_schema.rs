@@ -24,6 +24,7 @@ pub enum Field {
     Symbol,
     ReceiverEvent,
     InputKey,
+    InputModifier(InputModifier),
     HostOperation,
     HostVersion,
     ConversionType,
@@ -38,6 +39,14 @@ pub enum Field {
     LibraryErrorMode,
     LibraryContext,
     LibraryDiagnostic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InputModifier {
+    Command,
+    Alt,
+    Shift,
+    Control,
 }
 
 impl Field {
@@ -74,6 +83,12 @@ impl Field {
             Self::Symbol => "symbol",
             Self::ReceiverEvent => "receiver.event",
             Self::InputKey => "input.key",
+            Self::InputModifier(modifier) => match modifier {
+                InputModifier::Command => "input.modifier.command",
+                InputModifier::Alt => "input.modifier.alt",
+                InputModifier::Shift => "input.modifier.shift",
+                InputModifier::Control => "input.modifier.control",
+            },
             Self::HostOperation => "host.operation",
             Self::HostVersion => "host.version",
             Self::ConversionType => "conversion.type",
@@ -141,7 +156,9 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         | Field::CollectionField
         | Field::CollectionVariant
         | Field::CollectionBody => FieldEditorKind::Reference,
-        Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
+        Field::Enabled | Field::PrintScreen | Field::PrintLog | Field::InputModifier(_) => {
+            FieldEditorKind::Boolean
+        }
         Field::PrintColor => FieldEditorKind::Color,
         Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::Width | Field::Height | Field::PrintDuration => {
@@ -494,6 +511,7 @@ pub fn parse_field(
             return Err("函数库字段需要当前图与节点的完整作者上下文".into());
         }
         Field::LibraryDiagnostic => return Err("函数库合同信息为只读".into()),
+        Field::InputModifier(_) => return Err("修饰键字段需要当前事件的完整作者上下文".into()),
         Field::Symbol
         | Field::ReceiverEvent
         | Field::InputKey

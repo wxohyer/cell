@@ -245,6 +245,46 @@ pub(super) fn contextualize_field(node: &BlueprintNode, field: &mut FieldSpec, c
     }
 }
 
+fn input_key_field(event: crate::BlueprintInputEvent) -> FieldSpec {
+    FieldSpec {
+        field: Field::InputKey,
+        key: Field::InputKey.key(),
+        label: "Input Key".into(),
+        editor: FieldEditorKind::Reference,
+        value: event.input.label().into(),
+    }
+}
+
+impl InputModifier {
+    const ALL: [Self; 4] = [Self::Command, Self::Alt, Self::Shift, Self::Control];
+
+    fn field(self, modifiers: crate::BlueprintInputModifiers) -> FieldSpec {
+        let field = Field::InputModifier(self);
+        let (label, value) = match self {
+            Self::Command => ("Command", modifiers.command),
+            Self::Alt => ("Alt", modifiers.alt),
+            Self::Shift => ("Shift", modifiers.shift),
+            Self::Control => ("Control", modifiers.control),
+        };
+        FieldSpec {
+            field,
+            key: field.key(),
+            label: label.into(),
+            editor: FieldEditorKind::Boolean,
+            value: value.to_string(),
+        }
+    }
+
+    fn set(self, modifiers: &mut crate::BlueprintInputModifiers, value: bool) {
+        match self {
+            Self::Command => modifiers.command = value,
+            Self::Alt => modifiers.alt = value,
+            Self::Shift => modifiers.shift = value,
+            Self::Control => modifiers.control = value,
+        }
+    }
+}
+
 /// Contextual single-field read. Dynamic SDK values use their typed descriptor directly.
 pub fn field_with_context(
     node: &BlueprintNode,
@@ -252,16 +292,12 @@ pub fn field_with_context(
     ctx: &InspectorContext,
 ) -> Option<FieldSpec> {
     match requested {
-        Field::InputKey => {
-            let event = ChoiceContext::from(ctx).input_event(node)?;
-            Some(FieldSpec {
-                field: requested,
-                key: requested.key(),
-                label: "Input Key".into(),
-                editor: FieldEditorKind::Reference,
-                value: event.input.label().into(),
-            })
-        }
+        Field::InputKey => ChoiceContext::from(ctx)
+            .input_event(node)
+            .map(input_key_field),
+        Field::InputModifier(modifier) => ChoiceContext::from(ctx)
+            .input_event(node)
+            .map(|event| modifier.field(event.modifiers)),
         Field::LibraryInput(_) | Field::LibraryParameter(_) => {
             let (_, import, _, _) = library_context(node, ctx).ok()?;
             library_row(
@@ -289,7 +325,10 @@ pub fn fields_with_context(node: &BlueprintNode, ctx: &InspectorContext) -> Vec<
     for field in &mut result {
         contextualize_field(node, field, ctx);
     }
-    result.extend(field_with_context(node, Field::InputKey, ctx));
+    if let Some(event) = ChoiceContext::from(ctx).input_event(node) {
+        result.push(input_key_field(event));
+        result.extend(InputModifier::ALL.map(|modifier| modifier.field(event.modifiers)));
+    }
     if matches!(node.property, crate::NodeProperty::LibraryCall(_)) {
         match library_fields(node, ctx) {
             Ok((diagnostic, fields)) => {
@@ -796,6 +835,21 @@ pub fn parse_field_with_context(
 ) -> Result<BlueprintEditKind, String> {
     use crate::function_library_contract::ScalarType;
     use cell_semantics::SemanticValue as V;
+    if let Field::InputModifier(modifier) = field {
+        let value = text
+            .trim()
+            .parse::<bool>()
+            .map_err(|_| "布尔输入只接受 true 或 false")?;
+        let mut modifiers = ChoiceContext::from(ctx)
+            .input_event(node)
+            .ok_or("按键事件已失效")?
+            .modifiers;
+        modifier.set(&mut modifiers, value);
+        return Ok(BlueprintEditKind::SetKeyEventModifiers {
+            node: node.id,
+            modifiers,
+        });
+    }
     if !matches!(field, Field::LibraryInput(_) | Field::LibraryParameter(_)) {
         return parse_field(node, field, text);
     }

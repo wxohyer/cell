@@ -575,7 +575,9 @@ pub(in super::super) fn prepare_upper(
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
     if matches!(
         request.operation.as_str(),
-        "blueprint.key_event_create" | "blueprint.key_event_set_input"
+        "blueprint.key_event_create"
+            | "blueprint.key_event_set_input"
+            | KEY_EVENT_SET_MODIFIERS_ACTION
     ) {
         return state.program_input_event_upper(wire, None);
     }
@@ -972,6 +974,7 @@ pub(crate) fn validate_program_action_source(
         "blueprint.node_create"
             | "blueprint.key_event_create"
             | "blueprint.key_event_set_input"
+            | KEY_EVENT_SET_MODIFIERS_ACTION
             | "blueprint.library_call_create"
             | "blueprint.node_move"
             | "blueprint.nodes_move"

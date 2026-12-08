@@ -332,12 +332,12 @@ impl UiRuntime {
             if let Some(event) = input.events().get(position) {
                 let transaction = transaction_from_event(event);
                 if filter.is_some()
-                    && matches!(
-                        event.kind,
-                        UiInputEventKind::WindowFocus(_)
-                            | UiInputEventKind::Key { .. }
-                            | UiInputEventKind::PointerButton { .. }
-                    )
+                    && (event.key_binding.is_some()
+                        || matches!(
+                            event.kind,
+                            UiInputEventKind::WindowFocus(_)
+                                | UiInputEventKind::PointerButton { .. }
+                        ))
                 {
                     sources.push((transactions.len(), event, transaction.is_none()));
                     transactions.push(transaction.unwrap_or_else(|| self.idle_transaction()));
@@ -413,6 +413,7 @@ impl UiRuntime {
     fn push_event(&mut self, kind: UiInputEventKind) {
         let event = UiInputEvent {
             kind,
+            key_binding: None,
             pointer_position: self.pointer_position,
             pointer_down: self.pointer_down,
             secondary_pointer_down: false,
@@ -483,6 +484,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
     let mut focus = None;
     let mut semantic = Vec::new();
     match &event.kind {
+        UiInputEventKind::KeyBindingOnly => return None,
         UiInputEventKind::PointerMove => {}
         UiInputEventKind::PointerLeave => input.pointer = None,
         UiInputEventKind::PointerButton { button, pressed } => match (button, pressed) {
@@ -629,6 +631,7 @@ mod tests {
     fn canonical_adapter_preserves_ime_navigation_and_omits_application_commands() {
         let event = |kind| UiInputEvent {
             kind,
+            key_binding: None,
             pointer_position: Some(Vec2::new(4., 8.)),
             pointer_down: true,
             secondary_pointer_down: false,

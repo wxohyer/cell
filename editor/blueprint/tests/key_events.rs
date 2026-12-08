@@ -7,10 +7,30 @@ use cell_project::{
     ProjectCreateRequest, ProjectDocumentBaseline, ProjectDocumentInitialState,
     ProjectDocumentProjectHandle, ProjectLifecycleCommands, ProjectLocator, ProjectStoreProvider,
 };
-use cell_semantics::SemanticActionRequest;
+use cell_semantics::{SemanticActionRequest, SemanticValue};
 use db::{AssetId, AssetImport, AssetKind, AssetPath};
 use math::Vec2;
 use std::{path::PathBuf, sync::Arc};
+
+const COLD_ROOT: &str = "CELL_BLUEPRINT_MODIFIER_COLD_ROOT";
+const COLD_ASSET: &str = "CELL_BLUEPRINT_MODIFIER_COLD_ASSET";
+
+fn provider(location: &std::path::Path) -> DesktopProjectStoreProvider {
+    let provider = DesktopProjectStoreProvider::with_user_state_root(location.join("state"));
+    provider
+        .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
+        .unwrap();
+    provider
+}
+
+fn read(snapshot: &cell_project::ProjectDocumentSnapshot) -> BlueprintDefinition {
+    decode_program(&snapshot.working.encode())
+        .unwrap()
+        .attachment
+        .inline_definition()
+        .unwrap()
+        .clone()
+}
 
 fn command(
     snapshot: &cell_project::ProjectDocumentSnapshot,
@@ -59,22 +79,19 @@ async fn run_command(
 }
 
 #[test]
-fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save() {
+fn key_event_modifiers_and_rebind_preserve_identity_wiring_history_and_save() {
     pollster::block_on(async {
         let asset: AssetId = SystemIdGenerator.generate();
         let local_artifacts = PathBuf::from("/Volumes/App/codex");
         let root = if local_artifacts.is_dir() {
-            local_artifacts.join("key-bp")
+            local_artifacts.join("keyevent-modifiers")
         } else {
             std::env::temp_dir()
         };
         let location = root.join(format!("blueprint-key-events-{asset}"));
         std::fs::create_dir_all(&location).unwrap();
         let locator = ProjectLocator::DesktopPath(location.join("Key Events.cell"));
-        let provider = DesktopProjectStoreProvider::with_user_state_root(location.join("state"));
-        provider
-            .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
-            .unwrap();
+        let provider = provider(&location);
 
         let mut initial = behavior::deterministic_initial_behavior(asset.into_raw());
         let definition = initial.definition.id;
@@ -129,6 +146,7 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
         let initial_binding = BlueprintInputEvent {
             input: BlueprintInput::Keyboard(BlueprintKey::A),
             phase: BlueprintInputPhase::Released,
+            modifiers: BlueprintInputModifiers::default(),
         };
         let added = run_command(
             &session,
@@ -144,14 +162,6 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
             ),
         )
         .await;
-        let read = |snapshot: &cell_project::ProjectDocumentSnapshot| {
-            decode_program(&snapshot.working.encode())
-                .unwrap()
-                .attachment
-                .inline_definition()
-                .unwrap()
-                .clone()
-        };
         let created = session.current_open_document(asset).unwrap();
         let initial_state = read(&created);
         let original_handler = initial_state
@@ -191,6 +201,80 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
         )
         .await;
         let wired = session.current_open_document(asset).unwrap();
+        let modifiers = BlueprintInputModifiers {
+            command: true,
+            shift: true,
+            ..BlueprintInputModifiers::default()
+        };
+        let set_modifiers = |snapshot: &cell_project::ProjectDocumentSnapshot, modifiers| {
+            command(
+                snapshot,
+                asset,
+                graph,
+                BlueprintEditKind::SetKeyEventModifiers {
+                    node: original_node.id,
+                    modifiers,
+                },
+            )
+        };
+        let mut invalid = set_modifiers(&wired, modifiers);
+        if let ProjectCommand::ApplySemanticAction { request, .. } = &mut invalid {
+            request.arguments.remove("blueprint.input_shift");
+        }
+        assert!(
+            session
+                .execute_document_command(wired.baseline, invalid)
+                .await
+                .is_err()
+        );
+        let modified =
+            run_command(&session, wired.baseline, set_modifiers(&wired, modifiers)).await;
+        let keyboard = session.current_open_document(asset).unwrap();
+        let keyboard_state = read(&keyboard);
+        let keyboard_graph = keyboard_state.graph(graph_id).unwrap();
+        let keyboard_node = keyboard_graph
+            .nodes
+            .iter()
+            .find(|node| node.id == original_node.id)
+            .unwrap();
+        let keyboard_handler = keyboard_state
+            .handlers
+            .iter()
+            .find(|handler| handler.id == original_handler.id)
+            .unwrap();
+        let keyboard_event = keyboard_state
+            .events
+            .iter()
+            .find(|event| event.id == original_handler.event)
+            .unwrap();
+        assert_eq!(keyboard_node.title, "Command + Shift + A Released");
+        assert_eq!(keyboard_node.pins, original_node.pins);
+        assert_eq!(
+            keyboard_graph.connections,
+            read(&wired).graph(graph_id).unwrap().connections
+        );
+        assert_eq!(
+            BlueprintInputEvent::from_declarations(keyboard_handler, keyboard_event),
+            Some(BlueprintInputEvent {
+                modifiers,
+                ..initial_binding
+            })
+        );
+        assert_eq!(modified.result.history.undo_len, 3);
+        let unchanged = session
+            .execute_document_command(keyboard.baseline, set_modifiers(&keyboard, modifiers))
+            .await
+            .unwrap();
+        assert_eq!(unchanged.baseline, keyboard.baseline);
+        assert_eq!(unchanged.result.history.undo_len, 3);
+        assert!(unchanged.result.diff.changes.is_empty());
+        assert!(
+            session
+                .execute_document_command(wired.baseline, set_modifiers(&wired, modifiers))
+                .await
+                .is_err()
+        );
+
         let desired = BlueprintInput::Mouse(BlueprintMouseButton::Middle);
         let rebind = |snapshot: &cell_project::ProjectDocumentSnapshot| {
             command(
@@ -203,7 +287,7 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
                 },
             )
         };
-        let confirmed = run_command(&session, wired.baseline, rebind(&wired)).await;
+        let confirmed = run_command(&session, keyboard.baseline, rebind(&keyboard)).await;
         let rebound = session.current_open_document(asset).unwrap();
         let rebound_state = read(&rebound);
         let rebound_handler = rebound_state
@@ -217,6 +301,7 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
             BlueprintInputEvent::from_host_event(&rebound_handler.host_event),
             Some(BlueprintInputEvent {
                 input: desired,
+                modifiers,
                 ..initial_binding
             })
         );
@@ -226,7 +311,7 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
             .iter()
             .find(|node| node.id == original_node.id)
             .unwrap();
-        assert_eq!(rebound_node.title, "MMB Released");
+        assert_eq!(rebound_node.title, "Command + Shift + MMB Released");
         assert_eq!(rebound_node.pins, original_node.pins);
         assert_eq!(
             rebound_graph.connections,
@@ -254,27 +339,132 @@ fn key_event_rebind_preserves_identity_pins_and_wires_through_history_and_save()
         let undone = run_command(&session, rebound.baseline, ProjectCommand::Undo).await;
         assert_eq!(
             read(&session.current_open_document(asset).unwrap()),
+            keyboard_state
+        );
+        let undone = run_command(&session, undone.baseline, ProjectCommand::Undo).await;
+        assert_eq!(
+            read(&session.current_open_document(asset).unwrap()),
             read(&wired)
         );
         let redone = run_command(&session, undone.baseline, ProjectCommand::Redo).await;
         assert_eq!(
             read(&session.current_open_document(asset).unwrap()),
-            rebound_state
+            keyboard_state
         );
-        session
-            .save_document_project(redone.baseline, SystemIdGenerator.generate())
-            .await
-            .unwrap();
-        drop(session);
-        let reopened = provider
-            .open_document_project(locator, ProjectAccessMode::Writable)
-            .await
-            .unwrap();
+        let redone = run_command(&session, redone.baseline, ProjectCommand::Redo).await;
         assert_eq!(
-            read(&reopened.open_document(asset).await.unwrap()),
+            read(&session.current_open_document(asset).unwrap()),
             rebound_state
         );
-        drop(reopened);
+        let rebound = session.current_open_document(asset).unwrap();
+        assert_eq!(redone.baseline, rebound.baseline);
+        let renamed = run_command(
+            &session,
+            rebound.baseline,
+            command(
+                &rebound,
+                asset,
+                graph,
+                BlueprintEditKind::SetProperty {
+                    node: original_node.id,
+                    name: "blueprint.title".into(),
+                    value: SemanticValue::Text("Custom input title".into()),
+                },
+            ),
+        )
+        .await;
+        let renamed_snapshot = session.current_open_document(asset).unwrap();
+        let mouse_modifiers = BlueprintInputModifiers {
+            control: true,
+            alt: true,
+            ..BlueprintInputModifiers::default()
+        };
+        let modified_mouse = run_command(
+            &session,
+            renamed.baseline,
+            set_modifiers(&renamed_snapshot, mouse_modifiers),
+        )
+        .await;
+        let final_snapshot = session.current_open_document(asset).unwrap();
+        let final_state = read(&final_snapshot);
+        let graph = final_state.graph(graph_id).unwrap();
+        let node = graph
+            .nodes
+            .iter()
+            .find(|node| node.id == original_node.id)
+            .unwrap();
+        let handler = final_state
+            .handlers
+            .iter()
+            .find(|handler| handler.id == original_handler.id)
+            .unwrap();
+        let event = final_state
+            .events
+            .iter()
+            .find(|event| event.id == original_handler.event)
+            .unwrap();
+        assert_eq!(node.title, "Custom input title");
+        assert_eq!(node.pins, original_node.pins);
+        assert_eq!(graph.connections, rebound_graph.connections);
+        assert_eq!(
+            BlueprintInputEvent::from_declarations(handler, event),
+            Some(BlueprintInputEvent {
+                input: desired,
+                modifiers: mouse_modifiers,
+                ..initial_binding
+            })
+        );
+
+        let saved = session
+            .save_document_project(modified_mouse.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+        drop(session);
+        drop(provider);
+        std::fs::write(
+            location.join("expected.bp"),
+            final_snapshot.working.encode(),
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "key_event_modifiers_cold_open_child",
+            ])
+            .env(COLD_ROOT, &location)
+            .env(COLD_ASSET, asset.to_string())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "cold reopen failed\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         std::fs::remove_dir_all(location).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "subprocess entry used by the parent KeyEvent integration test"]
+fn key_event_modifiers_cold_open_child() {
+    pollster::block_on(async {
+        let location = PathBuf::from(std::env::var_os(COLD_ROOT).unwrap());
+        let asset: AssetId = std::env::var(COLD_ASSET).unwrap().parse().unwrap();
+        let session = provider(&location)
+            .open_document_project(
+                ProjectLocator::DesktopPath(location.join("Key Events.cell")),
+                ProjectAccessMode::Writable,
+            )
+            .await
+            .unwrap();
+        let expected = std::fs::read(location.join("expected.bp")).unwrap();
+        let saved = session.open_saved_document(asset).await.unwrap();
+        let author = session.open_document(asset).await.unwrap();
+        assert_eq!(saved.working.encode(), expected);
+        assert_eq!(author.working.encode(), expected);
+        assert!(!author.dirty);
     });
 }

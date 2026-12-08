@@ -320,7 +320,11 @@ impl InputManager {
     /// 把 winit 窗口事件适配为底层输入事件，并同步收集 EUI 所需的文本/指针输入。
     pub fn handle_window_event(&mut self, event: &WindowEvent) -> bool {
         match event {
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                device_id,
+                event,
+                is_synthetic,
+            } => {
                 let consumed = if let PhysicalKey::Code(key) = event.physical_key {
                     self.handle_input_event(InputEvent::Keyboard {
                         key,
@@ -332,9 +336,8 @@ impl InputManager {
                 // A consuming action is a global/application shortcut. Do not let
                 // the same key press leak into the focused text editor after the
                 // shortcut changes focus (for example, ` opening a console).
-                if !consumed {
-                    self.ui.keyboard_input(event);
-                }
+                self.ui
+                    .window_keyboard_input(*device_id, event, *is_synthetic, consumed);
                 return consumed;
             }
             WindowEvent::ModifiersChanged(modifiers) => {

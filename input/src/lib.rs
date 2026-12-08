@@ -28,5 +28,6 @@ pub use manager::{InputFrame, InputManager};
 pub use plugin::UiInputPlugin;
 pub use ui::{
     UiFocusNavigation, UiImePreedit, UiInputCollector, UiInputCommand, UiInputEvent,
-    UiInputEventKind, UiInputFrame, UiInputKey, UiModifiers, UiPointerButton,
+    UiInputEventKind, UiInputFrame, UiInputKey, UiKeyBinding, UiKeyStroke, UiModifiers,
+    UiPointerButton,
 };

@@ -48,6 +48,7 @@ impl Candidate {
                 binding: BlueprintInputEvent {
                     input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                     phase,
+                    modifiers: Default::default(),
                 },
                 position,
             },
@@ -827,10 +828,11 @@ mod tests {
                         binding: BlueprintInputEvent {
                             input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                             phase: actual,
+                            modifiers,
                         },
                         position,
                     },
-                }] if *accepted == context && *actual == phase
+                }] if *accepted == context && *actual == phase && *modifiers == Default::default()
                     && (*position - (point - geometry.origin) / geometry.scale).length() < 0.01
             ));
         }

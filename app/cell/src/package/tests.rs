@@ -905,17 +905,31 @@ pub(crate) fn native_runtime_fixture(fault: bool) -> Vec<u8> {
 
 pub(crate) fn native_blueprint_input_fixture() -> Vec<u8> {
     use blueprint_definition::{
-        BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
-        BlueprintMouseButton,
+        BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
+        BlueprintKey, BlueprintMouseButton,
     };
     inline_program_package(1, |program| {
         let entry = program.startup.pop().unwrap();
         let key = BlueprintInput::Keyboard(BlueprintKey::K);
         let middle = BlueprintInput::Mouse(BlueprintMouseButton::Middle);
-        for (order, (input, phase)) in [
-            (key, BlueprintInputPhase::Pressed),
-            (key, BlueprintInputPhase::Released),
-            (middle, BlueprintInputPhase::Released),
+        let bare = BlueprintInputModifiers::default();
+        let command_shift = BlueprintInputModifiers {
+            command: true,
+            shift: true,
+            ..bare
+        };
+        let control_alt = BlueprintInputModifiers {
+            control: true,
+            alt: true,
+            ..bare
+        };
+        for (order, (input, phase, modifiers)) in [
+            (key, BlueprintInputPhase::Pressed, bare),
+            (key, BlueprintInputPhase::Released, bare),
+            (key, BlueprintInputPhase::Pressed, command_shift),
+            (key, BlueprintInputPhase::Released, command_shift),
+            (middle, BlueprintInputPhase::Released, bare),
+            (middle, BlueprintInputPhase::Released, control_alt),
         ]
         .into_iter()
         .enumerate()
@@ -930,7 +944,12 @@ pub(crate) fn native_blueprint_input_fixture() -> Vec<u8> {
                 event,
                 entry,
                 order: order as u32,
-                host_event: BlueprintInputEvent { input, phase }.host_event(),
+                host_event: BlueprintInputEvent {
+                    input,
+                    phase,
+                    modifiers,
+                }
+                .host_event(),
                 target: None,
             });
         }

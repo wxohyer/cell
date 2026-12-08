@@ -30,7 +30,9 @@ Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求
 独立 Blueprint 的键鼠事件沿用宿主事件声明。规范名称示例为
 `blueprint.input.pressed.key.a` 和 `blueprint.input.released.mouse.primary`。
 每个事件配置一个输入及一个按下或松开边沿，参数为空。输入包括 ASCII 字母和数字、
-常用导航键、F2，以及鼠标左键、右键和中键。定义层提供稳定 ID 和显示名称。
+常用导航键、F2，以及鼠标左键、右键和中键。键盘和鼠标都可配置 Command、Control、Alt、Shift。
+启用的修饰键以此顺序附在事件名称末尾，例如 `blueprint.input.pressed.key.a.command.shift`。
+运行时要求完全匹配所选组合，未配置修饰键的事件名称保持原样。定义层提供稳定 ID 和显示名称。
 
 
 `BehaviorIdentityMap` 统一重写当前定义的图、节点、Pin、声明、类型、局部变量和内部引用。

@@ -1,11 +1,12 @@
 //! Narrow adapter from ordered, normalized host input to Blueprint host events.
 use blueprint::InstanceHandle;
 use blueprint_definition::{
-    BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey, BlueprintMouseButton,
+    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
+    BlueprintKey, BlueprintMouseButton,
 };
 use cell_runtime::{RunSession, RunState, RuntimeError, RuntimeResult};
-use input::{UiInputEvent, UiInputEventKind, UiInputKey, UiPointerButton};
-use std::collections::{HashMap, HashSet};
+use input::{UiInputEvent, UiInputEventKind, UiInputKey, UiKeyStroke, UiPointerButton};
+use std::collections::HashMap;
 
 #[derive(Default)]
 struct Routes {
@@ -13,11 +14,24 @@ struct Routes {
     released: Option<String>,
 }
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct Chord {
+    input: BlueprintInput,
+    modifiers: BlueprintInputModifiers,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum Source {
+    Key(UiKeyStroke),
+    LogicalKey(BlueprintKey),
+    Mouse(BlueprintMouseButton),
+}
+
 #[derive(Default)]
 pub struct BlueprintInputRoutes {
     target: Option<InstanceHandle>,
-    routes: HashMap<BlueprintInput, Routes>,
-    held: HashSet<BlueprintInput>,
+    routes: HashMap<Chord, Routes>,
+    held: HashMap<Source, Chord>,
 }
 
 impl BlueprintInputRoutes {
@@ -30,7 +44,13 @@ impl BlueprintInputRoutes {
             ..Default::default()
         };
         for event in routes {
-            let route = result.routes.entry(event.input).or_default();
+            let route = result
+                .routes
+                .entry(Chord {
+                    input: event.input,
+                    modifiers: event.modifiers,
+                })
+                .or_default();
             match event.phase {
                 BlueprintInputPhase::Pressed => route.pressed = Some(event.host_event()),
                 BlueprintInputPhase::Released => route.released = Some(event.host_event()),
@@ -58,11 +78,12 @@ impl BlueprintInputRoutes {
             self.retire();
         } else if !keyboard_available {
             self.held
-                .retain(|input| matches!(input, BlueprintInput::Mouse(_)));
+                .retain(|source, _| matches!(source, Source::Mouse(_)));
         }
     }
 
-    /// A release uses its admitted press even if the pointer moved out of bounds.
+    /// A release uses its admitted press and must still match its modifiers.
+    /// The pointer may move out of bounds between the two edges.
     /// A release-only handler still requires a fresh press in this input scope.
     pub fn route(
         &mut self,
@@ -73,58 +94,78 @@ impl BlueprintInputRoutes {
         let Some(target) = self.target else {
             return Ok(false);
         };
-        let (input, pressed, repeat) = match &event.kind {
-            UiInputEventKind::Key {
-                key,
-                pressed,
-                repeat,
-            } => {
-                let Some(key) = key_binding(key) else {
-                    return Ok(false);
-                };
-                (BlueprintInput::Keyboard(key), *pressed, *repeat)
-            }
-            UiInputEventKind::PointerButton { button, pressed } => (
-                BlueprintInput::Mouse(match button {
-                    UiPointerButton::Primary => BlueprintMouseButton::Primary,
-                    UiPointerButton::Secondary => BlueprintMouseButton::Secondary,
-                    UiPointerButton::Middle => BlueprintMouseButton::Middle,
-                }),
-                *pressed,
-                false,
-            ),
-            _ => return Ok(false),
-        };
-        let Some(routes) = self.routes.get(&input) else {
-            return Ok(false);
-        };
         if session.state() != RunState::Running {
             self.retire();
             return Ok(false);
         }
-        if pressed {
-            if self.held.contains(&input) {
-                return Ok(true);
-            }
-            let shortcut = matches!(input, BlueprintInput::Keyboard(_))
-                && (event.modifiers.command || event.modifiers.control || event.modifiers.alt);
-            if !press_available || repeat || shortcut {
+        let Some((source, input, pressed, repeat, cancelled)) = input_edge(event) else {
+            return Ok(false);
+        };
+        let modifiers = BlueprintInputModifiers {
+            command: event.modifiers.command,
+            control: event.modifiers.control,
+            alt: event.modifiers.alt,
+            shift: event.modifiers.shift,
+        };
+        if !pressed {
+            let Some(admitted) = self.held.remove(&source) else {
                 return Ok(false);
-            }
-            if let Some(event) = &routes.pressed {
+            };
+            if !cancelled
+                && admitted.modifiers == modifiers
+                && let Some(event) = self.routes[&admitted].released.as_ref()
+            {
                 session.emit_host_event(target, event, None, Default::default())?;
             }
-            self.held.insert(input);
-        } else {
-            if !self.held.remove(&input) {
-                return Ok(false);
-            }
-            if let Some(event) = &routes.released {
-                session.emit_host_event(target, event, None, Default::default())?;
-            }
+            return Ok(true);
         }
+
+        if self.held.contains_key(&source) {
+            return Ok(true);
+        }
+        let chord = Chord { input, modifiers };
+        let Some(routes) = self
+            .routes
+            .get(&chord)
+            .filter(|_| press_available && !repeat)
+        else {
+            return Ok(false);
+        };
+        if let Some(event) = &routes.pressed {
+            session.emit_host_event(target, event, None, Default::default())?;
+        }
+        self.held.insert(source, chord);
         Ok(true)
     }
+}
+
+fn input_edge(event: &UiInputEvent) -> Option<(Source, BlueprintInput, bool, bool, bool)> {
+    if let Some(binding) = &event.key_binding {
+        let key = key_binding(&binding.key)?;
+        let source = binding.stroke.map_or(Source::LogicalKey(key), Source::Key);
+        return Some((
+            source,
+            BlueprintInput::Keyboard(key),
+            binding.pressed,
+            binding.repeat,
+            binding.cancelled,
+        ));
+    }
+    let UiInputEventKind::PointerButton { button, pressed } = event.kind else {
+        return None;
+    };
+    let button = match button {
+        UiPointerButton::Primary => BlueprintMouseButton::Primary,
+        UiPointerButton::Secondary => BlueprintMouseButton::Secondary,
+        UiPointerButton::Middle => BlueprintMouseButton::Middle,
+    };
+    Some((
+        Source::Mouse(button),
+        BlueprintInput::Mouse(button),
+        pressed,
+        false,
+        false,
+    ))
 }
 
 fn key_binding(key: &UiInputKey) -> Option<BlueprintKey> {

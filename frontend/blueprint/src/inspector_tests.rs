@@ -135,28 +135,24 @@ fn click_group(ui: &mut DeclarativeUi, group: WidgetId) -> Vec<UiAction> {
     events
 }
 
-#[test]
-fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
-    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+fn key_event_definition(
+    graph: &BlueprintEditor,
+    node: blueprint_editor::NodeId,
+    context: BlueprintEditContext,
+    binding: blueprint_editor::BlueprintInputEvent,
+) -> Arc<blueprint_editor::BlueprintDefinition> {
     use blueprint_editor::{
-        BlueprintDefinition, BlueprintEditKind, BlueprintInput, BlueprintInputEvent,
-        BlueprintInputPhase, BlueprintKey, BlueprintMouseButton, EventDeclaration,
-        EventHandlerDeclaration, GraphDefinition, GraphTarget,
+        BlueprintDefinition, EventDeclaration, EventHandlerDeclaration, GraphDefinition,
+        GraphTarget,
     };
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-    use input::{UiInputCollector, UiInputKey};
 
-    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::BeginPlay);
     let GraphTarget::Definition {
         definition,
         graph: graph_id,
     } = context.graph;
     let mut ids = SequenceIdGenerator::new(821_000);
     let event = ids.generate();
-    let binding = BlueprintInputEvent {
-        input: BlueprintInput::Keyboard(BlueprintKey::Enter),
-        phase: BlueprintInputPhase::Released,
-    };
     let mut definition = BlueprintDefinition::new(definition);
     definition.main_event_graph = Some(graph_id);
     definition.graphs.push(GraphDefinition {
@@ -180,8 +176,31 @@ fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
         host_event: binding.host_event(),
         target: None,
     });
+    Arc::new(definition)
+}
+
+#[test]
+fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+    use blueprint_editor::{
+        BlueprintEditKind, BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
+        BlueprintMouseButton,
+    };
+    use input::{UiInputCollector, UiInputKey};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::BeginPlay);
+    let definition = key_event_definition(
+        &graph,
+        node,
+        context,
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+            phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
+    );
     views
-        .set_author_metadata_source(context, Some(Arc::new(definition)), vec![], None)
+        .set_author_metadata_source(context, Some(definition), vec![], None)
         .unwrap();
     let grant = |enabled| {
         views.set_operation_availability(BlueprintAvailability {
@@ -277,6 +296,173 @@ fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
         views.node_inspector_frame().unwrap().type_title,
         "按键事件 · 释放"
     );
+}
+
+#[test]
+fn key_event_modifiers_show_author_values_and_confirm_one_checkbox_edit() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+    use blueprint_editor::{
+        BlueprintEditKind, BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers,
+        BlueprintInputPhase, BlueprintKey, KEY_EVENT_SET_MODIFIERS_ACTION,
+    };
+    use input::{UiInputCollector, UiInputKey};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::BeginPlay);
+    let modifier_keys = [
+        "input.modifier.command",
+        "input.modifier.alt",
+        "input.modifier.shift",
+        "input.modifier.control",
+    ];
+    assert!(
+        rows.current
+            .iter()
+            .all(|key| !key.field.starts_with("input."))
+    );
+    let modifiers = BlueprintInputModifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let definition = key_event_definition(
+        &graph,
+        node,
+        context,
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers,
+        },
+    );
+    views
+        .set_author_metadata_source(context, Some(definition), vec![], None)
+        .unwrap();
+    let grant = |modifier_enabled, input_enabled| {
+        views.set_operation_availability(BlueprintAvailability {
+            context: Some(context),
+            operations: [
+                (KEY_EVENT_SET_MODIFIERS_ACTION, modifier_enabled),
+                ("blueprint.key_event_set_input", input_enabled),
+            ]
+            .map(|(operation, enabled)| {
+                (
+                    operation.into(),
+                    BlueprintOperationState {
+                        enabled,
+                        reason: None,
+                    },
+                )
+            })
+            .into(),
+            ..Default::default()
+        });
+    };
+    grant(false, true);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        rows.current
+            .iter()
+            .filter_map(|key| {
+                (rows.rows.group_for[key] == MODIFIERS_GROUP).then_some(key.field.as_str())
+            })
+            .collect::<Vec<_>>(),
+        modifier_keys,
+    );
+    let controls = modifier_keys.map(|key| control(&mut rows, key, "blueprint-row-boolean"));
+    let select = control(&mut rows, "input.key", "blueprint-row-choice");
+    let checkboxes = |ui: &DeclarativeUi| {
+        controls.map(|control| {
+            ui.runtime()
+                .scene()
+                .with_widget(control, |widget| {
+                    let checkbox = widget.as_any().downcast_ref::<eui::Checkbox>().unwrap();
+                    (checkbox.is_checked(), checkbox.is_enabled())
+                })
+                .unwrap()
+        })
+    };
+    assert_eq!(
+        checkboxes(&ui),
+        [
+            (false, false),
+            (false, false),
+            (true, false),
+            (false, false)
+        ]
+    );
+    grant(true, false);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        modifier_keys.map(|key| control(&mut rows, key, "blueprint-row-boolean")),
+        controls,
+    );
+    assert_eq!(
+        checkboxes(&ui),
+        [(false, true), (false, true), (true, true), (false, true)]
+    );
+    assert_eq!(
+        control(&mut rows, "input.key", "blueprint-row-choice"),
+        select
+    );
+    assert_eq!(
+        ui.runtime().scene().with_widget(select, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .is_enabled()
+        }),
+        Some(false)
+    );
+
+    views.set_edit_context(Some(context), true, false);
+    rows.sync(&mut ui, &views).unwrap();
+    assert!(checkboxes(&ui).iter().all(|(_, enabled)| !enabled));
+    views.set_edit_context(Some(context), false, false);
+    rows.sync(&mut ui, &views).unwrap();
+
+    settle_group_motion(&mut ui);
+    ui.runtime_mut().focus_widget(controls[0]);
+    let mut input = UiInputCollector::default();
+    for pressed in [true, false] {
+        input.key_input(UiInputKey::Space, pressed, false);
+        let output = ui.runtime_mut().update_with_input(
+            Vec2::new(400., 600.),
+            &input.next_frame_with_delta(None, 0.),
+        );
+        for action in &output.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        if pressed {
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0].context, context);
+    assert_eq!(
+        edits[0].kind,
+        BlueprintEditKind::SetKeyEventModifiers {
+            node,
+            modifiers: BlueprintInputModifiers {
+                command: true,
+                ..modifiers
+            },
+        }
+    );
+
+    let mut graph = graph.as_ref().clone();
+    let other = graph.add_node(NodeTemplate::Boolean, Vec2::new(40., 40.));
+    views.sync_author_snapshot(Arc::new(graph), context, Some(node), String::new());
+    views.set_selections(&[node, other], Some(node));
+    rows.sync(&mut ui, &views).unwrap();
+    assert!(checkboxes(&ui).iter().all(|(_, enabled)| !enabled));
+    rows.handle_action(
+        &UiAction::new(controls[0], UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(true)),
+        &views,
+        &mut ui,
+    );
+    assert!(views.take_edit_actions().is_empty());
 }
 
 #[test]

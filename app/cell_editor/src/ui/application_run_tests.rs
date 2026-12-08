@@ -97,24 +97,41 @@ fn run_id(app: &CellEditor) -> ::blueprint::RunId {
 fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use blueprint_editor::{
-        BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
-        BlueprintMouseButton,
+        BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
+        BlueprintKey, BlueprintMouseButton,
     };
     use input::{UiInputCollector, UiInputKey};
+    use winit::keyboard::ModifiersState as M;
 
     let (_temporary, mut app, asset) = fixture();
     for binding in [
         BlueprintInputEvent {
             input: BlueprintInput::Keyboard(BlueprintKey::K),
             phase: BlueprintInputPhase::Pressed,
+            modifiers: Default::default(),
         },
         BlueprintInputEvent {
             input: BlueprintInput::Keyboard(BlueprintKey::K),
             phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::K),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers: BlueprintInputModifiers {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
         },
         BlueprintInputEvent {
             input: BlueprintInput::Mouse(BlueprintMouseButton::Middle),
             phase: BlueprintInputPhase::Released,
+            modifiers: BlueprintInputModifiers {
+                control: true,
+                alt: true,
+                ..Default::default()
+            },
         },
     ] {
         app.apply_blueprint_action(BlueprintEditAction {
@@ -174,6 +191,19 @@ fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
     assert_eq!(deliver(&mut app, &mut input), 2);
     frame(&mut app);
 
+    input.modifiers_changed(M::CONTROL | M::SHIFT);
+    input.key_input(key.clone(), true, false);
+    input.key_input(key.clone(), false, false);
+    assert_eq!(deliver(&mut app, &mut input), 0);
+
+    input.modifiers_changed(M::SUPER | M::SHIFT);
+    input.key_input(key.clone(), true, false);
+    input.key_input(key.clone(), true, true);
+    input.key_input(key.clone(), false, false);
+    assert_eq!(deliver(&mut app, &mut input), 1);
+    frame(&mut app);
+
+    input.modifiers_changed(M::empty());
     input.key_input(key.clone(), true, false);
     assert_eq!(deliver(&mut app, &mut input), 1);
     frame(&mut app);
@@ -185,6 +215,7 @@ fn blueprint_graph_trial_routes_only_fresh_focused_key_and_mouse_edges() {
     input.middle_button(false);
     assert_eq!(deliver(&mut app, &mut input), 0);
 
+    input.modifiers_changed(M::CONTROL | M::ALT);
     input.middle_button(true);
     input.middle_button(false);
     assert_eq!(deliver(&mut app, &mut input), 1);

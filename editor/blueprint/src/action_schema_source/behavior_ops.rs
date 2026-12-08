@@ -1567,4 +1567,35 @@ pub(super) const PROGRAM_INPUT_OPERATIONS: &[OperationSource<'static>] = &[
             reversible: true,
         },
     },
+    OperationSource {
+        target_kinds: &["blueprint.node"],
+        action: ActionSource {
+            operation: crate::KEY_EVENT_SET_MODIFIERS_ACTION,
+            label: "设置键鼠修饰键",
+            description: Some(
+                "Set the exact Command, Control, Alt and Shift combination for a standalone Blueprint keyboard or mouse handler.",
+            ),
+            parameters: &[
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[0],
+                    SemanticValueKind::Bool,
+                ),
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[1],
+                    SemanticValueKind::Bool,
+                ),
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[2],
+                    SemanticValueKind::Bool,
+                ),
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[3],
+                    SemanticValueKind::Bool,
+                ),
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
 ];

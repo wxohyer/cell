@@ -157,7 +157,7 @@ impl ApplicationRunSurface {
             return Ok(false);
         }
         let available = match event.kind {
-            input::UiInputEventKind::Key { .. } => keyboard,
+            _ if event.key_binding.is_some() => keyboard,
             input::UiInputEventKind::PointerButton { .. } => pointer_available,
             _ => false,
         };

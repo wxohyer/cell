@@ -560,7 +560,7 @@ impl NodeTemplate {
 
     pub const fn default_size_array(self) -> [f32; 2] {
         match self {
-            Self::BeginPlay => [210.0, 68.0],
+            Self::BeginPlay => [200.0, 80.0],
             Self::Branch => [220.0, 166.0],
             Self::Boolean
             | Self::Integer

@@ -9,6 +9,7 @@
 修改已有入口的 Input Key，通过 `blueprint.key_event_set_modifiers` 修改 Command、Control、Alt、
 Shift 的组合。两项操作各自保留另一项配置、触发边沿、节点、Pin 和连线，每次确认由一个
 Project Command 同步更新事件和处理器声明。节点默认标题显示当前绑定，自定义标题保留。
+新建 Event BeginPlay 和按键事件入口默认宽 200、高 80（画布单位）。带参数的事件入口按引脚行数增高。
 
 ## 当前文件格式
 

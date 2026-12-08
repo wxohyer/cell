@@ -160,6 +160,11 @@ fn new_program_owns_one_event_canvas_and_copy_remaps_it_without_touching_source(
     assert_eq!(definition.main_event_graph, Some(source.main_graph));
     assert_eq!(definition.handlers.len(), 1);
     assert_eq!(definition.handlers[0].host_event, "blueprint.ready");
+    let graph = definition.graph(source.main_graph).unwrap();
+    assert_eq!(
+        graph.presentation.nodes[&definition.handlers[0].entry].size,
+        [200., 80.]
+    );
     let copied = adapter
         .duplicate_document_with_identities(
             asset,

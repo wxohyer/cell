@@ -117,6 +117,16 @@ fn key_event_modifiers_and_rebind_preserve_identity_wiring_history_and_save() {
         initial.definition.graphs[0]
             .data
             .push_node(print, [320., 100.]);
+        let existing_entry = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
+        let existing_entry_id = existing_entry.id;
+        let initial_graph = &mut initial.definition.graphs[0].data;
+        initial_graph.push_node(existing_entry, [32., 240.]);
+        initial_graph
+            .presentation
+            .nodes
+            .get_mut(&existing_entry_id)
+            .unwrap()
+            .size = [210., 68.];
         let document = BlueprintProgramDocument::new(
             BehaviorAttachment::from_inline(SystemIdGenerator.generate(), initial),
             graph_id,
@@ -179,6 +189,13 @@ fn key_event_modifiers_and_rebind_preserve_identity_wiring_history_and_save() {
             .unwrap()
             .clone();
         assert_eq!(original_node.title, "A Released");
+        assert_eq!(
+            initial_state.graph(graph_id).unwrap().presentation.nodes[&original_node.id],
+            NodePresentation {
+                position: [32., 64.],
+                size: [200., 80.]
+            }
+        );
         assert_eq!(
             (added.result.history.undo_len, added.result.history.redo_len),
             (1, 0)
@@ -387,8 +404,8 @@ fn key_event_modifiers_and_rebind_preserve_identity_wiring_history_and_save() {
         .await;
         let final_snapshot = session.current_open_document(asset).unwrap();
         let final_state = read(&final_snapshot);
-        let graph = final_state.graph(graph_id).unwrap();
-        let node = graph
+        let final_graph = final_state.graph(graph_id).unwrap();
+        let node = final_graph
             .nodes
             .iter()
             .find(|node| node.id == original_node.id)
@@ -405,7 +422,7 @@ fn key_event_modifiers_and_rebind_preserve_identity_wiring_history_and_save() {
             .unwrap();
         assert_eq!(node.title, "Custom input title");
         assert_eq!(node.pins, original_node.pins);
-        assert_eq!(graph.connections, rebound_graph.connections);
+        assert_eq!(final_graph.connections, rebound_graph.connections);
         assert_eq!(
             BlueprintInputEvent::from_declarations(handler, event),
             Some(BlueprintInputEvent {
@@ -415,18 +432,46 @@ fn key_event_modifiers_and_rebind_preserve_identity_wiring_history_and_save() {
             })
         );
 
+        let mut snapshot = final_snapshot;
+        assert_eq!(modified_mouse.baseline, snapshot.baseline);
+        for kind in [
+            BlueprintEditKind::CreateKeyEvent {
+                binding: BlueprintInputEvent {
+                    phase: BlueprintInputPhase::Pressed,
+                    ..initial_binding
+                },
+                position: Vec2::new(32., 360.),
+            },
+            BlueprintEditKind::Create {
+                template: NodeTemplate::BeginPlay,
+                position: Vec2::new(32., 480.),
+            },
+        ] {
+            run_command(
+                &session,
+                snapshot.baseline,
+                command(&snapshot, asset, graph, kind),
+            )
+            .await;
+            snapshot = session.current_open_document(asset).unwrap();
+            let state = read(&snapshot);
+            let canvas = state.graph(graph_id).unwrap();
+            let added = canvas.nodes.last().unwrap();
+            assert_eq!(added.template, NodeTemplate::BeginPlay);
+            assert_eq!(canvas.presentation.nodes[&added.id].size, [200., 80.]);
+            assert_eq!(
+                canvas.presentation.nodes[&existing_entry_id].size,
+                [210., 68.]
+            );
+        }
         let saved = session
-            .save_document_project(modified_mouse.baseline, SystemIdGenerator.generate())
+            .save_document_project(snapshot.baseline, SystemIdGenerator.generate())
             .await
             .unwrap();
         assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
         drop(session);
         drop(provider);
-        std::fs::write(
-            location.join("expected.bp"),
-            final_snapshot.working.encode(),
-        )
-        .unwrap();
+        std::fs::write(location.join("expected.bp"), snapshot.working.encode()).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",

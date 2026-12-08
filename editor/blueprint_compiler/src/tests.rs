@@ -449,6 +449,39 @@ fn trial_preserves_input_binding_for_key_dependency_and_full_compile_skips_disab
 }
 
 #[test]
+fn disabled_legacy_input_keeps_ready_executable_in_full_and_trial_compiles() {
+    let (mut definition, owner, source) = fixture();
+    let graph = definition.main_event_graph.unwrap();
+    let mut ids = SequenceIdGenerator::new(98_750_000);
+    let mut node = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+    node.enabled = false;
+    let entry = node.id;
+    definition.graphs[0].data.nodes.push(node);
+    add_input_handler(
+        &mut definition,
+        &mut ids,
+        entry,
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+            phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
+    );
+
+    let graph_trial = graph_run_definition(&definition, graph, None).unwrap();
+    let one_shot = trial_definition(&definition, graph, None).unwrap();
+    for input in [&definition, &graph_trial, &one_shot] {
+        let program = compile(input, owner, source).unwrap();
+        assert_eq!(program.handlers.len(), 1);
+        assert_eq!(program.handlers[0].host_event, "blueprint.ready");
+        let (result, host) = run_startup_vm(program);
+        assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
+        assert_eq!(host.console_messages, ["pure compiler output"]);
+    }
+    assert!(trial_definition(&definition, graph, Some(entry)).is_err());
+}
+
+#[test]
 fn legacy_released_input_keeps_its_single_entry_and_output() {
     let (mut definition, owner, source) = fixture();
     let graph = definition.main_event_graph.unwrap();

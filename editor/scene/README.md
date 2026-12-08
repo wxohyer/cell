@@ -11,6 +11,7 @@
 [`cell_3d::document`](../../three_d/README.md) 提供。本包不依赖 UI、渲染或运行 ECS。
 投影、空间索引、选择、Gizmo 和 GPU Handle 都不进入持久文档或 Undo。
 所有作品修改经 ProjectSession 统一 Command；连续交互先建立临时 Draft，确认后提交一次完整候选。
+新建 Scene 和 Prefab 的资源创建命令同时初始化所属的空蓝图，首次切到蓝图表面即可编辑。
 
 空间 UI 表面使用 `scene.ui_surface_add` 和 `scene.ui_surface_set`。参数
 `scene.ui_surface` 是完整配置 JSON。Scene Inspector 的「应用」一次提交整个草稿，

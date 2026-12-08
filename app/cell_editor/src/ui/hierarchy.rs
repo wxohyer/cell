@@ -182,6 +182,13 @@ impl CellEditor {
                 }
             }
             let keep = self.hierarchy_sources[index].is_some_and(|(project, asset)| {
+                if kind == HierarchyKind::Blueprint {
+                    let presentation = self.project_controller.blueprint_presentation_state();
+                    return presentation.is_suspended()
+                        && presentation.context().is_some_and(|context| {
+                            context.project == project && context.asset == asset
+                        });
+                }
                 self.project_controller.current_project_id() == Some(project)
                     && self
                         .project_controller

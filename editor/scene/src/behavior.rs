@@ -286,3 +286,13 @@ pub(crate) fn validate_host(
     }
     Ok(())
 }
+
+/// New spatial assets start with their own editable, node-free event graph.
+pub(crate) fn initial_attachment(asset: AssetId) -> cell_3d::document::SceneBehaviorAttachment {
+    let owner = asset.into_raw();
+    let ids = cell_id::NamespacedIdGenerator::new(owner);
+    blueprint_editor::BehaviorAttachment::from_inline(
+        ids.derive("behavior/default-slot"),
+        blueprint_editor::behavior::deterministic_initial_behavior(owner),
+    )
+}

@@ -86,10 +86,11 @@ fn run_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAct
     );
 }
 #[test]
-fn scene_and_prefab_logic_navigation_does_not_create_or_modify_author_documents() {
+fn new_scene_and_prefab_open_distinct_empty_graphs_without_editing_the_owner() {
     let (_temp, mut app, _) = fixture();
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
     let prefab = prefab(&mut app);
+    let mut graphs = Vec::new();
     for asset in [scene, prefab] {
         open(&mut app, asset);
         let before = author(&app, asset);
@@ -104,7 +105,12 @@ fn scene_and_prefab_logic_navigation_does_not_create_or_modify_author_documents(
             Some(SceneAuthorSurface::Logic)
         );
         assert!(app.editor_documents.active_blueprint_views().is_some());
-        assert!(app.project_controller.blueprint_snapshot().is_none());
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        assert_eq!(snapshot.asset, asset);
+        assert!(snapshot.document.nodes.is_empty());
+        assert!(app.project_controller.blueprint_edit_context().is_some());
+        assert!(!graphs.contains(&snapshot.graph));
+        graphs.push(snapshot.graph);
         assert_eq!(author(&app, asset), before);
         app.set_spatial_author_surface(SceneAuthorSurface::Layout)
             .unwrap();

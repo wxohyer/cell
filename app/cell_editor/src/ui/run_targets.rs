@@ -46,7 +46,7 @@ impl CellEditor {
             None,
             "图试跑 · 只读".into(),
         );
-        document.views.set_edit_context(None, true, false);
+        document.views.configure_graph_trial();
         document.views.sync_input_event_icons(&definition);
         Ok(Some((
             canvas,

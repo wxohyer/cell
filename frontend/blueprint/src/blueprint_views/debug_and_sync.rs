@@ -82,6 +82,12 @@ impl BlueprintViews {
         self.state.borrow_mut().document_lifetime = true;
     }
 
+    /// A trial canvas leaves secondary clicks to host input and secondary drags to navigation.
+    pub fn configure_graph_trial(&self) {
+        self.set_edit_context(None, true, false);
+        self.state.borrow_mut().graph_trial = true;
+    }
+
     /// 绑定 Host 授权的调试来源，独立于作者权限。
     pub fn set_debug_context(&self, context: Option<BlueprintDebugContext>) {
         self.state.borrow_mut().debug.set_context(context);

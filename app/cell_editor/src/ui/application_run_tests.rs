@@ -288,6 +288,33 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
         "a click delivers both edges"
     );
     frame(&mut app);
+    let trial_views = app
+        .application_run_ui
+        .graph_trial_canvas
+        .as_ref()
+        .unwrap()
+        .views
+        .clone();
+    let scene = app.declarative.runtime_mut().scene_mut();
+    assert!(trial_views.focus_node(scene, expected_nodes[0]));
+    let node_center = scene
+        .with_widget(run_view, |widget| {
+            let bounds = widget.bounds();
+            (bounds.min + bounds.max) * 0.5
+        })
+        .unwrap();
+    input.pointer_moved(node_center);
+    input.secondary_pressed();
+    input.secondary_released();
+    assert_eq!(deliver(&mut app, &mut input), 2, "right click on a trial node");
+    frame(&mut app);
+    input.secondary_pressed();
+    input.pointer_moved(node_center + Vec2::new(64., 32.));
+    input.secondary_released();
+    assert_eq!(deliver(&mut app, &mut input), 0, "drag starting on a trial node");
+    let overlays = app.declarative.runtime().scene().overlay_manager();
+    assert!(overlays.focus_scopes().next().is_none());
+    input.pointer_moved(point);
     input.secondary_pressed();
     assert_eq!(deliver(&mut app, &mut input), 0);
     app.pause_application_run().unwrap();

@@ -56,7 +56,7 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 独立蓝图试跑时，用标题栏右上角的底栏和右栏图标分别切换「输出」和「调试」。运行工具栏的「继续运行」后有「步过」「步入」「步出」和「重置」。调用停在调试位置时可以单步执行。「重置」重新准备并运行同一张图，沿用个人断点。画布用绿色边框标记最近完成执行的节点。命中断点时，用黄色边框标记当前暂停位置。
 
-试跑画布沿用编辑态的右键拖动、滚轮缩放和触控板导航。绑定了鼠标右键的 InputEvent 在短按松开时收到 Pressed 和 Released，平移手势只移动视图。
+试跑画布沿用编辑态的右键拖动、滚轮缩放和触控板导航。在空白处或节点上短按右键，绑定的 InputEvent 都在松开时收到 Pressed 和 Released。右键拖动只平移视图。要在试跑画布上切换断点，选中节点并按 F9，也可以在「调试」面板管理个人断点。
 
 运行视图显示冻结来源，并提供暂停、继续、终止；作者页签或作者修改不会替换正在运行的冻结代码。输出控制台隐藏时继续采集，停止后仍可复制输出；屏幕消息和日志按 PrintString 的独立开关路由。调试从真实 Run／Owner／Invocation 读取栈、局部变量、Pin 监视与轨迹；私有值需单独授权，不能用作者画布状态替代运行结果。见[调用现场](../../../docs/architecture/blueprint-debug-inspection.md)、[跨实例调用](../../../docs/architecture/blueprint-debug-calls.md)和[个人断点](../../../docs/architecture/blueprint-personal-breakpoints.md)。
 

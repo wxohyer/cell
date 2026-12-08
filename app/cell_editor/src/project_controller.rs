@@ -213,6 +213,8 @@ pub struct ProjectController {
     hdr_imports: hdr_imports::HdrImportState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
+    pending_layout_write: Option<u64>,
+    layout_write_completion: Option<(u64, bool)>,
     debug_breakpoints: debug_breakpoints::BreakpointControllerState,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,

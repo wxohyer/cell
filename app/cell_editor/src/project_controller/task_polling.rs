@@ -349,9 +349,21 @@ impl ProjectController {
     }
 
     pub(super) fn collect_browser_state_completions(&mut self) {
+        // A worker may finish between the last poll and the idle check. Check
+        // first so its receipt either gets drained here or keeps polling armed.
+        if self.browser_state_writer.is_idle() {
+            self.browser_state_poll_pending = false;
+        }
         while let Some(completion) = self.browser_state_writer.poll_completed() {
             if self.consume_breakpoint_write_completion(&completion) {
                 continue;
+            }
+            if completion.key.state_key == WORKBENCH_LAYOUT_KEY
+                && self.pending_layout_write == Some(completion.generation)
+            {
+                self.pending_layout_write = None;
+                self.layout_write_completion =
+                    Some((completion.generation, completion.result.is_ok()));
             }
             if let Err(error) = completion.result {
                 let warning = if completion.key.state_key == SCENE_TOOL_STATE_KEY {
@@ -366,9 +378,6 @@ impl ProjectController {
                 };
                 self.browser_state_warnings.push_back(warning);
             }
-        }
-        if self.browser_state_writer.is_idle() {
-            self.browser_state_poll_pending = false;
         }
     }
 

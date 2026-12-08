@@ -109,10 +109,7 @@ impl EuiApplication for CellEditor {
         } else {
             ready
         };
-        if ready {
-            self.persist_workbench_layout(true);
-            self.project_controller.request_workspace_preference_flush();
-        }
+        let ready = ready && self.flush_workbench_layout_on_close();
         if !ready {
             // A refused close is not a persistent pause. Original work continues,
             // and clients can resolve/save/query it through the same service.

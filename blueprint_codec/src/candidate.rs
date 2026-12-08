@@ -165,6 +165,7 @@ pub(crate) fn measure(
                 | NodeKindData::AsyncWait { .. }
                 | NodeKindData::ConsoleLog { .. }
                 | NodeKindData::PrintString
+                | NodeKindData::Timeline { .. }
                 | NodeKindData::Append
                 | NodeKindData::Output { .. } => 0,
             };

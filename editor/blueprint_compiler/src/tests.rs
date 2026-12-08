@@ -748,3 +748,33 @@ fn timeline_lowers_with_typed_pins_and_a_zero_time_default() {
         blueprint::NodeKind::Const { value: blueprint::Value::Float(value) } if *value == 0.0
     ));
 }
+
+#[test]
+fn timeline_samples_a_connected_time_in_the_vm() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_950_000);
+    let mut time = NodeData::new(ids.generate(), NodeTemplate::Float);
+    time.property = NodeProperty::Float(0.25);
+    let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    let data = &mut definition.graphs[0].data;
+    let print = &data.nodes[1];
+    data.connections.extend([
+        ConnectionData {
+            from_node: time.id,
+            from_pin: time.pins[0],
+            to_node: timeline.id,
+            to_pin: timeline.pins[0],
+        },
+        ConnectionData {
+            from_node: timeline.id,
+            from_pin: timeline.pins[1],
+            to_node: print.id,
+            to_pin: print.pins[1],
+        },
+    ]);
+    data.nodes.extend([time, timeline]);
+
+    let (result, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
+    assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
+    assert_eq!(host.console_messages, ["0.25"]);
+}

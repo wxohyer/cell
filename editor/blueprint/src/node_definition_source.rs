@@ -51,6 +51,7 @@ pub(crate) fn definition_source(template: NodeTemplate) -> NodeDefinitionSource<
         NodeTemplate::Delay => (NodeIntent::Wait, &["等待", "稍后继续"]),
         NodeTemplate::FormatText => (NodeIntent::Transform, &["格式化文字", "填入文本"]),
         NodeTemplate::Append => (NodeIntent::Transform, &["拼接", "连接文字"]),
+        NodeTemplate::Timeline => (NodeIntent::Transform, &["时间轴", "曲线", "关键帧"]),
         NodeTemplate::ArrayMake => (NodeIntent::Transform, &[]),
         NodeTemplate::ArrayGet => (NodeIntent::Transform, &[]),
         NodeTemplate::ArraySet => (NodeIntent::Transform, &[]),

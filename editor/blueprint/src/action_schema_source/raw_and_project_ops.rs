@@ -49,6 +49,7 @@ pub(crate) const fn blueprint_node_kind(template: crate::NodeTemplate) -> &'stat
         crate::NodeTemplate::Delay => "blueprint.flow.delay",
         crate::NodeTemplate::FormatText => "blueprint.text.format",
         crate::NodeTemplate::Append => "blueprint.text.append",
+        crate::NodeTemplate::Timeline => "blueprint.animation.timeline",
         crate::NodeTemplate::ArrayMake => "blueprint.collection.array_make",
         crate::NodeTemplate::ArrayGet => "blueprint.collection.array_get",
         crate::NodeTemplate::ArraySet => "blueprint.collection.array_set",

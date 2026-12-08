@@ -367,6 +367,7 @@ impl Widget for View {
                     if let Some(field) = self.field
                         && self.field_inline.is_some()
                         && s.context == Some(field.context)
+                        && self.timeline_panel().is_none()
                     {
                         self.render_inline_field(r);
                     }
@@ -432,6 +433,9 @@ impl Widget for View {
                 12.,
                 Some((box_rect.width() - 18.).max(0.)),
             );
+        }
+        if let Some(panel) = self.timeline_panel() {
+            self.render_timeline(r, panel);
         }
         r.pop_clip();
     }
@@ -549,7 +553,9 @@ impl Widget for View {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
-                if !self.commit_field() {
+                if self.timeline_field_active() {
+                    self.cancel_field();
+                } else if !self.commit_field() {
                     ctx.request_focus_for(self.field_input.id());
                 } else {
                     self.cancel_field();
@@ -625,6 +631,9 @@ impl Widget for View {
             self.cancel_field();
             ctx.release_pointer();
             ctx.request_paint();
+            return;
+        }
+        if self.handle_timeline_pointer(ctx, event) {
             return;
         }
         let document = self.state.borrow().document.clone();
@@ -1222,6 +1231,11 @@ impl Widget for View {
                 .rev()
                 .find(|node| contains(self.node_rect(node, origin, scale), pointer.position))
                 .and_then(|node| {
+                    if node.template == blueprint_editor::NodeTemplate::Timeline
+                        && self.hit_pin(&document, pointer.position, origin, scale).is_none()
+                    {
+                        return Some((node.id, self.node_rect(node, origin, scale)));
+                    }
                     BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
                         .filter(|rect| contains(*rect, pointer.position))
                         .map(|rect| (node.id, rect))

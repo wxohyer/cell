@@ -46,7 +46,7 @@ impl CellEditor {
             return Err("作者表面已经改变".into());
         }
         if surface == SceneAuthorSurface::Logic {
-            self.project_controller.request_owned_blueprint_graph();
+            self.project_controller.open_owned_blueprint_graph();
         }
         self.basic_edits.retire_view_offers();
         self.inspector_owner = InspectorOwner::Editor;

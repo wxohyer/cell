@@ -587,6 +587,7 @@ impl ProjectController {
             .fetch_add(1, Ordering::AcqRel);
         self.blueprint_author.graph_targets.clear();
         self.blueprint_author.owner_graph_requested.clear();
+        self.blueprint_author.initialize_owner_graph = None;
         self.blueprint_author.selected = None;
         self.blueprint_author.selected_nodes.clear();
         self.blueprint_author.read_lease = None;
@@ -596,6 +597,21 @@ impl ProjectController {
         // pending_edit/spatial_pending/applied_receipt and submitted selection
         // retain their original completion ownership across the view invalidation.
     }
+    /// An explicit Logic transition may initialize an owner once, after discovery.
+    /// Passive projection refreshes do not grant that intent.
+    pub fn open_owned_blueprint_graph(&mut self) {
+        self.request_owned_blueprint_graph();
+        let Some((project, (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))) =
+            self.current_project_id().zip(self.active_document())
+        else {
+            return;
+        };
+        if self.blueprint_snapshot().is_none() || self.blueprint_author.error.is_some() {
+            self.blueprint_author.initialize_owner_graph = Some((project, asset));
+            self.blueprint_author.attempted = None;
+        }
+    }
+
     /// View-only request to discover the canonical graph from the complete owner body.
     /// Prefab reads its definition asset, never a projected Scene instance.
     pub fn request_owned_blueprint_graph(&mut self) {

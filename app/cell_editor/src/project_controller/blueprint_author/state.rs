@@ -96,6 +96,7 @@ pub(in crate::project_controller) struct BlueprintControllerState {
     #[cfg(feature = "memory-authoring-test")]
     pub(super) declaration_projection: Option<Arc<BlueprintAuthorSnapshot>>,
     pub(super) graph_targets: BTreeMap<(ProjectId, AssetId), GraphTarget>,
+    pub(super) initialize_owner_graph: Option<(ProjectId, AssetId)>,
     pub(super) owner_graph_requested: std::collections::BTreeSet<(ProjectId, AssetId)>,
     pub(super) selected: Option<NodeId>,
     pub(super) selected_nodes: Vec<NodeId>,
@@ -323,6 +324,20 @@ pub(in crate::project_controller) enum BlueprintTaskEvent {
     },
 }
 
+pub(super) fn initialize_owner_graph_command(asset: AssetId, revision: u64) -> ProjectCommand {
+    ProjectCommand::ApplySemanticAction {
+        asset,
+        request: SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+            operation: blueprint_name("behavior.ensure"),
+            arguments: BTreeMap::new(),
+            expected_revision: Some(revision),
+            dry_run: false,
+        },
+    }
+}
+
 #[cfg(feature = "memory-authoring-test")]
 #[derive(Clone)]
 pub(in crate::project_controller) struct SpatialReadySource {
@@ -338,6 +353,7 @@ pub(in crate::project_controller) struct SpatialReadySource {
     pub(super) cursor: cell_project::ProjectEditCursor,
     pub(super) command_id: cell_project::ProjectCommandId,
     pub(super) document_revision: Option<u64>,
+    pub(super) initialize_empty: bool,
 }
 
 #[cfg(feature = "memory-authoring-test")]
@@ -421,27 +437,46 @@ pub(super) async fn prepare_spatial_ready_completion(
             ));
         }
         source.document_revision = Some(owner.document.revision);
+        let command = if source.initialize_empty {
+            if !super::author_graph::decode_owner_graph(
+                &owner.document.domain,
+                &owner.document.bytes,
+                None,
+            )
+            .is_err_and(|error| super::author_graph::is_missing_owner_attachment(&error))
+            {
+                return Err(blueprint_failure(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "所属资源的行为附件已变化",
+                ));
+            }
+            initialize_owner_graph_command(source.asset, owner.document.revision)
+        } else {
+            ProjectCommand::ApplySemanticAction {
+                asset: source.asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: blueprint_editor::behavior::behavior_owner_ref(source.asset.into_raw()),
+                    operation: blueprint_name("behavior.event_handler_ensure"),
+                    arguments: BTreeMap::from([(
+                        blueprint_name("behavior.host_event"),
+                        SemanticValue::Text(source.host_event().into()),
+                    )]),
+                    expected_revision: source.document_revision,
+                    dry_run: false,
+                },
+            }
+        };
         let prepared = source
             .session
             .prepare_session_edit(
                 source.command_id,
-                ProjectCommand::ApplySemanticAction {
-                    asset: source.asset,
-                    request: SemanticActionRequest {
-                        request_id: cell_id::SystemIdGenerator.generate(),
-                        target: blueprint_editor::behavior::behavior_owner_ref(
-                            source.asset.into_raw(),
-                        ),
-                        operation: blueprint_name("behavior.event_handler_ensure"),
-                        arguments: BTreeMap::from([(
-                            blueprint_name("behavior.host_event"),
-                            SemanticValue::Text(source.host_event().into()),
-                        )]),
-                        expected_revision: source.document_revision,
-                        dry_run: false,
-                    },
+                command,
+                if source.initialize_empty {
+                    "创建所属资源蓝图".into()
+                } else {
+                    "Create owned spatial ready logic".into()
                 },
-                "Create owned spatial ready logic".into(),
                 source.published,
                 source.cursor,
             )
@@ -478,6 +513,9 @@ pub(super) async fn spatial_ready_delivery(
         true,
     )
     .await?;
+    if source.initialize_empty {
+        return Ok(first);
+    }
     let definition = first.author_definition.as_ref().ok_or_else(|| {
         blueprint_failure(
             ProjectSessionErrorCode::InvalidTarget,

@@ -82,7 +82,7 @@ impl CellEditor {
             return Err("UI 作者文档已切换，请重新操作".into());
         }
         if surface == UiAuthorSurface::Logic {
-            self.project_controller.request_owned_blueprint_graph();
+            self.project_controller.open_owned_blueprint_graph();
         }
         self.basic_edits.retire_view_offers();
         self.inspector_owner = InspectorOwner::Editor;

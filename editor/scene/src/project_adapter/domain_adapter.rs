@@ -43,7 +43,8 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
         let prepare =
             || crate::document_pages::prepare(self, asset, revision, source, pages, request);
-        if request.operation.as_str().starts_with("blueprint.") {
+        let operation = request.operation.as_str();
+        if operation == "behavior.ensure" || operation.starts_with("blueprint.") {
             blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
                 asset, revision, request, context, prepare,
             )

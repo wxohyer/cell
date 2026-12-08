@@ -58,6 +58,11 @@ impl ProjectController {
         );
         self.blueprint_author.read_retry_requested =
             retryable && self.blueprint_author.read_retries < 3;
+        if !self.blueprint_author.read_retry_requested
+            && self.blueprint_author.initialize_owner_graph == Some((key.0, key.1))
+        {
+            self.blueprint_author.initialize_owner_graph = None;
+        }
         #[cfg(test)]
         eprintln!(
             "R7_BLUEPRINT_READ stage=defer_full_read code={:?} operation={} key={key:?} retries={} retry_requested={}",
@@ -68,9 +73,10 @@ impl ProjectController {
         );
         // An owner without an inline canvas offers creation or Library navigation.
         // Explicit graph requests and provider/authorization errors still fail.
-        if error.code() == ProjectSessionErrorCode::Unsupported
-            && error.operation() == "owner graph projection"
-            && key.3.is_none()
+        if (super::author_graph::is_missing_owner_attachment(&error)
+            || (error.code() == ProjectSessionErrorCode::Unsupported
+                && error.operation() == "owner graph projection"
+                && key.3.is_none()))
             && self.current_project_id() == Some(key.0)
             && matches!(
                 self.active_document(),

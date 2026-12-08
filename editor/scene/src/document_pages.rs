@@ -28,6 +28,7 @@ const ROWS_PER_GROUP: usize = 32;
 const TARGET_PAYLOAD: usize = 48 << 10;
 const MAX_BODY: usize = crate::blueprint_incremental::spatial_working::MAX_BODY_BYTES;
 const OPERATIONS: &[&str] = &[
+    "behavior.ensure",
     "blueprint.node_create",
     "blueprint.node_delete",
     "blueprint.nodes_delete",

@@ -591,7 +591,21 @@ impl ProjectController {
                         error.operation(),
                         self.blueprint_author.read_retries,
                     );
+                    let error = if self.blueprint_author.initialize_owner_graph
+                        == Some((key.0, key.1))
+                        && super::author_graph::is_missing_owner_attachment(&error)
+                    {
+                        match self.initialize_empty_owner_graph(cursor) {
+                            Ok(outcome) => return outcome,
+                            Err(error) => error,
+                        }
+                    } else {
+                        error
+                    };
                     return self.defer_blueprint_read(key, cursor, error);
+                }
+                if self.blueprint_author.initialize_owner_graph == Some((key.0, key.1)) {
+                    self.blueprint_author.initialize_owner_graph = None;
                 }
                 self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
                 self.blueprint_author.read_retries = 0;

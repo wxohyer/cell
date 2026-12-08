@@ -12,6 +12,8 @@
 
 ## 蓝图
 
+已有 UI、Scene 和 Prefab 缺少蓝图附件时，在可写工程里第一次点击「逻辑」会为该资源创建可编辑的空图。已有内联图继续打开原图，共享附件继续引用原蓝图库。
+
 节点库可搜索、拖放或激活添加；蓝图层级项拖到本画布定位已有节点，而不是复制节点。用兼容 Pin 拖连；按断线修饰键点击 Pin 或对应可见连线。节点移动和连接只在确认时提交一次，视觉融合动画不产生后续命令。文字字段按 Enter 或字段规则确认，Esc 可取消未提交输入。见[前端交互](../../../frontend/blueprint/README.md)、[连线反馈](blueprint-wire-feedback.md)、[颜色合成](blueprint-color-composition.md)和[属性提交响应](blueprint-property-latency.md)。
 
 「视图 → 当前蓝图变量」和侧栏变量入口编辑实例变量、图局部变量与函数参数。资源引用、共享库和实现可沿画布上的「打开所选引用 / 实现」导航；面包屑返回，固定历史版本只读。参见[变量作者契约](../../../docs/architecture/blueprint-variable-authoring.md)、[组合与导航](../../../docs/architecture/blueprint-instance-navigation.md)及[内嵌蓝图复用契约](../../../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。

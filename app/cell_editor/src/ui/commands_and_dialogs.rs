@@ -504,7 +504,19 @@ impl CellEditor {
                 CellEditorCommand::Redo => Some("project.redo"),
                 _ => None,
             };
-            if operation.is_some_and(|op| self.blueprint_views.operation_reason(op).is_some()) {
+            // Undo can remove the owning attachment. Its document history still
+            // exists and can redo the change without a graph capability lease.
+            let owner_history_without_graph =
+                matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo)
+                    && matches!(
+                        self.project_controller.active_document(),
+                        Some((_, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
+                    )
+                    && self.project_controller.blueprint_snapshot().is_none()
+                    && self.project_controller.can_modify_project();
+            if !owner_history_without_graph
+                && operation.is_some_and(|op| self.blueprint_views.operation_reason(op).is_some())
+            {
                 return false;
             }
             if basic_edit::is_basic(command)

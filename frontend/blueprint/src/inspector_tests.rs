@@ -180,7 +180,7 @@ fn key_event_definition(
 }
 
 #[test]
-fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
+fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability() {
     use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
     use blueprint_editor::{
         BlueprintEditKind, BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
@@ -239,6 +239,22 @@ fn input_key_dropdown_filters_and_confirms_once_with_its_own_capability() {
         widget.is_enabled()
             && widget.show_search()
             && widget.popup_row_limit() == Some(8)
+            && widget.option_groups()
+                == [
+                    eui::SelectGroup::new("keyboard", "键盘"),
+                    eui::SelectGroup::new("mouse", "鼠标"),
+                ]
+            && widget.options().len() == BlueprintInput::ALL.len()
+            && BlueprintInput::ALL.iter().all(|input| {
+                let group = match input {
+                    BlueprintInput::Keyboard(_) => "keyboard",
+                    BlueprintInput::Mouse(_) => "mouse",
+                };
+                widget
+                    .options()
+                    .iter()
+                    .any(|option| option.label() == input.label() && option.group() == Some(group))
+            })
             && widget
                 .options()
                 .iter()

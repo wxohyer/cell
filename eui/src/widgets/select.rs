@@ -1,7 +1,9 @@
 //! 精简的单值下拉选择器。
 //!
-//! 核心只负责稳定选项、单选、滚动、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
+//! 核心负责稳定选项、单选、分组、滚动、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
 //! `SelectOption` 和弹层协议之上扩展，不进入当前最小契约。
+
+use std::collections::BTreeMap;
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -24,6 +26,7 @@ use crate::{
 pub struct SelectOption {
     value: String,
     label: String,
+    group: Option<String>,
     disabled: bool,
 }
 
@@ -33,6 +36,7 @@ impl SelectOption {
         Self {
             value: value.into(),
             label: label.into(),
+            group: None,
             disabled: false,
         }
     }
@@ -48,6 +52,17 @@ impl SelectOption {
         self
     }
 
+    /// 按稳定分组 key 归类，保持选项原有值与下标。
+    pub fn with_group(mut self, key: impl Into<String>) -> Self {
+        self.group = Some(key.into());
+        self
+    }
+
+    /// 取得分组 key，未分组的选项返回 None。
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
     pub fn value(&self) -> &str {
         &self.value
     }
@@ -60,6 +75,51 @@ impl SelectOption {
     pub fn is_disabled(&self) -> bool {
         self.disabled
     }
+}
+
+/// 可折叠分组的稳定 key、显示标签与首次展开状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectGroup {
+    key: String,
+    label: String,
+    initially_expanded: bool,
+}
+
+impl SelectGroup {
+    /// 新分组默认折叠，显示标签可独立于 key 翻译。
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            initially_expanded: false,
+        }
+    }
+
+    /// 设置首次登记时的展开状态。
+    pub fn with_initially_expanded(mut self, expanded: bool) -> Self {
+        self.initially_expanded = expanded;
+        self
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectRow {
+    Group(usize),
+    Option(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SelectGroupState {
+    semantic_id: WidgetId,
+    expanded: bool,
 }
 
 /// 单次选择框交互产生的开关、选值或清空结果，不拥有持久选择。
@@ -81,11 +141,14 @@ pub struct Select {
     field_bounds: Rect,
     popup_bounds: Rect,
     clear_bounds: Rect,
-    option_bounds: Vec<(usize, Rect)>,
+    rows: Vec<SelectRow>,
+    row_bounds: Vec<(SelectRow, Rect)>,
     available_bounds: Option<Rect>,
     style: SelectStyle,
     options: Vec<SelectOption>,
     option_semantic_ids: Vec<WidgetId>,
+    groups: Vec<SelectGroup>,
+    group_states: Vec<SelectGroupState>,
     selected: Option<usize>,
     open: bool,
     enabled: bool,
@@ -95,8 +158,8 @@ pub struct Select {
     popup_row_limit: Option<usize>,
     first_visible_row: usize,
     visible_rows: usize,
-    highlighted: Option<usize>,
-    hovered: Option<usize>,
+    highlighted: Option<SelectRow>,
+    hovered: Option<SelectRow>,
     pointer_down: bool,
     focused: bool,
     focus_visible: bool,
@@ -119,13 +182,13 @@ fn option_semantic_ids(
     {
         return ids.to_vec();
     }
-    let mut old = std::collections::BTreeMap::<&str, Vec<WidgetId>>::new();
+    let mut old = BTreeMap::<&str, Vec<WidgetId>>::new();
     if let Some((options, ids)) = previous {
         for (o, id) in options.iter().zip(ids) {
             old.entry(&o.value).or_default().push(*id);
         }
     }
-    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    let mut counts = BTreeMap::<&str, usize>::new();
     for o in options {
         *counts.entry(&o.value).or_default() += 1;
     }
@@ -188,11 +251,14 @@ impl Select {
             field_bounds: zero,
             popup_bounds: zero,
             clear_bounds: zero,
-            option_bounds: Vec::new(),
+            rows: Vec::new(),
+            row_bounds: Vec::new(),
             available_bounds: None,
             style,
             options,
             option_semantic_ids,
+            groups: Vec::new(),
+            group_states: Vec::new(),
             selected: None,
             open: false,
             enabled: true,
@@ -219,6 +285,46 @@ impl Select {
         &self.options
     }
 
+    /// 返回按显示顺序登记的分组配置。
+    pub fn option_groups(&self) -> &[SelectGroup] {
+        &self.groups
+    }
+
+    /// 静默登记分组；同 key 保留当前展开状态。重复 key 采用首个配置。
+    /// 未登记分组的选项在分组之前显示；没有可显示选项的分组省略。
+    pub fn set_option_groups(&mut self, mut groups: Vec<SelectGroup>) {
+        let mut keys = std::collections::BTreeSet::new();
+        groups.retain(|group| keys.insert(group.key.clone()));
+        if self.groups == groups {
+            return;
+        }
+        let highlighted_id = self.highlighted.map(|row| self.row_semantic_id(row));
+        let previous: BTreeMap<_, _> = self
+            .groups
+            .iter()
+            .zip(self.group_states.iter().copied())
+            .map(|(group, state)| (group.key(), state))
+            .collect();
+        self.group_states = groups
+            .iter()
+            .map(|group| {
+                previous
+                    .get(group.key())
+                    .copied()
+                    .unwrap_or_else(|| SelectGroupState {
+                        semantic_id: crate::virtual_semantics_id(
+                            self.id,
+                            &format!("group:{}", Uuid::new_v4()),
+                        ),
+                        expanded: group.initially_expanded,
+                    })
+            })
+            .collect();
+        self.groups = groups;
+        self.refresh_popup_rows(highlighted_id);
+        self.dirty = true;
+    }
+
     /// 以字符串同时作为 key 和标签替换选项；静默沿稳定值恢复选择并使 Layout 失效。
     pub fn set_options(&mut self, options: Vec<String>) {
         self.set_option_items(options.into_iter().map(SelectOption::from_label).collect());
@@ -226,6 +332,7 @@ impl Select {
 
     /// 静默替换选项集合并协调语义 ID；仅保留仍存在且未禁用的同值选择，重新计算过滤几何并请求 Layout。
     pub fn set_option_items(&mut self, options: Vec<SelectOption>) {
+        let highlighted_id = self.highlighted.map(|row| self.row_semantic_id(row));
         let selected_value = self.value().map(str::to_owned);
         let ids = option_semantic_ids(
             self.id,
@@ -239,8 +346,7 @@ impl Select {
                 .iter()
                 .position(|option| option.value == value && !option.disabled)
         });
-        self.update_popup_bounds();
-        self.reveal_highlight();
+        self.refresh_popup_rows(highlighted_id);
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -319,7 +425,8 @@ impl Select {
             if !show_search {
                 self.search_query.clear();
             }
-            self.update_popup_bounds();
+            let highlighted_id = self.highlighted.map(|row| self.row_semantic_id(row));
+            self.refresh_popup_rows(highlighted_id);
             self.dirty = true;
         }
     }
@@ -363,12 +470,15 @@ impl Select {
             self.hovered = None;
             self.first_visible_row = 0;
             if open {
+                self.rows = self.popup_rows();
                 self.highlighted = self
                     .selected
-                    .filter(|index| self.option_is_visible_and_enabled(*index))
+                    .map(SelectRow::Option)
+                    .filter(|&row| self.rows.contains(&row) && self.row_is_enabled(row))
                     .or_else(|| self.first_visible_enabled());
             } else {
                 self.search_query.clear();
+                self.rows.clear();
                 self.highlighted = None;
             }
             // 关闭会清空弹层边界；重新打开时即使外围视口未变，
@@ -421,28 +531,93 @@ impl Select {
             .collect()
     }
 
-    fn first_visible_enabled(&self) -> Option<usize> {
-        self.filtered_indices()
-            .into_iter()
-            .find(|index| !self.options[*index].disabled)
+    fn popup_rows(&self) -> Vec<SelectRow> {
+        let indices = self.filtered_indices();
+        if self.groups.is_empty() {
+            return indices.into_iter().map(SelectRow::Option).collect();
+        }
+        let group_indices: BTreeMap<_, _> = self
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| (group.key(), index))
+            .collect();
+        let mut members = vec![Vec::new(); self.groups.len()];
+        let mut rows = Vec::new();
+        for index in indices {
+            let row = SelectRow::Option(index);
+            if let Some(&group) = self.options[index]
+                .group()
+                .and_then(|key| group_indices.get(key))
+            {
+                members[group].push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        for (group, members) in members.into_iter().enumerate() {
+            if !members.is_empty() {
+                rows.push(SelectRow::Group(group));
+                if self.group_is_expanded(group) {
+                    rows.extend(members);
+                }
+            }
+        }
+        rows
     }
 
-    fn option_is_visible_and_enabled(&self, index: usize) -> bool {
-        self.filtered_indices().contains(&index)
-            && self
-                .options
-                .get(index)
-                .is_some_and(|option| !option.disabled)
+    fn refresh_popup_rows(&mut self, highlighted_id: Option<WidgetId>) {
+        if !self.open {
+            return;
+        }
+        self.rows = self.popup_rows();
+        self.hovered = None;
+        self.highlighted = highlighted_id.and_then(|id| {
+            self.rows
+                .iter()
+                .copied()
+                .find(|&row| self.row_semantic_id(row) == id && self.row_is_enabled(row))
+        });
+        self.update_popup_bounds();
+        self.reveal_highlight();
+    }
+
+    fn is_searching(&self) -> bool {
+        !self.search_query.trim().is_empty()
+    }
+
+    fn group_is_expanded(&self, index: usize) -> bool {
+        self.is_searching() || self.group_states[index].expanded
+    }
+
+    fn row_is_enabled(&self, row: SelectRow) -> bool {
+        match row {
+            SelectRow::Group(_) => !self.is_searching(),
+            SelectRow::Option(index) => !self.options[index].disabled,
+        }
+    }
+
+    fn row_semantic_id(&self, row: SelectRow) -> WidgetId {
+        match row {
+            SelectRow::Group(index) => self.group_states[index].semantic_id,
+            SelectRow::Option(index) => self.option_semantic_ids[index],
+        }
+    }
+
+    fn first_visible_enabled(&self) -> Option<SelectRow> {
+        self.rows
+            .iter()
+            .copied()
+            .find(|&row| self.row_is_enabled(row))
     }
 
     fn update_popup_bounds(&mut self) {
         if !self.open {
             self.popup_bounds = Rect::from_min_max(self.field_bounds.max, self.field_bounds.max);
-            self.option_bounds.clear();
+            self.row_bounds.clear();
             return;
         }
-        let indices = self.filtered_indices();
-        let row_count = indices.len().max(1);
+        let row_count = self.rows.len().max(1);
         let width = self.style.popup_width.max(self.field_bounds.width());
         let padding = self.style.popup_padding.y * 2.0;
         let row_height = self.style.option_height;
@@ -472,16 +647,17 @@ impl Select {
         self.visible_rows = rows;
         let height = padding + row_height * rows as f32;
         self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
-        self.refresh_filtered_geometry(&indices);
+        self.refresh_row_geometry();
     }
 
-    fn refresh_filtered_geometry(&mut self, indices: &[usize]) {
+    fn refresh_row_geometry(&mut self) {
         self.first_visible_row = self
             .first_visible_row
-            .min(indices.len().saturating_sub(self.visible_rows));
-        self.option_bounds.clear();
+            .min(self.rows.len().saturating_sub(self.visible_rows));
+        self.row_bounds.clear();
         let mut y = self.popup_bounds.min.y + self.style.popup_padding.y;
-        for &index in indices
+        for &row in self
+            .rows
             .iter()
             .skip(self.first_visible_row)
             .take(self.visible_rows)
@@ -493,7 +669,7 @@ impl Select {
                     y + self.style.option_height,
                 ),
             );
-            self.option_bounds.push((index, rect));
+            self.row_bounds.push((row, rect));
             y += self.style.option_height;
         }
     }
@@ -502,15 +678,14 @@ impl Select {
         if self.popup_row_limit.is_none() || !self.open {
             return;
         }
-        let indices = self.filtered_indices();
         if let Some(row) = self
             .highlighted
-            .and_then(|index| indices.iter().position(|&i| i == index))
+            .and_then(|highlighted| self.rows.iter().position(|&row| row == highlighted))
         {
             self.first_visible_row = self
                 .first_visible_row
                 .clamp((row + 1).saturating_sub(self.visible_rows), row);
-            self.refresh_filtered_geometry(&indices);
+            self.refresh_row_geometry();
         }
     }
 
@@ -523,8 +698,7 @@ impl Select {
         {
             return false;
         }
-        let indices = self.filtered_indices();
-        if indices.len() <= self.visible_rows {
+        if self.rows.len() <= self.visible_rows {
             return false;
         }
         let step = (delta.abs() / self.style.option_height).ceil() as usize;
@@ -533,23 +707,23 @@ impl Select {
         } else {
             self.first_visible_row
                 .saturating_add(step)
-                .min(indices.len() - self.visible_rows)
+                .min(self.rows.len() - self.visible_rows)
         };
         if next == self.first_visible_row {
             return false;
         }
         self.first_visible_row = next;
-        self.refresh_filtered_geometry(&indices);
-        self.hovered = self.hit_option(position);
-        self.highlighted = self.hovered.filter(|&index| !self.options[index].disabled);
+        self.refresh_row_geometry();
+        self.hovered = self.hit_row(position);
+        self.highlighted = self.hovered.filter(|&row| self.row_is_enabled(row));
         self.dirty = true;
         true
     }
 
-    fn hit_option(&self, position: Vec2) -> Option<usize> {
-        self.option_bounds
+    fn hit_row(&self, position: Vec2) -> Option<SelectRow> {
+        self.row_bounds
             .iter()
-            .find_map(|(index, rect)| rect_contains(*rect, position).then_some(*index))
+            .find_map(|(row, rect)| rect_contains(*rect, position).then_some(*row))
     }
 
     fn apply_search_edit(&mut self, edit: &TextEditState) -> bool {
@@ -570,8 +744,9 @@ impl Select {
             return false;
         }
         self.first_visible_row = 0;
-        self.update_popup_bounds();
+        self.refresh_popup_rows(None);
         self.highlighted = self.first_visible_enabled();
+        self.reveal_highlight();
         self.dirty = true;
         true
     }
@@ -594,9 +769,10 @@ impl Select {
             return;
         }
         let enabled: Vec<_> = self
-            .filtered_indices()
-            .into_iter()
-            .filter(|index| !self.options[*index].disabled)
+            .rows
+            .iter()
+            .copied()
+            .filter(|&row| self.row_is_enabled(row))
             .collect();
         let next = if enabled.is_empty() {
             None
@@ -641,6 +817,25 @@ impl Select {
         }
     }
 
+    fn set_group_expanded(&mut self, index: usize, expanded: bool) {
+        if !self.is_searching() && self.group_states[index].expanded != expanded {
+            self.group_states[index].expanded = expanded;
+            let id = self.group_states[index].semantic_id;
+            self.refresh_popup_rows(Some(id));
+            self.dirty = true;
+        }
+    }
+
+    fn activate_row(&mut self, row: SelectRow) -> SelectEvent {
+        match row {
+            SelectRow::Group(index) => {
+                self.set_group_expanded(index, !self.group_is_expanded(index));
+                SelectEvent::None
+            }
+            SelectRow::Option(index) => self.commit(index),
+        }
+    }
+
     pub fn update_interaction(&mut self, interaction: EventState) -> SelectEvent {
         if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
             self.focused = interaction.focus;
@@ -657,16 +852,16 @@ impl Select {
             self.navigate_options(edit);
             if edit.submit
                 && self.open
-                && let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled())
+                && let Some(row) = self.highlighted.or_else(|| self.first_visible_enabled())
             {
-                return self.commit(index);
+                return self.activate_row(row);
             }
         }
 
         if interaction.activate && self.focused {
             if self.open {
-                if let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled()) {
-                    return self.commit(index);
+                if let Some(row) = self.highlighted.or_else(|| self.first_visible_enabled()) {
+                    return self.activate_row(row);
                 }
                 self.set_open(false);
                 return SelectEvent::Closed;
@@ -687,10 +882,10 @@ impl Select {
         self.pointer_down = pointer.pressed;
         let in_field = rect_contains(self.field_bounds, pointer.position);
         let in_popup = self.open && rect_contains(self.popup_bounds, pointer.position);
-        let hovered = self.hit_option(pointer.position);
+        let hovered = self.hit_row(pointer.position);
         if self.hovered != hovered {
             self.hovered = hovered;
-            if hovered.is_some_and(|index| !self.options[index].disabled) {
+            if hovered.is_some_and(|row| self.row_is_enabled(row)) {
                 self.highlighted = hovered;
             }
             self.dirty = true;
@@ -719,9 +914,9 @@ impl Select {
         }
         if just_released
             && self.open
-            && let Some(index) = hovered
+            && let Some(row) = hovered
         {
-            return self.commit(index);
+            return self.activate_row(row);
         }
         SelectEvent::None
     }
@@ -761,7 +956,11 @@ impl Widget for Select {
         self.id
     }
 
-    fn handle_event(&mut self, ctx: &mut super::widget::EventContext<'_>, event: &super::widget::UiEvent) {
+    fn handle_event(
+        &mut self,
+        ctx: &mut super::widget::EventContext<'_>,
+        event: &super::widget::UiEvent,
+    ) {
         if ctx.phase() == super::widget::UiEventPhase::Target
             && let super::widget::UiEventKind::Wheel(wheel) = &event.kind
             && self.scroll_popup(wheel.position, wheel.delta.y)
@@ -948,7 +1147,11 @@ impl Widget for Select {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -962,13 +1165,14 @@ impl Widget for Select {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::OverlayWidget for Select {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Select, bounds)
@@ -1043,35 +1247,57 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
         if !self.open {
             return Vec::new();
         }
-        self.option_bounds
+        self.row_bounds
             .iter()
-            .map(|(index, bounds)| {
-                let (option, enabled, selected) = self.semantics_option(*index);
+            .map(|&(row, bounds)| {
+                use crate::SemanticsActionKind as A;
+                let enabled = self.enabled && self.row_is_enabled(row);
+                let mut actions = if enabled {
+                    vec![A::Focus, A::Activate]
+                } else {
+                    vec![]
+                };
+                let semantics = match row {
+                    SelectRow::Group(index) => {
+                        let expanded = self.group_is_expanded(index);
+                        if enabled {
+                            actions.push(if expanded { A::Collapse } else { A::Expand });
+                        }
+                        WidgetSemantics {
+                            role: if self.is_searching() {
+                                SemanticsRole::Group
+                            } else {
+                                SemanticsRole::Button
+                            },
+                            label: Some(self.groups[index].label.clone()),
+                            expanded: Some(expanded),
+                            actions,
+                            ..Default::default()
+                        }
+                    }
+                    SelectRow::Option(index) => {
+                        let (option, _, selected) = self.semantics_option(index);
+                        WidgetSemantics {
+                            role: SemanticsRole::RadioButton,
+                            label: Some(option.label.clone()),
+                            checked: Some(if selected {
+                                super::widget::CheckedState::True
+                            } else {
+                                super::widget::CheckedState::False
+                            }),
+                            actions,
+                            ..Default::default()
+                        }
+                    }
+                };
                 crate::SemanticsNode {
-                    id: self.option_semantic_ids[*index],
+                    id: self.row_semantic_id(row),
                     owner: self.id,
                     clips_children: false,
-                    bounds: *bounds,
+                    bounds,
                     enabled,
-                    focused: self.focused && self.highlighted == Some(*index),
-                    semantics: WidgetSemantics {
-                        role: SemanticsRole::RadioButton,
-                        label: Some(option.label.clone()),
-                        checked: Some(if selected {
-                            super::widget::CheckedState::True
-                        } else {
-                            super::widget::CheckedState::False
-                        }),
-                        actions: if enabled {
-                            vec![
-                                crate::SemanticsActionKind::Focus,
-                                crate::SemanticsActionKind::Activate,
-                            ]
-                        } else {
-                            Vec::new()
-                        },
-                        ..Default::default()
-                    },
+                    focused: self.focused && self.highlighted == Some(row),
+                    semantics,
                     children: Vec::new(),
                 }
             })
@@ -1097,9 +1323,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
                 target: self
                     .open
                     .then(|| {
-                        self.option_bounds
+                        self.row_bounds
                             .iter()
-                            .find(|(i, _)| *i == index)
+                            .find(|(row, _)| *row == SelectRow::Option(index))
                             .map(|_| self.option_semantic_ids[index])
                     })
                     .flatten(),
@@ -1156,21 +1382,25 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
                 _ => return None,
             }
         } else {
-            let index = self
-                .option_bounds
+            let row = self
+                .row_bounds
                 .iter()
-                .map(|(i, _)| *i)
-                .find(|i| self.option_semantic_ids[*i] == target)?;
-            if !self.open || self.options[index].disabled {
+                .map(|(row, _)| *row)
+                .find(|&row| self.row_semantic_id(row) == target)?;
+            if !self.open || !self.row_is_enabled(row) {
                 return Some(WidgetUpdate::default());
             }
-            match action {
-                A::Focus => {
-                    self.highlighted = Some(index);
+            match (row, action) {
+                (_, A::Focus) => {
+                    self.highlighted = Some(row);
                     self.dirty = true;
                     SelectEvent::None
                 }
-                A::Activate => self.commit(index),
+                (_, A::Activate) => self.activate_row(row),
+                (SelectRow::Group(index), A::Expand | A::Collapse) => {
+                    self.set_group_expanded(index, matches!(action, A::Expand));
+                    SelectEvent::None
+                }
                 _ => return None,
             }
         };
@@ -1195,7 +1425,7 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
         )),
         Some(select.style.popup_shadow),
     );
-    if select.option_bounds.is_empty() {
+    if select.row_bounds.is_empty() {
         draw_centered(
             renderer,
             select.popup_bounds,
@@ -1205,38 +1435,73 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
         );
         return;
     }
-    for (index, rect) in &select.option_bounds {
-        let option = &select.options[*index];
-        let selected = select.selected == Some(*index);
-        let highlighted = select.highlighted == Some(*index) || select.hovered == Some(*index);
+    for &(row, rect) in &select.row_bounds {
+        let selected = select
+            .selected
+            .is_some_and(|index| row == SelectRow::Option(index));
+        let highlighted = select.highlighted == Some(row) || select.hovered == Some(row);
         let background = if selected {
             select.style.selected_background
-        } else if highlighted && !option.disabled {
+        } else if highlighted && select.row_is_enabled(row) {
             select.style.hover_background
         } else {
             select.style.popup_background
         };
         renderer.draw_rounded_rect(
-            *rect,
+            rect,
             select.style.option_corner_radii,
             Some(background),
             None,
         );
-        let color = if option.disabled {
-            select.style.disabled_text_color
-        } else {
-            select.style.text_color
+        let group_inset = select.style.font_size + 4.0;
+        let (label, color, inset) = match row {
+            SelectRow::Group(index) => {
+                if !select.is_searching() {
+                    let center = Vec2::new(
+                        rect.min.x + select.style.option_padding.x + group_inset * 0.3,
+                        (rect.min.y + rect.max.y) * 0.5,
+                    );
+                    draw_group_arrow(
+                        renderer,
+                        center,
+                        select.style.font_size,
+                        select.style.icon_color,
+                        select.group_is_expanded(index),
+                    );
+                }
+                (
+                    select.groups[index].label(),
+                    select.style.icon_color,
+                    group_inset,
+                )
+            }
+            SelectRow::Option(index) => {
+                let option = &select.options[index];
+                let color = if option.disabled {
+                    select.style.disabled_text_color
+                } else {
+                    select.style.text_color
+                };
+                let grouped = option
+                    .group()
+                    .is_some_and(|key| select.groups.iter().any(|group| group.key() == key));
+                (
+                    option.label(),
+                    color,
+                    if grouped { group_inset + 4.0 } else { 0.0 },
+                )
+            }
         };
         let origin = Vec2::new(
-            rect.min.x + select.style.option_padding.x,
+            rect.min.x + select.style.option_padding.x + inset,
             rect.min.y + (rect.height() - select.style.font_size) * 0.5,
         );
         renderer.draw_text(
             origin,
-            option.label(),
+            label,
             color,
             select.style.font_size,
-            Some((rect.width() - select.style.option_padding.x * 2.0 - 20.0).max(0.0)),
+            Some((rect.width() - select.style.option_padding.x * 2.0 - 20.0 - inset).max(0.0)),
         );
         if selected {
             let check = Rect::from_min_max(Vec2::new(rect.max.x - 24.0, rect.min.y), rect.max);
@@ -1249,6 +1514,29 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
             );
         }
     }
+}
+
+fn draw_group_arrow(
+    renderer: &mut Renderer<'_>,
+    center: Vec2,
+    font_size: f32,
+    color: Color32,
+    expanded: bool,
+) {
+    let tip = (font_size * 0.16).clamp(0.0, 2.5);
+    let wing = tip * 1.7;
+    let mut points = [
+        Vec2::new(-wing, -tip),
+        Vec2::new(0.0, tip),
+        Vec2::new(wing, -tip),
+    ];
+    for point in &mut points {
+        if !expanded {
+            *point = Vec2::new(point.y, -point.x);
+        }
+        *point += center;
+    }
+    renderer.draw_polyline(&points, StrokeStyle::new(color, 1.25), false);
 }
 
 /// 选择框字段、弹层和选项的外观与文案配置，不持有选中值。
@@ -1402,8 +1690,8 @@ impl Select {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
+    use crate::widgets::widget::BoundedSemanticsWidget;
     use crate::widgets::widget::PointerState;
 
     #[test]
@@ -1667,7 +1955,7 @@ mod tests {
             ),
             SelectEvent::None
         );
-        assert_eq!(select.highlighted, Some(2));
+        assert_eq!(select.highlighted, Some(SelectRow::Option(2)));
         assert_eq!(select.value(), Some("first"));
         keyboard(
             &mut select,
@@ -1676,7 +1964,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(select.highlighted, Some(0));
+        assert_eq!(select.highlighted, Some(SelectRow::Option(0)));
         keyboard(
             &mut select,
             TextEditState {
@@ -1691,7 +1979,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(select.highlighted, Some(0));
+        assert_eq!(select.highlighted, Some(SelectRow::Option(0)));
         keyboard(
             &mut select,
             TextEditState {
@@ -1731,7 +2019,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(select.highlighted, Some(2));
+        assert_eq!(select.highlighted, Some(SelectRow::Option(2)));
         keyboard(
             &mut select,
             TextEditState {
@@ -1775,7 +2063,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert_eq!(select.highlighted, Some(expected));
+            assert_eq!(select.highlighted, Some(SelectRow::Option(expected)));
             assert_eq!(select.selected(), None);
         }
     }

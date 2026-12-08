@@ -15,8 +15,11 @@ fn click(runtime: &mut UiRuntime, input: &mut UiInputCollector, point: Vec2) -> 
     frame(runtime, input)
 }
 fn escape(runtime: &mut UiRuntime, input: &mut UiInputCollector) -> UiFrame {
-    input.key_input(UiInputKey::Escape, true, false);
-    input.key_input(UiInputKey::Escape, false, false);
+    key(runtime, input, UiInputKey::Escape)
+}
+fn key(runtime: &mut UiRuntime, input: &mut UiInputCollector, key: UiInputKey) -> UiFrame {
+    input.key_input(key.clone(), true, false);
+    input.key_input(key, false, false);
     frame(runtime, input)
 }
 fn action_kinds(frame: &UiFrame, owner: WidgetId) -> Vec<UiActionKind> {
@@ -161,6 +164,266 @@ fn limited_select_popup_fits_the_viewport_and_scrolls_to_a_clickable_option() {
             key: Some(UiSelectionKey::Text("30".into()))
         }
     );
+}
+
+fn grouped_select() -> Select {
+    let mut select = Select::from_options(vec![
+        SelectOption::new("mouse-left", "Left button").with_group("mouse"),
+        SelectOption::new("key-a", "A").with_group("keyboard"),
+        SelectOption::new("key-disabled", "Disabled key")
+            .with_group("keyboard")
+            .with_disabled(true),
+        SelectOption::new("key-c", "C").with_group("keyboard"),
+        SelectOption::new("mouse-right", "Right button").with_group("mouse"),
+    ]);
+    select.set_option_groups(vec![
+        SelectGroup::new("keyboard", "Keyboard"),
+        SelectGroup::new("mouse", "Mouse"),
+    ]);
+    select.set_value(Some("mouse-right"));
+    select.set_show_search(true);
+    select
+}
+
+fn select_rows(runtime: &UiRuntime, id: WidgetId) -> Vec<SemanticsNode> {
+    runtime
+        .scene()
+        .semantics_tree()
+        .unwrap()
+        .find(id)
+        .unwrap()
+        .children
+        .clone()
+}
+
+fn select_row(runtime: &UiRuntime, id: WidgetId, label: &str) -> SemanticsNode {
+    select_rows(runtime, id)
+        .into_iter()
+        .find(|row| row.semantics.label.as_deref() == Some(label))
+        .unwrap()
+}
+
+#[test]
+fn select_groups_toggle_independently_and_scroll_to_options_with_original_indices() {
+    let mut select = grouped_select();
+    select.set_popup_row_limit(Some(5));
+    let id = select.id();
+    let mut runtime = UiRuntime::new(UiScene::new(select));
+    runtime.update(SIZE);
+    let trigger = center(runtime.scene(), id);
+    let mut input = UiInputCollector::default();
+    assert_eq!(
+        action_kinds(&click(&mut runtime, &mut input, trigger), id),
+        vec![UiActionKind::Opened]
+    );
+    let initial = select_rows(&runtime, id);
+    assert_eq!(initial.len(), 2);
+    assert!(
+        initial
+            .iter()
+            .all(|row| row.semantics.expanded == Some(false))
+    );
+    let center = |bounds: Rect| (bounds.min + bounds.max) * 0.5;
+    let mouse_position = center(select_row(&runtime, id, "Mouse").bounds);
+    for expanded in [true, false] {
+        let output = click(&mut runtime, &mut input, mouse_position);
+        assert!(output.actions.is_empty());
+        assert_eq!(
+            select_row(&runtime, id, "Mouse").semantics.expanded,
+            Some(expanded)
+        );
+    }
+    assert_eq!(runtime.scene().focused_widget(), Some(id));
+    input.key_input(UiInputKey::Escape, true, false);
+    assert_eq!(
+        action_kinds(&frame(&mut runtime, &mut input), id),
+        vec![UiActionKind::Closed]
+    );
+    assert!(!select_open(runtime.scene(), id));
+    input.key_input(UiInputKey::Escape, false, false);
+    assert!(frame(&mut runtime, &mut input).actions.is_empty());
+    assert_eq!(
+        action_kinds(&click(&mut runtime, &mut input, trigger), id),
+        vec![UiActionKind::Opened]
+    );
+
+    let keyboard = select_row(&runtime, id, "Keyboard");
+    assert!(
+        click(&mut runtime, &mut input, center(keyboard.bounds))
+            .actions
+            .is_empty()
+    );
+    assert_eq!(
+        select_row(&runtime, id, "Keyboard").semantics.expanded,
+        Some(true)
+    );
+    assert!(!select_row(&runtime, id, "Disabled key").enabled);
+    let mouse = select_row(&runtime, id, "Mouse");
+    assert_eq!(mouse.semantics.expanded, Some(false));
+    assert!(
+        click(&mut runtime, &mut input, center(mouse.bounds))
+            .actions
+            .is_empty()
+    );
+    assert_eq!(
+        select_row(&runtime, id, "Keyboard").semantics.expanded,
+        Some(true)
+    );
+    assert_eq!(
+        select_row(&runtime, id, "Mouse").semantics.expanded,
+        Some(true)
+    );
+    assert_eq!(
+        runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(id)
+            .unwrap()
+            .semantics
+            .value
+            .as_deref(),
+        Some("Right button")
+    );
+
+    input.scroll(Vec2::new(0., -1000.));
+    let scrolled = frame(&mut runtime, &mut input);
+    assert!(scrolled.wheel_consumed);
+    assert!(scrolled.actions.is_empty());
+    let left = select_row(&runtime, id, "Left button");
+    let chosen = click(&mut runtime, &mut input, center(left.bounds));
+    assert_eq!(
+        action_kinds(&chosen, id),
+        vec![UiActionKind::SelectionChanged]
+    );
+    assert_eq!(
+        chosen
+            .actions
+            .iter()
+            .find(|action| action.source == id)
+            .unwrap()
+            .value,
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text("mouse-left".into()))
+        }
+    );
+    assert!(!select_open(runtime.scene(), id));
+}
+
+#[test]
+fn select_group_search_preserves_disclosure_and_enter_selects_first_enabled_match() {
+    let select = grouped_select();
+    let id = select.id();
+    let mut runtime = UiRuntime::new(UiScene::new(select));
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    key(&mut runtime, &mut input, UiInputKey::Tab);
+    assert_eq!(
+        action_kinds(&key(&mut runtime, &mut input, UiInputKey::Space), id),
+        vec![UiActionKind::Opened]
+    );
+    assert!(
+        key(&mut runtime, &mut input, UiInputKey::Enter)
+            .actions
+            .is_empty()
+    );
+    assert_eq!(
+        select_row(&runtime, id, "Keyboard").semantics.expanded,
+        Some(true)
+    );
+    key(&mut runtime, &mut input, UiInputKey::ArrowDown);
+    assert!(select_row(&runtime, id, "A").focused);
+    key(&mut runtime, &mut input, UiInputKey::ArrowDown);
+    assert!(select_row(&runtime, id, "C").focused);
+
+    input.insert_text("left");
+    frame(&mut runtime, &mut input);
+    assert_eq!(select_rows(&runtime, id).len(), 2);
+    let label = select_row(&runtime, id, "Mouse").semantics;
+    assert_eq!(label.role, SemanticsRole::Group);
+    assert_eq!(label.actions, vec![SemanticsActionKind::ScrollIntoView]);
+    assert!(select_row(&runtime, id, "Left button").focused);
+    for _ in "left".chars() {
+        key(&mut runtime, &mut input, UiInputKey::Backspace);
+    }
+    assert_eq!(
+        select_row(&runtime, id, "Keyboard").semantics.expanded,
+        Some(true)
+    );
+    assert_eq!(
+        select_row(&runtime, id, "Mouse").semantics.expanded,
+        Some(false)
+    );
+    assert_eq!(
+        action_kinds(&escape(&mut runtime, &mut input), id),
+        vec![UiActionKind::Closed]
+    );
+    key(&mut runtime, &mut input, UiInputKey::Space);
+    input.insert_text("left");
+    frame(&mut runtime, &mut input);
+    let chosen = key(&mut runtime, &mut input, UiInputKey::Enter);
+    assert_eq!(
+        action_kinds(&chosen, id),
+        vec![UiActionKind::SelectionChanged]
+    );
+    assert!(!select_open(runtime.scene(), id));
+}
+
+#[test]
+fn select_group_semantics_preserve_identity_and_user_state_after_configuration_refresh() {
+    let mut select = grouped_select();
+    select.set_option_groups(Vec::new());
+    select.set_option_groups(vec![
+        SelectGroup::new("keyboard", "Keyboard").with_initially_expanded(true),
+        SelectGroup::new("mouse", "Mouse"),
+    ]);
+    select.set_open(true);
+    let id = select.id();
+    let mut runtime = UiRuntime::new(UiScene::new(select));
+    runtime.update(SIZE);
+    assert_eq!(
+        select_row(&runtime, id, "Keyboard").semantics.expanded,
+        Some(true)
+    );
+    let mouse = select_row(&runtime, id, "Mouse").id;
+    runtime.perform_semantics_action(SemanticsActionRequest {
+        target: mouse,
+        action: SemanticsAction::Expand,
+    });
+    assert!(runtime.update(SIZE).actions.is_empty());
+    let left = select_row(&runtime, id, "Left button").id;
+    runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Select>()
+                .unwrap()
+                .set_option_groups(vec![
+                    SelectGroup::new("mouse", "Pointer"),
+                    SelectGroup::new("keyboard", "Keyboard"),
+                ]);
+        })
+        .unwrap();
+    assert!(runtime.update(SIZE).actions.is_empty());
+    let pointer = select_row(&runtime, id, "Pointer");
+    assert_eq!(pointer.id, mouse);
+    assert_eq!(pointer.semantics.expanded, Some(true));
+    runtime.perform_semantics_action(SemanticsActionRequest {
+        target: mouse,
+        action: SemanticsAction::Collapse,
+    });
+    assert!(runtime.update(SIZE).actions.is_empty());
+    assert_eq!(
+        select_row(&runtime, id, "Pointer").semantics.expanded,
+        Some(false)
+    );
+    assert_eq!(
+        select_row(&runtime, id, "Keyboard").semantics.expanded,
+        Some(true)
+    );
+    assert!(!select_rows(&runtime, id).iter().any(|row| row.id == left));
 }
 
 #[test]

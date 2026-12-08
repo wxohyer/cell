@@ -1,6 +1,8 @@
-use eui::WidgetExt;
 use super::*;
+use blueprint_editor::BlueprintInput;
+use cell_semantics::SemanticValue;
 use eui::Widget;
+use eui::WidgetExt;
 
 /// 先比较控件当前值，因为即使没有改动，可变访问也会请求新一帧。
 pub(super) struct Updates {
@@ -224,18 +226,40 @@ impl BlueprintNodeInspector {
             ),
             FieldEditorKind::Choice | FieldEditorKind::Reference => {
                 let id = row.id("blueprint-row-choice").unwrap();
+                let input_key = field == Field::InputKey;
                 if structure {
+                    let groups = if input_key {
+                        vec![
+                            eui::SelectGroup::new("keyboard", "键盘"),
+                            eui::SelectGroup::new("mouse", "鼠标"),
+                        ]
+                    } else {
+                        Vec::new()
+                    };
                     let options: Vec<_> = binding
                         .choices
                         .iter()
-                        .map(|c| eui::SelectOption::new(c.key.clone(), c.label.clone()))
+                        .map(|choice| {
+                            let option = eui::SelectOption::new(&choice.key, &choice.label);
+                            if input_key && let SemanticValue::Text(input) = &choice.value {
+                                return match BlueprintInput::from_id(input) {
+                                    Some(BlueprintInput::Keyboard(_)) => {
+                                        option.with_group("keyboard")
+                                    }
+                                    Some(BlueprintInput::Mouse(_)) => option.with_group("mouse"),
+                                    None => option,
+                                };
+                            }
+                            option
+                        })
                         .collect();
                     let differs = ui
                         .runtime()
                         .scene()
                         .with_widget(id, |w| {
-                            w.as_any().downcast_ref::<eui::Select>().unwrap().options()
-                                != options.as_slice()
+                            let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                            select.options() != options.as_slice()
+                                || select.option_groups() != groups.as_slice()
                         })
                         .unwrap_or(false);
                     if differs {
@@ -244,14 +268,16 @@ impl BlueprintNodeInspector {
                             id,
                             &key.field,
                             |_| true,
-                            |w| w.set_option_items(options),
+                            |w| {
+                                w.set_option_groups(groups);
+                                w.set_option_items(options);
+                            },
                         );
                     }
                 }
                 let enabled = editable
                     && (spec.editor != FieldEditorKind::Reference || !binding.choices.is_empty());
-                let show_search = field == Field::InputKey;
-                let popup_row_limit = show_search.then_some(8);
+                let popup_row_limit = input_key.then_some(8);
                 updates.patch::<eui::Select>(
                     ui.runtime_mut().scene_mut(),
                     id,
@@ -259,13 +285,13 @@ impl BlueprintNodeInspector {
                     |w| {
                         w.value() != Some(value)
                             || w.is_enabled() != enabled
-                            || w.show_search() != show_search
+                            || w.show_search() != input_key
                             || w.popup_row_limit() != popup_row_limit
                     },
                     |w| {
                         w.set_value(Some(value));
                         w.set_enabled(enabled);
-                        w.set_show_search(show_search);
+                        w.set_show_search(input_key);
                         w.set_popup_row_limit(popup_row_limit);
                     },
                 );

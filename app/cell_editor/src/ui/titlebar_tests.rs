@@ -175,6 +175,153 @@ fn titlebar_blueprint_trial_uses_application_runtime_and_retires_old_run_control
 }
 
 #[test]
+fn visual_graph_trial_keeps_late_ui_mount_across_canvas_switches() {
+    use blueprint_editor::{BehaviorAttachment, BehaviorSlot, BindingDeclaration, BindingKind};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    let (_temporary, mut app, original) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let outcome = app.project_controller.ui_create_widget("TextInput", None);
+    settle(&mut app, Some(outcome));
+    let text_node = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|node| node.tag == "TextInput")
+        .unwrap()
+        .id;
+    let outcome = app.project_controller.save_project();
+    settle(&mut app, Some(outcome));
+    open(&mut app, original);
+
+    // Import an ordinary standalone program with a bound but initially unmounted UI.
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let project = snapshot.project;
+    let mut definition = snapshot.author_definition.as_deref().unwrap().clone();
+    definition.id = SystemIdGenerator.generate();
+    let graph = definition.main_event_graph.unwrap();
+    let binding = SystemIdGenerator.generate();
+    definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "Screen".into(),
+        kind: BindingKind::Resource,
+    });
+    let mut slot = BehaviorSlot::default();
+    slot.resources.insert(
+        binding,
+        cell_project::ProjectDomainAssetReference {
+            asset: ui,
+            expected_kind: Some(db::AssetKind::Custom("ui".into())),
+            pinned_revision: None,
+        },
+    );
+    let program = blueprint_editor::BlueprintProgramDocument::new(
+        BehaviorAttachment::from_inline(
+            SystemIdGenerator.generate(),
+            blueprint_editor::EmbeddedBehavior { definition, slot },
+        ),
+        graph,
+    );
+    let outcome = app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::ImportFiles {
+            destination_key: project.to_string(),
+            files: vec![eui_components::ProjectExplorerImportFile {
+                name: "VisualTrial.bp".into(),
+                bytes: blueprint_editor::encode_program(&program).unwrap(),
+            }],
+        },
+    );
+    settle(&mut app, Some(outcome));
+    let outcome = app.project_controller.save_project();
+    settle(&mut app, Some(outcome));
+    let session = app.project_controller.application_run_source().unwrap().0;
+    let asset = session
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .find(|asset| asset.kind == db::AssetKind::Blueprint && asset.id != original)
+        .unwrap()
+        .id;
+    open(&mut app, asset);
+    install_delayed_graph(&mut app);
+    app.try_current_graph().unwrap();
+    wait_graph_trial(&mut app);
+
+    let canvas = app.application_run_ui.view.unwrap();
+    assert!(app.application_run_ui.graph_trial_canvas_visible());
+    let (owner, run) = {
+        let mut shared = app.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().unwrap();
+        let resource =
+            crate::run_compile::frozen_reference(live.run.frozen_input(), ui, None).unwrap();
+        let parent = live.run.application_owner();
+        let owner = live
+            .host
+            .prepare_instance(live.run.session_mut(), parent, resource, Default::default())
+            .unwrap();
+        live.host
+            .mount_prepared(live.run.session_mut(), owner, "main")
+            .unwrap();
+        (owner, live.run.observe().run)
+    };
+    let preview = action_id(&mut app, PrimaryAction::GraphTrialShowRuntime);
+    assert!(activate(&mut app, preview));
+    let size = Vec2::new(1440., 1000.);
+    let frame = |app: &mut CellEditor, input: &mut input::UiInputCollector| {
+        let output = app.update(&input.next_frame_with_delta(None, 0.), size);
+        app.process_frame(output, size);
+    };
+    fn text_bounds(node: &eui::SemanticsNode) -> Option<math::Rect> {
+        if node.semantics.role == eui::SemanticsRole::TextInput {
+            Some(node.bounds)
+        } else {
+            node.children.iter().find_map(text_bounds)
+        }
+    }
+    let mut input = input::UiInputCollector::default();
+    frame(&mut app, &mut input);
+    frame(&mut app, &mut input);
+    let point = {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        let tree = live.host.scene(owner).unwrap().semantics_tree().unwrap();
+        let rect = text_bounds(&tree).expect("mounted runtime input");
+        (rect.min + rect.max) * 0.5 + live.regions[&owner].min
+    };
+    input.pointer_moved(point);
+    input.primary_pressed();
+    frame(&mut app, &mut input);
+    input.primary_released();
+    frame(&mut app, &mut input);
+    input.insert_text("visible");
+    frame(&mut app, &mut input);
+    let show_canvas = action_id(&mut app, PrimaryAction::GraphTrialShowCanvas);
+    assert!(activate(&mut app, show_canvas));
+    frame(&mut app, &mut input);
+    assert_eq!(app.application_run_ui.view, Some(canvas));
+    input.insert_text("hidden");
+    frame(&mut app, &mut input);
+    let preview = action_id(&mut app, PrimaryAction::GraphTrialShowRuntime);
+    assert!(activate(&mut app, preview));
+    frame(&mut app, &mut input);
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_eq!(live.run.observe().run, run);
+    assert_eq!(
+        live.host.driver(owner).unwrap().get_text(text_node).unwrap(),
+        "visible",
+    );
+}
+
+#[test]
 fn titlebar_graph_trial_steps_a_real_pause_and_reset_starts_a_fresh_run() {
     let (_temporary, mut app, _) = fixture();
     install_delayed_graph(&mut app);

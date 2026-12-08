@@ -2,6 +2,27 @@
 
 use super::*;
 
+fn default_extraction_name(definition: &BlueprintDefinition) -> String {
+    let names: std::collections::BTreeSet<&str> = definition
+        .graphs
+        .iter()
+        .map(|graph| graph.name.as_str())
+        .chain(
+            definition
+                .interfaces
+                .iter()
+                .map(|interface| interface.name.as_str()),
+        )
+        .collect();
+    let mut name = String::from("新函数");
+    let mut suffix = 2;
+    while names.contains(name.as_str()) {
+        name = format!("新函数 {suffix}");
+        suffix += 1;
+    }
+    name
+}
+
 pub(super) fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     behavior: &mut EmbeddedBehavior<R, L>,
@@ -56,10 +77,13 @@ pub(super) fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 SemanticValue::Bool(v) => Ok(*v),
                 _ => Err(failure("boolean extraction option required")),
             };
+            let extraction_name = optional_text(request, "behavior.name")?
+                .map(str::to_owned)
+                .unwrap_or_else(|| default_extraction_name(&behavior.definition));
             let request = crate::extraction::ExtractionRequest {
                 graph,
                 nodes,
-                name: required_text(request, "behavior.name")?.into(),
+                name: extraction_name,
                 kind: if boolean("behavior.task")? {
                     InterfaceKind::Task
                 } else {

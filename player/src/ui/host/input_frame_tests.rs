@@ -233,6 +233,7 @@ fn observer_release_preserves_its_last_global_position() {
     use super::input_frame::observer_events;
     let raw = input::UiInputEvent {
         key_binding: None,
+        pointer_binding_consumed: false,
         kind: input::UiInputEventKind::PointerButton {
             button: input::UiPointerButton::Primary,
             pressed: false,

@@ -421,6 +421,57 @@ fn collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state() {
 }
 
 #[test]
+fn frozen_canvas_returns_from_nested_breakpoint_groups_without_an_author_edit() {
+    let (author, _, nodes) = fixture();
+    let mut document = (**author.state.borrow().document.as_ref().unwrap()).clone();
+    let outer = new_presentation_id();
+    let inner = new_presentation_id();
+    for (id, parent, members) in [
+        (outer, None, nodes.clone()),
+        (inner, Some(outer), nodes[..2].to_vec()),
+    ] {
+        blueprint_editor::organization::apply_organization(
+            &mut document,
+            &OrganizationOperation::Collapse {
+                group: CollapsedGroup {
+                    id,
+                    title: "group".into(),
+                    members,
+                    parent,
+                    position: [40., 80.],
+                    size: [240., 110.],
+                },
+            },
+        )
+        .unwrap();
+    }
+    let document = Arc::new(document);
+    let views = BlueprintViews::new();
+    views.sync(Some(document.clone()), None, String::new());
+    views.set_edit_context(None, true, false);
+    let size = Vec2::new(1000., 700.);
+    let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+    scene.update(size, Default::default());
+    assert!(views.focus_node(&mut scene, nodes[0]));
+    scene.update(size, Default::default());
+    scene.render(size);
+    assert_eq!(views.organization_scope(), Some(inner));
+    assert!(views.canvas_geometry().is_none());
+    let old_back = views.state.borrow().organization_controls.as_ref().unwrap().ids["org-back"];
+    activate(&mut scene, &views, "org-back");
+    assert_eq!(views.organization_scope(), Some(outer));
+
+    views.invalidate_changed_views(&mut scene);
+    scene.update(size, Default::default());
+    scene.render(size);
+    assert!(!views.handle_action(&UiAction::new(old_back, UiActionKind::Activated)));
+    activate(&mut scene, &views, "org-back");
+    assert_eq!(views.organization_scope(), None);
+    assert!(views.take_edit_actions().is_empty());
+    assert!(Arc::ptr_eq(views.state.borrow().document.as_ref().unwrap(), &document));
+}
+
+#[test]
 fn route_paint_hit_cache_and_named_tunnel_use_the_same_visible_paths() {
     let (views, _, _) = fixture();
     let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
@@ -492,7 +543,7 @@ fn extraction_menu_queues_the_shared_graph_scoped_contract() {
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert!(
-        matches!(&edits[0].kind, BlueprintEditKind::ExtractFunction { nodes: selected, task: false, pure: false, .. } if selected == &nodes)
+        matches!(&edits[0].kind, BlueprintEditKind::ExtractFunction { nodes: selected, name: None, task: false, pure: false } if selected == &nodes)
     );
 }
 

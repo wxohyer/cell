@@ -751,6 +751,7 @@ impl Widget for View {
             return;
         };
         if matches!(self.kind, Kind::Canvas)
+            && !self.state.borrow().graph_trial
             && self
                 .organization_region_draft
                 .as_ref()

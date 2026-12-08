@@ -867,6 +867,35 @@ fn scene_tool_invalid_preferences_fall_back_and_write_failures_are_visible() {
 }
 
 #[test]
+fn workbench_layout_reports_failed_and_superseding_writes() {
+    let (temp, mut controller) = controller_fixture("LayoutReceipts");
+    let path = temp
+        .path()
+        .join("LayoutReceipts.cell/.cell/editor/workbench-layout.json");
+    std::fs::create_dir_all(&path).unwrap();
+    let layout = br#"{"layout":"final"}"#.to_vec();
+    let failed = controller.queue_workbench_layout(layout.clone()).unwrap();
+    assert!(controller.flush_workspace_preferences_for_close());
+    assert_eq!(
+        controller.take_workbench_layout_completion(),
+        Some((failed, false))
+    );
+
+    std::fs::remove_dir(&path).unwrap();
+    let earlier = controller.queue_workbench_layout(b"old".to_vec()).unwrap();
+    assert!(controller.flush_workspace_preferences_for_close());
+    let latest = controller.queue_workbench_layout(layout.clone()).unwrap();
+    assert!(latest > earlier);
+    assert!(controller.flush_workspace_preferences_for_close());
+    assert_eq!(
+        controller.take_workbench_layout_completion(),
+        Some((latest, true))
+    );
+    assert_eq!(controller.take_workbench_layout_completion(), None);
+    assert_eq!(std::fs::read(path).unwrap(), layout);
+}
+
+#[test]
 fn browser_state_latest_generation_is_flushed_on_drop() {
     let (_temporary, project, provider, mut controller) =
         browser_state_controller("FlushState", Duration::from_secs(60));
@@ -1307,6 +1336,8 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+        pending_layout_write: None,
+        layout_write_completion: None,
         debug_breakpoints: Default::default(),
         browser_state_warnings: VecDeque::new(),
         browser_state_poll_pending: false,

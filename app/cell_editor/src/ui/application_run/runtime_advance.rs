@@ -651,7 +651,7 @@ impl CellEditor {
             regions: BTreeMap::new(),
             focused: None,
             platform: Default::default(),
-            surface_visible: true,
+            surface_visible: self.application_run_ui.graph_trial_canvas.is_none(),
             window_focused: self.declarative.runtime().scene().is_window_focused(),
             flush_input: false,
             authorized: true,

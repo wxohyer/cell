@@ -53,9 +53,8 @@ fn entry_closure(
             } else if let Some(selected) = selected {
                 handler.entry == selected
             } else {
-                !nodes
-                    .get(&handler.entry)
-                    .is_some_and(|node| node.template == NodeTemplate::InputEvent && !node.enabled)
+                enabled(handler.entry)
+                    || BlueprintInputEvent::from_host_event(&handler.host_event).is_none()
             }
         })
         .filter(|handler| {

@@ -102,6 +102,10 @@ impl BlueprintInputRoutes {
         let Some((source, input, pressed, repeat, cancelled)) = input_edge(event) else {
             return Ok(false);
         };
+        if event.pointer_binding_consumed {
+            self.held.remove(&source);
+            return Ok(false);
+        }
         let modifiers = BlueprintInputModifiers {
             command: event.modifiers.command,
             control: event.modifiers.control,

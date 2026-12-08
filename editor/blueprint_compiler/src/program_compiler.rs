@@ -1571,17 +1571,17 @@ fn stage3_register_entries_and_public_interfaces(
             .find(|e| e.id == handler.event)
             .ok_or_else(|| error("handler references an undeclared event"))?;
         validate_host_event_rule(module, handler, event, &program.required_bindings)?;
-        let node_id = if node.template == NodeTemplate::InputEvent {
-            if !node.enabled {
+        let input_binding = BlueprintInputEvent::from_host_event(&handler.host_event);
+        if !node.enabled {
+            if input_binding.is_some() {
                 continue;
             }
-            let binding = BlueprintInputEvent::from_host_event(&handler.host_event)
-                .ok_or_else(|| error("invalid Input Event binding"))?;
+            return Err(error("event entry is disabled"));
+        }
+        let node_id = if node.template == NodeTemplate::InputEvent {
+            let binding = input_binding.ok_or_else(|| error("invalid Input Event binding"))?;
             input_event_entry_id(node.id, binding.phase)
         } else {
-            if !node.enabled {
-                return Err(error("event entry is disabled"));
-            }
             runtime_id(node.id)
         };
         let key = EntryKey::Handler(handler.id);

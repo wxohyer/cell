@@ -24,7 +24,7 @@ pub enum BlueprintEditKind {
     },
     ExtractFunction {
         nodes: Vec<NodeId>,
-        name: String,
+        name: Option<String>,
         task: bool,
         pure: bool,
     },
@@ -182,7 +182,9 @@ impl BlueprintAuthorPlan {
                             .collect(),
                     ),
                 );
-                arguments.insert(name("behavior.name"), SemanticValue::Text(label));
+                if let Some(label) = label {
+                    arguments.insert(name("behavior.name"), SemanticValue::Text(label));
+                }
                 arguments.insert(name("behavior.task"), SemanticValue::Bool(task));
                 arguments.insert(name("behavior.pure"), SemanticValue::Bool(pure));
                 (graph_ref(), "behavior.function_extract", "提取蓝图函数")

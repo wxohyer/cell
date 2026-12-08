@@ -278,6 +278,94 @@ impl Host for TestHost {
 }
 
 #[test]
+fn automatic_extraction_names_survive_consecutive_author_commands() {
+    use blueprint_editor::author_commands::{BlueprintAuthorPlan, BlueprintEditKind};
+    use blueprint_editor::{
+        BlueprintEditor, StandaloneBehaviorHost, behavior::apply_behavior_request,
+    };
+
+    let mut f = Fixture::new();
+    let first = f.add(T::Float, Some(NodeProperty::Float(1.)));
+    let second = f.add(T::Float, Some(NodeProperty::Float(2.)));
+    let sum = f.add(T::Add, None);
+    f.wire(first, "value", sum, "a");
+    f.wire(second, "value", sum, "b");
+    let asset = db::AssetId::from_raw(f.owner.resource);
+    let graph = GraphTarget::Definition {
+        definition: f.def.id,
+        graph: f.graph,
+    };
+    let mut body = EmbeddedBehavior {
+        definition: f.def,
+        slot: BehaviorSlot::default(),
+    };
+    for (revision, (node, expected_name)) in [(first, "新函数"), (second, "新函数 2")]
+        .into_iter()
+        .enumerate()
+    {
+        let editor =
+            BlueprintEditor::from_graph_data(body.definition.graph(f.graph).unwrap()).unwrap();
+        let plan = BlueprintAuthorPlan::from_kind_for_graph(
+            asset,
+            graph,
+            &editor,
+            BlueprintEditKind::ExtractFunction {
+                nodes: vec![node],
+                name: None,
+                task: false,
+                pure: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let command = cell_semantics::SemanticActionRequest {
+            request_id: f.ids.generate(),
+            target: plan.target,
+            operation: plan.operation.parse().unwrap(),
+            arguments: plan.arguments,
+            expected_revision: Some(revision as u64),
+            dry_run: false,
+        };
+        if revision == 1 {
+            let mut duplicate = command.clone();
+            duplicate.arguments.insert(
+                "behavior.name".parse().unwrap(),
+                cell_semantics::SemanticValue::Text("新函数".into()),
+            );
+            assert!(
+                apply_behavior_request(
+                    asset.into_raw(),
+                    revision as u64,
+                    Some(&body),
+                    &duplicate,
+                    &StandaloneBehaviorHost,
+                )
+                .is_err()
+            );
+        }
+        body = apply_behavior_request(
+            asset.into_raw(),
+            revision as u64,
+            Some(&body),
+            &command,
+            &StandaloneBehaviorHost,
+        )
+        .unwrap()
+        .behavior
+        .unwrap();
+        let interface = body.definition.interfaces.last().unwrap();
+        assert_eq!(interface.name, expected_name);
+        let extracted = body
+            .definition
+            .graphs
+            .iter()
+            .find(|graph| Some(graph.id) == interface.graph)
+            .unwrap();
+        assert_eq!(extracted.name, expected_name);
+    }
+}
+
+#[test]
 fn pure_boundary_parameters_and_fanout_execute_identically_and_move_ids() {
     let mut f = Fixture::new();
     let a = f.add(T::Float, Some(NodeProperty::Float(3.)));

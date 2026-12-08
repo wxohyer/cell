@@ -13,12 +13,6 @@ impl CellEditor {
             || !input.frozen.assets.get(&input.frozen.root).is_some_and(|asset| {
                 asset.kind == db::AssetKind::Blueprint
             })
-            // A trial with visual runtime resources still needs its host surface.
-            || input.frozen.assets.values().any(|asset| match &asset.kind {
-                db::AssetKind::Scene | db::AssetKind::Prefab => true,
-                db::AssetKind::Custom(kind) => kind == "ui",
-                _ => false,
-            })
         {
             return Ok(None);
         }
@@ -46,20 +40,86 @@ impl CellEditor {
             None,
             "图试跑 · 只读".into(),
         );
-        document.views.set_edit_context(None, true, false);
+        document.views.configure_graph_trial();
         document.views.sync_input_event_icons(&definition);
+        // A bound resource can be mounted later by a handler. Keep its real host
+        // available for the whole trial, even while no visual instance is mounted.
+        let visual = input.frozen.assets.values().any(|asset| match &asset.kind {
+            db::AssetKind::Scene | db::AssetKind::Prefab => true,
+            db::AssetKind::Custom(kind) => kind == "ui",
+            _ => false,
+        });
+        let alternate_view = visual.then(|| {
+            crate::application_run_surface::ApplicationRunSurface::widget(
+                self.application_run_ui.shared.clone(),
+            )
+        });
         Ok(Some((
             canvas,
             GraphTrialCanvas {
                 views: document.views,
                 source,
                 graph: graph.id,
+                alternate_view,
                 last_trace: None,
                 input_focus_generation: None,
                 pointer_click: Default::default(),
                 auxiliary: Vec::new(),
             },
         )))
+    }
+
+    pub(super) fn set_graph_trial_canvas_visible(
+        &mut self,
+        show_canvas: bool,
+    ) -> Result<(), String> {
+        use crate::application_run_surface::ApplicationRunSurface;
+
+        let showing_canvas = self.application_run_ui.graph_trial_canvas_visible();
+        let canvas = self
+            .application_run_ui
+            .graph_trial_canvas
+            .as_mut()
+            .ok_or("当前没有图试跑")?;
+        if showing_canvas == show_canvas {
+            return Ok(());
+        }
+        if canvas.alternate_view.is_none() {
+            return Err("图试跑没有可切换的画面".into());
+        }
+        let scene = self.declarative.runtime_mut().scene_mut();
+        if showing_canvas {
+            canvas.views.cancel_input_drafts(scene);
+        } else if let Some(view) = self.application_run_ui.view {
+            scene.with_widget_mut_preserving_structure(view, |widget| {
+                if let Some(surface) = widget.as_any_mut().downcast_mut::<ApplicationRunSurface>() {
+                    surface.retire_input();
+                }
+            });
+        }
+        let view = scene
+            .with_widget_mut(self.ids.workbench, |widget| {
+                let workbench = widget.as_any_mut().downcast_mut::<Workbench>()?;
+                if !workbench.has_exclusive_body() {
+                    return None;
+                }
+                let next = canvas.alternate_view.take()?;
+                let id = next.id();
+                canvas.alternate_view = workbench.set_exclusive_body(Some(next));
+                Some(id)
+            })
+            .flatten()
+            .ok_or("图试跑没有可切换的画面")?;
+        canvas.pointer_click.cancel();
+        canvas.input_focus_generation = None;
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.run.blueprint_input_parts().1.retire();
+            live.surface_visible = false; // The next layout admits the newly visible host.
+        }
+        self.application_run_ui.view = Some(view);
+        self.declarative.runtime_mut().focus_widget(view);
+        self.application_run_ui.request_runtime_progress();
+        Ok(())
     }
 
     pub(super) fn remember_graph_trial_auxiliary(

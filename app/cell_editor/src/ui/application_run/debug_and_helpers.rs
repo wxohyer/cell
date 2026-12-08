@@ -180,7 +180,9 @@ impl CellEditor {
                 .shared
                 .borrow()
                 .as_ref()
-                .is_some_and(|live| live.surface_visible)
+                .is_some_and(|live| {
+                    live.surface_visible || self.application_run_ui.graph_trial_canvas_visible()
+                })
     }
 }
 

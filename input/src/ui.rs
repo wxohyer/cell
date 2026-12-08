@@ -119,6 +119,8 @@ pub struct UiInputEvent {
     pub kind: UiInputEventKind,
     /// Binding identity for a platform key, including keys translated to UI commands.
     pub key_binding: Option<UiKeyBinding>,
+    /// A host action claimed this mouse edge. Widgets still receive the pointer event.
+    pub pointer_binding_consumed: bool,
     pub pointer_position: Option<Vec2>,
     pub pointer_down: bool,
     pub secondary_pointer_down: bool,
@@ -405,13 +407,21 @@ impl UiInputCollector {
     }
 
     fn emit(&mut self, kind: UiInputEventKind) {
-        self.emit_with_binding(kind, None);
+        self.events.push(self.event(kind));
     }
 
     fn emit_with_binding(&mut self, kind: UiInputEventKind, key_binding: Option<UiKeyBinding>) {
         self.events.push(UiInputEvent {
-            kind,
             key_binding,
+            ..self.event(kind)
+        });
+    }
+
+    fn event(&self, kind: UiInputEventKind) -> UiInputEvent {
+        UiInputEvent {
+            kind,
+            key_binding: None,
+            pointer_binding_consumed: false,
             pointer_position: self.pointer_position,
             pointer_down: self.pointer_down,
             secondary_pointer_down: self.secondary_pointer_down,
@@ -421,8 +431,9 @@ impl UiInputCollector {
                 alt: self.modifiers.alt_key(),
                 command: self.modifiers.super_key(),
             },
-        });
+        }
     }
+
     pub fn pointer_moved(&mut self, position: Vec2) {
         self.pointer_position = Some(position);
         self.pointer_left = false;
@@ -436,45 +447,43 @@ impl UiInputCollector {
     }
 
     pub fn primary_pressed(&mut self) {
-        self.pointer_pressed = true;
-        self.pointer_down = true;
-        self.emit(UiInputEventKind::PointerButton {
-            button: UiPointerButton::Primary,
-            pressed: true,
-        });
+        self.pointer_button(UiPointerButton::Primary, true, false);
     }
 
     pub fn primary_released(&mut self) {
-        self.pointer_released = true;
-        self.pointer_down = false;
-        self.emit(UiInputEventKind::PointerButton {
-            button: UiPointerButton::Primary,
-            pressed: false,
-        });
+        self.pointer_button(UiPointerButton::Primary, false, false);
     }
 
     pub fn secondary_pressed(&mut self) {
-        self.secondary_pointer_pressed = true;
-        self.secondary_pointer_down = true;
-        self.emit(UiInputEventKind::PointerButton {
-            button: UiPointerButton::Secondary,
-            pressed: true,
-        });
+        self.pointer_button(UiPointerButton::Secondary, true, false);
     }
 
     pub fn secondary_released(&mut self) {
-        self.secondary_pointer_released = true;
-        self.secondary_pointer_down = false;
-        self.emit(UiInputEventKind::PointerButton {
-            button: UiPointerButton::Secondary,
-            pressed: false,
-        });
+        self.pointer_button(UiPointerButton::Secondary, false, false);
     }
 
     pub fn middle_button(&mut self, pressed: bool) {
-        self.emit(UiInputEventKind::PointerButton {
-            button: UiPointerButton::Middle,
-            pressed,
+        self.pointer_button(UiPointerButton::Middle, pressed, false);
+    }
+
+    /// Collect an ordered mouse edge together with the host action's disposition.
+    pub fn pointer_button(&mut self, button: UiPointerButton, pressed: bool, host_consumed: bool) {
+        match button {
+            UiPointerButton::Primary => {
+                self.pointer_pressed |= pressed;
+                self.pointer_released |= !pressed;
+                self.pointer_down = pressed;
+            }
+            UiPointerButton::Secondary => {
+                self.secondary_pointer_pressed |= pressed;
+                self.secondary_pointer_released |= !pressed;
+                self.secondary_pointer_down = pressed;
+            }
+            UiPointerButton::Middle => {}
+        }
+        self.events.push(UiInputEvent {
+            pointer_binding_consumed: host_consumed,
+            ..self.event(UiInputEventKind::PointerButton { button, pressed })
         });
     }
 

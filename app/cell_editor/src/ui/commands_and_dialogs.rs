@@ -949,6 +949,7 @@ impl CellEditor {
             workbench.set_panel_maximized(maximized);
             workbench.set_region_visible(WorkbenchRegion::Panel, !collapsed);
         });
+        self.capture_workbench_layout_baseline();
     }
 
     pub(super) fn set_project_panel_collapsed(&mut self, collapsed: bool) {

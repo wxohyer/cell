@@ -485,6 +485,7 @@ impl CellEditor {
             && canvas.graph == location.graph
         {
             let views = canvas.views.clone();
+            self.set_graph_trial_canvas_visible(true)?;
             self.close_previous_pause_modal();
             self.blueprint_navigation.debugger_pause = Some(PauseNavigation {
                 proof,

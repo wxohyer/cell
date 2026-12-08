@@ -29,7 +29,7 @@ pub(super) struct OrganizationControls {
 }
 impl OrganizationControls {
     fn is_needed(state: &State) -> bool {
-        state.context.is_some()
+        (state.context.is_some() || state.read_only && state.group_scope.is_some())
             && !state.busy
             && state.organization_properties.is_none()
             && (state.organization_layout.is_some() || state.group_scope.is_some())
@@ -131,7 +131,7 @@ pub(super) enum OrganizationIntent {
     RouteName(WireRoute),
     Extract {
         nodes: Vec<NodeId>,
-        name: String,
+        name: Option<String>,
         task: bool,
         pure: bool,
     },
@@ -148,9 +148,9 @@ pub(super) struct OrganizationMenuLease {
 /// 组织按钮的冻结目标集合与几何租约，防止迟到控件动作改用新选择。
 #[derive(Clone)]
 pub(super) struct OrganizationControlLease {
-    context: BlueprintEditContext,
     scope: Option<PresentationId>,
-    geometry: CanvasGeometry,
+    // Frozen canvases have no author geometry and can only navigate to a parent group.
+    geometry: Option<CanvasGeometry>,
     layout_generation: u64,
     ids: std::collections::BTreeMap<&'static str, WidgetId>,
 }
@@ -236,8 +236,10 @@ impl State {
                     || self.pending_wire.is_some()
                     || !self.edits.is_empty()
                     || nodes.is_empty()
-                    || name.trim().is_empty()
-                    || name.len() > blueprint_editor::organization::MAX_ORGANIZATION_TEXT
+                    || name.as_deref().is_some_and(|label| {
+                        label.trim().is_empty()
+                            || label.len() > blueprint_editor::organization::MAX_ORGANIZATION_TEXT
+                    })
                 {
                     return false;
                 }
@@ -271,24 +273,26 @@ impl State {
                 self.epoch = self.epoch.wrapping_add(1);
                 true
             }
-            OrganizationIntent::Leave => {
-                let Some(group) = self
-                    .group_scope
-                    .and_then(|id| self.document.as_ref()?.presentation.groups.get(&id))
-                else {
-                    return false;
-                };
-                let parent = group.parent;
-                self.cancel_layout_preview();
-                self.group_scope = parent;
-                self.selected_presentation = None;
-                self.select_target(None, editor_input::SelectionIntent::Replace);
-                self.geometry = None;
-                self.organization_controls = None;
-                self.epoch = self.epoch.wrapping_add(1);
-                true
-            }
+            OrganizationIntent::Leave => self.leave_group(),
         }
+    }
+
+    fn leave_group(&mut self) -> bool {
+        let Some(group) = self
+            .group_scope
+            .and_then(|id| self.document.as_ref()?.presentation.groups.get(&id))
+        else {
+            return false;
+        };
+        let parent = group.parent;
+        self.cancel_layout_preview();
+        self.group_scope = parent;
+        self.selected_presentation = None;
+        self.select_target(None, editor_input::SelectionIntent::Replace);
+        self.geometry = None;
+        self.organization_controls = None;
+        self.epoch = self.epoch.wrapping_add(1);
+        true
     }
 }
 
@@ -305,7 +309,7 @@ impl BlueprintViews {
             context,
             OrganizationIntent::Extract {
                 nodes,
-                name,
+                name: Some(name),
                 task,
                 pure,
             },
@@ -423,13 +427,14 @@ impl BlueprintViews {
         let Some((&key, _)) = lease.ids.iter().find(|(_, id)| **id == action.source) else {
             return false;
         };
-        if state.context != Some(lease.context)
-            || state.geometry != Some(lease.geometry)
-            || state.group_scope != lease.scope
-        {
+        if let Some(geometry) = lease.geometry {
+            if state.context != Some(geometry.context) || state.geometry != Some(geometry) {
+                return false;
+            }
+        } else if key != "org-back" || !state.read_only || state.context.is_some() {
             return false;
         }
-        if action.kind != UiActionKind::Activated || state.busy {
+        if state.group_scope != lease.scope || action.kind != UiActionKind::Activated || state.busy {
             return false;
         }
         match key {
@@ -446,7 +451,7 @@ impl BlueprintViews {
                 state.cancel_layout_preview();
             }
             "org-back" => {
-                state.apply_organization_intent(lease.context, OrganizationIntent::Leave);
+                state.leave_group();
             }
             _ => {}
         }
@@ -766,7 +771,8 @@ impl View {
             return;
         }
         let state = self.state.borrow();
-        if self.presented_group_scope != state.group_scope {
+        let scope_changed = self.presented_group_scope != state.group_scope;
+        if scope_changed {
             self.presented_group_scope = state.group_scope;
             self.fitted.set(None);
             self.pan = Vec2::ZERO;
@@ -787,7 +793,9 @@ impl View {
             .context
             .map(BlueprintEditContext::view_key)
             .or(state.graph_owner);
-        if self.organization_controls.view_key != view_key {
+        if self.organization_controls.view_key != view_key
+            || (scope_changed && state.read_only && state.context.is_none())
+        {
             self.organization_controls =
                 OrganizationControls::new(state.context, &self.event_once_theme);
         }
@@ -807,34 +815,33 @@ impl View {
             return;
         }
         let mut state = self.state.borrow_mut();
-        state.organization_controls = state
-            .geometry
-            .filter(|g| {
-                self.organization_controls.visible
-                    && Some(g.context) == self.organization_controls.context
-            })
-            .map(|geometry| {
-                let mut ids = std::collections::BTreeMap::new();
-                let mut add = |key| {
-                    if let Some(id) = self.organization_controls.template.id(key) {
-                        ids.insert(key, id);
-                    }
-                };
-                if state.organization_layout.is_some() {
-                    add("org-layout-confirm");
-                    add("org-layout-cancel");
+        let geometry = state.geometry.filter(|geometry| {
+            geometry.widget == self.id
+                && Some(geometry.context) == self.organization_controls.context
+        });
+        let frozen_group = state.read_only && state.context.is_none() && state.group_scope.is_some();
+        let visible = self.organization_controls.visible && (geometry.is_some() || frozen_group);
+        state.organization_controls = visible.then(|| {
+            let mut ids = std::collections::BTreeMap::new();
+            let mut add = |key| {
+                if let Some(id) = self.organization_controls.template.id(key) {
+                    ids.insert(key, id);
                 }
-                if state.group_scope.is_some() {
-                    add("org-back");
-                }
-                OrganizationControlLease {
-                    context: geometry.context,
-                    scope: state.group_scope,
-                    geometry,
-                    layout_generation: state.organization_layout_generation,
-                    ids,
-                }
-            });
+            };
+            if geometry.is_some() && state.organization_layout.is_some() {
+                add("org-layout-confirm");
+                add("org-layout-cancel");
+            }
+            if state.group_scope.is_some() {
+                add("org-back");
+            }
+            OrganizationControlLease {
+                scope: state.group_scope,
+                geometry,
+                layout_generation: state.organization_layout_generation,
+                ids,
+            }
+        });
     }
     pub(super) fn organization_menu_valid(&self) -> bool {
         let state = self.state.borrow();
@@ -985,7 +992,7 @@ impl View {
                 writable && extraction.is_some(),
                 OrganizationIntent::Extract {
                     nodes: extraction.clone().unwrap_or_default(),
-                    name: "新函数".into(),
+                    name: None,
                     task,
                     pure,
                 },

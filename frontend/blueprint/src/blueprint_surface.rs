@@ -115,6 +115,7 @@ struct State {
     debug: DebugProjection,
     debug_menu: Option<DebugMenuLease>,
     debug_canvas: Option<WidgetId>,
+    graph_trial: bool,
     organization_properties: Option<OrganizationPropertiesDraft>,
     organization_properties_generation: u64,
     organization_properties_lease: Option<OrganizationPropertiesLease>,

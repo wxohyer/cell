@@ -369,25 +369,19 @@ impl InputManager {
                 self.ui.pointer_left();
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if *button == MouseButton::Left {
-                    if *state == ElementState::Pressed {
-                        self.ui.primary_pressed();
-                    } else {
-                        self.ui.primary_released();
-                    }
-                } else if *button == MouseButton::Right {
-                    if *state == ElementState::Pressed {
-                        self.ui.secondary_pressed();
-                    } else {
-                        self.ui.secondary_released();
-                    }
-                } else if *button == MouseButton::Middle {
-                    self.ui.middle_button(*state == ElementState::Pressed);
-                }
-                return self.handle_input_event(InputEvent::MouseButton {
+                let consumed = self.handle_input_event(InputEvent::MouseButton {
                     button: *button,
                     state: *state,
                 });
+                let button = match button {
+                    MouseButton::Left => crate::UiPointerButton::Primary,
+                    MouseButton::Right => crate::UiPointerButton::Secondary,
+                    MouseButton::Middle => crate::UiPointerButton::Middle,
+                    _ => return consumed,
+                };
+                self.ui
+                    .pointer_button(button, *state == ElementState::Pressed, consumed);
+                return consumed;
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (delta, unit) = normalize_scroll_delta(delta, self.pointer_scale_factor);

@@ -365,15 +365,31 @@ impl ProjectController {
         Some(session.clone())
     }
 
-    pub(crate) fn queue_workbench_layout(&mut self, bytes: Vec<u8>) -> Result<(), String> {
-        let Some(session) = self.workbench_layout_source() else {
-            return Ok(());
-        };
-        self.browser_state_writer
+    pub(crate) fn queue_workbench_layout(&mut self, bytes: Vec<u8>) -> Result<u64, String> {
+        let session = self
+            .workbench_layout_source()
+            .ok_or("项目布局会话不可用")?;
+        let generation = self
+            .browser_state_writer
             .queue_project_preference(session, WORKBENCH_LAYOUT_KEY, bytes)
             .map_err(|error| error.to_string())?;
+        self.pending_layout_write = Some(generation);
+        self.layout_write_completion = None;
         self.browser_state_poll_pending = true;
-        Ok(())
+        Ok(generation)
+    }
+
+    pub(crate) fn take_workbench_layout_completion(&mut self) -> Option<(u64, bool)> {
+        if self.pending_layout_write.is_some() {
+            self.collect_browser_state_completions();
+        }
+        self.layout_write_completion.take()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn flush_workspace_preferences_for_close(&self) -> bool {
+        self.browser_state_writer
+            .flush_blocking(Duration::from_secs(2))
     }
 
     pub(crate) fn request_workspace_preference_flush(&self) {

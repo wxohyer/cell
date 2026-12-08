@@ -142,10 +142,10 @@ pub(super) const RAW_ACTIONS: &[ActionSource<'static>] = &[
             ParameterSource {
                 name: "behavior.name",
                 label: "函数名",
-                description: None,
+                description: Some("省略时从当前图与接口名称中选择可用的默认名。"),
                 schema: ValueSchemaSource {
                     kind: Some(SemanticValueKind::Text),
-                    required: true,
+                    required: false,
                     minimum: None,
                     maximum: None,
                     allowed: &EMPTY_ALLOWED,

@@ -21,6 +21,9 @@ impl Widget for View {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.organization_layout_pending() {
+            return eui::WidgetInvalidation::Layout;
+        }
         let dirty = self.dirty
             || self.painted.get() != self.state.borrow().epoch
             || (matches!(self.kind, Kind::Canvas)
@@ -399,15 +402,6 @@ impl Widget for View {
                 r.draw_icon(&icon, rect, tint);
             }
         } else {
-            r.draw_rect(
-                Rect::from_min_max(
-                    self.bounds.min,
-                    self.bounds.min
-                        + Vec2::new(self.bounds.width(), self.organization_controls.height()),
-                ),
-                Some(Color32::from_rgba_unmultiplied(24, 30, 37, 235)),
-                None,
-            );
             self.organization_controls.render(r);
             self.draw_organization_properties_controls(r);
         }
@@ -505,6 +499,9 @@ impl Widget for View {
             ctx.release_pointer();
         }
         let was_gesture = self.gesture.is_some();
+        if self.organization_layout_pending() {
+            ctx.request_layout();
+        }
         self.cancel_stale();
         if self.node_search.visible() && ctx.target() != self.id {
             return;
@@ -623,12 +620,24 @@ impl Widget for View {
             return;
         };
         if editor_input::is_key_event(event) {
+            if matches!(self.kind, Kind::Canvas)
+                && self.state.borrow().organization_layout.is_some()
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
+            {
+                let mut state = self.state.borrow_mut();
+                if state.operation_reason("blueprint.organize").is_none() {
+                    state.confirm_layout_preview();
+                }
+                ctx.request_layout();
+                ctx.stop_propagation();
+                return;
+            }
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 ctx.set_cursor_icon(eui::CursorIcon::Default);
                 self.cancel_pointer_intents(true);
                 self.cancel_organization_point();
                 self.cancel_organization_region(false);
-                self.state.borrow_mut().organization_layout = None;
+                self.state.borrow_mut().cancel_layout_preview();
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -1386,18 +1395,16 @@ impl Widget for View {
                     .is_some_and(|drag| !drag.released),
             layout_support: eui::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.node_search.visible()
-            || self.released_fusion.is_some()
-            || self.pin_hover.needs_frame()
-            || (matches!(self.kind, Kind::Canvas)
-                && self
-                    .state
-                    .borrow()
-                    .requested_zoom
-                    .is_some_and(|request| request.geometry.widget == self.id))
-    
-},
+                self.node_search.visible()
+                    || self.released_fusion.is_some()
+                    || self.pin_hover.needs_frame()
+                    || (matches!(self.kind, Kind::Canvas)
+                        && self
+                            .state
+                            .borrow()
+                            .requested_zoom
+                            .is_some_and(|request| request.geometry.widget == self.id))
+            },
             ..eui::WidgetPolicy::DEFAULT
         }
     }

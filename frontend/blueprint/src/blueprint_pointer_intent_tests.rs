@@ -318,9 +318,7 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
     let (views, mut runtime, graph, a, _, _) = fixture();
     let g = views.canvas_geometry().unwrap();
     let mut input = UiInputCollector::default();
-    input.pointer_moved(
-        g.bounds.min + Vec2::new(4., view(&runtime).organization_controls.height() + 4.),
-    );
+    input.pointer_moved(g.bounds.min + Vec2::splat(4.));
     input.primary_pressed();
     frame(&mut runtime, &mut input);
     input.pointer_moved(g.bounds.max - Vec2::splat(4.));

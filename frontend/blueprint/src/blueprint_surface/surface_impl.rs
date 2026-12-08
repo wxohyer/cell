@@ -32,12 +32,12 @@ impl eui::BoundedSemanticsWidget for View {
 
 impl eui::WidgetSurface for View {
     fn arrange_in_slot(&mut self, rect: Rect) {
-        self.organization_controls.arrange(rect);
         self.sync_graph_navigation();
         if self.bounds != rect {
             self.bounds = rect;
             self.dirty = true;
         }
+        self.sync_organization_controls();
         self.arrange_field();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
@@ -93,4 +93,3 @@ impl eui::WidgetSurface for View {
         }
     }
 }
-

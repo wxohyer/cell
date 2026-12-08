@@ -123,7 +123,7 @@ mod debug_projection_tests {
     }
 
     #[test]
-    fn focus_node_centers_below_fixed_canvas_toolbar() {
+    fn focus_node_centers_in_the_full_canvas() {
         let (views, view, node, _) = fixture();
         let id = view.id;
         let mut scene = eui::UiScene::new(view);
@@ -136,12 +136,12 @@ mod debug_projection_tests {
                 let document = state.document.as_ref().unwrap();
                 let (origin, scale) = view.transform(document);
                 let rect = view.node_rect(document.node(node).unwrap(), origin, scale);
-                let top = view.bounds.min.y + view.canvas_toolbar_offset().y;
+                let top = view.bounds.min.y;
                 let expected = (top + view.bounds.max.y) * 0.5;
                 assert!(((rect.min.y + rect.max.y) * 0.5 - expected).abs() < 0.01);
                 assert!(
                     rect.min.y >= top,
-                    "focused node header must not hide behind the toolbar"
+                    "focused node header must be inside the canvas"
                 );
             })
             .unwrap();
@@ -150,9 +150,9 @@ mod debug_projection_tests {
 
 #[cfg(test)]
 mod tests {
-    use eui::WidgetExt;
     use super::*;
     use eui::PointerEventKind;
+    use eui::WidgetExt;
     #[test]
     fn late_author_epoch_after_paint_survives_mark_clean_without_layout() {
         let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
@@ -2117,8 +2117,7 @@ mod tests {
         let (origin, scale) = view.transform(&graph);
         let node = graph.node(second).unwrap();
         let projected = origin + (node.position + node.size * 0.5) * scale;
-        let visible_center =
-            (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+        let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
         assert!((projected - visible_center).length() < 0.001);
         assert_eq!(views.take_actions(), vec![Some(second)]);
         assert!(views.take_edit_actions().is_empty());

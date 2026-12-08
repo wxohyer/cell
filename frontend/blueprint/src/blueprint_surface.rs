@@ -124,7 +124,6 @@ struct State {
     organization_point_draft: bool,
     group_scope: Option<blueprint_editor::PresentationId>,
     selected_presentation: Option<blueprint_editor::PresentationId>,
-    organization_title: String,
     organization_controls: Option<OrganizationControlLease>,
     organization_menu: Option<OrganizationMenuLease>,
     document: Option<Arc<BlueprintEditor>>,

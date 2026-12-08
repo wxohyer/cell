@@ -509,7 +509,7 @@ fn key_event_modifiers_show_author_values_and_confirm_one_checkbox_edit() {
 fn collapse_headers_keep_the_native_layout_and_skip_closed_field_subscriptions() {
     let (views, mut ui, mut rows, graph, node, mut context) = fixture_for(NodeTemplate::Float);
     let palette = ui.theme().palette;
-    for (index, group) in rows.group_controls.into_iter().enumerate() {
+    for group in rows.group_controls {
         let style = ui
             .runtime()
             .scene()
@@ -521,17 +521,10 @@ fn collapse_headers_keep_the_native_layout_and_skip_closed_field_subscriptions()
                     .style()
             })
             .unwrap();
-        let advanced = index == ADVANCED_GROUP;
-        assert_eq!(style.header_height, if advanced { 28. } else { 30. });
+        assert_eq!(style.header_height, 30.);
+        assert_eq!(style.header_padding, Vec2::new(10., 6.));
         assert_eq!(style.header_background, palette.field);
-        assert_eq!(
-            style.header_hover_background,
-            if advanced {
-                palette.surface
-            } else {
-                palette.elevated
-            }
-        );
+        assert_eq!(style.header_hover_background, palette.elevated);
         assert_eq!(
             style.body_background,
             math::Color32::from_rgba_unmultiplied(0, 0, 0, 0)

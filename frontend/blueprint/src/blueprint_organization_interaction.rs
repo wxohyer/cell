@@ -104,9 +104,22 @@ impl State {
         }
     }
     pub(crate) fn cancel_layout_preview(&mut self) {
-        self.organization_layout = None;
+        if self.organization_layout.take().is_none() {
+            return;
+        }
         self.organization_layout_generation = self.organization_layout_generation.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
+    }
+    pub(crate) fn confirm_layout_preview(&mut self) -> bool {
+        let Some(preview) = self.organization_layout.take() else {
+            return false;
+        };
+        if !self.queue_organization(preview.context, preview.operation.clone()) {
+            self.organization_layout = Some(preview);
+            return false;
+        }
+        self.organization_layout_generation = self.organization_layout_generation.wrapping_add(1);
+        true
     }
     pub(crate) fn refresh_layout_basis(
         &mut self,
@@ -147,16 +160,7 @@ impl BlueprintViews {
         self.state.borrow_mut().cancel_layout_preview();
     }
     pub fn confirm_organization_preview(&self) -> bool {
-        let mut state = self.state.borrow_mut();
-        let Some(preview) = state.organization_layout.take() else {
-            return false;
-        };
-        if !state.queue_organization(preview.context, preview.operation.clone()) {
-            state.organization_layout = Some(preview);
-            return false;
-        }
-        state.organization_layout_generation = state.organization_layout_generation.wrapping_add(1);
-        true
+        self.state.borrow_mut().confirm_layout_preview()
     }
 }
 impl View {

@@ -1,25 +1,35 @@
 <VBox padding="12" spacing="8">
   <Label id="org-props-title" text="区块属性"/>
   <HBox padding="0" spacing="8">
-    <Label text="宽"/>
-    <TextInput id="org-props-width" width="100" height="30"/>
-    <Label text="高"/>
-    <TextInput id="org-props-height" width="100" height="30"/>
+    <Label text="名称"/>
+    <TextInput id="org-props-name" width="230" height="30"/>
   </HBox>
-  <Label text="注释颜色 · RGBA 0–1（组仅编辑尺寸）"/>
-  <ColorPicker id="org-props-color"/>
-  <HBox padding="0" spacing="4">
-    <Label text="R"/>
-    <TextInput id="org-props-r" width="52" height="30"/>
-    <Label text="G"/>
-    <TextInput id="org-props-g" width="52" height="30"/>
-  </HBox>
-  <HBox padding="0" spacing="4">
-    <Label text="B"/>
-    <TextInput id="org-props-b" width="52" height="30"/>
-    <Label text="A"/>
-    <TextInput id="org-props-a" width="52" height="30"/>
-  </HBox>
+  <Visibility id="org-props-size" state="visible">
+    <HBox padding="0" spacing="8">
+      <Label text="宽"/>
+      <TextInput id="org-props-width" width="100" height="30"/>
+      <Label text="高"/>
+      <TextInput id="org-props-height" width="100" height="30"/>
+    </HBox>
+  </Visibility>
+  <Visibility id="org-props-comment-color" state="visible">
+    <VBox padding="0" spacing="8">
+      <Label text="注释颜色 · RGBA 0–1"/>
+      <ColorPicker id="org-props-color"/>
+      <HBox padding="0" spacing="4">
+        <Label text="R"/>
+        <TextInput id="org-props-r" width="52" height="30"/>
+        <Label text="G"/>
+        <TextInput id="org-props-g" width="52" height="30"/>
+      </HBox>
+      <HBox padding="0" spacing="4">
+        <Label text="B"/>
+        <TextInput id="org-props-b" width="52" height="30"/>
+        <Label text="A"/>
+        <TextInput id="org-props-a" width="52" height="30"/>
+      </HBox>
+    </VBox>
+  </Visibility>
   <Label id="org-props-error" text=""/>
   <HBox padding="0" spacing="8">
     <Button id="org-props-apply" text="确认属性"/>

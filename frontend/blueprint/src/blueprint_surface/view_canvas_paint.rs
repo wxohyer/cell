@@ -363,14 +363,6 @@ impl View {
         }
         icons
     }
-    /// 固定屏幕尺寸的界面装饰不属于可缩放图相机。
-    pub(super) fn canvas_toolbar_offset(&self) -> Vec2 {
-        if matches!(self.kind, Kind::Canvas) {
-            Vec2::new(0., self.organization_controls.height())
-        } else {
-            Vec2::ZERO
-        }
-    }
     pub(super) fn transform(&self, d: &BlueprintEditor) -> (Vec2, f32) {
         if let Some(
             Gesture::Node {
@@ -392,12 +384,11 @@ impl View {
             return (*origin, *scale);
         }
         let size = self.bounds.size();
-        let toolbar = self.canvas_toolbar_offset();
         if let Some((origin, scale, fitted_size)) = self.fitted.get()
             && size == fitted_size
         {
             return (
-                self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+                self.bounds.min + origin * self.zoom + self.pan,
                 scale * self.zoom,
             );
         }
@@ -462,15 +453,15 @@ impl View {
                     max.y = max.y.max(rect.max.y);
                 }
             }
-            // 在首节点上方预留足够图空间开始框选，两种测试缩放下都不能命中真实工具栏子控件。
-            let top = toolbar.y + 32.;
+            // 在首节点上方预留图空间开始框选。
+            let top = 32.;
             let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
                 .min((size.y - top - 40.).max(1.) / (max.y - min.y).max(1.))
                 .clamp(0.05, 1.);
             (Vec2::new(32., top) - min * scale, scale)
         };
         (
-            self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+            self.bounds.min + origin * self.zoom + self.pan,
             scale * self.zoom,
         )
     }
@@ -496,6 +487,7 @@ impl View {
         theme: eui::MotionTheme,
     ) -> eui::WidgetUpdate {
         let popup_was_open = self.node_search.visible();
+        let organization_layout_pending = self.organization_layout_pending();
         self.cancel_stale();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
@@ -514,7 +506,8 @@ impl View {
             self.dirty = true;
         }
         eui::WidgetUpdate {
-            layout_requested: popup_was_open && !self.node_search.visible(),
+            layout_requested: popup_was_open && !self.node_search.visible()
+                || organization_layout_pending,
             ..Default::default()
         }
     }

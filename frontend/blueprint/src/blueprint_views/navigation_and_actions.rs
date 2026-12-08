@@ -230,17 +230,20 @@ impl BlueprintViews {
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
-            if scene
-                .with_widget(id, |widget| widget.is_dirty())
-                .unwrap_or(false)
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
-                        // Host 可在处理动作后、下一输入/更新前立即绘制；现在投影排队视图意图，避免绘制在尚未应用时清理其代际。
-                        view.apply_requested_zoom();
-                        view.cancel_stale();
-                    }
-                });
+            let Some(invalidation) = scene.with_widget(id, |widget| widget.invalidation()) else {
+                continue;
+            };
+            let sync = |widget: &mut dyn Widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    // Host 可在处理动作后立即绘制；先投影已排队的视图意图。
+                    view.apply_requested_zoom();
+                    view.cancel_stale();
+                }
+            };
+            if invalidation.needs_layout() {
+                scene.with_widget_mut(id, sync);
+            } else if invalidation != eui::WidgetInvalidation::Clean {
+                scene.with_widget_mut_preserving_structure(id, sync);
             }
         }
     }
@@ -308,8 +311,7 @@ impl BlueprintViews {
                 view.state.borrow_mut().group_scope = scope;
                 view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
-                let visible_center =
-                    (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+                let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
                 view.pan += visible_center - (origin + center * scale);
                 view.dirty = true;
                 focused = true;

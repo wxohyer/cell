@@ -106,8 +106,11 @@ fn activate(scene: &mut eui::UiScene, views: &BlueprintViews, key: &str) {
 }
 
 #[test]
-fn retained_toolbar_queues_one_organization_without_writing_the_projection() {
+fn layout_controls_are_only_present_for_a_preview_and_queue_one_organization() {
     let (views, mut scene, nodes) = fixture();
+    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+    assert!(!view.organization_controls.visible);
+    assert!(views.state.borrow().organization_controls.is_none());
     let before = views
         .state
         .borrow()
@@ -116,15 +119,45 @@ fn retained_toolbar_queues_one_organization_without_writing_the_projection() {
         .unwrap()
         .to_graph_data()
         .unwrap();
-    activate(&mut scene, &views, "org-align");
+    let context = views.state.borrow().context.unwrap();
+    {
+        let mut state = views.state.borrow_mut();
+        state.availability = Some(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            ..Default::default()
+        });
+        assert!(state.operation_reason("blueprint.organize").is_some());
+        assert!(state.apply_organization_intent(
+            context,
+            OrganizationIntent::Preview(OrganizationOperation::AutoArrange {
+                nodes: nodes.clone(),
+                axis: OrganizationAxis::Horizontal,
+                spacing: [100., 60.],
+            }),
+        ));
+    }
+    views.invalidate_changed_views(&mut scene);
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+    activate(&mut scene, &views, "org-layout-cancel");
+    assert!(views.take_edit_actions().is_empty());
+    assert!(views.state.borrow().organization_layout.is_none());
+
+    views.state.borrow_mut().availability = None;
+    assert!(views.preview_auto_arrange(context, nodes.clone(), OrganizationAxis::Horizontal));
+    views.invalidate_changed_views(&mut scene);
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+    activate(&mut scene, &views, "org-layout-confirm");
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert_eq!(
         edits[0].kind,
         BlueprintEditKind::Organize {
-            operation: OrganizationOperation::Align {
+            operation: OrganizationOperation::AutoArrange {
                 nodes,
-                alignment: Alignment::Left
+                axis: OrganizationAxis::Horizontal,
+                spacing: [100., 60.],
             }
         }
     );
@@ -144,15 +177,20 @@ fn retained_toolbar_queues_one_organization_without_writing_the_projection() {
 #[test]
 fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
     let (views, mut scene, nodes) = fixture();
+    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+    let document = views.state.borrow().document.clone().unwrap();
+    let (origin, scale) = view.transform(&document);
+    let rect = view.node_rect(document.node(nodes[1]).unwrap(), origin, scale);
+    let target = (rect.min + rect.max) * 0.5;
     pointer(
         &mut scene,
-        Vec2::new(900., 640.),
+        target,
         eui::PointerButton::Secondary,
         eui::PointerEventKind::Down,
     );
     pointer(
         &mut scene,
-        Vec2::new(900., 640.),
+        target,
         eui::PointerButton::Secondary,
         eui::PointerEventKind::Up,
     );
@@ -197,6 +235,80 @@ fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
     next.document_revision += 1;
     views.set_edit_context(Some(next), false, false);
     views.handle_action(&action);
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn node_context_menu_keeps_breakpoints_and_exposes_organization() {
+    let (views, mut scene, nodes) = fixture();
+    let context = views.state.borrow().context.unwrap();
+    views.set_debug_context(Some(BlueprintDebugContext {
+        project: context.project,
+        asset: context.asset,
+        definition: cell_id::SystemIdGenerator.generate(),
+        graph: cell_id::SystemIdGenerator.generate(),
+        source: None,
+        session_generation: 1,
+        config_generation: 1,
+    }));
+    let widget = scene.root().id();
+    let (menu, breakpoint, organize) = scene
+        .with_widget_mut(widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            assert!(view.open_event_once_menu(nodes[0], Vec2::new(400., 200.)));
+            let items = view.event_once_menu.items();
+            let breakpoint = items.iter().find(|item| item.label == "添加断点").unwrap();
+            let organize = items
+                .iter()
+                .find(|item| item.label == "图组织")
+                .unwrap()
+                .children
+                .iter()
+                .find(|item| item.label == "左对齐")
+                .unwrap();
+            assert!(organize.enabled);
+            (view.event_once_menu.id(), breakpoint.id, organize.id)
+        })
+        .unwrap();
+    let select = |menu, item| {
+        let action = UiAction::new(menu, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(item)),
+            },
+        );
+        views.handle_action(&action)
+    };
+    assert!(select(menu, organize));
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0].kind,
+        BlueprintEditKind::Organize {
+            operation: OrganizationOperation::Align {
+                nodes: nodes.clone(),
+                alignment: Alignment::Left,
+            },
+        }
+    );
+    assert!(
+        !select(menu, breakpoint),
+        "closed menu actions must be retired"
+    );
+    assert!(views.take_debug_request().is_none());
+
+    let (menu, breakpoint) = scene
+        .with_widget_mut(widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            assert!(view.open_event_once_menu(nodes[0], Vec2::new(400., 200.)));
+            (
+                view.event_once_menu.id(),
+                view.event_once_menu.items()[0].id,
+            )
+        })
+        .unwrap();
+    assert!(select(menu, breakpoint));
+    assert_eq!(views.take_debug_request().unwrap().node, nodes[0]);
     assert!(views.take_edit_actions().is_empty());
 }
 
@@ -298,13 +410,11 @@ fn collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state() {
         vec![(id, "calculation".into())]
     );
     assert!(projection::node_visible(&document, Some(id), nodes[0]));
-    scene
-        .root_mut()
-        .as_any_mut()
-        .downcast_mut::<View>()
-        .unwrap()
-        .sync_organization_controls();
-    assert!(views.leave_organization_group(context));
+    views.invalidate_changed_views(&mut scene);
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+    activate(&mut scene, &views, "org-back");
+    assert!(views.organization_scope().is_none());
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(document.nodes.len(), 3);
     assert_eq!(document.connections.len(), 1);
@@ -348,9 +458,37 @@ fn route_paint_hit_cache_and_named_tunnel_use_the_same_visible_paths() {
 }
 
 #[test]
-fn extraction_button_queues_the_shared_graph_scoped_contract() {
+fn extraction_menu_queues_the_shared_graph_scoped_contract() {
     let (views, mut scene, nodes) = fixture();
-    activate(&mut scene, &views, "org-extract");
+    let view = scene
+        .root_mut()
+        .as_any_mut()
+        .downcast_mut::<View>()
+        .unwrap();
+    assert!(view.open_organization_menu(Vec2::new(650., 500.)));
+    let lease = views.state.borrow().organization_menu.clone().unwrap();
+    let (index, (item, _)) = lease
+        .items
+        .iter()
+        .enumerate()
+        .find(|(_, (_, intent))| {
+            matches!(
+                intent,
+                OrganizationIntent::Extract {
+                    task: false,
+                    pure: false,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let action = UiAction::new(lease.menu, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index,
+            key: Some(UiSelectionKey::StableId(*item)),
+        },
+    );
+    views.handle_action(&action);
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert!(

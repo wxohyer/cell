@@ -25,8 +25,15 @@ pub(super) struct OrganizationControls {
     template: TemplateInstance,
     context: Option<BlueprintEditContext>,
     view_key: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
+    pub(super) visible: bool,
 }
 impl OrganizationControls {
+    fn is_needed(state: &State) -> bool {
+        state.context.is_some()
+            && !state.busy
+            && state.organization_properties.is_none()
+            && (state.organization_layout.is_some() || state.group_scope.is_some())
+    }
     pub(super) fn new(context: Option<BlueprintEditContext>, theme: &eui::Theme) -> Self {
         let mut template = CONTROLS.with(|t| {
             t.instantiate(&WidgetFactoryRegistry::new(), theme)
@@ -38,130 +45,79 @@ impl OrganizationControls {
             template,
             context,
             view_key: context.map(BlueprintEditContext::view_key),
+            visible: false,
         }
     }
     pub(super) fn visit(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&*self.root);
+        if self.visible {
+            visitor(&*self.root);
+        }
     }
     pub(super) fn render(&self, renderer: &mut Renderer) {
-        renderer.render_widget(&*self.root);
-    }
-    pub(super) fn height(&self) -> f32 {
-        self.root.bounds().height() + 2.
+        if self.visible {
+            renderer.draw_rounded_rect(
+                self.root.bounds(),
+                4.,
+                Some(Color32::from_rgba_unmultiplied(24, 30, 37, 235)),
+                None,
+            );
+            renderer.render_widget(&*self.root);
+        }
     }
     pub(super) fn visit_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut *self.root);
+        if self.visible {
+            visitor(&mut *self.root);
+        }
     }
     pub(super) fn arrange(&mut self, bounds: Rect) {
+        let preferred = self.root.preferred_size();
+        let size = Vec2::new(
+            preferred.x.min((bounds.width() - 16.).max(0.)),
+            preferred.y.min((bounds.height() - 16.).max(0.)),
+        );
         self.root.layout(
-            bounds.min + Vec2::new(4., 2.),
-            Vec2::new(
-                (bounds.width() - 8.).max(0.),
-                self.root.preferred_size().y.max(72.),
-            ),
+            Vec2::new(bounds.max.x - size.x - 8., bounds.min.y + 8.),
+            size,
         );
     }
     pub(super) fn sync(&mut self, state: &State) {
-        fn update(widget: &mut dyn Widget, state: &State, template: &TemplateInstance) {
+        let preview = state.organization_layout.is_some();
+        let group = state.group_scope.is_some();
+        self.visible = Self::is_needed(state);
+        let can_confirm =
+            !state.read_only && state.operation_reason("blueprint.organize").is_none();
+        fn update(
+            widget: &mut dyn Widget,
+            template: &TemplateInstance,
+            preview: bool,
+            group: bool,
+            can_confirm: bool,
+        ) {
             let id = widget.id();
-            if let Some(button) = widget.as_any_mut().downcast_mut::<eui::Button>() {
-                let enabled = state.organization_properties.is_none()
-                    && !state.busy
-                    && state.context.is_some()
-                    && match id {
-                        id if Some(id) == template.id("org-layout") => {
-                            state.document.as_ref().is_some_and(|d| {
-                                state.group_scope.map_or(!d.nodes.is_empty(), |scope| {
-                                    projection::group_members(d, scope).is_some()
-                                })
-                            })
-                        }
-                        id if Some(id) == template.id("org-layout-confirm") => {
-                            !state.read_only && state.organization_layout.is_some()
-                        }
-                        id if Some(id) == template.id("org-layout-cancel") => {
-                            state.organization_layout.is_some()
-                        }
-                        id if Some(id) == template.id("org-back") => state.group_scope.is_some(),
-                        id if Some(id) == template.id("org-align") => {
-                            !state.read_only && state.selected_nodes.len() >= 2
-                        }
-                        id if Some(id) == template.id("org-distribute") => {
-                            !state.read_only && state.selected_nodes.len() >= 3
-                        }
-                        id if Some(id) == template.id("org-comment")
-                            || Some(id) == template.id("org-collapse") =>
-                        {
-                            !state.read_only && !state.selected_nodes.is_empty()
-                        }
-                        id if Some(id) == template.id("org-tunnel") => {
-                            !state.read_only && state.selected_wire.is_some()
-                        }
-                        id if Some(id) == template.id("org-extract") => {
-                            !state.read_only
-                                && state.document.as_ref().is_some_and(|document| {
-                                    projection::extraction_nodes(
-                                        document,
-                                        state.group_scope,
-                                        &state.selected_nodes,
-                                        state.selected_presentation,
-                                    )
-                                    .is_some()
-                                })
-                        }
-                        id if Some(id) == template.id("org-expand") => {
-                            !state.read_only
-                                && state
-                                    .selected_presentation
-                                    .or(state.group_scope)
-                                    .is_some_and(|id| {
-                                        state.document.as_ref().is_some_and(|d| {
-                                            d.presentation.groups.contains_key(&id)
-                                        })
-                                    })
-                        }
-                        id if Some(id) == template.id("org-properties") => {
-                            !state.read_only
-                                && state
-                                    .selected_presentation
-                                    .or(state.group_scope)
-                                    .is_some_and(|id| {
-                                        state.document.as_ref().is_some_and(|document| {
-                                            document.presentation.comments.contains_key(&id)
-                                                || document.presentation.groups.contains_key(&id)
-                                        })
-                                    })
-                        }
-                        id if Some(id) == template.id("org-rename")
-                            || Some(id) == template.id("org-remove") =>
-                        {
-                            !state.read_only
-                                && (state.selected_presentation.is_some()
-                                    || state.selected_wire.is_some())
-                        }
-                        _ => false,
-                    };
-                let navigation = Some(id) == template.id("org-back")
-                    || Some(id) == template.id("org-layout-cancel");
-                let supported = navigation
-                    || state
-                        .operation_reason(if Some(id) == template.id("org-extract") {
-                            "behavior.function_extract"
-                        } else {
-                            "blueprint.organize"
-                        })
-                        .is_none();
-                button.set_enabled(enabled && supported);
+            if let Some(visibility) = widget.as_any_mut().downcast_mut::<eui::Visibility>() {
+                let show = if template.id("org-layout-actions") == Some(id) {
+                    preview
+                } else {
+                    group
+                };
+                visibility.set_visibility(if show {
+                    eui::WidgetVisibility::Visible
+                } else {
+                    eui::WidgetVisibility::Collapsed
+                });
+            } else if let Some(button) = widget.as_any_mut().downcast_mut::<eui::Button>() {
+                button.set_enabled(if template.id("org-layout-confirm") == Some(id) {
+                    can_confirm
+                } else {
+                    true
+                });
                 button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
             }
-            if Some(id) == template.id("org-title") {
-                if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
-                    input.set_read_only(state.operation_reason("blueprint.organize").is_some());
-                }
-            }
-            widget.visit_children_mut(&mut |child| update(child, state, template));
+            widget.visit_children_mut(&mut |child| {
+                update(child, template, preview, group, can_confirm)
+            });
         }
-        update(&mut *self.root, state, &self.template);
+        update(&mut *self.root, &self.template, preview, group, can_confirm);
     }
 }
 
@@ -171,6 +127,8 @@ pub(super) enum OrganizationIntent {
     Edit(OrganizationOperation),
     Enter(PresentationId),
     Leave,
+    Properties(PresentationId),
+    RouteName(WireRoute),
     Extract {
         nodes: Vec<NodeId>,
         name: String,
@@ -184,7 +142,7 @@ pub(super) struct OrganizationMenuLease {
     context: BlueprintEditContext,
     scope: Option<PresentationId>,
     geometry: CanvasGeometry,
-    menu: WidgetId,
+    pub(super) menu: WidgetId,
     items: Vec<(eui::MenuItemId, OrganizationIntent)>,
 }
 /// 组织按钮的冻结目标集合与几何租约，防止迟到控件动作改用新选择。
@@ -192,11 +150,8 @@ pub(super) struct OrganizationMenuLease {
 pub(super) struct OrganizationControlLease {
     context: BlueprintEditContext,
     scope: Option<PresentationId>,
-    extraction: Option<Vec<NodeId>>,
     geometry: CanvasGeometry,
-    nodes: Vec<NodeId>,
-    selected: Option<PresentationId>,
-    wire: Option<(NodeId, BlueprintPinId)>,
+    layout_generation: u64,
     ids: std::collections::BTreeMap<&'static str, WidgetId>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -240,6 +195,17 @@ impl State {
         self.epoch = self.epoch.wrapping_add(1);
         true
     }
+    fn organization_intent_denial(&self, intent: &OrganizationIntent) -> Option<String> {
+        match intent {
+            OrganizationIntent::Preview(_)
+            | OrganizationIntent::Enter(_)
+            | OrganizationIntent::Leave => None,
+            OrganizationIntent::Extract { .. } => {
+                self.operation_reason("behavior.function_extract")
+            }
+            _ => self.operation_reason("blueprint.organize"),
+        }
+    }
     fn apply_organization_intent(
         &mut self,
         context: BlueprintEditContext,
@@ -248,9 +214,16 @@ impl State {
         if self.context != Some(context) || self.busy {
             return false;
         }
+        if self.organization_intent_denial(&intent).is_some() {
+            return false;
+        }
         match intent {
             OrganizationIntent::Preview(operation) => self.preview_organization(context, operation),
             OrganizationIntent::Edit(operation) => self.queue_organization(context, operation),
+            OrganizationIntent::Properties(id) => self.begin_organization_properties(context, id),
+            OrganizationIntent::RouteName(route) => {
+                self.begin_organization_route_name(context, route)
+            }
             OrganizationIntent::Extract {
                 nodes,
                 name,
@@ -405,9 +378,15 @@ impl BlueprintViews {
             .clone()
             .filter(|l| l.menu == action.source)
         {
+            let combined = state
+                .debug_menu
+                .is_some_and(|menu| menu.menu == action.source)
+                || state
+                    .event_once_menu
+                    .is_some_and(|menu| menu.menu == action.source);
             if action.kind == UiActionKind::Dismissed {
                 state.organization_menu = None;
-                return true;
+                return !combined;
             }
             if action.kind != UiActionKind::SelectionChanged {
                 return false;
@@ -419,14 +398,22 @@ impl BlueprintViews {
             else {
                 return false;
             };
+            state.organization_menu = None;
+            let Some((_, intent)) = lease.items.into_iter().find(|(item, _)| item == id) else {
+                return !combined;
+            };
             if state.geometry == Some(lease.geometry)
                 && state.context == Some(lease.context)
                 && state.group_scope == lease.scope
-                && let Some((_, intent)) = lease.items.iter().find(|(item, _)| item == id)
             {
-                state.apply_organization_intent(lease.context, intent.clone());
+                state.apply_organization_intent(lease.context, intent);
             }
-            state.organization_menu = None;
+            if combined {
+                state.event_once_menu = None;
+                if state.debug_menu.take().is_some() {
+                    state.debug.epoch = state.debug.epoch.wrapping_add(1);
+                }
+            }
             state.epoch = state.epoch.wrapping_add(1);
             return true;
         }
@@ -442,181 +429,26 @@ impl BlueprintViews {
         {
             return false;
         }
-        if key == "org-title"
-            && action.kind == UiActionKind::ValueChanged
-            && let UiActionValue::Text(title) = &action.value
-        {
-            if title.len() <= blueprint_editor::organization::MAX_ORGANIZATION_TEXT {
-                state.organization_title = title.clone();
-            }
-            return true;
-        }
-        if action.kind != UiActionKind::Activated {
+        if action.kind != UiActionKind::Activated || state.busy {
             return false;
         }
-        let Some(document) = state.document.clone() else {
-            return false;
-        };
-        let title = state.organization_title.trim();
-        let title = if title.is_empty() { "区块" } else { title }.to_owned();
-        let operation = match key {
-            "org-properties" => {
-                if let Some(id) = lease.selected.or(state.group_scope) {
-                    state.begin_organization_properties(lease.context, id);
-                }
-                None
+        match key {
+            "org-layout-confirm"
+                if lease.layout_generation == state.organization_layout_generation
+                    && state.operation_reason("blueprint.organize").is_none() =>
+            {
+                state.confirm_layout_preview();
             }
-            "org-layout" => {
-                state.preview_organization(
-                    lease.context,
-                    OrganizationOperation::AutoArrange {
-                        nodes: lease.nodes.clone(),
-                        axis: OrganizationAxis::Horizontal,
-                        spacing: [100., 60.],
-                    },
-                );
-                None
-            }
-            "org-layout-confirm" => {
-                if let Some(preview) = state.organization_layout.take() {
-                    if !state.queue_organization(preview.context, preview.operation.clone()) {
-                        state.organization_layout = Some(preview);
-                    } else {
-                        state.organization_layout_generation =
-                            state.organization_layout_generation.wrapping_add(1);
-                    }
-                }
-                None
-            }
-            "org-layout-cancel" => {
+            "org-layout-cancel"
+                if lease.layout_generation == state.organization_layout_generation
+                    && state.organization_layout.is_some() =>
+            {
                 state.cancel_layout_preview();
-                None
             }
-            "org-extract" => {
-                let nodes = projection::extraction_nodes(
-                    &document,
-                    state.group_scope,
-                    &state.selected_nodes,
-                    state.selected_presentation,
-                );
-                if nodes != lease.extraction {
-                    return true;
-                }
-                let Some(nodes) = nodes else {
-                    return true;
-                };
-                state.apply_organization_intent(
-                    lease.context,
-                    OrganizationIntent::Extract {
-                        nodes,
-                        name: title,
-                        task: false,
-                        pure: false,
-                    },
-                );
-                None
-            }
-            "org-align" => Some(OrganizationOperation::Align {
-                nodes: lease.nodes.clone(),
-                alignment: Alignment::Left,
-            }),
-            "org-distribute" => Some(OrganizationOperation::Distribute {
-                nodes: lease.nodes.clone(),
-                axis: OrganizationAxis::Horizontal,
-            }),
-            "org-comment" | "org-collapse" => {
-                let Some((position, size)) = selection_bounds(&document, &lease.nodes) else {
-                    return true;
-                };
-                if key == "org-comment" {
-                    Some(OrganizationOperation::PutComment {
-                        comment: CommentBox {
-                            id: new_presentation_id(),
-                            title,
-                            position,
-                            size,
-                            color: [0.22, 0.43, 0.58, 0.18],
-                            members: lease.nodes.clone(),
-                        },
-                    })
-                } else {
-                    Some(OrganizationOperation::Collapse {
-                        group: CollapsedGroup {
-                            id: new_presentation_id(),
-                            title,
-                            position,
-                            size: [240., 110.],
-                            members: lease.nodes.clone(),
-                            parent: state.group_scope,
-                        },
-                    })
-                }
-            }
-            "org-expand" => lease
-                .selected
-                .or(state.group_scope)
-                .filter(|id| document.presentation.groups.contains_key(id))
-                .map(|id| OrganizationOperation::Expand { id }),
-            "org-tunnel" => selected_edge(&document, lease.wire).and_then(|edge| {
-                let mut route = projection::route_for_edge(&document, edge)
-                    .cloned()
-                    .unwrap_or(WireRoute {
-                        id: new_presentation_id(),
-                        connection: projection::connection_data(&document, edge)?,
-                        points: vec![],
-                        name: None,
-                    });
-                route.name = Some(title);
-                Some(OrganizationOperation::PutRoute { route })
-            }),
-            "org-rename" => lease
-                .selected
-                .and_then(|id| {
-                    if let Some(comment) = document.presentation.comments.get(&id) {
-                        let mut comment = comment.clone();
-                        comment.title = title.clone();
-                        Some(OrganizationOperation::PutComment { comment })
-                    } else if let Some(group) = document.presentation.groups.get(&id) {
-                        let mut group = group.clone();
-                        group.title = title.clone();
-                        Some(OrganizationOperation::Collapse { group })
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| {
-                    selected_edge(&document, lease.wire)
-                        .and_then(|edge| projection::route_for_edge(&document, edge))
-                        .map(|route| {
-                            let mut route = route.clone();
-                            route.name = Some(title);
-                            OrganizationOperation::PutRoute { route }
-                        })
-                }),
-            "org-remove" => lease
-                .selected
-                .and_then(|id| {
-                    if document.presentation.comments.contains_key(&id) {
-                        Some(OrganizationOperation::RemoveComment { id })
-                    } else if document.presentation.groups.contains_key(&id) {
-                        Some(OrganizationOperation::Expand { id })
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| {
-                    selected_edge(&document, lease.wire)
-                        .and_then(|edge| projection::route_for_edge(&document, edge))
-                        .map(|route| OrganizationOperation::RemoveRoute { id: route.id })
-                }),
             "org-back" => {
                 state.apply_organization_intent(lease.context, OrganizationIntent::Leave);
-                None
             }
-            _ => None,
-        };
-        if let Some(operation) = operation {
-            state.queue_organization(lease.context, operation);
+            _ => {}
         }
         true
     }
@@ -652,6 +484,24 @@ fn selection_bounds(document: &BlueprintEditor, nodes: &[NodeId]) -> Option<([f3
 }
 
 impl View {
+    pub(super) fn organization_layout_pending(&self) -> bool {
+        if !matches!(self.kind, Kind::Canvas) {
+            return false;
+        }
+        let state = self.state.borrow();
+        self.presented_group_scope != state.group_scope
+            || self.presented_layout_generation != state.organization_layout_generation
+            || self.organization_controls.visible != OrganizationControls::is_needed(&state)
+            || self
+                .organization_properties_controls
+                .as_ref()
+                .map(|controls| controls.generation)
+                != state
+                    .organization_properties
+                    .as_ref()
+                    .map(|draft| draft.generation)
+    }
+
     pub(super) fn cancel_organization_point(&mut self) {
         if self.organization_point_draft.take().is_some() {
             self.state.borrow_mut().organization_point_draft = false;
@@ -959,48 +809,31 @@ impl View {
         let mut state = self.state.borrow_mut();
         state.organization_controls = state
             .geometry
-            .filter(|g| Some(g.context) == self.organization_controls.context)
-            .map(|geometry| OrganizationControlLease {
-                context: geometry.context,
-                scope: state.group_scope,
-                extraction: state.document.as_ref().and_then(|document| {
-                    projection::extraction_nodes(
-                        document,
-                        state.group_scope,
-                        &state.selected_nodes,
-                        state.selected_presentation,
-                    )
-                }),
-                geometry,
-                nodes: state.selected_nodes.clone(),
-                selected: state.selected_presentation,
-                wire: state.selected_wire,
-                ids: [
-                    "org-layout",
-                    "org-layout-confirm",
-                    "org-layout-cancel",
-                    "org-comment-members",
-                    "org-title",
-                    "org-align",
-                    "org-distribute",
-                    "org-comment",
-                    "org-collapse",
-                    "org-expand",
-                    "org-tunnel",
-                    "org-back",
-                    "org-rename",
-                    "org-remove",
-                    "org-extract",
-                    "org-properties",
-                ]
-                .into_iter()
-                .filter_map(|key| {
-                    self.organization_controls
-                        .template
-                        .id(key)
-                        .map(|id| (key, id))
-                })
-                .collect(),
+            .filter(|g| {
+                self.organization_controls.visible
+                    && Some(g.context) == self.organization_controls.context
+            })
+            .map(|geometry| {
+                let mut ids = std::collections::BTreeMap::new();
+                let mut add = |key| {
+                    if let Some(id) = self.organization_controls.template.id(key) {
+                        ids.insert(key, id);
+                    }
+                };
+                if state.organization_layout.is_some() {
+                    add("org-layout-confirm");
+                    add("org-layout-cancel");
+                }
+                if state.group_scope.is_some() {
+                    add("org-back");
+                }
+                OrganizationControlLease {
+                    context: geometry.context,
+                    scope: state.group_scope,
+                    geometry,
+                    layout_generation: state.organization_layout_generation,
+                    ids,
+                }
             });
     }
     pub(super) fn organization_menu_valid(&self) -> bool {
@@ -1012,25 +845,11 @@ impl View {
                 && !state.busy
         })
     }
-    pub(super) fn open_organization_menu(&mut self, position: Vec2) -> bool {
-        let state = self.state.borrow();
-        let Some(geometry) = state.geometry.filter(|g| g.widget == self.id) else {
-            return false;
-        };
-        if state.busy
-            || self.gesture.is_some()
-            || self.drag.is_some()
-            || self.marquee.is_some()
-            || self.field.is_some()
-        {
-            return false;
-        }
+    fn organization_menu_items(state: &State) -> Vec<(eui::MenuItem, OrganizationIntent)> {
         let Some(document) = state.document.as_ref() else {
-            return false;
+            return vec![];
         };
         let mut items = vec![];
-        self.organization_menu = eui::ContextMenu::themed();
-        self.organization_menu.apply_theme(&self.event_once_theme);
         let mut add = |label: &str, enabled: bool, intent: OrganizationIntent| {
             use cell_icons::builtin::editor as icons;
             let icon = match label {
@@ -1048,16 +867,13 @@ impl View {
                 "抽取纯函数" => icons::FUNCTION_PURE,
                 "抽取函数" => icons::FUNCTION,
                 "抽取异步任务" => icons::FUNCTION_ASYNC,
+                "区块属性" => icons::COLLAPSE_NODES,
+                "注释属性" => icons::COMMENT,
+                "命名连线" => icons::NAMED_REROUTE,
                 "恢复普通连线" => icons::REROUTE,
                 _ => icons::FUNCTION,
             };
-            let reason = match &intent {
-                OrganizationIntent::Enter(_) | OrganizationIntent::Leave => None,
-                OrganizationIntent::Extract { .. } => {
-                    state.operation_reason("behavior.function_extract")
-                }
-                _ => state.operation_reason("blueprint.organize"),
-            };
+            let reason = state.organization_intent_denial(&intent);
             let mut item = eui::MenuItem::new(if reason.is_some() {
                 format!("{label}（暂不可用）")
             } else {
@@ -1065,8 +881,7 @@ impl View {
             })
             .with_icon_ref(icon);
             item.enabled = enabled && reason.is_none();
-            let id = self.organization_menu.add_item(item);
-            items.push((id, intent));
+            items.push((item, intent));
         };
         let writable = !state.read_only;
         if let Some(id) = state.group_scope
@@ -1165,32 +980,25 @@ impl View {
             ("抽取函数", false, false),
             ("抽取异步任务", true, false),
         ] {
-            let name = if state.organization_title.trim().is_empty() {
-                "新函数".to_string()
-            } else {
-                state.organization_title.clone()
-            };
             add(
                 label,
                 writable && extraction.is_some(),
                 OrganizationIntent::Extract {
                     nodes: extraction.clone().unwrap_or_default(),
-                    name,
+                    name: "新函数".into(),
                     task,
                     pure,
                 },
             );
         }
         if let Some((position, size)) = selection_bounds(document, &state.selected_nodes) {
-            let title = state.organization_title.trim();
-            let title = if title.is_empty() { "区块" } else { title };
             add(
                 "为选区添加注释",
                 writable,
                 OrganizationIntent::Edit(OrganizationOperation::PutComment {
                     comment: CommentBox {
                         id: new_presentation_id(),
-                        title: title.into(),
+                        title: "区块".into(),
                         position,
                         size,
                         color: [0.22, 0.43, 0.58, 0.18],
@@ -1204,7 +1012,7 @@ impl View {
                 OrganizationIntent::Edit(OrganizationOperation::Collapse {
                     group: CollapsedGroup {
                         id: new_presentation_id(),
-                        title: title.into(),
+                        title: "区块".into(),
                         members: state.selected_nodes.clone(),
                         parent: state.group_scope,
                         position,
@@ -1215,9 +1023,13 @@ impl View {
         }
         if let Some(id) = state
             .selected_presentation
+            .or(state.group_scope)
             .filter(|id| document.presentation.groups.contains_key(id))
         {
-            add("进入区块", true, OrganizationIntent::Enter(id));
+            if Some(id) != state.group_scope {
+                add("进入区块", true, OrganizationIntent::Enter(id));
+            }
+            add("区块属性", writable, OrganizationIntent::Properties(id));
             add(
                 "展开区块",
                 writable,
@@ -1228,25 +1040,88 @@ impl View {
             .selected_presentation
             .filter(|id| document.presentation.comments.contains_key(id))
         {
+            add("注释属性", writable, OrganizationIntent::Properties(id));
             add(
                 "删除注释",
                 writable,
                 OrganizationIntent::Edit(OrganizationOperation::RemoveComment { id }),
             );
         }
-        if let Some(route) = selected_edge(document, state.selected_wire)
-            .and_then(|e| projection::route_for_edge(document, e))
+        if let Some(edge) = selected_edge(document, state.selected_wire)
+            && let Some(connection) = projection::connection_data(document, edge)
         {
-            add(
-                "恢复普通连线",
-                writable,
-                OrganizationIntent::Edit(OrganizationOperation::RemoveRoute { id: route.id }),
-            );
+            let existing = projection::route_for_edge(document, edge);
+            let route = existing.cloned().unwrap_or_else(|| WireRoute {
+                id: new_presentation_id(),
+                connection,
+                points: vec![],
+                name: None,
+            });
+            add("命名连线", writable, OrganizationIntent::RouteName(route));
+            if let Some(route) = existing {
+                add(
+                    "恢复普通连线",
+                    writable,
+                    OrganizationIntent::Edit(OrganizationOperation::RemoveRoute { id: route.id }),
+                );
+            }
         }
         if state.group_scope.is_some() {
             add("返回上层", true, OrganizationIntent::Leave);
         }
-        drop(add);
+        items
+    }
+    pub(super) fn add_organization_to_node_menu(&mut self) {
+        let mut state = self.state.borrow_mut();
+        let Some(geometry) = state.geometry.filter(|geometry| {
+            geometry.widget == self.id
+                && geometry.bounds == self.bounds
+                && state.context == Some(geometry.context)
+                && !state.busy
+        }) else {
+            return;
+        };
+        let (menu_items, items): (Vec<_>, Vec<_>) = Self::organization_menu_items(&state)
+            .into_iter()
+            .map(|(item, intent)| {
+                let id = item.id;
+                (item, (id, intent))
+            })
+            .unzip();
+        if menu_items.is_empty() {
+            return;
+        }
+        let menu = self.event_once_menu.id();
+        self.event_once_menu
+            .add_item(eui::MenuItem::new("图组织").with_children(menu_items));
+        state.organization_menu = Some(OrganizationMenuLease {
+            context: geometry.context,
+            scope: state.group_scope,
+            geometry,
+            menu,
+            items,
+        });
+    }
+
+    pub(super) fn open_organization_menu(&mut self, position: Vec2) -> bool {
+        let state = self.state.borrow();
+        let Some(geometry) = state.geometry.filter(|g| g.widget == self.id) else {
+            return false;
+        };
+        if state.busy
+            || self.gesture.is_some()
+            || self.drag.is_some()
+            || self.marquee.is_some()
+            || self.field.is_some()
+        {
+            return false;
+        }
+        self.organization_menu = eui::ContextMenu::themed();
+        self.organization_menu.apply_theme(&self.event_once_theme);
+        let items = Self::organization_menu_items(&state)
+            .into_iter()
+            .map(|(item, intent)| (self.organization_menu.add_item(item), intent))
+            .collect();
         if !self.organization_menu.open_at(position, self.bounds) {
             drop(state);
             self.state.borrow_mut().organization_menu = None;
@@ -1819,12 +1694,7 @@ impl View {
             }
             titles.reverse();
             let label = format!("主画布 / {}", titles.join(" / "));
-            text(
-                renderer,
-                self.bounds.min + Vec2::new(12., self.organization_controls.height() + 2.),
-                &label,
-                12.,
-            );
+            text(renderer, self.bounds.min + Vec2::new(12., 12.), &label, 12.);
         }
     }
 }

@@ -431,6 +431,13 @@ impl View {
         self.event_once_menu.set_visible(false);
         let mut state = self.state.borrow_mut();
         if state
+            .organization_menu
+            .as_ref()
+            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+        {
+            state.organization_menu = None;
+        }
+        if state
             .debug_menu
             .is_some_and(|lease| lease.menu == self.event_once_menu.id())
         {
@@ -572,8 +579,10 @@ impl View {
                 scale,
             }
         });
+        self.add_organization_to_node_menu();
         if !self.event_once_menu.open_at(position, self.bounds) {
             let mut state = self.state.borrow_mut();
+            state.organization_menu = None;
             state.debug_menu = None;
             state.event_once_menu = None;
             state.epoch = state.epoch.wrapping_add(1);

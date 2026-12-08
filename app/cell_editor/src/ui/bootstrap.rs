@@ -324,6 +324,7 @@ impl CellEditor {
             platform,
             project_controller,
             browser_state_generation,
+            workbench_layout: Default::default(),
             project_panel_collapsed: false,
             automation_lifecycle: Default::default(),
             #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]

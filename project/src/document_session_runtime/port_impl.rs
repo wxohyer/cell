@@ -2,6 +2,24 @@
 
 use super::*;
 
+const PREFERENCE_MAX_BYTES: usize = 16 * 1024;
+
+fn preference_path(key: &str) -> PortResult<VirtualPath> {
+    if key.is_empty()
+        || key.len() > 64
+        || !key
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Err(port(
+            "project preference",
+            invalid("invalid preference key"),
+        ));
+    }
+    VirtualPath::new(StorageScheme::Project, format!(".cell/editor/{key}.json"))
+        .map_err(|error| port("project preference", storage_read_error(error)))
+}
+
 impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
     fn maintain_document_storage(
         &self,
@@ -19,6 +37,51 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
                 "document maintenance",
                 unsupported("backend lacks document reader generation leases"),
             ))
+        })
+    }
+
+    fn read_project_preference(&self, key: &str) -> ProjectSessionFuture<'_, Option<Vec<u8>>> {
+        let path = preference_path(key);
+        Box::pin(async move {
+            self.authorize_project_view()?;
+            let path = path?;
+            let storage = self.publisher.storage();
+            let metadata = match storage.metadata_async(&path).await {
+                Ok(metadata) => metadata,
+                Err(cell_storage::StorageError::NotFound(_)) => return Ok(None),
+                Err(error) => {
+                    return Err(port("read project preference", storage_read_error(error)));
+                }
+            };
+            if metadata.is_directory || metadata.len > PREFERENCE_MAX_BYTES as u64 {
+                return Err(port(
+                    "read project preference",
+                    invalid("invalid preference file size or type"),
+                ));
+            }
+            storage
+                .read_if_length_matches_async(&path, metadata.len, &OperationContext::default())
+                .await
+                .map_err(|error| port("read project preference", storage_read_error(error)))
+        })
+    }
+
+    fn write_project_preference(&self, key: &str, bytes: Vec<u8>) -> ProjectSessionFuture<'_, ()> {
+        let path = preference_path(key);
+        Box::pin(async move {
+            self.authorize_project_view()?;
+            self.writer()?;
+            if bytes.len() > PREFERENCE_MAX_BYTES {
+                return Err(port(
+                    "write project preference",
+                    invalid("preference exceeds size limit"),
+                ));
+            }
+            self.publisher
+                .storage()
+                .write_atomic_async(&path?, &bytes, &OperationContext::default())
+                .await
+                .map_err(|error| port("write project preference", storage_read_error(error)))
         })
     }
 

@@ -27,6 +27,7 @@ impl CellEditor {
         self.poll_shared_event_navigation();
         self.poll_blueprint_reference_navigation();
         self.poll_display_panel_preferences();
+        self.poll_workbench_layout();
         self.poll_recovery_prompt();
         self.poll_function_libraries();
         self.poll_behavior_reuse();
@@ -1434,6 +1435,7 @@ impl CellEditor {
         }
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
+        self.persist_workbench_layout(false);
         self.application_run_ui.library_advance.end_frame();
         FrameOutput::new(mesh, mesh_changed)
     }

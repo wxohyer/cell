@@ -356,6 +356,11 @@ impl ProjectController {
             if let Err(error) = completion.result {
                 let warning = if completion.key.state_key == SCENE_TOOL_STATE_KEY {
                     scene_tool_write_warning(error)
+                } else if completion.key.state_key == WORKBENCH_LAYOUT_KEY {
+                    controller_error(
+                        ProjectControllerErrorCode::Store(error.code()),
+                        format!("项目布局保存失败：{error}"),
+                    )
                 } else {
                     browser_state_write_warning(Some(completion.generation), error)
                 };

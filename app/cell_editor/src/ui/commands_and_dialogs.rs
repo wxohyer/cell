@@ -940,6 +940,7 @@ impl CellEditor {
     }
 
     pub(super) fn restore_project_panel(&mut self, state: Option<&resource_browser::ProjectBrowserViewState>) {
+        self.reset_workbench_layout();
         self.browser_state_generation = self.project_controller.application_session_generation();
         let collapsed = state.is_some_and(|state| state.panel_collapsed);
         let maximized = state.is_some_and(|state| state.browser.maximized);

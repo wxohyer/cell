@@ -36,6 +36,9 @@ impl EuiApplication for CellEditor {
         self.display_panel_preferences
             .tasks
             .set_completion_waker(Some(wake.clone()));
+        self.workbench_layout
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.audio_inspector.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
@@ -106,6 +109,10 @@ impl EuiApplication for CellEditor {
         } else {
             ready
         };
+        if ready {
+            self.persist_workbench_layout(true);
+            self.project_controller.request_workspace_preference_flush();
+        }
         if !ready {
             // A refused close is not a persistent pause. Original work continues,
             // and clients can resolve/save/query it through the same service.
@@ -355,6 +362,7 @@ impl EuiApplication for CellEditor {
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
             || self.display_panel_preferences.tasks.is_pending()
+            || self.workbench_layout.tasks.is_pending()
             || self.application_run_ui.needs_frame()
             || self.project_settings.needs_frame()
             || self.debugger_ui.needs_frame()

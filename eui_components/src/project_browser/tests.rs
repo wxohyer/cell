@@ -1392,7 +1392,7 @@ fn scene_routes_pointer_selection_to_the_asset_view() {
             (
                 (bounds.min + bounds.max) * 0.5,
                 browser.asset_view().bounds(),
-                browser.panes.asset_scroll.viewport_rect(),
+                browser.panes.asset_scroll().viewport_rect(),
             )
         })
         .unwrap();

@@ -240,7 +240,7 @@ impl Harness {
         self.tick();
     }
     fn splitter(&self) -> Vec2 {
-        self.browser(|b| (b.geometry.splitter_bounds.min + b.geometry.splitter_bounds.max) * 0.5)
+        self.browser(|b| { let r = b.panes.splitter.separator_bounds(0).unwrap(); (r.min + r.max) * 0.5 })
     }
     fn press_and_move(&mut self, from: Vec2, to: Vec2) {
         self.runtime.pointer_moved(from);
@@ -261,8 +261,8 @@ fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
         let mut h = Harness::new(mode);
         h.edit(|browser| {
             let bounds = browser.asset_view().item_bounds(20).unwrap();
-            let viewport = browser.panes.asset_scroll.viewport_rect();
-            browser.panes.asset_scroll.set_scroll_offset(Vec2::new(
+            let viewport = browser.panes.asset_scroll().viewport_rect();
+            browser.panes.asset_scroll_mut().set_scroll_offset(Vec2::new(
                 0.0,
                 bounds.min.y - viewport.min.y - bounds.height(),
             ));
@@ -270,8 +270,8 @@ fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
         h.tick();
         let (point, key, offset) = h.browser(|browser| {
             let bounds = browser.asset_view().item_bounds(20).unwrap();
-            let viewport = browser.panes.asset_scroll.viewport_rect();
-            let offset = browser.panes.asset_scroll.scroll_offset();
+            let viewport = browser.panes.asset_scroll().viewport_rect();
+            let offset = browser.panes.asset_scroll().scroll_offset();
             let point = (bounds.min + bounds.max) * 0.5 - offset;
             assert!(offset.y > 0.0);
             assert!(point.x >= viewport.min.x && point.x <= viewport.max.x);
@@ -292,7 +292,7 @@ fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
         h.tick();
         h.browser(|browser| {
             assert_eq!(browser.selected_entry(), Some(&entry(&key)));
-            assert_eq!(browser.panes.asset_scroll.scroll_offset(), offset, "{mode:?}");
+            assert_eq!(browser.panes.asset_scroll().scroll_offset(), offset, "{mode:?}");
         });
     }
 }
@@ -312,8 +312,8 @@ fn scrolled_asset_selection_reveals_keyboard_targets_in_both_directions() {
                     0
                 };
                 let bounds = browser.asset_view().item_bounds(index).unwrap();
-                let viewport = browser.panes.asset_scroll.viewport_rect();
-                let offset = browser.panes.asset_scroll.scroll_offset();
+                let viewport = browser.panes.asset_scroll().viewport_rect();
+                let offset = browser.panes.asset_scroll().scroll_offset();
                 assert!(
                     bounds.max.y - offset.y < viewport.min.y
                         || bounds.min.y - offset.y > viewport.max.y
@@ -336,8 +336,8 @@ fn scrolled_asset_selection_reveals_keyboard_targets_in_both_directions() {
                     } if selected == key
                 )));
                 let bounds = browser.asset_view().item_bounds(index).unwrap();
-                let viewport = browser.panes.asset_scroll.viewport_rect();
-                let offset = browser.panes.asset_scroll.scroll_offset();
+                let viewport = browser.panes.asset_scroll().viewport_rect();
+                let offset = browser.panes.asset_scroll().scroll_offset();
                 assert!(bounds.min.y - offset.y >= viewport.min.y - 0.01, "{mode:?}");
                 assert!(bounds.max.y - offset.y <= viewport.max.y + 0.01, "{mode:?}");
             });
@@ -444,16 +444,15 @@ fn inline_editor_follows_scroll_and_cancels_when_the_name_leaves_the_viewport() 
             .position(|item| item.key == "entry-020")
             .unwrap();
         let y = b.asset_view().item_bounds(index).unwrap().min.y;
-        let offset = y - b.panes.asset_scroll.viewport_rect().min.y - 40.0;
-        b.panes.asset_scroll.set_scroll_offset(Vec2::new(0.0, offset));
+        let offset = y - b.panes.asset_scroll().viewport_rect().min.y - 40.0;
+        b.panes.asset_scroll_mut().set_scroll_offset(Vec2::new(0.0, offset));
     });
     h.tick();
     h.context_rename(BrowserPane::Assets, "entry-020");
     let before = h.browser(|b| b.rename.input.bounds());
     h.edit(|b| {
-        let offset = b.panes.asset_scroll.scroll_offset();
-        b.panes.asset_scroll
-            .set_scroll_offset(offset + Vec2::new(0.0, 8.0));
+        let offset = b.panes.asset_scroll().scroll_offset();
+        b.panes.asset_scroll_mut().set_scroll_offset(offset + Vec2::new(0.0, 8.0));
         assert!(
             b.invalidation().needs_layout(),
             "inline rename must explicitly follow a paint-only scroll"
@@ -464,7 +463,7 @@ fn inline_editor_follows_scroll_and_cancels_when_the_name_leaves_the_viewport() 
         assert!(b.rename.target.is_some());
         assert!((b.rename.input.bounds().min.y - (before.min.y - 8.0)).abs() < 0.01);
     });
-    h.edit(|b| b.panes.asset_scroll.set_scroll_offset(Vec2::new(0.0, 10000.0)));
+    h.edit(|b| b.panes.asset_scroll_mut().set_scroll_offset(Vec2::new(0.0, 10000.0)));
     h.tick();
     assert!(h.browser(|b| b.rename.target.is_none()));
 }
@@ -478,8 +477,8 @@ fn splitter_captures_outside_the_browser_and_clamps_both_panes() {
     assert!(format!("{:?}", frame.cursor_icon).contains("EwResize"));
     h.press_and_move(start, start - Vec2::new(1000.0, 0.0));
     h.browser(|b| {
-        assert!(b.gesture.is_dragging_splitter());
-        assert_eq!(b.geometry.source_bounds.width(), resizing::SOURCE_MIN_WIDTH);
+        assert!(b.panes.splitter.is_dragging());
+        assert_eq!(b.geometry.source_bounds.width(), layout::SOURCE_MIN_WIDTH);
         assert!(b.drag_state.drag.entries.is_empty());
     });
     let actions = h.release(start + Vec2::new(2000.0, 0.0));
@@ -490,8 +489,8 @@ fn splitter_captures_outside_the_browser_and_clamps_both_panes() {
             .all(|a| !matches!(a, ProjectBrowserAction::Explorer { .. }))
     );
     h.browser(|b| {
-        assert!(!b.gesture.is_dragging_splitter());
-        assert_eq!(b.geometry.asset_bounds.width(), resizing::ASSET_MIN_WIDTH);
+        assert!(!b.panes.splitter.is_dragging());
+        assert_eq!(b.geometry.asset_bounds.width(), layout::ASSET_MIN_WIDTH);
         assert_eq!(b.geometry.source_bounds.width(), b.source_width_limits().1);
     });
 }
@@ -533,7 +532,7 @@ fn splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag() {
     );
     assert!(h.mapped(&frame).is_empty());
     h.browser(|b| {
-        assert!(!b.gesture.is_dragging_splitter());
+        assert!(!b.panes.splitter.is_dragging());
         assert_eq!((b.geometry.source_bounds.width(), b.model.state.source_width), original);
     });
     h.release(start);
@@ -550,7 +549,7 @@ fn splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag() {
         },
     );
     h.browser(|b| {
-        assert!(!b.gesture.is_dragging_splitter());
+        assert!(!b.panes.splitter.is_dragging());
         assert_eq!(b.model.state.source_width, original.1);
     });
 }
@@ -591,10 +590,10 @@ fn current_browser_preferences_round_trip_default_optional_fields_and_reject_inv
 fn long_names_keep_full_identity_but_fit_the_visible_name_slot() {
     let h = Harness::new(ProjectBrowserViewMode::List);
     h.browser(|b| {
-        assert!(b.source_tree().bounds().width() <= b.panes.source_tree_scroll.viewport_rect().width());
+        assert!(b.source_tree().bounds().width() <= b.panes.source_tree_scroll().viewport_rect().width());
         let key = tree_ui_key(DEFAULT_SOURCE_ID, "entry-000");
         let label = b.source_tree().label_bounds_for_key(&key).unwrap();
-        assert!(label.max.x <= b.panes.source_tree_scroll.viewport_rect().max.x);
+        assert!(label.max.x <= b.panes.source_tree_scroll().viewport_rect().max.x);
         assert!(b.model.sources[DEFAULT_SOURCE_ID].items["entry-000"].label.len() > 40);
     });
     let mut font = eui::FontAtlas::default();

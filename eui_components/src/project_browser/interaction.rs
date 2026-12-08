@@ -2,7 +2,7 @@ use super::state::BrowserGestureState;
 use super::{ProjectBrowser, rect_contains};
 use eui::{
     EventContext, EventState, PointerButton, PointerEventKind, UiActionKind, UiActionValue,
-    UiEvent, UiEventKind, UiEventPhase, UiKey, UiSelectionKey, Widget, WidgetUpdate,
+    UiEvent, UiEventKind, UiEventPhase, UiKey, UiSelectionKey, Widget, WidgetSurface, WidgetUpdate,
 };
 
 impl ProjectBrowser {
@@ -77,7 +77,20 @@ impl ProjectBrowser {
             ctx.apply_widget_update(update);
             return;
         }
-        if self.handle_splitter_event(ctx, event) {
+        if ctx.phase() == UiEventPhase::Capture
+            && let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Primary
+            && pointer.kind == PointerEventKind::Down
+            && self
+                .panes
+                .splitter
+                .captures_pointer_before_children(pointer.position)
+        {
+            self.cancel_drag();
+            self.cancel_rename();
+            return;
+        }
+        if self.panes.splitter.is_dragging() {
             return;
         }
         if self.handle_drag_event(ctx, event) {
@@ -88,10 +101,10 @@ impl ProjectBrowser {
             && pointer.button == PointerButton::Secondary
             && pointer.kind == PointerEventKind::Down
             && self.model.state.asset_view_visible
-            && rect_contains(self.panes.asset_scroll.viewport_rect(), pointer.position)
+            && rect_contains(self.panes.asset_scroll().viewport_rect(), pointer.position)
             && self
                 .asset_view()
-                .item_at(pointer.position + self.panes.asset_scroll.scroll_offset())
+                .item_at(pointer.position + self.panes.asset_scroll().scroll_offset())
                 .is_none()
             && let Some(location) = &self.model.state.current_location
         {

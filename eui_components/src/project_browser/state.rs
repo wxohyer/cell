@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use eui::layout::Splitter;
 use eui::widgets::ScrollView;
 use eui::{Breadcrumb, ContextMenu, MenuItemId, TextInput};
 use math::{Rect, Vec2};
@@ -10,7 +11,6 @@ use super::model::{
     ProjectBrowserLocation, ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch,
     SourceData,
 };
-use super::resizing::SourceSplitterDrag;
 use super::{BrowserPane, zero_rect};
 
 pub(super) struct ProjectBrowserModel {
@@ -42,7 +42,6 @@ pub(super) struct ProjectBrowserGeometry {
     pub(super) bounds: Rect,
     pub(super) source_bounds: Rect,
     pub(super) asset_bounds: Rect,
-    pub(super) splitter_bounds: Rect,
     pub(super) toolbar_bounds: [Rect; 9],
     pub(super) drop_targets: Vec<ProjectBrowserDropTarget>,
 }
@@ -53,7 +52,6 @@ impl ProjectBrowserGeometry {
             bounds: zero_rect(),
             source_bounds: zero_rect(),
             asset_bounds: zero_rect(),
-            splitter_bounds: zero_rect(),
             toolbar_bounds: [zero_rect(); 9],
             drop_targets: Vec::new(),
         }
@@ -80,14 +78,13 @@ impl ProjectBrowserStyleState {
 pub(super) enum BrowserGestureState {
     Idle,
     PressingToolbar(usize),
-    DraggingSplitter(SourceSplitterDrag),
 }
 
 impl BrowserGestureState {
     pub(super) fn pressed_toolbar(self) -> Option<usize> {
         match self {
             Self::PressingToolbar(index) => Some(index),
-            _ => None,
+            Self::Idle => None,
         }
     }
 
@@ -98,26 +95,6 @@ impl BrowserGestureState {
         } else {
             None
         }
-    }
-
-    pub(super) fn active_splitter_drag(self) -> Option<SourceSplitterDrag> {
-        match self {
-            Self::DraggingSplitter(drag) => Some(drag),
-            _ => None,
-        }
-    }
-
-    pub(super) fn take_splitter_drag(&mut self) -> Option<SourceSplitterDrag> {
-        if let Self::DraggingSplitter(drag) = *self {
-            *self = Self::Idle;
-            Some(drag)
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn is_dragging_splitter(self) -> bool {
-        matches!(self, Self::DraggingSplitter(_))
     }
 }
 
@@ -172,10 +149,51 @@ impl ProjectBrowserDragState {
 }
 
 pub(super) struct ProjectBrowserPanes {
-    pub(super) source_tree_scroll: ScrollView,
-    pub(super) asset_scroll: ScrollView,
+    pub(super) splitter: Splitter,
+    pub(super) source_width_dirty: bool,
     pub(super) breadcrumb: Breadcrumb,
     pub(super) active_pane: BrowserPane,
     pub(super) hovered_toolbar: Option<usize>,
-    pub(super) splitter_hovered: bool,
+}
+
+impl ProjectBrowserPanes {
+    pub(super) fn source_tree_scroll(&self) -> &ScrollView {
+        self.splitter
+            .panel(0)
+            .expect("ProjectBrowser splitter must contain source panel")
+            .content()
+            .as_any()
+            .downcast_ref::<ScrollView>()
+            .expect("ProjectBrowser source panel must contain ScrollView")
+    }
+
+    pub(super) fn source_tree_scroll_mut(&mut self) -> &mut ScrollView {
+        self.splitter
+            .panel_mut(0)
+            .expect("ProjectBrowser splitter must contain source panel")
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .expect("ProjectBrowser source panel must contain ScrollView")
+    }
+
+    pub(super) fn asset_scroll(&self) -> &ScrollView {
+        self.splitter
+            .panel(1)
+            .expect("ProjectBrowser splitter must contain asset panel")
+            .content()
+            .as_any()
+            .downcast_ref::<ScrollView>()
+            .expect("ProjectBrowser asset panel must contain ScrollView")
+    }
+
+    pub(super) fn asset_scroll_mut(&mut self) -> &mut ScrollView {
+        self.splitter
+            .panel_mut(1)
+            .expect("ProjectBrowser splitter must contain asset panel")
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .expect("ProjectBrowser asset panel must contain ScrollView")
+    }
 }

@@ -127,6 +127,12 @@ impl SplitterPanel {
     pub fn content_id(&self) -> WidgetId {
         self.content.id()
     }
+    pub fn content(&self) -> &dyn Widget {
+        self.content.as_ref()
+    }
+    pub fn content_mut(&mut self) -> &mut dyn Widget {
+        self.content.as_mut()
+    }
     pub fn bounds(&self) -> Rect {
         self.bounds
     }

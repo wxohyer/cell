@@ -529,7 +529,7 @@ fn pointer_scrolled_tiles_and_list_use_visible_global_entry_geometry() {
         }
         h.edit(|browser| browser.set_model(update).unwrap());
         h.tick();
-        h.edit(|browser| browser.panes.asset_scroll.set_scroll_offset(Vec2::new(0., 360.)));
+        h.edit(|browser| browser.panes.asset_scroll_mut().set_scroll_offset(Vec2::new(0., 360.)));
         h.tick();
         let selected = h.browser(|browser| {
             browser

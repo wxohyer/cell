@@ -122,8 +122,8 @@ impl ProjectBrowser {
             let bounds = self.asset_view().item_bounds(index)?;
             return clipped_entry(
                 bounds,
-                self.panes.asset_scroll.scroll_offset(),
-                self.panes.asset_scroll.viewport_rect(),
+                self.panes.asset_scroll().scroll_offset(),
+                self.panes.asset_scroll().viewport_rect(),
             );
         }
         if self.model.state.source_tree_visible {
@@ -131,8 +131,8 @@ impl ProjectBrowser {
             let bounds = self.source_tree().row_bounds_for_key(&key)?;
             return clipped_entry(
                 bounds,
-                self.panes.source_tree_scroll.scroll_offset(),
-                self.panes.source_tree_scroll.viewport_rect(),
+                self.panes.source_tree_scroll().scroll_offset(),
+                self.panes.source_tree_scroll().viewport_rect(),
             );
         }
         None
@@ -143,11 +143,11 @@ impl ProjectBrowser {
             return None;
         }
         if self.model.state.asset_view_visible
-            && rect_contains(self.panes.asset_scroll.viewport_rect(), position)
+            && rect_contains(self.panes.asset_scroll().viewport_rect(), position)
         {
             let index = self
                 .asset_view()
-                .item_at(position + self.panes.asset_scroll.scroll_offset())?;
+                .item_at(position + self.panes.asset_scroll().scroll_offset())?;
             return Some(ProjectBrowserEntryRef {
                 source_id: self.model.state.current_location.as_ref()?.source_id.clone(),
                 entry_key: self.asset_view().items[index].key.clone(),
@@ -155,11 +155,11 @@ impl ProjectBrowser {
             .filter(|entry| self.valid_entry(entry));
         }
         if self.model.state.source_tree_visible
-            && rect_contains(self.panes.source_tree_scroll.viewport_rect(), position)
+            && rect_contains(self.panes.source_tree_scroll().viewport_rect(), position)
         {
             let key = self
                 .source_tree()
-                .key_at(position + self.panes.source_tree_scroll.scroll_offset())?;
+                .key_at(position + self.panes.source_tree_scroll().scroll_offset())?;
             return self
                 .model.tree_entries
                 .get(key)

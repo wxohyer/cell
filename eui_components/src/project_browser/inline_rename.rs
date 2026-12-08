@@ -50,8 +50,8 @@ impl ProjectBrowser {
             BrowserPane::SourceTree if self.model.state.source_tree_visible => Some((
                 self.source_tree()
                     .label_bounds_for_key(&tree_ui_key(&entry.source_id, &entry.entry_key))?,
-                self.panes.source_tree_scroll.scroll_offset(),
-                self.panes.source_tree_scroll.viewport_rect(),
+                self.panes.source_tree_scroll().scroll_offset(),
+                self.panes.source_tree_scroll().viewport_rect(),
                 self.source_tree().style().font_size,
             )),
             BrowserPane::Assets if self.model.state.asset_view_visible => {
@@ -65,8 +65,8 @@ impl ProjectBrowser {
                     .position(|item| item.key == entry.entry_key)?;
                 Some((
                     view.label_bounds(index)?,
-                    self.panes.asset_scroll.scroll_offset(),
-                    self.panes.asset_scroll.viewport_rect(),
+                    self.panes.asset_scroll().scroll_offset(),
+                    self.panes.asset_scroll().viewport_rect(),
                     if view.mode == ProjectBrowserViewMode::List {
                         11.0
                     } else {
@@ -95,8 +95,8 @@ impl ProjectBrowser {
             0.0
         };
         let scroll = match self.rename.pane {
-            BrowserPane::SourceTree => &mut self.panes.source_tree_scroll,
-            BrowserPane::Assets => &mut self.panes.asset_scroll,
+            BrowserPane::SourceTree => self.panes.source_tree_scroll_mut(),
+            BrowserPane::Assets => self.panes.asset_scroll_mut(),
         };
         scroll.set_scroll_offset(offset + Vec2::new(0.0, delta));
     }

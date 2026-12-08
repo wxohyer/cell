@@ -61,6 +61,7 @@ pub(super) enum BrowserIntent {
     LocationSelected(ProjectBrowserLocation),
     Maximize(bool),
     Refresh,
+    SplitterResized(f32),
     StateChanged,
 }
 
@@ -169,6 +170,13 @@ impl ProjectBrowser {
                     })
                     .collect(),
             });
+        }
+        if action.source == self.panes.splitter.id()
+            && action.kind == UiActionKind::Completed
+            && let UiActionValue::Splitter { sizes, .. } = &action.value
+            && let Some(&width) = sizes.first()
+        {
+            return Some(BrowserIntent::SplitterResized(width));
         }
         if action.source == self.id {
             return match (&action.kind, &action.value) {

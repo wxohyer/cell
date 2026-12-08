@@ -1,13 +1,24 @@
+use eui::WidgetSurface;
+
 use super::*;
 
+pub(super) const SOURCE_MIN_WIDTH: f32 = 120.0;
+pub(super) const ASSET_MIN_WIDTH: f32 = 160.0;
+
 impl ProjectBrowser {
+    pub(super) fn source_width_limits(&self) -> (f32, f32) {
+        let available = self.geometry.bounds.width().max(0.0);
+        let min = SOURCE_MIN_WIDTH.min(available);
+        let max = (available - ASSET_MIN_WIDTH).max(min).min(available);
+        (min, max)
+    }
+
     pub(super) fn layout_browser(&mut self, origin: Vec2, max_size: Vec2) {
         let bounds = Rect::from_min_max(origin, origin + max_size);
         if self.geometry.bounds != bounds {
             // Pointer coordinates belong to the geometry at Down. A moved or resized
             // browser requires a new gesture, while completed intents remain queued.
             self.cancel_drag();
-            self.cancel_splitter_drag();
         }
         self.geometry.bounds = bounds;
         let button = 26.0;
@@ -48,57 +59,59 @@ impl ProjectBrowser {
             ),
             self.geometry.bounds.max,
         );
-        self.geometry.splitter_bounds = zero_at(content.min);
-        match (
-            self.model.state.source_tree_visible,
-            self.model.state.asset_view_visible,
-        ) {
-            (true, true) => {
-                let (min_width, max_width) = self.source_width_limits();
-                let source_width = self
-                    .model.state
-                    .source_width
-                    .filter(|width| width.is_finite())
-                    .unwrap_or(self.style.style.source_width)
-                    .clamp(min_width, max_width);
-                self.geometry.source_bounds = Rect::from_min_max(
-                    content.min,
-                    Vec2::new(content.min.x + source_width, content.max.y),
-                );
-                self.geometry.splitter_bounds = rect_xywh(
-                    self.geometry.source_bounds.max.x,
-                    content.min.y,
-                    resizing::SPLITTER_WIDTH.min(content.width().max(0.0)),
-                    content.height(),
-                );
-                self.geometry.asset_bounds = Rect::from_min_max(
-                    Vec2::new(self.geometry.splitter_bounds.max.x, content.min.y),
-                    content.max,
-                );
+        let source_visible = self.model.state.source_tree_visible;
+        let asset_visible = self.model.state.asset_view_visible;
+        if !source_visible && !asset_visible {
+            self.geometry.source_bounds = zero_at(content.min);
+            self.geometry.asset_bounds = zero_at(content.min);
+        } else {
+            let _ = self
+                .panes
+                .splitter
+                .set_panel_collapsed(0, !source_visible);
+            let _ = self.panes.splitter.set_panel_collapsed(1, !asset_visible);
+            self.panes.splitter.arrange_in_slot(content);
+            if source_visible
+                && asset_visible
+                && self.panes.source_width_dirty
+                && !self.panes.splitter.is_dragging()
+            {
+                let total = content.width().max(0.0);
+                if total > 0.0 {
+                    let (min_width, max_width) = self.source_width_limits();
+                    let desired = self
+                        .model
+                        .state
+                        .source_width
+                        .filter(|width| width.is_finite())
+                        .unwrap_or(self.style.style.source_width)
+                        .clamp(min_width, max_width);
+                    let _ = self
+                        .panes
+                        .splitter
+                        .set_sizes(&[desired, (total - desired).max(0.0)]);
+                    self.panes.splitter.arrange_in_slot(content);
+                    self.panes.source_width_dirty = false;
+                }
             }
-            (true, false) => {
-                self.geometry.source_bounds = content;
-                self.geometry.asset_bounds = zero_at(content.max);
-            }
-            (false, true) => {
-                self.geometry.source_bounds = zero_at(content.min);
-                self.geometry.asset_bounds = content;
-            }
-            (false, false) => {
-                self.geometry.source_bounds = zero_at(content.min);
-                self.geometry.asset_bounds = zero_at(content.min);
-            }
-        }
-        if !self.model.state.source_tree_visible || !self.model.state.asset_view_visible {
-            self.cancel_splitter_drag();
-        }
-        if self.model.state.source_tree_visible {
-            self.panes.source_tree_scroll
-                .layout(self.geometry.source_bounds.min, self.geometry.source_bounds.size());
-        }
-        if self.model.state.asset_view_visible {
-            self.panes.asset_scroll
-                .layout(self.geometry.asset_bounds.min, self.geometry.asset_bounds.size());
+            self.geometry.source_bounds = if source_visible {
+                self.panes
+                    .splitter
+                    .panel(0)
+                    .map(|panel| panel.bounds())
+                    .unwrap_or_else(|| zero_at(content.min))
+            } else {
+                zero_at(content.min)
+            };
+            self.geometry.asset_bounds = if asset_visible {
+                self.panes
+                    .splitter
+                    .panel(1)
+                    .map(|panel| panel.bounds())
+                    .unwrap_or_else(|| zero_at(content.max))
+            } else {
+                zero_at(content.max)
+            };
         }
         self.layout_inline_rename();
         self.layout_dirty = false;

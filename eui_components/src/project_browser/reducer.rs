@@ -181,6 +181,26 @@ impl ProjectBrowser {
                 })
                 .into_iter()
                 .collect(),
+            BrowserIntent::SplitterResized(width) => {
+                if !self.model.state.source_tree_visible
+                    || !self.model.state.asset_view_visible
+                    || !width.is_finite()
+                {
+                    return Vec::new();
+                }
+                let changed = self
+                    .model
+                    .state
+                    .source_width
+                    .is_none_or(|previous| (previous - width).abs() > f32::EPSILON);
+                self.model.state.source_width = Some(width);
+                if changed {
+                    self.dirty = true;
+                    vec![ProjectBrowserAction::StateChanged]
+                } else {
+                    Vec::new()
+                }
+            }
             BrowserIntent::StateChanged => vec![ProjectBrowserAction::StateChanged],
         }
     }
@@ -363,8 +383,8 @@ impl ProjectBrowser {
                 .position(|item| item.key == key)
                 .and_then(|index| view.item_bounds(index))
             {
-                let viewport = self.panes.asset_scroll.viewport_rect();
-                let offset = self.panes.asset_scroll.scroll_offset();
+                let viewport = self.panes.asset_scroll().viewport_rect();
+                let offset = self.panes.asset_scroll().scroll_offset();
                 // ScrollView keeps item layout in content coordinates and translates it
                 // for display. Compare the displayed item with the visible viewport.
                 let top = bounds.min.y - offset.y;
@@ -377,7 +397,7 @@ impl ProjectBrowser {
                     0.0
                 };
                 if delta != 0.0 {
-                    self.panes.asset_scroll
+                    self.panes.asset_scroll_mut()
                         .set_scroll_offset(offset + Vec2::new(0.0, delta));
                     self.layout_dirty = true;
                 }

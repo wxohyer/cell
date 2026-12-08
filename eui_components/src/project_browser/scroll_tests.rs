@@ -118,16 +118,16 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(ove
                 .as_any_mut()
                 .downcast_mut::<ProjectBrowser>()
                 .unwrap();
-            browser.panes.asset_scroll.style_mut().scrollbar.overlay = overlay;
+            browser.panes.asset_scroll_mut().style_mut().scrollbar.overlay = overlay;
         });
         scene.update(size, UiInput::default());
         let start = scene
             .with_widget(id, |widget| {
                 let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-                let viewport = browser.panes.asset_scroll.viewport_rect();
-                let style = browser.panes.asset_scroll.style().scrollbar;
+                let viewport = browser.panes.asset_scroll().viewport_rect();
+                let style = browser.panes.asset_scroll().style().scrollbar;
                 assert_eq!(style.overlay, overlay);
-                assert!(browser.panes.asset_scroll.vertical_scroll_range() > 0.);
+                assert!(browser.panes.asset_scroll().vertical_scroll_range() > 0.);
                 Vec2::new(
                     if overlay {
                         viewport.max.x - style.padding - style.thickness * 0.5
@@ -156,7 +156,7 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(ove
             scene
                 .with_widget(id, |widget| {
                     let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-                    browser.panes.asset_scroll.captures_pointer_before_children(start)
+                    browser.panes.asset_scroll().captures_pointer_before_children(start)
                 })
                 .unwrap(),
             "overlay={overlay}: 测试必须命中滚动条轨道"
@@ -195,7 +195,7 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(ove
                         "scrollbar capture must not start resource dragging"
                     );
                     assert!(browser.drag_payload().is_empty());
-                    browser.panes.asset_scroll.scroll_offset().y
+                    browser.panes.asset_scroll().scroll_offset().y
                 })
                 .unwrap();
             assert!(

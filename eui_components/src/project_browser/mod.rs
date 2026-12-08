@@ -1,12 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use eui::layout::{
+    Splitter, SplitterCollapseIconMode, SplitterOrientation, SplitterPanel, SplitterPanelConfig,
+    SplitterSize, SplitterStyle,
+};
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
     Breadcrumb, BreadcrumbItem, ContextMenu, EventContext, EventState, IconRef,
     IconRequestCollector, LayoutConstraints, MenuItem as ContextMenuItem,
     PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle, Theme,
     TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
-    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey, UiSelectionKey, Widget, WidgetId,
+    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId,
     WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -35,7 +39,6 @@ mod navigation;
 mod projection;
 mod reducer;
 mod render;
-mod resizing;
 mod state;
 
 use asset_view::{ProjectAssetThumbnail, ProjectAssetView};
@@ -93,6 +96,28 @@ impl ProjectBrowser {
         configure_scroll_style(&mut source_tree_scroll, &Theme::default());
         let mut asset_scroll = ScrollView::with_content(Box::new(ProjectAssetView::new(style)));
         configure_scroll_style(&mut asset_scroll, &Theme::default());
+        let mut splitter = Splitter::new();
+        splitter.set_orientation(SplitterOrientation::Horizontal);
+        splitter.set_collapse_icon_mode(SplitterCollapseIconMode::Hidden);
+        configure_splitter_style(&mut splitter, &Theme::default());
+        splitter
+            .push_panel(SplitterPanel::new(source_tree_scroll).with_config(SplitterPanelConfig {
+                default_size: Some(SplitterSize::Pixels(style.source_width)),
+                min: SplitterSize::Pixels(layout::SOURCE_MIN_WIDTH),
+                max: None,
+                resizable: true,
+                collapsible: true,
+            }))
+            .expect("source ScrollView supports exact slots");
+        splitter
+            .push_panel(SplitterPanel::new(asset_scroll).with_config(SplitterPanelConfig {
+                default_size: None,
+                min: SplitterSize::Pixels(layout::ASSET_MIN_WIDTH),
+                max: None,
+                resizable: true,
+                collapsible: true,
+            }))
+            .expect("asset ScrollView supports exact slots");
         let mut context_menu = ContextMenu::themed();
         let context_create = Uuid::new_v4();
         let context_create_items = std::array::from_fn(|_| Uuid::new_v4());
@@ -108,12 +133,11 @@ impl ProjectBrowser {
             geometry: ProjectBrowserGeometry::new(),
             style: ProjectBrowserStyleState::new(style),
             panes: ProjectBrowserPanes {
-                source_tree_scroll,
-                asset_scroll,
+                splitter,
+                source_width_dirty: true,
                 breadcrumb: Breadcrumb::new(Vec::new()),
                 active_pane: BrowserPane::Assets,
                 hovered_toolbar: None,
-                splitter_hovered: false,
             },
             gesture: BrowserGestureState::Idle,
             rename: ProjectBrowserRename::new(),
@@ -139,28 +163,32 @@ impl ProjectBrowser {
     }
 
     fn source_tree(&self) -> &TreeView {
-        self.panes.source_tree_scroll
+        self.panes
+            .source_tree_scroll()
             .content()
             .and_then(|content| content.as_any().downcast_ref::<TreeView>())
             .expect("ProjectBrowser source content must remain a TreeView")
     }
 
     fn source_tree_mut(&mut self) -> &mut TreeView {
-        self.panes.source_tree_scroll
+        self.panes
+            .source_tree_scroll_mut()
             .content_mut()
             .and_then(|content| content.as_any_mut().downcast_mut::<TreeView>())
             .expect("ProjectBrowser source content must remain a TreeView")
     }
 
     fn asset_view(&self) -> &ProjectAssetView {
-        self.panes.asset_scroll
+        self.panes
+            .asset_scroll()
             .content()
             .and_then(|content| content.as_any().downcast_ref::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
     }
 
     fn asset_view_mut(&mut self) -> &mut ProjectAssetView {
-        self.panes.asset_scroll
+        self.panes
+            .asset_scroll_mut()
             .content_mut()
             .and_then(|content| content.as_any_mut().downcast_mut::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
@@ -168,7 +196,8 @@ impl ProjectBrowser {
 
     // Decoded pixels never change row geometry or Widget identity.
     fn asset_view_mut_preserving_layout(&mut self) -> &mut ProjectAssetView {
-        self.panes.asset_scroll
+        self.panes
+            .asset_scroll_mut()
             .content_mut_preserving_layout()
             .and_then(|content| content.as_any_mut().downcast_mut::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
@@ -212,17 +241,21 @@ impl ProjectBrowser {
     /// This reads a bounded item slice, without scanning a source or deciding resource types.
     /// Hidden or unavailable Asset Views and views without a viewport return no entries.
     pub fn visible_asset_entries(&self) -> Vec<ProjectBrowserEntryRef> {
-        if !self.model.state.asset_view_visible || self.body_message().is_some() {
+        if !self.model.state.asset_view_visible
+            || self.body_message().is_some()
+            || self.geometry.asset_bounds.width() <= 0.0
+            || self.geometry.asset_bounds.height() <= 0.0
+        {
             return Vec::new();
         }
         let Some(location) = self.model.state.current_location.as_ref() else {
             return Vec::new();
         };
-        let viewport = self.panes.asset_scroll.viewport_rect();
+        let viewport = self.panes.asset_scroll().viewport_rect();
         if viewport.width() <= 0.0 || viewport.height() <= 0.0 {
             return Vec::new();
         }
-        let offset = self.panes.asset_scroll.scroll_offset();
+        let offset = self.panes.asset_scroll().scroll_offset();
         let clip = Rect::from_min_max(viewport.min + offset, viewport.max + offset);
         let view = self.asset_view();
         view.items[view.visible_range(clip, 1)]
@@ -262,6 +295,7 @@ impl ProjectBrowser {
         patch.apply_to(&mut self.style.style);
         let style = self.style.style;
         self.asset_view_mut().style = style;
+        self.panes.source_width_dirty = true;
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -437,11 +471,8 @@ impl Widget for ProjectBrowser {
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.panes.breadcrumb);
-        if self.model.state.source_tree_visible {
-            visitor(&self.panes.source_tree_scroll);
-        }
-        if self.model.state.asset_view_visible {
-            visitor(&self.panes.asset_scroll);
+        if self.model.state.source_tree_visible || self.model.state.asset_view_visible {
+            visitor(&self.panes.splitter);
         }
         visitor(&self.context.menu);
         if self.rename.target.is_some() {
@@ -451,11 +482,8 @@ impl Widget for ProjectBrowser {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.panes.breadcrumb);
-        if self.model.state.source_tree_visible {
-            visitor(&mut self.panes.source_tree_scroll);
-        }
-        if self.model.state.asset_view_visible {
-            visitor(&mut self.panes.asset_scroll);
+        if self.model.state.source_tree_visible || self.model.state.asset_view_visible {
+            visitor(&mut self.panes.splitter);
         }
         visitor(&mut self.context.menu);
         if self.rename.target.is_some() {
@@ -467,9 +495,10 @@ impl Widget for ProjectBrowser {
         if self.style.theme_managed {
             self.style.style = ProjectBrowserStyle::from_theme(theme);
             self.style.patch.apply_to(&mut self.style.style);
+            configure_splitter_style(&mut self.panes.splitter, theme);
             configure_tree_style(self.source_tree_mut(), theme);
-            configure_scroll_style(&mut self.panes.source_tree_scroll, theme);
-            configure_scroll_style(&mut self.panes.asset_scroll, theme);
+            configure_scroll_style(self.panes.source_tree_scroll_mut(), theme);
+            configure_scroll_style(self.panes.asset_scroll_mut(), theme);
             self.context.menu.apply_theme(theme);
             *self.rename.input.style_mut() = eui::TextInputStyle::from_theme(theme);
             let style = self.style.style;
@@ -803,6 +832,14 @@ fn selection_key(value: &UiActionValue) -> Option<String> {
         } => Some(key.clone()),
         _ => None,
     }
+}
+
+fn configure_splitter_style(splitter: &mut Splitter, theme: &Theme) {
+    let mut style = SplitterStyle::from_theme(theme);
+    style.bar_size = 1.0;
+    style.trigger_size = 6.0;
+    style.grip_size = 0.0;
+    splitter.set_style(style);
 }
 
 fn configure_tree_style(tree: &mut TreeView, theme: &Theme) {

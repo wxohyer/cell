@@ -227,8 +227,14 @@ impl Splitter {
     pub fn panel(&self, index: usize) -> Option<&SplitterPanel> {
         self.panels.get(index)
     }
+    pub fn panel_mut(&mut self, index: usize) -> Option<&mut SplitterPanel> {
+        self.panels.get_mut(index)
+    }
     pub fn sizes(&self) -> &[f32] {
         &self.sizes
+    }
+    pub fn is_dragging(&self) -> bool {
+        self.lease.is_some()
     }
     /// 读取当前手势候选尺寸；没有活动租约时返回 None。
     pub fn preview_sizes(&self) -> Option<&[f32]> {

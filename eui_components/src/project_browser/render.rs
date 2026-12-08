@@ -71,27 +71,14 @@ impl ProjectBrowser {
             return;
         }
         if self.model.state.source_tree_visible {
-            renderer.draw_rect(self.geometry.source_bounds, Some(self.style.style.source_background), None);
-            renderer.render_widget(&self.panes.source_tree_scroll);
-        }
-        if self.model.state.asset_view_visible {
-            renderer.render_widget(&self.panes.asset_scroll);
-        }
-        if self.model.state.source_tree_visible && self.model.state.asset_view_visible {
             renderer.draw_rect(
-                rect_xywh(
-                    (self.geometry.splitter_bounds.min.x + self.geometry.splitter_bounds.max.x) * 0.5,
-                    self.geometry.source_bounds.min.y,
-                    1.0,
-                    self.geometry.source_bounds.height(),
-                ),
-                Some(if self.panes.splitter_hovered || self.gesture.is_dragging_splitter() {
-                    self.style.style.accent
-                } else {
-                    self.style.style.border
-                }),
+                self.geometry.source_bounds,
+                Some(self.style.style.source_background),
                 None,
             );
+        }
+        if self.model.state.source_tree_visible || self.model.state.asset_view_visible {
+            renderer.render_widget(&self.panes.splitter);
         }
         if self.rename.target.is_some() {
             renderer.render_widget(&self.rename.input);

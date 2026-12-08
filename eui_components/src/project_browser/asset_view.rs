@@ -1402,7 +1402,7 @@ mod tests {
         for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
             browser.set_view_mode(mode);
             browser.layout(Vec2::new(40.0, 60.0), Vec2::new(800.0, 320.0));
-            browser.panes.asset_scroll.set_scroll_offset(Vec2::ZERO);
+            browser.panes.asset_scroll_mut().set_scroll_offset(Vec2::ZERO);
             let first = browser.visible_asset_entries();
             assert!(!first.is_empty() && first.len() < 30);
             assert_eq!(first[0].entry_key, "image-00000");
@@ -1412,13 +1412,12 @@ mod tests {
                     .all(|entry| entry.source_id == DEFAULT_SOURCE_ID)
             );
             browser
-                .panes.asset_scroll
-                .set_scroll_offset(Vec2::new(0.0, 5_000.0));
+                .panes.asset_scroll_mut().set_scroll_offset(Vec2::new(0.0, 5_000.0));
             let scrolled = browser.visible_asset_entries();
             assert!(!scrolled.is_empty() && scrolled.len() < 30);
             assert!(!scrolled.iter().any(|entry| first.contains(entry)));
-            let clip = browser.panes.asset_scroll.viewport_rect();
-            let offset = browser.panes.asset_scroll.scroll_offset();
+            let clip = browser.panes.asset_scroll().viewport_rect();
+            let offset = browser.panes.asset_scroll().scroll_offset();
             let range = browser
                 .asset_view()
                 .visible_range(Rect::from_min_max(clip.min + offset, clip.max + offset), 1);

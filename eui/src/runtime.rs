@@ -419,6 +419,7 @@ impl UiRuntime {
         let event = UiInputEvent {
             kind,
             key_binding: None,
+            pointer_binding_consumed: false,
             pointer_position: self.pointer_position,
             pointer_down: self.pointer_down,
             secondary_pointer_down: false,
@@ -637,6 +638,7 @@ mod tests {
         let event = |kind| UiInputEvent {
             kind,
             key_binding: None,
+            pointer_binding_consumed: false,
             pointer_position: Some(Vec2::new(4., 8.)),
             pointer_down: true,
             secondary_pointer_down: false,

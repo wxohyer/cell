@@ -179,6 +179,18 @@ mod tests {
         collector.middle_button(false);
         deliver(&mut collector, 0);
 
+        let right = input::UiPointerButton::Secondary;
+        collector.pointer_button(right, true, true);
+        collector.secondary_released();
+        deliver(&mut collector, 0);
+        collector.secondary_pressed();
+        collector.pointer_button(right, false, true);
+        collector.secondary_released();
+        deliver(&mut collector, 1);
+        collector.secondary_pressed();
+        collector.secondary_released();
+        deliver(&mut collector, 2);
+
         collector.modifiers_input(control_alt);
         collector.middle_button(true);
         collector.pointer_moved(Vec2::new(-1., 240.));

@@ -545,6 +545,62 @@ mod tests {
     }
 
     #[test]
+    fn consumed_mouse_binding_keeps_ordered_widget_edges_and_marks_only_its_button() {
+        use crate::{UiInputEventKind, UiPointerButton};
+        use winit::event::DeviceId;
+
+        let context = ContextConfig::new("host").with_action(
+            ActionConfig::new("host.click", ActionKind::Digital)
+                .with_binding(BindingConfig::MouseButton {
+                    button: "Left".into(),
+                })
+                .consuming(),
+        );
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(InputConfig {
+                contexts: vec![context],
+            })
+            .unwrap();
+
+        for button in [MouseButton::Left, MouseButton::Middle] {
+            for state in [ElementState::Pressed, ElementState::Released] {
+                let consumed = manager.handle_window_event(&WindowEvent::MouseInput {
+                    device_id: DeviceId::dummy(),
+                    state,
+                    button,
+                });
+                assert_eq!(consumed, button == MouseButton::Left);
+            }
+        }
+        let frame = manager.next_frame();
+        assert!(frame.just_triggered("host.click"));
+        assert!(frame.just_released("host.click"));
+        assert!(frame.ui().pointer_pressed());
+        assert!(frame.ui().pointer_released());
+        let edges: Vec<_> = frame
+            .ui()
+            .events()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                UiInputEventKind::PointerButton { button, pressed } => {
+                    Some((*button, *pressed, event.pointer_binding_consumed))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            edges,
+            [
+                (UiPointerButton::Primary, true, true),
+                (UiPointerButton::Primary, false, true),
+                (UiPointerButton::Middle, true, false),
+                (UiPointerButton::Middle, false, false),
+            ]
+        );
+    }
+
+    #[test]
     fn native_gesture_edges_preserve_phase_without_repeating_on_delta() {
         use crate::{UiGesture, UiGesturePhase, UiInputEventKind};
         let mut manager = InputManager::new();

@@ -912,6 +912,7 @@ pub(crate) fn native_blueprint_input_fixture() -> Vec<u8> {
         let entry = program.startup.pop().unwrap();
         let key = BlueprintInput::Keyboard(BlueprintKey::K);
         let middle = BlueprintInput::Mouse(BlueprintMouseButton::Middle);
+        let right = BlueprintInput::Mouse(BlueprintMouseButton::Secondary);
         let bare = BlueprintInputModifiers::default();
         let command_shift = BlueprintInputModifiers {
             command: true,
@@ -930,6 +931,8 @@ pub(crate) fn native_blueprint_input_fixture() -> Vec<u8> {
             (key, BlueprintInputPhase::Released, command_shift),
             (middle, BlueprintInputPhase::Released, bare),
             (middle, BlueprintInputPhase::Released, control_alt),
+            (right, BlueprintInputPhase::Pressed, bare),
+            (right, BlueprintInputPhase::Released, bare),
         ]
         .into_iter()
         .enumerate()

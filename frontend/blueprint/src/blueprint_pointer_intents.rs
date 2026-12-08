@@ -109,9 +109,16 @@ impl Marquee {
                     && n.max.x >= r.min.x
                     && n.min.y <= r.max.y
                     && n.max.y >= r.min.y
-                    && (self.intent != SelectionIntent::Toggle || !selected.remove(&node.id))
                 {
-                    selected.insert(node.id);
+                    // Ctrl/Cmd toggles a single click and subtracts from a marquee.
+                    match self.intent {
+                        SelectionIntent::Toggle => {
+                            selected.remove(&node.id);
+                        }
+                        SelectionIntent::Replace | SelectionIntent::Add => {
+                            selected.insert(node.id);
+                        }
+                    }
                 }
             }
         }

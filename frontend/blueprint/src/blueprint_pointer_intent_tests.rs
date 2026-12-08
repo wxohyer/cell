@@ -310,7 +310,7 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
             input.primary_released();
             frame(&mut runtime, &mut input);
             let selected = views.state.borrow().selected_nodes.clone();
-            assert!(selected.contains(&a));
+            assert_eq!(selected.contains(&a), intent != 2);
             assert_eq!(selected.contains(&b), intent != 0);
             assert_eq!(views.node_drag_cursor(runtime.scene()), None);
         }
@@ -335,6 +335,37 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
     assert!(view(&runtime).marquee.is_none());
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(graph.nodes.len(), 2);
+}
+
+#[test]
+fn marquee_ctrl_or_command_only_removes_selected_nodes() {
+    use winit::keyboard::ModifiersState;
+    for modifier in [ModifiersState::CONTROL, ModifiersState::SUPER] {
+        let (views, mut runtime, graph, a, b, _) = fixture();
+        let g = views.canvas_geometry().unwrap();
+        let first = graph.node(a).unwrap();
+        let second = graph.node(b).unwrap();
+        let start = g.origin + (first.position - Vec2::splat(18.)) * g.scale;
+        let end = g.origin + (second.position + second.size + Vec2::splat(18.)) * g.scale;
+        let mut input = UiInputCollector::default();
+        input.modifiers_changed(modifier);
+        input.pointer_moved(start);
+        input.primary_pressed();
+        input.pointer_moved(end);
+        frame(&mut runtime, &mut input);
+        assert_eq!(views.state.borrow().selected_nodes, vec![a]);
+
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert_eq!(views.take_selection_actions(), vec![(vec![], None)]);
+        assert!(views.take_edit_actions().is_empty());
+
+        input.pointer_moved(point(&runtime, &graph, b));
+        input.primary_pressed();
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert_eq!(views.state.borrow().selected_nodes, vec![b]);
+    }
 }
 
 #[test]

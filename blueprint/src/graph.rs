@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use crate::value::{Value, ValueType};
 
+mod flow_returns;
+pub use flow_returns::nodes_with_implicit_exit;
+
 pub type NodeId = String;
 
 /// 节点类型定义。
@@ -59,6 +62,7 @@ pub enum NodeKind {
         body: crate::EntryKey,
     },
 
+    FlowControl(crate::FlowControl),
     BeginPlay,
     Branch,
     Delay,
@@ -198,6 +202,8 @@ pub struct Node {
     pub outputs: Vec<String>,
     /// 执行输出 pin -> 后继节点。
     pub execution_outputs: HashMap<String, NodeId>,
+    /// 特殊执行入口；主入口无需单独记录。
+    pub execution_input_pins: HashMap<String, String>,
 }
 
 impl Node {
@@ -258,6 +264,15 @@ impl Node {
                 vec!["count".into()]
             }
 
+            NodeKind::FlowControl(flow) => {
+                for (pin, ty) in flow.data_inputs() {
+                    input_types.insert((*pin).into(), ty.clone());
+                }
+                for (pin, ty) in flow.data_outputs() {
+                    output_types.insert((*pin).into(), ty.clone());
+                }
+                flow.data_outputs().iter().map(|(pin, _)| (*pin).into()).collect()
+            }
             NodeKind::BeginPlay => vec![],
             NodeKind::Branch => {
                 input_types.insert("condition".into(), ValueType::Bool);
@@ -455,6 +470,7 @@ impl Node {
             output_types,
             outputs,
             execution_outputs: HashMap::new(),
+            execution_input_pins: HashMap::new(),
         }
     }
 
@@ -568,6 +584,26 @@ impl Graph {
                     downstream.entry(source).or_default().push(id);
                 }
             }
+            if let NodeKind::FlowControl(flow) = &node.kind {
+                flow.validate()?;
+                if node.input_types.len() != flow.data_inputs().len()
+                    || node.output_types.len() != flow.data_outputs().len()
+                    || node.outputs.len() != flow.data_outputs().len()
+                    || flow.data_outputs().iter().any(|(pin, _)| !node.outputs.iter().any(|s| s == *pin))
+                    || flow.data_inputs().iter()
+                        .any(|(key, ty)| node.input_types.get(*key) != Some(ty))
+                    || flow.data_outputs().iter()
+                        .any(|(key, ty)| node.output_types.get(*key) != Some(ty))
+                {
+                    return Err(format!("invalid flow control data signature: {id}"));
+                }
+            }
+            for (out, input) in &node.execution_input_pins {
+                let target = node.execution_outputs.get(out).and_then(|id| self.nodes.get(id));
+                if !target.is_some_and(|target| target.kind.has_control_input(input)) {
+                    return Err(format!("invalid execution input {id}.{out} -> {input}"));
+                }
+            }
             for (pin, target) in &node.execution_outputs {
                 if !node.kind.has_execution_output(pin)
                     || !self
@@ -611,6 +647,17 @@ impl Graph {
         from_pin: &str,
         to_node: &str,
     ) -> Result<(), String> {
+        self.connect_execution_pin(from_node, from_pin, to_node, "exec")
+    }
+
+    /// 连接到指定执行入口，覆盖旧连线时同步替换目标入口。
+    pub fn connect_execution_pin(
+        &mut self,
+        from_node: &str,
+        from_pin: &str,
+        to_node: &str,
+        to_pin: &str,
+    ) -> Result<(), String> {
         let from = self
             .nodes
             .get(from_node)
@@ -628,10 +675,16 @@ impl Graph {
         if !to.kind.has_execution_input() {
             return Err(format!("node {} has no execution input", to_node));
         }
-        self.nodes
-            .get_mut(from_node)
-            .expect("validated execution source")
-            .execution_outputs
+        if to_pin != "exec" && !to.kind.has_control_input(to_pin) {
+            return Err(format!("execution input {to_node}.{to_pin} not found"));
+        }
+        let source = self.nodes.get_mut(from_node).expect("validated execution source");
+        if to_pin == "exec" {
+            source.execution_input_pins.remove(from_pin);
+        } else {
+            source.execution_input_pins.insert(from_pin.into(), to_pin.into());
+        }
+        source.execution_outputs
             .insert(from_pin.into(), to_node.into());
         Ok(())
     }
@@ -640,6 +693,9 @@ impl Graph {
 impl NodeKind {
     /// Internal Branch/Return/SetLocal are control and frame state, not external effects.
     pub fn has_external_effect(&self) -> bool {
+        if let Self::FlowControl(flow) = self {
+            return flow.stateful();
+        }
         if let Self::LibraryFunction { call } | Self::LibraryTask { call } = self {
             return call.is_write();
         }
@@ -675,6 +731,10 @@ impl NodeKind {
         self.has_execution_input() || matches!(self, Self::Output { .. })
     }
 
+    pub(crate) fn has_control_input(&self, pin: &str) -> bool {
+        matches!(self, Self::FlowControl(flow) if flow.has_control_input(pin))
+    }
+
     pub fn has_execution_input(&self) -> bool {
         if let Self::LibraryFunction { call } = self {
             return call.is_write()
@@ -685,7 +745,8 @@ impl NodeKind {
         }
         matches!(
             self,
-            Self::Branch
+            Self::FlowControl(_)
+                | Self::Branch
                 | Self::ForEach { .. }
                 | Self::Delay
                 | Self::ConsoleLog { .. }
@@ -710,6 +771,7 @@ impl NodeKind {
 
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
+            Self::FlowControl(flow) => flow.has_output(pin),
             Self::LibraryFunction { call } => {
                 (call.is_write()
                     || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)

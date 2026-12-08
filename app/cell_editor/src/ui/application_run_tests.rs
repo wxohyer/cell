@@ -94,6 +94,320 @@ fn run_id(app: &CellEditor) -> ::blueprint::RunId {
 }
 
 #[test]
+fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+    use blueprint_editor::{
+        BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
+        BlueprintKey, BlueprintMouseButton,
+    };
+    use input::{UiGesture, UiGesturePhase, UiInputCollector, UiInputKey};
+    use winit::keyboard::ModifiersState as M;
+
+    let (_temporary, mut app, asset) = fixture();
+    for binding in [
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::K),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers: Default::default(),
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::K),
+            phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::K),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers: BlueprintInputModifiers {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Middle),
+            phase: BlueprintInputPhase::Released,
+            modifiers: BlueprintInputModifiers {
+                control: true,
+                alt: true,
+                ..Default::default()
+            },
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Secondary),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers: Default::default(),
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Secondary),
+            phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
+    ] {
+        app.apply_blueprint_action(BlueprintEditAction {
+            context: app.project_controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::CreateKeyEvent {
+                binding,
+                position: Vec2::new(300., 80.),
+            },
+        });
+        settle(&mut app, None);
+    }
+    for gesture in [
+        blueprint_editor::BlueprintGesture::Pinch,
+        blueprint_editor::BlueprintGesture::Rotate,
+    ] {
+        app.apply_blueprint_action(BlueprintEditAction {
+            context: app.project_controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::CreateInputEvent {
+                input: BlueprintInput::Gesture(gesture),
+                position: Vec2::new(300., 80.),
+            },
+        });
+        settle(&mut app, None);
+    }
+    let session = port(&app);
+    let before = author(&session, asset);
+    let cursor = session.author_cursor().unwrap();
+    let author_canvas = app.blueprint_views.debug_canvas_widget().unwrap();
+    let mut expected_nodes: Vec<_> = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .collect();
+    expected_nodes.sort_unstable();
+
+    let ready = completion(&mut app);
+    app.try_current_graph().unwrap();
+    ready
+        .recv_timeout(Duration::from_secs(30))
+        .expect("graph trial preparation");
+    frame(&mut app);
+    frame(&mut app);
+    let state = |app: &CellEditor| {
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .observe()
+    };
+    assert_eq!(state(&app).state, RunState::Running);
+    assert_eq!(state(&app).queued_events, 0);
+    let run_view = app.application_run_ui.view.unwrap();
+    let canvas = app.application_run_ui.graph_trial_canvas.as_ref().unwrap();
+    assert_ne!(run_view, author_canvas);
+    assert_eq!(canvas.views.debug_canvas_widget(), Some(run_view));
+    assert_eq!(canvas.views.debug_node_ids(), expected_nodes);
+    assert_eq!(canvas.views.operation_owner_context(), None);
+    let scene = app.declarative.runtime().scene();
+    let title = scene
+        .with_widget(app.ids.workbench, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            workbench.region_bounds(WorkbenchRegion::TitleBar)
+        })
+        .unwrap();
+    let point = scene
+        .with_widget(run_view, |widget| {
+            let bounds = widget.bounds();
+            assert_eq!(bounds.min, Vec2::new(0., title.max.y));
+            assert_eq!(bounds.max, SIZE);
+            assert_eq!(widget.semantics().label.as_deref(), Some("Blueprint 画布"));
+            bounds.max - Vec2::new(120., 100.)
+        })
+        .unwrap();
+    assert_eq!(scene.focused_widget(), Some(run_view));
+
+    let mut input = UiInputCollector::default();
+    let deliver = |app: &mut CellEditor, input: &mut UiInputCollector| {
+        let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        let queued = state(app).queued_events;
+        app.process_frame(frame, SIZE);
+        queued
+    };
+    let key = UiInputKey::Character("K".into());
+    input.focus_gained();
+    input.key_input(key.clone(), true, false);
+    input.key_input(key.clone(), true, true);
+    input.key_input(key.clone(), false, false);
+    assert_eq!(deliver(&mut app, &mut input), 2);
+    frame(&mut app);
+    frame(&mut app);
+    let trace = app.application_run_ui.graph_trial_canvas.as_ref().unwrap().last_trace;
+    assert!(trace.is_some(), "the visible graph projects actual execution");
+
+    input.modifiers_changed(M::CONTROL | M::SHIFT);
+    input.key_input(key.clone(), true, false);
+    input.key_input(key.clone(), false, false);
+    assert_eq!(deliver(&mut app, &mut input), 0);
+
+    input.modifiers_changed(M::SUPER | M::SHIFT);
+    input.key_input(key.clone(), true, false);
+    input.key_input(key.clone(), true, true);
+    input.key_input(key.clone(), false, false);
+    assert_eq!(deliver(&mut app, &mut input), 1);
+    frame(&mut app);
+
+    input.modifiers_changed(M::empty());
+    input.key_input(key.clone(), true, false);
+    assert_eq!(deliver(&mut app, &mut input), 1);
+    frame(&mut app);
+    input.focus_lost();
+    input.focus_gained();
+    input.key_input(key.clone(), true, true);
+    input.key_input(key, false, false);
+    input.pointer_moved(point);
+    input.middle_button(false);
+    assert_eq!(deliver(&mut app, &mut input), 0);
+
+    input.modifiers_changed(M::CONTROL | M::ALT);
+    input.middle_button(true);
+    input.middle_button(false);
+    assert_eq!(deliver(&mut app, &mut input), 1);
+    frame(&mut app);
+    input.modifiers_changed(M::empty());
+    input.secondary_pressed();
+    input.pointer_moved(point + Vec2::new(80., 32.));
+    input.pointer_moved(point);
+    input.secondary_released();
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        0,
+        "a drag is not a mouse click"
+    );
+    input.secondary_pressed();
+    input.secondary_released();
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        2,
+        "a click delivers both edges"
+    );
+    frame(&mut app);
+    input.secondary_pressed();
+    assert_eq!(deliver(&mut app, &mut input), 0);
+    app.pause_application_run().unwrap();
+    app.resume_application_run().unwrap();
+    input.secondary_released();
+    assert_eq!(deliver(&mut app, &mut input), 0, "a pause retires the buffered press");
+    let zoom = |app: &CellEditor| {
+        app.application_run_ui
+            .graph_trial_canvas
+            .as_ref()
+            .unwrap()
+            .views
+            .zoom_factor()
+    };
+    let before_zoom = zoom(&app);
+    input.scroll(Vec2::new(0., 60.));
+    assert_eq!(deliver(&mut app, &mut input), 0);
+    frame(&mut app);
+    assert_ne!(zoom(&app), before_zoom, "the wheel zooms the trial canvas");
+
+    for gesture in [UiGesture::Pinch, UiGesture::Rotate] {
+        input.gesture(gesture, UiGesturePhase::Ended);
+        assert_eq!(deliver(&mut app, &mut input), 0);
+        input.gesture(gesture, UiGesturePhase::Started);
+        input.gesture(gesture, UiGesturePhase::Started);
+        input.gesture(gesture, UiGesturePhase::Ended);
+        assert_eq!(deliver(&mut app, &mut input), 2);
+        frame(&mut app);
+        input.gesture(gesture, UiGesturePhase::Started);
+        input.gesture(gesture, UiGesturePhase::Cancelled);
+        input.gesture(gesture, UiGesturePhase::Ended);
+        assert_eq!(deliver(&mut app, &mut input), 1);
+        frame(&mut app);
+    }
+    assert_eq!(state(&app).state, RunState::Running);
+    app.stop_application_run();
+    frame(&mut app);
+    assert!(app.application_run_ui.graph_trial_canvas.is_none());
+    assert_eq!(app.blueprint_views.debug_canvas_widget(), Some(author_canvas));
+    assert_eq!(app.project_controller.active_document(), Some((asset, EditorKind::Blueprint)));
+    let after = author(&session, asset);
+    assert_eq!(after.document.revision, before.document.revision);
+    assert_eq!(after.document.bytes, before.document.bytes);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+}
+
+#[test]
+fn standalone_graph_trial_focuses_real_debug_pause_in_its_canvas() {
+    let (_temporary, mut app, asset) = fixture();
+    let (debug_region, debug_host, _) = app.tool_view_owner("debugger").unwrap();
+    let (output_region, output_host, _) = app.tool_view_owner("run-output").unwrap();
+    let selected_tool = |app: &CellEditor, host| {
+        app.declarative.runtime().scene().with_widget(host, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::SideBarHost>()
+                .unwrap()
+                .active_key()
+                .map(str::to_owned)
+        }).flatten()
+    };
+    let previous_debug = selected_tool(&app, debug_host);
+    let previous_output = selected_tool(&app, output_host);
+    app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(debug_region, false);
+        workbench.set_region_visible(output_region, false);
+    });
+    let ready = completion(&mut app);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.start_application_graph_debug(context).unwrap();
+    ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    frame(&mut app);
+    frame(&mut app);
+    frame(&mut app);
+
+    let canvas = app.application_run_ui.graph_trial_canvas.as_ref().unwrap();
+    let run_view = app.application_run_ui.view.unwrap();
+    assert_eq!(canvas.views.debug_canvas_widget(), Some(run_view));
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_eq!(live.run.observe().state, RunState::Paused);
+    let lease = live.run.session().debug_selection().unwrap();
+    assert!(lease.core_pause_generation.is_some());
+    let pause = live
+        .run
+        .session()
+        .debug_frames(
+            &lease,
+            ::blueprint::DebugSnapshotLimits {
+                frames: 1,
+                values: 1,
+                bytes: 1024,
+            },
+        )
+        .unwrap()
+        .pause;
+    assert_eq!(canvas.graph, pause.cursor.source.graph);
+    assert!(canvas.views.debug_node_ids().contains(&pause.cursor.source.node.unwrap()));
+    drop(shared);
+    assert!(app.runtime_debugger_visible());
+    assert!(app.shared_event_navigation.close.is_none());
+    app.show_run_output();
+    assert!(app.run_output_visible());
+
+    app.resume_application_run().unwrap();
+    frame(&mut app);
+    assert_eq!(app.application_run_ui.view, Some(run_view));
+    app.stop_application_run();
+    frame(&mut app);
+    assert!(app.application_run_ui.view.is_none());
+    assert_eq!(app.project_controller.active_document(), Some((asset, EditorKind::Blueprint)));
+    assert_eq!(selected_tool(&app, debug_host), previous_debug);
+    assert_eq!(selected_tool(&app, output_host), previous_output);
+    app.with_workbench_mut(|workbench| {
+        assert_eq!(workbench.region_bounds(debug_region).size(), Vec2::ZERO);
+        assert_eq!(workbench.region_bounds(output_region).size(), Vec2::ZERO);
+    });
+}
+
+#[test]
 fn application_control_ui_value_print_reaches_alert_without_another_user_input() {
     use crate::automation::{RuntimeIntent, RuntimeUiAction, RuntimeUiScalar};
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};

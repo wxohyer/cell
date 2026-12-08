@@ -175,7 +175,7 @@ impl View {
                 .as_ref()
                 .filter(|p| p.lease.node == node.id);
             let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
-            BlueprintPaint::draw_node_with_pin_state(
+            BlueprintPaint::draw_node_with_pin_state_and_icon(
                 renderer,
                 &connected,
                 self.bounds,
@@ -183,6 +183,7 @@ impl View {
                 selected.contains(&node.id),
                 position,
                 (origin, scale),
+                state.input_event_icon(node.id),
             );
             if let Some(pending) =
                 pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
@@ -293,10 +294,8 @@ impl View {
         renderer
             .draw_mesh(&cache.nodes_before_moving)
             .expect("validated static Blueprint node mesh");
-        let node = document
-            .node(moving)
-            .expect("moving Draft must reference a Blueprint node");
-        BlueprintPaint::draw_node(
+        let node = &document.nodes[moving_index];
+        BlueprintPaint::draw_node_with_icon(
             renderer,
             document,
             self.bounds,
@@ -304,6 +303,7 @@ impl View {
             state.selected_nodes.contains(&node.id),
             self.node_position(node),
             (origin, scale),
+            state.input_event_icon(node.id),
         );
         renderer
             .draw_mesh(&cache.nodes_after_moving)
@@ -321,14 +321,21 @@ impl View {
                 {
                     continue;
                 }
-                if matches!(self.kind, Kind::Canvas)
-                    && n.template != blueprint_editor::NodeTemplate::BeginPlay
-                {
-                    continue;
-                }
+                let input_icon = s.input_event_icon(n.id);
+                let icon = if matches!(self.kind, Kind::Canvas) {
+                    let Some(icon) = input_icon
+                        .cloned()
+                        .or_else(|| crate::blueprint_paint::default_header_icon(n.template))
+                    else {
+                        continue;
+                    };
+                    icon
+                } else {
+                    input_icon.cloned().unwrap_or_else(|| node_icon(n.template))
+                };
                 let (min, size) = match self.kind {
                     Kind::Canvas => (
-                        self.node_rect(n, origin, scale).min + Vec2::new(11., 10.) * scale,
+                        self.node_rect(n, origin, scale).min + Vec2::new(11., 7.) * scale,
                         16. * scale,
                     ),
                     Kind::Hierarchy => {
@@ -340,11 +347,7 @@ impl View {
                     }
                 };
                 icons.push((
-                    if matches!(self.kind, Kind::Canvas) {
-                        cell_icons::builtin::editor::NODE
-                    } else {
-                        node_icon(n.template)
-                    },
+                    icon,
                     Rect::from_min_max(min, min + Vec2::new(size, size)),
                     if matches!(self.kind, Kind::Canvas) {
                         if n.enabled {
@@ -359,14 +362,6 @@ impl View {
             }
         }
         icons
-    }
-    /// 固定屏幕尺寸的界面装饰不属于可缩放图相机。
-    pub(super) fn canvas_toolbar_offset(&self) -> Vec2 {
-        if matches!(self.kind, Kind::Canvas) {
-            Vec2::new(0., self.organization_controls.height())
-        } else {
-            Vec2::ZERO
-        }
     }
     pub(super) fn transform(&self, d: &BlueprintEditor) -> (Vec2, f32) {
         if let Some(
@@ -389,12 +384,11 @@ impl View {
             return (*origin, *scale);
         }
         let size = self.bounds.size();
-        let toolbar = self.canvas_toolbar_offset();
         if let Some((origin, scale, fitted_size)) = self.fitted.get()
             && size == fitted_size
         {
             return (
-                self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+                self.bounds.min + origin * self.zoom + self.pan,
                 scale * self.zoom,
             );
         }
@@ -459,15 +453,15 @@ impl View {
                     max.y = max.y.max(rect.max.y);
                 }
             }
-            // 在首节点上方预留足够图空间开始框选，两种测试缩放下都不能命中真实工具栏子控件。
-            let top = toolbar.y + 32.;
+            // 在首节点上方预留图空间开始框选。
+            let top = 32.;
             let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
                 .min((size.y - top - 40.).max(1.) / (max.y - min.y).max(1.))
                 .clamp(0.05, 1.);
             (Vec2::new(32., top) - min * scale, scale)
         };
         (
-            self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+            self.bounds.min + origin * self.zoom + self.pan,
             scale * self.zoom,
         )
     }
@@ -493,6 +487,7 @@ impl View {
         theme: eui::MotionTheme,
     ) -> eui::WidgetUpdate {
         let popup_was_open = self.node_search.visible();
+        let organization_layout_pending = self.organization_layout_pending();
         self.cancel_stale();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
@@ -511,7 +506,8 @@ impl View {
             self.dirty = true;
         }
         eui::WidgetUpdate {
-            layout_requested: popup_was_open && !self.node_search.visible(),
+            layout_requested: popup_was_open && !self.node_search.visible()
+                || organization_layout_pending,
             ..Default::default()
         }
     }

@@ -8,6 +8,15 @@ use math::Vec2;
 
 use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, NodeTemplate};
 
+pub const INPUT_EVENT_CREATE_ACTION: &str = "blueprint.input_event_create";
+pub const KEY_EVENT_SET_MODIFIERS_ACTION: &str = "blueprint.key_event_set_modifiers";
+pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
+    "blueprint.input_command",
+    "blueprint.input_control",
+    "blueprint.input_alt",
+    "blueprint.input_shift",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlueprintEditKind {
     Organize {
@@ -22,6 +31,22 @@ pub enum BlueprintEditKind {
     Create {
         template: NodeTemplate,
         position: Vec2,
+    },
+    CreateInputEvent {
+        input: crate::BlueprintInput,
+        position: Vec2,
+    },
+    CreateKeyEvent {
+        binding: crate::BlueprintInputEvent,
+        position: Vec2,
+    },
+    SetKeyEventInput {
+        node: NodeId,
+        input: crate::BlueprintInput,
+    },
+    SetKeyEventModifiers {
+        node: NodeId,
+        modifiers: crate::BlueprintInputModifiers,
     },
     CreateLibraryCall {
         entry: crate::LibraryCatalogEntry,
@@ -289,6 +314,76 @@ impl BlueprintAuthorPlan {
                     SemanticValue::Number(position.y as f64),
                 );
                 (graph_ref(), "blueprint.node_create", "创建蓝图节点")
+            }
+            BlueprintEditKind::CreateInputEvent { input, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                arguments.insert(
+                    name("blueprint.input_key"),
+                    SemanticValue::Text(input.id().into()),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(f64::from(position.x)),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(f64::from(position.y)),
+                );
+                (graph_ref(), INPUT_EVENT_CREATE_ACTION, "创建输入事件")
+            }
+            BlueprintEditKind::CreateKeyEvent { binding, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                arguments.insert(
+                    name("behavior.host_event"),
+                    SemanticValue::Text(binding.host_event()),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(f64::from(position.x)),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(f64::from(position.y)),
+                );
+                (
+                    graph_ref(),
+                    "blueprint.key_event_create",
+                    "创建键鼠输入事件",
+                )
+            }
+            BlueprintEditKind::SetKeyEventInput { node, input } => {
+                arguments.insert(
+                    name("blueprint.input_key"),
+                    SemanticValue::Text(input.id().into()),
+                );
+                (
+                    node_ref(node),
+                    "blueprint.key_event_set_input",
+                    "设置键鼠输入",
+                )
+            }
+            BlueprintEditKind::SetKeyEventModifiers { node, modifiers } => {
+                let values = [
+                    modifiers.command,
+                    modifiers.control,
+                    modifiers.alt,
+                    modifiers.shift,
+                ];
+                arguments.extend(
+                    KEY_EVENT_MODIFIER_ARGUMENTS
+                        .into_iter()
+                        .zip(values)
+                        .map(|(argument, value)| (name(argument), SemanticValue::Bool(value))),
+                );
+                (
+                    node_ref(node),
+                    KEY_EVENT_SET_MODIFIERS_ACTION,
+                    "设置键鼠修饰键",
+                )
             }
             BlueprintEditKind::Move { node, position } => {
                 // One confirmed move uses the same graph-qualified Command as

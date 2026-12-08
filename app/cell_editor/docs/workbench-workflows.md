@@ -12,6 +12,8 @@
 
 ## 蓝图
 
+已有 UI、Scene 和 Prefab 缺少蓝图附件时，在可写工程里第一次点击「逻辑」会为该资源创建可编辑的空图。已有内联图继续打开原图，共享附件继续引用原蓝图库。
+
 节点库可搜索、拖放或激活添加；蓝图层级项拖到本画布定位已有节点，而不是复制节点。用兼容 Pin 拖连；按断线修饰键点击 Pin 或对应可见连线。节点移动和连接只在确认时提交一次，视觉融合动画不产生后续命令。文字字段按 Enter 或字段规则确认，Esc 可取消未提交输入。见[前端交互](../../../frontend/blueprint/README.md)、[连线反馈](blueprint-wire-feedback.md)、[颜色合成](blueprint-color-composition.md)和[属性提交响应](blueprint-property-latency.md)。
 
 「视图 → 当前蓝图变量」和侧栏变量入口编辑实例变量、图局部变量与函数参数。资源引用、共享库和实现可沿画布上的「打开所选引用 / 实现」导航；面包屑返回，固定历史版本只读。参见[变量作者契约](../../../docs/architecture/blueprint-variable-authoring.md)、[组合与导航](../../../docs/architecture/blueprint-instance-navigation.md)及[内嵌蓝图复用契约](../../../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
@@ -50,7 +52,11 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 | 预览当前资源 | UI 布局交互、Scene 行为预演或 Prefab 定义预览。Scene 预演不允许全局场景切换命令。 |
 | 测试当前界面 | 冻结当前 UI 和其蓝图，不要求项目主入口。使用[测试浮窗](ui-test-window.md)，关闭或停止回收运行实例。 |
 | 触发此事件一次 | 事件节点右键，零参数事件可通过临时 Host 执行；参数化事件使用完整 UI 测试。 |
-| 试跑当前图 | 冻结指定所属资源、Definition、Graph 和作者版本，不依赖项目主入口。 |
+| 试跑当前图 | 冻结指定所属资源、Definition、Graph 和作者版本。独立 Blueprint 使用占满工作区的只读调试画布显示冻结的当前图。启用的键盘、鼠标和手势事件继续接收实际输入。 |
+
+独立蓝图试跑时，用标题栏右上角的底栏和右栏图标分别切换「输出」和「调试」。运行工具栏的「继续运行」后有「步过」「步入」「步出」和「重置」。调用停在调试位置时可以单步执行。「重置」重新准备并运行同一张图，沿用个人断点。画布用绿色边框标记最近完成执行的节点。命中断点时，用黄色边框标记当前暂停位置。
+
+试跑画布沿用编辑态的右键拖动、滚轮缩放和触控板导航。绑定了鼠标右键的 InputEvent 在短按松开时收到 Pressed 和 Released，平移手势只移动视图。
 
 运行视图显示冻结来源，并提供暂停、继续、终止；作者页签或作者修改不会替换正在运行的冻结代码。输出控制台隐藏时继续采集，停止后仍可复制输出；屏幕消息和日志按 PrintString 的独立开关路由。调试从真实 Run／Owner／Invocation 读取栈、局部变量、Pin 监视与轨迹；私有值需单独授权，不能用作者画布状态替代运行结果。见[调用现场](../../../docs/architecture/blueprint-debug-inspection.md)、[跨实例调用](../../../docs/architecture/blueprint-debug-calls.md)和[个人断点](../../../docs/architecture/blueprint-personal-breakpoints.md)。
 

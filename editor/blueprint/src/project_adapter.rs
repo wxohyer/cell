@@ -1,6 +1,6 @@
 use crate::{
-    BlueprintEditor, BlueprintNodeRegistry, BlueprintSemanticAdapter, NodeId, NodeProperty,
-    NodeTemplate,
+    BlueprintEditor, BlueprintNodeRegistry, BlueprintSemanticAdapter, INPUT_EVENT_CREATE_ACTION,
+    KEY_EVENT_SET_MODIFIERS_ACTION, NodeId, NodeProperty, NodeTemplate,
 };
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
@@ -549,7 +549,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "PropertyTopology is not a current Program delta",
             ));
         }
-        if delta.get("node_delete").is_some() {
+        if delta.get("definition_declarations").is_some() {
+            crate::program_adapter::incremental::validate_program_declaration_delta(asset, delta)?;
+        } else if delta.get("node_delete").is_some() {
             crate::program_adapter::incremental::node_delete::validate_persisted(asset, delta)?;
         } else if delta.get("pin_shape").is_some() {
             crate::program_adapter::incremental::pin_shape::validate_persisted(asset, delta)?;
@@ -587,6 +589,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             delta_version: 1,
             operations: &[
                 "blueprint.node_create",
+                INPUT_EVENT_CREATE_ACTION,
+                "blueprint.key_event_create",
+                "blueprint.key_event_set_input",
+                KEY_EVENT_SET_MODIFIERS_ACTION,
                 "blueprint.library_call_create",
                 "blueprint.node_move",
                 "blueprint.nodes_move",
@@ -625,6 +631,8 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         matches!(
             request.operation.as_str(),
             "blueprint.nodes_move"
+                | "blueprint.key_event_set_input"
+                | KEY_EVENT_SET_MODIFIERS_ACTION
                 | "blueprint.pin_connect"
                 | "blueprint.pin_disconnect"
                 | "blueprint.property_set"
@@ -1246,6 +1254,11 @@ pub(crate) fn planned_node_create(
         .find_kind(&kind)
         .ok_or_else(|| invalid_request(format!("unknown Blueprint node kind {kind}")))?
         .template;
+    if template == NodeTemplate::InputEvent {
+        return Err(invalid_request(
+            "Input Event requires the input event create operation",
+        ));
+    }
     if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
         || (function_graph
             && matches!(
@@ -1484,6 +1497,14 @@ fn apply_scoped_reducer(
             let node = target_node(request)?;
             let property = argument_text(request, "blueprint.property_name")?;
             let value = argument(request, "blueprint.property_value")?;
+            if property == "blueprint.flow_outputs" {
+                return crate::author_signature::edit_graph_outputs(
+                    editor,
+                    node,
+                    value,
+                    &mut |slot| pin_identity.fresh_pin(request, slot),
+                );
+            }
             if property == "blueprint.arguments" {
                 let count = crate::author_signature::format_arguments(value)?;
                 let previous = editor

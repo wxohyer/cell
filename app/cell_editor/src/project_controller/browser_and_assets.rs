@@ -359,6 +359,27 @@ impl ProjectController {
         }
     }
 
+    pub(crate) fn workbench_layout_source(&self) -> Option<ProjectSessionHandle> {
+        let session = self.session.as_ref()?;
+        session.document_session()?;
+        Some(session.clone())
+    }
+
+    pub(crate) fn queue_workbench_layout(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let Some(session) = self.workbench_layout_source() else {
+            return Ok(());
+        };
+        self.browser_state_writer
+            .queue_project_preference(session, WORKBENCH_LAYOUT_KEY, bytes)
+            .map_err(|error| error.to_string())?;
+        self.browser_state_poll_pending = true;
+        Ok(())
+    }
+
+    pub(crate) fn request_workspace_preference_flush(&self) {
+        self.browser_state_writer.request_flush();
+    }
+
     pub fn restored_browser_state(&self) -> Option<ProjectBrowserViewState> {
         self.restored_browser_state.clone()
     }

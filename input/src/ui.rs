@@ -1,6 +1,10 @@
 use math::Vec2;
-use winit::event::{ElementState, KeyEvent};
+use winit::event::{DeviceId, ElementState, KeyEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+mod key_binding;
+use key_binding::KeyBindings;
+pub use key_binding::{UiKeyBinding, UiKeyStroke};
 
 /// A platform-independent request to move keyboard focus through the UI tree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,6 +18,7 @@ pub struct UiModifiers {
     pub shift: bool,
     pub control: bool,
     pub alt: bool,
+    /// The platform Super/Meta key: Command on macOS, Windows/Super elsewhere.
     pub command: bool,
 }
 
@@ -57,14 +62,32 @@ pub enum UiInputCommand {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiGesture {
+    Pinch,
+    Rotate,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiGesturePhase {
+    Started,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiPointerButton {
     Primary,
     Secondary,
+    Middle,
 }
 
 /// One ordered, platform-neutral interaction. It never contains widget identities.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiInputEventKind {
+    Gesture {
+        gesture: UiGesture,
+        phase: UiGesturePhase,
+    },
     PointerMove,
     PointerLeave,
     PointerButton {
@@ -79,6 +102,8 @@ pub enum UiInputEventKind {
         pressed: bool,
         repeat: bool,
     },
+    /// A key binding edge with no accompanying Widget input.
+    KeyBindingOnly,
     Text(String),
     Ime(UiImePreedit),
     WindowFocus(bool),
@@ -92,6 +117,8 @@ pub enum UiInputEventKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiInputEvent {
     pub kind: UiInputEventKind,
+    /// Binding identity for a platform key, including keys translated to UI commands.
+    pub key_binding: Option<UiKeyBinding>,
     pub pointer_position: Option<Vec2>,
     pub pointer_down: bool,
     pub secondary_pointer_down: bool,
@@ -313,6 +340,7 @@ impl UiInputFrame {
 // Collector that accumulates input events for the UI system.
 #[derive(Default)]
 pub struct UiInputCollector {
+    key_bindings: KeyBindings,
     events: Vec<UiInputEvent>,
     pointer_position: Option<Vec2>,
     pointer_left: bool,
@@ -372,9 +400,18 @@ impl UiInputCollector {
         };
     }
 
+    pub fn gesture(&mut self, gesture: UiGesture, phase: UiGesturePhase) {
+        self.emit(UiInputEventKind::Gesture { gesture, phase });
+    }
+
     fn emit(&mut self, kind: UiInputEventKind) {
+        self.emit_with_binding(kind, None);
+    }
+
+    fn emit_with_binding(&mut self, kind: UiInputEventKind, key_binding: Option<UiKeyBinding>) {
         self.events.push(UiInputEvent {
             kind,
+            key_binding,
             pointer_position: self.pointer_position,
             pointer_down: self.pointer_down,
             secondary_pointer_down: self.secondary_pointer_down,
@@ -434,6 +471,13 @@ impl UiInputCollector {
         });
     }
 
+    pub fn middle_button(&mut self, pressed: bool) {
+        self.emit(UiInputEventKind::PointerButton {
+            button: UiPointerButton::Middle,
+            pressed,
+        });
+    }
+
     pub fn pinch(&mut self, delta: f32) {
         if delta.is_finite() && delta != 0.0 {
             self.emit(UiInputEventKind::Pinch(delta.clamp(-1.0, 1.0)));
@@ -448,90 +492,105 @@ impl UiInputCollector {
     }
 
     pub fn keyboard_input(&mut self, event: &KeyEvent) {
+        self.window_keyboard_input(DeviceId::dummy(), event, false, false);
+    }
+
+    pub(crate) fn window_keyboard_input(
+        &mut self,
+        device: DeviceId,
+        event: &KeyEvent,
+        synthetic: bool,
+        consumed: bool,
+    ) {
+        let binding = (!synthetic)
+            .then(|| {
+                self.key_bindings
+                    .observe(device, event, self.modifiers, consumed)
+            })
+            .flatten();
+        if consumed {
+            if binding.is_some() {
+                self.emit_with_binding(UiInputEventKind::KeyBindingOnly, binding);
+            }
+            return;
+        }
         if event.state != ElementState::Pressed {
             if let Some(key) = ui_key(&event.logical_key) {
-                self.emit(UiInputEventKind::Key {
-                    key,
-                    pressed: false,
-                    repeat: event.repeat,
-                });
+                self.emit_with_binding(
+                    UiInputEventKind::Key {
+                        key,
+                        pressed: false,
+                        repeat: event.repeat,
+                    },
+                    binding,
+                );
+            } else if binding.is_some() {
+                self.emit_with_binding(UiInputEventKind::KeyBindingOnly, binding);
             }
             return;
         }
-        let command_or_control = self.modifiers.super_key() || self.modifiers.control_key();
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("z"))
-        {
-            if self.modifiers.shift_key() {
-                self.command(UiInputCommand::Redo);
-            } else {
-                self.command(UiInputCommand::Undo);
+        self.key_pressed(
+            &event.logical_key,
+            event.text.as_deref(),
+            event.repeat,
+            binding,
+        );
+    }
+
+    fn key_pressed(
+        &mut self,
+        key: &Key,
+        text: Option<&str>,
+        repeat: bool,
+        binding: Option<UiKeyBinding>,
+    ) {
+        if let Some(command) = keyboard_command(key, self.modifiers) {
+            self.command_with_binding(command, binding);
+            return;
+        }
+        match key {
+            Key::Character(value) => self.emit_with_binding(
+                UiInputEventKind::Key {
+                    key: UiInputKey::Character(value.to_string()),
+                    pressed: true,
+                    repeat,
+                },
+                binding,
+            ),
+            Key::Named(named) => {
+                if let Some(text) = text {
+                    self.push_text(text);
+                }
+                self.named_key_event(*named, repeat, binding);
+                return;
             }
-            return;
+            _ if binding.is_some() => {
+                self.emit_with_binding(UiInputEventKind::KeyBindingOnly, binding)
+            }
+            _ => {}
         }
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("y"))
-        {
-            self.command(UiInputCommand::Redo);
-            return;
-        }
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("d"))
-        {
-            self.command(UiInputCommand::Duplicate);
-            return;
-        }
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("a"))
-        {
-            self.command(UiInputCommand::SelectAll);
-            return;
-        }
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("c"))
-        {
-            self.command(UiInputCommand::Copy);
-            return;
-        }
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("x"))
-        {
-            self.command(UiInputCommand::Cut);
-            return;
-        }
-        if command_or_control
-            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("v"))
-        {
-            self.command(UiInputCommand::Paste);
-            return;
-        }
-        if let Key::Character(value) = &event.logical_key {
-            self.emit(UiInputEventKind::Key {
-                key: UiInputKey::Character(value.to_string()),
-                pressed: true,
-                repeat: event.repeat,
-            });
-        }
-        if let Some(text) = &event.text {
+        if let Some(text) = text {
             self.push_text(text);
-        }
-        if let winit::keyboard::Key::Named(named) = &event.logical_key {
-            self.named_key_event(*named, event.repeat);
         }
     }
 
     #[cfg(test)]
     fn named_key_pressed(&mut self, named: NamedKey) {
-        self.named_key_event(named, false);
+        self.named_key_event(named, false, None);
     }
 
-    fn named_key_event(&mut self, named: NamedKey, repeat: bool) {
+    fn named_key_event(&mut self, named: NamedKey, repeat: bool, binding: Option<UiKeyBinding>) {
         if let Some(key) = ui_key(&Key::Named(named)) {
-            self.emit(UiInputEventKind::Key {
-                key,
-                pressed: true,
-                repeat,
-            });
+            self.emit_with_binding(
+                UiInputEventKind::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                },
+                binding,
+            );
+        } else if binding.is_some() {
+            self.emit_with_binding(UiInputEventKind::KeyBindingOnly, binding);
         }
         match named {
             NamedKey::Enter => {
@@ -584,12 +643,16 @@ impl UiInputCollector {
 
     /// Injects a UI key without platform event types; text is supplied separately.
     pub fn key_input(&mut self, key: UiInputKey, pressed: bool, repeat: bool) {
+        let binding = Some(UiKeyBinding::injected(key.clone(), pressed, repeat));
         if !pressed {
-            self.emit(UiInputEventKind::Key {
-                key,
-                pressed,
-                repeat,
-            });
+            self.emit_with_binding(
+                UiInputEventKind::Key {
+                    key,
+                    pressed,
+                    repeat,
+                },
+                binding,
+            );
             return;
         }
         let named = match key {
@@ -609,15 +672,18 @@ impl UiInputCollector {
             UiInputKey::PageUp => NamedKey::PageUp,
             UiInputKey::PageDown => NamedKey::PageDown,
             UiInputKey::Character(_) => {
-                self.emit(UiInputEventKind::Key {
-                    key,
-                    pressed,
-                    repeat,
-                });
+                self.emit_with_binding(
+                    UiInputEventKind::Key {
+                        key,
+                        pressed,
+                        repeat,
+                    },
+                    binding,
+                );
                 return;
             }
         };
-        self.named_key_event(named, repeat);
+        self.named_key_event(named, repeat, binding);
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -630,7 +696,9 @@ impl UiInputCollector {
         let last = self.events.iter_mut().rev().find(|event| {
             !matches!(
                 event.kind,
-                UiInputEventKind::Modifiers | UiInputEventKind::Key { pressed: false, .. }
+                UiInputEventKind::Modifiers
+                    | UiInputEventKind::KeyBindingOnly
+                    | UiInputEventKind::Key { pressed: false, .. }
             )
         });
         if let Some(event) = last
@@ -653,6 +721,10 @@ impl UiInputCollector {
     }
 
     pub fn command(&mut self, command: UiInputCommand) {
+        self.command_with_binding(command, None);
+    }
+
+    fn command_with_binding(&mut self, command: UiInputCommand, binding: Option<UiKeyBinding>) {
         match command {
             UiInputCommand::Redo => self.redo = true,
             UiInputCommand::Undo => self.undo = true,
@@ -663,10 +735,13 @@ impl UiInputCollector {
             UiInputCommand::Paste => self.paste = true,
             UiInputCommand::Rename => self.rename = true,
         }
-        self.emit(UiInputEventKind::Command {
-            command,
-            text: None,
-        });
+        self.emit_with_binding(
+            UiInputEventKind::Command {
+                command,
+                text: None,
+            },
+            binding,
+        );
     }
 
     /// 保存当前修饰键状态，用于识别 Command+A 等文本编辑快捷键。
@@ -675,7 +750,19 @@ impl UiInputCollector {
         self.emit(UiInputEventKind::Modifiers);
     }
 
+    /// Injects a normalized modifier snapshot through the same ordered input path.
+    pub fn modifiers_input(&mut self, modifiers: UiModifiers) {
+        let mut state = ModifiersState::empty();
+        state.set(ModifiersState::SHIFT, modifiers.shift);
+        state.set(ModifiersState::CONTROL, modifiers.control);
+        state.set(ModifiersState::ALT, modifiers.alt);
+        state.set(ModifiersState::SUPER, modifiers.command);
+        self.modifiers_changed(state);
+    }
+
     pub fn focus_lost(&mut self) {
+        self.modifiers = ModifiersState::empty();
+        self.key_bindings.clear();
         self.pointer_position = None;
         self.pointer_released |= self.pointer_down;
         self.pointer_down = false;
@@ -802,6 +889,26 @@ impl UiInputCollector {
     }
 }
 
+fn keyboard_command(key: &Key, modifiers: ModifiersState) -> Option<UiInputCommand> {
+    if !modifiers.super_key() && !modifiers.control_key() {
+        return None;
+    }
+    let Key::Character(character) = key else {
+        return None;
+    };
+    Some(match character.as_bytes() {
+        [b'z' | b'Z'] if modifiers.shift_key() => UiInputCommand::Redo,
+        [b'z' | b'Z'] => UiInputCommand::Undo,
+        [b'y' | b'Y'] => UiInputCommand::Redo,
+        [b'd' | b'D'] => UiInputCommand::Duplicate,
+        [b'a' | b'A'] => UiInputCommand::SelectAll,
+        [b'c' | b'C'] => UiInputCommand::Copy,
+        [b'x' | b'X'] => UiInputCommand::Cut,
+        [b'v' | b'V'] => UiInputCommand::Paste,
+        _ => return None,
+    })
+}
+
 fn ui_key(key: &Key) -> Option<UiInputKey> {
     Some(match key {
         Key::Named(NamedKey::Enter) => UiInputKey::Enter,
@@ -923,6 +1030,38 @@ mod tests {
         collector.command(UiInputCommand::Cut);
         collector.clipboard_command(UiInputCommand::Cut, None);
         assert_eq!(collector.next_frame(None).events().len(), 1);
+    }
+
+    #[test]
+    fn keyboard_command_carries_the_binding_and_coalesces_clipboard_data() {
+        let mut collector = UiInputCollector::default();
+        collector.modifiers_changed(ModifiersState::CONTROL);
+        collector.key_pressed(
+            &Key::Character("v".into()),
+            Some("v"),
+            false,
+            Some(UiKeyBinding::injected(
+                UiInputKey::Character("v".into()),
+                true,
+                false,
+            )),
+        );
+        collector.clipboard_command(UiInputCommand::Paste, Some("pasted".into()));
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.events().len(), 2);
+        let event = &frame.events()[1];
+        assert!(matches!(
+            &event.kind,
+            UiInputEventKind::Command { command: UiInputCommand::Paste, text: Some(text) }
+            if text == "pasted"
+        ));
+        assert_eq!(
+            event.key_binding.as_ref().unwrap().key,
+            UiInputKey::Character("v".into())
+        );
+        assert!(event.modifiers.control);
+        assert!(!event.modifiers.command);
+        assert!(frame.inserted_text().is_empty());
     }
 
     #[test]

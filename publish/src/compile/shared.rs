@@ -537,7 +537,11 @@ pub struct AttachmentCompileContext<'a> {
     pub library_catalog: &'a [blueprint_editor::LibraryCatalogEntry],
     pub table: &'a TypeTable,
     pub cache: &'a mut BTreeMap<CodeKey, Arc<CompiledProgram>>,
-    pub trial: Option<(blueprint_editor::GraphId, Option<blueprint_editor::NodeId>)>,
+    pub trial: Option<(
+        blueprint_editor::GraphId,
+        Option<blueprint_editor::NodeId>,
+        bool,
+    )>,
 }
 
 pub fn compile_attachment<R, L>(
@@ -558,13 +562,13 @@ pub fn compile_attachment<R, L>(
         trial,
     } = context;
     let mut record = resolve_attachment(input, asset, attachment, family, resource)?;
-    if let Some((graph, selected)) = trial {
-        record.definition = blueprint_editor::program_compiler::trial_definition(
-            &record.definition,
-            graph,
-            selected,
-        )
-        .map_err(|error| {
+    if let Some((graph, selected, interactive)) = trial {
+        let select = if interactive {
+            blueprint_editor::program_compiler::graph_run_definition
+        } else {
+            blueprint_editor::program_compiler::trial_definition
+        };
+        record.definition = select(&record.definition, graph, selected).map_err(|error| {
             format!(
                 "{}：{}",
                 asset.path.as_str(),

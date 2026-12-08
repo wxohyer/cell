@@ -12,7 +12,8 @@ JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点
 ## 当前作者根与 Project 命令
 
 `UiOwningWorking` 是 Project 工作副本持有的不可变 UI 作者根。空文档由正式工厂创建，
-根控件为 `OverlayPanel`，其身份由 AssetId 派生。冷开先验证作者正文，再建立当前节点、
+根控件为 `OverlayPanel`，并包含一张可编辑的空蓝图。根控件与蓝图身份均由 AssetId 派生。
+冷开先验证作者正文，再建立当前节点、
 名称、父子位置、曲线、公开 Slot 与行为附件的索引。确认编辑只替换受影响的记录和索引路径。
 UI 树与 Inspector 通过当前租约读取这些记录，保存、导出、运行冻结和显式完整读取从同一根物化。
 设计、命令范围与独立验收记录见[统一局部作者合同](../../docs/architecture/ui-local-authoring-contract.md)、

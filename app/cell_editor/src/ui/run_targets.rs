@@ -1,8 +1,138 @@
 //! Explicit execution targets. These intents never rewrite main or publish author state.
 use super::*;
+use crate::application_run_control::{GraphTrialAuxiliary, GraphTrialCanvas, RunPurpose};
 use crate::blueprint_actions::BlueprintEditContext;
+use eui_components::SideBarHost;
 use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorSurface};
 impl CellEditor {
+    pub(super) fn build_graph_trial_canvas(
+        &self,
+        input: &crate::run_compile::PreparedRunInput,
+    ) -> Result<Option<(eui::WidgetRef, GraphTrialCanvas)>, String> {
+        if !matches!(self.application_run_ui.purpose, RunPurpose::GraphTrial(_))
+            || !input.frozen.assets.get(&input.frozen.root).is_some_and(|asset| {
+                asset.kind == db::AssetKind::Blueprint
+            })
+            // A trial with visual runtime resources still needs its host surface.
+            || input.frozen.assets.values().any(|asset| match &asset.kind {
+                db::AssetKind::Scene | db::AssetKind::Prefab => true,
+                db::AssetKind::Custom(kind) => kind == "ui",
+                _ => false,
+            })
+        {
+            return Ok(None);
+        }
+        let selection = input.trial_graph.ok_or("缺少冻结试跑图身份")?;
+        let source = input
+            .programs
+            .get(&input.frozen.root)
+            .and_then(|program| program.definition_source)
+            .filter(|source| source.definition == selection.definition)
+            .ok_or("缺少试跑图的冻结代码来源")?;
+        let definition = super::blueprint_navigation::frozen_blueprint_definition(input, source)?;
+        let graph = definition
+            .graphs
+            .iter()
+            .find(|graph| graph.id == selection.graph)
+            .ok_or("冻结试跑图不存在")?;
+        let editor = blueprint_editor::BlueprintEditor::from_graph_data(&graph.data)
+            .map_err(|error| error.to_string())?;
+        let (canvas, document) =
+            blueprint_editor_frontend::document::BlueprintDocument::new_with_theme(
+                &self.declarative.theme(),
+            );
+        document.views.sync(
+            Some(std::sync::Arc::new(editor)),
+            None,
+            "图试跑 · 只读".into(),
+        );
+        document.views.set_edit_context(None, true, false);
+        document.views.sync_input_event_icons(&definition);
+        Ok(Some((
+            canvas,
+            GraphTrialCanvas {
+                views: document.views,
+                source,
+                graph: graph.id,
+                last_trace: None,
+                input_focus_generation: None,
+                pointer_click: Default::default(),
+                auxiliary: Vec::new(),
+            },
+        )))
+    }
+
+    pub(super) fn remember_graph_trial_auxiliary(
+        &mut self,
+        region: WorkbenchRegion,
+        host: WidgetId,
+    ) {
+        let Some(canvas) = &self.application_run_ui.graph_trial_canvas else {
+            return;
+        };
+        if canvas.auxiliary.iter().any(|saved| saved.host == host) {
+            return;
+        }
+        let scene = self.declarative.runtime().scene();
+        let visible = scene.with_widget(self.ids.workbench, |widget| {
+            let state = widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .layout_state();
+            match region {
+                WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                WorkbenchRegion::Panel => state.panel_visible,
+                _ => false,
+            }
+        });
+        let tools = ["debugger", "run-output"].into_iter().filter_map(|key| {
+            self.tool_view_owner(key)
+                .filter(|(_, owner, _)| *owner == host)
+                .map(|(_, _, container)| (key, container))
+        });
+        let selection = scene.with_widget(host, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            let expanded = tools.filter_map(|(key, container)| {
+                host.view_expanded(&container, key)
+                    .map(|expanded| (key, container, expanded))
+            });
+            (host.active_key().map(str::to_owned), expanded.collect())
+        });
+        if let (Some(visible), Some((active_key, tool_expansion))) = (visible, selection)
+            && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas
+        {
+            canvas.auxiliary.push(GraphTrialAuxiliary {
+                region,
+                host,
+                visible,
+                active_key,
+                tool_expansion,
+            });
+        }
+    }
+
+    pub(super) fn restore_graph_trial_auxiliary(&mut self, auxiliary: Vec<GraphTrialAuxiliary>) {
+        for saved in auxiliary {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(saved.host, |widget| {
+                    let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+                    if let Some(key) = saved.active_key {
+                        host.set_active_key(&key);
+                    }
+                    for (key, container, expanded) in saved.tool_expansion {
+                        host.set_view_expanded(&container, key, expanded);
+                    }
+                });
+            self.with_workbench_mut(|workbench| {
+                workbench.set_region_visible(saved.region, saved.visible);
+            });
+        }
+    }
+
     pub(super) fn current_graph_trial(&self) -> Option<(BlueprintEditContext, u64)> {
         let current = self.project_controller.blueprint_edit_context()?;
         self.application_graph_target().filter(|(frozen, _)| {
@@ -62,6 +192,24 @@ impl CellEditor {
             .ok_or("当前图没有正在进行的试跑")?;
         self.stop_application_run();
         Ok(())
+    }
+    pub(super) fn restartable_graph_trial(&self) -> Option<BlueprintEditContext> {
+        let RunPurpose::GraphTrial(graph) = self.application_run_ui.purpose else {
+            return None;
+        };
+        (self.application_run_ui.graph_trial_canvas.is_some()
+            && self.application_run_ui.bound_session_generation
+                == Some(self.project_controller.application_session_generation())
+            && self.project_controller.blueprint_edit_context() == Some(graph)
+            && self.author_start_gate() == super::application_run::AuthorStartGate::Ready
+            && !self.application_run_ui.tasks.is_pending()
+            && !self.function_libraries.is_visible())
+        .then_some(graph)
+    }
+    pub(super) fn reset_graph_trial(&mut self) -> Result<(), String> {
+        let graph = self.restartable_graph_trial().ok_or("当前图试跑无法重启")?;
+        self.stop_application_run();
+        self.start_application_graph(graph)
     }
     pub(super) fn preview_current_resource(&mut self) -> Result<(), String> {
         self.explicit_run_start_guard()?;

@@ -1,6 +1,6 @@
-use eui::WidgetExt;
 use super::*;
 use eui::PointerEventKind;
+use eui::WidgetExt;
 
 const SIZE: Vec2 = Vec2::new(800., 600.);
 
@@ -469,13 +469,13 @@ fn disconnect_preview_matches_cached_author_paint_including_pin_indicators() {
         direction: PinDirection::Input,
     };
     let mut r = Renderer::new(&mut font, None);
-    assert!(cache.prepare_selection_with_wires(&mut r, &f.graph, 0, &[], 1., Some(preview)));
+    assert!(cache.prepare_selection_with_wires(&mut r, &f.graph, 0, &[], 1., Some(preview), None));
     let pending = cache.mesh().clone();
     drop(r);
     let mut graph = (*f.graph).clone();
     graph.disconnect_pin(f.to, 0).unwrap();
     let mut r = Renderer::new(&mut font, None);
-    assert!(cache.prepare_selection_with_wires(&mut r, &Arc::new(graph), 0, &[], 1., None));
+    assert!(cache.prepare_selection_with_wires(&mut r, &Arc::new(graph), 0, &[], 1., None, None));
     assert_eq!(pending.vertices, cache.mesh().vertices);
     assert_eq!(pending.indices, cache.mesh().indices);
 }

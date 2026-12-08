@@ -239,6 +239,7 @@ type NodeKey = (GraphId, NodeId);
 mod definition_declaration_store;
 #[path = "incremental_adapter/definition_declarations.rs"]
 mod definition_declarations;
+pub(crate) use definition_declarations::program_input_events::validate_program_declaration_delta;
 pub use definition_declarations::SequenceLibraryGrowth;
 #[path = "incremental_adapter/definition_record_witness.rs"]
 mod definition_record_witness;

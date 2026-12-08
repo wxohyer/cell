@@ -4,13 +4,17 @@ use std::{collections::BTreeMap, time::Duration};
 
 use db::ProjectId;
 
-use crate::{ProjectStoreError, ProjectStoreProviderHandle};
+use crate::{
+    ProjectEditSessionId, ProjectSessionHandle, ProjectStoreError, ProjectStoreErrorCode,
+    ProjectStoreProviderHandle,
+};
 
 /// Stable identity for one independently ordered user-state stream.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ProjectUserStateKey {
     pub project_id: ProjectId,
     pub state_key: String,
+    session: Option<ProjectEditSessionId>,
 }
 
 impl ProjectUserStateKey {
@@ -18,8 +22,57 @@ impl ProjectUserStateKey {
         Self {
             project_id,
             state_key: state_key.into(),
+            session: None,
         }
     }
+}
+
+#[derive(Clone)]
+enum WriteTarget {
+    User(ProjectStoreProviderHandle),
+    DocumentProject(ProjectSessionHandle),
+}
+
+impl WriteTarget {
+    async fn write(
+        self,
+        key: &ProjectUserStateKey,
+        bytes: Vec<u8>,
+    ) -> Result<(), ProjectStoreError> {
+        match self {
+            Self::User(provider) => {
+                provider
+                    .write_user_state(key.project_id, &key.state_key, bytes)
+                    .await
+            }
+            Self::DocumentProject(session) => session
+                .document_session()
+                .expect("document project preference writer requires a bound session")
+                .write_project_preference(&key.state_key, bytes)
+                .await
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "write project preference",
+                        error,
+                    )
+                }),
+        }
+    }
+}
+
+fn document_target(
+    session: ProjectSessionHandle,
+    key: &str,
+) -> Result<(WriteTarget, ProjectUserStateKey), ProjectStoreError> {
+    let document = session
+        .document_session()
+        .ok_or(ProjectStoreError::Unsupported {
+            operation: "write project preference",
+        })?;
+    let mut identity = ProjectUserStateKey::new(session.manifest().project_id, key);
+    identity.session = Some(document.edit_session_id());
+    Ok((WriteTarget::DocumentProject(session), identity))
 }
 
 /// Observable completion for one persisted generation.
@@ -38,14 +91,12 @@ mod platform {
         time::Instant,
     };
 
-    use crate::ProjectStoreErrorCode;
-
     use super::*;
 
     #[derive(Clone)]
     struct PendingWrite {
         generation: u64,
-        provider: ProjectStoreProviderHandle,
+        target: WriteTarget,
         bytes: Vec<u8>,
         queued_at: Instant,
         force: bool,
@@ -92,6 +143,25 @@ mod platform {
             key: ProjectUserStateKey,
             bytes: Vec<u8>,
         ) -> Result<u64, ProjectStoreError> {
+            self.queue_target(WriteTarget::User(provider), key, bytes)
+        }
+
+        pub fn queue_project_preference(
+            &self,
+            session: ProjectSessionHandle,
+            key: &str,
+            bytes: Vec<u8>,
+        ) -> Result<u64, ProjectStoreError> {
+            let (target, identity) = document_target(session, key)?;
+            self.queue_target(target, identity, bytes)
+        }
+
+        fn queue_target(
+            &self,
+            target: WriteTarget,
+            key: ProjectUserStateKey,
+            bytes: Vec<u8>,
+        ) -> Result<u64, ProjectStoreError> {
             let generation = {
                 let mut state = lock_state(&self.shared);
                 state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
@@ -101,7 +171,7 @@ mod platform {
                 let entry = state.keys.entry(key.clone()).or_default();
                 entry.latest = Some(PendingWrite {
                     generation,
-                    provider,
+                    target,
                     bytes,
                     queued_at: Instant::now(),
                     force: false,
@@ -125,7 +195,10 @@ mod platform {
                 let mut state = lock_state(&self.shared);
                 if let Some(entry) = state.keys.get_mut(&key) {
                     entry.worker_running = false;
-                    entry.failed = entry.latest.take();
+                    entry.failed = entry
+                        .latest
+                        .take()
+                        .filter(|pending| matches!(pending.target, WriteTarget::User(_)));
                 }
                 self.shared.idle.notify_all();
                 return Err(failure);
@@ -236,13 +309,10 @@ mod platform {
                 }
             };
 
-            let retry = pending.clone();
+            // A failed project preference must not hold the original writer lease.
+            let retry = matches!(pending.target, WriteTarget::User(_)).then(|| pending.clone());
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                pollster::block_on(pending.provider.write_user_state(
-                    key.project_id,
-                    &key.state_key,
-                    pending.bytes,
-                ))
+                pollster::block_on(pending.target.write(&key, pending.bytes))
             }))
             .unwrap_or_else(|_| Err(writer_error("write user state", "provider panicked")));
             let failed = result.is_err();
@@ -261,11 +331,7 @@ mod platform {
                     result,
                 });
             let entry = state.keys.entry(key.clone()).or_default();
-            if failed {
-                entry.failed = Some(retry);
-            } else {
-                entry.failed = None;
-            }
+            entry.failed = if failed { retry } else { None };
             if entry.latest.is_none() {
                 entry.worker_running = false;
                 shared.idle.notify_all();
@@ -491,7 +557,7 @@ mod platform {
     #[derive(Clone)]
     struct PendingWrite {
         generation: u64,
-        provider: ProjectStoreProviderHandle,
+        target: WriteTarget,
         bytes: Vec<u8>,
         force: bool,
     }
@@ -528,6 +594,25 @@ mod platform {
             key: ProjectUserStateKey,
             bytes: Vec<u8>,
         ) -> Result<u64, ProjectStoreError> {
+            self.queue_target(WriteTarget::User(provider), key, bytes)
+        }
+
+        pub fn queue_project_preference(
+            &self,
+            session: ProjectSessionHandle,
+            key: &str,
+            bytes: Vec<u8>,
+        ) -> Result<u64, ProjectStoreError> {
+            let (target, identity) = document_target(session, key)?;
+            self.queue_target(target, identity, bytes)
+        }
+
+        fn queue_target(
+            &self,
+            target: WriteTarget,
+            key: ProjectUserStateKey,
+            bytes: Vec<u8>,
+        ) -> Result<u64, ProjectStoreError> {
             let (generation, start_worker) = {
                 let mut state = self.state.borrow_mut();
                 state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
@@ -539,11 +624,12 @@ mod platform {
                 })?;
                 let generation = state.next_generation;
                 let entry = state.keys.entry(key.clone()).or_default();
+                let force = matches!(target, WriteTarget::DocumentProject(_));
                 entry.latest = Some(PendingWrite {
                     generation,
-                    provider,
+                    target,
                     bytes,
-                    force: false,
+                    force,
                 });
                 let start = !entry.worker_running;
                 entry.worker_running = true;
@@ -638,10 +724,7 @@ mod platform {
                 }
                 return;
             };
-            let result = pending
-                .provider
-                .write_user_state(key.project_id, &key.state_key, pending.bytes)
-                .await;
+            let result = pending.target.write(&key, pending.bytes).await;
             let mut writer = state.borrow_mut();
             writer
                 .completions

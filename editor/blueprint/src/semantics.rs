@@ -19,6 +19,7 @@ use crate::{
 pub enum NodeIntent {
     Trigger,
     Decide,
+    ControlFlow,
     Provide,
     Transform,
     Wait,
@@ -30,6 +31,7 @@ impl NodeIntent {
         match self {
             Self::Trigger => "当……发生",
             Self::Decide => "判断",
+            Self::ControlFlow => "控制执行顺序",
             Self::Provide => "获取或提供",
             Self::Transform => "计算或转换",
             Self::Wait => "等待",
@@ -895,7 +897,8 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
                 SemanticValue::Number(settings.duration),
             ),
         ])),
-        NodeProperty::LibraryCall(_)
+        NodeProperty::FlowOutputs(_)
+        | NodeProperty::LibraryCall(_)
         | NodeProperty::Collection(_)
         | NodeProperty::Local(_)
         | NodeProperty::Variable(_)

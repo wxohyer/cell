@@ -61,6 +61,45 @@ mod debug_projection_tests {
     }
 
     #[test]
+    fn frozen_canvas_uses_device_icons_without_author_inspector_metadata() {
+        use blueprint_editor::{
+            BlueprintDefinition, BlueprintGesture, BlueprintInput, BlueprintInputEvent,
+            BlueprintInputPhase, BlueprintMouseButton, EventHandlerDeclaration, NodeTemplate,
+        };
+        let mut document = BlueprintEditor::new();
+        let gesture = document.add_node(NodeTemplate::InputEvent, Vec2::ZERO);
+        let mouse = document.add_node(NodeTemplate::InputEvent, Vec2::new(300., 0.));
+        let graph = SystemIdGenerator.generate();
+        let mut definition = BlueprintDefinition::new(SystemIdGenerator.generate());
+        for (entry, input) in [
+            (gesture, BlueprintInput::Gesture(BlueprintGesture::Pinch)),
+            (mouse, BlueprintInput::Mouse(BlueprintMouseButton::Secondary)),
+        ] {
+            definition.handlers.push(EventHandlerDeclaration {
+                id: SystemIdGenerator.generate(),
+                event: SystemIdGenerator.generate(),
+                graph,
+                entry,
+                target: None,
+                host_event: BlueprintInputEvent {
+                    input,
+                    phase: BlueprintInputPhase::Pressed,
+                    modifiers: Default::default(),
+                }
+                .host_event(),
+            });
+        }
+        let views = BlueprintViews::new();
+        views.sync(Some(Arc::new(document)), None, String::new());
+        views.set_edit_context(None, true, false);
+        views.sync_input_event_icons(&definition);
+        let state = views.state.borrow();
+        assert!(state.qualified_inspector_metadata().is_none());
+        assert_eq!(state.input_event_icon(gesture), Some(&cell_icons::builtin::editor::INPUT_GESTURE));
+        assert_eq!(state.input_event_icon(mouse), Some(&cell_icons::builtin::editor::INPUT_MOUSE));
+    }
+
+    #[test]
     fn stale_menu_and_missing_nodes_cannot_enqueue() {
         let (views, mut view, node, context) = fixture();
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
@@ -123,7 +162,7 @@ mod debug_projection_tests {
     }
 
     #[test]
-    fn focus_node_centers_below_fixed_canvas_toolbar() {
+    fn focus_node_centers_in_the_full_canvas() {
         let (views, view, node, _) = fixture();
         let id = view.id;
         let mut scene = eui::UiScene::new(view);
@@ -136,12 +175,12 @@ mod debug_projection_tests {
                 let document = state.document.as_ref().unwrap();
                 let (origin, scale) = view.transform(document);
                 let rect = view.node_rect(document.node(node).unwrap(), origin, scale);
-                let top = view.bounds.min.y + view.canvas_toolbar_offset().y;
+                let top = view.bounds.min.y;
                 let expected = (top + view.bounds.max.y) * 0.5;
                 assert!(((rect.min.y + rect.max.y) * 0.5 - expected).abs() < 0.01);
                 assert!(
                     rect.min.y >= top,
-                    "focused node header must not hide behind the toolbar"
+                    "focused node header must be inside the canvas"
                 );
             })
             .unwrap();
@@ -150,9 +189,9 @@ mod debug_projection_tests {
 
 #[cfg(test)]
 mod tests {
-    use eui::WidgetExt;
     use super::*;
     use eui::PointerEventKind;
+    use eui::WidgetExt;
     #[test]
     fn late_author_epoch_after_paint_survives_mark_clean_without_layout() {
         let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
@@ -2117,8 +2156,7 @@ mod tests {
         let (origin, scale) = view.transform(&graph);
         let node = graph.node(second).unwrap();
         let projected = origin + (node.position + node.size * 0.5) * scale;
-        let visible_center =
-            (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+        let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
         assert!((projected - visible_center).length() < 0.001);
         assert_eq!(views.take_actions(), vec![Some(second)]);
         assert!(views.take_edit_actions().is_empty());

@@ -104,6 +104,40 @@ fn scalar_delivery_rebuilds_one_of_two_hundred_node_slices_and_keeps_wires() {
 }
 
 #[test]
+fn input_device_change_refreshes_only_its_node_mesh() {
+    let mut graph = BlueprintEditor::new();
+    let event = graph.add_node(NodeTemplate::InputEvent, Vec2::ZERO);
+    graph.add_node(NodeTemplate::PrintString, Vec2::new(300., 0.));
+    let graph = Arc::new(graph);
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    let mut cache = PanCache::default();
+    use cell_icons::builtin::editor::{INPUT_KEYBOARD, INPUT_MOUSE};
+    let keyboard = BTreeMap::from([(event, INPUT_KEYBOARD)]);
+    let mouse = BTreeMap::from([(event, INPUT_MOUSE)]);
+    assert!(cache.prepare_selection_with_wires(
+        &mut renderer,
+        &graph,
+        0,
+        &[],
+        1.,
+        None,
+        Some(&keyboard)
+    ));
+    assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (2, 1));
+    assert!(cache.prepare_selection_with_wires(
+        &mut renderer,
+        &graph,
+        0,
+        &[],
+        1.,
+        None,
+        Some(&mouse)
+    ));
+    assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (3, 1));
+}
+
+#[test]
 fn continuous_zoom_keeps_blueprint_glyph_atlas_bounded() {
     let document = graph(100);
     let mut font = FontAtlas::default();

@@ -117,6 +117,8 @@ use resource_browser::{
     BrowserProjection, ProjectBrowserViewState, decode_browser_state, encode_browser_state,
 };
 
+pub(crate) const WORKBENCH_LAYOUT_KEY: &str = "workbench-layout";
+
 const SCENE_TOOL_STATE_KEY: &str = "cell-scene-viewport-tools";
 
 const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "cell-project-browser-view";

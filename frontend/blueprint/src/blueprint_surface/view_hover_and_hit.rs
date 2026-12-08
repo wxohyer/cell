@@ -24,9 +24,8 @@ impl View {
             .is_none_or(|(_, _, size)| size != self.bounds.size())
         {
             let (origin, scale) = self.transform(&document);
-            let toolbar = self.canvas_toolbar_offset();
             self.fitted.set(Some((
-                toolbar + (origin - self.bounds.min - toolbar - self.pan) / self.zoom,
+                (origin - self.bounds.min - self.pan) / self.zoom,
                 scale / self.zoom,
                 self.bounds.size(),
             )));
@@ -153,7 +152,13 @@ impl View {
             .collect()
     }
 
-    pub(super) fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
+    pub(super) fn pin_position(
+        &self,
+        node: &BlueprintNode,
+        pin: usize,
+        origin: Vec2,
+        scale: f32,
+    ) -> Vec2 {
         let state = self.state.borrow();
         if let Some(document) = state.document.as_ref()
             && let Some(point) = crate::organization_view::projected_pin(
@@ -727,5 +732,4 @@ impl View {
         self.zoom_by(center, request.factor / current, &document);
         self.state.borrow_mut().pan_inertia_active = false;
     }
-
 }

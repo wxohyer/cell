@@ -378,13 +378,6 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     assert_eq!(author(&app, child), declared);
     // Setup public author declarations through the same exposed command
     // port; later constructor edits are made only through real EUI intents.
-    author_command(
-        &mut app,
-        child,
-        blueprint_editor::behavior::behavior_owner_ref(child.into_raw()),
-        "behavior.ensure",
-        BTreeMap::new(),
-    );
     let child_doc = UiProjectAdapter::new()
         .decode_layout(&author(&app, child).document.bytes)
         .unwrap();

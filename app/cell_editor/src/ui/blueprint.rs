@@ -7,16 +7,30 @@ impl CellEditor {
     pub(super) fn process_blueprint_navigation(&mut self, input: &InputFrame) {
         self.process_blueprint_breakpoint_shortcut(input);
         self.blueprint_views.begin_navigation_frame();
-        if !self.editor_area_visible()
-            || self
-                .declarative
-                .runtime()
-                .scene()
-                .overlay_manager()
-                .focus_scopes()
-                .next()
-                .is_some()
-        {
+        let overlay_focused = self
+            .declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .focus_scopes()
+            .next()
+            .is_some();
+        if let Some(trial) = &self.application_run_ui.graph_trial_canvas {
+            let views = &trial.views;
+            views.begin_navigation_frame();
+            let scene = self.declarative.runtime_mut().scene_mut();
+            let Some(canvas) = views.debug_canvas_widget().filter(|_| !overlay_focused) else {
+                return;
+            };
+            if let Some(point) = input.pointer_position().filter(|point| {
+                scene.overlay_manager().topmost_blocking(*point).is_none()
+                    && scene.hit_test_widget(*point) == Some(canvas)
+            }) {
+                Self::apply_blueprint_navigation(views, scene, input, point);
+            }
+            return;
+        }
+        if !self.editor_area_visible() || overlay_focused {
             return;
         }
         let Some(geometry) = self.blueprint_views.canvas_geometry() else {
@@ -56,6 +70,20 @@ impl CellEditor {
         {
             return;
         }
+        Self::apply_blueprint_navigation(
+            &self.blueprint_views,
+            self.declarative.runtime_mut().scene_mut(),
+            input,
+            point,
+        );
+    }
+
+    fn apply_blueprint_navigation(
+        views: &blueprint_editor_frontend::blueprint_surface::BlueprintViews,
+        scene: &mut eui::UiScene,
+        input: &InputFrame,
+        point: Vec2,
+    ) {
         let pixel_pan = input.axis2d("blueprint.canvas.pan_pixel_scroll");
         let pixel_zoom = input.axis2d("blueprint.canvas.zoom_pixel_scroll");
         let pan = pixel_pan + input.axis2d("blueprint.canvas.pan_trackpad");
@@ -69,13 +97,7 @@ impl CellEditor {
             let factor = 2.0_f32.powf(wheel * 0.12)
                 * crate::editor_input::canvas_scroll_zoom_factor(scroll_zoom)
                 * (1. + pinch).clamp(0.5, 1.5);
-            self.blueprint_views.navigate_canvas(
-                self.declarative.runtime_mut().scene_mut(),
-                point,
-                pan,
-                factor,
-                suppress_wheel,
-            );
+            views.navigate_canvas(scene, point, pan, factor, suppress_wheel);
         }
     }
 

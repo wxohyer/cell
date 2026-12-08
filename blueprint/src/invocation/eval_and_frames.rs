@@ -53,6 +53,7 @@ impl ProgramInvocation {
         };
         let mut values = HostValues::new();
         let mut messages = Vec::new();
+        let flow_output;
         let mut next = "then";
         let mut changed = false;
         let mut output_precharged = false;
@@ -95,6 +96,10 @@ impl ProgramInvocation {
                 return Ok(());
             }
 
+            NodeKind::FlowControl(flow) => {
+                flow_output = self.route_flow(flow, evaluation, host, &mut values)?.to_owned();
+                next = &flow_output;
+            }
             NodeKind::BeginPlay => {}
             NodeKind::Branch => {
                 next = if cast(evaluation.inputs["condition"].clone(), ValueType::Bool)?
@@ -114,8 +119,11 @@ impl ProgramInvocation {
                         .as_f64()
                         .ok_or("Delay expects numeric duration")?,
                 )?;
-                self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                self.frames[index].route(node, "completed");
                 if !duration.is_zero() {
+                    if self.defer_delay(index, node, duration)? {
+                        return Ok(());
+                    }
                     self.state = InvocationState::Suspended(Suspension::Delay(duration));
                     self.suspended_node = Some(node.id.clone());
                     self.suspended_outputs.clear();
@@ -257,7 +265,7 @@ impl ProgramInvocation {
                 if ticket.instance != self.scope.instance {
                     return Err("public call returned a foreign caller ticket".into());
                 }
-                self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                self.frames[index].route(node, "completed");
                 self.suspended_node = Some(node.id.clone());
                 self.suspended_outputs = outputs.clone();
                 self.suspended_host_outputs = Some(
@@ -410,7 +418,7 @@ impl ProgramInvocation {
                             ),
                         ));
                     }
-                    self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                    self.frames[index].route(node, "completed");
                     self.suspended_node = Some(node.id.clone());
                     self.suspended_outputs = binding.output_types();
                     self.suspended_host_outputs = Some(
@@ -669,7 +677,7 @@ impl ProgramInvocation {
                     if ticket.instance != self.scope.instance {
                         return Err("host task returned a foreign generation or owner".into());
                     }
-                    self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                    self.frames[index].route(node, "completed");
                     self.suspended_node = Some(node.id.clone());
                     self.suspended_outputs = outputs.clone();
                     self.suspended_host_outputs = Some(spec.outputs.clone());
@@ -697,7 +705,7 @@ impl ProgramInvocation {
                 if target != self.scope.instance && !self.program.public_events.contains(event) {
                     return Err("cross-instance wait requires a public event interface".into());
                 }
-                self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                self.frames[index].route(node, "completed");
                 self.suspended_node = Some(node.id.clone());
                 self.suspended_outputs = outputs.clone();
                 self.state = InvocationState::Suspended(Suspension::WaitEvent {
@@ -1099,7 +1107,7 @@ impl ProgramInvocation {
                         values,
                     },
                 );
-                frame.next = evaluation.node.execution_outputs.get(next).cloned();
+                frame.route(&evaluation.node, next);
             } else {
                 frame.context.outputs.extend(values);
                 frame
@@ -1255,17 +1263,12 @@ impl ProgramInvocation {
                         values,
                     },
                 );
-                parent.next = evaluation
-                    .node
-                    .execution_outputs
-                    .get(
-                        if matches!(evaluation.node.kind, NodeKind::CallTask { .. }) {
-                            "completed"
-                        } else {
-                            "then"
-                        },
-                    )
-                    .cloned();
+                let pin = if matches!(evaluation.node.kind, NodeKind::CallTask { .. }) {
+                    "completed"
+                } else {
+                    "then"
+                };
+                parent.route(&evaluation.node, pin);
                 self.invalidate();
             } else {
                 // Preserve the requested pin and all sibling outputs from this one call.

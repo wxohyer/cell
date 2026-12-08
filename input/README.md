@@ -138,6 +138,10 @@ fn update(input: &mut InputManager, delta_seconds: f32) {
 按键状态与修饰键；事件不引用 WidgetId。文本、IME、键盘、编辑命令、指针、滚动与窗口
 焦点变化具有独立条目。帧取出后清空瞬时序列，保留按住状态。
 
+`UiInputEvent::key_binding` 提供适合组合键匹配的按键身份和按下/释放配对信息，与 Widget
+使用的逻辑按键或编辑命令保留在同一有序事件中。`KeyBindingOnly` 表示只有绑定边沿，
+例如平台返回死键，或更高优先级的 Input Context 消费了一个已跟踪键的释放。
+
 现有计数与布尔 getter 是供宿主查询的聚合信息，不具备顺序信息。
 `supply_paste_text` 把同步宿主读取到的文字附加到原位置的 Paste 事件。
 

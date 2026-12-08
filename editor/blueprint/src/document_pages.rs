@@ -3,8 +3,9 @@
 
 use crate::{
     BehaviorSource, BlueprintProgramDocument, BlueprintWorkingGraph, DefinitionLimits, GraphData,
-    GraphDefinition, GraphId, GraphPresentation, GraphTarget, NodeData, NodeId, NodePresentation,
-    parse_graph_target, parse_node_target, parse_pin_target,
+    GraphDefinition, GraphId, GraphPresentation, GraphTarget, INPUT_EVENT_CREATE_ACTION,
+    KEY_EVENT_SET_MODIFIERS_ACTION, NodeData, NodeId, NodePresentation, parse_graph_target,
+    parse_node_target, parse_pin_target,
     program_adapter::incremental::{self, BlueprintWorkingDefinition},
     standalone_host::PreparedProgramHost,
 };
@@ -39,6 +40,10 @@ const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
     "blueprint.node_create",
+    INPUT_EVENT_CREATE_ACTION,
+    "blueprint.key_event_create",
+    "blueprint.key_event_set_input",
+    KEY_EVENT_SET_MODIFIERS_ACTION,
     "blueprint.node_delete",
     "blueprint.nodes_delete",
     "blueprint.node_move",
@@ -630,6 +635,7 @@ fn edit_event_declarations(
         .inline_definition_mut()
         .ok_or_else(|| invalid("Program shell is missing its inline definition"))?;
     if definition.id != before.id()
+        || definition.main_event_graph != before.main_event_graph()
         || !definition.events.iter().eq(before.events())
         || !definition.handlers.iter().eq(before.handlers())
     {
@@ -637,11 +643,13 @@ fn edit_event_declarations(
             "Program shell declarations differ from author state",
         ));
     }
-    if definition.events.iter().eq(after.events())
+    if definition.main_event_graph == after.main_event_graph()
+        && definition.events.iter().eq(after.events())
         && definition.handlers.iter().eq(after.handlers())
     {
         return Ok(());
     }
+    definition.main_event_graph = after.main_event_graph();
     definition.events = after.events().cloned().collect();
     definition.handlers = after.handlers().cloned().collect();
     splices.push(ProjectDocumentPageSplice {

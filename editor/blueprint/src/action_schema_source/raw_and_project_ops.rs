@@ -19,9 +19,21 @@ pub(super) const POINT_SCHEMA: ValueSchemaSource<'static> = ValueSchemaSource {
 pub(crate) const fn blueprint_node_kind(template: crate::NodeTemplate) -> &'static str {
     match template {
         crate::NodeTemplate::BeginPlay => "blueprint.event.begin_play",
+        crate::NodeTemplate::InputEvent => "blueprint.event.input",
         crate::NodeTemplate::FunctionEntry => "blueprint.function.entry",
         crate::NodeTemplate::LibraryCall => "blueprint.library.call",
         crate::NodeTemplate::Branch => "blueprint.flow.branch",
+        crate::NodeTemplate::SwitchOnInt => "blueprint.flow.switch_on_int",
+        crate::NodeTemplate::SwitchOnString => "blueprint.flow.switch_on_string",
+        crate::NodeTemplate::DoN => "blueprint.flow.do_n",
+        crate::NodeTemplate::DoOnce => "blueprint.flow.do_once",
+        crate::NodeTemplate::FlipFlop => "blueprint.flow.flip_flop",
+        crate::NodeTemplate::ForLoop => "blueprint.flow.for_loop",
+        crate::NodeTemplate::ForLoopWithBreak => "blueprint.flow.for_loop_with_break",
+        crate::NodeTemplate::Gate => "blueprint.flow.gate",
+        crate::NodeTemplate::MultiGate => "blueprint.flow.multi_gate",
+        crate::NodeTemplate::Sequence => "blueprint.flow.sequence",
+        crate::NodeTemplate::WhileLoop => "blueprint.flow.while_loop",
         crate::NodeTemplate::Boolean => "blueprint.data.boolean",
         crate::NodeTemplate::Integer => "blueprint.data.integer",
         crate::NodeTemplate::Float => "blueprint.data.float",
@@ -712,7 +724,7 @@ pub(super) const RAW_ACTIONS: &[ActionSource<'static>] = &[
         reversible: true,
     },
 ];
-pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 25] = &[
+pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 26] = &[
     SchemaValueSource::Text("blueprint.title"),
     SchemaValueSource::Text("blueprint.enabled"),
     SchemaValueSource::Text("blueprint.width"),
@@ -735,6 +747,7 @@ pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 25] = &[
     SchemaValueSource::Text("blueprint.collection_variant"),
     SchemaValueSource::Text("blueprint.collection_body"),
     SchemaValueSource::Text("blueprint.collection_count"),
+    SchemaValueSource::Text("blueprint.flow_outputs"),
     SchemaValueSource::Text("blueprint.library_input"),
     SchemaValueSource::Text("blueprint.library_parameter"),
     SchemaValueSource::Text("blueprint.library_context"),

@@ -12,6 +12,7 @@ pub struct BlueprintViews {
 mod debug_and_sync;
 #[path = "blueprint_views/inspector.rs"]
 mod inspector;
+pub(super) use inspector::input_device_icon;
 #[path = "blueprint_views/interaction_and_receipts.rs"]
 mod interaction_and_receipts;
 #[path = "blueprint_views/navigation_and_actions.rs"]

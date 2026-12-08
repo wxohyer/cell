@@ -300,10 +300,8 @@ impl ProgramInvocation {
             frame.last_value = checked.values().next().cloned().unwrap_or(Value::None);
             frame.latest_outputs = checked.clone();
             if captured_business {
-                frame.next = frame.graph.nodes[&node]
-                    .execution_outputs
-                    .get("failed")
-                    .cloned();
+                let source = frame.graph.clone();
+                frame.route(&source.nodes[&node], "failed");
             }
             frame.effects.insert(
                 node,
@@ -500,6 +498,9 @@ impl ProgramInvocation {
                 frame.push_eval(evaluation);
                 return Ok(());
             }
+            if self.advance_flow()? {
+                return Ok(());
+            }
             return self.complete_frame();
         }
         // An upstream evaluation is delivered to its waiting parent without recursion.
@@ -553,6 +554,12 @@ impl ProgramInvocation {
         }
         if top.index < top.keys.len() {
             let pin = top.keys[top.index].clone();
+            if top.flow && matches!(top.node.kind, NodeKind::FlowControl(_))
+                && !frame.flow_input.needs_data()
+            {
+                top.index = top.keys.len();
+                return Ok(());
+            }
             self.last_source = self
                 .program
                 .sources
@@ -568,6 +575,13 @@ impl ProgramInvocation {
                 });
             let expected = top.node.input_type(&pin);
             let Some((source, output)) = top.node.inputs.get(&pin).cloned() else {
+                if let NodeKind::FlowControl(flow) = &top.node.kind
+                    && let Some(value) = flow.default_input(&pin)
+                {
+                    top.inputs.insert(pin, value);
+                    top.index += 1;
+                    return Ok(());
+                }
                 if expected == ValueType::Any {
                     top.inputs.insert(pin, Value::None);
                     top.index += 1;

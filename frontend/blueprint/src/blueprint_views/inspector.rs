@@ -2,7 +2,41 @@
 
 use super::*;
 
+pub(crate) fn input_device_icon(input: blueprint_editor::BlueprintInput) -> eui::IconRef {
+    use blueprint_editor::BlueprintInput;
+    use cell_icons::builtin::editor::{INPUT_GESTURE, INPUT_KEYBOARD, INPUT_MOUSE};
+    match input {
+        BlueprintInput::Gesture(_) => INPUT_GESTURE,
+        BlueprintInput::Keyboard(_) => INPUT_KEYBOARD,
+        BlueprintInput::Mouse(_) => INPUT_MOUSE,
+    }
+}
+
+fn input_event_icons(
+    definition: &blueprint_editor::BlueprintDefinition,
+) -> BTreeMap<NodeId, eui::IconRef> {
+    use blueprint_editor::BlueprintInputEvent;
+    definition
+        .handlers
+        .iter()
+        .filter_map(|handler| {
+            let event = BlueprintInputEvent::from_host_event(&handler.host_event)?;
+            Some((handler.entry, input_device_icon(event.input)))
+        })
+        .collect()
+}
+
 impl BlueprintViews {
+    /// Project device icons from a frozen definition without an author inspector lease.
+    pub fn sync_input_event_icons(&self, definition: &blueprint_editor::BlueprintDefinition) {
+        let icons = input_event_icons(definition);
+        let mut state = self.state.borrow_mut();
+        if state.input_event_icons != icons {
+            state.input_event_icons = icons;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
     pub fn inspector_identity(&self) -> Option<(BlueprintEditContext, NodeId)> {
         let s = self.state.borrow();
         let context = s.context?;
@@ -263,6 +297,10 @@ impl BlueprintViews {
                 .checked_add(1)
                 .ok_or_else(|| "属性选项租约已耗尽".to_owned())?
         };
+        state.input_event_icons = metadata
+            .as_ref()
+            .map(|metadata| input_event_icons(&metadata.definition))
+            .unwrap_or_default();
         state.inspector_metadata = metadata;
         state.inspector_metadata_epoch = next_epoch;
         state.epoch = state.epoch.wrapping_add(1);
@@ -290,8 +328,9 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
-        if state.deny_operation("blueprint.property_set") {
-            return Err(state.operation_reason("blueprint.property_set").unwrap());
+        let operation = operation_for_inspector_field(field);
+        if state.deny_operation(operation) {
+            return Err(state.operation_reason(operation).unwrap());
         }
         let author = state
             .document

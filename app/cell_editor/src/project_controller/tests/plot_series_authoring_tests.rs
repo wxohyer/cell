@@ -226,14 +226,6 @@ fn controller_curve_create_update_remove_cli_equivalence_and_new_pid_saved_reope
     settle_ui_edit(&mut c, o, cursor);
     let (_, doc) = read(&s, asset);
     let plot = doc.nodes.values().find(|n| n.tag == "Plot").unwrap().id;
-    action(
-        &mut c,
-        asset,
-        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        "behavior.ensure",
-        BTreeMap::new(),
-    );
-    let (_, doc) = read(&s, asset);
     let definition = doc
         .attachment
         .as_ref()

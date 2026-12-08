@@ -1,0 +1,350 @@
+//! 主入口与控制入口共用同一执行器。后续分支保存在调用帧，按深度优先顺序逐步推进。
+use super::*;
+use crate::{FlowControl, FlowNodeState};
+use std::{
+    cmp::Reverse,
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Duration,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FlowInput {
+    Main,
+    Reset,
+    Open,
+    Close,
+    Toggle,
+    Break,
+}
+
+impl FlowInput {
+    fn from_pin(pin: Option<&String>) -> Self {
+        match pin.map(String::as_str) {
+            Some("reset") => Self::Reset,
+            Some("open") => Self::Open,
+            Some("close") => Self::Close,
+            Some("toggle") => Self::Toggle,
+            Some("break") => Self::Break,
+            _ => Self::Main,
+        }
+    }
+
+    pub(super) fn needs_data(self) -> bool {
+        matches!(self, Self::Main | Self::Toggle)
+    }
+}
+
+pub(super) enum Continuation {
+    Sequence { node: Arc<Node>, next: usize },
+    For {
+        node: Arc<Node>,
+        index: i64,
+        last: i64,
+        broken: bool,
+    },
+    While { node: Arc<Node> },
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct DelayedPath {
+    deadline: Duration,
+    ordinal: u64,
+    node: NodeId,
+}
+
+impl Frame {
+    pub(super) fn route(&mut self, source: &Node, pin: &str) {
+        self.next = source.execution_outputs.get(pin).cloned();
+        self.flow_input = FlowInput::from_pin(source.execution_input_pins.get(pin));
+    }
+
+    fn continue_with(&mut self, item: Continuation, budget: &RunBudget) -> Result<(), String> {
+        budget.retain(std::mem::size_of::<Continuation>() * 2)?;
+        self.continuations.push(item);
+        Ok(())
+    }
+}
+
+impl Evaluation {
+    fn flow_int(&self, pin: &str) -> Result<i64, String> {
+        self.inputs.get(pin).and_then(Value::as_i64)
+            .ok_or_else(|| format!("missing integer flow input {pin}"))
+    }
+
+    fn flow_flag(&self, pin: &str) -> bool {
+        matches!(self.inputs.get(pin), Some(Value::Bool(true)))
+    }
+}
+
+impl ProgramInvocation {
+    pub(super) fn route_flow<'a>(
+        &mut self,
+        flow: &'a FlowControl,
+        eval: &Evaluation,
+        host: &mut dyn Host,
+        values: &mut HostValues,
+    ) -> Result<&'a str, String> {
+        let frame = self.frames.last_mut().ok_or("missing flow frame")?;
+        let input = frame.flow_input;
+        let node = &eval.node;
+        let next = match flow {
+            FlowControl::SwitchOnInt { start_index, cases, .. } => {
+                eval.flow_int("selection")?
+                    .checked_sub(*start_index)
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| cases.get(i))
+                    .map_or("default", String::as_str)
+            }
+            FlowControl::SwitchOnString { cases, .. } => {
+                let Some(Value::Str(selection)) = eval.inputs.get("selection") else {
+                    return Err("missing string switch selection".into());
+                };
+                cases.iter()
+                    .find(|(_, name)| name == selection)
+                    .map_or("default", |(role, _)| role.as_str())
+            }
+            FlowControl::Sequence { outputs } => {
+                if outputs.len() > 1 {
+                    frame.continue_with(
+                        Continuation::Sequence { node: node.clone(), next: 1 },
+                        &self.budget,
+                    )?;
+                }
+                outputs.first().map_or("", String::as_str)
+            }
+            FlowControl::ForLoop | FlowControl::ForLoopWithBreak => {
+                if input == FlowInput::Break {
+                    for item in frame.continuations.iter_mut().rev() {
+                        if let Continuation::For { node: active, broken, .. } = item
+                            && active.id == node.id
+                        {
+                            *broken = true;
+                            break;
+                        }
+                    }
+                    // 中断入口保留最近一次迭代的索引。
+                    if let Some(previous) = frame.effects.get(&node.id) {
+                        values.clone_from(&previous.values);
+                    }
+                    ""
+                } else {
+                    let index = eval.flow_int("first_index")?;
+                    let last = eval.flow_int("last_index")?;
+                    values.insert("index".into(), Value::Int(index));
+                    if index > last {
+                        "completed"
+                    } else {
+                        frame.continue_with(
+                            Continuation::For {
+                                node: node.clone(),
+                                index,
+                                last,
+                                broken: false,
+                            },
+                            &self.budget,
+                        )?;
+                        "loop_body"
+                    }
+                }
+            }
+            FlowControl::WhileLoop => {
+                if eval.flow_flag("condition") {
+                    frame.continue_with(
+                        Continuation::While { node: node.clone() },
+                        &self.budget,
+                    )?;
+                    "loop_body"
+                } else {
+                    "completed"
+                }
+            }
+            _ => {
+                let state = match host.flow_state(&self.scope, frame.graph_id, &node.id)? {
+                    Some(state) => state,
+                    None => {
+                        if !frame.flow_states.contains_key(&eval.node_idx) {
+                            self.budget.retain(std::mem::size_of::<FlowNodeState>() + 64)?;
+                        }
+                        frame.flow_states.entry(eval.node_idx).or_default()
+                    }
+                };
+                stateful_output(flow, state, input, eval, self.scope.invocation, values)?
+            }
+        };
+        Ok(next)
+    }
+
+    /// 将同一帧中的延迟分支登记为待恢复路径；其它已经就绪的分支可以继续运行。
+    pub(super) fn defer_delay(
+        &mut self,
+        index: usize,
+        node: &Node,
+        duration: Duration,
+    ) -> Result<bool, String> {
+        let frame = &mut self.frames[index];
+        if frame.continuations.is_empty() && frame.delayed_paths.is_empty() {
+            return Ok(false);
+        }
+        let deadline = frame.delay_clock
+            .checked_add(duration)
+            .ok_or("flow delay time overflow")?;
+        self.budget.retain(2 * std::mem::size_of::<DelayedPath>() + node.id.len())?;
+        frame.delayed_paths.push(Reverse(DelayedPath {
+            deadline,
+            ordinal: frame.ordinal,
+            node: node.id.clone(),
+        }));
+        frame.next = None;
+        Ok(true)
+    }
+
+    pub(super) fn advance_flow(&mut self) -> Result<bool, String> {
+        let frame = self.frames.last_mut().ok_or("missing flow frame")?;
+        match frame.continuations.pop() {
+            Some(Continuation::Sequence { node, next }) => {
+                let NodeKind::FlowControl(FlowControl::Sequence { outputs }) = &node.kind else {
+                    return Err("invalid sequence continuation".into());
+                };
+                frame.route(&node, &outputs[next]);
+                if next + 1 < outputs.len() {
+                    frame.continuations.push(Continuation::Sequence { node, next: next + 1 });
+                }
+            }
+            Some(Continuation::For { node, index, last, broken }) => {
+                if broken || index >= last {
+                    frame.route(&node, "completed");
+                } else {
+                    let index = index + 1;
+                    let output = frame.effects.get_mut(&node.id).ok_or("missing loop index")?;
+                    output.values.insert("index".into(), Value::Int(index));
+                    frame.route(&node, "loop_body");
+                    frame.continuations.push(Continuation::For { node, index, last, broken });
+                }
+            }
+            Some(Continuation::While { node }) => {
+                frame.next = Some(node.id.clone());
+                frame.flow_input = FlowInput::Main;
+            }
+            None => {
+                let Some(Reverse(path)) = frame.delayed_paths.pop() else {
+                    return Ok(false);
+                };
+                let graph = frame.graph.clone();
+                frame.route(&graph.nodes[&path.node], "completed");
+                let duration = path.deadline - frame.delay_clock;
+                frame.delay_clock = path.deadline;
+                if !duration.is_zero() {
+                    self.suspended_node = Some(path.node);
+                    self.suspended_outputs.clear();
+                    self.state = InvocationState::Suspended(Suspension::Delay(duration));
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn stateful_output<'a>(
+    flow: &'a FlowControl,
+    state: &mut FlowNodeState,
+    input: FlowInput,
+    eval: &Evaluation,
+    invocation: InvocationId,
+    values: &mut HostValues,
+) -> Result<&'a str, String> {
+    let next = match flow {
+        FlowControl::DoN => {
+            let pass = if input == FlowInput::Reset {
+                state.count = 0;
+                false
+            } else if state.count < eval.flow_int("n")? {
+                state.count += 1;
+                true
+            } else {
+                false
+            };
+            values.insert("counter".into(), Value::Int(state.count));
+            if pass { "exit" } else { "" }
+        }
+        FlowControl::DoOnce => {
+            if input == FlowInput::Reset {
+                state.flag = Some(false);
+                ""
+            } else {
+                let closed = state.flag.replace(true).unwrap_or_else(|| eval.flow_flag("start_closed"));
+                if closed { "" } else { "completed" }
+            }
+        }
+        FlowControl::FlipFlop => {
+            let a = !state.flag.unwrap_or(false);
+            state.flag = Some(a);
+            values.insert("is_a".into(), Value::Bool(a));
+            if a { "a" } else { "b" }
+        }
+        FlowControl::Gate => {
+            let closed = state.flag.get_or_insert_with(|| eval.flow_flag("start_closed"));
+            match input {
+                FlowInput::Open => *closed = false,
+                FlowInput::Close => *closed = true,
+                FlowInput::Toggle => *closed = !*closed,
+                _ => {}
+            }
+            if input == FlowInput::Main && !*closed { "exit" } else { "" }
+        }
+        FlowControl::MultiGate { outputs } => {
+            if input == FlowInput::Reset {
+                *state = Default::default();
+                ""
+            } else {
+                let mut seed = DefaultHasher::new();
+                (invocation, eval.ordinal, &eval.node.id).hash(&mut seed);
+                multi_gate(
+                    state,
+                    outputs,
+                    eval.flow_int("start_index")?,
+                    eval.flow_flag("is_random"),
+                    eval.flow_flag("loop"),
+                    seed.finish(),
+                )
+            }
+        }
+        _ => unreachable!(),
+    };
+    Ok(next)
+}
+
+fn multi_gate<'a>(
+    state: &mut FlowNodeState,
+    outputs: &'a [String],
+    start: i64,
+    random: bool,
+    looping: bool,
+    seed: u64,
+) -> &'a str {
+    if outputs.is_empty() {
+        return "";
+    }
+    if state.count as usize >= outputs.len() {
+        if !looping {
+            return "";
+        }
+        *state = Default::default();
+    }
+    let free = |index: usize| state.used[index / 64] & (1 << (index % 64)) == 0;
+    let start = usize::try_from(start).ok().filter(|i| *i < outputs.len());
+    let next = if state.count == 0 && start.is_some() {
+        start
+    } else if random {
+        let remaining = outputs.len() - state.count as usize;
+        (0..outputs.len()).filter(|&i| free(i)).nth((seed % remaining as u64) as usize)
+    } else {
+        (0..outputs.len()).map(|delta| (state.cursor + delta) % outputs.len()).find(|&i| free(i))
+    };
+    let Some(index) = next else {
+        return "";
+    };
+    state.used[index / 64] |= 1 << (index % 64);
+    state.cursor = (index + 1) % outputs.len();
+    state.count += 1;
+    &outputs[index]
+}

@@ -226,6 +226,17 @@ fn local_insert_records_reconstruct_complete_author_both_directions() {
         NodeTemplate::String,
         NodeTemplate::FormatText,
         NodeTemplate::PrintString,
+        NodeTemplate::SwitchOnInt,
+        NodeTemplate::SwitchOnString,
+        NodeTemplate::DoN,
+        NodeTemplate::DoOnce,
+        NodeTemplate::FlipFlop,
+        NodeTemplate::ForLoop,
+        NodeTemplate::ForLoopWithBreak,
+        NodeTemplate::Gate,
+        NodeTemplate::MultiGate,
+        NodeTemplate::Sequence,
+        NodeTemplate::WhileLoop,
     ] {
         let request = create(asset, target, 0, template);
         let official = full_creation(asset, &bytes, 0, &request).unwrap();

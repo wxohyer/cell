@@ -508,6 +508,11 @@ impl Workbench {
         &self.layout_state
     }
 
+    /// A captured splitter still displays a preview size that Escape can revert.
+    pub fn is_resizing(&self) -> bool {
+        self.dragging_splitter.is_some()
+    }
+
     pub fn snapshot(&self) -> WorkbenchLayoutState {
         self.layout_state.clone()
     }

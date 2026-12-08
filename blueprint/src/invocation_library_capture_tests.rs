@@ -727,3 +727,76 @@ fn m6a_legacy_nested_wrong_kind_and_implicit_return_cannot_bypass_capture_gate()
         assert!(PreparedProgram::prepare(Arc::new(p)).is_err());
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn captured_entry_checks_the_sequence_and_loop_continuation_before_implicit_return() {
+    let (mut p, key, _, _) = capture_fixture();
+    let gid = p.entries[&key].graph;
+    let graph = Arc::make_mut(p.graphs.get_mut(&gid).unwrap());
+    graph.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(crate::FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    graph.add_node(Node::new(
+        "loop",
+        NodeKind::FlowControl(crate::FlowControl::ForLoop),
+    ));
+    graph
+        .connect_execution("call", "completed", "seq")
+        .unwrap();
+    graph.connect_execution("seq", "out_1", "loop").unwrap();
+    graph.connect_execution("loop", "completed", "return").unwrap();
+    p.validate_library_error_branches().unwrap();
+
+    // 无默认出口的 Switch 可在未匹配时结束，此路径必须有后续的显式返回。
+    let graph = Arc::make_mut(p.graphs.get_mut(&gid).unwrap());
+    graph.add_node(Node::new(
+        "switch",
+        NodeKind::FlowControl(crate::FlowControl::SwitchOnInt {
+            start_index: 0,
+            has_default: false,
+            cases: vec!["case_0".into()],
+        }),
+    ));
+    graph.connect_execution("loop", "completed", "switch").unwrap();
+    graph.connect_execution("switch", "case_0", "return").unwrap();
+    assert!(
+        p.validate_library_error_branches()
+            .unwrap_err()
+            .contains("explicit Return")
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn a_later_sequence_arm_cannot_borrow_success_after_an_earlier_arm_revisits_the_call() {
+    let (mut p, key, _, _) = capture_fixture();
+    let entry = p.entries.get_mut(&key).unwrap();
+    entry.outputs.clear();
+    let graph = Arc::make_mut(p.graphs.get_mut(&entry.graph).unwrap());
+    graph.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(crate::FlowControl::Sequence {
+            outputs: vec!["out_9".into(), "out_0".into()],
+        }),
+    ));
+    graph
+        .connect_execution("call", "completed", "seq")
+        .unwrap();
+    graph.connect_execution("seq", "out_9", "call").unwrap();
+    graph.connect_execution("seq", "out_0", "return").unwrap();
+    graph
+        .nodes
+        .get_mut("failure")
+        .unwrap()
+        .execution_outputs
+        .clear();
+    assert!(
+        p.validate_library_error_branches()
+            .unwrap_err()
+            .contains("does not dominate")
+    );
+}

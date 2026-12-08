@@ -1,14 +1,104 @@
 //! 画布搜索弹层：标准输入框和按钮，只排版本绑定的 Create，不持有作者正文。
-use eui::{OverlayWidget, WidgetExt};
 use super::*;
-use eui::{Button, ButtonKind, TextInput};
+use crate::blueprint_availability::INPUT_EVENT_CREATE;
+use blueprint_editor::{BlueprintInput, BlueprintKey, NodeTemplate};
+use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Candidate {
+    Template(NodeTemplate),
+    InputEvent,
+}
+
+impl Candidate {
+    fn matches(self, query: &str) -> bool {
+        match self {
+            Self::Template(template) => crate::blueprint_palette::matches(template, query),
+            Self::InputEvent => {
+                const ALIASES: &str = "输入事件 按键事件 按键 事件 输入 键盘 鼠标 按下 释放 松开 inputevent keyevent key event input keyboard mouse enter pressed released";
+                query.split_whitespace().all(|word| ALIASES.contains(word))
+            }
+        }
+    }
+
+    fn caption(self, registry: &blueprint_editor::BlueprintNodeRegistry) -> String {
+        match self {
+            Self::Template(template) => {
+                let label = &registry.definition(template).label;
+                if label == template.title() {
+                    label.clone()
+                } else {
+                    format!("{label} · {}", template.title())
+                }
+            }
+            Self::InputEvent => "InputEvent · 输入事件".into(),
+        }
+    }
+
+    fn edit(self, position: Vec2) -> BlueprintEditKind {
+        match self {
+            Self::Template(template) => BlueprintEditKind::Create { template, position },
+            Self::InputEvent => BlueprintEditKind::CreateInputEvent {
+                input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+                position,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SearchAdmission {
+    template: bool,
+    input_graph: bool,
+    input_event: bool,
+}
+
+impl State {
+    fn node_search_admission(&self) -> SearchAdmission {
+        let input_graph = self.qualified_inspector_metadata().is_some_and(|metadata| {
+            let GraphTarget::Definition { graph, .. } = metadata.context.graph;
+            let definition = &metadata.definition;
+            let on_event_canvas = definition.main_event_graph.map_or_else(
+                || {
+                    !definition
+                        .interfaces
+                        .iter()
+                        .any(|interface| interface.graph == Some(graph))
+                        && definition.graph(graph).is_some_and(|canvas| {
+                            !canvas
+                                .nodes
+                                .iter()
+                                .any(|node| node.template == NodeTemplate::FunctionEntry)
+                        })
+                },
+                |main| graph == main,
+            );
+            on_event_canvas
+                && self.availability.as_ref().is_none_or(|availability| {
+                    availability.context == Some(metadata.context)
+                        && availability.operations.contains_key(INPUT_EVENT_CREATE)
+                })
+        });
+        SearchAdmission {
+            template: self.operation_reason(NODE_CREATE).is_none(),
+            input_graph,
+            input_event: input_graph && self.operation_reason(INPUT_EVENT_CREATE).is_none(),
+        }
+    }
+
+    pub(super) fn can_open_node_search(&self) -> bool {
+        let admission = self.node_search_admission();
+        admission.template || admission.input_event
+    }
+}
 
 pub(super) struct NodeSearch {
     id: WidgetId,
     bounds: Rect,
     search: TextInput,
     buttons: Vec<Button>,
-    templates: Vec<blueprint_editor::NodeTemplate>,
+    candidates: Vec<Candidate>,
+    admission: SearchAdmission,
     highlight: usize,
     start: usize,
     query: String,
@@ -29,7 +119,8 @@ impl NodeSearch {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             search,
             buttons: Vec::new(),
-            templates: Vec::new(),
+            candidates: Vec::new(),
+            admission: SearchAdmission::default(),
             highlight: 0,
             start: 0,
             query: String::new(),
@@ -50,6 +141,7 @@ impl NodeSearch {
         self.highlight = 0;
         self.start = 0;
         self.armed = None;
+        self.admission = self.state.borrow().node_search_admission();
         {
             let mut state = self.state.borrow_mut();
             state.node_search_open = true;
@@ -87,53 +179,62 @@ impl NodeSearch {
     pub fn visible(&self) -> bool {
         self.geometry.is_some()
     }
+    pub fn retains_admission(&self) -> bool {
+        self.admission == self.state.borrow().node_search_admission()
+    }
     fn rebuild(&mut self) {
         self.armed = None;
-        self.templates = blueprint_editor::NodeTemplate::ALL
+        let mut templates = NodeTemplate::ALL
             .into_iter()
             .filter(|t| {
                 !matches!(
                     t,
-                    blueprint_editor::NodeTemplate::FunctionEntry
-                        | blueprint_editor::NodeTemplate::Return
-                        | blueprint_editor::NodeTemplate::LibraryCall
+                    NodeTemplate::FunctionEntry
+                        | NodeTemplate::Return
+                        | NodeTemplate::LibraryCall
+                        | NodeTemplate::InputEvent
                 )
             })
-            .filter(|t| crate::blueprint_palette::matches(*t, &self.query))
+            .map(Candidate::Template);
+        self.candidates = templates
+            .next()
+            .into_iter()
+            .chain(self.admission.input_graph.then_some(Candidate::InputEvent))
+            .chain(templates)
+            .filter(|candidate| candidate.matches(&self.query))
             .collect();
         let registry = blueprint_editor::BlueprintNodeRegistry::new();
         let function_graph = self.state.borrow().document.as_ref().is_some_and(|d| {
             d.nodes
                 .iter()
-                .any(|n| n.template == blueprint_editor::NodeTemplate::FunctionEntry)
+                .any(|n| n.template == NodeTemplate::FunctionEntry)
         });
-        let can_create = self
-            .state
-            .borrow()
-            .operation_reason("blueprint.node_create")
-            .is_none();
         self.buttons = self
-            .templates
+            .candidates
             .iter()
-            .map(|t| {
-                let d = registry.definition(*t);
-                let allowed = can_create
-                    && !(function_graph
-                        && matches!(
-                            t,
-                            blueprint_editor::NodeTemplate::BeginPlay
-                                | blueprint_editor::NodeTemplate::EventParameter
-                        ));
-                let mut b = Button::new(format!(
-                    "{} · {}{}",
-                    d.label,
-                    t.title(),
-                    if allowed {
-                        ""
-                    } else {
-                        " · 当前图不可用"
+            .map(|candidate| {
+                let allowed = match candidate {
+                    Candidate::Template(template) => {
+                        self.admission.template
+                            && !(function_graph
+                                && matches!(
+                                    template,
+                                    NodeTemplate::BeginPlay | NodeTemplate::EventParameter
+                                ))
                     }
-                ));
+                    Candidate::InputEvent => self.admission.input_event,
+                };
+                let mut caption = candidate.caption(&registry);
+                if !allowed {
+                    caption.push_str(" · 当前图不可用");
+                }
+                let mut b = Button::new(caption);
+                b.set_icon_ref(match candidate {
+                    Candidate::InputEvent => Some(cell_icons::builtin::editor::INPUT_KEYBOARD),
+                    Candidate::Template(template) => {
+                        crate::blueprint_paint::flow_control_icon(*template)
+                    }
+                });
                 b.set_enabled(allowed);
                 b.apply_theme(&self.theme);
                 b.style_mut().font_size = 13.;
@@ -225,25 +326,23 @@ impl NodeSearch {
         {
             return;
         }
-        let Some(template) = self.templates.get(self.highlight).copied() else {
+        let Some(candidate) = self.candidates.get(self.highlight).copied() else {
             return;
         };
         let mut s = self.state.borrow_mut();
-        if s.geometry != Some(geometry) {
+        if s.geometry != Some(geometry) || self.admission != s.node_search_admission() {
             drop(s);
             self.close();
             return;
         }
-        if let Some(reason) = s.operation_reason("blueprint.node_create") {
+        let kind = candidate.edit(self.point);
+        if let Some(reason) = s.operation_reason(operation_for_edit(&kind)) {
             s.ui_feedback.push(reason.clone());
             s.operation_feedback = Some((Some(geometry.context), reason));
         } else if s.context == Some(geometry.context) && !s.read_only && !s.busy {
             s.edits.push(BlueprintEditAction {
                 context: geometry.context,
-                kind: BlueprintEditKind::Create {
-                    template,
-                    position: self.point,
-                },
+                kind,
             });
         }
         drop(s);
@@ -652,8 +751,8 @@ mod tests {
             .node_search;
         assert!(
             popup
-                .templates
-                .contains(&blueprint_editor::NodeTemplate::Float)
+                .candidates
+                .contains(&Candidate::Template(NodeTemplate::Float))
         );
         assert_eq!(popup.search.text(), "浮点");
         key(&mut scene, eui::UiKey::Enter);
@@ -665,6 +764,65 @@ mod tests {
         );
         key(&mut scene, eui::UiKey::Enter);
         assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn node_search_adds_one_input_event_for_new_and_legacy_searches() {
+        use blueprint_editor::{BlueprintDefinition, GraphDefinition};
+
+        let (views, mut scene) = fixture();
+        let (context, graph) = {
+            let state = views.state.borrow();
+            (state.context.unwrap(), state.document.clone().unwrap())
+        };
+        let GraphTarget::Definition {
+            definition,
+            graph: graph_id,
+        } = context.graph;
+        let mut definition = BlueprintDefinition::new(definition);
+        definition.graphs.push(GraphDefinition {
+            id: graph_id,
+            name: "Events".into(),
+            locals: Vec::new(),
+            data: graph.to_graph_data().unwrap(),
+        });
+        views.sync_author_snapshot(graph, context, None, String::new());
+        views
+            .set_author_metadata_source(context, Some(Arc::new(definition)), vec![], None)
+            .unwrap();
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            operations: [(
+                INPUT_EVENT_CREATE.into(),
+                crate::blueprint_availability::BlueprintOperationState {
+                    enabled: true,
+                    reason: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+
+        let point = Vec2::new(760., 520.);
+        for query_text in ["InputEvent", "KeyEvent Pressed", "按键事件 释放"] {
+            scene.update(SIZE, Default::default());
+            let geometry = views.canvas_geometry().unwrap();
+            open(&mut scene, point);
+            assert!(views.node_search_open());
+            query(&mut scene, query_text);
+            key(&mut scene, eui::UiKey::Enter);
+            assert!(!views.node_search_open());
+            assert!(matches!(
+                views.take_edit_actions().as_slice(),
+                [BlueprintEditAction {
+                    context: accepted,
+                    kind: BlueprintEditKind::CreateInputEvent {
+                        input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+                        position,
+                    },
+                }] if *accepted == context
+                    && (*position - (point - geometry.origin) / geometry.scale).length() < 0.01
+            ));
+        }
     }
     #[test]
     fn node_search_escape_outside_and_secondary_drag_cancel_without_author_actions() {
@@ -679,7 +837,7 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .node_search
-                .templates
+                .candidates
                 .is_empty()
         );
         key(&mut scene, eui::UiKey::Enter);
@@ -826,7 +984,7 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .node_search;
-            (p.buttons[1].id(), p.templates[1])
+            (p.buttons[1].id(), p.candidates[1])
         };
         scene.request_focus(button);
         scene.update(SIZE, Default::default());
@@ -834,7 +992,7 @@ mod tests {
         let actions = views.take_edit_actions();
         assert_eq!(actions.len(), 1);
         assert!(
-            matches!(actions[0].kind,BlueprintEditKind::Create{template,..} if template==expected)
+            matches!(actions[0].kind,BlueprintEditKind::Create{template,..} if Candidate::Template(template)==expected)
         );
     }
     #[test]
@@ -920,7 +1078,7 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .node_search;
-            (popup.buttons[0].id(), popup.templates[0])
+            (popup.buttons[0].id(), popup.candidates[0])
         };
         scene.request_focus(row);
         scene.update(SIZE, Default::default());
@@ -966,7 +1124,7 @@ mod tests {
         key(&mut scene, eui::UiKey::Enter);
         let actions = views.take_edit_actions();
         assert!(
-            matches!(actions[0].kind,BlueprintEditKind::Create{template:actual,..}if actual==template)
+            matches!(actions[0].kind,BlueprintEditKind::Create{template:actual,..}if Candidate::Template(actual)==template)
         );
     }
     #[test]
@@ -1020,9 +1178,20 @@ mod tests {
         assert_eq!(popup.search.text(), "分支");
         assert_eq!(popup.query, "分支");
         assert_eq!(
-            popup.templates,
-            vec![blueprint_editor::NodeTemplate::Branch]
+            popup.candidates.first(),
+            Some(&Candidate::Template(NodeTemplate::Branch))
         );
+        for template in [NodeTemplate::SwitchOnInt, NodeTemplate::SwitchOnString] {
+            let row = popup
+                .candidates
+                .iter()
+                .position(|candidate| *candidate == Candidate::Template(template))
+                .unwrap();
+            assert_eq!(
+                popup.buttons[row].icon_ref().cloned(),
+                crate::blueprint_paint::flow_control_icon(template)
+            );
+        }
         assert!(views.take_edit_actions().is_empty());
         key(&mut scene, eui::UiKey::Enter);
         assert!(matches!(

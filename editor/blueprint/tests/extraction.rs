@@ -662,6 +662,21 @@ fn rejects_local_capture_cycles_multiple_entry_and_nonuniform_exit() {
 }
 
 #[test]
+fn rejects_sequence_extraction_that_would_return_after_the_first_output() {
+    let mut f = Fixture::new();
+    let sequence = f.add(T::Sequence, None);
+    f.wire(f.begin, "then", sequence, "exec");
+    let before = f.def.clone();
+    for mode in [ExtractionMode::ImpureFunction, ExtractionMode::Task] {
+        assert_eq!(
+            f.extract(&[sequence], mode).unwrap_err().code,
+            ExtractionErrorCode::Unsupported
+        );
+    }
+    assert_eq!(before, f.def);
+}
+
+#[test]
 fn rejects_conditional_effect_result_and_consumer_bypass() {
     let mut f = Fixture::new();
     let variable = f.ids.generate();

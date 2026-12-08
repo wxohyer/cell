@@ -4,16 +4,15 @@ use blueprint_editor::{NodeTemplate, PinType};
 
 #[test]
 fn basic_templates_are_present_and_every_runtime_template_has_visible_paint() {
-    assert_eq!(NodeTemplate::BASIC_ALL.len(), 17);
-    assert_eq!(NodeTemplate::ALL.len(), 54);
+    for (index, template) in NodeTemplate::ALL.iter().enumerate() {
+        assert!(
+            !NodeTemplate::ALL[..index].contains(template),
+            "{template:?}"
+        );
+    }
+    assert!(NodeTemplate::ALL.contains(&NodeTemplate::InputEvent));
     assert!(NodeTemplate::ALL.contains(&NodeTemplate::FunctionEntry));
-    assert_eq!(
-        NodeTemplate::ALL
-            .iter()
-            .filter(|template| **template == NodeTemplate::LibraryCall)
-            .count(),
-        1
-    );
+    assert!(NodeTemplate::ALL.contains(&NodeTemplate::LibraryCall));
     assert!(!NodeTemplate::BASIC_ALL.contains(&NodeTemplate::LibraryCall));
     for template in NodeTemplate::BASIC_ALL {
         assert!(NodeTemplate::ALL.contains(&template));
@@ -27,6 +26,29 @@ fn basic_templates_are_present_and_every_runtime_template_has_visible_paint() {
             template_color(template, true),
             template_color(template, false)
         );
+    }
+}
+
+#[test]
+fn flow_templates_have_distinct_icons_in_the_basic_node_catalog() {
+    use NodeTemplate::*;
+    let mut icons = std::collections::BTreeSet::new();
+    for template in [
+        SwitchOnInt,
+        SwitchOnString,
+        DoN,
+        DoOnce,
+        FlipFlop,
+        ForLoop,
+        ForLoopWithBreak,
+        Gate,
+        MultiGate,
+        Sequence,
+        WhileLoop,
+    ] {
+        assert!(NodeTemplate::BASIC_ALL.contains(&template), "{template:?}");
+        let icon = crate::blueprint_paint::default_header_icon(template).unwrap();
+        assert!(icons.insert(icon), "{template:?}");
     }
 }
 

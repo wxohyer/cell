@@ -2,6 +2,21 @@
 
 use super::*;
 
+const fn key_event_parameter(
+    name: &'static str,
+    kind: SemanticValueKind,
+) -> ParameterSource<'static> {
+    ParameterSource {
+        name,
+        label: name,
+        description: None,
+        schema: ValueSchemaSource {
+            required: true,
+            ..ValueSchemaSource::kind(kind)
+        },
+    }
+}
+
 pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
     OperationSource {
         target_kinds: &["blueprint.graph"],
@@ -1508,6 +1523,93 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                         item: Some(&OBJECT_SCHEMA),
                     },
                 },
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+];
+
+pub(super) const PROGRAM_INPUT_OPERATIONS: &[OperationSource<'static>] = &[
+    OperationSource {
+        target_kinds: &["blueprint.graph"],
+        action: ActionSource {
+            operation: crate::INPUT_EVENT_CREATE_ACTION,
+            label: "创建输入事件",
+            description: Some(
+                "Create a keyboard or mouse event with Pressed, Released, and Key outputs on the main event canvas of a standalone Blueprint.",
+            ),
+            parameters: &[
+                key_event_parameter("blueprint.input_key", SemanticValueKind::Text),
+                key_event_parameter("blueprint.position_x", SemanticValueKind::Number),
+                key_event_parameter("blueprint.position_y", SemanticValueKind::Number),
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+    OperationSource {
+        target_kinds: &["blueprint.graph"],
+        action: ActionSource {
+            operation: "blueprint.key_event_create",
+            label: "创建键鼠输入事件",
+            description: Some(
+                "Create a keyboard or mouse press/release handler on the main event canvas of a standalone Blueprint.",
+            ),
+            parameters: &[
+                key_event_parameter("behavior.host_event", SemanticValueKind::Text),
+                key_event_parameter("blueprint.position_x", SemanticValueKind::Number),
+                key_event_parameter("blueprint.position_y", SemanticValueKind::Number),
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+    OperationSource {
+        target_kinds: &["blueprint.node"],
+        action: ActionSource {
+            operation: "blueprint.key_event_set_input",
+            label: "设置键鼠输入",
+            description: Some(
+                "Rebind the keyboard or mouse key while preserving phases and pin connections.",
+            ),
+            parameters: &[key_event_parameter(
+                "blueprint.input_key",
+                SemanticValueKind::Text,
+            )],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
+    OperationSource {
+        target_kinds: &["blueprint.node"],
+        action: ActionSource {
+            operation: crate::KEY_EVENT_SET_MODIFIERS_ACTION,
+            label: "设置键鼠修饰键",
+            description: Some(
+                "Set the exact Command, Control, Alt and Shift combination for a standalone Blueprint keyboard or mouse handler.",
+            ),
+            parameters: &[
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[0],
+                    SemanticValueKind::Bool,
+                ),
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[1],
+                    SemanticValueKind::Bool,
+                ),
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[2],
+                    SemanticValueKind::Bool,
+                ),
+                key_event_parameter(
+                    crate::author_commands::KEY_EVENT_MODIFIER_ARGUMENTS[3],
+                    SemanticValueKind::Bool,
+                ),
             ],
             permission: Some("project.domain.edit"),
             risk: ActionRisk::Reversible,

@@ -10,19 +10,48 @@ thread_local! {
 enum PropertyObject {
     Comment(CommentBox),
     Group(CollapsedGroup),
+    Route(WireRoute),
 }
 impl PropertyObject {
     fn id(&self) -> PresentationId {
         match self {
             Self::Comment(object) => object.id,
             Self::Group(object) => object.id,
+            Self::Route(object) => object.id,
         }
     }
     fn size(&self) -> [f32; 2] {
         match self {
             Self::Comment(object) => object.size,
             Self::Group(object) => object.size,
+            Self::Route(_) => [1., 1.],
         }
+    }
+    fn name(&self) -> &str {
+        match self {
+            Self::Comment(object) => &object.title,
+            Self::Group(object) => &object.title,
+            Self::Route(object) => object.name.as_deref().unwrap_or_default(),
+        }
+    }
+    fn is_current(&self, document: &BlueprintEditor) -> bool {
+        if let Self::Route(route) = self {
+            return document
+                .connections
+                .iter()
+                .find(|edge| {
+                    projection::connection_data(document, edge).as_ref() == Some(&route.connection)
+                })
+                .is_some_and(|edge| match projection::route_for_edge(document, edge) {
+                    Some(current) => current == route,
+                    None => {
+                        route.name.is_none()
+                            && route.points.is_empty()
+                            && !document.presentation.routes.contains_key(&route.id)
+                    }
+                });
+        }
+        Self::current(document, self.id()).as_ref() == Some(self)
     }
     fn current(document: &BlueprintEditor, id: PresentationId) -> Option<Self> {
         document
@@ -46,10 +75,11 @@ impl PropertyObject {
 pub(crate) struct OrganizationPropertiesDraft {
     context: BlueprintEditContext,
     baseline: PropertyObject,
+    name: String,
     size: [String; 2],
     rgba: [String; 4],
     error: Option<String>,
-    generation: u64,
+    pub(super) generation: u64,
 }
 impl OrganizationPropertiesDraft {
     fn candidate(&self) -> Result<PropertyObject, String> {
@@ -63,6 +93,18 @@ impl OrganizationPropertiesDraft {
             }
             Ok(value)
         }
+        if self.name.len() > blueprint_editor::organization::MAX_ORGANIZATION_TEXT {
+            return Err("名称超过长度限制".into());
+        }
+        if let PropertyObject::Route(route) = &self.baseline {
+            let name = self.name.trim();
+            if name.is_empty() {
+                return Err("请输入连线名称".into());
+            }
+            let mut route = route.clone();
+            route.name = Some(name.into());
+            return Ok(PropertyObject::Route(route));
+        }
         let size = [
             number(&self.size[0], 1., 10_000_000.)?,
             number(&self.size[1], 1., 10_000_000.)?,
@@ -70,6 +112,7 @@ impl OrganizationPropertiesDraft {
         match &self.baseline {
             PropertyObject::Comment(comment) => {
                 let mut comment = comment.clone();
+                comment.title.clone_from(&self.name);
                 comment.size = size;
                 for (channel, text) in comment.color.iter_mut().zip(&self.rgba) {
                     *channel = number(text, 0., 1.)?;
@@ -78,15 +121,18 @@ impl OrganizationPropertiesDraft {
             }
             PropertyObject::Group(group) => {
                 let mut group = group.clone();
+                group.title.clone_from(&self.name);
                 group.size = size;
                 Ok(PropertyObject::Group(group))
             }
+            PropertyObject::Route(_) => unreachable!(),
         }
     }
     fn operation(candidate: PropertyObject) -> OrganizationOperation {
         match candidate {
             PropertyObject::Comment(comment) => OrganizationOperation::PutComment { comment },
             PropertyObject::Group(group) => OrganizationOperation::Collapse { group },
+            PropertyObject::Route(route) => OrganizationOperation::PutRoute { route },
         }
     }
 }
@@ -95,7 +141,7 @@ impl OrganizationPropertiesDraft {
 pub(crate) struct OrganizationPropertiesControls {
     root: eui::WidgetRef,
     template: TemplateInstance,
-    generation: u64,
+    pub(super) generation: u64,
 }
 /// 属性控件动作的目标与代际租约，拒绝旧面板迟到输入。
 #[derive(Clone)]
@@ -112,9 +158,31 @@ impl State {
         context: BlueprintEditContext,
         id: PresentationId,
     ) -> bool {
+        let Some(object) = self
+            .document
+            .as_ref()
+            .and_then(|doc| PropertyObject::current(doc, id))
+        else {
+            return false;
+        };
+        self.begin_organization_properties_draft(context, object)
+    }
+    pub(super) fn begin_organization_route_name(
+        &mut self,
+        context: BlueprintEditContext,
+        route: WireRoute,
+    ) -> bool {
+        self.begin_organization_properties_draft(context, PropertyObject::Route(route))
+    }
+    fn begin_organization_properties_draft(
+        &mut self,
+        context: BlueprintEditContext,
+        object: PropertyObject,
+    ) -> bool {
         if self.context != Some(context)
             || self.read_only
             || self.busy
+            || self.operation_reason("blueprint.organize").is_some()
             || self.organization_region_active
             || self.organization_properties.is_some()
             || self.organization_point_draft
@@ -123,16 +191,13 @@ impl State {
             || self.pending_field.is_some()
             || self.pending_wire.is_some()
             || !self.edits.is_empty()
+            || self
+                .document
+                .as_ref()
+                .is_none_or(|doc| !object.is_current(doc))
         {
             return false;
         }
-        let Some(object) = self
-            .document
-            .as_ref()
-            .and_then(|doc| PropertyObject::current(doc, id))
-        else {
-            return false;
-        };
         let size = object.size().map(|value| value.to_string());
         let rgba = match &object {
             PropertyObject::Comment(comment) => comment.color,
@@ -143,6 +208,7 @@ impl State {
             self.organization_properties_generation.wrapping_add(1);
         self.organization_properties = Some(OrganizationPropertiesDraft {
             context,
+            name: object.name().to_owned(),
             baseline: object,
             size,
             rgba,
@@ -171,11 +237,10 @@ impl State {
             self.cancel_organization_properties();
             return;
         }
-        if PropertyObject::current(document, draft.baseline.id()).as_ref() == Some(&draft.baseline)
-        {
+        if draft.baseline.is_current(document) {
             draft.context = context;
         } else {
-            draft.error = Some("区块已修改或删除；保留草稿，请取消后重新选择".into());
+            draft.error = Some("目标已修改或删除；保留草稿，请取消后重新选择".into());
         }
     }
     pub(crate) fn confirm_organization_properties(&mut self) -> Result<bool, String> {
@@ -187,10 +252,8 @@ impl State {
                 return Err("作者租约已变化或当前不可编辑；草稿尚未提交".to_owned());
             }
             let document = self.document.as_ref().ok_or("作者图不可用")?;
-            if PropertyObject::current(document, draft.baseline.id()).as_ref()
-                != Some(&draft.baseline)
-            {
-                return Err("区块已修改或删除；请取消后重新选择".to_owned());
+            if !draft.baseline.is_current(document) {
+                return Err("目标已修改或删除；请取消后重新选择".to_owned());
             }
             let candidate = draft.candidate()?;
             if candidate == draft.baseline {
@@ -270,7 +333,10 @@ impl BlueprintViews {
         }
         let draft = state.organization_properties.as_mut().unwrap();
         if let UiActionValue::Text(text) = &action.value {
-            if text.len() > 64 {
+            if key == "org-props-name" {
+                draft.name.clone_from(text);
+                draft.error = None;
+            } else if text.len() > 64 {
                 draft.error = Some("数值输入超过 64 字节预算".into());
             } else if key == "org-props-width" {
                 draft.size[0] = text.clone();
@@ -317,15 +383,26 @@ impl OrganizationPropertiesControls {
             return;
         };
         let editable = state.context == Some(draft.context) && !state.read_only && !state.busy;
-        let comment = matches!(draft.baseline, PropertyObject::Comment(_));
         fn visit(
             widget: &mut dyn Widget,
             form: &TemplateInstance,
             draft: &OrganizationPropertiesDraft,
             editable: bool,
-            comment: bool,
         ) {
             let id = widget.id();
+            let comment = matches!(draft.baseline, PropertyObject::Comment(_));
+            if let Some(visibility) = widget.as_any_mut().downcast_mut::<eui::Visibility>() {
+                let show = if form.id("org-props-size") == Some(id) {
+                    !matches!(draft.baseline, PropertyObject::Route(_))
+                } else {
+                    comment
+                };
+                visibility.set_visibility(if show {
+                    eui::WidgetVisibility::Visible
+                } else {
+                    eui::WidgetVisibility::Collapsed
+                });
+            }
             if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
                 let keys = [
                     "org-props-width",
@@ -335,7 +412,12 @@ impl OrganizationPropertiesControls {
                     "org-props-b",
                     "org-props-a",
                 ];
-                if let Some(index) = keys.iter().position(|key| form.id(key) == Some(id)) {
+                if form.id("org-props-name") == Some(id) {
+                    if input.text() != draft.name && input.preedit().is_empty() {
+                        input.set_text_silent(&draft.name);
+                    }
+                    input.set_read_only(!editable);
+                } else if let Some(index) = keys.iter().position(|key| form.id(key) == Some(id)) {
                     let value = if index < 2 {
                         &draft.size[index]
                     } else {
@@ -362,10 +444,10 @@ impl OrganizationPropertiesControls {
                 button.set_enabled(form.id("org-props-cancel") == Some(id) || editable);
             } else if let Some(label) = widget.as_any_mut().downcast_mut::<eui::Label>() {
                 if form.id("org-props-title") == Some(id) {
-                    label.set_text(if comment {
-                        "注释尺寸与颜色"
-                    } else {
-                        "组尺寸"
+                    label.set_text(match draft.baseline {
+                        PropertyObject::Comment(_) => "注释属性",
+                        PropertyObject::Group(_) => "区块属性",
+                        PropertyObject::Route(_) => "命名连线",
                     });
                 }
                 if form.id("org-props-error") == Some(id) {
@@ -377,15 +459,15 @@ impl OrganizationPropertiesControls {
                     );
                 }
             }
-            widget.visit_children_mut(&mut |child| visit(child, form, draft, editable, comment));
+            widget.visit_children_mut(&mut |child| visit(child, form, draft, editable));
         }
-        visit(&mut *self.root, &self.template, draft, editable, comment);
+        visit(&mut *self.root, &self.template, draft, editable);
         let width = 340_f32.min(bounds.width().max(0.));
         let height = self.root.preferred_size().y;
         self.root.layout(
             Vec2::new(
                 (bounds.max.x - width - 8.).max(bounds.min.x),
-                (bounds.min.y + 144.).min((bounds.max.y - height).max(bounds.min.y)),
+                (bounds.min.y + 8.).min((bounds.max.y - height).max(bounds.min.y)),
             ),
             Vec2::new(width, height),
         );
@@ -432,6 +514,7 @@ impl View {
                     id: draft.baseline.id(),
                     generation: draft.generation,
                     ids: [
+                        "org-props-name",
                         "org-props-width",
                         "org-props-height",
                         "org-props-r",

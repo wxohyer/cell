@@ -1320,18 +1320,52 @@ impl CellEditor {
 
     pub(super) fn poll_debug_inspection_fault(&mut self) -> bool {
         let Ok(proof) = self.authorize_debug_access(DebugAccess::Inspect) else {
+            if let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+                canvas.last_trace = None;
+                canvas.views.set_last_executed_node(None);
+                canvas.views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+            }
             return false;
         };
         let fault = {
             let shared = self.application_run_ui.shared.borrow();
-            shared
-                .as_ref()
-                .and_then(|live| live.run.session().debug_history(HISTORY_LIMIT).ok())
-                .and_then(|history| {
-                    history.into_iter().rev().find(|entry| {
-                        matches!(entry.state, cell_runtime::DebugTargetState::Faulted)
-                    })
-                })
+            let Some(session) = shared.as_ref().map(|live| live.run.session()) else {
+                return false;
+            };
+            let Ok(history) = session.debug_history(HISTORY_LIMIT) else {
+                return false;
+            };
+            if let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+                let latest = if session.debug_capture_policy().trace_events != 0 {
+                    history
+                        .iter()
+                        .rev()
+                        .find(|entry| entry.code_source == Some(canvas.source))
+                        .map(|entry| entry.lease)
+                } else {
+                    None
+                };
+                if latest != canvas.last_trace {
+                    let node = latest
+                        .and_then(|lease| {
+                            session.debug_history_trace(&lease, ROW_LIMIT, 32 * 1024).ok()
+                        })
+                        .and_then(|trace| {
+                            trace.events.iter().rev().find_map(|record| {
+                                let source = &record.cursor.source;
+                                (source.graph == canvas.graph).then_some(source.node).flatten()
+                            })
+                        });
+                    canvas.last_trace = latest;
+                    if node.is_some() || latest.is_none() {
+                        canvas.views.set_last_executed_node(node);
+                        canvas.views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                    }
+                }
+            }
+            history.into_iter().rev().find(|entry| {
+                matches!(entry.state, cell_runtime::DebugTargetState::Faulted)
+            })
         };
         let Some(fault) = fault else { return false };
         if self.debugger_ui.inspection.surfaced_fault.as_ref() == Some(&fault.lease) {

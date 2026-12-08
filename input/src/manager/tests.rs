@@ -545,6 +545,53 @@ mod tests {
     }
 
     #[test]
+    fn native_gesture_edges_preserve_phase_without_repeating_on_delta() {
+        use crate::{UiGesture, UiGesturePhase, UiInputEventKind};
+        let mut manager = InputManager::new();
+        for phase in [
+            TouchPhase::Started,
+            TouchPhase::Moved,
+            TouchPhase::Ended,
+            TouchPhase::Cancelled,
+        ] {
+            manager.handle_window_event(&WindowEvent::PinchGesture {
+                device_id: winit::event::DeviceId::dummy(),
+                delta: if phase == TouchPhase::Moved {
+                    0.25
+                } else {
+                    0.0
+                },
+                phase,
+            });
+        }
+        let frame = manager.next_frame();
+        let events: Vec<_> = frame
+            .ui()
+            .events()
+            .iter()
+            .map(|event| &event.kind)
+            .collect();
+        assert_eq!(
+            events,
+            [
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::Pinch,
+                    phase: UiGesturePhase::Started
+                },
+                &UiInputEventKind::Pinch(0.25),
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::Pinch,
+                    phase: UiGesturePhase::Ended
+                },
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::Pinch,
+                    phase: UiGesturePhase::Cancelled
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn window_scroll_is_exposed_through_the_ui_frame_once() {
         let mut manager = InputManager::new();
         manager.set_pointer_scale_factor(2.0);

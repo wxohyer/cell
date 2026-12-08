@@ -1,0 +1,7 @@
+<InspectorRow label-width="50">
+  <Label id="blueprint-row-label" class="inspector-label"/>
+  <HBox padding="0" spacing="5">
+    <InputNumber id="blueprint-row-number" class="inspector-number blueprint-geometry-number" format="%.0f" step="1" drag-to-adjust="true" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+    <InputNumber id="blueprint-row-number-second" class="inspector-number blueprint-geometry-number" format="%.0f" step="1" drag-to-adjust="true" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+  </HBox>
+</InspectorRow>

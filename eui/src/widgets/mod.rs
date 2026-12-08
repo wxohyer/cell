@@ -178,7 +178,7 @@ pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
     SegmentedOrientation, SegmentedShape, SegmentedSize, SegmentedStyle,
 };
-pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
+pub use select::{Select, SelectEvent, SelectGroup, SelectOption, SelectStyle};
 pub use slider::{
     Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
     SliderTooltipVisibility,

@@ -105,6 +105,7 @@ fn graph_cost(
             .checked_add(node.input_types.len() + node.output_types.len())
             .filter(|n| *n <= 16384)
             .ok_or("prepared pin budget exceeded")?;
+        budget.flow_node(node)?;
         budget.rows::<(NodeId, NodeLayout)>(1, id.len())?;
         budget.rows::<String>(
             node.input_types.len().max(1),

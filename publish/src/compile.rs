@@ -169,6 +169,25 @@ pub fn prepare_graph_trial(
     builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
     context: TrialSelection,
 ) -> Result<CompiledRunInput, String> {
+    prepare_trial(input, specs, builtin_catalog, context, false)
+}
+
+pub fn prepare_interactive_graph_trial(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
+    context: TrialSelection,
+) -> Result<CompiledRunInput, String> {
+    prepare_trial(input, specs, builtin_catalog, context, true)
+}
+
+fn prepare_trial(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
+    context: TrialSelection,
+    allow_input: bool,
+) -> Result<CompiledRunInput, String> {
     let selected = context.selected;
     if input.project != context.project
         || input.root.asset != context.asset
@@ -181,7 +200,14 @@ pub fn prepare_graph_trial(
     {
         return Err("图试跑来源版本已变化".into());
     }
-    let mut prepared = prepare_run_internal(input, specs, builtin_catalog, true, Some(context))?;
+    let interactive = allow_input && input.assets[&input.root].kind == AssetKind::Blueprint;
+    let mut prepared = prepare_run_internal(
+        input,
+        specs,
+        builtin_catalog,
+        true,
+        Some((context, interactive)),
+    )?;
     let program = prepared
         .programs
         .get(&prepared.frozen.root)
@@ -189,30 +215,38 @@ pub fn prepare_graph_trial(
     if program.owner.definition != context.definition {
         return Err("图试跑 Definition 来源不匹配".into());
     }
+    if interactive
+        && program.handlers.iter().any(|handler| {
+            blueprint_editor::BlueprintInputEvent::from_host_event(&handler.host_event).is_some()
+        })
+    {
+        return Ok(prepared);
+    }
     let graph = context.graph;
     let mut seen_entries = std::collections::BTreeSet::new();
-    if selected.is_some_and(|node| {
-        program.entries.iter().any(|(key, entry)| {
-            entry.graph == graph
-                && matches!(key, blueprint::EntryKey::Handler(_))
-                && entry.node == format!("editor_{node}")
-                && !entry.inputs.is_empty()
-        })
-    }) {
+    let entries = program.entries.iter().filter(|(key, entry)| {
+        entry.graph == graph
+            && matches!(key, blueprint::EntryKey::Handler(_))
+            && program
+                .sources
+                .nodes
+                .get(&(graph, entry.node.clone()))
+                .and_then(|source| source.node)
+                .is_some_and(|node| {
+                    // The primary authored entry is Pressed for a two-phase Input Event.
+                    selected.is_none_or(|selected| selected == node)
+                        && entry.node == format!("editor_{node}")
+                })
+    });
+    if selected.is_some() && entries.clone().any(|(_, entry)| !entry.inputs.is_empty()) {
         return Err(
             "此事件带参数，单次触发目前仅支持零参数事件；请用“测试当前界面”操作控件触发它".into(),
         );
     }
-    let entries = program
-        .entries
-        .iter()
+    let entries = entries
         .filter_map(|(key, entry)| {
-            (entry.graph == graph
-                && matches!(key, blueprint::EntryKey::Handler(_))
-                && entry.inputs.is_empty()
-                && selected.is_none_or(|node| entry.node == format!("editor_{node}"))
-                && seen_entries.insert((entry.graph, entry.node.clone())))
-            .then_some(*key)
+            (entry.inputs.is_empty() && seen_entries.insert((entry.graph, entry.node.clone())))
+                .then_some(*key)
         })
         .collect::<Vec<_>>();
     if entries.len() != 1 {
@@ -236,7 +270,7 @@ fn prepare_run_internal(
     specs: &[HostOperationSpec],
     builtin_catalog: &[blueprint_editor::LibraryCatalogEntry],
     allow_prefab: bool,
-    trial: Option<TrialSelection>,
+    trial: Option<(TrialSelection, bool)>,
 ) -> Result<CompiledRunInput, String> {
     let root = input.assets.get(&input.root).ok_or("冻结入口缺失")?;
     let entry = match root.kind {
@@ -259,7 +293,7 @@ fn prepare_run_internal(
     for (key, asset) in &input.assets {
         let trial_entry = trial
             .filter(|_| *key == input.root)
-            .map(|context| (context.graph, context.selected));
+            .map(|(context, interactive)| (context.graph, context.selected, interactive));
         let program = match asset.kind {
             AssetKind::Blueprint => {
                 let document =

@@ -68,6 +68,77 @@ fn author_json_reencodes_compact_without_semantic_or_identity_changes() {
     assert!(!applied.reverse_diff.changes.is_empty());
 }
 
+#[test]
+fn paged_scene_ensure_creates_one_empty_graph_and_keeps_existing_identity() {
+    let mut ids = SequenceIdGenerator::new(42_000);
+    let adapter = SceneProjectAdapter::new();
+    let asset: AssetId = ids.generate();
+    let kind = AssetKind::Scene;
+    let bytes = adapter.encode(&SceneDocument::new("旧场景")).unwrap();
+    let pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
+    let root = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+    let operation = request(
+        &mut ids,
+        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+        "behavior.ensure",
+        vec![],
+    );
+    let context = cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        },
+    );
+    assert!(
+        adapter
+            .document_operation_schema()
+            .unwrap()
+            .operations
+            .iter()
+            .any(|entry| entry.action.operation == operation.operation)
+    );
+
+    let created = adapter
+        .prepare_document_page_changes(asset, 0, &root, &pages, &operation, &context)
+        .unwrap();
+    assert!(!created.splices.is_empty());
+    assert!(!created.result.diff.changes.is_empty());
+    assert!(!created.result.reverse_diff.changes.is_empty());
+    let image = created.candidate.encode();
+    let owner = adapter.decode(&image).unwrap();
+    let definition = owner
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    assert_eq!(definition.graphs.len(), 1);
+    let graph = definition
+        .graph(definition.main_event_graph.unwrap())
+        .unwrap();
+    assert!(graph.nodes.is_empty());
+    assert!(graph.connections.is_empty());
+    assert!(definition.handlers.is_empty());
+
+    let replay = adapter
+        .prepare_document_page_changes(asset, 0, &root, &pages, &operation, &context)
+        .unwrap();
+    assert_eq!(replay.candidate.encode(), image);
+
+    let new_pages = adapter.encode_document_pages(asset, &kind, &image).unwrap();
+    let mut repeat = operation;
+    repeat.expected_revision = Some(1);
+    let repeated = adapter
+        .prepare_document_page_changes(asset, 1, &created.candidate, &new_pages, &repeat, &context)
+        .unwrap();
+    assert!(repeated.splices.is_empty());
+    assert!(repeated.result.diff.changes.is_empty());
+    assert_eq!(repeated.candidate.encode(), image);
+}
+
 fn request(
     ids: &mut SequenceIdGenerator,
     target: SemanticRef,

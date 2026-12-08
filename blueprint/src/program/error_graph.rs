@@ -1,5 +1,7 @@
 //! 库函数错误分支与捕获图静态校验实现。
 
+mod continuations;
+
 use super::*;
 
 fn capture_validation_work(work: &mut usize, count: usize) -> Result<(), String> {
@@ -80,6 +82,16 @@ pub(super) fn validate_library_error_graph<'a>(
                 .saturating_add(node.input_types.len())
                 .saturating_add(node.output_types.len())
                 .saturating_add(node.outputs.len());
+            if let crate::NodeKind::FlowControl(flow) = &node.kind {
+                let dynamic_outputs = match flow {
+                    crate::FlowControl::SwitchOnInt { cases, .. } => cases.len(),
+                    crate::FlowControl::SwitchOnString { cases, .. } => cases.len(),
+                    crate::FlowControl::Sequence { outputs }
+                    | crate::FlowControl::MultiGate { outputs } => outputs.len(),
+                    _ => 0,
+                };
+                pins = pins.saturating_add(dynamic_outputs);
+            }
             for pin in node
                 .input_types
                 .keys()
@@ -130,8 +142,19 @@ pub(super) fn validate_library_error_graph<'a>(
             .enumerate()
             .map(|(i, n)| (n.id.as_str(), i))
             .collect::<HashMap<_, _>>();
+        let implicit_exits = if return_ports != 0 {
+            capture_validation_work(work, nodes.len() + edges + pins)?;
+            Some(crate::graph::nodes_with_implicit_exit(graph))
+        } else {
+            None
+        };
         let mut entry_roots = Vec::with_capacity(roots.clone().count());
         for (root, explicit_return) in roots.clone() {
+            if explicit_return.port_count() != 0
+                && implicit_exits.as_ref().is_some_and(|ends| ends.contains(root))
+            {
+                return Err("captured library entry outputs require an explicit Return on every terminal branch".into());
+            }
             entry_roots.push((
                 *index.get(root).ok_or("capture entry node is absent")?,
                 explicit_return,
@@ -153,6 +176,16 @@ pub(super) fn validate_library_error_graph<'a>(
                         .get(target.as_str())
                         .ok_or("capture flow target is absent")?,
                 ));
+            }
+            if let crate::NodeKind::FlowControl(crate::FlowControl::Sequence { outputs }) = &node.kind
+            {
+                // 后续支路的捕获状态取决于顺序，不能使用 HashMap 的遍历顺序。
+                flow[i].clear();
+                for pin in outputs {
+                    if let Some(target) = node.execution_outputs.get(pin) {
+                        flow[i].push((pin.as_str(), index[target.as_str()]));
+                    }
+                }
             }
             if let crate::NodeKind::LibraryFunction { call }
             | crate::NodeKind::LibraryTask { call } = &node.kind
@@ -205,6 +238,28 @@ pub(super) fn validate_library_error_graph<'a>(
                 }
             }
         }
+        let has_continuations = nodes.iter().any(|node| {
+            matches!(
+                node.kind,
+                crate::NodeKind::FlowControl(
+                    crate::FlowControl::Sequence { .. }
+                    | crate::FlowControl::ForLoop
+                    | crate::FlowControl::ForLoopWithBreak
+                    | crate::FlowControl::WhileLoop
+                )
+            )
+        });
+        let predecessors = has_continuations.then(|| {
+            let mut reverse = vec![Vec::new(); nodes.len()];
+            for (node, branches) in flow.iter().enumerate() {
+                for &(pin, next) in branches {
+                    if !nodes[node].execution_input_pins.contains_key(pin) {
+                        reverse[next].push(node);
+                    }
+                }
+            }
+            reverse
+        });
         for (call_index, node) in nodes.iter().enumerate().filter(|(_, node)| capture(node)) {
             let (crate::NodeKind::LibraryTask { call } | crate::NodeKind::LibraryFunction { call }) =
                 &node.kind
@@ -246,6 +301,21 @@ pub(super) fn validate_library_error_graph<'a>(
             }
             // U=1, success=2, failure=4. A new call visit retires its old result;
             // each outgoing edge establishes only the current visit's branch.
+            let check_consumer = |i: usize, available: u8| -> Result<(), String> {
+                if required[i] & 1 != 0 && available != 2 || required[i] & 2 != 0 && available != 4 {
+                    return Err(format!(
+                        "library capture branch does not dominate data consumer {}",
+                        nodes[i].id
+                    ));
+                }
+                Ok(())
+            };
+            let invalidation = predecessors
+                .as_ref()
+                .map(|reverse| {
+                    continuations::invalidated_branches(&nodes, &flow, reverse, call_index, work)
+                })
+                .transpose()?;
             let mut states = vec![0u8; nodes.len()];
             let mut queue = Vec::with_capacity(nodes.len() * 3);
             for &(root, return_schema) in &entry_roots {
@@ -256,35 +326,20 @@ pub(super) fn validate_library_error_graph<'a>(
                 queue.push((root, 1));
                 while let Some((i, state)) = queue.pop() {
                     capture_validation_work(work, 1 + flow[i].len())?;
-                    let available = if i == call_index { 1 } else { state };
-                    if required[i] & 1 != 0 && available != 2
-                        || required[i] & 2 != 0 && available != 4
-                    {
-                        return Err(format!(
-                            "library capture branch does not dominate data consumer {}",
-                            nodes[i].id
-                        ));
-                    }
+                    let while_repeats_call = invalidation.as_ref().is_some_and(|v| v.while_condition[i]);
+                    let available = if i == call_index || while_repeats_call { 1 } else { state };
+                    check_consumer(i, available)?;
                     // An empty or wrong-schema Return is not proof: VM legacy
                     // return fallbacks could otherwise publish old error text.
-                    if return_schema.port_count() != 0 {
-                        if let crate::NodeKind::Return { outputs } = &nodes[i].kind {
-                            capture_validation_work(work, return_schema.port_count())?;
-                            if !return_schema.matches(outputs) {
-                                return Err("captured library Return differs from complete stable entry outputs".into());
-                            }
-                        } else if flow[i].is_empty()
-                            || ["then", "completed", "failed", "true", "false"]
-                                .into_iter()
-                                .any(|pin| {
-                                    nodes[i].kind.has_execution_output(pin)
-                                        && !nodes[i].execution_outputs.contains_key(pin)
-                                })
-                        {
-                            return Err("captured library entry outputs require an explicit Return on every terminal branch".into());
+                    if return_schema.port_count() != 0
+                        && let crate::NodeKind::Return { outputs } = &nodes[i].kind
+                    {
+                        capture_validation_work(work, return_schema.port_count())?;
+                        if !return_schema.matches(outputs) {
+                            return Err("captured library Return differs from complete stable entry outputs".into());
                         }
                     }
-                    for &(pin, next) in &flow[i] {
+                    for (edge, &(pin, next)) in flow[i].iter().enumerate() {
                         let next_state = if i == call_index {
                             match pin {
                                 "completed" if call.is_task() => 2,
@@ -292,10 +347,15 @@ pub(super) fn validate_library_error_graph<'a>(
                                 "failed" => 4,
                                 _ => return Err("capture has a foreign branch".into()),
                             }
+                        } else if invalidation.as_ref().is_some_and(|v| v.outgoing[i][edge]) {
+                            1
                         } else {
                             state
                         };
-                        if states[next] & next_state == 0 {
+                        // 命名控制入口能读取目标的数据输入，但会在更新状态后结束当前路径。
+                        if nodes[i].execution_input_pins.contains_key(pin) {
+                            check_consumer(next, next_state)?;
+                        } else if states[next] & next_state == 0 {
                             states[next] |= next_state;
                             queue.push((next, next_state));
                         }

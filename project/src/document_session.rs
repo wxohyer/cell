@@ -283,6 +283,9 @@ pub trait ProjectDocumentSessionPort {
     fn maintain_document_storage(
         &self,
     ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt>;
+    /// Small presentation preferences that travel with this project, outside Author/Saved.
+    fn read_project_preference(&self, key: &str) -> ProjectSessionFuture<'_, Option<Vec<u8>>>;
+    fn write_project_preference(&self, key: &str, bytes: Vec<u8>) -> ProjectSessionFuture<'_, ()>;
     fn edit_session_id(&self) -> ProjectEditSessionId;
     fn registered_domain_names(&self) -> Vec<String>;
     /// Mounted project identity. For revision-bound entrypoints use project_manifest.

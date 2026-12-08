@@ -481,9 +481,10 @@ impl CellEditor {
                         self.project_controller
                             .blueprint_selected_node()
                             .filter(|id| {
-                                snapshot.document.node(*id).is_some_and(|node| {
-                                    node.template == blueprint_editor::NodeTemplate::BeginPlay
-                                })
+                                snapshot
+                                    .document
+                                    .node(*id)
+                                    .is_some_and(|node| node.template.is_event_entry())
                             })
                     })
             })
@@ -497,17 +498,20 @@ impl CellEditor {
                 definition,
                 graph: graph_id,
             } = graph.graph;
-            crate::author_run_service::AuthorRunEntry::GraphTrial(
-                crate::author_run_service::TrialSelection {
-                    project: graph.project,
-                    asset: graph.asset,
-                    project_revision: graph.project_revision,
-                    document_revision: graph.document_revision,
-                    definition,
-                    graph: graph_id,
-                    selected: trial_entry,
-                },
-            )
+            let selection = crate::author_run_service::TrialSelection {
+                project: graph.project,
+                asset: graph.asset,
+                project_revision: graph.project_revision,
+                document_revision: graph.document_revision,
+                definition,
+                graph: graph_id,
+                selected: trial_entry,
+            };
+            if matches!(purpose, RunPurpose::GraphTrial(_)) {
+                crate::author_run_service::AuthorRunEntry::InteractiveGraphTrial(selection)
+            } else {
+                crate::author_run_service::AuthorRunEntry::GraphTrial(selection)
+            }
         } else {
             crate::author_run_service::AuthorRunEntry::Main
         };

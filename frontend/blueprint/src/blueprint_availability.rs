@@ -1,14 +1,19 @@
 //! Host 投影的操作能力；它不是新的授权源，最终校验仍归 ProjectSession。
 use crate::blueprint_actions::BlueprintEditContext;
-use blueprint_editor::inspector_schema::Field;
+use blueprint_editor::{KEY_EVENT_SET_MODIFIERS_ACTION, inspector_schema::Field};
 use std::collections::BTreeMap;
 
 const NODES_MOVE: &str = "blueprint.nodes_move";
 const PROPERTY_SET: &str = "blueprint.property_set";
+pub(crate) const NODE_CREATE: &str = "blueprint.node_create";
+pub(crate) const INPUT_EVENT_CREATE: &str = "blueprint.input_event_create";
+const KEY_EVENT_REBIND: &str = "blueprint.key_event_set_input";
 
 pub(crate) fn operation_for_inspector_field(field: Field) -> &'static str {
     match field {
         Field::X | Field::Y => NODES_MOVE,
+        Field::InputKey => KEY_EVENT_REBIND,
+        Field::InputModifier(_) => KEY_EVENT_SET_MODIFIERS_ACTION,
         _ => PROPERTY_SET,
     }
 }
@@ -17,6 +22,8 @@ pub(crate) fn operation_for_inspector_field(field: Field) -> &'static str {
 pub(crate) struct InspectorEditability {
     pub(crate) position: bool,
     pub(crate) property: bool,
+    input_key: bool,
+    input_modifiers: bool,
 }
 
 impl InspectorEditability {
@@ -24,14 +31,17 @@ impl InspectorEditability {
         Self {
             position: allowed(NODES_MOVE),
             property: allowed(PROPERTY_SET),
+            input_key: allowed(KEY_EVENT_REBIND),
+            input_modifiers: allowed(KEY_EVENT_SET_MODIFIERS_ACTION),
         }
     }
 
     pub(crate) fn allows(self, field: Field) -> bool {
-        if operation_for_inspector_field(field) == NODES_MOVE {
-            self.position
-        } else {
-            self.property
+        match field {
+            Field::X | Field::Y => self.position,
+            Field::InputKey => self.input_key,
+            Field::InputModifier(_) => self.input_modifiers,
+            _ => self.property,
         }
     }
 }
@@ -79,7 +89,11 @@ pub(crate) fn operation_for_edit(
 ) -> &'static str {
     use crate::blueprint_actions::BlueprintEditKind::*;
     match kind {
-        Create { .. } => "blueprint.node_create",
+        Create { .. } => NODE_CREATE,
+        CreateKeyEvent { .. } => "blueprint.key_event_create",
+        CreateInputEvent { .. } => INPUT_EVENT_CREATE,
+        SetKeyEventInput { .. } => KEY_EVENT_REBIND,
+        SetKeyEventModifiers { .. } => KEY_EVENT_SET_MODIFIERS_ACTION,
         CreateLibraryCall { .. } => "blueprint.library_call_create",
         RebindLibraryCall { .. } => "blueprint.library_call_rebind",
         SetLibraryErrorMode { .. } => "blueprint.library_error_mode",

@@ -113,6 +113,12 @@ Menu 可按 key 更新叶子项 enabled / extra。定位、样式与阶段状态
 </Select>
 ```
 
+Rust 调用方可通过 `SelectOption::with_group` 关联稳定分组 key，并用
+`Select::set_option_groups` 登记 `SelectGroup` 及其显示顺序。分组默认折叠，组头支持
+指针、方向键与 Enter 操作；展开或折叠只影响弹层，保持选值。搜索会展开含匹配项的分组，
+清空查询后恢复各组的展开状态。原始选项下标及稳定 value 继续用于选择 Action。
+动态分组当前通过 Rust 配置，声明式 `Select` 继续使用平铺的 `Option` 子项。
+
 ## AutoComplete
 
 `AutoComplete` 是自由文本输入的扩展，不是必须从列表中选值的 `Select`。应用根据当前文本

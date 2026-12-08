@@ -25,10 +25,9 @@ impl Working {
             .ok_or_else(|| invalid("current Definition headers unavailable"))
     }
     pub(super) fn declaration(&self, key: &K) -> Result<Option<V>, ProjectCommandError> {
-        let headers = self.headers()?;
         let base = self.base.document.definition();
         Ok(match *key {
-            K::LibraryImport(id) => headers
+            K::LibraryImport(id) => self.headers()?
                 .library_imports
                 .get(&id)
                 .map(|r| V::LibraryImport(r.read(&base.library_imports).clone())),
@@ -45,19 +44,19 @@ impl Working {
                 .and_then(|m| m.get(&id))
                 .cloned()
                 .map(V::Group),
-            K::Comment(g, id) => headers
+            K::Comment(g, id) => self.headers()?
                 .graphs
                 .get(&g)
                 .and_then(|_| self.current_members.comments(g).get(&id))
                 .cloned()
                 .map(V::Comment),
-            K::GroupPins(g, id) => headers
+            K::GroupPins(g, id) => self.headers()?
                 .graphs
                 .get(&g)
                 .and_then(|_| self.current_members.group_pins(g).get(&id))
                 .cloned()
                 .map(V::GroupPins),
-            K::Graph(id) => headers.graphs.get(&id).map(|h| V::Graph {
+            K::Graph(id) => self.headers()?.graphs.get(&id).map(|h| V::Graph {
                 name: h
                     .name
                     .as_deref()
@@ -65,13 +64,13 @@ impl Working {
                     .expect("current graph name")
                     .to_owned(),
             }),
-            K::Local(graph, id) => headers.graphs.get(&graph).and_then(|h| {
+            K::Local(graph, id) => self.headers()?.graphs.get(&graph).and_then(|h| {
                 let source = h
                     .source
                     .map_or(&[][..], |i| base.graphs[i].locals.as_slice());
                 h.locals.get(&id).map(|v| V::Local(v.read(source).clone()))
             }),
-            K::Binding(id) => headers
+            K::Binding(id) => self.headers()?
                 .bindings
                 .get(&id)
                 .map(|v| V::Binding(v.read(&base.bindings).clone())),
@@ -116,13 +115,12 @@ impl Working {
                 members.next(&id).copied().flatten().map(wrap),
             ))
         }
-        let h = self.headers()?;
         match *key {
-            K::LibraryImport(id) => neighbors(&h.library_imports, id, K::LibraryImport),
-            K::Graph(id) => neighbors(&h.graphs, id, K::Graph),
-            K::Binding(id) => neighbors(&h.bindings, id, K::Binding),
+            K::LibraryImport(id) => neighbors(&self.headers()?.library_imports, id, K::LibraryImport),
+            K::Graph(id) => neighbors(&self.headers()?.graphs, id, K::Graph),
+            K::Binding(id) => neighbors(&self.headers()?.bindings, id, K::Binding),
             K::Local(g, id) => neighbors(
-                &h.graphs
+                &self.headers()?.graphs
                     .get(&g)
                     .ok_or_else(|| invalid("local graph absent"))?
                     .locals,
@@ -155,12 +153,11 @@ impl Working {
         }
     }
     pub(super) fn declaration_tail(&self, key: &K) -> Result<Option<K>, ProjectCommandError> {
-        let h = self.headers()?;
         Ok(match *key {
-            K::LibraryImport(_) => h.library_imports.tail().map(K::LibraryImport),
-            K::Graph(_) => h.graphs.tail().map(K::Graph),
-            K::Binding(_) => h.bindings.tail().map(K::Binding),
-            K::Local(g, _) => h
+            K::LibraryImport(_) => self.headers()?.library_imports.tail().map(K::LibraryImport),
+            K::Graph(_) => self.headers()?.graphs.tail().map(K::Graph),
+            K::Binding(_) => self.headers()?.bindings.tail().map(K::Binding),
+            K::Local(g, _) => self.headers()?
                 .graphs
                 .get(&g)
                 .ok_or_else(|| invalid("local graph absent"))?
@@ -487,7 +484,7 @@ impl Working {
                 );
                 if edit.previous.is_some()
                     || edit.next.is_some()
-                    || b.is_some_and(|id| self.headers().is_ok_and(|h| h.graphs.get(&id).is_none()))
+                    || b.is_some_and(|id| self.current_decl_graph(id).is_err())
                 {
                     return Err(invalid("main graph identity/order differs"));
                 }
@@ -559,15 +556,16 @@ impl Working {
         };
         self.aux_native = u64::try_from(self.aux_native as i128 + aux_change)
             .map_err(|_| invalid("current declaration native total overflow"))?;
-        self.update_declaration_metadata(edit.key, before, after)?;
+        if self.headers.is_some() {
+            self.update_declaration_metadata(edit.key, before, after)?;
+        }
         self.encoded_upper_bound = adjusted(self.encoded_upper_bound, bytes, MAX_BODY_BYTES)?;
         self.refresh_retained_native()
     }
 }
 impl Working {
     fn current_decl_graph(&self, g: GraphId) -> Result<(), ProjectCommandError> {
-        self.headers()?
-            .graphs
+        self.node_tables
             .get(&g)
             .map(|_| ())
             .ok_or_else(|| invalid("current graph absent"))
@@ -1232,10 +1230,11 @@ impl Working {
         nodes: usize,
         wires: usize,
     ) -> Result<(u64, u64), ProjectCommandError> {
-        let current = self
-            .headers()?
-            .identities
-            .count()
+        let declarations = self.headers.as_ref().map_or_else(
+            || self.current_members.events_len() + self.current_members.handlers_len(),
+            |headers| headers.identities.count(),
+        );
+        let current = declarations
             .checked_add(self.indexes().known_count())
             .and_then(|n| n.checked_add(self.indexes().known_pins_len()))
             .and_then(|n| n.checked_add(self.wires.as_ref()?.edge_count()))
@@ -1494,7 +1493,6 @@ impl Working {
 }
 impl Working {
     pub(super) fn known_declaration_identity(&self, k: K) -> Result<bool, ProjectCommandError> {
-        let h = self.headers()?;
         let raw = match k {
             K::LibraryImport(id) => *id.as_raw(),
             K::Graph(id) => *id.as_raw(),
@@ -1510,7 +1508,10 @@ impl Working {
                 return Ok(self.declaration(&k)?.is_some());
             }
         };
-        Ok(h.identities.contains(&raw) || self.indexes().has_known_row(raw))
+        Ok(self.headers.as_ref().is_some_and(|h| h.identities.contains(&raw))
+            || self.current_members.event_members().known(&EventId::from_raw(raw)).is_some()
+            || self.current_members.handler_members().known(&HandlerId::from_raw(raw)).is_some()
+            || self.indexes().has_known_row(raw))
     }
 
     fn check_graph_roles(&self, g: GraphId) -> Result<(), ProjectCommandError> {

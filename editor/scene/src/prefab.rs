@@ -458,8 +458,8 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         ))
     }
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        let prefab = PrefabDocument::new(asset, "Prefab");
-
+        let mut prefab = PrefabDocument::new(asset, "Prefab");
+        prefab.scene.attachment = Some(crate::behavior::initial_attachment(asset));
         self.encode(&prefab)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {

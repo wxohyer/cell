@@ -1,0 +1,209 @@
+//! 从实际执行连线运行流程节点，按日志顺序验证输出和恢复。
+use super::*;
+use crate::FlowControl;
+
+fn flow(graph: &mut Graph, id: &str, kind: FlowControl) {
+    graph.add_node(Node::new(id, NodeKind::FlowControl(kind)));
+}
+
+fn outputs(count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("out_{i}")).collect()
+}
+
+fn log_node(graph: &mut Graph, id: &str, message: &str) {
+    let value = format!("{id}_text");
+    constant(graph, &value, Value::Str(message.to_owned()));
+    graph.add_node(Node::new(id, NodeKind::ConsoleLog { prefix: None }));
+    graph.connect(&value, "out", id, "in").unwrap();
+}
+
+fn sequence(graph: &mut Graph, id: &str, destinations: &[(&str, &str)]) {
+    flow(graph, id, FlowControl::Sequence { outputs: outputs(destinations.len()) });
+    for (i, (target, pin)) in destinations.iter().enumerate() {
+        graph.connect_execution_pin(id, &format!("out_{i}"), target, pin).unwrap();
+    }
+}
+
+fn vm(graph: Graph, entry: &str) -> ProgramInvocation {
+    let (program, key) = program(graph, entry, vec![]);
+    ProgramInvocation::new(
+        Arc::new(program),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap()
+}
+
+fn messages(host: &FakeHost) -> Vec<&str> {
+    host.messages.iter().map(|message| message.text.as_str()).collect()
+}
+
+#[test]
+fn switch_routes_by_value_and_preserves_dynamic_output_order() {
+    let mut graph = Graph::new();
+    for text in ["match", "miss", "wrong"] {
+        log_node(&mut graph, text, text);
+    }
+    flow(&mut graph, "int", FlowControl::SwitchOnInt {
+        start_index: -1, has_default: true, cases: vec!["case_7".into(), "case_2".into()],
+    });
+    flow(&mut graph, "string", FlowControl::SwitchOnString {
+        has_default: true, cases: vec![("case_7".into(), "unused".into())],
+    });
+    graph.connect_execution("int", "case_2", "match").unwrap();
+    graph.connect_execution("int", "case_7", "wrong").unwrap();
+    graph.connect_execution("string", "case_7", "wrong").unwrap();
+    graph.connect_execution("string", "default", "miss").unwrap();
+    sequence(&mut graph, "seq", &[("int", "exec"), ("string", "exec")]);
+    let mut host = FakeHost::default();
+    assert!(matches!(complete(&mut vm(graph, "seq"), &mut host, 1), InvocationState::Completed(_)));
+    assert_eq!(messages(&host), ["match", "miss"]);
+}
+
+#[test]
+fn stateful_nodes_distinguish_control_inputs_from_execution() {
+    let mut graph = Graph::new();
+    for text in ["once", "n", "a", "b", "gate", "first", "second"] {
+        log_node(&mut graph, text, text);
+    }
+    for (id, kind, pin, log) in [
+        ("one", FlowControl::DoOnce, "completed", "once"),
+        ("count", FlowControl::DoN, "exit", "n"),
+        ("flip", FlowControl::FlipFlop, "a", "a"),
+        ("door", FlowControl::Gate, "exit", "gate"),
+        ("multi", FlowControl::MultiGate { outputs: outputs(2) }, "out_0", "first"),
+    ] {
+        flow(&mut graph, id, kind);
+        graph.connect_execution(id, pin, log).unwrap();
+    }
+    graph.connect_execution("flip", "b", "b").unwrap();
+    graph.connect_execution("multi", "out_1", "second").unwrap();
+    sequence(&mut graph, "seq", &[
+        ("one", "exec"), ("one", "exec"), ("one", "reset"), ("one", "exec"),
+        ("count", "exec"), ("count", "exec"), ("count", "reset"), ("count", "exec"),
+        ("flip", "exec"), ("flip", "exec"), ("flip", "exec"),
+        ("door", "exec"), ("door", "open"), ("door", "exec"), ("door", "close"), ("door", "exec"),
+        ("door", "toggle"), ("door", "exec"),
+        ("multi", "exec"), ("multi", "exec"), ("multi", "exec"), ("multi", "reset"), ("multi", "exec"),
+    ]);
+    let mut host = FakeHost::default();
+    assert!(matches!(complete(&mut vm(graph, "seq"), &mut host, 1), InvocationState::Completed(_)));
+    assert_eq!(
+        messages(&host),
+        ["once", "once", "n", "n", "a", "b", "a", "gate", "gate", "first", "second", "first"]
+    );
+}
+
+#[test]
+fn loops_include_both_endpoints_and_break_resumes_completed_once() {
+    let mut graph = Graph::new();
+    constant(&mut graph, "last", Value::Int(2));
+    flow(&mut graph, "for", FlowControl::ForLoop);
+    flow(&mut graph, "breakable", FlowControl::ForLoopWithBreak);
+    for id in ["for", "breakable"] {
+        graph.connect("last", "out", id, "last_index").unwrap();
+    }
+    graph.add_node(Node::new("index", NodeKind::ConsoleLog { prefix: None }));
+    graph.connect("for", "index", "index", "in").unwrap();
+    graph.connect_execution("for", "loop_body", "index").unwrap();
+    graph.connect_execution("for", "completed", "breakable").unwrap();
+    log_node(&mut graph, "body", "body");
+    log_node(&mut graph, "done", "done");
+    graph.connect_execution("breakable", "loop_body", "body").unwrap();
+    graph.connect_execution_pin("body", "then", "breakable", "break").unwrap();
+    graph.connect_execution("breakable", "completed", "done").unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(complete(&mut vm(graph, "for"), &mut host, 1), InvocationState::Completed(_)));
+    assert_eq!(messages(&host), ["0", "1", "2", "body", "done"]);
+}
+
+#[test]
+fn while_rechecks_after_body_changes_the_condition() {
+    let variable = cell_id::SystemIdGenerator.generate();
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("read", NodeKind::GetVariable { variable, ty: ValueType::Bool }));
+    graph.add_node(Node::new("clear", NodeKind::SetVariable { variable, ty: ValueType::Bool }));
+    constant(&mut graph, "false", Value::Bool(false));
+    flow(&mut graph, "while", FlowControl::WhileLoop);
+    graph.connect("read", "out", "while", "condition").unwrap();
+    graph.connect("false", "out", "clear", "value").unwrap();
+    graph.connect_execution("while", "loop_body", "clear").unwrap();
+    log_node(&mut graph, "done", "done");
+    graph.connect_execution("while", "completed", "done").unwrap();
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Bool(true));
+    assert!(matches!(complete(&mut vm(graph, "while"), &mut host, 1), InvocationState::Completed(_)));
+    assert_eq!(host.variables[&variable], Value::Bool(false));
+    assert_eq!(messages(&host), ["done"]);
+}
+
+#[test]
+fn sequence_dispatches_ready_path_before_a_delay_resumes() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("delay", NodeKind::Delay));
+    constant(&mut graph, "seconds", Value::Float(1.0));
+    graph.connect("seconds", "out", "delay", "duration").unwrap();
+    log_node(&mut graph, "later", "later");
+    log_node(&mut graph, "now", "now");
+    graph.connect_execution("delay", "completed", "later").unwrap();
+    sequence(&mut graph, "seq", &[("delay", "exec"), ("now", "exec")]);
+    let mut vm = vm(graph, "seq");
+    let mut host = FakeHost::default();
+    assert!(matches!(complete(&mut vm, &mut host, 1), InvocationState::Suspended(Suspension::Delay(_))));
+    assert_eq!(messages(&host), ["now"]);
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert!(matches!(complete(&mut vm, &mut host, 1), InvocationState::Completed(_)));
+    assert_eq!(messages(&host), ["now", "later"]);
+}
+
+#[test]
+fn gate_can_start_open_and_flipflop_exposes_the_active_side() {
+    let mut graph = Graph::new();
+    flow(&mut graph, "gate", FlowControl::Gate);
+    constant(&mut graph, "open", Value::Bool(false));
+    graph.connect("open", "out", "gate", "start_closed").unwrap();
+    flow(&mut graph, "flip", FlowControl::FlipFlop);
+    graph.connect_execution("gate", "exit", "flip").unwrap();
+    graph.add_node(Node::new("side", NodeKind::ConsoleLog { prefix: None }));
+    graph.connect("flip", "is_a", "side", "in").unwrap();
+    for pin in ["a", "b"] {
+        graph.connect_execution("flip", pin, "side").unwrap();
+    }
+    sequence(&mut graph, "seq", &[("gate", "exec"), ("gate", "exec")]);
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm(graph, "seq"), &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(messages(&host), ["true", "false"]);
+}
+
+#[test]
+fn random_multigate_visits_each_output_once_per_cycle() {
+    let mut graph = Graph::new();
+    flow(&mut graph, "multi", FlowControl::MultiGate { outputs: outputs(8) });
+    constant(&mut graph, "random", Value::Bool(true));
+    constant(&mut graph, "start", Value::Int(5));
+    graph.connect("start", "out", "multi", "start_index").unwrap();
+    graph.connect("random", "out", "multi", "is_random").unwrap();
+    graph.connect("random", "out", "multi", "loop").unwrap();
+    for i in 0..8 {
+        let name = i.to_string();
+        log_node(&mut graph, &name, &name);
+        graph.connect_execution("multi", &format!("out_{i}"), &name).unwrap();
+    }
+    sequence(&mut graph, "seq", &[("multi", "exec"); 16]);
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm(graph, "seq"), &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+    let logs = messages(&host);
+    assert_eq!(logs.len(), 16);
+    for cycle in logs.chunks_exact(8) {
+        assert_eq!(cycle[0], "5");
+        assert_eq!(cycle.iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
+    }
+}

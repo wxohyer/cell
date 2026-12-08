@@ -1,6 +1,8 @@
-use eui::WidgetExt;
 use super::*;
+use blueprint_editor::BlueprintInput;
+use cell_semantics::SemanticValue;
 use eui::Widget;
+use eui::WidgetExt;
 
 /// 先比较控件当前值，因为即使没有改动，可变访问也会请求新一帧。
 pub(super) struct Updates {
@@ -52,6 +54,20 @@ impl Updates {
             key,
             |w| w.text() != value,
             |w| w.set_text(value),
+        );
+    }
+    pub(super) fn icon(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        id: WidgetId,
+        icon: Option<&eui::IconRef>,
+    ) {
+        self.patch::<eui::Icon>(
+            ui.runtime_mut().scene_mut(),
+            id,
+            "header",
+            |w| w.icon_ref() != icon,
+            |w| w.set_ref(icon.cloned()),
         );
     }
     pub(super) fn visible(&mut self, ui: &mut DeclarativeUi, id: WidgetId, show: bool) {
@@ -150,19 +166,28 @@ impl BlueprintNodeInspector {
         if own && pending.is_none() {
             self.submitted = None;
         }
-        let row = self.rows.row(&key).expect("mounted field");
         let editable = self.draft_editability.allows(field);
-        let label = if self.show_permission_labels && !editable {
-            format!("{} · 只读", spec.label)
-        } else {
-            spec.label.to_string()
-        };
-        updates.label(
-            ui,
-            row.id("blueprint-row-label").unwrap(),
-            &label,
-            &key.field,
-        );
+        let is_second = self.rows.second_numbers.contains_key(&key);
+        let number = self.rows.number(&key);
+        let row = self.rows.row(&key).expect("mounted field");
+        if !is_second {
+            let label = match field {
+                Field::X => "位置",
+                Field::Width => "尺寸",
+                _ => &spec.label,
+            };
+            let label = if self.show_permission_labels && !editable {
+                format!("{label} · 只读")
+            } else {
+                label.to_owned()
+            };
+            updates.label(
+                ui,
+                row.id("blueprint-row-label").unwrap(),
+                &label,
+                &key.field,
+            );
+        }
         if field == Field::LibraryErrorMode {
             let snapshot = self.field_snapshot(views, &key);
             let spec = snapshot.as_ref().and_then(|s| s.fields.first());
@@ -189,7 +214,7 @@ impl BlueprintNodeInspector {
                 },
             );
         }
-        if let Some(id) = row.id("blueprint-row-number") {
+        if let Some(id) = number {
             if !editable {
                 self.draft_leases.remove(&key);
             }
@@ -224,18 +249,47 @@ impl BlueprintNodeInspector {
             ),
             FieldEditorKind::Choice | FieldEditorKind::Reference => {
                 let id = row.id("blueprint-row-choice").unwrap();
+                let input_key = field == Field::InputKey;
                 if structure {
+                    let groups = if input_key {
+                        vec![
+                            eui::SelectGroup::new("mouse", "鼠标")
+                                .with_icon_ref(cell_icons::builtin::editor::INPUT_MOUSE),
+                            eui::SelectGroup::new("gesture", "手势")
+                                .with_icon_ref(cell_icons::builtin::editor::INPUT_GESTURE),
+                            eui::SelectGroup::new("keyboard", "键盘")
+                                .with_icon_ref(cell_icons::builtin::editor::INPUT_KEYBOARD),
+                        ]
+                    } else {
+                        Vec::new()
+                    };
                     let options: Vec<_> = binding
                         .choices
                         .iter()
-                        .map(|c| eui::SelectOption::new(c.key.clone(), c.label.clone()))
+                        .map(|choice| {
+                            let option = eui::SelectOption::new(&choice.key, &choice.label);
+                            if input_key && let SemanticValue::Text(input) = &choice.value {
+                                return match BlueprintInput::from_id(input) {
+                                    Some(BlueprintInput::Keyboard(_)) => {
+                                        option.with_group("keyboard")
+                                    }
+                                    Some(BlueprintInput::Mouse(_)) => option.with_group("mouse"),
+                                    Some(BlueprintInput::Gesture(_)) => {
+                                        option.with_group("gesture")
+                                    }
+                                    None => option,
+                                };
+                            }
+                            option
+                        })
                         .collect();
                     let differs = ui
                         .runtime()
                         .scene()
                         .with_widget(id, |w| {
-                            w.as_any().downcast_ref::<eui::Select>().unwrap().options()
-                                != options.as_slice()
+                            let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                            select.options() != options.as_slice()
+                                || select.option_groups() != groups.as_slice()
                         })
                         .unwrap_or(false);
                     if differs {
@@ -244,20 +298,32 @@ impl BlueprintNodeInspector {
                             id,
                             &key.field,
                             |_| true,
-                            |w| w.set_option_items(options),
+                            |w| {
+                                w.set_show_selected_group_icon(input_key);
+                                w.set_option_groups(groups);
+                                w.set_option_items(options);
+                            },
                         );
                     }
                 }
                 let enabled = editable
                     && (spec.editor != FieldEditorKind::Reference || !binding.choices.is_empty());
+                let popup_row_limit = input_key.then_some(8);
                 updates.patch::<eui::Select>(
                     ui.runtime_mut().scene_mut(),
                     id,
                     &key.field,
-                    |w| w.value() != Some(value) || w.is_enabled() != enabled,
+                    |w| {
+                        w.value() != Some(value)
+                            || w.is_enabled() != enabled
+                            || w.show_search() != input_key
+                            || w.popup_row_limit() != popup_row_limit
+                    },
                     |w| {
                         w.set_value(Some(value));
                         w.set_enabled(enabled);
+                        w.set_show_search(input_key);
+                        w.set_popup_row_limit(popup_row_limit);
                     },
                 );
             }
@@ -282,6 +348,23 @@ impl BlueprintNodeInspector {
                             picker.set_value(swatch);
                         }
                         picker.set_enabled(editable);
+                    },
+                );
+            }
+            FieldEditorKind::Action => {
+                let label = if field == Field::FlowAdd {
+                    "添加引脚"
+                } else {
+                    "移除引脚"
+                };
+                updates.patch::<eui::Button>(
+                    ui.runtime_mut().scene_mut(),
+                    row.id("blueprint-row-action").unwrap(),
+                    &key.field,
+                    |w| w.label() != label || w.is_enabled() != editable,
+                    |w| {
+                        w.set_label(label);
+                        w.set_enabled(editable);
                     },
                 );
             }

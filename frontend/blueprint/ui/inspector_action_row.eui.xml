@@ -1,0 +1,4 @@
+<InspectorRow>
+  <Label id="blueprint-row-label" class="inspector-label"/>
+  <Button id="blueprint-row-action" class="inspector-text"/>
+</InspectorRow>

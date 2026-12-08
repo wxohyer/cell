@@ -504,7 +504,19 @@ impl CellEditor {
                 CellEditorCommand::Redo => Some("project.redo"),
                 _ => None,
             };
-            if operation.is_some_and(|op| self.blueprint_views.operation_reason(op).is_some()) {
+            // Undo can remove the owning attachment. Its document history still
+            // exists and can redo the change without a graph capability lease.
+            let owner_history_without_graph =
+                matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo)
+                    && matches!(
+                        self.project_controller.active_document(),
+                        Some((_, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
+                    )
+                    && self.project_controller.blueprint_snapshot().is_none()
+                    && self.project_controller.can_modify_project();
+            if !owner_history_without_graph
+                && operation.is_some_and(|op| self.blueprint_views.operation_reason(op).is_some())
+            {
                 return false;
             }
             if basic_edit::is_basic(command)
@@ -928,6 +940,7 @@ impl CellEditor {
     }
 
     pub(super) fn restore_project_panel(&mut self, state: Option<&resource_browser::ProjectBrowserViewState>) {
+        self.reset_workbench_layout();
         self.browser_state_generation = self.project_controller.application_session_generation();
         let collapsed = state.is_some_and(|state| state.panel_collapsed);
         let maximized = state.is_some_and(|state| state.browser.maximized);
@@ -1161,6 +1174,7 @@ impl CellEditor {
     pub(super) fn retire_font_failed_runtime_surface(&mut self) {
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.surface_visible = false;
+            live.run.blueprint_input_parts().1.retire();
             live.host.scene_host.cancel_camera_navigation();
             live.scene_presentation.retire_input();
             if let Some(owner) = live.focused.take() {

@@ -26,10 +26,13 @@ impl BehaviorHost<ProjectDomainAssetReference, NoLocalTarget> for StandaloneBeha
         event: &str,
         target: Option<&NoLocalTarget>,
     ) -> Result<Vec<EventParameterSpec>, ProjectCommandError> {
-        if target.is_some() || !["blueprint.ready", "blueprint.closed"].contains(&event) {
+        if target.is_some()
+            || (!["blueprint.ready", "blueprint.closed"].contains(&event)
+                && BlueprintInputEvent::from_host_event(event).is_none())
+        {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
-                "unsupported standalone Blueprint lifecycle event",
+                "unsupported standalone Blueprint host event",
             ));
         }
         Ok(Vec::new())

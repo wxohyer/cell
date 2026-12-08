@@ -36,6 +36,9 @@ impl EuiApplication for CellEditor {
         self.display_panel_preferences
             .tasks
             .set_completion_waker(Some(wake.clone()));
+        self.workbench_layout
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.audio_inspector.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
@@ -106,6 +109,10 @@ impl EuiApplication for CellEditor {
         } else {
             ready
         };
+        if ready {
+            self.persist_workbench_layout(true);
+            self.project_controller.request_workspace_preference_flush();
+        }
         if !ready {
             // A refused close is not a persistent pause. Original work continues,
             // and clients can resolve/save/query it through the same service.
@@ -190,8 +197,14 @@ impl EuiApplication for CellEditor {
             .scene_mut()
             .observe_suspended_window_focus(focused);
         self.author_views.set_preview_host_window_focused(focused);
+        if !focused && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+            canvas.pointer_click.cancel();
+        }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.window_focused = focused;
+            if !focused {
+                live.run.blueprint_input_parts().1.retire();
+            }
             if let Err(error) = live.host.observe_display_suspended_window_focus(focused) {
                 log::error!("failed to observe actual focus on suspended runtime UI: {error}");
             }
@@ -349,6 +362,7 @@ impl EuiApplication for CellEditor {
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
             || self.display_panel_preferences.tasks.is_pending()
+            || self.workbench_layout.tasks.is_pending()
             || self.application_run_ui.needs_frame()
             || self.project_settings.needs_frame()
             || self.debugger_ui.needs_frame()
@@ -363,6 +377,11 @@ impl EuiApplication for CellEditor {
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()
+            || self
+                .application_run_ui
+                .graph_trial_canvas
+                .as_ref()
+                .is_some_and(|trial| trial.views.pan_inertia_active())
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
             || (self.material_overlay.inspector_pending
@@ -575,6 +594,9 @@ impl EuiApplication for CellEditor {
             .observe_scale_factor(f64::from(frame.scale_factor));
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
+        }
+        if let Some(canvas) = &self.application_run_ui.graph_trial_canvas {
+            let _ = canvas.views.encode_grid(self.declarative.runtime().scene(), frame);
         }
 
         self.asset_thumbnail_host

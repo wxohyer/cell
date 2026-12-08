@@ -720,6 +720,7 @@ impl CompiledProgram {
                     node.input_types.contains_key(pin)
                         || node.output_types.contains_key(pin)
                         || node.kind.has_execution_output(pin)
+                        || node.kind.has_control_input(pin)
                         || node.kind.has_execution_input() && (pin == "exec" || pin == "in")
                 })
                 || source.graph != *graph

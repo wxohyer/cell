@@ -303,10 +303,13 @@ impl EuiApplication for PlayerShell {
                     let update = if running {
                         let navigation = &mut self.navigation;
                         let bounds = Rect::from_min_max(Vec2::ZERO, size);
-                        host.update_input_frame_in_regions(
-                            run.session_mut(),
+                        let (session, blueprint_input) = run.blueprint_input_parts();
+                        host.update_application_input_frame(
+                            session,
                             &input_regions,
                             input,
+                            blueprint_input,
+                            bounds,
                             |step| {
                                 let mut consumed = false;
                                 let mut blur_ui = false;
@@ -355,6 +358,7 @@ impl EuiApplication for PlayerShell {
                             batch.frames
                         })
                     } else {
+                        run.blueprint_input_parts().1.retire();
                         // Paused presentation must still retire real OS focus
                         // loss in the shared Host, without dispatching business
                         // input or advancing a canonical UI/VM batch.

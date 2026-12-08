@@ -235,7 +235,7 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             Err("controlled collection operations require ProgramInvocation/type table".into())
         }
 
-        NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
+        NodeKind::FlowControl(_) | NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
             "node {} requires execution-pin evaluation",
             node.id
         )),

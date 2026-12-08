@@ -159,14 +159,6 @@ async fn fixture(run: &Path, staged_saves: bool) -> (AssetId, Vec<u8>, VirtualPa
     if staged_saves {
         save_current(&s).await;
     }
-    action(
-        &s,
-        asset,
-        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        "behavior.ensure",
-        vec![],
-    )
-    .await;
     let (_, d) = author(&s, asset).await;
     let def = d.attachment.as_ref().unwrap().inline_definition().unwrap();
     action(

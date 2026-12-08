@@ -8,6 +8,9 @@ impl CellEditor {
         let live = shared.as_mut().ok_or("项目尚未完成运行准备")?;
         live.scene_presentation.retire_input();
         live.run.pause()?;
+        if let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+            canvas.pointer_click.cancel();
+        }
         live.host
             .synchronize_gate(RunState::Paused)
             .map_err(|error| error.to_string())?;
@@ -22,6 +25,9 @@ impl CellEditor {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let live = shared.as_mut().ok_or("没有可继续的项目运行")?;
         live.run.resume()?;
+        if let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas {
+            canvas.pointer_click.cancel();
+        }
         self.application_run_ui.request_runtime_progress();
         live.scene_presentation.retry_render();
         live.host
@@ -75,7 +81,7 @@ impl CellEditor {
                 &mut self.application_run_ui.diagnostic_cursor,
             );
             self.application_run_ui
-                .retired_scene_images
+                .retired_images
                 .push(live.scene_presentation.clear());
         }
         self.application_run_ui.bound_session_generation = None;
@@ -90,6 +96,10 @@ impl CellEditor {
         .into();
         self.run_output.stop();
         self.publish_application_run_diagnostic(None);
+        if let Some(canvas) = self.application_run_ui.graph_trial_canvas.take() {
+            self.application_run_ui.retired_images.push(canvas.views.grid_image());
+            self.restore_graph_trial_auxiliary(canvas.auxiliary);
+        }
         if self.application_run_ui.view.take().is_some() {
             if self.application_run_ui.ui_test_window.is_some() {
                 self.close_ui_behavior_test_view(restore_test_focus);

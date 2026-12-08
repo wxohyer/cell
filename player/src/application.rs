@@ -1,6 +1,7 @@
 //! One application run, independent of author tabs and Project mutation ports.
 use crate::{RunEntryKind, RuntimeInput};
 use blueprint::{InstanceHandle, LocalSource, OwnerHandle, RuntimeObjectHandle, Value};
+use blueprint_definition::BlueprintInputEvent;
 use cell_runtime::{HostDispatcher, OwnerKind, RunObservation, RunSession, TickReport};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -177,6 +178,8 @@ pub struct ApplicationRun<I: RuntimeInput = crate::RuntimeDescriptor> {
     root_owner: OwnerHandle,
     root_instance: Option<InstanceHandle>,
     normal_tick_started: bool,
+    #[cfg(feature = "hosts")]
+    blueprint_input: crate::blueprint_input::BlueprintInputRoutes,
 }
 // Covers every early preparation return after claiming a one-run installation.
 struct RunAdmission<I: RuntimeInput> {
@@ -248,6 +251,14 @@ impl<I: RuntimeInput> ApplicationRun<I> {
         let application = session
             .create_owner(OwnerKind::Application, None)
             .map_err(|e| e.to_string())?;
+        let blueprint_input = input
+            .program(input.root_key())
+            .filter(|_| input.entry() == RunEntryKind::Blueprint)
+            .into_iter()
+            .flat_map(|program| &program.handlers)
+            .filter(|handler| handler.target.is_none())
+            .filter_map(|handler| BlueprintInputEvent::from_host_event(&handler.host_event))
+            .collect::<Vec<_>>();
         let result = (|| {
             session
                 .prepare_owner(application, host)
@@ -283,7 +294,7 @@ impl<I: RuntimeInput> ApplicationRun<I> {
             if let Some(instance) = root_instance {
                 session.start_startup(instance).map_err(|e| e.to_string())?;
             }
-            if input.entry() == RunEntryKind::Blueprint {
+            if input.entry() == RunEntryKind::Blueprint && blueprint_input.is_empty() {
                 session.seal_external_sources();
             }
             Ok((root_owner, root_instance))
@@ -298,6 +309,11 @@ impl<I: RuntimeInput> ApplicationRun<I> {
                     root_owner,
                     root_instance,
                     normal_tick_started: false,
+                    #[cfg(feature = "hosts")]
+                    blueprint_input: crate::blueprint_input::BlueprintInputRoutes::new(
+                        root_instance,
+                        blueprint_input,
+                    ),
                 })
             }
             Err(error) => {
@@ -378,6 +394,19 @@ impl<I: RuntimeInput> ApplicationRun<I> {
     pub fn session_mut(&mut self) -> &mut RunSession {
         &mut self.session
     }
+    #[cfg(feature = "hosts")]
+    pub fn has_blueprint_input(&self) -> bool {
+        !self.blueprint_input.is_empty()
+    }
+    #[cfg(feature = "hosts")]
+    pub fn blueprint_input_parts(
+        &mut self,
+    ) -> (
+        &mut RunSession,
+        &mut crate::blueprint_input::BlueprintInputRoutes,
+    ) {
+        (&mut self.session, &mut self.blueprint_input)
+    }
     pub fn observe(&self) -> RunObservation {
         self.session.observe()
     }
@@ -444,9 +473,13 @@ impl<I: RuntimeInput> ApplicationRun<I> {
         outcome
     }
     pub fn pause(&mut self) -> Result<(), String> {
+        #[cfg(feature = "hosts")]
+        self.blueprint_input.retire();
         self.session.pause().map_err(|e| e.to_string())
     }
     pub fn resume(&mut self) -> Result<(), String> {
+        #[cfg(feature = "hosts")]
+        self.blueprint_input.retire();
         self.session.resume().map_err(|e| e.to_string())
     }
     pub fn source_changed(&mut self) {

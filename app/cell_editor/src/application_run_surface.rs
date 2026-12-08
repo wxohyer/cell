@@ -62,6 +62,61 @@ pub(crate) struct ApplicationRunSurface {
     diagnostic: Option<String>,
     navigation_warning: Option<String>,
 }
+#[derive(Default)]
+pub(crate) struct TrialPointerClick {
+    pressed: Option<(Vec2, input::UiInputEvent)>,
+}
+
+impl TrialPointerClick {
+    pub(crate) fn cancel(&mut self) {
+        self.pressed = None;
+    }
+
+    fn pending_press(
+        &mut self,
+        event: &input::UiInputEvent,
+        pointer_target: Option<Vec2>,
+        can_begin: bool,
+    ) -> Option<input::UiInputEvent> {
+        use input::UiInputEventKind as K;
+        let moved = self.pressed.as_ref().is_some_and(|(start, _)| {
+            event
+                .pointer_position
+                .is_none_or(|point| point.distance(*start) > 4.)
+        });
+        match event.kind {
+            K::PointerMove if moved => self.cancel(),
+            K::PointerLeave
+            | K::WindowFocus(false)
+            | K::Wheel(_)
+            | K::Pinch(_)
+            | K::Key {
+                key: input::UiInputKey::Escape,
+                pressed: true,
+                ..
+            } => self.cancel(),
+            K::PointerButton {
+                button: input::UiPointerButton::Secondary,
+                pressed: true,
+            } if can_begin => {
+                if let Some(point) = pointer_target {
+                    self.pressed = Some((point, event.clone()));
+                }
+            }
+            K::PointerButton {
+                button: input::UiPointerButton::Secondary,
+                pressed: false,
+            } => {
+                let (_, press) = self.pressed.take()?;
+                return (!moved && pointer_target.is_some()).then_some(press);
+            }
+            K::PointerButton { pressed: true, .. } => self.cancel(),
+            _ => {}
+        }
+        None
+    }
+}
+
 impl ApplicationRunSurface {
     pub(crate) fn widget(shared: SharedApplicationRun) -> WidgetRef {
         Box::new(Self {
@@ -83,6 +138,143 @@ impl ApplicationRunSurface {
     /// Root closes the ordered outer input batch after forwarding its transactions.
     pub(crate) fn finish_input_batch(&mut self) {
         self.pending_commit = None;
+    }
+
+    pub(crate) fn filter_blueprint_input(
+        scene: &mut eui::UiScene,
+        view: WidgetId,
+        graph: Option<(&SharedApplicationRun, &mut TrialPointerClick)>,
+        event: &input::UiInputEvent,
+    ) -> Result<bool, String> {
+        use input::UiInputEventKind as K;
+        if graph.is_none()
+            && matches!(
+                event.kind,
+                K::PointerMove | K::PointerLeave | K::Wheel(_) | K::Pinch(_)
+            )
+        {
+            return Ok(false);
+        }
+        let window_focused = match event.kind {
+            K::WindowFocus(focused) => focused,
+            _ => scene.is_window_focused(),
+        };
+        let keyboard = scene.focused_widget() == Some(view) && !scene.overlay_keyboard_owned();
+        let pointer_target = event.pointer_position.filter(|point| {
+            matches!(event.kind, K::PointerButton { .. } | K::Gesture { .. })
+                && scene.hit_test_widget(*point) == Some(view)
+        });
+        let pointer = pointer_target.filter(|_| !scene.has_active_pointer_capture());
+        let consumed = if let Some((shared, click)) = graph {
+            let mut shared = shared.borrow_mut();
+            shared.as_mut().map_or(Ok(false), |live| {
+                let ready = window_focused
+                    && live.authorized
+                    && live.surface_visible
+                    && live.run.session().state() == RunState::Running;
+                if !ready {
+                    click.cancel();
+                } else if let Some(press) =
+                    click.pending_press(event, pointer_target, pointer.is_some())
+                {
+                    // A stationary secondary click delivers both edges only after the
+                    // release distinguishes it from a canvas drag.
+                    Self::route_blueprint_input(live, &press, window_focused, keyboard, true)?;
+                    Self::route_blueprint_input(live, event, window_focused, keyboard, true)?;
+                }
+                if matches!(
+                    event.kind,
+                    K::PointerButton {
+                        button: input::UiPointerButton::Secondary,
+                        ..
+                    }
+                ) {
+                    return Ok(false);
+                }
+                Self::route_blueprint_input(
+                    live,
+                    event,
+                    window_focused,
+                    keyboard,
+                    pointer.is_some(),
+                )
+            })
+        } else {
+            scene
+                .with_widget(view, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Self>()
+                        .map_or(Ok(false), |surface| {
+                            surface.route_runtime_surface_input(event, window_focused, keyboard, pointer)
+                        })
+                })
+                .unwrap_or(Ok(false))
+        }?;
+        if consumed
+            && matches!(event.kind, K::PointerButton { pressed: true, .. })
+            && scene.focused_widget() != Some(view)
+        {
+            scene.request_keyboard_focus(view);
+        }
+        Ok(consumed)
+    }
+
+    fn route_runtime_surface_input(
+        &self,
+        event: &input::UiInputEvent,
+        window_focused: bool,
+        keyboard: bool,
+        pointer: Option<Vec2>,
+    ) -> Result<bool, String> {
+        let mut shared = self.shared.borrow_mut();
+        let Some(live) = shared.as_mut() else {
+            return Ok(false);
+        };
+        let keyboard = keyboard
+            && live.focused.is_none_or(|root| {
+                let owner = live.host.effective_focused_owner(root).unwrap_or(root);
+                live.host.scene(owner).is_ok_and(|scene| {
+                    !scene.overlay_keyboard_owned() && scene.focused_widget().is_none()
+                })
+            });
+        let pointer_available = pointer.is_some_and(|point| {
+            self.capture.is_none()
+                && !live.host.world_input().is_captured()
+                && live.host.world_pointer_at(point).is_none()
+                && !Self::region_at(live, point).is_some_and(|owner| {
+                    live.host.scene(owner).is_ok_and(|scene| {
+                        scene.blocks_host_pointer_at(point - live.regions[&owner].min)
+                    })
+                })
+        });
+        Self::route_blueprint_input(live, event, window_focused, keyboard, pointer_available)
+    }
+
+    fn route_blueprint_input(
+        live: &mut LiveApplicationUi,
+        event: &input::UiInputEvent,
+        window_focused: bool,
+        keyboard: bool,
+        pointer_available: bool,
+    ) -> Result<bool, String> {
+        let authorized = live.authorized
+            && live.surface_visible
+            && live.run.session().state() == RunState::Running;
+        let (session, routes) = live.run.blueprint_input_parts();
+        routes.synchronize_focus(window_focused && authorized, keyboard);
+        if !window_focused || !authorized {
+            return Ok(false);
+        }
+        let available = match event.kind {
+            _ if event.key_binding.is_some() => keyboard,
+            input::UiInputEventKind::PointerButton { .. }
+            | input::UiInputEventKind::Gesture { .. } => pointer_available,
+            _ => false,
+        };
+        routes
+            .route(session, event, available)
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn take_navigation_warning(&mut self) -> Option<String> {
@@ -448,6 +640,7 @@ impl Widget for ApplicationRunSurface {
         let mut shared = self.shared.borrow_mut();
         let Some(live) = shared.as_mut() else { return };
         if matches!(&event.kind,UiEventKind::Focus(focus) if focus.kind==UiFocusEventKind::Out) {
+            live.run.blueprint_input_parts().1.retire();
             let _ = live
                 .scene_presentation
                 .apply_intent(eui_components::ViewportIntent::Cancel);

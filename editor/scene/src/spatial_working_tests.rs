@@ -3,6 +3,26 @@ use cell_3d::document::{PrefabDocument, SceneDocument, SceneEntityId};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_semantics::{SemanticName, SemanticValue};
 
+#[test]
+fn new_spatial_assets_have_distinct_empty_main_graphs() {
+    let mut ids = SequenceIdGenerator::new(0x987657);
+    let mut graphs = Vec::new();
+    for prefab in [false, true] {
+        let asset = ids.generate();
+        let adapter = adapter(prefab);
+        let bytes = adapter.create_document(asset).unwrap();
+        assert_eq!(bytes, adapter.create_document(asset).unwrap());
+        let scene = scene(prefab, &bytes);
+        let definition = scene.attachment.as_ref().unwrap().inline_definition().unwrap();
+        let main = definition.main_event_graph.unwrap();
+        assert_eq!(definition.graphs.len(), 1);
+        assert!(definition.graph(main).unwrap().nodes.is_empty());
+        assert!(definition.handlers.is_empty());
+        assert!(!graphs.contains(&main));
+        graphs.push(main);
+    }
+}
+
 fn n(value: &str) -> SemanticName {
     value.parse().unwrap()
 }

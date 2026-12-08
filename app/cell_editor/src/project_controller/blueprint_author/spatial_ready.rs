@@ -23,13 +23,18 @@ impl ProjectController {
         })?;
         let project = session.manifest().project_id;
         let catalog = session.current_catalog()?;
-        let expected_kind = if kind == EditorKind::Prefab {
-            db::AssetKind::Prefab
-        } else {
-            db::AssetKind::Scene
+        let expected_kind = match kind {
+            EditorKind::Scene => db::AssetKind::Scene,
+            EditorKind::Prefab => db::AssetKind::Prefab,
+            EditorKind::Ui => db::AssetKind::Custom("ui".into()),
+            _ => {
+                return Err(blueprint_failure(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "资源没有所属蓝图",
+                ));
+            }
         };
-        if !matches!(kind, EditorKind::Scene | EditorKind::Prefab)
-            || self.active_document() != Some((asset, kind))
+        if self.active_document() != Some((asset, kind))
             || catalog.project_id != project
             || catalog
                 .assets
@@ -54,6 +59,7 @@ impl ProjectController {
             cursor: session.edit_cursor()?,
             command_id: cell_id::SystemIdGenerator.generate(),
             document_revision: None,
+            initialize_empty: false,
         };
         source.validate_before_apply()?;
         Ok(source)
@@ -132,7 +138,11 @@ impl ProjectController {
         {
             item.state = eui_components::ProjectExplorerItemState::Dirty;
         }
-        self.invalidate_scene_snapshot();
+        if source.kind == EditorKind::Ui {
+            self.invalidate_ui_snapshot();
+        } else {
+            self.invalidate_scene_snapshot();
+        }
         match delivery {
             Some(Ok(snapshot))
                 if snapshot.project == source.project
@@ -170,6 +180,127 @@ impl ProjectController {
                 }
             }
         }
+    }
+
+    pub(super) fn initialize_empty_owner_graph(
+        &mut self,
+        cursor: Option<cell_project::ProjectEditCursor>,
+    ) -> Result<ProjectControllerOutcome, ProjectSessionPortError> {
+        let Some((asset, _kind)) = self.active_document() else {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::InvalidTarget,
+                "所属资源已切换",
+            ));
+        };
+        if self.tasks.is_pending()
+            || self.background_read_in_flight()
+            || self.session_save_pending()
+        {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::Busy,
+                "等待当前作者操作完成",
+            ));
+        }
+        let session = self
+            .session
+            .clone()
+            .ok_or_else(|| blueprint_failure(ProjectSessionErrorCode::NotFound, "项目未打开"))?;
+        if session.author_cursor()? != cursor {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "蓝图读取来源已变化，等待当前作者映像",
+            ));
+        }
+        if session.access_mode()? != ProjectAccessMode::Writable {
+            self.blueprint_author.initialize_owner_graph = None;
+            return Ok(outcome("所属资源尚未创建蓝图"));
+        }
+
+        #[cfg(feature = "memory-authoring-test")]
+        if self.blueprint_author.session_edits {
+            let mut source = self.freeze_spatial_ready_source(asset, _kind)?;
+            if Some(source.cursor) != cursor {
+                return Err(blueprint_failure(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "蓝图读取来源已变化，等待当前作者映像",
+                ));
+            }
+            source.initialize_empty = true;
+            self.blueprint_author.initialize_owner_graph = None;
+            let command_id = source.command_id;
+            let dispatched = self.dispatch_task(
+                move || async move {
+                    ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SpatialReady(
+                        prepare_spatial_ready_completion(source).await,
+                    ))
+                },
+                "正在创建所属资源蓝图…".into(),
+            );
+            if dispatched.error_code.is_none() {
+                self.blueprint_author.pending_edit = true;
+                self.blueprint_author.spatial_pending = Some(command_id);
+            }
+            return Ok(dispatched);
+        }
+
+        let project = session.manifest().project_id;
+        let revision = self.document_revision.ok_or_else(|| {
+            blueprint_failure(ProjectSessionErrorCode::RevisionConflict, "项目版本未就绪")
+        })?;
+        self.blueprint_author.initialize_owner_graph = None;
+        Ok(self.dispatch_task(
+            move || async move {
+                let label = "创建所属资源蓝图";
+                let result = async {
+                    let owner = session
+                        .read_author_document(
+                            ProjectAuthorDocumentRequest {
+                                project,
+                                asset,
+                                expected_project_revision: revision,
+                                max_bytes: 32 * 1024 * 1024,
+                            },
+                            cell_storage::OperationContext::default(),
+                        )
+                        .await?;
+                    if owner.project != project
+                        || owner.asset != asset
+                        || owner.project_revision != revision
+                        || session.author_cursor()? != cursor
+                        || !super::author_graph::decode_owner_graph(
+                            &owner.document.domain,
+                            &owner.document.bytes,
+                            None,
+                        )
+                        .is_err_and(|error| {
+                            super::author_graph::is_missing_owner_attachment(&error)
+                        })
+                    {
+                        return Err(blueprint_failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "所属资源的行为附件已变化",
+                        ));
+                    }
+                    session
+                        .execute_command_at_revision(
+                            initialize_owner_graph_command(asset, owner.document.revision),
+                            label.into(),
+                            revision,
+                        )
+                        .await
+                }
+                .await;
+                match result {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: label.into(),
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            "正在创建所属资源蓝图…".into(),
+        ))
     }
 
     pub fn ensure_spatial_ready_handler(&mut self) -> ProjectControllerOutcome {

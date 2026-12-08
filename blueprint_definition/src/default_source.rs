@@ -74,6 +74,7 @@ pub enum NodePropertyRef<'a> {
     LibraryCall(LibraryCallPropertyRef<'a>),
     PublicInterface(PublicInterfacePropertyRef),
     None,
+    FlowOutputs(FlowOutputLayoutRef<'a>),
 }
 impl NodeProperty {
     /// 不clone String/map/作者值；不求值、不格式化引用，也不创建候选属性。
@@ -128,6 +129,7 @@ impl NodeProperty {
                     event: v.event,
                 })
             }
+            Self::FlowOutputs(layout) => NodePropertyRef::FlowOutputs(layout.borrowed()),
             Self::None => NodePropertyRef::None,
         }
     }
@@ -183,6 +185,7 @@ impl NodePropertyRef<'_> {
                 import: v.import,
                 event: v.event,
             }),
+            Self::FlowOutputs(layout) => NodeProperty::FlowOutputs(layout.to_owned()),
             Self::None => NodeProperty::None,
         }
     }
@@ -228,6 +231,9 @@ impl HostCallPropertyRef {
 /// 唯一领域默认switch。预算与RowSource只能消费下面的借用描述，不复制此表。
 pub fn default_property_source(template: NodeTemplate) -> NodePropertyRef<'static> {
     match template {
+        template if template.has_editable_flow_outputs() => {
+            NodePropertyRef::FlowOutputs(FlowOutputLayoutRef::for_template(template))
+        }
         NodeTemplate::Boolean | NodeTemplate::Branch => NodePropertyRef::Boolean(true),
         NodeTemplate::Integer => NodePropertyRef::Integer(1),
         NodeTemplate::Float => NodePropertyRef::Float(1.0),
@@ -334,7 +340,7 @@ impl NodeData {
             (
                 crate::signature::declared_pin_layout_recipe(template, 1, id)
                     .expect("declared default pin layout"),
-                false,
+                template.has_editable_flow_outputs(),
             )
         };
         DefaultNodeSource {
@@ -406,6 +412,10 @@ fn default_property_heap(value: NodePropertyRef<'_>) -> Result<u64, DefinitionEr
     match value {
         NodePropertyRef::Text(v) | NodePropertyRef::Object(v) => text_heap(v),
         NodePropertyRef::PrintString(v) => plus(text_heap(v.text)?, text_heap(v.key)?),
+        NodePropertyRef::FlowOutputs(v) => times(
+            v.outputs.len() as u64,
+            (size_of::<FlowOutput>() + 32) as u64,
+        ),
         NodePropertyRef::LibraryCall(v) => {
             if !v.input_overrides.is_empty() || !v.parameter_overrides.is_empty() {
                 return Err(DefinitionError::InvalidDeclaration(

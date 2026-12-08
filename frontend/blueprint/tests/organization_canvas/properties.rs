@@ -24,7 +24,7 @@ fn text_field(scene: &eui::UiScene, value: &str) -> (WidgetId, Rect) {
             .downcast_ref::<eui::TextInput>()
             .is_some_and(|input| input.text() == value)
     })
-    .expect("visible numeric Draft field")
+    .expect("visible Draft field")
 }
 fn button_id(scene: &eui::UiScene, label: &str) -> WidgetId {
     find_widget(scene.root(), &|widget| {
@@ -36,7 +36,7 @@ fn button_id(scene: &eui::UiScene, label: &str) -> WidgetId {
     .unwrap()
     .0
 }
-fn replace_number(
+pub(super) fn replace_field(
     views: &BlueprintViews,
     scene: &mut eui::UiScene,
     before: &str,
@@ -120,35 +120,10 @@ fn property_fixture(
     };
     apply_organization(&mut doc, &operation).unwrap();
     let (views, mut scene, source) = fixture(doc, &[]);
-    let geometry = views.canvas_geometry().unwrap();
-    let point = geometry.origin
-        + if group {
-            Vec2::new(80., 96.)
-        } else {
-            Vec2::new(36., 46.)
-        } * geometry.scale;
-    pointer(
-        &views,
-        &mut scene,
-        point,
-        PointerButton::Primary,
-        PointerEventKind::Down,
-    );
-    pointer(
-        &views,
-        &mut scene,
-        point,
-        PointerButton::Primary,
-        PointerEventKind::Up,
-    );
-    assert!(
-        views.take_edit_actions().is_empty(),
-        "picking a region cannot modify the author"
-    );
-    click(&views, &mut scene, "尺寸/颜色");
+    open_properties(&views, &mut scene, group);
     assert!(
         views.has_unconfirmed_draft(&scene),
-        "properties must be reachable from the retained toolbar"
+        "properties must be reachable from the context menu"
     );
     assert!(
         views.has_active_interaction(&scene),
@@ -156,6 +131,19 @@ fn property_fixture(
     );
     assert!(views.take_edit_actions().is_empty());
     (views, scene, source, id)
+}
+fn open_properties(views: &BlueprintViews, scene: &mut eui::UiScene, group: bool) {
+    let (position, label) = if group {
+        (Vec2::new(80., 96.), "区块属性")
+    } else {
+        (Vec2::new(36., 46.), "注释属性")
+    };
+    assert!(click_menu(
+        views,
+        scene,
+        graph_point(views, position),
+        label
+    ));
 }
 fn next_context(mut context: BlueprintEditContext) -> BlueprintEditContext {
     context.document_revision += 1;
@@ -168,8 +156,8 @@ fn next_context(mut context: BlueprintEditContext) -> BlueprintEditContext {
 fn comment_size_and_color_are_drafts_until_one_real_confirm() {
     let (views, mut scene, source, id) = property_fixture(false);
     let before = source.to_graph_data().unwrap();
-    replace_number(&views, &mut scene, "400", "512");
-    replace_number(&views, &mut scene, "300", "224");
+    replace_field(&views, &mut scene, "400", "512");
+    replace_field(&views, &mut scene, "300", "224");
     let picker = find_widget(scene.root(), &|widget| {
         widget.as_any().is::<eui::ColorPicker>()
     })
@@ -217,8 +205,8 @@ fn comment_size_and_color_are_drafts_until_one_real_confirm() {
 fn group_size_confirmation_preserves_real_members_identity_and_parent() {
     let (views, mut scene, source, id) = property_fixture(true);
     let before = source.to_graph_data().unwrap();
-    replace_number(&views, &mut scene, "240", "360");
-    replace_number(&views, &mut scene, "110", "150");
+    replace_field(&views, &mut scene, "240", "360");
+    replace_field(&views, &mut scene, "110", "150");
     assert_eq!(source.to_graph_data().unwrap(), before);
     click(&views, &mut scene, "确认属性");
     let edits = views.take_edit_actions();
@@ -241,9 +229,9 @@ fn properties_cancel_discards_size_color_and_retires_old_control_events() {
     for group in [false, true] {
         let (views, mut scene, source, _) = property_fixture(group);
         let before = source.to_graph_data().unwrap();
-        let width = replace_number(&views, &mut scene, if group { "240" } else { "400" }, "512");
+        let width = replace_field(&views, &mut scene, if group { "240" } else { "400" }, "512");
         if !group {
-            replace_number(&views, &mut scene, "0.219", "0.8");
+            replace_field(&views, &mut scene, "0.219", "0.8");
         }
         let old_apply = UiAction::new(button_id(&scene, "确认属性"), UiActionKind::Activated);
         click(&views, &mut scene, "取消属性");
@@ -251,7 +239,7 @@ fn properties_cancel_discards_size_color_and_retires_old_control_events() {
         assert!(!views.has_active_interaction(&scene));
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(source.to_graph_data().unwrap(), before);
-        click(&views, &mut scene, "尺寸/颜色");
+        open_properties(&views, &mut scene, group);
         assert!(views.has_unconfirmed_draft(&scene));
         views.handle_action(&old_apply);
         views.handle_action(
@@ -271,7 +259,7 @@ fn properties_cancel_discards_size_color_and_retires_old_control_events() {
 fn changed_property_target_keeps_draft_and_rejects_confirmation_without_rebase() {
     for group in [false, true] {
         let (views, mut scene, source, id) = property_fixture(group);
-        let field = replace_number(&views, &mut scene, if group { "240" } else { "400" }, "512");
+        let field = replace_field(&views, &mut scene, if group { "240" } else { "400" }, "512");
         let context = next_context(views.canvas_geometry().unwrap().context);
         let mut changed = (*source).clone();
         if group {
@@ -303,7 +291,7 @@ fn changed_property_target_keeps_draft_and_rejects_confirmation_without_rebase()
 #[test]
 fn unrelated_node_scalar_update_renews_only_verified_property_readset() {
     let (views, mut scene, source, _) = property_fixture(false);
-    let field = replace_number(&views, &mut scene, "400", "512");
+    let field = replace_field(&views, &mut scene, "400", "512");
     let context = next_context(views.canvas_geometry().unwrap().context);
     let mut changed = (*source).clone();
     changed.nodes[2].property = NodeProperty::Float(18.);
@@ -343,8 +331,8 @@ fn unchanged_float_color_and_invalid_size_or_color_never_submit() {
             invalid.extend([("0.201", "1.1"), ("0.219", "-0.1")]);
         }
         for (before_value, bad) in invalid {
-            click(&views, &mut scene, "尺寸/颜色");
-            replace_number(&views, &mut scene, before_value, bad);
+            open_properties(&views, &mut scene, group);
+            replace_field(&views, &mut scene, before_value, bad);
             click(&views, &mut scene, "确认属性");
             assert!(
                 views.has_unconfirmed_draft(&scene),

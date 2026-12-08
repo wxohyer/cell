@@ -1600,6 +1600,8 @@ impl BlueprintWorkingDefinition {
 }
 #[path = "definition_declaration_budget.rs"]
 mod budget;
+#[path = "program_input_events.rs"]
+pub(super) mod program_input_events;
 impl BlueprintWorkingDefinition {
     pub(crate) fn install_first_handler_definition(
         &self,

@@ -268,7 +268,10 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
     for template in NodeTemplate::ALL {
         if matches!(
             template,
-            NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::LibraryCall
+            NodeTemplate::FunctionEntry
+                | NodeTemplate::Return
+                | NodeTemplate::LibraryCall
+                | NodeTemplate::InputEvent
         ) {
             continue;
         }
@@ -359,6 +362,7 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
     use cell_icons::builtin::editor as i;
     match template {
         NodeTemplate::BeginPlay => (i::EVENT, Color32::from_rgb(213, 122, 135)),
+        NodeTemplate::InputEvent => (i::INPUT_KEYBOARD, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::PrintString => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
         NodeTemplate::Boolean => (i::BOOLEAN, Color32::from_rgb(206, 102, 118)),
         NodeTemplate::FormatText => (i::FUNCTION, Color32::from_rgb(216, 154, 205)),
@@ -382,7 +386,10 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
             (i::FUNCTION, Color32::from_rgb(166, 120, 226))
         }
         NodeTemplate::PublicCall => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
-        _ => (i::FUNCTION, muted()),
+        _ => (
+            crate::blueprint_paint::flow_control_icon(template).unwrap_or(i::FUNCTION),
+            muted(),
+        ),
     }
 }
 fn muted() -> Color32 {
@@ -1211,10 +1218,10 @@ impl eui::WidgetSurface for Row {
 
 #[cfg(test)]
 mod tests {
-    use eui::{BoundedSemanticsWidget, OverlayWidget, WidgetExt};
     use super::*;
     use cell_id::{IdGenerator, IdGeneratorExt};
     use eui::PointerEventKind;
+    use eui::{BoundedSemanticsWidget, OverlayWidget, WidgetExt};
     pub(super) fn context() -> (BlueprintEditContext, CanvasGeometry) {
         let context = BlueprintEditContext {
             graph: crate::test_support::current_graph(&blueprint_editor::BlueprintEditor::new()),
@@ -1281,7 +1288,10 @@ mod tests {
                 all.contains(&t),
                 !matches!(
                     t,
-                    NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::LibraryCall
+                    NodeTemplate::FunctionEntry
+                        | NodeTemplate::Return
+                        | NodeTemplate::LibraryCall
+                        | NodeTemplate::InputEvent
                 )
             );
         }

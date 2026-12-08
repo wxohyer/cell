@@ -262,7 +262,8 @@ mod formal_context {
         let (context, graph, _) = project.read();
         let before_layout = graph.to_graph_data().unwrap();
         let views = BlueprintViews::new();
-        views.sync_author_snapshot(Arc::new(graph), context, None, "formal source".into());
+        let graph = Arc::new(graph);
+        views.sync_author_snapshot(graph.clone(), context, None, "formal source".into());
         views.set_edit_context(Some(context), false, false);
         let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
         scene.update(SIZE, Default::default());
@@ -272,12 +273,22 @@ mod formal_context {
         scene.update(SIZE, Default::default());
         scene.render(SIZE);
         let history = project.source.history_state().unwrap();
-        click(&views, &mut scene, "布局");
-        click(&views, &mut scene, "取消");
+        assert!(click_menu(
+            &views,
+            &mut scene,
+            node_center(&views, &graph, a),
+            "预览整理整个图"
+        ));
+        click(&views, &mut scene, "取消布局");
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(project.source.history_state().unwrap(), history);
-        click(&views, &mut scene, "布局");
-        click(&views, &mut scene, "确认");
+        assert!(click_menu(
+            &views,
+            &mut scene,
+            node_center(&views, &graph, a),
+            "预览整理整个图"
+        ));
+        click(&views, &mut scene, "确认布局");
         let action = views.take_edit_actions().pop().unwrap();
         project.apply(action);
         let after_layout = project.read().1.to_graph_data().unwrap();
@@ -301,8 +312,12 @@ mod formal_context {
         views.invalidate_changed_views(&mut scene);
         scene.update(SIZE, Default::default());
         scene.render(SIZE);
-        select_group(&views, &mut scene);
-        click(&views, &mut scene, "抽取");
+        assert!(click_menu(
+            &views,
+            &mut scene,
+            grouped_card_center(&views),
+            "抽取函数"
+        ));
         let action = views
             .take_edit_actions()
             .pop()
@@ -410,32 +425,83 @@ fn control(widget: &dyn Widget, text: &str) -> Option<Rect> {
     });
     result
 }
+fn click_point(
+    views: &BlueprintViews,
+    scene: &mut eui::UiScene,
+    point: Vec2,
+    button: PointerButton,
+) {
+    pointer(views, scene, point, button, PointerEventKind::Down);
+    pointer(views, scene, point, button, PointerEventKind::Up);
+}
+
 fn click(views: &BlueprintViews, scene: &mut eui::UiScene, text: &str) {
+    views.invalidate_changed_views(scene);
     scene.render(SIZE);
-    let bounds = control(scene.root(), text).expect("reachable retained control");
-    let point = (bounds.min + bounds.max) * 0.5;
-    pointer(
+    let bounds =
+        control(scene.root(), text).unwrap_or_else(|| panic!("reachable retained control {text}"));
+    click_point(
         views,
         scene,
-        point,
+        (bounds.min + bounds.max) * 0.5,
         PointerButton::Primary,
-        PointerEventKind::Down,
-    );
-    pointer(
-        views,
-        scene,
-        point,
-        PointerButton::Primary,
-        PointerEventKind::Up,
     );
 }
 
+fn menu_item(widget: &dyn Widget, label: &str) -> Option<(Rect, bool)> {
+    if let Some(menu) = widget.as_any().downcast_ref::<eui::ContextMenu>()
+        && menu.is_visible()
+    {
+        return menu.items().iter().enumerate().find_map(|(index, item)| {
+            (item.label == label)
+                .then(|| Some((menu.item_bounds(index)?, item.enabled)))
+                .flatten()
+        });
+    }
+    let mut result = None;
+    widget.visit_children(&mut |child| {
+        if result.is_none() {
+            result = menu_item(child, label);
+        }
+    });
+    result
+}
+
+fn click_menu(views: &BlueprintViews, scene: &mut eui::UiScene, target: Vec2, label: &str) -> bool {
+    click_point(views, scene, target, PointerButton::Secondary);
+    scene.render(SIZE);
+    let (bounds, enabled) =
+        menu_item(scene.root(), label).unwrap_or_else(|| panic!("reachable menu item {label}"));
+    click_point(
+        views,
+        scene,
+        (bounds.min + bounds.max) * 0.5,
+        PointerButton::Primary,
+    );
+    enabled
+}
+
+fn graph_point(views: &BlueprintViews, position: Vec2) -> Vec2 {
+    let geometry = views.canvas_geometry().unwrap();
+    geometry.origin + position * geometry.scale
+}
+
+fn node_center(views: &BlueprintViews, source: &BlueprintEditor, id: NodeId) -> Vec2 {
+    let node = source.node(id).unwrap();
+    graph_point(views, node.position + node.size * 0.5)
+}
+
 #[test]
-fn actual_align_button_queues_one_typed_operation_without_writing_author_data() {
+fn actual_align_menu_queues_one_typed_operation_without_writing_author_data() {
     let (doc, nodes) = document();
     let before = doc.to_graph_data().unwrap();
-    let (views, mut scene, _) = fixture(doc, &nodes);
-    click(&views, &mut scene, "对齐");
+    let (views, mut scene, source) = fixture(doc, &nodes);
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "左对齐"
+    ));
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert_eq!(
@@ -453,15 +519,25 @@ fn actual_align_button_queues_one_typed_operation_without_writing_author_data() 
 #[test]
 fn actual_layout_buttons_preview_cancel_and_confirm_one_command() {
     let (doc, nodes) = document();
-    let (views, mut scene, _) = fixture(doc, &nodes);
-    click(&views, &mut scene, "布局");
+    let (views, mut scene, source) = fixture(doc, &nodes);
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "预览整理选区"
+    ));
     assert!(views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
-    click(&views, &mut scene, "取消");
+    click(&views, &mut scene, "取消布局");
     assert!(!views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
-    click(&views, &mut scene, "布局");
-    click(&views, &mut scene, "确认");
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "预览整理选区"
+    ));
+    click(&views, &mut scene, "确认布局");
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert!(matches!(
@@ -664,10 +740,15 @@ fn actual_wire_double_click_adds_route_and_route_handle_drag_commits_once() {
 }
 
 #[test]
-fn actual_extraction_button_emits_shared_contract() {
+fn actual_extraction_menu_emits_shared_contract() {
     let (doc, nodes) = document();
-    let (views, mut scene, _) = fixture(doc, &nodes);
-    click(&views, &mut scene, "抽取");
+    let (views, mut scene, source) = fixture(doc, &nodes);
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "抽取函数"
+    ));
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert!(
@@ -699,44 +780,21 @@ fn grouped_document() -> (
     (doc, nodes, id)
 }
 
-fn select_group(views: &BlueprintViews, scene: &mut eui::UiScene) {
-    let geometry = views.canvas_geometry().unwrap();
-    let point = geometry.origin + Vec2::new(90., 110.) * geometry.scale;
-    pointer(
-        views,
-        scene,
-        point,
-        PointerButton::Primary,
-        PointerEventKind::Down,
-    );
-    pointer(
-        views,
-        scene,
-        point,
-        PointerButton::Primary,
-        PointerEventKind::Up,
-    );
-    scene.render(SIZE);
+fn grouped_card_center(views: &BlueprintViews) -> Vec2 {
+    graph_point(views, Vec2::new(90., 110.))
 }
 
 #[test]
-fn selected_group_extract_button_uses_real_members_without_reselection() {
+fn selected_group_extract_menu_uses_real_members_without_reselection() {
     let (doc, nodes, _) = grouped_document();
     let (views, mut scene, source) = fixture(doc, &[]);
     let before = source.to_graph_data().unwrap();
-    select_group(&views, &mut scene);
-    let mut enabled = None;
-    fn find(widget: &dyn Widget, enabled: &mut Option<bool>) {
-        if let Some(button) = widget.as_any().downcast_ref::<eui::Button>()
-            && button.label() == "抽取"
-        {
-            *enabled = Some(button.is_enabled());
-        }
-        widget.visit_children(&mut |child| find(child, enabled));
-    }
-    find(scene.root(), &mut enabled);
-    assert_eq!(enabled, Some(true));
-    click(&views, &mut scene, "抽取");
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        grouped_card_center(&views),
+        "抽取函数"
+    ));
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     assert!(
@@ -755,14 +813,24 @@ fn active_group_empty_selection_layout_has_draft_cancel_and_scoped_confirmation(
     scene.update(SIZE, Default::default());
     scene.render(SIZE);
     let before = source.to_graph_data().unwrap();
-    click(&views, &mut scene, "布局");
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "预览整理整个图"
+    ));
     assert!(views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
-    click(&views, &mut scene, "取消");
+    click(&views, &mut scene, "取消布局");
     assert!(!views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
-    click(&views, &mut scene, "布局");
-    click(&views, &mut scene, "确认");
+    assert!(click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "预览整理整个图"
+    ));
+    click(&views, &mut scene, "确认布局");
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     let BlueprintEditKind::Organize { operation } = &edits[0].kind else {
@@ -807,11 +875,17 @@ fn group_layout_revision_change_and_leave_retire_old_preview() {
 #[test]
 fn readonly_controls_cannot_queue_author_edits() {
     let (doc, nodes) = document();
-    let (views, mut scene, _) = fixture(doc, &nodes);
+    let (views, mut scene, source) = fixture(doc, &nodes);
     let context = views.canvas_geometry().unwrap().context;
     views.set_edit_context(Some(context), true, false);
     views.invalidate_changed_views(&mut scene);
-    click(&views, &mut scene, "对齐");
+    scene.render(SIZE);
+    assert!(!click_menu(
+        &views,
+        &mut scene,
+        node_center(&views, &source, nodes[0]),
+        "左对齐"
+    ));
     assert!(views.take_edit_actions().is_empty());
 }
 
@@ -917,7 +991,11 @@ fn actual_named_tunnel_references_the_original_real_connection() {
         PointerButton::Primary,
         PointerEventKind::Up,
     );
-    click(&views, &mut scene, "命名");
+    assert!(click_menu(&views, &mut scene, point, "命名连线"));
+    assert!(views.has_unconfirmed_draft(&scene));
+    assert!(views.take_edit_actions().is_empty());
+    properties::replace_field(&views, &mut scene, "", "Signal");
+    click(&views, &mut scene, "确认属性");
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
     let BlueprintEditKind::Organize {
@@ -926,7 +1004,7 @@ fn actual_named_tunnel_references_the_original_real_connection() {
     else {
         panic!("named route required")
     };
-    assert!(route.name.is_some());
+    assert_eq!(route.name.as_deref(), Some("Signal"));
     assert_eq!(route.connection.from_node, edge.from_node);
     assert_eq!(route.connection.to_node, edge.to_node);
     assert_eq!(source.connections.len(), 1);

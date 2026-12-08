@@ -310,6 +310,7 @@ fn signature_fields<'a>(
     }
     let mut result = SignatureRecipe::new();
     match node.property {
+        NodeProperty::FlowOutputs(layout) => return flow_output_signature(node.template, layout),
         NodeProperty::LibraryCall(property) => {
             result.validate_library(property);
             if property.is_unselected() {
@@ -687,6 +688,21 @@ fn signature_fields<'a>(
     }
     Ok(result)
 }
+/// 控制流的固定输入与可编辑输出共享一份签名。生成引脚时校验标签、键和预算。
+pub fn flow_output_signature(
+    template: NodeTemplate,
+    layout: &FlowOutputLayout,
+) -> Result<SignatureRecipe<'_>, DefinitionError> {
+    if !template.has_editable_flow_outputs() {
+        return Err(DefinitionError::InvalidDeclaration(
+            "node template does not support editable flow outputs".into(),
+        ));
+    }
+    let mut recipe = SignatureRecipe::new();
+    recipe.extend(SignatureFragment::FlowOutputs { template, layout });
+    Ok(recipe)
+}
+
 pub(crate) fn conversion_signature_recipe(
     ty: PinType,
 ) -> Result<SignatureRecipe<'static>, DefinitionError> {

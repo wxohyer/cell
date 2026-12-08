@@ -2,8 +2,8 @@
 use crate::*;
 use blueprint::{
     CompiledEntry, CompiledHandler, CompiledProgram, CompiledPublicImplementation,
-    CompiledPublicInterface, EntryKey, EntryPort, Graph, HostOperationSpec, Node, NodeKind,
-    SourceLocation, SourceOwner, Value, ValueType,
+    CompiledPublicInterface, DebugSourceKind, EntryKey, EntryPort, Graph, HostOperationSpec, Node,
+    NodeKind, SourceLocation, SourceMap, SourceOwner, Value, ValueType,
 };
 use blueprint_definition::{FunctionPurity, InterfaceVisibility};
 use std::{
@@ -15,7 +15,7 @@ mod trial;
 pub use host_signature_types::{
     host_signature_for_operation, host_signatures_for_definition, host_signatures_with_context,
 };
-pub use trial::trial_definition;
+pub use trial::{graph_run_definition, trial_definition};
 struct HostEventParameterRule {
     name: &'static str,
     data_type: PinType,
@@ -48,6 +48,20 @@ fn validate_host_event_rule(
     event: &EventDeclaration,
     required_bindings: &BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
 ) -> Result<(), ProgramCompileError> {
+    if handler
+        .host_event
+        .starts_with(blueprint_definition::BlueprintInputEvent::HOST_PREFIX)
+    {
+        if !matches!(module, CompileModuleKind::Blueprint { .. })
+            || blueprint_definition::BlueprintInputEvent::from_host_event(&handler.host_event)
+                .is_none()
+            || handler.target.is_some()
+            || !event.parameters.is_empty()
+        {
+            return Err(error("invalid standalone Blueprint input event contract"));
+        }
+        return Ok(());
+    }
     let Some(rule) = HOST_EVENT_RULES
         .iter()
         .find(|rule| rule.host_event == handler.host_event)
@@ -300,6 +314,29 @@ fn entry_ports(
 fn runtime_id(id: NodeId) -> String {
     format!("editor_{id}")
 }
+fn input_event_entry_id(id: NodeId, phase: BlueprintInputPhase) -> String {
+    match phase {
+        BlueprintInputPhase::Pressed => runtime_id(id),
+        BlueprintInputPhase::Released => format!("{}_released", runtime_id(id)),
+    }
+}
+fn input_event_output(
+    id: NodeId,
+    pin: &str,
+) -> Result<(String, &'static str), ProgramCompileError> {
+    Ok(match pin {
+        "pressed" => (
+            input_event_entry_id(id, BlueprintInputPhase::Pressed),
+            "then",
+        ),
+        "released" => (
+            input_event_entry_id(id, BlueprintInputPhase::Released),
+            "then",
+        ),
+        "key" => (format!("{}_key", runtime_id(id)), "out"),
+        _ => return Err(error("unrecognized Input Event output")),
+    })
+}
 fn location(
     owner: SourceOwner,
     graph: GraphId,
@@ -318,6 +355,49 @@ fn location(
         },
     }
 }
+
+fn lower_input_event(
+    runtime: &mut Graph,
+    sources: &mut SourceMap,
+    owner: SourceOwner,
+    graph: GraphId,
+    node: &NodeData,
+    input: BlueprintInput,
+) -> Result<(), ProgramCompileError> {
+    for index in 0..node.pin_count() {
+        let pin = node.pin(index).unwrap();
+        let (id, port) = input_event_output(node.id, &pin.id)?;
+        let (kind, debug_source, source_pin) = if pin.data_type == PinType::Flow {
+            (NodeKind::BeginPlay, DebugSourceKind::Authored, None)
+        } else {
+            // Both phases match the same concrete key, so they share an implicit
+            // parameter while preserving the existing parameterless host ABI.
+            (
+                NodeKind::Const {
+                    value: Value::Name(input.id().into()),
+                },
+                DebugSourceKind::ParameterBinding,
+                Some(index),
+            )
+        };
+        let mut compiled = Node::new(&id, kind);
+        compiled.label = Some(node.title.clone());
+        runtime.add_node(compiled);
+        sources
+            .debug_sources
+            .insert((graph, id.clone()), debug_source);
+        sources.nodes.insert(
+            (graph, id.clone()),
+            location(owner, graph, node, source_pin),
+        );
+        sources.pins.insert(
+            (graph, id, port.into()),
+            location(owner, graph, node, Some(index)),
+        );
+    }
+    Ok(())
+}
+
 type RuntimePortTypes = BTreeMap<String, ValueType>;
 
 fn port_maps(
@@ -1031,6 +1111,16 @@ fn stage2_lower_graphs(
     let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
         crate::typed_compiler::resolve_author_type_with_context(context, ty)
     };
+    // Definition validation requires the two phases of each Input Event to share one chord.
+    let input_keys = definition
+        .handlers
+        .iter()
+        .filter_map(|handler| {
+            let binding = BlueprintInputEvent::from_host_event(&handler.host_event)?;
+            (binding.phase == BlueprintInputPhase::Pressed)
+                .then_some(((handler.graph, handler.entry), binding.input))
+        })
+        .collect::<BTreeMap<_, _>>();
     for graph in &definition.graphs {
         let mut runtime = Graph::new();
         let nodes: BTreeMap<_, _> = graph.data.nodes.iter().map(|n| (n.id, n)).collect();
@@ -1044,6 +1134,25 @@ fn stage2_lower_graphs(
             .map(|(edge, _, _)| (edge.to_node, edge.to_pin))
             .collect();
         for node in graph.data.nodes.iter().filter(|n| n.enabled) {
+            if node.template == NodeTemplate::InputEvent {
+                let key =
+                    input_keys
+                        .get(&(graph.id, node.id))
+                        .ok_or_else(|| ProgramCompileError {
+                            graph: Some(graph.id),
+                            node: Some(node.id),
+                            message: "Input Event lacks a valid Pressed binding".into(),
+                        })?;
+                lower_input_event(
+                    &mut runtime,
+                    &mut program.sources,
+                    owner,
+                    graph.id,
+                    node,
+                    *key,
+                )?;
+                continue;
+            }
             if matches!(node.property,NodeProperty::Binding(Some(id)) if !program.required_bindings.contains_key(&id))
             {
                 return Err(error("node binding is unresolved"));
@@ -1287,7 +1396,21 @@ fn stage2_lower_graphs(
                     ("a".into(), Value::Str(String::new())),
                     ("b".into(), Value::Str(String::new())),
                 ],
-                _ => Vec::new(),
+                _ => {
+                    let mut defaults = Vec::new();
+                    for index in 0..node.pin_count() {
+                        let pin = node.pin(index).unwrap();
+                        if pin.direction == PinDirection::Input
+                            && let Some(value) = node.template.flow_input_default(&pin.id)
+                        {
+                            let value = crate::typed_compiler::compile_author_value_with_context(
+                                definition, context, &program.types, &value, pin.data_type,
+                            )?;
+                            defaults.push((pin.id.to_string(), value));
+                        }
+                    }
+                    defaults
+                }
             };
             for (key, value) in defaults.drain(..) {
                 let pin_index = (0..node.pin_count()).find(|i| runtime_port(node, *i) == key);
@@ -1330,33 +1453,43 @@ fn stage2_lower_graphs(
                     ),
                 });
             }
-            if from.pin(fi).unwrap().data_type == PinType::Flow {
+            let pin = from.pin(fi).unwrap();
+            let is_flow = pin.data_type == PinType::Flow;
+            let (from_id, from_port) = if from.template == NodeTemplate::InputEvent {
+                let (id, port) = input_event_output(from.id, &pin.id)?;
+                (id, port.to_owned())
+            } else if !is_flow
+                && matches!(
+                    from.template,
+                    NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
+                )
+            {
+                let port = pin
+                    .port
+                    .ok_or_else(|| error("event output lacks a declared port"))?;
+                (
+                    format!("{}_event_{port}", runtime_id(from.id)),
+                    "out".into(),
+                )
+            } else {
+                (runtime_id(from.id), runtime_port(from, fi))
+            };
+            if is_flow {
                 if !flow_sources.insert((from.id, edge.from_pin)) {
                     return Err(error("execution output has multiple targets"));
                 }
+                let target_id = runtime_id(to.id);
+                let target_pin = to.pin(ti).unwrap();
+                // 原有节点只有一个执行入口；多入口指令需要保留目标角色。
+                let target_role = if matches!(runtime.nodes[&target_id].kind, NodeKind::FlowControl(_)) {
+                    target_pin.id.as_ref()
+                } else {
+                    "exec"
+                };
                 runtime
-                    .connect_execution(
-                        &runtime_id(from.id),
-                        &runtime_port(from, fi),
-                        &runtime_id(to.id),
-                    )
+                    .connect_execution_pin(&from_id, &from_port, &target_id, target_role)
                     .map_err(error)?;
             } else {
-                let (from_id, from_port) = if matches!(
-                    from.template,
-                    NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
-                ) {
-                    let port = from
-                        .pin(fi)
-                        .and_then(|pin| pin.port)
-                        .ok_or_else(|| error("event output lacks a declared port"))?;
-                    (
-                        format!("{}_event_{port}", runtime_id(from.id)),
-                        "out".into(),
-                    )
-                } else {
-                    (runtime_id(from.id), runtime_port(from, fi))
-                };
                 runtime
                     .connect(
                         &from_id,
@@ -1427,25 +1560,36 @@ fn stage3_register_entries_and_public_interfaces(
         let graph = definition
             .graph(handler.graph)
             .ok_or_else(|| error("handler references a missing graph"))?;
-        if !graph
+        let node = graph
             .nodes
             .iter()
-            .any(|n| n.id == handler.entry && n.enabled)
-        {
-            return Err(error("event entry is disabled"));
-        }
+            .find(|n| n.id == handler.entry)
+            .ok_or_else(|| error("event entry is missing"))?;
         let event = definition
             .events
             .iter()
             .find(|e| e.id == handler.event)
             .ok_or_else(|| error("handler references an undeclared event"))?;
         validate_host_event_rule(module, handler, event, &program.required_bindings)?;
+        let node_id = if node.template == NodeTemplate::InputEvent {
+            if !node.enabled {
+                continue;
+            }
+            let binding = BlueprintInputEvent::from_host_event(&handler.host_event)
+                .ok_or_else(|| error("invalid Input Event binding"))?;
+            input_event_entry_id(node.id, binding.phase)
+        } else {
+            if !node.enabled {
+                return Err(error("event entry is disabled"));
+            }
+            runtime_id(node.id)
+        };
         let key = EntryKey::Handler(handler.id);
         program.entries.insert(
             key,
             CompiledEntry {
                 graph: handler.graph,
-                node: runtime_id(handler.entry),
+                node: node_id,
                 inputs: entry_ports(&event.parameters, &resolver)?,
                 outputs: Vec::new(),
             },
@@ -1780,6 +1924,7 @@ fn validate_entry_returns(
     program: &CompiledProgram,
     definition: &BlueprintDefinition,
 ) -> Result<(), ProgramCompileError> {
+    let mut fallthrough = BTreeMap::new();
     for (key, entry) in &program.entries {
         let data = definition.graph(entry.graph).unwrap();
         for node in data.nodes.iter().filter(|n| n.enabled) {
@@ -1794,38 +1939,12 @@ fn validate_entry_returns(
             continue;
         }
         let graph = &program.graphs[&entry.graph];
-        let mut stack = vec![entry.node.clone()];
-        let mut seen = BTreeSet::new();
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let node = &graph.nodes[&id];
-            if matches!(node.kind, NodeKind::Return { .. }) {
-                continue;
-            }
-            let outputs: [&str; 2] = ["true", "false"];
-            let expected: Vec<&str> = if matches!(node.kind, NodeKind::Branch) {
-                outputs.to_vec()
-            } else if node.kind.has_execution_output("completed") {
-                let mut branches = vec!["completed"];
-                if node.kind.has_execution_output("failed") {
-                    branches.push("failed");
-                }
-                branches
-            } else if node.kind.has_execution_output("then") {
-                vec!["then"]
-            } else {
-                Vec::new()
-            };
-            if expected.is_empty()
-                || expected
-                    .iter()
-                    .any(|pin| !node.execution_outputs.contains_key(*pin))
-            {
-                return Err(error("exported output path ends without a typed Return"));
-            }
-            stack.extend(node.execution_outputs.values().cloned());
+        if fallthrough
+            .entry(entry.graph)
+            .or_insert_with(|| blueprint::graph::nodes_with_implicit_exit(graph))
+            .contains(entry.node.as_str())
+        {
+            return Err(error("exported output path ends without a typed Return"));
         }
     }
     Ok(())

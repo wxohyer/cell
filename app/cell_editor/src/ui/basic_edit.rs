@@ -1,6 +1,7 @@
 //! Focus-bound basic author operations. Domain writes always use the existing project ports.
 use super::*;
 use crate::hierarchy_views::{HierarchyContext, HierarchyKind};
+use blueprint_editor_frontend::organization_view::visible_node_ids;
 use eui::{
     ClipboardClient, ClipboardCompletion, ClipboardOperation, ClipboardRequest, ClipboardRequestId,
     ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
@@ -776,17 +777,29 @@ impl CellEditor {
             }
             CellEditorCommand::SelectAll => {
                 let keys = match target.kind {
-                    HierarchyKind::Blueprint => self
-                        .project_controller
-                        .blueprint_snapshot()
-                        .map(|s| {
-                            s.document
-                                .nodes
-                                .iter()
-                                .map(|node| node.id.to_string())
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    HierarchyKind::Blueprint => {
+                        let canvas_focused = self
+                            .blueprint_views
+                            .canvas_geometry()
+                            .is_some_and(|geometry| geometry.widget == target.widget);
+                        let scope = self.blueprint_views.organization_scope();
+                        self.project_controller
+                            .blueprint_snapshot()
+                            .map(|s| {
+                                if canvas_focused {
+                                    visible_node_ids(&s.document, scope)
+                                        .map(|id| id.to_string())
+                                        .collect()
+                                } else {
+                                    s.document
+                                        .nodes
+                                        .iter()
+                                        .map(|node| node.id.to_string())
+                                        .collect()
+                                }
+                            })
+                            .unwrap_or_default()
+                    }
                     HierarchyKind::Ui => self
                         .project_controller
                         .ui_snapshot()

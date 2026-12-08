@@ -27,6 +27,7 @@ impl CellEditor {
         self.poll_shared_event_navigation();
         self.poll_blueprint_reference_navigation();
         self.poll_display_panel_preferences();
+        self.poll_workbench_layout();
         self.poll_recovery_prompt();
         self.poll_function_libraries();
         self.poll_behavior_reuse();
@@ -40,18 +41,15 @@ impl CellEditor {
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
-        let run_view_visible = self.ui_behavior_test_view_visible()
-            && self.application_run_ui.view.is_some_and(|id| {
-                self.declarative
-                    .runtime()
-                    .scene()
-                    .with_widget(id, |w| {
-                        w.visibility().is_visible()
-                            && w.bounds().width() > 0.
-                            && w.bounds().height() > 0.
-                    })
-                    .unwrap_or(false)
-            });
+        let run_view_bounds = self.application_run_ui.view.and_then(|id| {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.visibility().is_visible().then(|| w.bounds()))
+                .flatten()
+                .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
+        });
+        let run_view_visible = self.ui_behavior_test_view_visible() && run_view_bounds.is_some();
         let overlay_keyboard_owned = self.declarative.runtime().scene().overlay_keyboard_owned();
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let retire_scene_input = (!focused && live.window_focused)
@@ -59,6 +57,19 @@ impl CellEditor {
                 || overlay_keyboard_owned;
             live.window_focused = focused;
             live.surface_visible = run_view_visible;
+            if self.application_run_ui.graph_trial_canvas.is_some()
+                && let Some(bounds) = run_view_bounds
+            {
+                live.bounds = bounds;
+            }
+            if !run_view_visible {
+                live.run.blueprint_input_parts().1.retire();
+            }
+            if (retire_scene_input || live.run.session().state() != cell_runtime::RunState::Running)
+                && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas
+            {
+                canvas.pointer_click.cancel();
+            }
             if retire_scene_input {
                 live.host.scene_host.cancel_camera_navigation();
                 live.scene_presentation.retire_input();
@@ -137,6 +148,11 @@ impl CellEditor {
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        if let Some(trial) = &self.application_run_ui.graph_trial_canvas {
+            trial
+                .views
+                .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        }
         self.editor_documents
             .tick_scene_camera_inertia(&self.declarative, delta_seconds);
         let scene_input = crate::editor_input::scene_frame_input(input);
@@ -444,23 +460,76 @@ impl CellEditor {
         if input.cancel_requested() {
             self.sync_blueprint_inspector_group_interaction();
         }
-        let mut frame = if input.pointer_pressed() && self.blueprint_inspector_active() {
-            let inspector = &self.inspector_host.blueprint;
-            let views = &self.blueprint_views;
-            self.declarative
-                .runtime_mut()
-                .update_with_pointer_preparation(
-                    size,
-                    input,
-                    Some(&mut |scene| {
-                        inspector.sync_group_interaction(scene, views);
-                    }),
-                )
-        } else {
-            self.declarative
-                .runtime_mut()
-                .update_with_input(size, input)
+        let blueprint_input_view = self.application_run_ui.view.filter(|_| {
+            self.application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| live.surface_visible && live.run.has_blueprint_input())
+        });
+        let prepare_pointer = input.pointer_pressed() && self.blueprint_inspector_active();
+        let mut graph_trial_focus =
+            self.application_run_ui
+                .graph_trial_canvas
+                .as_mut()
+                .map(|canvas| {
+                    (
+                        &mut canvas.input_focus_generation,
+                        &mut canvas.pointer_click,
+                    )
+                });
+        let run = &self.application_run_ui.shared;
+        let inspector = &self.inspector_host.blueprint;
+        let views = &self.blueprint_views;
+        let mut prepare = |scene: &mut eui::UiScene| {
+            inspector.sync_group_interaction(scene, views);
         };
+        let mut input_error = None;
+        let mut filter = |scene: &mut eui::UiScene, event: &input::UiInputEvent| {
+            let Some(view) = blueprint_input_view else {
+                return false;
+            };
+            let graph_trial_input = graph_trial_focus.as_mut().map(|(previous, pointer_click)| {
+                let current = (scene.focused_widget() == Some(view)
+                    && !scene.overlay_keyboard_owned())
+                .then(|| scene.focus_generation());
+                if previous.is_some()
+                    && **previous != current
+                    && let Some(live) = run.borrow_mut().as_mut()
+                {
+                    live.run.blueprint_input_parts().1.retire();
+                    pointer_click.cancel();
+                }
+                **previous = current;
+                (run, &mut **pointer_click)
+            });
+            match crate::application_run_surface::ApplicationRunSurface::filter_blueprint_input(
+                scene,
+                view,
+                graph_trial_input,
+                event,
+            ) {
+                Ok(consumed) => consumed,
+                Err(error) => {
+                    input_error = Some(error);
+                    false
+                }
+            }
+        };
+        let mut frame = self.declarative.runtime_mut().update_with_input_filter(
+            size,
+            input,
+            prepare_pointer.then_some(&mut prepare),
+            blueprint_input_view.is_some().then_some(&mut filter),
+        );
+        if let Some(error) = input_error {
+            self.show_project_message(
+                "blueprint-run-input",
+                format!("蓝图输入处理失败：{error}"),
+                eui::MessageKind::Error,
+                false,
+            );
+        }
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
             frame.cursor_icon = Some(if cursor_visible {
@@ -636,6 +705,10 @@ impl CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.handle_graph_trial_layout_control(action) {
+                changed = true;
+                continue;
+            }
             if action.source == self.ids.workbench
                 && action.kind == UiActionKind::ViewChanged
                 && let UiActionValue::Text(view) = &action.value
@@ -1362,6 +1435,7 @@ impl CellEditor {
         }
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
+        self.persist_workbench_layout(false);
         self.application_run_ui.library_advance.end_frame();
         FrameOutput::new(mesh, mesh_changed)
     }

@@ -16,6 +16,182 @@ mod tests {
         path
     }
     #[test]
+    fn published_blueprint_input_waits_for_focus_and_preserves_same_frame_edges() {
+        let directory = PathBuf::from("/Volumes/App/codex/key-bp");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("published-player-input.cellapp");
+        std::fs::write(
+            &path,
+            crate::package::tests::native_blueprint_input_fixture(),
+        )
+        .unwrap();
+        let loaded = package::open_file(&path, "", &capabilities()).unwrap();
+        let mut app = PlayerShell::init();
+        app.install_package(&path, loaded).unwrap();
+        let size = Vec2::new(640., 480.);
+        let mut collector = input::UiInputCollector::default();
+        let key = input::UiInputKey::Character("k".into());
+        let deliver = |app: &mut PlayerShell, collector: &mut input::UiInputCollector| {
+            app.update(&collector.next_frame_with_delta(None, 0.), size);
+            app.run.as_ref().unwrap().observe()
+        };
+        collector.focus_lost();
+        collector.key_input(key.clone(), true, false);
+        collector.key_input(key.clone(), false, false);
+        let idle = deliver(&mut app, &mut collector);
+        assert_eq!(idle.state, cell_runtime::RunState::Running);
+        assert_eq!(idle.queued_events, 0);
+
+        collector.focus_gained();
+        collector.key_input(key.clone(), true, false);
+        collector.key_input(key.clone(), true, true);
+        collector.key_input(key.clone(), false, false);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 2);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 0);
+        assert_eq!(
+            app.run.as_mut().unwrap().session_mut().take_completed().len(),
+            2
+        );
+
+        collector.key_input(key.clone(), true, false);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 1);
+        collector.focus_lost();
+        collector.focus_gained();
+        collector.key_input(key.clone(), true, true);
+        collector.key_input(key, false, false);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 0);
+        app.run.as_mut().unwrap().session_mut().take_completed();
+
+        collector.pointer_moved(Vec2::new(320., 240.));
+        collector.middle_button(false);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 0);
+        collector.middle_button(true);
+        collector.pointer_moved(Vec2::new(-1., 240.));
+        collector.middle_button(false);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 1);
+        assert_eq!(deliver(&mut app, &mut collector).queued_events, 0);
+        assert_eq!(
+            app.run.as_mut().unwrap().session_mut().take_completed().len(),
+            1
+        );
+        assert!(app.error.is_none());
+    }
+
+    #[test]
+    fn published_blueprint_input_matches_exact_modifiers_at_each_edge() {
+        use input::UiModifiers;
+
+        let path = std::env::temp_dir().join(format!(
+            "cell-published-modified-input-{}.cellapp",
+            std::process::id(),
+        ));
+        std::fs::write(
+            &path,
+            crate::package::tests::native_blueprint_input_fixture(),
+        )
+        .unwrap();
+        let loaded = package::open_file(&path, "", &capabilities()).unwrap();
+        let mut app = PlayerShell::init();
+        app.install_package(&path, loaded).unwrap();
+        let mut collector = input::UiInputCollector::default();
+        collector.focus_gained();
+        let size = Vec2::new(640., 480.);
+        let mut deliver = |input: &mut input::UiInputCollector, expected| {
+            app.update(&input.next_frame_with_delta(None, 0.), size);
+            assert_eq!(app.run.as_ref().unwrap().observe().queued_events, expected);
+            app.update(&input.next_frame_with_delta(None, 0.), size);
+            assert_eq!(
+                app.run
+                    .as_mut()
+                    .unwrap()
+                    .session_mut()
+                    .take_completed()
+                    .len(),
+                expected
+            );
+            assert!(app.error.is_none());
+        };
+        let key = input::UiInputKey::Character("K".into());
+        let bare = UiModifiers::default();
+        let shift = UiModifiers {
+            shift: true,
+            ..bare
+        };
+        let command_shift = UiModifiers {
+            command: true,
+            ..shift
+        };
+        let control = UiModifiers {
+            control: true,
+            ..bare
+        };
+        let control_alt = UiModifiers {
+            alt: true,
+            ..control
+        };
+        for modifiers in [
+            shift,
+            UiModifiers {
+                command: true,
+                ..bare
+            },
+            UiModifiers {
+                shift: true,
+                ..control
+            },
+            UiModifiers {
+                alt: true,
+                ..command_shift
+            },
+        ] {
+            collector.modifiers_input(modifiers);
+            collector.key_input(key.clone(), true, false);
+            collector.key_input(key.clone(), false, false);
+            deliver(&mut collector, 0);
+        }
+
+        collector.modifiers_input(command_shift);
+        collector.key_input(key.clone(), true, false);
+        collector.key_input(key.clone(), true, true);
+        collector.key_input(key.clone(), false, false);
+        deliver(&mut collector, 2);
+
+        collector.key_input(key.clone(), true, false);
+        collector.modifiers_input(bare);
+        collector.key_input(key.clone(), true, true);
+        collector.key_input(key.clone(), false, false);
+        deliver(&mut collector, 1);
+
+        collector.modifiers_input(command_shift);
+        collector.key_input(key.clone(), true, true);
+        collector.key_input(key.clone(), false, false);
+        deliver(&mut collector, 0);
+        collector.key_input(key.clone(), true, false);
+        collector.key_input(key, false, false);
+        deliver(&mut collector, 2);
+
+        collector.pointer_moved(Vec2::new(320., 240.));
+        collector.modifiers_input(control);
+        collector.middle_button(true);
+        collector.modifiers_input(control_alt);
+        collector.middle_button(false);
+        deliver(&mut collector, 0);
+
+        collector.middle_button(true);
+        collector.modifiers_input(bare);
+        collector.middle_button(false);
+        deliver(&mut collector, 0);
+
+        collector.modifiers_input(control_alt);
+        collector.middle_button(true);
+        collector.pointer_moved(Vec2::new(-1., 240.));
+        collector.middle_button(false);
+        deliver(&mut collector, 1);
+        drop(app);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn font_failure_stops_real_run_revokes_installation_and_offers_only_one_input_free_status() {
         let path = artifact(false, "font-failure");
         let package = package::open_file(&path, "", &capabilities()).unwrap();

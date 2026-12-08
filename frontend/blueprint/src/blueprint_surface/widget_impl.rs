@@ -21,6 +21,9 @@ impl Widget for View {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.organization_layout_pending() {
+            return eui::WidgetInvalidation::Layout;
+        }
         let dirty = self.dirty
             || self.painted.get() != self.state.borrow().epoch
             || (matches!(self.kind, Kind::Canvas)
@@ -134,6 +137,7 @@ impl Widget for View {
                             selection,
                             scale,
                             self.wire_preview(d),
+                            s.input_event_icons(),
                         )
                     {
                         self.cache_presented.set(true);
@@ -233,6 +237,18 @@ impl Widget for View {
                     }
                     self.draw_organization_groups(r, d, origin, scale);
                     // 动态调试绘制不进入 NodeSlice 或平移/移动 Mesh。
+                    if let Some(node) = s.debug.last_executed.and_then(|id| d.node(id))
+                        && crate::organization_view::node_visible(d, s.group_scope, node.id)
+                    {
+                        let rect = self.node_rect(node, origin, scale);
+                        if rects_overlap(rect, self.bounds) {
+                            r.draw_rect(
+                                rect,
+                                None,
+                                Some(stroke(Color32::from_rgb(94, 226, 168), 2.)),
+                            );
+                        }
+                    }
                     for marker in s.debug.markers.values() {
                         let Some(node) = d.node(marker.node) else {
                             continue;
@@ -398,15 +414,6 @@ impl Widget for View {
                 r.draw_icon(&icon, rect, tint);
             }
         } else {
-            r.draw_rect(
-                Rect::from_min_max(
-                    self.bounds.min,
-                    self.bounds.min
-                        + Vec2::new(self.bounds.width(), self.organization_controls.height()),
-                ),
-                Some(Color32::from_rgba_unmultiplied(24, 30, 37, 235)),
-                None,
-            );
             self.organization_controls.render(r);
             self.draw_organization_properties_controls(r);
         }
@@ -504,6 +511,9 @@ impl Widget for View {
             ctx.release_pointer();
         }
         let was_gesture = self.gesture.is_some();
+        if self.organization_layout_pending() {
+            ctx.request_layout();
+        }
         self.cancel_stale();
         if self.node_search.visible() && ctx.target() != self.id {
             return;
@@ -622,12 +632,24 @@ impl Widget for View {
             return;
         };
         if editor_input::is_key_event(event) {
+            if matches!(self.kind, Kind::Canvas)
+                && self.state.borrow().organization_layout.is_some()
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
+            {
+                let mut state = self.state.borrow_mut();
+                if state.operation_reason("blueprint.organize").is_none() {
+                    state.confirm_layout_preview();
+                }
+                ctx.request_layout();
+                ctx.stop_propagation();
+                return;
+            }
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 ctx.set_cursor_icon(eui::CursorIcon::Default);
                 self.cancel_pointer_intents(true);
                 self.cancel_organization_point();
                 self.cancel_organization_region(false);
-                self.state.borrow_mut().organization_layout = None;
+                self.state.borrow_mut().cancel_layout_preview();
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -749,7 +771,11 @@ impl Widget for View {
                 })
                 .filter(|node| {
                     self.state.borrow().debug.context.is_some()
-                        || node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        || matches!(
+                            node.template,
+                            blueprint_editor::NodeTemplate::BeginPlay
+                                | blueprint_editor::NodeTemplate::InputEvent
+                        )
                         || (node.template == blueprint_editor::NodeTemplate::GetBinding
                             && self.state.borrow().widget_reference_context
                                 == self.state.borrow().context
@@ -769,11 +795,7 @@ impl Widget for View {
                 return;
             }
             if self.blank_canvas_point(&document, position)
-                && self
-                    .state
-                    .borrow()
-                    .operation_reason("blueprint.node_create")
-                    .is_some()
+                && !self.state.borrow().can_open_node_search()
             {
                 self.blocked_search_secondary = Some(position);
                 self.organization_secondary_start = None;
@@ -800,9 +822,7 @@ impl Widget for View {
                     self.blocked_search_secondary = None;
                     self.drag = None;
                     ctx.release_pointer();
-                    self.state
-                        .borrow_mut()
-                        .deny_operation("blueprint.node_create");
+                    self.state.borrow_mut().deny_operation(NODE_CREATE);
                     ctx.request_paint();
                     ctx.stop_propagation();
                     return;
@@ -1376,27 +1396,27 @@ impl Widget for View {
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
             focus_policy: eui::FocusPolicy::Strong,
-            escape_cancels_pointer_capture: matches!(
-                self.gesture,
-                Some(Gesture::Node { .. } | Gesture::Wire { .. })
-            ) || self
-                .deferred_drag
-                .as_ref()
-                .is_some_and(|drag| !drag.released),
+            escape_cancels_pointer_capture: self.marquee.is_some()
+                || matches!(
+                    self.gesture,
+                    Some(Gesture::Node { .. } | Gesture::Wire { .. })
+                )
+                || self
+                    .deferred_drag
+                    .as_ref()
+                    .is_some_and(|drag| !drag.released),
             layout_support: eui::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.node_search.visible()
-            || self.released_fusion.is_some()
-            || self.pin_hover.needs_frame()
-            || (matches!(self.kind, Kind::Canvas)
-                && self
-                    .state
-                    .borrow()
-                    .requested_zoom
-                    .is_some_and(|request| request.geometry.widget == self.id))
-    
-},
+                self.node_search.visible()
+                    || self.released_fusion.is_some()
+                    || self.pin_hover.needs_frame()
+                    || (matches!(self.kind, Kind::Canvas)
+                        && self
+                            .state
+                            .borrow()
+                            .requested_zoom
+                            .is_some_and(|request| request.geometry.widget == self.id))
+            },
             ..eui::WidgetPolicy::DEFAULT
         }
     }
@@ -1413,4 +1433,3 @@ impl Widget for View {
         Some(self)
     }
 }
-

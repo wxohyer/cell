@@ -3,6 +3,8 @@ use crate::{DebugInstallIdentity, Graph, Node, NodeKind};
 use blueprint_definition::{DefinitionId, EventId, GraphId, HandlerId, PortId, VariableId};
 use cell_id::IdGenerator;
 use std::collections::{BTreeMap, HashMap};
+#[path = "invocation_flow_tests.rs"]
+mod flow_tests;
 #[path = "invocation_function_tests.rs"]
 mod function_tests;
 #[path = "invocation_public_sync_tests.rs"]

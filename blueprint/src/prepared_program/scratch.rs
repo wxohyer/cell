@@ -226,7 +226,25 @@ impl Scan {
             for target in node.execution_outputs.values() {
                 self.text(target)?;
             }
+            self.rows::<(&str, &str)>(node.execution_input_pins.len())?;
+            for (source, target) in &node.execution_input_pins {
+                self.text(source)?;
+                self.text(target)?;
+            }
             match &node.kind {
+                NodeKind::FlowControl(crate::FlowControl::SwitchOnString { cases, .. }) => {
+                    self.rows::<(&str, &str)>(cases.len())?;
+                    for (role, label) in cases {
+                        self.text(role)?;
+                        self.text(label)?;
+                    }
+                }
+                NodeKind::FlowControl(crate::FlowControl::SwitchOnInt { cases, .. }
+                    | crate::FlowControl::Sequence { outputs: cases }
+                    | crate::FlowControl::MultiGate { outputs: cases }) => {
+                    self.rows::<&str>(cases.len())?;
+                    for role in cases { self.text(role)?; }
+                }
                 NodeKind::Const { value } => self.value(value)?,
                 NodeKind::Input { name, .. }
                 | NodeKind::Output { name, .. }

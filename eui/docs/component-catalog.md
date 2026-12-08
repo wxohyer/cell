@@ -61,7 +61,7 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 | 单／多行编辑、选择、IME、密码、装饰、清除和计数 | [TextInput](../src/widgets/text_input.rs) | `TextInput`；Text | [TextInput](text-input.md)、[文本编辑](text-editing.md) |
 | 数字文本、按钮步进与拖动；编辑生命周期 | [InputNumber](../src/widgets/input_number.rs) | `InputNumber`；Value | [InputNumber](input-number.md) |
 | 标量或 typed 双端区间；刻度、反向、纵向、完成／取消 | [Slider](../src/widgets/slider.rs) | `Slider`；Value；双端区间使用 typed Host API | [Slider](slider.md) |
-| 稳定 value 单值选择；搜索、清除和禁用项 | [Select](../src/widgets/select.rs)、SelectOption | `Select`；Text（option value）；Option 为数据 | [Select](components.md#select) |
+| 稳定 value 单值选择；折叠分组、搜索、清除和禁用项 | [Select](../src/widgets/select.rs)、SelectOption、SelectGroup | `Select`；Text（option value）；Option 为数据 | [Select](components.md#select) |
 | 自由文本与受控候选；允许任意输入值 | [AutoComplete](../src/widgets/auto_complete.rs)、AutoCompleteOption | `AutoComplete`；Text；Option 为数据 | [AutoComplete](components.md#autocomplete) |
 | 单日期输入、年月导航、范围与可选确认 | [DatePicker](../src/widgets/date_picker.rs)、DateValue | `DatePicker`；Text | [DatePicker](date-picker.md) |
 | 单时间输入、候选列、禁用规则、草稿确认／取消 | [TimePicker](../src/widgets/time_picker.rs)、TimeValue | `TimePicker`；Text（完整 HH:mm:ss，与显示分离） | [TimePicker](time-picker.md) |

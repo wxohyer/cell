@@ -110,10 +110,13 @@ impl Working {
                         .visit_parameter_event_sources(graph, *port, |event| visit(event))
                 })
             }
-            _ => cache.with_current_source_visit(graph, node.id, None, |visit| {
-                self.current_members
-                    .visit_entry_event_sources(graph, node.id, |event| visit(event))
-            }),
+            _ if node.template == NodeTemplate::BeginPlay => {
+                cache.with_current_source_visit(graph, node.id, None, |visit| {
+                    self.current_members
+                        .visit_entry_event_sources(graph, node.id, |event| visit(event))
+                })
+            }
+            _ => cache.with_current_source_visit(graph, node.id, None, |_| Ok(())),
         }
     }
     pub(super) fn common_row(

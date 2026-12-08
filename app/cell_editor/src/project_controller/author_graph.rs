@@ -15,6 +15,35 @@ pub(super) struct AuthorGraphProjection {
 fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "owner graph projection", message)
 }
+const MISSING_ATTACHMENT: &str = "owner graph missing attachment";
+
+pub(super) fn is_missing_owner_attachment(error: &ProjectSessionPortError) -> bool {
+    error.code() == ProjectSessionErrorCode::Unsupported && error.operation() == MISSING_ATTACHMENT
+}
+
+fn inline_owner_definition<R, L>(
+    attachment: Option<&blueprint_editor::BehaviorAttachment<R, L>>,
+    requested: Option<GraphTarget>,
+) -> Result<&BlueprintDefinition, ProjectSessionPortError> {
+    let attachment = attachment.ok_or_else(|| {
+        ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            MISSING_ATTACHMENT,
+            "所属资源尚未创建蓝图",
+        )
+    })?;
+    attachment.inline_definition().ok_or_else(|| {
+        error(
+            if requested.is_some() {
+                ProjectSessionErrorCode::InvalidTarget
+            } else {
+                ProjectSessionErrorCode::Unsupported
+            },
+            "共享图请打开其 Blueprint Library；宿主仅编辑实例绑定",
+        )
+    })
+}
+
 pub(super) fn decode_owner_graph(
     domain: &str,
     bytes: &[u8],
@@ -58,20 +87,7 @@ pub(super) fn decode_owner_graph(
             let document = ui_editor::UiProjectAdapter::new()
                 .decode_layout(bytes)
                 .map_err(invalid)?;
-            let definition = document
-                .attachment
-                .as_ref()
-                .and_then(|a| a.inline_definition())
-                .ok_or_else(|| {
-                    error(
-                        if requested.is_some() {
-                            ProjectSessionErrorCode::InvalidTarget
-                        } else {
-                            ProjectSessionErrorCode::Unsupported
-                        },
-                        "UI 没有内联定义；共享图请打开其 Blueprint Library",
-                    )
-                })?;
+            let definition = inline_owner_definition(document.attachment.as_ref(), requested)?;
             let mut projection = project_definition(definition, requested)?;
             projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
             projection.library_bindings =
@@ -82,20 +98,7 @@ pub(super) fn decode_owner_graph(
             let document = scene_editor::SceneProjectAdapter::new()
                 .decode(bytes)
                 .map_err(invalid)?;
-            let definition = document
-                .attachment
-                .as_ref()
-                .and_then(|a| a.inline_definition())
-                .ok_or_else(|| {
-                    error(
-                        if requested.is_some() {
-                            ProjectSessionErrorCode::InvalidTarget
-                        } else {
-                            ProjectSessionErrorCode::Unsupported
-                        },
-                        "Scene 没有内联定义；共享图请打开其 Blueprint Library",
-                    )
-                })?;
+            let definition = inline_owner_definition(document.attachment.as_ref(), requested)?;
             let requested = requested.or_else(|| {
                 definition
                     .handlers
@@ -116,21 +119,8 @@ pub(super) fn decode_owner_graph(
             let document = scene_editor::PrefabProjectAdapter::new()
                 .decode(bytes)
                 .map_err(invalid)?;
-            let definition = document
-                .scene
-                .attachment
-                .as_ref()
-                .and_then(|a| a.inline_definition())
-                .ok_or_else(|| {
-                    error(
-                        if requested.is_some() {
-                            ProjectSessionErrorCode::InvalidTarget
-                        } else {
-                            ProjectSessionErrorCode::Unsupported
-                        },
-                        "Prefab 没有内联定义；共享图请打开其 Blueprint Library",
-                    )
-                })?;
+            let definition =
+                inline_owner_definition(document.scene.attachment.as_ref(), requested)?;
             let requested = requested.or_else(|| {
                 definition
                     .handlers
@@ -462,6 +452,40 @@ mod reuse_projection_tests {
                 .public_ui_imports
                 .contains(&import)
         );
+    }
+
+    #[test]
+    fn owned_ui_discovery_only_marks_absent_attachments_for_creation() {
+        let asset: db::AssetId = cell_id::SystemIdGenerator.generate();
+        let library: db::AssetId = cell_id::SystemIdGenerator.generate();
+        let adapter = ui_editor::UiProjectAdapter::new();
+        let mut layout = adapter
+            .decode_layout(&adapter.create_document(asset).unwrap())
+            .unwrap();
+        let inline = adapter.encode_layout(&layout).unwrap();
+        let graph = decode_owner_graph("cell.ui", &inline, None).unwrap().graph;
+        let attachment = layout.attachment.as_mut().unwrap();
+        attachment.source = blueprint_editor::BehaviorSource::Shared {
+            resource: cell_project::ProjectDomainAssetReference {
+                asset: library,
+                expected_kind: Some(blueprint_editor::library_document::library_asset_kind()),
+                pinned_revision: None,
+            },
+            definition: attachment.source.definition_id(),
+        };
+        let shared = adapter.encode_layout(&layout).unwrap();
+        let shared_error = decode_owner_graph("cell.ui", &shared, None).err().unwrap();
+        assert_eq!(shared_error.code(), ProjectSessionErrorCode::Unsupported);
+        assert!(!is_missing_owner_attachment(&shared_error));
+
+        layout.attachment = None;
+        let absent = adapter.encode_layout(&layout).unwrap();
+        for requested in [None, Some(graph)] {
+            let missing = decode_owner_graph("cell.ui", &absent, requested)
+                .err()
+                .unwrap();
+            assert!(is_missing_owner_attachment(&missing));
+        }
     }
 
     #[test]

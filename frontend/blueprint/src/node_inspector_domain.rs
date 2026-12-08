@@ -4,6 +4,7 @@ use super::{
     InspectorEditability, NodeId, State,
 };
 use blueprint_editor::inspector_schema::{self, FieldSpec};
+use blueprint_editor::{BlueprintInputEvent, GraphTarget, NodeTemplate};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -34,6 +35,7 @@ pub(crate) struct NodeInspectorCursor {
     view: u64,
     metadata: u64,
     projection: u64,
+    key_event: Option<BlueprintInputEvent>,
 }
 
 /// 独立于字段结构的选择、命令准入和待确认反馈。写入需要原编辑租约。
@@ -42,6 +44,7 @@ pub(crate) struct NodeInspectorFrame {
     pub context: BlueprintEditContext,
     pub node: NodeId,
     pub type_title: &'static str,
+    pub title_icon: Option<eui::IconRef>,
     pub editability: InspectorEditability,
     pub pending: Option<(Field, String)>,
 }
@@ -126,6 +129,12 @@ impl NodeInspectorProjection {
 }
 
 impl State {
+    fn inspector_key_event(&self, node: &BlueprintNode) -> Option<BlueprintInputEvent> {
+        let metadata = self.qualified_inspector_metadata()?;
+        let GraphTarget::Definition { graph, .. } = metadata.context.graph;
+        BlueprintInputEvent::for_entry(&metadata.definition, graph, node.id)
+    }
+
     pub(super) fn note_inspector_document_change(
         &mut self,
         next: Option<&BlueprintEditor>,
@@ -156,10 +165,22 @@ impl BlueprintViews {
     pub(crate) fn node_inspector_frame(&self) -> Option<NodeInspectorFrame> {
         let state = self.state.borrow();
         let (context, node) = state.qualified_inspector_target()?;
+        let key_event = state.inspector_key_event(node);
         Some(NodeInspectorFrame {
             context,
             node: node.id,
-            type_title: node.template.title(),
+            type_title: if key_event.is_some() {
+                "InputEvent"
+            } else {
+                node.template.title()
+            },
+            title_icon: key_event
+                .map(|event| super::blueprint_views::input_device_icon(event.input))
+                .or_else(|| {
+                    (node.template == NodeTemplate::InputEvent)
+                        .then_some(cell_icons::builtin::editor::INPUT_KEYBOARD)
+                })
+                .or_else(|| crate::blueprint_paint::flow_control_icon(node.template)),
             editability: state.inspector_editability(context, node.id),
             pending: state
                 .pending_field
@@ -182,13 +203,16 @@ impl BlueprintViews {
             view: state.field_view_generation,
             projection: state.node_inspector.generation,
             metadata: state.inspector_metadata_epoch,
+            key_event: state.inspector_key_event(node),
         };
         let previous = previous.filter(|old| {
             old.owner.ptr_eq(&cursor.owner)
                 && old.node == cursor.node
                 && old.view == cursor.view
                 && old.context.same_graph(context)
-                && (old.metadata == cursor.metadata || !node.template.requires_definition_context())
+                && old.key_event == cursor.key_event
+                && (old.metadata == cursor.metadata
+                    || old.key_event.is_none() && !node.template.requires_definition_context())
         });
         let change = match previous {
             Some(old) if old.projection == cursor.projection => NodeInspectorChange::Context,

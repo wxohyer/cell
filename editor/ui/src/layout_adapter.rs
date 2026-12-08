@@ -362,7 +362,13 @@ impl UiProjectAdapter {
         // runtime composition used by the editor preview and UE-style widget roots.
         let mut root = UiLayoutNode::new_with_id("OverlayPanel", Self::initial_root(asset));
         root.name = "root".into();
-        let document = LayoutDocument::new("UI Document", root);
+        let mut document = LayoutDocument::new("UI Document", root);
+        let owner = asset.into_raw();
+        let ids = cell_id::NamespacedIdGenerator::new(owner);
+        document.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+            ids.derive("behavior/default-slot"),
+            blueprint_editor::behavior::deterministic_initial_behavior(owner),
+        ));
         self.encode_layout(&document)
     }
     pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {

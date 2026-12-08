@@ -536,6 +536,28 @@ pub(crate) enum NodeKindData {
     },
     BeginPlay,
     Branch,
+    SwitchOnInt {
+        start_index: i64,
+        has_default: bool,
+        cases: Vec<String>,
+    },
+    SwitchOnString {
+        has_default: bool,
+        cases: Vec<(String, String)>,
+    },
+    Sequence {
+        outputs: Vec<String>,
+    },
+    MultiGate {
+        outputs: Vec<String>,
+    },
+    DoN,
+    DoOnce,
+    FlipFlop,
+    ForLoop,
+    ForLoopWithBreak,
+    Gate,
+    WhileLoop,
     Delay,
     Input {
         name: <String as Codec>::Data,
@@ -721,6 +743,34 @@ impl Codec for NodeKind {
             },
             Self::BeginPlay => NodeKindData::BeginPlay,
             Self::Branch => NodeKindData::Branch,
+            Self::FlowControl(flow) => match flow {
+                FlowControl::SwitchOnInt {
+                    start_index,
+                    has_default,
+                    cases,
+                } => NodeKindData::SwitchOnInt {
+                    start_index: *start_index,
+                    has_default: *has_default,
+                    cases: cases.encode(c)?,
+                },
+                FlowControl::SwitchOnString { has_default, cases } => NodeKindData::SwitchOnString {
+                    has_default: *has_default,
+                    cases: cases.encode(c)?,
+                },
+                FlowControl::Sequence { outputs } => NodeKindData::Sequence {
+                    outputs: outputs.encode(c)?,
+                },
+                FlowControl::MultiGate { outputs } => NodeKindData::MultiGate {
+                    outputs: outputs.encode(c)?,
+                },
+                FlowControl::DoN => NodeKindData::DoN,
+                FlowControl::DoOnce => NodeKindData::DoOnce,
+                FlowControl::FlipFlop => NodeKindData::FlipFlop,
+                FlowControl::ForLoop => NodeKindData::ForLoop,
+                FlowControl::ForLoopWithBreak => NodeKindData::ForLoopWithBreak,
+                FlowControl::Gate => NodeKindData::Gate,
+                FlowControl::WhileLoop => NodeKindData::WhileLoop,
+            },
             Self::Delay => NodeKindData::Delay,
             Self::Input { name, ty } => NodeKindData::Input {
                 name: name.encode(c)?,
@@ -934,6 +984,34 @@ impl Codec for NodeKind {
             },
             NodeKindData::BeginPlay => Self::BeginPlay,
             NodeKindData::Branch => Self::Branch,
+            NodeKindData::SwitchOnInt {
+                start_index,
+                has_default,
+                cases,
+            } => Self::FlowControl(FlowControl::SwitchOnInt {
+                start_index,
+                has_default,
+                cases: Vec::<String>::decode(cases, c)?,
+            }),
+            NodeKindData::SwitchOnString { has_default, cases } => {
+                Self::FlowControl(FlowControl::SwitchOnString {
+                    has_default,
+                    cases: Vec::<(String, String)>::decode(cases, c)?,
+                })
+            }
+            NodeKindData::Sequence { outputs } => Self::FlowControl(FlowControl::Sequence {
+                outputs: Vec::<String>::decode(outputs, c)?,
+            }),
+            NodeKindData::MultiGate { outputs } => Self::FlowControl(FlowControl::MultiGate {
+                outputs: Vec::<String>::decode(outputs, c)?,
+            }),
+            NodeKindData::DoN => Self::FlowControl(FlowControl::DoN),
+            NodeKindData::DoOnce => Self::FlowControl(FlowControl::DoOnce),
+            NodeKindData::FlipFlop => Self::FlowControl(FlowControl::FlipFlop),
+            NodeKindData::ForLoop => Self::FlowControl(FlowControl::ForLoop),
+            NodeKindData::ForLoopWithBreak => Self::FlowControl(FlowControl::ForLoopWithBreak),
+            NodeKindData::Gate => Self::FlowControl(FlowControl::Gate),
+            NodeKindData::WhileLoop => Self::FlowControl(FlowControl::WhileLoop),
             NodeKindData::Delay => Self::Delay,
             NodeKindData::Input { name, ty } => Self::Input {
                 name: <String>::decode(name, c)?,

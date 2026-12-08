@@ -175,7 +175,23 @@ impl BlueprintViews {
         {
             return false;
         }
-        let Some(geometry) = self.canvas_hit(point) else {
+        let target = self
+            .canvas_hit(point)
+            .map(|g| (g.widget, g.bounds))
+            .or_else(|| {
+                let state = self.state.borrow();
+                state
+                    .painted_canvas
+                    .filter(|g| {
+                        state.read_only
+                            && state.context.is_none()
+                            && g.bounds.width() > 0.
+                            && g.bounds.height() > 0.
+                            && contains(g.bounds, point)
+                    })
+                    .map(|g| (g.widget, g.bounds))
+            });
+        let Some((canvas, bounds)) = target else {
             return false;
         };
         fn visible(widget: &dyn Widget, target: WidgetId) -> bool {
@@ -190,15 +206,15 @@ impl BlueprintViews {
             });
             found
         }
-        if !visible(scene.root(), geometry.widget) {
+        if !visible(scene.root(), canvas) {
             return false;
         }
         let moved = scene
-            .with_widget_mut_preserving_structure(geometry.widget, |widget| {
+            .with_widget_mut_preserving_structure(canvas, |widget| {
                 let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
                     return false;
                 };
-                if !matches!(view.kind, Kind::Canvas) || view.bounds != geometry.bounds {
+                if !matches!(view.kind, Kind::Canvas) || view.bounds != bounds {
                     return false;
                 }
                 let Some(document) = view.state.borrow().document.clone() else {
@@ -230,17 +246,20 @@ impl BlueprintViews {
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
-            if scene
-                .with_widget(id, |widget| widget.is_dirty())
-                .unwrap_or(false)
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
-                        // Host 可在处理动作后、下一输入/更新前立即绘制；现在投影排队视图意图，避免绘制在尚未应用时清理其代际。
-                        view.apply_requested_zoom();
-                        view.cancel_stale();
-                    }
-                });
+            let Some(invalidation) = scene.with_widget(id, |widget| widget.invalidation()) else {
+                continue;
+            };
+            let sync = |widget: &mut dyn Widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    // Host 可在处理动作后立即绘制；先投影已排队的视图意图。
+                    view.apply_requested_zoom();
+                    view.cancel_stale();
+                }
+            };
+            if invalidation.needs_layout() {
+                scene.with_widget_mut(id, sync);
+            } else if invalidation != eui::WidgetInvalidation::Clean {
+                scene.with_widget_mut_preserving_structure(id, sync);
             }
         }
     }
@@ -308,8 +327,7 @@ impl BlueprintViews {
                 view.state.borrow_mut().group_scope = scope;
                 view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
-                let visible_center =
-                    (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+                let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
                 view.pan += visible_center - (origin + center * scale);
                 view.dirty = true;
                 focused = true;
@@ -329,6 +347,10 @@ impl BlueprintViews {
         }
         focused
     }
+    pub fn grid_image(&self) -> eui::ExternalImageId {
+        self.state.borrow().grid.image
+    }
+
     pub fn encode_grid(
         &self,
         scene: &eui::UiScene,
@@ -568,7 +590,11 @@ impl BlueprintViews {
                     && lease.valid(&s)
                     && s.document.as_ref().is_some_and(|document| {
                         document.node(lease.request.node).is_some_and(|node| {
-                            node.template == blueprint_editor::NodeTemplate::BeginPlay
+                            matches!(
+                                node.template,
+                                blueprint_editor::NodeTemplate::BeginPlay
+                                    | blueprint_editor::NodeTemplate::InputEvent
+                            )
                         })
                     })
                 {

@@ -2588,6 +2588,55 @@ fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
 }
 
 #[test]
+fn exclusive_title_controls_request_auxiliary_toggles_without_changing_author_layout() {
+    let mut workbench = workbench();
+    workbench.set_exclusive_body(Some(Box::new(Label::new("Exclusive body"))));
+    let author_layout = workbench.snapshot();
+    workbench.set_exclusive_layout_controls(Some([false, false]));
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+
+    let controls = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            *workbench.title_bar.control_bounds()
+        })
+        .unwrap();
+    assert_eq!(controls[0].width(), 0.0);
+    assert!(controls[2].min.x > controls[1].max.x);
+    for (bounds, action) in [
+        (controls[1], "exclusive-panel"),
+        (controls[2], "exclusive-secondary-side-bar"),
+    ] {
+        let position = (bounds.min + bounds.max) * 0.5;
+        let input = |pressed: bool| UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed,
+                released: !pressed,
+            }),
+            pointer_pressed: pressed,
+            ..UiInput::default()
+        };
+        assert!(scene.update(size, input(true)).actions.is_empty());
+        let output = scene.update(size, input(false));
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].source, id);
+        assert_eq!(output.actions[0].kind, UiActionKind::ViewChanged);
+        assert_eq!(output.actions[0].value, UiActionValue::Text(action.into()));
+        scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                assert_eq!(workbench.snapshot(), author_layout);
+                assert!(workbench.splitters.is_empty());
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn expanded_layout_control_uses_a_solid_codex_style_divider() {
     let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
 

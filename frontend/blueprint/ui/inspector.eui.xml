@@ -12,7 +12,21 @@
         </CollapseItem>
       </Collapse>
     </Visibility>
-    <Collapse id="blueprint-inspector-advanced" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
+    <Visibility id="blueprint-input-visible" state="collapsed" slot-cross-align="stretch">
+      <Collapse id="blueprint-inspector-input" class="inspector-group" bordered="false">
+        <CollapseItem key="input" label="Input" expanded="true">
+          <VBox id="blueprint-input-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+        </CollapseItem>
+      </Collapse>
+    </Visibility>
+    <Visibility id="blueprint-modifiers-visible" state="collapsed" slot-cross-align="stretch">
+      <Collapse id="blueprint-inspector-modifiers" class="inspector-group" bordered="false">
+        <CollapseItem key="modifiers" label="Modifier" expanded="true">
+          <VBox id="blueprint-modifier-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+        </CollapseItem>
+      </Collapse>
+    </Visibility>
+    <Collapse id="blueprint-inspector-advanced" class="inspector-group" bordered="false" slot-cross-align="stretch">
       <CollapseItem key="advanced" label="高级 · 坐标与诊断" expanded="false">
         <VBox id="blueprint-advanced-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
       </CollapseItem>

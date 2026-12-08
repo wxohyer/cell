@@ -330,14 +330,6 @@ fn exercise_reference_lifecycle(observed: bool) {
             ],
         )
         .await;
-        action(
-            &s,
-            asset,
-            blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-            "behavior.ensure",
-            vec![],
-        )
-        .await;
         let (_, doc) = author(&s, asset).await;
         let def = doc
             .attachment

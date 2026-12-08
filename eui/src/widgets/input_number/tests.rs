@@ -648,6 +648,18 @@ mod drag_snap_tests {
         for enabled in [false, true] {
             let (mut runtime, id, mut collector, spinner) = fixture(true, 4.7, 0.01);
             let origin = Vec2::new(42., spinner.y);
+            let has_draft = |runtime: &UiRuntime| {
+                runtime
+                    .scene()
+                    .with_widget(id, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<InputNumber>()
+                            .unwrap()
+                            .has_unconfirmed_edit()
+                    })
+                    .unwrap()
+            };
             runtime
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |widget| {
@@ -665,6 +677,7 @@ mod drag_snap_tests {
             collector.primary_pressed();
             collector.pointer_moved(origin + Vec2::new(2., 0.));
             assert!(frame(&mut runtime, &mut collector).actions.is_empty());
+            assert!(!has_draft(&runtime));
             collector.pointer_moved(origin + Vec2::new(40., 0.));
             let draft = frame(&mut runtime, &mut collector);
             if enabled {
@@ -676,6 +689,7 @@ mod drag_snap_tests {
             } else {
                 assert!(draft.actions.is_empty());
             }
+            assert_eq!(has_draft(&runtime), enabled);
             collector.pointer_moved(origin + Vec2::new(60., SIZE.y));
             collector.primary_released();
             let released = frame(&mut runtime, &mut collector);
@@ -689,6 +703,7 @@ mod drag_snap_tests {
                 assert!(released.actions.is_empty());
                 assert_eq!(value(&runtime, id), 4.7);
             }
+            assert!(!has_draft(&runtime));
         }
     }
 

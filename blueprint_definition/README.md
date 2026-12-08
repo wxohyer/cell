@@ -27,10 +27,25 @@ Handle/Resource 是独立类型；Object 字符串不会取得运行引用权限
 Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求 AudioSource，
 事件参数固定为 `serial: Integer` 和 `reason: Text`。其他宿主家族不取得这项能力。
 
+独立 Blueprint 的 `InputEvent` 将同一输入绑定的开始、结束声明挂在一个节点上，提供
+`Pressed`、`Released` 和 `Key` 输出。规范宿主名称示例为
+`blueprint.input.pressed.key.a` 和 `blueprint.input.released.mouse.primary`，
+宿主事件参数为空。旧工程保留原有的单边沿声明和节点。输入包括 ASCII 字母和数字、
+常用导航键、F2、鼠标左键、右键和中键，以及桌面触控板的捏合和旋转。
+所有绑定都可配置 Command、Control、Alt、Shift。
+启用的修饰键以此顺序附在事件名称末尾，例如 `blueprint.input.pressed.key.a.command.shift`。
+运行时要求完全匹配所选组合，未配置修饰键的事件名称保持原样。定义层提供稳定 ID 和显示名称。
+
 
 `BehaviorIdentityMap` 统一重写当前定义的图、节点、Pin、声明、类型、局部变量和内部引用。
 正常新建使用新身份；确定性映射用于一次完整复制及其镜像。外部资源和精确版本由 owning Adapter 映射。
-`NodeTemplate::BASIC_ALL` 保存当前 17 个基础模板；`ALL` 同时包含声明依赖与运行模板。
+`NodeTemplate::BASIC_ALL` 保存当前 28 个基础模板；`ALL` 同时包含声明依赖与运行模板。
+
+流程控制模板提供 Switch on Int、Switch on String、DoN、DoOnce、FlipFlop、ForLoop、
+ForLoopWithBreak、Gate、MultiGate、Sequence 和 WhileLoop。两个 Switch 可开关 Default；
+Int 按起始整数和输出顺序匹配，String 按区分大小写的完整字符串匹配。Switch、
+MultiGate、Sequence 的动态输出由 `FlowOutputLayout` 保存顺序与稳定 key，重命名或删除
+相邻分支时保留原连线身份。节点运行时的计数、开关、循环进度属于执行实例。
 
 函数库调用使用单一 `LibraryCall` 模板。`BlueprintDefinition.library_imports` 保存受预算的
 静态库合同与精确实现引用；缺少已安装实现仍能保留、复制和保存节点。节点端口只由

@@ -39,9 +39,18 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
         pages: &cell_project::ProjectDocumentPages,
         request: &SemanticActionRequest,
-        _context: &cell_project::ProjectDomainPrepareContext,
+        context: &cell_project::ProjectDomainPrepareContext,
     ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
-        crate::document_pages::prepare(self, asset, revision, source, pages, request)
+        let prepare =
+            || crate::document_pages::prepare(self, asset, revision, source, pages, request);
+        let operation = request.operation.as_str();
+        if operation == "behavior.ensure" || operation.starts_with("blueprint.") {
+            blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+                asset, revision, request, context, prepare,
+            )
+        } else {
+            prepare()
+        }
     }
 
     fn supports_independent_working_read(
@@ -286,9 +295,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         matches!(kind, AssetKind::Scene)
     }
 
-    fn create_document(&self, _asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        let scene = SceneDocument::new("Scene");
-
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut scene = SceneDocument::new("Scene");
+        scene.attachment = Some(crate::behavior::initial_attachment(asset));
         self.encode(&scene)
     }
 

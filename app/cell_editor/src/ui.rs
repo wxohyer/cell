@@ -5,6 +5,7 @@ mod bootstrap;
 mod browser_and_outcomes;
 mod commands_and_dialogs;
 mod frame_pipeline;
+mod workbench_layout;
 mod host_application;
 mod scene_and_inspector;
 
@@ -351,6 +352,7 @@ pub struct CellEditor {
     platform: PlatformCapabilities,
     project_controller: ProjectController,
     browser_state_generation: u64,
+    workbench_layout: workbench_layout::LayoutPreferences,
     project_panel_collapsed: bool,
     scene_ui: crate::scene_ui::SceneUi,
     scene_create_lease: Option<scene_create::Lease>,

@@ -5,6 +5,10 @@ use cell_project::{ProjectCommandError, ProjectErrorCode};
 use cell_semantics::{SemanticIdentity, SemanticValue};
 #[path = "author_signature/pin_type_argument.rs"]
 mod pin_type_argument;
+mod flow_outputs;
+mod flow_output_shape;
+pub(crate) use flow_output_shape::{LocalSignatureSummary, local_wire_shapes};
+pub(crate) use flow_outputs::edit_graph_outputs;
 #[path = "author_signature/raw_signature_projection.rs"]
 mod raw_signature_projection;
 #[path = "author_signature/signature_argument.rs"]
@@ -81,6 +85,7 @@ pub(crate) fn configured_target(
         .pins
         .iter()
         .any(|pin| !ids.contains(pin) && has_connection(original.id, *pin))
+        && !next.template.has_editable_flow_outputs()
         && !matches!(
             next.template,
             NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
@@ -191,6 +196,16 @@ pub(crate) fn configure_node_in_candidate(
         .find(|g| g.id == graph)
         .unwrap()
         .data;
+    install_configured_node(data, node, next, appearance);
+    Ok(())
+}
+
+fn install_configured_node(
+    data: &mut GraphData,
+    node: NodeId,
+    next: NodeData,
+    appearance: Option<NodePresentation>,
+) {
     data.connections.retain(|edge| {
         (edge.from_node != node || next.pins.contains(&edge.from_pin))
             && (edge.to_node != node || next.pins.contains(&edge.to_pin))
@@ -208,7 +223,6 @@ pub(crate) fn configure_node_in_candidate(
     }
     cleanup_retired_group_pins(data, node, &next.pins, &mut |_, _| {});
     *data.nodes.iter_mut().find(|n| n.id == node).unwrap() = next;
-    Ok(())
 }
 
 pub fn configure_node(
@@ -293,7 +307,7 @@ pub(crate) fn apply_typed_node_property_in_candidate(
     value: &SemanticValue,
     specs: &[blueprint::HostOperationSpec],
 ) -> Result<(), ProjectCommandError> {
-    use crate::inspector_schema::{Field, signature_choices};
+    use crate::inspector_schema::signature_choices;
     let current = definition
         .graph(graph)
         .and_then(|g| g.nodes.iter().find(|n| n.id == node))
@@ -317,7 +331,7 @@ pub(crate) fn apply_typed_node_property_in_candidate(
     }
     let editor = target_editor(current, None);
     let field = typed_signature_field(name)?;
-    if field != Field::CollectionCount
+    if !field.accepts_free_signature_value()
         && !signature_choices(
             &editor.nodes[0],
             field,
@@ -393,11 +407,27 @@ impl ProjectedSignatureProperty<'_> {
         }
     }
 }
+pub(crate) fn validate_flow_edit(
+    node: &BlueprintNode,
+    value: &SemanticValue,
+) -> Result<(), ProjectCommandError> {
+    flow_outputs::project(node.template, &node.property, SignatureArgument::Typed(value)).map(|_| ())
+}
+
+pub(crate) fn local_signature_value(name: &str) -> bool {
+    name == "blueprint.arguments"
+        || signature_field(name).is_some_and(crate::inspector_schema::Field::accepts_free_signature_value)
+}
+
 pub(crate) fn typed_signature_field(
     name: &str,
 ) -> Result<crate::inspector_schema::Field, ProjectCommandError> {
+    signature_field(name).ok_or_else(|| failure("unsupported typed node property"))
+}
+
+fn signature_field(name: &str) -> Option<crate::inspector_schema::Field> {
     use crate::inspector_schema::Field;
-    Ok(match name {
+    Some(match name {
         "blueprint.symbol" => Field::Symbol,
         "blueprint.receiver_event" => Field::ReceiverEvent,
         "blueprint.host_signature" => Field::HostOperation,
@@ -408,7 +438,8 @@ pub(crate) fn typed_signature_field(
         "blueprint.collection_variant" => Field::CollectionVariant,
         "blueprint.collection_body" => Field::CollectionBody,
         "blueprint.collection_count" => Field::CollectionCount,
-        _ => return Err(failure("unsupported typed node property")),
+        "blueprint.flow_outputs" => Field::FlowAdd,
+        _ => return None,
     })
 }
 pub(crate) fn project_signature_property<'a>(
@@ -466,6 +497,10 @@ fn project_signature_fields<'a>(
             property: source,
             arguments: count,
         });
+    }
+    if name == "blueprint.flow_outputs" {
+        return flow_outputs::project(template, source, value)
+            .map(ProjectedSignatureProperty::OwnedInline);
     }
     let field = typed_signature_field(name)?;
     let last = || -> Result<&str, ProjectCommandError> {

@@ -347,6 +347,52 @@ impl SignatureShape {
         self
     }
 }
+fn fixed_flow_pins(
+    template: NodeTemplate,
+    has_default: bool,
+) -> impl Iterator<Item = &'static PinDefinition> {
+    template.pins().iter().filter(move |pin| {
+        pin.direction == PinDirection::Input || (has_default && pin.id == "default")
+    })
+}
+
+/// 计算执行输出签名的费用上界，不遍历或复制作者分支标签。
+pub fn flow_output_shape(
+    template: NodeTemplate,
+    count: usize,
+    has_default: bool,
+) -> Result<SignatureShape, DefinitionError> {
+    if count > MAX_FLOW_OUTPUTS {
+        return Err(DefinitionError::Budget);
+    }
+    if !template.has_editable_flow_outputs()
+        || (!template.is_flow_switch() && (has_default || count == 0))
+    {
+        return Err(DefinitionError::InvalidDeclaration(
+            "invalid editable flow output layout".into(),
+        ));
+    }
+    // case_ 加 u32 十进制数字最多 15 字节；i64 带符号十进制标签最多 20 字节。
+    let label_bound = if template == NodeTemplate::SwitchOnString {
+        MAX_FLOW_CASE_BYTES as u64
+    } else {
+        20
+    };
+    let count = count as u64;
+    let mut shape = SignatureShape {
+        pins: count,
+        inputs: 0,
+        outputs: count,
+        id_bytes: count * 15,
+        label_bytes: count * label_bound,
+        generated_work: count,
+    };
+    for pin in fixed_flow_pins(template, has_default) {
+        shape.add_pin(pin.direction, pin.id.len(), pin.label.len())?;
+    }
+    Ok(shape)
+}
+
 fn generated_port_text_len() -> usize {
     // UUID 格式长度由现 ID Display 实现给出；不派生/分配任何业务端口 ID。
     display_len(PortId::from_raw(
@@ -457,6 +503,10 @@ pub(crate) enum SignatureFragment<'a> {
         direction: PinDirection,
     },
     LibraryErrors,
+    FlowOutputs {
+        template: NodeTemplate,
+        layout: &'a FlowOutputLayout,
+    },
 }
 impl<'a> From<SignaturePin<'a>> for SignatureFragment<'a> {
     fn from(v: SignaturePin<'a>) -> Self {
@@ -666,6 +716,13 @@ impl<'a> SignatureRecipe<'a> {
                         generated_work: u64::from(count),
                     })?;
                 }
+                FlowOutputs { template, layout } => {
+                    shape.add(flow_output_shape(
+                        template,
+                        layout.outputs.len(),
+                        layout.has_default,
+                    )?)?;
+                }
                 LibraryErrors => {
                     shape.add_pin(PinDirection::Output, 6, "业务失败".len())?;
                     for label in ["错误代码", "错误消息", "错误字段"] {
@@ -791,6 +848,31 @@ impl<'a> SignatureRecipe<'a> {
                     for i in 0..count {
                         let id = format!("{prefix}{i}");
                         push(recipe_pin(id.as_str(), id.as_str(), ty, direction, None));
+                    }
+                }
+                FlowOutputs { template, layout } => {
+                    layout.validate(template)?;
+                    for pin in fixed_flow_pins(template, layout.has_default) {
+                        push(recipe_pin(
+                            pin.id.as_ref(),
+                            pin.label.as_ref(),
+                            pin.data_type,
+                            pin.direction,
+                            None,
+                        ));
+                    }
+                    for (ordinal, output) in layout.outputs.iter().enumerate() {
+                        let id = output.role(template);
+                        let label = layout
+                            .pin_label(template, ordinal)
+                            .ok_or(DefinitionError::InvalidValue)?;
+                        push(recipe_pin(
+                            id.as_str(),
+                            label.as_str(),
+                            PinType::Flow,
+                            PinDirection::Output,
+                            None,
+                        ));
                     }
                 }
                 LibraryErrors => {

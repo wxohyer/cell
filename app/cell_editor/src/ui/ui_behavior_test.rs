@@ -42,15 +42,17 @@ impl CellEditor {
     }
     pub(super) fn show_run_output(&mut self) {
         if let Some((region, host, container)) = self.tool_view_owner("run-output") {
+            self.remember_graph_trial_auxiliary(region, host);
             self.declarative
                 .runtime_mut()
                 .scene_mut()
                 .with_widget_mut(host, |widget| {
-                    widget
+                    let host = widget
                         .as_any_mut()
                         .downcast_mut::<eui_components::SideBarHost>()
-                        .unwrap()
-                        .set_active_key(&container);
+                        .unwrap();
+                    host.set_active_key(&container);
+                    host.set_view_expanded(&container, "run-output", true);
                 });
             self.with_workbench_mut(|workbench| {
                 workbench.set_region_visible(region, true);
@@ -61,33 +63,15 @@ impl CellEditor {
             self.sync_run_output();
         }
     }
+    pub(super) fn run_output_visible(&self) -> bool {
+        self.tool_view_visible("run-output")
+    }
+
     pub(super) fn toggle_output_console(&mut self) {
-        let Some((region, host, container)) = self.tool_view_owner("run-output") else {
-            return;
-        };
-        let selected = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(host, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<eui_components::SideBarHost>()
-                    .unwrap()
-                    .active_key()
-                    == Some(container.as_str())
-            })
-            .unwrap_or(false);
-        let mut visible = false;
-        self.with_workbench_mut(|workbench| {
-            let bounds = workbench.region_bounds(region);
-            visible = if workbench.has_exclusive_body() {
-                workbench.exclusive_auxiliary_region() == Some(region)
-            } else {
-                bounds.width() > 0. && bounds.height() > 0.
+        if self.run_output_visible() {
+            let Some((region, ..)) = self.tool_view_owner("run-output") else {
+                return;
             };
-        });
-        if selected && visible {
             self.with_workbench_mut(|workbench| {
                 if workbench.has_exclusive_body() {
                     workbench.set_exclusive_auxiliary_region(None);
@@ -365,7 +349,7 @@ impl CellEditor {
                 snapshot
                     .document
                     .node(request.node)
-                    .is_some_and(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+                    .is_some_and(|node| node.template.is_event_entry())
             })
         {
             return Err("此节点不是可触发的事件入口".into());

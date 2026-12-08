@@ -34,6 +34,24 @@ pub(crate) struct LiveApplicationUi {
 }
 pub(crate) type SharedApplicationRun = Rc<RefCell<Option<LiveApplicationUi>>>;
 
+pub(crate) struct GraphTrialCanvas {
+    pub views: blueprint_editor_frontend::blueprint_surface::BlueprintViews,
+    pub source: blueprint::DefinitionSourceKey,
+    pub graph: blueprint_editor::GraphId,
+    pub last_trace: Option<cell_runtime::DebugHistoryLease>,
+    pub input_focus_generation: Option<u64>,
+    pub pointer_click: crate::application_run_surface::TrialPointerClick,
+    pub auxiliary: Vec<GraphTrialAuxiliary>,
+}
+
+pub(crate) struct GraphTrialAuxiliary {
+    pub region: eui_components::WorkbenchRegion,
+    pub host: eui::WidgetId,
+    pub visible: bool,
+    pub active_key: Option<String>,
+    pub tool_expansion: Vec<(&'static str, String, bool)>,
+}
+
 /// Return the unseen suffix of a bounded runtime diagnostic window and any evicted count.
 /// Runtime's cumulative total distinguishes repeated identical failures after the ring is full.
 pub(crate) fn consume_diagnostic_window(total: u64, len: usize, cursor: &mut u64) -> (u64, usize) {
@@ -82,6 +100,7 @@ pub(crate) struct ApplicationRunUi {
     pub preparing: Option<PreparingRun>,
     pub next_sequence: u64,
     pub view: Option<eui::WidgetId>,
+    pub graph_trial_canvas: Option<GraphTrialCanvas>,
     pub scene_preview: Option<db::AssetId>,
     pub scene_camera_seed: Option<scene_editor_frontend::scene_camera::EditorViewSnapshot>,
     pub purpose: RunPurpose,
@@ -102,7 +121,7 @@ pub(crate) struct ApplicationRunUi {
     pub visible_diagnostic: Option<String>,
     pub gate: AuthorStartGate,
     pub bound_session_generation: Option<u64>,
-    pub retired_scene_images: Vec<cell_graphics::paint_image::ExternalImageId>,
+    pub retired_images: Vec<cell_graphics::paint_image::ExternalImageId>,
     pub scene_tasks: ProjectTaskHost<(
         blueprint::RunId,
         u64,
@@ -129,6 +148,7 @@ impl Default for ApplicationRunUi {
             preparing: None,
             next_sequence: 0,
             view: None,
+            graph_trial_canvas: None,
             scene_preview: None,
             scene_camera_seed: None,
             purpose: RunPurpose::Project,
@@ -147,7 +167,7 @@ impl Default for ApplicationRunUi {
             visible_diagnostic: None,
             gate: AuthorStartGate::Ready,
             bound_session_generation: None,
-            retired_scene_images: Vec::new(),
+            retired_images: Vec::new(),
             scene_tasks: Default::default(),
             scene_read_queue: VecDeque::new(),
             scene_read_active: None,

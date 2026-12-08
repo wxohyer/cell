@@ -39,8 +39,11 @@ type Key = RowKey<Target>;
 type MountedGroup = InspectorPanel<Key, TemplateInstance>;
 const PARAMETERS_GROUP: usize = 1;
 const ADVANCED_GROUP: usize = 2;
-const GROUP_KEYS: [&str; 3] = ["node", "parameters", "advanced"];
-const DEFAULT_EXPANDED: [bool; 3] = [true, true, false];
+const INPUT_GROUP: usize = 3;
+const MODIFIERS_GROUP: usize = 4;
+const GROUP_KEYS: [&str; 5] = ["node", "parameters", "advanced", "input", "modifiers"];
+const DEFAULT_EXPANDED: [bool; GROUP_KEYS.len()] = [true, true, false, true, true];
+const GEOMETRY_PAIRS: [(Field, Field); 2] = [(Field::X, Field::Y), (Field::Width, Field::Height)];
 
 fn subject(frame: &NodeInspectorFrame) -> Target {
     (
@@ -69,17 +72,35 @@ impl InspectorDomain for Fields {
 }
 
 struct Rows {
-    groups: [MountedGroup; 3],
+    groups: [MountedGroup; GROUP_KEYS.len()],
     group_for: BTreeMap<Key, usize>,
+    // 两个数值共用一个容器，各自保留字段键、动作来源和草稿。
+    second_numbers: BTreeMap<Key, (Key, WidgetId)>,
 }
 impl Rows {
+    fn contains(&self, key: &Key) -> bool {
+        self.group_for.contains_key(key) || self.second_numbers.contains_key(key)
+    }
     fn row(&mut self, key: &Key) -> Option<&mut TemplateInstance> {
+        let key = self.second_numbers.get(key).map_or(key, |(first, _)| first);
         self.groups[*self.group_for.get(key)?].row(key)
     }
+    fn number(&mut self, key: &Key) -> Option<WidgetId> {
+        if let Some((_, id)) = self.second_numbers.get(key) {
+            Some(*id)
+        } else {
+            self.row(key)?.id("blueprint-row-number")
+        }
+    }
     fn owner_for_widget(&self, id: WidgetId) -> Option<&Key> {
-        self.groups
+        self.second_numbers
             .iter()
-            .find_map(|group| group.owner_for_widget(id))
+            .find_map(|(key, (_, number))| (*number == id).then_some(key))
+            .or_else(|| {
+                self.groups
+                    .iter()
+                    .find_map(|group| group.owner_for_widget(id))
+            })
     }
 }
 
@@ -105,9 +126,13 @@ pub struct BlueprintNodeInspector {
     rows: Rows,
     container: WidgetId,
     title: WidgetId,
+    title_icon: WidgetId,
+    title_icon_visible: WidgetId,
     sections: WidgetId,
     parameters: WidgetId,
-    group_controls: [WidgetId; 3],
+    input: WidgetId,
+    modifiers: WidgetId,
+    group_controls: [WidgetId; GROUP_KEYS.len()],
     frame: Option<NodeInspectorFrame>,
     source: Option<NodeInspectorCursor>,
     controller: InspectorController<Fields>,
@@ -116,7 +141,7 @@ pub struct BlueprintNodeInspector {
     current: Vec<Key>,
     work: BlueprintInspectorWork,
     structure_dirty: bool,
-    expanded: [bool; 3],
+    expanded: [bool; GROUP_KEYS.len()],
     draft_editability: InspectorEditability,
     show_permission_labels: bool,
     submitted: Option<Key>,
@@ -148,17 +173,26 @@ impl BlueprintNodeInspector {
                     MountedGroup::new(id("blueprint-node-fields")?),
                     MountedGroup::new(id("blueprint-parameter-fields")?),
                     MountedGroup::new(id("blueprint-advanced-fields")?),
+                    MountedGroup::new(id("blueprint-input-fields")?),
+                    MountedGroup::new(id("blueprint-modifier-fields")?),
                 ],
                 group_for: BTreeMap::new(),
+                second_numbers: BTreeMap::new(),
             },
             container: id("blueprint-inspector-rows")?,
             title: id("blueprint-inspector")?,
+            title_icon: id("blueprint-inspector-icon")?,
+            title_icon_visible: id("blueprint-inspector-icon-visible")?,
             sections: id("blueprint-inspector-sections")?,
             parameters: id("blueprint-parameters-visible")?,
+            input: id("blueprint-input-visible")?,
+            modifiers: id("blueprint-modifiers-visible")?,
             group_controls: [
                 id("blueprint-inspector-node")?,
                 id("blueprint-inspector-parameter")?,
                 id("blueprint-inspector-advanced")?,
+                id("blueprint-inspector-input")?,
+                id("blueprint-inspector-modifiers")?,
             ],
             frame: None,
             source: None,
@@ -269,11 +303,13 @@ impl BlueprintNodeInspector {
         frame: Option<&NodeInspectorFrame>,
         trace: &mut presentation::Updates,
     ) -> Result<(), DeclarativeError> {
-        let mut grouped: [Vec<Key>; 3] = Default::default();
+        let mut grouped: [Vec<Key>; GROUP_KEYS.len()] = Default::default();
         let mut bindings = BTreeMap::new();
         let mut visible = Vec::new();
         let mut specs = Vec::new();
         let mut has_parameters = false;
+        let mut has_input = false;
+        let mut has_modifiers = false;
         if let Some(frame) = frame
             && let Some(snapshot) = views.inspector_snapshot()
         {
@@ -283,14 +319,16 @@ impl BlueprintNodeInspector {
             let mut choices: BTreeMap<_, _> = snapshot.choices.into_iter().collect();
             for spec in snapshot.fields {
                 let field = spec.field;
-                let group = if field.is_advanced() {
-                    ADVANCED_GROUP
-                } else if matches!(field, Field::Title | Field::Enabled) {
-                    0
-                } else {
-                    PARAMETERS_GROUP
+                let group = match field {
+                    Field::Title | Field::Enabled => 0,
+                    Field::InputKey => INPUT_GROUP,
+                    Field::InputModifier(_) => MODIFIERS_GROUP,
+                    _ if field.is_advanced() => ADVANCED_GROUP,
+                    _ => PARAMETERS_GROUP,
                 };
                 has_parameters |= group == PARAMETERS_GROUP;
+                has_input |= group == INPUT_GROUP;
+                has_modifiers |= group == MODIFIERS_GROUP;
                 if !self.expanded[group] {
                     continue;
                 }
@@ -300,7 +338,9 @@ impl BlueprintNodeInspector {
                     spec.key.as_ref(),
                     templates::field_variant(field, spec.editor),
                 );
-                grouped[group].push(key.clone());
+                if !GEOMETRY_PAIRS.iter().any(|&(_, second)| second == field) {
+                    grouped[group].push(key.clone());
+                }
                 visible.push(key.clone());
                 specs.push(RowSpec {
                     key: field,
@@ -332,18 +372,36 @@ impl BlueprintNodeInspector {
                 trace.layouts += 1;
             }
         }
-        self.rows.group_for = grouped
+        let group_for: BTreeMap<_, _> = grouped
             .iter()
             .enumerate()
             .flat_map(|(i, keys)| keys.iter().cloned().map(move |key| (key, i)))
             .collect();
-        self.work.rows_created +=
-            visible.iter().filter(|k| !self.current.contains(k)).count() as u64;
-        self.work.rows_removed += self
-            .current
-            .iter()
+        self.work.rows_created += group_for
+            .keys()
             .filter(|k| !self.rows.group_for.contains_key(k))
             .count() as u64;
+        self.work.rows_removed += self
+            .rows
+            .group_for
+            .keys()
+            .filter(|k| !group_for.contains_key(k))
+            .count() as u64;
+        self.rows.group_for = group_for;
+        self.rows.second_numbers.clear();
+        for (first, second) in GEOMETRY_PAIRS {
+            if let Some(binding) = bindings.get(&second) {
+                let first = &bindings[&first].key;
+                let id = self
+                    .rows
+                    .row(first)
+                    .and_then(|row| row.id("blueprint-row-number-second"))
+                    .expect("mounted second geometry field");
+                self.rows
+                    .second_numbers
+                    .insert(binding.key.clone(), (first.clone(), id));
+            }
+        }
         self.work.reconciles += 1;
         self.current = visible;
         self.bindings = bindings;
@@ -356,13 +414,9 @@ impl BlueprintNodeInspector {
         self.library_value_errors
             .retain(|key, _| self.rows.group_for.contains_key(key));
         self.baseline_values
-            .retain(|key, _| self.rows.group_for.contains_key(key));
-        self.draft_leases
-            .retain(|key, _| self.rows.group_for.contains_key(key));
-        self.submitted = self
-            .submitted
-            .take()
-            .filter(|key| self.rows.group_for.contains_key(key));
+            .retain(|key, _| self.rows.contains(key));
+        self.draft_leases.retain(|key, _| self.rows.contains(key));
+        self.submitted = self.submitted.take().filter(|key| self.rows.contains(key));
         let title_input = self
             .bindings
             .get(&Field::Title)
@@ -371,6 +425,8 @@ impl BlueprintNodeInspector {
         views.set_inspector_title_widget(title_input);
         trace.visible(ui, self.sections, frame.is_some());
         trace.visible(ui, self.parameters, has_parameters);
+        trace.visible(ui, self.input, has_input);
+        trace.visible(ui, self.modifiers, has_modifiers);
         Ok(())
     }
 
@@ -503,6 +559,12 @@ impl BlueprintNodeInspector {
                 .as_ref()
                 .map_or("请选择节点", |frame| frame.type_title);
             updates.label(ui, self.title, title, "header");
+            let icon = self
+                .frame
+                .as_ref()
+                .and_then(|frame| frame.title_icon.as_ref());
+            updates.icon(ui, self.title_icon, icon);
+            updates.visible(ui, self.title_icon_visible, icon.is_some());
         }
         for field in paint {
             self.present(ui, views, field, structure, &mut updates);
@@ -556,7 +618,7 @@ impl BlueprintNodeInspector {
         &self,
         scene: &mut eui::UiScene,
         views: &BlueprintViews,
-        expanded: Option<[bool; 3]>,
+        expanded: Option<[bool; GROUP_KEYS.len()]>,
         updates: &mut presentation::Updates,
     ) {
         let can_toggle = self.frame.is_some()

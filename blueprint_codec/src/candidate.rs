@@ -59,6 +59,12 @@ pub(crate) fn measure(
         known_pins: usize,
         library_nodes: usize,
     }
+    fn flow_outputs(count: usize) -> Result<usize, String> {
+        if count > def::MAX_FLOW_OUTPUTS {
+            return Err("flow output count exceeds program budget".into());
+        }
+        Ok(count)
+    }
     fn graph(data: &special::GraphData, depth: usize, c: &mut Counts) -> Result<(), String> {
         let limits = def::DefinitionLimits::default();
         if depth > 16 {
@@ -77,6 +83,11 @@ pub(crate) fn measure(
         }
         for (_, node) in &data.nodes {
             let pins = match &node.kind {
+                NodeKindData::SwitchOnInt { cases, .. } => flow_outputs(cases.len())?,
+                NodeKindData::SwitchOnString { cases, .. } => flow_outputs(cases.len())?,
+                NodeKindData::MultiGate { outputs } | NodeKindData::Sequence { outputs } => {
+                    flow_outputs(outputs.len())?
+                }
                 NodeKindData::FormatText { arguments } => {
                     if *arguments > 256 {
                         return Err("node arity exceeds program budget".into());
@@ -112,6 +123,13 @@ pub(crate) fn measure(
                 | NodeKindData::ForEach { .. }
                 | NodeKindData::BeginPlay
                 | NodeKindData::Branch
+                | NodeKindData::DoN
+                | NodeKindData::DoOnce
+                | NodeKindData::FlipFlop
+                | NodeKindData::ForLoop
+                | NodeKindData::ForLoopWithBreak
+                | NodeKindData::Gate
+                | NodeKindData::WhileLoop
                 | NodeKindData::Delay
                 | NodeKindData::Input { .. }
                 | NodeKindData::Const { .. }

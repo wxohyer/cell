@@ -1,5 +1,6 @@
 //! Regression fixtures use only pure definitions and the runtime, never an editor.
 use super::*;
+use crate::program_compiler::graph_run_definition;
 use blueprint::{DefinitionSourceKey, FrozenResourceRef, ResourceVersion, SourceOwner};
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
 use std::collections::BTreeMap;
@@ -93,6 +94,7 @@ fn compile(
 struct MessageCaptureHost {
     console_messages: Vec<String>,
     screen_colors: Vec<[f32; 4]>,
+    screen_keys: Vec<Option<String>>,
 }
 impl blueprint::Host for MessageCaptureHost {
     fn state_epoch(&self, _: &blueprint::InvocationScope) -> u64 {
@@ -172,6 +174,7 @@ impl blueprint::Host for MessageCaptureHost {
                 }
                 blueprint::RuntimeMessageChannel::Screen => {
                     self.screen_colors.push(message.color);
+                    self.screen_keys.push(message.key);
                 }
             }
         }
@@ -181,6 +184,14 @@ impl blueprint::Host for MessageCaptureHost {
 
 fn run_startup_vm(
     program: blueprint::CompiledProgram,
+) -> (blueprint::StepResult, MessageCaptureHost) {
+    let entry = program.startup[0];
+    run_vm(std::sync::Arc::new(program), entry)
+}
+
+fn run_vm(
+    program: std::sync::Arc<blueprint::CompiledProgram>,
+    entry: blueprint::EntryKey,
 ) -> (blueprint::StepResult, MessageCaptureHost) {
     let mut ids = SequenceIdGenerator::new(98_500_000);
     let run = ids.generate();
@@ -201,9 +212,8 @@ fn run_startup_vm(
         invocation: ids.generate(),
         task: ids.generate(),
     };
-    let entry = program.startup[0];
     let mut vm = blueprint::ProgramInvocation::new(
-        std::sync::Arc::new(program),
+        program,
         entry,
         scope,
         blueprint::NamedValues::new(),
@@ -265,6 +275,208 @@ fn full_and_trial_execution_use_defaults_when_a_connected_source_is_disabled() {
             );
         }
     }
+}
+
+fn add_input_handler(
+    definition: &mut BlueprintDefinition,
+    ids: &mut SequenceIdGenerator,
+    node: NodeId,
+    binding: BlueprintInputEvent,
+) {
+    let event = ids.generate();
+    definition.events.push(EventDeclaration {
+        id: event,
+        name: binding.label(),
+        entry: Some(node),
+        host_event: Some(binding.host_event()),
+        parameters: Vec::new(),
+    });
+    definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph: definition.main_event_graph.unwrap(),
+        entry: node,
+        target: None,
+        host_event: binding.host_event(),
+    });
+}
+
+#[test]
+fn input_event_compiles_both_phases_with_shared_key_and_authored_sources() {
+    for input in [
+        BlueprintInput::Keyboard(BlueprintKey::Space),
+        BlueprintInput::Mouse(BlueprintMouseButton::Secondary),
+    ] {
+        let (mut definition, owner, source) = fixture();
+        let graph = definition.main_event_graph.unwrap();
+        let mut ids = SequenceIdGenerator::new(98_600_000);
+        let node = NodeData::new(ids.generate(), NodeTemplate::InputEvent);
+        let phases = [BlueprintInputPhase::Pressed, BlueprintInputPhase::Released];
+        let modifiers = BlueprintInputModifiers {
+            control: true,
+            ..Default::default()
+        };
+        for (index, phase) in phases.into_iter().enumerate() {
+            add_input_handler(
+                &mut definition,
+                &mut ids,
+                node.id,
+                BlueprintInputEvent {
+                    input,
+                    phase,
+                    modifiers,
+                },
+            );
+            let mut print = NodeData::new(ids.generate(), NodeTemplate::PrintString);
+            if let NodeProperty::PrintString(settings) = &mut print.property {
+                settings.text = phase.label().into();
+            }
+            let data = &mut definition.graphs[0].data;
+            for (from, to) in [(index, 0), (2, 6)] {
+                data.connections.push(ConnectionData {
+                    from_node: node.id,
+                    from_pin: node.pins[from],
+                    to_node: print.id,
+                    to_pin: print.pins[to],
+                });
+            }
+            data.nodes.push(print);
+        }
+        definition.graphs[0].data.nodes.push(node.clone());
+        let once = trial_definition(&definition, graph, Some(node.id)).unwrap();
+        assert_eq!(once.graphs[0].data.nodes.len(), 2);
+        assert!(compile(&once, owner, source).is_ok());
+        let trial = graph_run_definition(&definition, graph, Some(node.id)).unwrap();
+        for definition in [&definition, &trial] {
+            let program = std::sync::Arc::new(compile(definition, owner, source).unwrap());
+            let authored_sites = program.debug_sites();
+            assert_eq!(
+                authored_sites
+                    .iter()
+                    .filter(|site| site.source.node == Some(node.id))
+                    .count(),
+                2
+            );
+            let key_source = program
+                .sources
+                .pins
+                .values()
+                .find(|location| location.pin == Some(node.pins[2]))
+                .unwrap();
+            assert_eq!(key_source.node, Some(node.id));
+            assert_eq!(program.startup.len(), 1);
+            for (index, phase) in phases.into_iter().enumerate() {
+                let binding = BlueprintInputEvent {
+                    input,
+                    phase,
+                    modifiers,
+                };
+                let route = program
+                    .handlers
+                    .iter()
+                    .find(|handler| handler.host_event == binding.host_event())
+                    .unwrap();
+                let entry = &program.entries[&route.entry];
+                assert!(entry.inputs.is_empty());
+                assert_eq!(
+                    program.sources.pins[&(graph, entry.node.clone(), "then".into())].pin,
+                    Some(node.pins[index])
+                );
+                let (result, host) = run_vm(program.clone(), route.entry);
+                assert!(matches!(
+                    result.state,
+                    blueprint::InvocationState::Completed(_)
+                ));
+                assert_eq!(host.console_messages, [phase.label()]);
+                assert_eq!(host.screen_keys, [Some(input.id().into())]);
+            }
+        }
+    }
+}
+
+#[test]
+fn trial_preserves_input_binding_for_key_dependency_and_full_compile_skips_disabled_input() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_700_000);
+    let graph = definition.main_event_graph.unwrap();
+    let ready = definition.handlers[0].entry;
+    let node = NodeData::new(ids.generate(), NodeTemplate::InputEvent);
+    let input = BlueprintInput::Keyboard(BlueprintKey::A);
+    for phase in [BlueprintInputPhase::Pressed, BlueprintInputPhase::Released] {
+        add_input_handler(
+            &mut definition,
+            &mut ids,
+            node.id,
+            BlueprintInputEvent {
+                input,
+                phase,
+                modifiers: Default::default(),
+            },
+        );
+    }
+    let data = &mut definition.graphs[0].data;
+    let print = &data.nodes[1];
+    data.connections.push(ConnectionData {
+        from_node: node.id,
+        from_pin: node.pins[2],
+        to_node: print.id,
+        to_pin: print.pins[6],
+    });
+    data.nodes.push(node);
+
+    let trial = trial_definition(&definition, graph, Some(ready)).unwrap();
+    let program = compile(&trial, owner, source).unwrap();
+    let (result, host) = run_startup_vm(program);
+    assert!(matches!(
+        result.state,
+        blueprint::InvocationState::Completed(_)
+    ));
+    assert_eq!(host.screen_keys, [Some(input.id().into())]);
+
+    definition.graphs[0].data.nodes.last_mut().unwrap().enabled = false;
+    let trial = graph_run_definition(&definition, graph, None).unwrap();
+    for definition in [&definition, &trial] {
+        let program = compile(definition, owner, source).unwrap();
+        assert_eq!(program.handlers.len(), 1);
+        assert_eq!(program.handlers[0].host_event, "blueprint.ready");
+        let (result, host) = run_startup_vm(program);
+        assert!(matches!(
+            result.state,
+            blueprint::InvocationState::Completed(_)
+        ));
+        assert_eq!(host.screen_keys, [None]);
+    }
+}
+
+#[test]
+fn legacy_released_input_keeps_its_single_entry_and_output() {
+    let (mut definition, owner, source) = fixture();
+    let graph = definition.main_event_graph.unwrap();
+    let original = definition.handlers.pop().unwrap();
+    definition.events.clear();
+    let binding = BlueprintInputEvent {
+        input: BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+        phase: BlueprintInputPhase::Released,
+        modifiers: Default::default(),
+    };
+    let mut ids = SequenceIdGenerator::new(98_800_000);
+    add_input_handler(&mut definition, &mut ids, original.entry, binding);
+    let trial = graph_run_definition(&definition, graph, None).unwrap();
+    let program = std::sync::Arc::new(compile(&trial, owner, source).unwrap());
+    assert!(program.startup.is_empty());
+    assert_eq!(program.handlers.len(), 1);
+    let route = &program.handlers[0];
+    assert_eq!(route.host_event, binding.host_event());
+    assert_eq!(
+        program.entries[&route.entry].node,
+        format!("editor_{}", original.entry)
+    );
+    let (result, host) = run_vm(program.clone(), route.entry);
+    assert!(matches!(
+        result.state,
+        blueprint::InvocationState::Completed(_)
+    ));
+    assert_eq!(host.console_messages, ["pure compiler output"]);
 }
 
 #[test]
@@ -402,4 +614,79 @@ fn nominal_types_still_require_exact_frozen_source_context() {
         compile(&definition, owner, source).unwrap_err().message,
         "source owner definition mismatch"
     );
+}
+
+#[test]
+fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(99_340_000);
+    let graph = &mut definition.graphs[0].data;
+    let begin = graph.nodes[0].id;
+    let print = graph.nodes[1].id;
+    graph.connections.clear();
+    let templates = [
+        NodeTemplate::SwitchOnInt,
+        NodeTemplate::SwitchOnString,
+        NodeTemplate::DoN,
+        NodeTemplate::DoOnce,
+        NodeTemplate::FlipFlop,
+        NodeTemplate::ForLoop,
+        NodeTemplate::ForLoopWithBreak,
+        NodeTemplate::Gate,
+        NodeTemplate::MultiGate,
+        NodeTemplate::Sequence,
+        NodeTemplate::WhileLoop,
+    ];
+    let nodes = templates.map(|template| NodeData::new(ids.generate(), template));
+    let gate = nodes[7].id;
+    let sequence = nodes[9].id;
+    graph.nodes.extend(nodes);
+    let pin = |node_id: NodeId, role: &str| {
+        let node = graph.nodes.iter().find(|node| node.id == node_id).unwrap();
+        let index = (0..node.pin_count())
+            .find(|&i| node.pin(i).unwrap().id == role)
+            .unwrap();
+        node.pins[index]
+    };
+    let edges = [
+        (begin, "then", sequence, "exec"),
+        (sequence, "out_0", gate, "open"),
+        (sequence, "out_1", gate, "exec"),
+        (gate, "exit", print, "exec"),
+    ]
+    .map(|(from_node, from, to_node, to)| ConnectionData {
+        from_node,
+        from_pin: pin(from_node, from),
+        to_node,
+        to_pin: pin(to_node, to),
+    });
+    graph.connections.extend(edges);
+    let program = compile(&definition, owner, source).unwrap();
+    let compiled = &program.graphs[&definition.main_event_graph.unwrap()];
+    assert_eq!(
+        compiled.nodes.values()
+            .filter(|n| matches!(n.kind, blueprint::NodeKind::FlowControl(_)))
+            .count(),
+        templates.len(),
+    );
+    let sequence_id = format!("editor_{sequence}");
+    assert_eq!(compiled.nodes[&sequence_id].execution_input_pins["out_0"], "open");
+    let (step, host) = run_startup_vm(program);
+    assert!(matches!(step.state, blueprint::InvocationState::Completed(_)));
+    assert_eq!(host.console_messages, ["pure compiler output"]);
+
+    // 禁用序列后其所有出入边均不参与编译，作者图仍保留接线。
+    let node = definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == sequence)
+        .unwrap();
+    node.enabled = false;
+    let disabled = compile(&definition, owner, source).unwrap();
+    let compiled = &disabled.graphs[&definition.main_event_graph.unwrap()];
+    assert!(!compiled.nodes.contains_key(&sequence_id));
+    assert!(compiled.nodes[&format!("editor_{begin}")].execution_outputs.is_empty());
+    assert!(run_startup_vm(disabled).1.console_messages.is_empty());
+    assert_eq!(definition.graphs[0].data.connections.len(), 4);
 }

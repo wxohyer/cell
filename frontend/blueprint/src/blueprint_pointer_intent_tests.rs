@@ -310,7 +310,7 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
             input.primary_released();
             frame(&mut runtime, &mut input);
             let selected = views.state.borrow().selected_nodes.clone();
-            assert!(selected.contains(&a));
+            assert_eq!(selected.contains(&a), intent != 2);
             assert_eq!(selected.contains(&b), intent != 0);
             assert_eq!(views.node_drag_cursor(runtime.scene()), None);
         }
@@ -318,9 +318,7 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
     let (views, mut runtime, graph, a, _, _) = fixture();
     let g = views.canvas_geometry().unwrap();
     let mut input = UiInputCollector::default();
-    input.pointer_moved(
-        g.bounds.min + Vec2::new(4., view(&runtime).organization_controls.height() + 4.),
-    );
+    input.pointer_moved(g.bounds.min + Vec2::splat(4.));
     input.primary_pressed();
     frame(&mut runtime, &mut input);
     input.pointer_moved(g.bounds.max - Vec2::splat(4.));
@@ -335,6 +333,92 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
     assert!(view(&runtime).marquee.is_none());
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(graph.nodes.len(), 2);
+}
+
+#[test]
+fn marquee_ctrl_or_command_only_removes_selected_nodes() {
+    use winit::keyboard::ModifiersState;
+    for modifier in [ModifiersState::CONTROL, ModifiersState::SUPER] {
+        let (views, mut runtime, graph, a, b, _) = fixture();
+        let g = views.canvas_geometry().unwrap();
+        let first = graph.node(a).unwrap();
+        let second = graph.node(b).unwrap();
+        let start = g.origin + (first.position - Vec2::splat(18.)) * g.scale;
+        let end = g.origin + (second.position + second.size + Vec2::splat(18.)) * g.scale;
+        let mut input = UiInputCollector::default();
+        input.modifiers_changed(modifier);
+        input.pointer_moved(start);
+        input.primary_pressed();
+        input.pointer_moved(end);
+        frame(&mut runtime, &mut input);
+        assert_eq!(views.state.borrow().selected_nodes, vec![a]);
+
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert_eq!(views.take_selection_actions(), vec![(vec![], None)]);
+        assert!(views.take_edit_actions().is_empty());
+
+        input.pointer_moved(point(&runtime, &graph, b));
+        input.primary_pressed();
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert_eq!(views.state.borrow().selected_nodes, vec![b]);
+    }
+}
+
+#[test]
+fn escape_cancels_captured_marquee_before_release() {
+    use winit::keyboard::ModifiersState;
+    for modifier in [
+        ModifiersState::empty(),
+        ModifiersState::SHIFT,
+        ModifiersState::CONTROL,
+        ModifiersState::SUPER,
+    ] {
+        for split_key_frame in [false, true] {
+            let (views, mut runtime, graph, a, b, _) = fixture();
+            let (mut selected, primary) = if modifier == ModifiersState::SHIFT {
+                (vec![b], Some(b))
+            } else {
+                (vec![a, b], Some(a))
+            };
+            selected.sort_unstable();
+            views.set_selections(&selected, primary);
+            let g = views.canvas_geometry().unwrap();
+            let node = graph.node(a).unwrap();
+            let start = g.origin + (node.position - Vec2::splat(18.)) * g.scale;
+            let end = g.origin + (node.position + node.size + Vec2::splat(12.)) * g.scale;
+            let mut input = UiInputCollector::default();
+            input.modifiers_changed(modifier);
+            input.pointer_moved(start);
+            input.primary_pressed();
+            input.pointer_moved(end);
+            frame(&mut runtime, &mut input);
+            assert!(view(&runtime).marquee.is_some());
+
+            input.key_input(input::UiInputKey::Escape, true, false);
+            input.key_input(input::UiInputKey::Escape, false, false);
+            if !split_key_frame {
+                input.primary_released();
+            }
+            let output = frame(&mut runtime, &mut input);
+            assert!(view(&runtime).marquee.is_none());
+            assert!(output.ui_events.iter().any(|record| matches!(
+                &record.event.kind,
+                UiEventKind::Pointer(pointer) if pointer.kind == eui::PointerEventKind::Cancel
+            )));
+            if split_key_frame {
+                input.primary_released();
+                frame(&mut runtime, &mut input);
+            }
+
+            assert_eq!(views.state.borrow().selected_nodes, selected);
+            assert_eq!(views.state.borrow().selected, primary);
+            assert!(views.take_selection_actions().is_empty());
+            assert!(views.take_actions().is_empty());
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
 }
 
 #[test]

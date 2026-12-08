@@ -5,6 +5,8 @@ mod application;
 pub mod application_runtime_host;
 #[cfg(feature = "scene")]
 pub mod audio_device;
+#[cfg(feature = "hosts")]
+pub mod blueprint_input;
 mod descriptor;
 #[cfg(feature = "hosts")]
 pub mod driver;

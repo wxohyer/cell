@@ -1,5 +1,5 @@
 use eui::*;
-use input::{UiInputCollector, UiInputCommand, UiInputKey};
+use input::{UiInputCollector, UiInputCommand, UiInputEventKind, UiInputKey};
 use math::Vec2;
 
 const SIZE: Vec2 = Vec2::new(500.0, 220.0);
@@ -15,6 +15,58 @@ fn text(runtime: &UiRuntime, id: WidgetId) -> String {
                 .to_owned()
         })
         .unwrap()
+}
+
+#[test]
+fn embedded_input_filter_uses_the_settled_focus_and_keeps_owner_transitions() {
+    let mut panel = VBox::new();
+    let first = panel.push(TextInput::new());
+    let second = panel.push(TextInput::new());
+    let mut runtime = UiRuntime::new(UiScene::new(panel));
+    let size = Vec2::new(480., 160.);
+    runtime.focus_widget(first);
+    runtime.update(size);
+    let mut collector = UiInputCollector::default();
+    collector.key_input(UiInputKey::F2, true, false);
+    collector.key_input(UiInputKey::Enter, true, false);
+    let input = collector.next_frame_with_delta(None, 0.);
+    let frame = runtime.update_with_input_filter(
+        size,
+        &input,
+        None,
+        Some(&mut |scene, event| match &event.kind {
+            UiInputEventKind::Key {
+                key: UiInputKey::F2,
+                ..
+            } => {
+                assert_eq!(scene.focused_widget(), Some(first));
+                assert!(scene.request_keyboard_focus(second));
+                true
+            }
+            UiInputEventKind::Key {
+                key: UiInputKey::Enter,
+                ..
+            } => {
+                assert_eq!(scene.focused_widget(), Some(second));
+                true
+            }
+            _ => false,
+        }),
+    );
+    assert!(frame.ui_events.iter().any(|event| {
+        event.widget == first
+            && matches!(&event.event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)
+    }));
+    assert!(frame.ui_events.iter().any(|event| {
+        event.widget == second
+            && matches!(&event.event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::In)
+    }));
+    assert!(frame.ui_events.iter().all(|event| {
+        !matches!(
+            &event.event.kind,
+            UiEventKind::Key(_) | UiEventKind::KeyState { .. }
+        )
+    }));
 }
 
 #[test]

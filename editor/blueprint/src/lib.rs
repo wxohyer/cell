@@ -57,7 +57,9 @@ mod project_adapter;
 mod semantics;
 mod wire_rules;
 
-pub use author_commands::BlueprintEditKind;
+pub use author_commands::{
+    BlueprintEditKind, INPUT_EVENT_CREATE_ACTION, KEY_EVENT_SET_MODIFIERS_ACTION,
+};
 pub use fragment::{
     copy_blueprint_fragment, copy_blueprint_fragment_for_definition,
     copy_blueprint_fragment_with_context,
@@ -101,6 +103,10 @@ pub use blueprint_definition::{
 
 pub use standalone_host::{NoLocalTarget, StandaloneBehaviorHost};
 
+pub use blueprint_definition::{
+    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
+    BlueprintGesture, BlueprintKey, BlueprintMouseButton,
+};
 pub use blueprint_definition::{
     CompareMode, HostCallProperty, HostOperation, HostOperationKind, HostSignature, node_signature,
     uses_program_features, variable_type,

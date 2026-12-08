@@ -95,6 +95,7 @@ impl NodeData {
             }
             NodeProperty::Color(values) => values.iter().all(|value| value.is_finite()),
             NodeProperty::Vector(values) => values.iter().all(|value| value.is_finite()),
+            NodeProperty::FlowOutputs(layout) => layout.validate(self.template).is_ok(),
             NodeProperty::Collection(p) => {
                 p.count <= 256
                     && p.ty.is_none_or(|ty| {
@@ -143,6 +144,9 @@ impl NodeData {
                     value.text.len().saturating_add(value.key.len())
                 }
                 NodeProperty::LibraryCall(call) => call.text_bytes(),
+                NodeProperty::FlowOutputs(layout) => {
+                    layout.outputs.iter().map(|output| output.label.len()).sum()
+                }
                 _ => 0,
             })
     }

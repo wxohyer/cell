@@ -195,11 +195,8 @@ impl View {
             })
     }
     pub(super) fn open_node_search(&mut self, point: Vec2, ctx: &mut EventContext<'_>) -> bool {
-        if self
-            .state
-            .borrow_mut()
-            .deny_operation("blueprint.node_create")
-        {
+        if !self.state.borrow().can_open_node_search() {
+            self.state.borrow_mut().deny_operation(NODE_CREATE);
             ctx.request_paint();
             ctx.stop_propagation();
             return true;
@@ -310,7 +307,10 @@ impl View {
     }
     /// 新手势绑定已交付作者及屏幕实际相机；同文档回执可能在 Down 前到达，中间没有绘制。
     /// 不能从临时布局或未呈现所属来源虚构相机。
-    pub(super) fn capture_gesture_geometry(&self, context: BlueprintEditContext) -> Option<CanvasGeometry> {
+    pub(super) fn capture_gesture_geometry(
+        &self,
+        context: BlueprintEditContext,
+    ) -> Option<CanvasGeometry> {
         if !self.editable(context) {
             return None;
         }
@@ -357,11 +357,7 @@ impl View {
     pub(super) fn cancel_stale(&mut self) {
         if let Some(geometry) = self.node_search.geometry {
             let current = self.capture_gesture_geometry(geometry.context);
-            if self
-                .state
-                .borrow()
-                .operation_reason("blueprint.node_create")
-                .is_some()
+            if !self.node_search.retains_admission()
                 || current.is_none_or(|now| {
                     now.widget != geometry.widget
                         || now.bounds != geometry.bounds
@@ -435,6 +431,13 @@ impl View {
         self.event_once_menu.set_visible(false);
         let mut state = self.state.borrow_mut();
         if state
+            .organization_menu
+            .as_ref()
+            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+        {
+            state.organization_menu = None;
+        }
+        if state
             .debug_menu
             .is_some_and(|lease| lease.menu == self.event_once_menu.id())
         {
@@ -469,10 +472,13 @@ impl View {
                     && geometry.widget == self.id
                     && geometry.bounds == self.bounds
                     && (geometry.origin, geometry.scale) == (origin, scale)
-                    && (real_node.template == blueprint_editor::NodeTemplate::BeginPlay
-                        || (real_node.template == blueprint_editor::NodeTemplate::GetBinding
-                            && state.widget_reference_context == state.context
-                            && state.widget_reference_capabilities.contains_key(&node)))
+                    && (matches!(
+                        real_node.template,
+                        blueprint_editor::NodeTemplate::BeginPlay
+                            | blueprint_editor::NodeTemplate::InputEvent
+                    ) || (real_node.template == blueprint_editor::NodeTemplate::GetBinding
+                        && state.widget_reference_context == state.context
+                        && state.widget_reference_capabilities.contains_key(&node)))
             });
             (geometry, state.debug.context, origin, scale)
         };
@@ -490,17 +496,20 @@ impl View {
         self.event_once_menu.apply_theme(&self.event_once_theme);
         let (item, get_value, get_text) = if geometry.is_none() {
             (eui::MenuItemId::new_v4(), None, None)
-        } else if self
+        } else if let Some(label) = self
             .state
             .borrow()
             .document
             .as_ref()
             .and_then(|document| document.node(node))
-            .is_some_and(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+            .and_then(|node| match node.template {
+                blueprint_editor::NodeTemplate::BeginPlay => Some("触发此事件一次"),
+                blueprint_editor::NodeTemplate::InputEvent => Some("触发按下一次"),
+                _ => None,
+            })
         {
             (
-                self.event_once_menu
-                    .add_item(eui::MenuItem::new("触发此事件一次")),
+                self.event_once_menu.add_item(eui::MenuItem::new(label)),
                 None,
                 None,
             )
@@ -570,8 +579,10 @@ impl View {
                 scale,
             }
         });
+        self.add_organization_to_node_menu();
         if !self.event_once_menu.open_at(position, self.bounds) {
             let mut state = self.state.borrow_mut();
+            state.organization_menu = None;
             state.debug_menu = None;
             state.event_once_menu = None;
             state.epoch = state.epoch.wrapping_add(1);
@@ -611,6 +622,7 @@ impl View {
                     | FieldEditorKind::Boolean
                     | FieldEditorKind::Reference
                     | FieldEditorKind::ReadOnly
+                    | FieldEditorKind::Action
                     | FieldEditorKind::AuthorValue => 184.,
                 }
             }
@@ -663,7 +675,12 @@ impl View {
         ctx.request_layout();
         ctx.request_focus_for(focus);
     }
-    pub(super) fn activate_field(&mut self, lease: FieldLease, value: String, anchor: Rect) -> WidgetId {
+    pub(super) fn activate_field(
+        &mut self,
+        lease: FieldLease,
+        value: String,
+        anchor: Rect,
+    ) -> WidgetId {
         self.cancel_field();
         self.clear_hover();
         self.field = Some(lease);

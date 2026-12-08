@@ -105,6 +105,10 @@ impl BlueprintViews {
         self.state.borrow_mut().debug.set_markers(markers);
     }
 
+    pub fn set_last_executed_node(&self, node: Option<NodeId>) {
+        self.state.borrow_mut().debug.set_last_executed(node);
+    }
+
     pub fn take_debug_request(&self) -> Option<BlueprintDebugRequest> {
         self.state.borrow_mut().debug.take_request()
     }

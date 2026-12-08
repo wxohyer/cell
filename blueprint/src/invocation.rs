@@ -2,6 +2,8 @@
 
 //! Resumable frames and heap evaluation stack over the existing node semantics.
 mod collections;
+mod flow;
+use flow::{Continuation, DelayedPath, FlowInput};
 mod inspection;
 use crate::prepared_program::{EntryDirectory, GraphLayout};
 use crate::program::*;
@@ -73,6 +75,11 @@ struct Frame {
     entry_key: Option<EntryKey>,
     function: bool,
     next: Option<NodeId>,
+    flow_input: FlowInput,
+    continuations: Vec<Continuation>,
+    flow_states: HashMap<usize, crate::FlowNodeState>,
+    delayed_paths: std::collections::BinaryHeap<std::cmp::Reverse<DelayedPath>>,
+    delay_clock: std::time::Duration,
     data_entry: bool,
     eval: Vec<Evaluation>,
     eval_active: Vec<bool>,
@@ -191,6 +198,11 @@ impl Frame {
             entry_key,
             function,
             next: Some(entry.node.clone()),
+            flow_input: FlowInput::Main,
+            continuations: Vec::new(),
+            flow_states: HashMap::new(),
+            delayed_paths: Default::default(),
+            delay_clock: Default::default(),
             data_entry,
             eval: Vec::new(),
             eval_active: vec![false; node_count],

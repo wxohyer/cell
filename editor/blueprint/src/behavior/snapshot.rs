@@ -109,6 +109,34 @@ pub(crate) fn handler_snapshot_node(
     Ok(node)
 }
 
+pub(crate) fn event_snapshot_node(
+    document: CellId,
+    definition: DefinitionId,
+    event: &EventDeclaration,
+) -> Result<SemanticNode, ProjectCommandError> {
+    let mut node = semantic_node(
+        member_ref(document, definition, "events", event.id),
+        event.name.clone(),
+        EVENT_ACTIONS,
+    );
+    node.properties
+        .insert(name("behavior.declaration"), property(metadata(event)?));
+    node.properties.insert(
+        name("behavior.id"),
+        property(SemanticValue::Text(event.id.to_string())),
+    );
+    node.properties.insert(
+        name("behavior.name"),
+        property(SemanticValue::Text(event.name.clone())),
+    );
+    node.properties.insert(
+        name("behavior.port_count"),
+        property(SemanticValue::Integer(event.parameters.len() as i64)),
+    );
+    contained(&mut node, definition_ref(document, definition));
+    Ok(node)
+}
+
 pub fn normalize_graph_node(node: &mut SemanticNode) {
     node.state.selected = false;
     node.state.status = None;
@@ -439,27 +467,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             snapshot.nodes.push(node);
         }
         for event in &definition.events {
-            let mut node = semantic_node(
-                member_ref(document, definition.id, "events", event.id),
-                event.name.clone(),
-                EVENT_ACTIONS,
-            );
-            node.properties
-                .insert(name("behavior.declaration"), property(metadata(event)?));
-            node.properties.insert(
-                name("behavior.id"),
-                property(SemanticValue::Text(event.id.to_string())),
-            );
-            node.properties.insert(
-                name("behavior.name"),
-                property(SemanticValue::Text(event.name.clone())),
-            );
-            node.properties.insert(
-                name("behavior.port_count"),
-                property(SemanticValue::Integer(event.parameters.len() as i64)),
-            );
-            contained(&mut node, definition_ref(document, definition.id));
-            snapshot.nodes.push(node);
+            snapshot.nodes.push(event_snapshot_node(document, definition.id, event)?);
             for port in &event.parameters {
                 snapshot.nodes.push(port_snapshot(
                     document,

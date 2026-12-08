@@ -350,6 +350,9 @@ impl Widget for Workbench {
             self.prepare_activity_event(ctx.target());
         }
         if self.exclusive_body.is_some() {
+            if self.exclusive_layout_controls().is_some() {
+                self.handle_layout_control_pointer(ctx, event);
+            }
             return;
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
@@ -532,41 +535,14 @@ impl Widget for Workbench {
                 // Clear before the new child can consume its pointer event.
                 self.clear_splitter_hover();
             }
-            if ctx.phase() == UiEventPhase::Capture
-                && self.dragging_splitter.is_none()
-                && self.title_bar.has_hovered_control()
-                && matches!(
-                    pointer.kind,
-                    PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
-                )
-                && let Some(interaction) =
-                    EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
-            {
-                // A child can stop bubbling, so clear stale chrome hover before
-                // dispatching the move into the newly hovered child.
-                ctx.apply_widget_update(self.update_layout_controls(interaction));
+            if self.handle_layout_control_pointer(ctx, event) {
+                return;
             }
             if ctx.phase() == UiEventPhase::Target {
                 match pointer.kind {
                     PointerEventKind::Down => ctx.capture_pointer(),
                     PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
                     PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
-                }
-                if let Some(interaction) =
-                    EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
-                {
-                    let over_layout_control =
-                        self.title_bar.contains_layout_control(pointer.position);
-                    let control_interaction = self.dragging_splitter.is_none()
-                        && (over_layout_control
-                            || self.title_bar.has_hovered_control()
-                            || self.title_bar.has_pressed_control());
-                    if control_interaction {
-                        self.clear_splitter_hover();
-                        ctx.apply_widget_update(self.update_layout_controls(interaction));
-                        ctx.stop_propagation();
-                        return;
-                    }
                 }
                 ctx.apply_widget_update(self.update_splitters(*pointer));
             }
@@ -659,6 +635,50 @@ impl Widget for Workbench {
     }
     fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
         Some(self)
+    }
+}
+
+impl Workbench {
+    fn handle_layout_control_pointer(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) -> bool {
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return false;
+        };
+        if pointer.button != PointerButton::Primary || self.dragging_splitter.is_some() {
+            return false;
+        }
+        let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        else {
+            return false;
+        };
+        if ctx.phase() == UiEventPhase::Capture
+            && self.title_bar.has_hovered_control()
+            && matches!(
+                pointer.kind,
+                PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
+            )
+        {
+            // A child can stop bubbling, so clear stale chrome hover before
+            // dispatching the move into the newly hovered child.
+            ctx.apply_widget_update(self.update_layout_controls(interaction));
+            return false;
+        }
+        if ctx.phase() != UiEventPhase::Target
+            || !(self.title_bar.contains_layout_control(pointer.position)
+                || self.title_bar.has_hovered_control()
+                || self.title_bar.has_pressed_control())
+        {
+            return false;
+        }
+        match pointer.kind {
+            PointerEventKind::Down => ctx.capture_pointer(),
+            PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+            PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+        }
+        self.clear_splitter_hover();
+        ctx.apply_widget_update(self.update_layout_controls(interaction));
+        ctx.stop_propagation();
+        true
     }
 }
 

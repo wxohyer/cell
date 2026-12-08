@@ -1,5 +1,5 @@
 //! Ordinary author node semantics, independent of canvas/editor state.
-use blueprint::{NodeKind as RuntimeNodeKind, Value};
+use blueprint::{FlowControl, NodeKind as RuntimeNodeKind, Value};
 use blueprint_definition::{NodeData, NodeId, NodeProperty, NodeTemplate};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15,6 +15,48 @@ pub fn runtime_kind_for_node(node: &NodeData) -> Result<RuntimeNodeKind, Compile
     let runtime_kind = match node.template {
         NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry => RuntimeNodeKind::BeginPlay,
         NodeTemplate::Branch => RuntimeNodeKind::Branch,
+        NodeTemplate::SwitchOnInt
+        | NodeTemplate::SwitchOnString
+        | NodeTemplate::Sequence
+        | NodeTemplate::MultiGate => {
+            let NodeProperty::FlowOutputs(layout) = &node.property else {
+                return Err(CompileError::InvalidProperty(node.id));
+            };
+            let roles = || {
+                layout
+                    .outputs
+                    .iter()
+                    .map(|pin| pin.role(node.template))
+                    .collect()
+            };
+            RuntimeNodeKind::FlowControl(match node.template {
+                NodeTemplate::SwitchOnInt => FlowControl::SwitchOnInt {
+                    start_index: layout.start_index,
+                    has_default: layout.has_default,
+                    cases: roles(),
+                },
+                NodeTemplate::SwitchOnString => FlowControl::SwitchOnString {
+                    has_default: layout.has_default,
+                    cases: layout
+                        .outputs
+                        .iter()
+                        .map(|pin| (pin.role(node.template), pin.label.clone()))
+                        .collect(),
+                },
+                NodeTemplate::Sequence => FlowControl::Sequence { outputs: roles() },
+                NodeTemplate::MultiGate => FlowControl::MultiGate { outputs: roles() },
+                _ => unreachable!(),
+            })
+        }
+        NodeTemplate::DoN => RuntimeNodeKind::FlowControl(FlowControl::DoN),
+        NodeTemplate::DoOnce => RuntimeNodeKind::FlowControl(FlowControl::DoOnce),
+        NodeTemplate::FlipFlop => RuntimeNodeKind::FlowControl(FlowControl::FlipFlop),
+        NodeTemplate::ForLoop => RuntimeNodeKind::FlowControl(FlowControl::ForLoop),
+        NodeTemplate::ForLoopWithBreak => {
+            RuntimeNodeKind::FlowControl(FlowControl::ForLoopWithBreak)
+        }
+        NodeTemplate::Gate => RuntimeNodeKind::FlowControl(FlowControl::Gate),
+        NodeTemplate::WhileLoop => RuntimeNodeKind::FlowControl(FlowControl::WhileLoop),
         NodeTemplate::Delay => RuntimeNodeKind::Delay,
         NodeTemplate::Float => match node.property {
             NodeProperty::Float(value) => RuntimeNodeKind::Const {

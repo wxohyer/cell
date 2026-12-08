@@ -220,7 +220,8 @@ pub(crate) fn validate_coordinate(value: f64) -> Result<(), ProjectCommandError>
 }
 
 fn validate_node(node: &BlueprintNode) -> Result<(), ProjectCommandError> {
-    if (node.template == crate::NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
+    if node.template == crate::NodeTemplate::InputEvent
+        || (node.template == crate::NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
         || matches!(
             node.property,
             NodeProperty::Variable(Some(_))

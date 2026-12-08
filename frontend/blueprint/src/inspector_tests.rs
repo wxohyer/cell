@@ -47,7 +47,12 @@ pub(super) fn fixture_for(
     let node = graph.add_node(template, Vec2::new(10., 10.));
     let graph = Arc::new(graph);
     let context = BlueprintEditContext {
-        graph: crate::test_support::current_graph(&graph),
+        graph: if template == NodeTemplate::InputEvent {
+            // The paired event fixture installs its matching declarations below.
+            crate::test_support::current_graph(&BlueprintEditor::new())
+        } else {
+            crate::test_support::current_graph(&graph)
+        },
         project: ProjectId::from_bytes([1; 16]).unwrap(),
         asset: AssetId::from_bytes([2; 16]).unwrap(),
         project_revision: cell_project::ProjectRevision::new(1),
@@ -71,6 +76,9 @@ pub(super) fn control(rows: &mut BlueprintNodeInspector, field: &str, name: &str
         .find(|key| key.field == field)
         .unwrap()
         .clone();
+    if name == "blueprint-row-number" {
+        return rows.rows.number(&key).unwrap();
+    }
     rows.rows.row(&key).unwrap().id(name).unwrap()
 }
 
@@ -135,11 +143,451 @@ fn click_group(ui: &mut DeclarativeUi, group: WidgetId) -> Vec<UiAction> {
     events
 }
 
+fn key_event_definition(
+    graph: &BlueprintEditor,
+    node: blueprint_editor::NodeId,
+    context: BlueprintEditContext,
+    binding: blueprint_editor::BlueprintInputEvent,
+) -> Arc<blueprint_editor::BlueprintDefinition> {
+    use blueprint_editor::{
+        BlueprintDefinition, EventDeclaration, EventHandlerDeclaration, GraphDefinition,
+        GraphTarget,
+    };
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    let GraphTarget::Definition {
+        definition,
+        graph: graph_id,
+    } = context.graph;
+    let mut ids = SequenceIdGenerator::new(821_000);
+    let mut definition = BlueprintDefinition::new(definition);
+    definition.main_event_graph = Some(graph_id);
+    definition.graphs.push(GraphDefinition {
+        id: graph_id,
+        name: "Events".into(),
+        locals: Vec::new(),
+        data: graph.to_graph_data().unwrap(),
+    });
+    let phases: &[_] = if graph
+        .node(node)
+        .is_some_and(|node| node.template == NodeTemplate::InputEvent)
+    {
+        &[
+            blueprint_editor::BlueprintInputPhase::Pressed,
+            blueprint_editor::BlueprintInputPhase::Released,
+        ]
+    } else {
+        std::slice::from_ref(&binding.phase)
+    };
+    for &phase in phases {
+        let binding = blueprint_editor::BlueprintInputEvent { phase, ..binding };
+        let event = ids.generate();
+        definition.events.push(EventDeclaration {
+            id: event,
+            name: binding.label(),
+            host_event: Some(binding.host_event()),
+            entry: Some(node),
+            parameters: Vec::new(),
+        });
+        definition.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph: graph_id,
+            entry: node,
+            host_event: binding.host_event(),
+            target: None,
+        });
+    }
+    Arc::new(definition)
+}
+
+#[test]
+fn input_event_device_icons_follow_the_selected_binding_and_clear_without_a_node() {
+    use blueprint_editor::{
+        BlueprintGesture, BlueprintInput, BlueprintInputEvent, BlueprintInputPhase, BlueprintKey,
+        BlueprintMouseButton,
+    };
+    use cell_icons::builtin::editor::{INPUT_GESTURE, INPUT_KEYBOARD, INPUT_MOUSE};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::InputEvent);
+    let icon_id = ui.output().id("blueprint-inspector-icon").unwrap();
+    let title_icon = |ui: &DeclarativeUi| {
+        ui.runtime()
+            .scene()
+            .with_widget(icon_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Icon>()
+                    .unwrap()
+                    .icon_ref()
+                    .cloned()
+            })
+            .unwrap()
+    };
+    let bindings = [
+        (
+            BlueprintInput::Keyboard(BlueprintKey::Enter),
+            INPUT_KEYBOARD,
+        ),
+        (
+            BlueprintInput::Mouse(BlueprintMouseButton::Primary),
+            INPUT_MOUSE,
+        ),
+        (
+            BlueprintInput::Gesture(BlueprintGesture::Pinch),
+            INPUT_GESTURE,
+        ),
+    ];
+    for (input, icon) in bindings {
+        let definition = key_event_definition(
+            &graph,
+            node,
+            context,
+            BlueprintInputEvent {
+                input,
+                phase: BlueprintInputPhase::Pressed,
+                modifiers: Default::default(),
+            },
+        );
+        views
+            .set_author_metadata_source(context, Some(definition), vec![], None)
+            .unwrap();
+        rows.sync(&mut ui, &views).unwrap();
+        assert_eq!(title_icon(&ui), Some(icon.clone()));
+        let choice = control(&mut rows, "input.key", "blueprint-row-choice");
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(choice, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Select>()
+                        .unwrap()
+                        .selected_group_icon()
+                        .cloned()
+                })
+                .unwrap(),
+            Some(icon),
+        );
+    }
+    views.set_selections(&[], None);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(title_icon(&ui), None);
+}
+
+#[test]
+fn input_key_dropdown_groups_filters_and_confirms_once_with_its_own_capability() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+    use blueprint_editor::{
+        BlueprintEditKind, BlueprintGesture, BlueprintInput, BlueprintInputEvent,
+        BlueprintInputPhase, BlueprintKey,
+    };
+    use input::{UiInputCollector, UiInputKey};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::InputEvent);
+    let definition = key_event_definition(
+        &graph,
+        node,
+        context,
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+            phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
+    );
+    views
+        .set_author_metadata_source(context, Some(definition), vec![], None)
+        .unwrap();
+    let grant = |enabled| {
+        views.set_operation_availability(BlueprintAvailability {
+            context: Some(context),
+            operations: [(
+                "blueprint.key_event_set_input".into(),
+                BlueprintOperationState {
+                    enabled,
+                    reason: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+    };
+    grant(false);
+    rows.sync(&mut ui, &views).unwrap();
+    let choice = control(&mut rows, "input.key", "blueprint-row-choice");
+    let select = |ui: &DeclarativeUi, read: fn(&eui::Select) -> bool| {
+        ui.runtime()
+            .scene()
+            .with_widget(choice, |widget| {
+                read(widget.as_any().downcast_ref::<eui::Select>().unwrap())
+            })
+            .unwrap()
+    };
+    assert!(!select(&ui, eui::Select::is_enabled));
+
+    grant(true);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        control(&mut rows, "input.key", "blueprint-row-choice"),
+        choice
+    );
+    assert!(select(&ui, |widget| {
+        widget.is_enabled()
+            && widget.show_search()
+            && widget.popup_row_limit() == Some(8)
+            && widget.option_groups()
+                == [
+                    eui::SelectGroup::new("mouse", "鼠标")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_MOUSE),
+                    eui::SelectGroup::new("gesture", "手势")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_GESTURE),
+                    eui::SelectGroup::new("keyboard", "键盘")
+                        .with_icon_ref(cell_icons::builtin::editor::INPUT_KEYBOARD),
+                ]
+            && widget.options().len() == BlueprintInput::ALL.len()
+            && BlueprintInput::ALL.iter().all(|input| {
+                let group = match input {
+                    BlueprintInput::Keyboard(_) => "keyboard",
+                    BlueprintInput::Mouse(_) => "mouse",
+                    BlueprintInput::Gesture(_) => "gesture",
+                };
+                widget
+                    .options()
+                    .iter()
+                    .any(|option| option.label() == input.label() && option.group() == Some(group))
+            })
+            && widget
+                .options()
+                .iter()
+                .any(|option| Some(option.value()) == widget.value() && option.label() == "Enter")
+    }));
+    settle_group_motion(&mut ui);
+    ui.runtime_mut().focus_widget(choice);
+    let mut input = UiInputCollector::default();
+    let mut frame = |input: &mut UiInputCollector| {
+        let output = ui.runtime_mut().update_with_input(
+            Vec2::new(400., 600.),
+            &input.next_frame_with_delta(None, 0.),
+        );
+        for action in &output.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        output.actions
+    };
+    frame(&mut input);
+    input.key_input(UiInputKey::Space, true, false);
+    assert!(
+        frame(&mut input)
+            .iter()
+            .any(|action| { action.source == choice && action.kind == UiActionKind::Opened })
+    );
+    input.key_input(UiInputKey::Space, false, false);
+    input.insert_text("Space");
+    input.key_input(UiInputKey::Escape, true, false);
+    assert!(
+        frame(&mut input)
+            .iter()
+            .any(|action| { action.source == choice && action.kind == UiActionKind::Closed })
+    );
+    assert!(views.take_edit_actions().is_empty());
+    input.key_input(UiInputKey::Escape, false, false);
+    input.key_input(UiInputKey::Space, true, false);
+    frame(&mut input);
+    input.key_input(UiInputKey::Space, false, false);
+    input.insert_text("Pinch");
+    frame(&mut input);
+    assert!(views.take_edit_actions().is_empty());
+    input.key_input(UiInputKey::Enter, true, false);
+    frame(&mut input);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0].context, context);
+    assert_eq!(
+        edits[0].kind,
+        BlueprintEditKind::SetKeyEventInput {
+            node,
+            input: BlueprintInput::Gesture(BlueprintGesture::Pinch),
+        }
+    );
+    assert_eq!(
+        views.node_inspector_frame().unwrap().type_title,
+        "InputEvent"
+    );
+}
+
+#[test]
+fn key_event_modifiers_show_author_values_and_confirm_one_checkbox_edit() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+    use blueprint_editor::{
+        BlueprintEditKind, BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers,
+        BlueprintInputPhase, BlueprintKey, KEY_EVENT_SET_MODIFIERS_ACTION,
+    };
+    use input::{UiInputCollector, UiInputKey};
+
+    let (views, mut ui, mut rows, graph, node, context) = fixture_for(NodeTemplate::BeginPlay);
+    let modifier_keys = [
+        "input.modifier.command",
+        "input.modifier.alt",
+        "input.modifier.shift",
+        "input.modifier.control",
+    ];
+    assert!(
+        rows.current
+            .iter()
+            .all(|key| !key.field.starts_with("input."))
+    );
+    let modifiers = BlueprintInputModifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let definition = key_event_definition(
+        &graph,
+        node,
+        context,
+        BlueprintInputEvent {
+            input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers,
+        },
+    );
+    views
+        .set_author_metadata_source(context, Some(definition), vec![], None)
+        .unwrap();
+    let grant = |modifier_enabled, input_enabled| {
+        views.set_operation_availability(BlueprintAvailability {
+            context: Some(context),
+            operations: [
+                (KEY_EVENT_SET_MODIFIERS_ACTION, modifier_enabled),
+                ("blueprint.key_event_set_input", input_enabled),
+            ]
+            .map(|(operation, enabled)| {
+                (
+                    operation.into(),
+                    BlueprintOperationState {
+                        enabled,
+                        reason: None,
+                    },
+                )
+            })
+            .into(),
+            ..Default::default()
+        });
+    };
+    grant(false, true);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        rows.current
+            .iter()
+            .filter_map(|key| {
+                (rows.rows.group_for.get(key) == Some(&MODIFIERS_GROUP))
+                    .then_some(key.field.as_str())
+            })
+            .collect::<Vec<_>>(),
+        modifier_keys,
+    );
+    let controls = modifier_keys.map(|key| control(&mut rows, key, "blueprint-row-boolean"));
+    let select = control(&mut rows, "input.key", "blueprint-row-choice");
+    let checkboxes = |ui: &DeclarativeUi| {
+        controls.map(|control| {
+            ui.runtime()
+                .scene()
+                .with_widget(control, |widget| {
+                    let checkbox = widget.as_any().downcast_ref::<eui::Checkbox>().unwrap();
+                    (checkbox.is_checked(), checkbox.is_enabled())
+                })
+                .unwrap()
+        })
+    };
+    assert_eq!(
+        checkboxes(&ui),
+        [
+            (false, false),
+            (false, false),
+            (true, false),
+            (false, false)
+        ]
+    );
+    grant(true, false);
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        modifier_keys.map(|key| control(&mut rows, key, "blueprint-row-boolean")),
+        controls,
+    );
+    assert_eq!(
+        checkboxes(&ui),
+        [(false, true), (false, true), (true, true), (false, true)]
+    );
+    assert_eq!(
+        control(&mut rows, "input.key", "blueprint-row-choice"),
+        select
+    );
+    assert_eq!(
+        ui.runtime().scene().with_widget(select, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .is_enabled()
+        }),
+        Some(false)
+    );
+
+    views.set_edit_context(Some(context), true, false);
+    rows.sync(&mut ui, &views).unwrap();
+    assert!(checkboxes(&ui).iter().all(|(_, enabled)| !enabled));
+    views.set_edit_context(Some(context), false, false);
+    rows.sync(&mut ui, &views).unwrap();
+
+    settle_group_motion(&mut ui);
+    ui.runtime_mut().focus_widget(controls[0]);
+    let mut input = UiInputCollector::default();
+    for pressed in [true, false] {
+        input.key_input(UiInputKey::Space, pressed, false);
+        let output = ui.runtime_mut().update_with_input(
+            Vec2::new(400., 600.),
+            &input.next_frame_with_delta(None, 0.),
+        );
+        for action in &output.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        if pressed {
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0].context, context);
+    assert_eq!(
+        edits[0].kind,
+        BlueprintEditKind::SetKeyEventModifiers {
+            node,
+            modifiers: BlueprintInputModifiers {
+                command: true,
+                ..modifiers
+            },
+        }
+    );
+
+    let mut graph = graph.as_ref().clone();
+    let other = graph.add_node(NodeTemplate::Boolean, Vec2::new(40., 40.));
+    views.sync_author_snapshot(Arc::new(graph), context, Some(node), String::new());
+    views.set_selections(&[node, other], Some(node));
+    rows.sync(&mut ui, &views).unwrap();
+    assert!(checkboxes(&ui).iter().all(|(_, enabled)| !enabled));
+    rows.handle_action(
+        &UiAction::new(controls[0], UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(true)),
+        &views,
+        &mut ui,
+    );
+    assert!(views.take_edit_actions().is_empty());
+}
+
 #[test]
 fn collapse_headers_keep_the_native_layout_and_skip_closed_field_subscriptions() {
     let (views, mut ui, mut rows, graph, node, mut context) = fixture_for(NodeTemplate::Float);
     let palette = ui.theme().palette;
-    for (index, group) in rows.group_controls.into_iter().enumerate() {
+    for group in rows.group_controls {
         let style = ui
             .runtime()
             .scene()
@@ -151,17 +599,10 @@ fn collapse_headers_keep_the_native_layout_and_skip_closed_field_subscriptions()
                     .style()
             })
             .unwrap();
-        let advanced = index == ADVANCED_GROUP;
-        assert_eq!(style.header_height, if advanced { 28. } else { 30. });
+        assert_eq!(style.header_height, 30.);
+        assert_eq!(style.header_padding, Vec2::new(10., 6.));
         assert_eq!(style.header_background, palette.field);
-        assert_eq!(
-            style.header_hover_background,
-            if advanced {
-                palette.surface
-            } else {
-                palette.elevated
-            }
-        );
+        assert_eq!(style.header_hover_background, palette.elevated);
         assert_eq!(
             style.body_background,
             math::Color32::from_rgba_unmultiplied(0, 0, 0, 0)

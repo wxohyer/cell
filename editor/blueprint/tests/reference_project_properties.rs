@@ -1026,3 +1026,6 @@ fn formal_ordinary_properties_save_history_reopen_continue() {
 async fn formal_ordinary_properties_save_history_reopen_continue() {
     ordinary_property_lifecycle().await;
 }
+
+#[path = "reference_project_properties/flow_outputs.rs"]
+mod flow_outputs;

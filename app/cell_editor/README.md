@@ -33,6 +33,7 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 - 桌面、Web 和 CLI 的正式文档工程入口采用 **`cell-document-project` v3**。工程容器版本独立于 Blueprint、UI、Scene 等领域各自的 schema 版本。日常打开不兼容 v2；已有 v2 副本使用 CLI 文档中的[独立离线升级工具](../cell_editor_cli/README.md#离线升级-v2-工程)，不在原项目上转换。
 - Web 通过 IndexedDB 管理项目，以 Web Locks 持有同站点的单写者租约。要带入桌面作品，先保存，再选择「文件 → 导入项目… → 选择项目目录…」并选择完整 `.cell` 目录（含隐藏项目数据）；导入后从当前站点的「打开项目」重开。下载交换包不等于保存浏览器项目。详见[项目文件夹导入](../../project/docs/project-folder-import.md)。
 - 文档按需打开，历史由 ProjectSession 管理：每个打开的文档最多保留 100 步 Undo/Redo，最后一个编辑视图关闭后释放该文档的历史。历史释放不等于放弃已接受的作者正文；恢复同步与正式保存独立。见[文档存储设计](../../docs/architecture/document-scoped-project-storage.md)。
+- 工作台自动保存侧栏和面板的位置、尺寸、显隐、面板最大化和居中布局。下次打开同一个项目时恢复这些设置。桌面配置文件位于工程内的 `.cell/editor/workbench-layout.json`，Web 存在浏览器的项目存储中。布局变更独立于作品的保存和撤销历史。只读项目恢复已保存的布局。
 - 「保存项目」发布已确认的修改，不会确认输入中的 Draft；文档工具栏保存当前文档。新增目录或资源等目录元数据先通过项目保存发布；独立文档保存不暗中发布其它资源。切换项目遇到未保存状态时按提示处理；「保存并打开」在原项目确认保存成功后才打开目标。
 
 ## 系统设置

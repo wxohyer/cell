@@ -78,7 +78,8 @@ fn supported(state: &Working, operation: &str) -> bool {
 }
 fn selection(state: &Working, property: Option<&str>) -> (u64, u64) {
     match property {
-        Some("blueprint.collection_count" | "blueprint.arguments") | None => (0, 0),
+        None => (0, 0),
+        Some(p) if crate::author_signature::local_signature_value(p) => (0, 0),
         Some(p) if crate::author_signature::signature_preserving_property(p) => (0, 0),
         Some("blueprint.comparison" | "blueprint.conversion_type") => (32768, 32768),
         _ => {
@@ -159,6 +160,14 @@ fn typed_shapes<'a>(
         ));
     }
     let property = crate::project_adapter::argument_text(request, "blueprint.property_name")?;
+    if let Some(summary) = crate::author_signature::LocalSignatureSummary::from_source(
+        node.template,
+        node.property.borrowed_source(),
+    ) {
+        let value = crate::project_adapter::argument(request, "blueprint.property_value")?;
+        let new = summary.project_typed(property, value)?.shape()?;
+        return Ok((old, new, Some(property)));
+    }
     let projected = crate::author_signature::project_signature_property(
         node,
         property,
@@ -629,6 +638,11 @@ fn wire_shapes<'a>(
         .get("arguments")
         .and_then(|a| a.get("blueprint.property_value"))
         .ok_or_else(|| invalid("PinShape property value header"))?;
+    if let Some((old, new)) =
+        crate::author_signature::local_wire_shapes(current.template, before, property, value)?
+    {
+        return Ok((old, new, Some(property)));
+    }
     if !current.template.has_dynamic_signature() {
         let arguments = before
             .get("format_text_arguments")
@@ -968,13 +982,8 @@ impl BlueprintWorkingDefinition {
             // Type selectors can acquire options from newly installed imports.
             if property.is_some_and(|p| {
                 !crate::author_signature::signature_preserving_property(p)
-                    && !matches!(
-                        p,
-                        "blueprint.collection_count"
-                            | "blueprint.arguments"
-                            | "blueprint.comparison"
-                            | "blueprint.conversion_type"
-                    )
+                    && !crate::author_signature::local_signature_value(p)
+                    && !matches!(p, "blueprint.comparison" | "blueprint.conversion_type")
             }) {
                 let (types, members) = current.counts.type_members()?;
                 let choices = add(types, members)?;

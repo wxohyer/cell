@@ -860,7 +860,7 @@ impl CellEditor {
 
     pub(super) fn show_author_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
         self.show_hierarchy(
-            if self.author_surface_is_blueprint() && kind != EditorKind::Ui {
+            if self.author_surface_is_blueprint() {
                 crate::editor_registry::EditorKind::Blueprint
             } else if kind == EditorKind::Prefab {
                 EditorKind::Scene

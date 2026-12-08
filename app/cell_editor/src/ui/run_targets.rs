@@ -56,12 +56,17 @@ impl CellEditor {
                 graph: graph.id,
                 last_trace: None,
                 input_focus_generation: None,
+                pointer_click: Default::default(),
                 auxiliary: Vec::new(),
             },
         )))
     }
 
-    pub(super) fn remember_graph_trial_auxiliary(&mut self, region: WorkbenchRegion, host: WidgetId) {
+    pub(super) fn remember_graph_trial_auxiliary(
+        &mut self,
+        region: WorkbenchRegion,
+        host: WidgetId,
+    ) {
         let Some(canvas) = &self.application_run_ui.graph_trial_canvas else {
             return;
         };
@@ -70,7 +75,11 @@ impl CellEditor {
         }
         let scene = self.declarative.runtime().scene();
         let visible = scene.with_widget(self.ids.workbench, |widget| {
-            let state = widget.as_any().downcast_ref::<Workbench>().unwrap().layout_state();
+            let state = widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .layout_state();
             match region {
                 WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
                 WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
@@ -78,19 +87,20 @@ impl CellEditor {
                 _ => false,
             }
         });
-        let debugger_container = self
-            .tool_view_owner("debugger")
-            .filter(|(_, owner, _)| *owner == host)
-            .map(|(_, _, container)| container);
+        let tools = ["debugger", "run-output"].into_iter().filter_map(|key| {
+            self.tool_view_owner(key)
+                .filter(|(_, owner, _)| *owner == host)
+                .map(|(_, _, container)| (key, container))
+        });
         let selection = scene.with_widget(host, |widget| {
             let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
-            let expanded = debugger_container.and_then(|container| {
-                host.view_expanded(&container, "debugger")
-                    .map(|expanded| (container, expanded))
+            let expanded = tools.filter_map(|(key, container)| {
+                host.view_expanded(&container, key)
+                    .map(|expanded| (key, container, expanded))
             });
-            (host.active_key().map(str::to_owned), expanded)
+            (host.active_key().map(str::to_owned), expanded.collect())
         });
-        if let (Some(visible), Some((active_key, debugger_expanded))) = (visible, selection)
+        if let (Some(visible), Some((active_key, tool_expansion))) = (visible, selection)
             && let Some(canvas) = &mut self.application_run_ui.graph_trial_canvas
         {
             canvas.auxiliary.push(GraphTrialAuxiliary {
@@ -98,7 +108,7 @@ impl CellEditor {
                 host,
                 visible,
                 active_key,
-                debugger_expanded,
+                tool_expansion,
             });
         }
     }
@@ -113,8 +123,8 @@ impl CellEditor {
                     if let Some(key) = saved.active_key {
                         host.set_active_key(&key);
                     }
-                    if let Some((container, expanded)) = saved.debugger_expanded {
-                        host.set_view_expanded(&container, "debugger", expanded);
+                    for (key, container, expanded) in saved.tool_expansion {
+                        host.set_view_expanded(&container, key, expanded);
                     }
                 });
             self.with_workbench_mut(|workbench| {
@@ -182,6 +192,24 @@ impl CellEditor {
             .ok_or("当前图没有正在进行的试跑")?;
         self.stop_application_run();
         Ok(())
+    }
+    pub(super) fn restartable_graph_trial(&self) -> Option<BlueprintEditContext> {
+        let RunPurpose::GraphTrial(graph) = self.application_run_ui.purpose else {
+            return None;
+        };
+        (self.application_run_ui.graph_trial_canvas.is_some()
+            && self.application_run_ui.bound_session_generation
+                == Some(self.project_controller.application_session_generation())
+            && self.project_controller.blueprint_edit_context() == Some(graph)
+            && self.author_start_gate() == super::application_run::AuthorStartGate::Ready
+            && !self.application_run_ui.tasks.is_pending()
+            && !self.function_libraries.is_visible())
+        .then_some(graph)
+    }
+    pub(super) fn reset_graph_trial(&mut self) -> Result<(), String> {
+        let graph = self.restartable_graph_trial().ok_or("当前图试跑无法重启")?;
+        self.stop_application_run();
+        self.start_application_graph(graph)
     }
     pub(super) fn preview_current_resource(&mut self) -> Result<(), String> {
         self.explicit_run_start_guard()?;

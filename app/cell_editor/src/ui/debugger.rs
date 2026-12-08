@@ -612,6 +612,40 @@ impl CellEditor {
                 .unwrap_or(false)
     }
 
+    pub(super) fn runtime_debugger_can_control(&self) -> bool {
+        self.debugger_ui.pending_install.is_none()
+            && self.authorize_debug_access(DebugAccess::Control).is_ok()
+    }
+
+    pub(super) fn control_graph_trial_debugger(
+        &mut self,
+        intent: DebuggerIntent,
+    ) -> Result<(), String> {
+        if self.application_run_ui.graph_trial_canvas.is_none() {
+            return Err("图试跑调试已结束".into());
+        }
+        // Resolve the current runtime selection even when the debugger panel is hidden.
+        self.refresh_runtime_debugger(false)?;
+        self.execute_debugger_intent(intent)?;
+        self.application_run_ui.request_runtime_progress();
+        Ok(())
+    }
+
+    pub(super) fn continue_from_titlebar(&mut self) -> Result<(), String> {
+        let has_debug_selection = self.application_run_ui.graph_trial_canvas.is_some()
+            && self
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| live.run.session().debug_selection().is_some());
+        if has_debug_selection {
+            self.control_graph_trial_debugger(DebuggerIntent::Continue)
+        } else {
+            self.resume_application_run()
+        }
+    }
+
     pub(super) fn sync_runtime_debugger(&mut self) {
         // Maintain the authoritative leases and consume runtime observations
         // even while hidden; defer only the retained Widget projection.
@@ -654,8 +688,7 @@ impl CellEditor {
             stack,
             variables,
             inspection,
-            can_control: self.debugger_ui.pending_install.is_none()
-                && self.authorize_debug_access(DebugAccess::Control).is_ok(),
+            can_control: self.runtime_debugger_can_control(),
             can_continue: self.debugger_ui.lease.is_some(),
             paused: self
                 .debugger_ui

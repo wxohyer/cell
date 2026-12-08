@@ -62,6 +62,61 @@ pub(crate) struct ApplicationRunSurface {
     diagnostic: Option<String>,
     navigation_warning: Option<String>,
 }
+#[derive(Default)]
+pub(crate) struct TrialPointerClick {
+    pressed: Option<(Vec2, input::UiInputEvent)>,
+}
+
+impl TrialPointerClick {
+    pub(crate) fn cancel(&mut self) {
+        self.pressed = None;
+    }
+
+    fn pending_press(
+        &mut self,
+        event: &input::UiInputEvent,
+        pointer_target: Option<Vec2>,
+        can_begin: bool,
+    ) -> Option<input::UiInputEvent> {
+        use input::UiInputEventKind as K;
+        let moved = self.pressed.as_ref().is_some_and(|(start, _)| {
+            event
+                .pointer_position
+                .is_none_or(|point| point.distance(*start) > 4.)
+        });
+        match event.kind {
+            K::PointerMove if moved => self.cancel(),
+            K::PointerLeave
+            | K::WindowFocus(false)
+            | K::Wheel(_)
+            | K::Pinch(_)
+            | K::Key {
+                key: input::UiInputKey::Escape,
+                pressed: true,
+                ..
+            } => self.cancel(),
+            K::PointerButton {
+                button: input::UiPointerButton::Secondary,
+                pressed: true,
+            } if can_begin => {
+                if let Some(point) = pointer_target {
+                    self.pressed = Some((point, event.clone()));
+                }
+            }
+            K::PointerButton {
+                button: input::UiPointerButton::Secondary,
+                pressed: false,
+            } => {
+                let (_, press) = self.pressed.take()?;
+                return (!moved && pointer_target.is_some()).then_some(press);
+            }
+            K::PointerButton { pressed: true, .. } => self.cancel(),
+            _ => {}
+        }
+        None
+    }
+}
+
 impl ApplicationRunSurface {
     pub(crate) fn widget(shared: SharedApplicationRun) -> WidgetRef {
         Box::new(Self {
@@ -88,24 +143,61 @@ impl ApplicationRunSurface {
     pub(crate) fn filter_blueprint_input(
         scene: &mut eui::UiScene,
         view: WidgetId,
-        graph: Option<&SharedApplicationRun>,
+        graph: Option<(&SharedApplicationRun, &mut TrialPointerClick)>,
         event: &input::UiInputEvent,
     ) -> Result<bool, String> {
         use input::UiInputEventKind as K;
+        if graph.is_none()
+            && matches!(
+                event.kind,
+                K::PointerMove | K::PointerLeave | K::Wheel(_) | K::Pinch(_)
+            )
+        {
+            return Ok(false);
+        }
         let window_focused = match event.kind {
             K::WindowFocus(focused) => focused,
             _ => scene.is_window_focused(),
         };
         let keyboard = scene.focused_widget() == Some(view) && !scene.overlay_keyboard_owned();
-        let pointer = event.pointer_position.filter(|point| {
+        let pointer_target = event.pointer_position.filter(|point| {
             matches!(event.kind, K::PointerButton { .. } | K::Gesture { .. })
-                && !scene.has_active_pointer_capture()
                 && scene.hit_test_widget(*point) == Some(view)
         });
-        let consumed = if let Some(shared) = graph {
+        let pointer = pointer_target.filter(|_| !scene.has_active_pointer_capture());
+        let consumed = if let Some((shared, click)) = graph {
             let mut shared = shared.borrow_mut();
             shared.as_mut().map_or(Ok(false), |live| {
-                Self::route_blueprint_input(live, event, window_focused, keyboard, pointer.is_some())
+                let ready = window_focused
+                    && live.authorized
+                    && live.surface_visible
+                    && live.run.session().state() == RunState::Running;
+                if !ready {
+                    click.cancel();
+                } else if let Some(press) =
+                    click.pending_press(event, pointer_target, pointer.is_some())
+                {
+                    // A stationary secondary click delivers both edges only after the
+                    // release distinguishes it from a canvas drag.
+                    Self::route_blueprint_input(live, &press, window_focused, keyboard, true)?;
+                    Self::route_blueprint_input(live, event, window_focused, keyboard, true)?;
+                }
+                if matches!(
+                    event.kind,
+                    K::PointerButton {
+                        button: input::UiPointerButton::Secondary,
+                        ..
+                    }
+                ) {
+                    return Ok(false);
+                }
+                Self::route_blueprint_input(
+                    live,
+                    event,
+                    window_focused,
+                    keyboard,
+                    pointer.is_some(),
+                )
             })
         } else {
             scene

@@ -142,6 +142,11 @@ impl CellEditor {
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        if let Some(trial) = &self.application_run_ui.graph_trial_canvas {
+            trial
+                .views
+                .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        }
         self.editor_documents
             .tick_scene_camera_inertia(&self.declarative, delta_seconds);
         let scene_input = crate::editor_input::scene_frame_input(input);
@@ -457,11 +462,16 @@ impl CellEditor {
                 .is_some_and(|live| live.surface_visible && live.run.has_blueprint_input())
         });
         let prepare_pointer = input.pointer_pressed() && self.blueprint_inspector_active();
-        let mut graph_trial_focus = self
-            .application_run_ui
-            .graph_trial_canvas
-            .as_mut()
-            .map(|canvas| &mut canvas.input_focus_generation);
+        let mut graph_trial_focus =
+            self.application_run_ui
+                .graph_trial_canvas
+                .as_mut()
+                .map(|canvas| {
+                    (
+                        &mut canvas.input_focus_generation,
+                        &mut canvas.pointer_click,
+                    )
+                });
         let run = &self.application_run_ui.shared;
         let inspector = &self.inspector_host.blueprint;
         let views = &self.blueprint_views;
@@ -473,7 +483,7 @@ impl CellEditor {
             let Some(view) = blueprint_input_view else {
                 return false;
             };
-            let graph_trial_input = graph_trial_focus.as_mut().map(|previous| {
+            let graph_trial_input = graph_trial_focus.as_mut().map(|(previous, pointer_click)| {
                 let current = (scene.focused_widget() == Some(view)
                     && !scene.overlay_keyboard_owned())
                 .then(|| scene.focus_generation());
@@ -482,9 +492,10 @@ impl CellEditor {
                     && let Some(live) = run.borrow_mut().as_mut()
                 {
                     live.run.blueprint_input_parts().1.retire();
+                    pointer_click.cancel();
                 }
                 **previous = current;
-                run
+                (run, &mut **pointer_click)
             });
             match crate::application_run_surface::ApplicationRunSurface::filter_blueprint_input(
                 scene,
@@ -688,6 +699,10 @@ impl CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.handle_graph_trial_layout_control(action) {
+                changed = true;
+                continue;
+            }
             if action.source == self.ids.workbench
                 && action.kind == UiActionKind::ViewChanged
                 && let UiActionValue::Text(view) = &action.value

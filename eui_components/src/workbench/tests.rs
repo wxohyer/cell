@@ -2588,6 +2588,44 @@ fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
 }
 
 #[test]
+fn exclusive_title_controls_request_auxiliary_toggles_without_changing_author_layout() {
+    let mut workbench = workbench();
+    workbench.set_exclusive_body(Some(Box::new(Label::new("Exclusive body"))));
+    let author_layout = workbench.snapshot();
+    workbench.set_exclusive_layout_controls(Some([false, false]));
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+    let controls = *workbench.title_bar.control_bounds();
+    assert_eq!(controls[0].width(), 0.0);
+    assert!(controls[2].min.x > controls[1].max.x);
+    for (bounds, action) in [
+        (controls[1], "exclusive-panel"),
+        (controls[2], "exclusive-secondary-side-bar"),
+    ] {
+        let position = (bounds.min + bounds.max) * 0.5;
+        let event = |pressed: bool| EventState {
+            pointer: Some(PointerState {
+                position,
+                pressed,
+                released: !pressed,
+            }),
+            ..EventState::default()
+        };
+        assert!(
+            workbench
+                .update_layout_controls(event(true))
+                .actions
+                .is_empty()
+        );
+        let output = workbench.update_layout_controls(event(false));
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].kind, UiActionKind::ViewChanged);
+        assert_eq!(output.actions[0].value, UiActionValue::Text(action.into()));
+        assert_eq!(workbench.snapshot(), author_layout);
+    }
+}
+
+#[test]
 fn expanded_layout_control_uses_a_solid_codex_style_divider() {
     let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
 

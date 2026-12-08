@@ -5,6 +5,20 @@ use super::types::splitter_handle_centers;
 use super::*;
 
 impl Workbench {
+    pub fn exclusive_layout_controls(&self) -> Option<[bool; 2]> {
+        self.title_bar.exclusive_controls()
+    }
+
+    /// While an exclusive body is active, the two trailing controls report toggle
+    /// requests for its panel and secondary sidebar without mutating the layout.
+    /// Their projected visibility is ordered as [panel, secondary sidebar].
+    pub fn set_exclusive_layout_controls(&mut self, controls: Option<[bool; 2]>) -> bool {
+        self.layout_dirty |= self.exclusive_layout_controls().is_some() != controls.is_some();
+        let changed = self.title_bar.set_exclusive_controls(controls);
+        self.dirty |= changed;
+        changed
+    }
+
     fn remember_activity_selection(&mut self) {
         self.activity_selection = self
             .activity_bar
@@ -276,6 +290,19 @@ impl Workbench {
     pub(super) fn update_layout_controls(&mut self, interaction: EventState) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
         if let Some(index) = self.title_bar.update_controls(&interaction) {
+            if self.exclusive_layout_controls().is_some() {
+                let key = match index {
+                    1 => "exclusive-panel",
+                    2 => "exclusive-secondary-side-bar",
+                    _ => unreachable!("exclusive layout control index"),
+                };
+                output.actions.push(
+                    UiAction::new(self.id, UiActionKind::ViewChanged)
+                        .with_value(UiActionValue::Text(key.into())),
+                );
+                self.dirty = true;
+                return output;
+            }
             let (key, visible) = match index {
                 0 => {
                     self.toggle_primary_side_bar();

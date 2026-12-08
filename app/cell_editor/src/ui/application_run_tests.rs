@@ -133,6 +133,16 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
                 ..Default::default()
             },
         },
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Secondary),
+            phase: BlueprintInputPhase::Pressed,
+            modifiers: Default::default(),
+        },
+        BlueprintInputEvent {
+            input: BlueprintInput::Mouse(BlueprintMouseButton::Secondary),
+            phase: BlueprintInputPhase::Released,
+            modifiers: Default::default(),
+        },
     ] {
         app.apply_blueprint_action(BlueprintEditAction {
             context: app.project_controller.blueprint_edit_context().unwrap(),
@@ -208,7 +218,7 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
             assert_eq!(bounds.min, Vec2::new(0., title.max.y));
             assert_eq!(bounds.max, SIZE);
             assert_eq!(widget.semantics().label.as_deref(), Some("Blueprint 画布"));
-            bounds.min + bounds.size() * 0.5
+            bounds.max - Vec2::new(120., 100.)
         })
         .unwrap();
     assert_eq!(scene.focused_widget(), Some(run_view));
@@ -261,6 +271,37 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     assert_eq!(deliver(&mut app, &mut input), 1);
     frame(&mut app);
     input.modifiers_changed(M::empty());
+    input.secondary_pressed();
+    input.pointer_moved(point + Vec2::new(80., 32.));
+    input.pointer_moved(point);
+    input.secondary_released();
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        0,
+        "a drag is not a mouse click"
+    );
+    input.secondary_pressed();
+    input.secondary_released();
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        2,
+        "a click delivers both edges"
+    );
+    frame(&mut app);
+    let zoom = |app: &CellEditor| {
+        app.application_run_ui
+            .graph_trial_canvas
+            .as_ref()
+            .unwrap()
+            .views
+            .zoom_factor()
+    };
+    let before_zoom = zoom(&app);
+    input.scroll(Vec2::new(0., 60.));
+    assert_eq!(deliver(&mut app, &mut input), 0);
+    frame(&mut app);
+    assert_ne!(zoom(&app), before_zoom, "the wheel zooms the trial canvas");
+
     for gesture in [UiGesture::Pinch, UiGesture::Rotate] {
         input.gesture(gesture, UiGesturePhase::Ended);
         assert_eq!(deliver(&mut app, &mut input), 0);

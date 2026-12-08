@@ -337,6 +337,10 @@ impl UiRuntime {
                             event.kind,
                             UiInputEventKind::WindowFocus(_)
                                 | UiInputEventKind::PointerButton { .. }
+                                | UiInputEventKind::PointerMove
+                                | UiInputEventKind::PointerLeave
+                                | UiInputEventKind::Wheel(_)
+                                | UiInputEventKind::Pinch(_)
                                 | UiInputEventKind::Gesture { .. }
                         ))
                 {

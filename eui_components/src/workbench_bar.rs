@@ -76,6 +76,7 @@ pub struct WorkbenchTitleBar {
     trailing: Option<WidgetRef>,
     command_text: String,
     controls: [WorkbenchTitleBarControl; 3],
+    exclusive_controls: Option<[bool; 2]>,
     control_placements: Vec<(usize, LayoutControlPlacement)>,
     controls_visible: bool,
     control_bounds: [Rect; 3],
@@ -116,6 +117,7 @@ impl WorkbenchTitleBar {
                     visible: true,
                 },
             ],
+            exclusive_controls: None,
             control_placements: vec![
                 (0, LayoutControlPlacement::Leading),
                 (1, LayoutControlPlacement::Trailing),
@@ -211,6 +213,41 @@ impl WorkbenchTitleBar {
         self.dirty = true;
     }
 
+    pub(crate) fn set_exclusive_controls(&mut self, controls: Option<[bool; 2]>) -> bool {
+        if self.exclusive_controls == controls {
+            return false;
+        }
+        if self.exclusive_controls.is_some() != controls.is_some() {
+            self.hovered_control = None;
+            self.pressed_control = None;
+            self.layout_dirty = true;
+        }
+        self.exclusive_controls = controls;
+        self.dirty = true;
+        true
+    }
+
+    pub(crate) fn exclusive_controls(&self) -> Option<[bool; 2]> {
+        self.exclusive_controls
+    }
+
+    fn control(&self, index: usize) -> Option<WorkbenchTitleBarControl> {
+        let Some([panel, secondary]) = self.exclusive_controls else {
+            return self.controls_visible.then(|| self.controls[index]);
+        };
+        match index {
+            1 => Some(WorkbenchTitleBarControl {
+                edge: WorkbenchBarEdge::Bottom,
+                visible: panel,
+            }),
+            2 => Some(WorkbenchTitleBarControl {
+                edge: WorkbenchBarEdge::Right,
+                visible: secondary,
+            }),
+            _ => None,
+        }
+    }
+
     pub(crate) fn command_bounds(&self) -> Rect {
         if let Some(center) = &self.center {
             return center.bounds();
@@ -251,7 +288,7 @@ impl WorkbenchTitleBar {
     }
 
     pub(crate) fn update_controls(&mut self, interaction: &EventState) -> Option<usize> {
-        if !self.controls_visible {
+        if !self.controls_visible && self.exclusive_controls.is_none() {
             self.hovered_control = None;
             self.pressed_control = None;
             return None;
@@ -339,7 +376,7 @@ impl WorkbenchTitleBar {
         let leading_inset = self.style.leading_inset.max(0.0);
         let mut slots_left = self.bounds.min.x + leading_inset + 12.0;
         let mut controls_left = self.bounds.max.x - 8.0;
-        if self.controls_visible && height > 0.0 {
+        if (self.controls_visible || self.exclusive_controls.is_some()) && height > 0.0 {
             let width = self.style.control_width.max(1.0);
             let gap = self.style.control_gap.max(0.0);
             let control_height = width.min((height - 8.0).max(0.0));
@@ -354,14 +391,14 @@ impl WorkbenchTitleBar {
             let mut left = self.bounds.min.x + leading_x;
             let mut right = controls_left;
             for &(index, placement) in &self.control_placements {
-                if placement == LayoutControlPlacement::Leading {
+                if placement == LayoutControlPlacement::Leading && self.control(index).is_some() {
                     self.control_bounds[index] = rect_xywh(left, y, width, control_height);
                     slots_left = left + width + 8.0;
                     left += width + gap;
                 }
             }
             for &(index, placement) in self.control_placements.iter().rev() {
-                if placement == LayoutControlPlacement::Trailing {
+                if placement == LayoutControlPlacement::Trailing && self.control(index).is_some() {
                     self.control_bounds[index] = rect_xywh(right - width, y, width, control_height);
                     controls_left = right - width - 8.0;
                     right -= width + gap;
@@ -479,8 +516,11 @@ impl Widget for WorkbenchTitleBar {
         if let Some(slot) = &self.trailing {
             renderer.render_widget(slot.as_ref());
         }
-        if self.controls_visible {
+        if self.controls_visible || self.exclusive_controls.is_some() {
             for &(index, _) in &self.control_placements {
+                let Some(control) = self.control(index) else {
+                    continue;
+                };
                 let bounds = self.control_bounds[index];
                 if self.hovered_control == Some(index) || self.pressed_control == Some(index) {
                     renderer.draw_rounded_rect(
@@ -493,11 +533,7 @@ impl Widget for WorkbenchTitleBar {
                 let icon = title_bar_control_icon_bounds(bounds, self.style.control_inset);
                 render_layout_control_icon(
                     renderer,
-                    layout_control_icon_geometry(
-                        icon,
-                        self.controls[index].edge,
-                        self.controls[index].visible,
-                    ),
+                    layout_control_icon_geometry(icon, control.edge, control.visible),
                     self.style.control_icon,
                 );
             }
@@ -1168,14 +1204,12 @@ mod tests {
         fn widget_policy(&self) -> eui::WidgetPolicy {
             eui::WidgetPolicy {
                 hit_test_behavior: {
-
-            if self.child.is_some() {
-                HitTestBehavior::ChildrenOnly
-            } else {
-                HitTestBehavior::SelfAndChildren
-            }
-        
-},
+                    if self.child.is_some() {
+                        HitTestBehavior::ChildrenOnly
+                    } else {
+                        HitTestBehavior::SelfAndChildren
+                    }
+                },
                 ..eui::WidgetPolicy::DEFAULT
             }
         }

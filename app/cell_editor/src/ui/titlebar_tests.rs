@@ -175,6 +175,63 @@ fn titlebar_blueprint_trial_uses_application_runtime_and_retires_old_run_control
 }
 
 #[test]
+fn titlebar_graph_trial_steps_a_real_pause_and_reset_starts_a_fresh_run() {
+    let (_temporary, mut app, _) = fixture();
+    install_delayed_graph(&mut app);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.start_application_graph_debug(context).unwrap();
+    wait_graph_trial(&mut app);
+
+    let over = action_id(&mut app, PrimaryAction::GraphTrialStepOver);
+    let into = action_id(&mut app, PrimaryAction::GraphTrialStepInto);
+    let out = action_id(&mut app, PrimaryAction::GraphTrialStepOut);
+    let reset = action_id(&mut app, PrimaryAction::GraphTrialReset);
+    assert!(
+        [over, into, out, reset]
+            .into_iter()
+            .all(|id| enabled(&app, id))
+    );
+    let debug_selection = |app: &CellEditor| {
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .session()
+            .debug_selection()
+    };
+    let initial = debug_selection(&app).unwrap();
+    assert!(activate(&mut app, over));
+    let stepped = debug_selection(&app).unwrap();
+    assert_eq!(stepped.scope, initial.scope);
+    assert!(stepped.pause_generation > initial.pause_generation);
+
+    let resume = action_id(&mut app, PrimaryAction::ApplicationResume);
+    assert!(enabled(&app, resume));
+    assert!(activate(&mut app, resume));
+    assert!(debug_selection(&app).is_none());
+    assert!(!enabled(&app, over));
+    assert!(activate(&mut app, reset));
+    wait_graph_trial(&mut app);
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_ne!(live.run.observe().run, initial.scope.run);
+    let frozen = live.host.frozen_input().trial_graph.unwrap();
+    let blueprint_editor::GraphTarget::Definition { definition, graph } = context.graph;
+    assert_eq!(
+        (frozen.asset, frozen.definition, frozen.graph),
+        (context.asset, definition, graph)
+    );
+    drop(shared);
+    assert!(!activate(&mut app, out));
+    assert_eq!(
+        app.project_controller.blueprint_edit_context(),
+        Some(context)
+    );
+}
+
+#[test]
 fn titlebar_rejects_old_blueprint_actions_after_ui_switch_and_return() {
     let (_temporary, mut app, blueprint) = fixture();
     install_delayed_graph(&mut app);

@@ -40,6 +40,7 @@ pub(crate) struct GraphTrialCanvas {
     pub graph: blueprint_editor::GraphId,
     pub last_trace: Option<cell_runtime::DebugHistoryLease>,
     pub input_focus_generation: Option<u64>,
+    pub pointer_click: crate::application_run_surface::TrialPointerClick,
     pub auxiliary: Vec<GraphTrialAuxiliary>,
 }
 
@@ -48,7 +49,7 @@ pub(crate) struct GraphTrialAuxiliary {
     pub host: eui::WidgetId,
     pub visible: bool,
     pub active_key: Option<String>,
-    pub debugger_expanded: Option<(String, bool)>,
+    pub tool_expansion: Vec<(&'static str, String, bool)>,
 }
 
 /// Return the unseen suffix of a bounded runtime diagnostic window and any evicted count.

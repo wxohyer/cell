@@ -366,6 +366,11 @@ impl EuiApplication for CellEditor {
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()
+            || self
+                .application_run_ui
+                .graph_trial_canvas
+                .as_ref()
+                .is_some_and(|trial| trial.views.pan_inertia_active())
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
             || (self.material_overlay.inspector_pending

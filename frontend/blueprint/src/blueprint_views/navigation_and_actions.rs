@@ -175,7 +175,23 @@ impl BlueprintViews {
         {
             return false;
         }
-        let Some(geometry) = self.canvas_hit(point) else {
+        let target = self
+            .canvas_hit(point)
+            .map(|g| (g.widget, g.bounds))
+            .or_else(|| {
+                let state = self.state.borrow();
+                state
+                    .painted_canvas
+                    .filter(|g| {
+                        state.read_only
+                            && state.context.is_none()
+                            && g.bounds.width() > 0.
+                            && g.bounds.height() > 0.
+                            && contains(g.bounds, point)
+                    })
+                    .map(|g| (g.widget, g.bounds))
+            });
+        let Some((canvas, bounds)) = target else {
             return false;
         };
         fn visible(widget: &dyn Widget, target: WidgetId) -> bool {
@@ -190,15 +206,15 @@ impl BlueprintViews {
             });
             found
         }
-        if !visible(scene.root(), geometry.widget) {
+        if !visible(scene.root(), canvas) {
             return false;
         }
         let moved = scene
-            .with_widget_mut_preserving_structure(geometry.widget, |widget| {
+            .with_widget_mut_preserving_structure(canvas, |widget| {
                 let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
                     return false;
                 };
-                if !matches!(view.kind, Kind::Canvas) || view.bounds != geometry.bounds {
+                if !matches!(view.kind, Kind::Canvas) || view.bounds != bounds {
                     return false;
                 }
                 let Some(document) = view.state.borrow().document.clone() else {

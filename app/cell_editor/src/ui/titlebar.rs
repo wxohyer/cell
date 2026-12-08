@@ -4,6 +4,7 @@ use crate::titlebar_toolbar::{
     ActionPresentation, PrimaryAction, TitlebarToolbar, ToolbarCommand, ToolbarGroup, ToolbarModel,
     ToolbarOwner, ZoomPresentation,
 };
+use blueprint_editor_frontend::debugger::DebuggerIntent;
 use eui::Widget;
 use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorSurface, UiAuthorToolbarAction};
 
@@ -112,6 +113,11 @@ impl CellEditor {
                 .next()
                 .unwrap_or(source.path.as_str());
             let state = live.run.observe().state;
+            let graph_trial = self.application_run_ui.graph_trial_canvas.is_some();
+            let debug_lease = graph_trial
+                .then(|| live.run.session().debug_selection())
+                .flatten();
+            let can_control = debug_lease.is_some() && self.runtime_debugger_can_control();
             let mut actions = vec![
                 action(
                     PrimaryAction::ApplicationPause,
@@ -124,35 +130,52 @@ impl CellEditor {
                     PrimaryAction::ApplicationResume,
                     "继续运行",
                     "cell/actions/play",
-                    state == cell_runtime::RunState::Paused,
-                    false,
-                ),
-                action(
-                    PrimaryAction::ApplicationStop,
-                    "终止运行",
-                    "cell/actions/stop",
-                    true,
+                    state == cell_runtime::RunState::Paused
+                        && (debug_lease.is_none() || can_control),
                     false,
                 ),
             ];
-            if self.application_run_ui.graph_trial_canvas.is_some() {
+            if graph_trial {
+                let can_step = can_control
+                    && debug_lease.is_some_and(|lease| lease.core_pause_generation.is_some());
                 actions.extend([
                     action(
-                        PrimaryAction::ApplicationDebugger,
-                        "调试",
-                        "cell/actions/play",
-                        true,
-                        self.runtime_debugger_visible(),
+                        PrimaryAction::GraphTrialStepOver,
+                        "步过",
+                        "cell/actions/step-over",
+                        can_step,
+                        false,
                     ),
                     action(
-                        PrimaryAction::ApplicationOutput,
-                        "输出",
-                        "cell/editor/output",
-                        true,
-                        self.run_output_visible(),
+                        PrimaryAction::GraphTrialStepInto,
+                        "步入",
+                        "cell/navigation/chevron-down",
+                        can_step,
+                        false,
+                    ),
+                    action(
+                        PrimaryAction::GraphTrialStepOut,
+                        "步出",
+                        "cell/navigation/up",
+                        can_step,
+                        false,
+                    ),
+                    action(
+                        PrimaryAction::GraphTrialReset,
+                        "重置",
+                        "cell/actions/reset",
+                        self.restartable_graph_trial().is_some(),
+                        false,
                     ),
                 ]);
             }
+            actions.push(action(
+                PrimaryAction::ApplicationStop,
+                "终止运行",
+                "cell/actions/stop",
+                true,
+                false,
+            ));
             return Some(ToolbarModel {
                 owner: ToolbarOwner::ApplicationRun {
                     project: input.frozen.project,
@@ -655,10 +678,36 @@ impl CellEditor {
     }
 
     pub(super) fn sync_editor_titlebar(&mut self) -> bool {
+        let controls = self
+            .application_run_ui
+            .graph_trial_canvas
+            .is_some()
+            .then(|| [self.run_output_visible(), self.runtime_debugger_visible()]);
+        let controls_changed = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                workbench.exclusive_layout_controls() != controls
+            })
+            .unwrap_or(false);
+        if controls_changed {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.ids.workbench, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Workbench>()
+                        .unwrap()
+                        .set_exclusive_layout_controls(controls);
+                });
+        }
         if let Some(document) = self.editor_documents.active_model_mut() {
             let owner = document.image();
             if self.model_titlebar_owner == Some(owner) {
-                return false;
+                return controls_changed;
             }
             let modes = document.mount_workbench_mode_switch();
             self.model_titlebar_owner = Some(owner);
@@ -687,7 +736,7 @@ impl CellEditor {
                 })
                 == Some(true)
             {
-                return false;
+                return controls_changed;
             }
             let changed = self
                 .declarative
@@ -698,10 +747,10 @@ impl CellEditor {
                     toolbar.sync(model.clone())
                 })
                 .unwrap_or(false);
-            return changed;
+            return controls_changed || changed;
         }
         if model.is_none() && self.editor_titlebar.is_none() && !leaving_model {
-            return false;
+            return controls_changed;
         }
         if let Some(model) = model {
             let owner = model.owner.clone();
@@ -720,6 +769,32 @@ impl CellEditor {
                 w.set_command_center(None);
             });
         }
+        true
+    }
+
+    pub(super) fn handle_graph_trial_layout_control(&mut self, action: &eui::UiAction) -> bool {
+        if action.source != self.ids.workbench || action.kind != UiActionKind::ViewChanged {
+            return false;
+        }
+        let UiActionValue::Text(key) = &action.value else {
+            return false;
+        };
+        let result = match key.as_str() {
+            "exclusive-panel" if self.application_run_ui.graph_trial_canvas.is_some() => {
+                self.toggle_output_console();
+                Ok(())
+            }
+            "exclusive-secondary-side-bar"
+                if self.application_run_ui.graph_trial_canvas.is_some() =>
+            {
+                self.toggle_graph_trial_debugger()
+            }
+            _ => return false,
+        };
+        if let Err(error) = result {
+            self.show_application_prompt(error);
+        }
+        self.sync_editor_titlebar();
         true
     }
 
@@ -797,16 +872,21 @@ impl CellEditor {
                 Ok(())
             }
             PrimaryAction::ApplicationPause => self.pause_application_run(),
-            PrimaryAction::ApplicationResume => self.resume_application_run(),
+            PrimaryAction::ApplicationResume => self.continue_from_titlebar(),
             PrimaryAction::ApplicationStop => {
                 self.stop_application_run();
                 Ok(())
             }
-            PrimaryAction::ApplicationDebugger => self.toggle_graph_trial_debugger(),
-            PrimaryAction::ApplicationOutput => {
-                self.toggle_output_console();
-                Ok(())
+            PrimaryAction::GraphTrialStepOver => {
+                self.control_graph_trial_debugger(DebuggerIntent::Over)
             }
+            PrimaryAction::GraphTrialStepInto => {
+                self.control_graph_trial_debugger(DebuggerIntent::Into)
+            }
+            PrimaryAction::GraphTrialStepOut => {
+                self.control_graph_trial_debugger(DebuggerIntent::Out)
+            }
+            PrimaryAction::GraphTrialReset => self.reset_graph_trial(),
 
             PrimaryAction::SpatialLayout => self.set_spatial_author_surface(
                 crate::spatial_author_document::SceneAuthorSurface::Layout,
@@ -981,6 +1061,10 @@ impl CellEditor {
                 PrimaryAction::UiTest
                     | PrimaryAction::ApplicationPause
                     | PrimaryAction::ApplicationResume
+                    | PrimaryAction::GraphTrialStepOver
+                    | PrimaryAction::GraphTrialStepInto
+                    | PrimaryAction::GraphTrialStepOut
+                    | PrimaryAction::GraphTrialReset
                     | PrimaryAction::SceneRun
                     | PrimaryAction::ScenePause
             ) {

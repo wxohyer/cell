@@ -47,11 +47,12 @@ impl CellEditor {
                 .runtime_mut()
                 .scene_mut()
                 .with_widget_mut(host, |widget| {
-                    widget
+                    let host = widget
                         .as_any_mut()
                         .downcast_mut::<eui_components::SideBarHost>()
-                        .unwrap()
-                        .set_active_key(&container);
+                        .unwrap();
+                    host.set_active_key(&container);
+                    host.set_view_expanded(&container, "run-output", true);
                 });
             self.with_workbench_mut(|workbench| {
                 workbench.set_region_visible(region, true);
@@ -63,37 +64,7 @@ impl CellEditor {
         }
     }
     pub(super) fn run_output_visible(&self) -> bool {
-        let Some((region, host, container)) = self.tool_view_owner("run-output") else {
-            return false;
-        };
-        let selected = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(host, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<eui_components::SideBarHost>()
-                    .unwrap()
-                    .active_key()
-                    == Some(container.as_str())
-            })
-            .unwrap_or(false);
-        selected
-            && self
-                .declarative
-                .runtime()
-                .scene()
-                .with_widget(self.ids.workbench, |widget| {
-                    let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
-                    let bounds = workbench.region_bounds(region);
-                    if workbench.has_exclusive_body() {
-                        workbench.exclusive_auxiliary_region() == Some(region)
-                    } else {
-                        bounds.width() > 0. && bounds.height() > 0.
-                    }
-                })
-                .unwrap_or(false)
+        self.tool_view_visible("run-output")
     }
 
     pub(super) fn toggle_output_console(&mut self) {

@@ -357,18 +357,36 @@ impl HeadlessRuntime {
                 expected_grant_generation,
                 access,
                 ..
-            } => live
-                .host
-                .revoke_scene_animator(run, expected_grant_generation, access)
-                .map_err(rejected)?,
+            } => {
+                let access = match access {
+                    cell_editor_protocol::wire_types::SceneAnimatorAccess::Read => {
+                        cell_player::application_runtime_host::SceneAnimatorAccess::Read
+                    }
+                    cell_editor_protocol::wire_types::SceneAnimatorAccess::Seek => {
+                        cell_player::application_runtime_host::SceneAnimatorAccess::Seek
+                    }
+                };
+                live.host
+                    .revoke_scene_animator(run, expected_grant_generation, access)
+                    .map_err(rejected)?
+            }
             RuntimeIntent::RevokePublicNumber {
                 expected_grant_generation,
                 access,
                 ..
-            } => live
-                .host
-                .revoke_public_number(run, expected_grant_generation, access)
-                .map_err(rejected)?,
+            } => {
+                let access = match access {
+                    cell_editor_protocol::wire_types::PublicNumberAccess::Read => {
+                        cell_player::application_runtime_host::PublicNumberAccess::Read
+                    }
+                    cell_editor_protocol::wire_types::PublicNumberAccess::Write => {
+                        cell_player::application_runtime_host::PublicNumberAccess::Write
+                    }
+                };
+                live.host
+                    .revoke_public_number(run, expected_grant_generation, access)
+                    .map_err(rejected)?
+            }
             RuntimeIntent::Debug { control } => return self.debug(control),
             RuntimeIntent::Interfaces { instance } => {
                 let values = live
@@ -797,7 +815,7 @@ impl HeadlessRuntime {
     }
 }
 
-pub(super) fn supported_operation(operation: &str) -> bool {
+pub fn supported_operation(operation: &str) -> bool {
     matches!(
         operation,
         "run.start"
@@ -828,6 +846,61 @@ pub(super) fn supported_operation(operation: &str) -> bool {
             | "run.debug.frames"
             | "run.debug.variables"
             | "run.debug.breakpoints"
+    )
+}
+
+impl cell_editor_host::headless::HeadlessRuntimeDriver for HeadlessRuntime {
+    fn service(&mut self, delta: Duration, advance_clock: bool) {
+        HeadlessRuntime::service(self, delta, advance_clock);
+    }
+
+    fn access(&self) -> Option<RuntimeAccess> {
+        HeadlessRuntime::access(self)
+    }
+
+    fn handle(&mut self, intent: ViewIntent) -> Reply {
+        HeadlessRuntime::handle(self, intent)
+    }
+
+    fn request_close(&mut self) {
+        HeadlessRuntime::request_close(self);
+    }
+
+    fn resume_admission(&mut self) {
+        HeadlessRuntime::resume_admission(self);
+    }
+
+    fn is_drained(&self) -> bool {
+        HeadlessRuntime::is_drained(self)
+    }
+}
+
+pub struct ProductHeadlessRuntimeFactory;
+
+impl cell_editor_host::headless::HeadlessRuntimeFactory for ProductHeadlessRuntimeFactory {
+    fn capabilities(&self) -> Value {
+        HeadlessRuntime::capabilities()
+    }
+
+    fn supports_operation(&self, operation: &str) -> bool {
+        supported_operation(operation)
+    }
+
+    fn create(
+        &self,
+        session: ProjectSessionHandle,
+    ) -> Box<dyn cell_editor_host::headless::HeadlessRuntimeDriver> {
+        Box::new(HeadlessRuntime::new(session))
+    }
+}
+
+/// Open a writable windowless Host wired to the full product runtime driver.
+pub fn open_headless_host_with_runtime(
+    path: impl Into<std::path::PathBuf>,
+) -> Result<cell_editor_host::headless::HeadlessHost, BridgeError> {
+    cell_editor_host::headless::HeadlessHost::open_with_runtime(
+        path,
+        Box::new(ProductHeadlessRuntimeFactory),
     )
 }
 

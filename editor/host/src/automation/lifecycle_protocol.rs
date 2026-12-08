@@ -33,7 +33,7 @@ pub enum ProjectIntent {
 /// Actual Host operation facts, distinct from Core publication outcomes and
 /// from an observer failing to look up an already accepted receipt.
 #[derive(Clone)]
-pub(crate) enum HostLifecycleOutcome {
+pub enum HostLifecycleOutcome {
     AuthorGuardRejected {
         error: Value,
     },
@@ -52,7 +52,7 @@ pub(crate) enum HostLifecycleOutcome {
     },
 }
 impl HostLifecycleOutcome {
-    pub(crate) fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         match self {
             Self::AuthorGuardRejected { error } => {
                 json!({"status":"host_rejected","outcome_class":"host_completion","retry_safe":false,
@@ -77,7 +77,7 @@ impl HostLifecycleOutcome {
             }
         }
     }
-    pub(crate) fn completion_value(
+    pub fn completion_value(
         &self,
         sequence: u64,
         intent: Option<&ProjectIntent>,
@@ -107,7 +107,7 @@ impl HostLifecycleOutcome {
     }
     /// Only real queued operation failures can settle an accepted Pending.
     /// Initial admission failures are not retroactive facts for another flight.
-    pub(crate) fn is_queued_terminal(value: &Value) -> bool {
+    pub fn is_queued_terminal(value: &Value) -> bool {
         let fact = &value["host_outcome"];
         value["outcome_class"] == "host_completion"
             && value.get("core_outcome").is_none()
@@ -127,7 +127,7 @@ impl HostLifecycleOutcome {
                     && fact["provider_open_dispatched"] == true
                     && fact["provider_session_returned"] == true))
     }
-    pub(crate) fn is_queued_unknown(value: &Value) -> bool {
+    pub fn is_queued_unknown(value: &Value) -> bool {
         let fact = &value["host_outcome"];
         value["outcome_class"] == "host_completion"
             && value.get("core_outcome").is_none()

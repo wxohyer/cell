@@ -12,9 +12,33 @@ use crate::automation::{
     },
 };
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-use asset_preview::model_controls::{ModelControlAction, TraceField};
+use asset_preview::model_controls::{ControlTab, ModelControlAction, TraceField};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use serde_json::json;
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn model_tab_from_control(tab: ControlTab) -> ModelControlTab {
+    match tab {
+        ControlTab::Ray => ModelControlTab::Ray,
+        ControlTab::Light => ModelControlTab::Light,
+        ControlTab::Material => ModelControlTab::Material,
+        ControlTab::Stage => ModelControlTab::Stage,
+        ControlTab::Camera => ModelControlTab::Camera,
+        ControlTab::Animation => ModelControlTab::Animation,
+    }
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn model_tab_into_control(tab: ModelControlTab) -> ControlTab {
+    match tab {
+        ModelControlTab::Ray => ControlTab::Ray,
+        ModelControlTab::Light => ControlTab::Light,
+        ModelControlTab::Material => ControlTab::Material,
+        ModelControlTab::Stage => ControlTab::Stage,
+        ModelControlTab::Camera => ControlTab::Camera,
+        ModelControlTab::Animation => ControlTab::Animation,
+    }
+}
 
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 impl CellEditor {
@@ -49,7 +73,7 @@ impl CellEditor {
             "mesh_loaded": mesh_loaded,
             "viewport_mode": viewport_mode,
             "available_viewport_modes": available_modes,
-            "control_tab": ModelControlTab::from_control_tab(state.tab),
+            "control_tab": model_tab_from_control(state.tab),
             "ray_tracing_preference": ray_tracing_preference,
             "pathtrace_compiled": cfg!(feature = "pathtrace"),
             "camera": {
@@ -146,7 +170,7 @@ impl CellEditor {
             other => {
                 let control_action = match other {
                     ModelPreviewAction::SetControlTab { tab } => {
-                        ModelControlAction::Tab(tab.into_control_tab())
+                        ModelControlAction::Tab(model_tab_into_control(tab))
                     }
                     ModelPreviewAction::SetTraceDenoise { mode } => {
                         ModelControlAction::TraceChoice(TraceField::Denoise, mode.choice_index())

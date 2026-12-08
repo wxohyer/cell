@@ -100,3 +100,17 @@ pub struct NativeOutputSpec {
     #[serde(default)]
     pub overwrite: bool,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneAnimatorAccess {
+    Read,
+    Seek,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicNumberAccess {
+    Read,
+    Write,
+}

@@ -4,7 +4,7 @@ use crate::automation::editor_ui_protocol::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EditorUiAccess {
+pub enum EditorUiAccess {
     Observe,
     Perform,
     SelectNode,
@@ -37,23 +37,23 @@ impl std::fmt::Debug for FrozenEditorUiSource {
     }
 }
 impl FrozenEditorUiSource {
-    pub(crate) fn context(&self) -> &EditorUiContext {
+    pub fn context(&self) -> &EditorUiContext {
         &self.context
     }
-    pub(crate) fn request_deadline(&self) -> Option<Instant> {
+    pub fn request_deadline(&self) -> Option<Instant> {
         self.deadline
     }
-    pub(crate) fn retire(&self) {
+    pub fn retire(&self) {
         self.live.store(false, Ordering::Release);
     }
-    pub(crate) fn is_live(&self) -> bool {
+    pub fn is_live(&self) -> bool {
         self.live.load(Ordering::Acquire) && self.authorized.load(Ordering::Acquire)
     }
-    pub(crate) fn is_perform(&self) -> bool {
+    pub fn is_perform(&self) -> bool {
         self.access == EditorUiAccess::Perform
     }
     /// Fresh write authority supplements, and never refreshes, an observed baseline.
-    pub(crate) fn same_origin_scope(&self, other: &Self) -> bool {
+    pub fn same_origin_scope(&self, other: &Self) -> bool {
         self.context == other.context
             && self.source.project == other.source.project
             && self.source.generation == other.source.generation
@@ -61,11 +61,7 @@ impl FrozenEditorUiSource {
             && self.source.author_cursor == other.source.author_cursor
             && ProjectSessionHandle::ptr_eq(&self.source.session, &other.source.session)
     }
-    pub(crate) fn is_bound_to(
-        &self,
-        session: Option<&ProjectSessionHandle>,
-        generation: u64,
-    ) -> bool {
+    pub fn is_bound_to(&self, session: Option<&ProjectSessionHandle>, generation: u64) -> bool {
         self.source.generation == generation
             && session.is_some_and(|s| {
                 ProjectSessionHandle::ptr_eq(s, &self.source.session)
@@ -105,10 +101,7 @@ impl FrozenEditorUiSource {
         }
         Ok(())
     }
-    pub(crate) fn validate_before_dispatch(
-        &self,
-        now: &EditorUiGuardState,
-    ) -> Result<(), BridgeError> {
+    pub fn validate_before_dispatch(&self, now: &EditorUiGuardState) -> Result<(), BridgeError> {
         if !now.live
             || now.session_generation != self.source.generation
             || now

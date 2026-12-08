@@ -36,32 +36,6 @@ pub enum ModelControlTab {
     Animation,
 }
 
-impl ModelControlTab {
-    pub fn from_control_tab(tab: asset_preview::model_controls::ControlTab) -> Self {
-        use asset_preview::model_controls::ControlTab;
-        match tab {
-            ControlTab::Ray => Self::Ray,
-            ControlTab::Light => Self::Light,
-            ControlTab::Material => Self::Material,
-            ControlTab::Stage => Self::Stage,
-            ControlTab::Camera => Self::Camera,
-            ControlTab::Animation => Self::Animation,
-        }
-    }
-
-    pub fn into_control_tab(self) -> asset_preview::model_controls::ControlTab {
-        use asset_preview::model_controls::ControlTab;
-        match self {
-            Self::Ray => ControlTab::Ray,
-            Self::Light => ControlTab::Light,
-            Self::Material => ControlTab::Material,
-            Self::Stage => ControlTab::Stage,
-            Self::Camera => ControlTab::Camera,
-            Self::Animation => ControlTab::Animation,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTraceDenoiseMode {

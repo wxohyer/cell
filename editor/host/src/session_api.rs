@@ -20,8 +20,7 @@ pub async fn mount_document_session_port(
     path: Option<std::path::PathBuf>,
     source: cell_project::ProjectDocumentSource,
 ) -> Result<cell_project::ProjectSessionHandle, ProjectSessionPortError> {
-    crate::project_controller::document_project::mount_headless_document_port(session, path, source)
-        .await
+    crate::document_port::mount_headless_document_port(session, path, source).await
 }
 
 pub fn mount_selected_document_session_port(
@@ -29,9 +28,7 @@ pub fn mount_selected_document_session_port(
     snapshot: Option<&cell_project::ProjectDocumentSnapshot>,
     path: Option<std::path::PathBuf>,
 ) -> Result<cell_project::ProjectSessionHandle, ProjectSessionPortError> {
-    crate::project_controller::document_project::mount_selected_document_port(
-        session, snapshot, path,
-    )
+    crate::document_port::mount_selected_document_port(session, snapshot, path)
 }
 
 /// Read the selected native source under the same limit as the GUI picker and
@@ -147,7 +144,7 @@ fn product_domains() -> ProductDomainAssembly {
 /// Explicitly selected trusted pair; registration never changes empty Create.
 pub const BLUEPRINT_SCALAR_PAIR_PROFILE: &str = "cell.blueprint.scalar-pair.v1";
 
-pub(crate) fn blueprint_scalar_pair_template()
+pub fn blueprint_scalar_pair_template()
 -> Result<Arc<dyn cell_project::ProjectCreationTemplate>, cell_project::ProjectStoreError> {
     let factory = blueprint_editor::BlueprintCreationTemplate::new(
         BLUEPRINT_SCALAR_PAIR_PROFILE,

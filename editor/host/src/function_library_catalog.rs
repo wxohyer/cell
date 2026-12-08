@@ -18,7 +18,7 @@ const OPERATION: &str = "read project function catalog";
 mod service_tests;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ProjectFunctionPackage {
+pub struct ProjectFunctionPackage {
     pub name: String,
     pub relative_path: String,
     pub source: LibraryPackageSource,
@@ -71,7 +71,7 @@ fn package_source(
     })
 }
 
-pub(crate) async fn read_project_function_catalog(
+pub async fn read_project_function_catalog(
     session: &dyn ProjectSessionQueryPort,
     project: db::ProjectId,
     expected_revision: ProjectRevision,

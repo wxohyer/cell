@@ -36,9 +36,8 @@ pub(super) fn host_capabilities(ctx: &HostContext<'_>) -> Value {
         "save_history":format!("{:?}",ctx.admission.save_history),
         "observation_only":true,
     });
-    #[cfg(all(feature = "headless-runtime", feature = "memory-authoring-test"))]
-    if ctx.state["host_kind"] == "headless_session" {
-        capabilities["headless_runtime"] = crate::headless::HeadlessHost::runtime_capabilities();
+    if ctx.state["host_kind"] == "headless_session" && ctx.state["runtime"]["enabled"] == true {
+        capabilities["headless_runtime"] = ctx.state["runtime"].clone();
     }
     capabilities["strict_author_context"] = json!(true);
     capabilities["checked_request_method"] = json!("checked");

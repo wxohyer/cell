@@ -2,7 +2,7 @@
 /// The local grant is a capability subset of the existing session, not a new Principal.
 /// ProjectSession independently authorizes the prepared command again at application time.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub(crate) fn authorize_host_operation(
+pub fn authorize_host_operation(
     operation: &str,
     requirements: &[cell_project::AuthorizationRequirement],
     project_scope: Option<&cell_permission::ScopePath>,
@@ -46,7 +46,7 @@ fn all_asset_view_within_project(
 }
 
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub(crate) fn authorize_delegation(
+pub fn authorize_delegation(
     operation: &str,
     requirements: &[cell_project::AuthorizationRequirement],
     project_scope: Option<&cell_permission::ScopePath>,

@@ -9,7 +9,7 @@ allocation-observation = ["dep:cell_perf", "cell_perf/allocation-observation"]
 read-scale-benchmark = ["allocation-observation", "memory-authoring-test"]
 allocation-diagnostics = ["read-scale-benchmark", "cell_perf/allocation-diagnostics"]
 default = ["memory-first-authoring", "pathtrace"]
-memory-first-authoring = ["memory-authoring-test"]
+memory-first-authoring = ["memory-authoring-test", "cell_editor_host/memory-first-authoring"]
 resource-mutex-test-support = ["memory-authoring-test", "cell_project/resource-mutex-test-support", "blueprint_editor_frontend/resource-mutex-test-support"]
 pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]
 pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
@@ -19,7 +19,7 @@ audio-demo = []
 three-d-acceptance = []
 image-browser-acceptance = []
 # Compatibility alias for existing integration callers and cfgs, not a runtime switch.
-memory-authoring-test = ["memory-first-authoring", "cell_project/memory-first-authoring", "blueprint_editor/memory-first-authoring", "ui_editor/memory-first-authoring", "scene_editor/memory-first-authoring"]
+memory-authoring-test = ["memory-first-authoring", "cell_editor_host/memory-authoring-test", "cell_project/memory-first-authoring", "blueprint_editor/memory-first-authoring", "ui_editor/memory-first-authoring", "scene_editor/memory-first-authoring"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -74,6 +74,7 @@ cell_publish = { workspace = true, features = ["all-widgets"] }
 cell_blueprint_function = { workspace = true }
 cell_permission = { workspace = true }
 cell_editor_protocol = { workspace = true }
+cell_editor_host = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_graphics = { workspace = true }

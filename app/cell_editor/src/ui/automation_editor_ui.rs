@@ -16,6 +16,16 @@ use std::{
     time::Instant,
 };
 
+fn edit_context_to_ui(context: crate::blueprint_actions::BlueprintEditContext) -> EditorUiContext {
+    EditorUiContext {
+        project: context.project,
+        asset: context.asset,
+        graph: context.graph,
+        project_revision: context.project_revision,
+        document_revision: context.document_revision,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct EditorUiHost {
     sequence: u64,
@@ -92,7 +102,7 @@ impl ViewOrigin {
                 Ok(EditorUiViewIdentity {
                     project: self.project,
                     asset: self.asset,
-                    kind: self.kind,
+                    kind: format!("{:?}", self.kind),
                     document_root: self.document_root,
                     group: group.map(str::to_owned),
                 })
@@ -105,7 +115,7 @@ impl HostScope {
         state.live
             && state.context == Some(self.context)
             && state.selected_node == Some(self.node)
-            && state.inspector_context == Some(self.context.to_edit_context())
+            && state.inspector_context == Some(self.context)
             && state.inspector_node == Some(self.node)
             && state.inspector_owner_is_editor
             && state.inspector_root == Some(self.root)
@@ -231,7 +241,7 @@ impl CellEditor {
         let context = self
             .editor_ui_document_kind()
             .and_then(|_| self.project_controller.blueprint_edit_context())
-            .map(Into::into);
+            .map(edit_context_to_ui);
         let inspector = self.blueprint_views.inspector_identity();
         let active_view = None; // Filled from bounded live Scene only at consumption.
         let project_writable = self.project_controller.has_project_write_access();
@@ -258,7 +268,7 @@ impl CellEditor {
             session_generation: self.project_controller.automation_generation(),
             context,
             selected_node: self.project_controller.blueprint_selected_node(),
-            inspector_context: inspector.map(|(context, _)| context),
+            inspector_context: inspector.map(|(context, _)| edit_context_to_ui(context)),
             inspector_node: inspector.map(|(_, node)| node),
             active_view,
             inspector_root: self.declarative.output().id("blueprint-inspector-rows"),
@@ -306,7 +316,7 @@ impl CellEditor {
                 self.project_controller.active_document() != Some((context.asset, kind))
             })
             || !state.inspector_owner_is_editor
-            || state.inspector_context.map(EditorUiContext::from).as_ref() != Some(context)
+            || state.inspector_context.as_ref() != Some(context)
             || state.foreign_author_pending
         {
             return Err(error(
@@ -612,7 +622,7 @@ impl CellEditor {
                 let current = self.editor_ui_guard_state();
                 if current.context != Some(scope.context)
                     || current.selected_node != Some(scope.node)
-                    || current.inspector_context != Some(scope.context.to_edit_context())
+                    || current.inspector_context != Some(scope.context)
                     || current.inspector_node != Some(scope.node)
                     || !current.inspector_owner_is_editor
                     || current.inspector_root != Some(scope.root)
@@ -805,7 +815,7 @@ impl CellEditor {
         let context = self
             .editor_ui_document_kind()
             .and_then(|_| self.project_controller.blueprint_edit_context())
-            .map(EditorUiContext::from);
+            .map(edit_context_to_ui);
         let retire = self
             .automation_editor_ui
             .observation
@@ -929,7 +939,7 @@ fn validate_select(
         || app
             .project_controller
             .blueprint_edit_context()
-            .map(EditorUiContext::from)
+            .map(edit_context_to_ui)
             .as_ref()
             != Some(context)
         || !app

@@ -3,7 +3,10 @@
 use super::*;
 
 impl ProjectController {
-    pub(super) fn apply_task_failure(&mut self, failure: ProjectTaskFailure) -> ProjectControllerOutcome {
+    pub(super) fn apply_task_failure(
+        &mut self,
+        failure: ProjectTaskFailure,
+    ) -> ProjectControllerOutcome {
         let (message, error_code) = match failure {
             ProjectTaskFailure::Session(error) => (
                 error.to_string(),
@@ -83,7 +86,10 @@ impl ProjectController {
         self.poll_async_impl(true)
     }
 
-    pub(super) fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+    pub(super) fn poll_async_impl(
+        &mut self,
+        allow_publication: bool,
+    ) -> Option<ProjectControllerOutcome> {
         if let Some(outcome) = self.poll_document_recovery() {
             return Some(outcome);
         }
@@ -518,7 +524,10 @@ pub(super) async fn preflight_project_open(
     }
 }
 
-pub(super) fn project_open_finished(event: ProjectTaskEvent, interactive: bool) -> ProjectTaskEvent {
+pub(super) fn project_open_finished(
+    event: ProjectTaskEvent,
+    interactive: bool,
+) -> ProjectTaskEvent {
     if interactive {
         ProjectTaskEvent::InteractiveProjectOpenFinished(Box::new(event))
     } else {
@@ -580,16 +589,19 @@ pub(super) async fn finish_web_document_open(
     } else {
         lifecycle::project_list_projection(known, provider.list_document_projects().await, label)
     };
-    Ok(port.into_open_event_with_ui(main, preloaded_ui, |session| {
-        ProjectTaskEvent::ProjectOpened {
+    Ok(document_project::into_open_event_with_ui(
+        port,
+        main,
+        preloaded_ui,
+        |session| ProjectTaskEvent::ProjectOpened {
             label,
             session,
             projects,
             browser_state,
             scene_tool_state,
             scene_tool_warning,
-        }
-    }))
+        },
+    ))
 }
 
 #[cfg(target_arch = "wasm32")]

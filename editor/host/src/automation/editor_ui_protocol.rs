@@ -20,28 +20,6 @@ pub struct EditorUiContext {
     pub project_revision: cell_project::ProjectRevision,
     pub document_revision: u64,
 }
-impl EditorUiContext {
-    pub(crate) fn to_edit_context(self) -> crate::blueprint_actions::BlueprintEditContext {
-        crate::blueprint_actions::BlueprintEditContext {
-            project: self.project,
-            asset: self.asset,
-            graph: self.graph,
-            project_revision: self.project_revision,
-            document_revision: self.document_revision,
-        }
-    }
-}
-impl From<crate::blueprint_actions::BlueprintEditContext> for EditorUiContext {
-    fn from(c: crate::blueprint_actions::BlueprintEditContext) -> Self {
-        Self {
-            project: c.project,
-            asset: c.asset,
-            graph: c.graph,
-            project_revision: c.project_revision,
-            document_revision: c.document_revision,
-        }
-    }
-}
 fn strict_graph<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<blueprint_editor::GraphTarget, D::Error> {
@@ -151,21 +129,21 @@ pub enum EditorUiHostIntent {
     },
 }
 impl EditorUiHostIntent {
-    pub(crate) fn context(&self) -> EditorUiContext {
+    pub fn context(&self) -> EditorUiContext {
         match self {
             Self::Observe { context, .. }
             | Self::Perform { context, .. }
             | Self::SelectNode { context, .. } => *context,
         }
     }
-    pub(crate) fn operation(&self) -> &'static str {
+    pub fn operation(&self) -> &'static str {
         match self {
             Self::Observe { .. } => "editor.ui.observe",
             Self::Perform { .. } => "editor.ui.perform",
             Self::SelectNode { .. } => "editor.ui.select_node",
         }
     }
-    pub(crate) fn validate(&self) -> Result<(), BridgeError> {
+    pub fn validate(&self) -> Result<(), BridgeError> {
         match self {
             Self::Observe {
                 expected_generation: Some(g),
@@ -199,18 +177,18 @@ impl EditorUiHostIntent {
     }
 }
 /// Trusted Host callback adapter. Completed UI consumption never claims Project acceptance.
-pub(crate) enum EditorUiHostReply {
+pub enum EditorUiHostReply {
     Pending { sequence: u64 },
     Complete { result: Value },
 }
 impl EditorUiHostReply {
-    pub(crate) fn into_reply(self) -> Reply {
+    pub fn into_reply(self) -> Reply {
         Ok(match self {
             Self::Pending { sequence } => json!({"editor_ui_pending":true,"sequence":sequence}),
             Self::Complete { result } => result,
         })
     }
-    pub(crate) fn ui_consumed() -> Self {
+    pub fn ui_consumed() -> Self {
         Self::Complete {
             result: json!({"status":"ui_consumed","dispatched":true,"author_acceptance":"not_reported","retry_safe":false}),
         }
@@ -221,15 +199,15 @@ impl EditorUiHostReply {
 pub use super::engine::FrozenEditorUiSource;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[derive(Clone)]
-pub(crate) struct EditorUiGuardState {
+pub struct EditorUiGuardState {
     pub session: Option<cell_project::ProjectSessionHandle>,
     pub session_generation: u64,
     pub context: Option<EditorUiContext>,
     pub selected_node: Option<blueprint_editor::NodeId>,
-    pub inspector_context: Option<crate::blueprint_actions::BlueprintEditContext>,
+    pub inspector_context: Option<EditorUiContext>,
     pub inspector_node: Option<blueprint_editor::NodeId>,
     pub active_view: Option<EditorUiViewIdentity>,
-    pub inspector_root: Option<eui::WidgetId>,
+    pub inspector_root: Option<uuid::Uuid>,
     pub inspector_owner_is_editor: bool,
     pub project_writable: bool,
     pub perform_authorized_now: bool,
@@ -238,11 +216,11 @@ pub(crate) struct EditorUiGuardState {
 }
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EditorUiViewIdentity {
+pub struct EditorUiViewIdentity {
     pub project: db::ProjectId,
     pub asset: db::AssetId,
-    pub kind: crate::editor_registry::EditorKind,
-    pub document_root: eui::WidgetId,
+    pub kind: String,
+    pub document_root: uuid::Uuid,
     pub group: Option<String>,
 }
 

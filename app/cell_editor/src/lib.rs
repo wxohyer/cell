@@ -25,12 +25,12 @@ mod audio_device;
 mod audio_preview;
 pub mod author_run_service;
 pub mod authoring_diagnostics;
-pub mod automation;
+pub use cell_editor_host::automation;
 mod blueprint_navigation_view;
-mod builtin_function_libraries;
+pub(crate) use cell_editor_host::builtin_function_libraries;
 mod command;
 mod debug_breakpoints;
-pub mod document_upgrade_compactor;
+pub use cell_editor_host::document_upgrade_compactor;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;
@@ -42,20 +42,22 @@ mod frozen_library_types;
 pub mod frozen_resource_input;
 pub mod frozen_scene_input;
 pub mod frozen_sync_input;
-mod function_library_catalog;
-pub mod function_package_execution;
+pub(crate) use cell_editor_host::function_library_catalog;
+pub use cell_editor_host::function_package_execution;
 mod function_package_picker;
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
-pub mod headless;
+pub use cell_editor_host::headless;
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "headless-runtime"))]
+pub mod headless_runtime;
 mod library_diagnostics;
 pub mod material_draft_input;
-mod native_file_delivery;
+pub(crate) use cell_editor_host::native_file_delivery;
 mod output_service;
 mod player_function_helper;
 mod player_input;
-pub mod project_lifecycle_service;
-pub mod publication_delivery;
-pub mod publication_service;
+pub use cell_editor_host::project_lifecycle_service;
+pub use cell_editor_host::publication_delivery;
+pub use cell_editor_host::publication_service;
 #[cfg(feature = "read-scale-benchmark")]
 pub mod read_scale_benchmark;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
@@ -67,8 +69,8 @@ pub mod recipe_render_job_cli;
 #[cfg(feature = "pathtrace")]
 pub mod recipe_render_png;
 pub mod render_recipe_input;
-pub mod resource_exchange_delivery;
-pub mod resource_exchange_service;
+pub use cell_editor_host::resource_exchange_delivery;
+pub use cell_editor_host::resource_exchange_service;
 pub mod run_compile;
 pub mod run_input;
 pub mod run_observation;
@@ -80,9 +82,9 @@ pub mod runtime_options;
 mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
-pub mod session_api;
+pub use cell_editor_host::session_api;
 #[cfg(feature = "memory-authoring-test")]
-pub(crate) mod session_recovery_host;
+pub(crate) use cell_editor_host::session_recovery_host;
 mod spatial_author_document;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_session;
@@ -93,7 +95,7 @@ mod ui_editor_document;
 mod ui_test_layer;
 use scene_editor_frontend::effect_binding_dialog;
 mod effect_file_picker;
-mod gltf_source;
+pub(crate) use cell_editor_host::gltf_source;
 use editor_ui_shared::hierarchy_tree as hierarchy_views;
 #[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]
 pub mod image_browser_acceptance;

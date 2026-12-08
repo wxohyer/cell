@@ -1,0 +1,60 @@
+[package]
+name = "cell_editor_host"
+version = "0.1.0"
+edition = "2024"
+description = "GUI-free Cell editor project session assembly, automation engine, and headless host"
+
+[features]
+default = ["memory-first-authoring", "memory-authoring-test"]
+memory-first-authoring = [
+    "cell_project/memory-first-authoring",
+    "blueprint_editor/memory-first-authoring",
+    "ui_editor/memory-first-authoring",
+    "scene_editor/memory-first-authoring",
+]
+memory-authoring-test = ["memory-first-authoring"]
+
+[dependencies]
+anyhow = { workspace = true }
+blueprint = { workspace = true }
+blueprint_definition = { workspace = true }
+blueprint_editor = { workspace = true }
+cell_3d = { workspace = true }
+cell_3d_tools = { workspace = true }
+cell_blueprint_function = { workspace = true, default-features = false }
+cell_blueprint_function_wasm = { workspace = true }
+cell_editor_protocol = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
+cell_permission = { workspace = true }
+cell_player = { workspace = true, default-features = false, features = ["functions"] }
+cell_project = { workspace = true }
+cell_publish = { workspace = true }
+cell_resources = { workspace = true }
+cell_runtime = { workspace = true }
+cell_semantics = { workspace = true }
+cell_storage = { workspace = true }
+cell_ui_eui = { workspace = true }
+crc32fast = { workspace = true }
+db = { workspace = true }
+eui = { path = "../../eui", default-features = false }
+image = { workspace = true, features = ["png"] }
+log = { workspace = true }
+math = { path = "../../math" }
+scene_editor = { path = "../../editor/scene" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ui_editor = { path = "../../editor/ui" }
+uuid = { workspace = true, features = ["v4", "js"] }
+web-time = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+
+[dev-dependencies]
+cell_release = { workspace = true }
+cell_ui = { workspace = true }
+tempfile = { workspace = true }

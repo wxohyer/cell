@@ -195,13 +195,13 @@ pub enum RuntimeIntent {
     RevokeSceneAnimator {
         run: blueprint::RunId,
         expected_grant_generation: u64,
-        access: crate::application_runtime_host::SceneAnimatorAccess,
+        access: cell_editor_protocol::wire_types::SceneAnimatorAccess,
     },
     #[serde(rename = "public_number_revoke")]
     RevokePublicNumber {
         run: blueprint::RunId,
         expected_grant_generation: u64,
-        access: crate::application_runtime_host::PublicNumberAccess,
+        access: cell_editor_protocol::wire_types::PublicNumberAccess,
     },
     Observe {
         #[serde(deserialize_with = "required_optional_run")]

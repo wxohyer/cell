@@ -8,7 +8,7 @@ mod windows;
 #[cfg(windows)]
 use windows::{open_directory, read_relative};
 
-pub(crate) struct GltfSource {
+pub struct GltfSource {
     pub bytes: Vec<u8>,
     pub name: String,
     pub dependencies: SourceDependencies,
@@ -61,7 +61,7 @@ impl GltfSource {
     }
 }
 
-pub(crate) enum SourceDependencies {
+pub enum SourceDependencies {
     #[cfg(any(test, not(any(unix, windows))))]
     None,
     #[cfg(unix)]

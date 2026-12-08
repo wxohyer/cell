@@ -827,6 +827,7 @@ dependencies = [
  "cell_audio",
  "cell_blueprint_function",
  "cell_blueprint_function_wasm",
+ "cell_editor_host",
  "cell_editor_protocol",
  "cell_graphics",
  "cell_icons",
@@ -894,6 +895,49 @@ dependencies = [
  "pollster",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "cell_editor_host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint",
+ "blueprint_definition",
+ "blueprint_editor",
+ "cell_3d",
+ "cell_3d_tools",
+ "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
+ "cell_editor_protocol",
+ "cell_id",
+ "cell_permission",
+ "cell_player",
+ "cell_project",
+ "cell_publish",
+ "cell_release",
+ "cell_resources",
+ "cell_runtime",
+ "cell_semantics",
+ "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
+ "crc32fast",
+ "db",
+ "eui",
+ "image",
+ "libc",
+ "log",
+ "math",
+ "pollster",
+ "scene_editor",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ui_editor",
+ "uuid",
+ "web-time",
 ]
 
 [[package]]

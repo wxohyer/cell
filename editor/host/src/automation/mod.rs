@@ -4,7 +4,7 @@ pub mod agent_authoring;
 pub mod agent_discovery;
 pub mod agent_protocol;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub(crate) mod authorization;
+pub mod authorization;
 pub mod breakpoint_protocol;
 pub use breakpoint_protocol::BreakpointIntent;
 pub mod debug_output;

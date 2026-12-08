@@ -18,9 +18,22 @@ use cell_project::{
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
-#[cfg(feature = "headless-runtime")]
-#[path = "headless_runtime.rs"]
-mod runtime;
+/// Pluggable windowless runtime driver injected by callers that enable runtime execution.
+pub trait HeadlessRuntimeDriver {
+    fn service(&mut self, delta: std::time::Duration, advance_clock: bool);
+    fn access(&self) -> Option<crate::automation::RuntimeAccess>;
+    fn handle(&mut self, intent: crate::automation::ViewIntent) -> crate::automation::Reply;
+    fn request_close(&mut self);
+    fn resume_admission(&mut self);
+    fn is_drained(&self) -> bool;
+}
+
+/// Factory for lazy windowless runtime creation and static capability reporting.
+pub trait HeadlessRuntimeFactory {
+    fn capabilities(&self) -> Value;
+    fn supports_operation(&self, operation: &str) -> bool;
+    fn create(&self, session: ProjectSessionHandle) -> Box<dyn HeadlessRuntimeDriver>;
+}
 
 /// One long-lived writable binding. Dropping this object is permitted only after
 /// `try_close` returns true. An error never authorizes discarding the Session.
@@ -33,14 +46,29 @@ pub struct HeadlessHost {
     recovery: SessionRecoveryHost,
     close_requested: bool,
     receipt_error: Option<BridgeError>,
-    #[cfg(feature = "headless-runtime")]
-    runtime: Option<runtime::HeadlessRuntime>,
+    runtime_factory: Option<Box<dyn HeadlessRuntimeFactory>>,
+    runtime: Option<Box<dyn HeadlessRuntimeDriver>>,
 }
 
 impl HeadlessHost {
     /// Open through the same Desktop provider/registry/lease used by the GUI.
     /// `--write` authorizes this Host grant; Core still checks every request.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, BridgeError> {
+        Self::open_inner(path, None)
+    }
+
+    /// Open a writable windowless Host with an explicit runtime driver factory.
+    pub fn open_with_runtime(
+        path: impl Into<PathBuf>,
+        factory: Box<dyn HeadlessRuntimeFactory>,
+    ) -> Result<Self, BridgeError> {
+        Self::open_inner(path, Some(factory))
+    }
+
+    fn open_inner(
+        path: impl Into<PathBuf>,
+        runtime_factory: Option<Box<dyn HeadlessRuntimeFactory>>,
+    ) -> Result<Self, BridgeError> {
         let path = path.into();
         let canonical_path = path.canonicalize().map_err(|error| {
             BridgeError::new(
@@ -71,15 +99,30 @@ impl HeadlessHost {
                 .unwrap_or_else(|| "internal".into());
             BridgeError::new(&code, error.to_string())
         })?;
-        Self::bind(provider, session, canonical_path, |project| {
-            Automation::start_headless(Arc::new(|| {}), project, true)
-        })
+        Self::bind_with_runtime(
+            provider,
+            session,
+            canonical_path,
+            runtime_factory,
+            |project| Automation::start_headless(Arc::new(|| {}), project, true),
+        )
     }
 
+    #[cfg(test)]
     fn bind(
         provider: DesktopProjectStoreProvider,
         session: ProjectSessionHandle,
         canonical_path: PathBuf,
+        engine: impl FnOnce(db::ProjectId) -> Result<Automation, BridgeError>,
+    ) -> Result<Self, BridgeError> {
+        Self::bind_with_runtime(provider, session, canonical_path, None, engine)
+    }
+
+    fn bind_with_runtime(
+        provider: DesktopProjectStoreProvider,
+        session: ProjectSessionHandle,
+        canonical_path: PathBuf,
+        runtime_factory: Option<Box<dyn HeadlessRuntimeFactory>>,
         engine: impl FnOnce(db::ProjectId) -> Result<Automation, BridgeError>,
     ) -> Result<Self, BridgeError> {
         configure_product_session(session.as_ref())?;
@@ -91,7 +134,8 @@ impl HeadlessHost {
                 "writable headless service requires Session authoring",
             ));
         }
-        let automation = engine(session.manifest().project_id)?;
+        let mut automation = engine(session.manifest().project_id)?;
+        automation.set_headless_runtime_enabled(runtime_factory.is_some());
         Ok(Self {
             _provider: provider,
             session,
@@ -100,14 +144,16 @@ impl HeadlessHost {
             recovery,
             close_requested: false,
             receipt_error: None,
-            #[cfg(feature = "headless-runtime")]
+            runtime_factory,
             runtime: None,
         })
     }
 
-    #[cfg(feature = "headless-runtime")]
-    pub(crate) fn runtime_capabilities() -> Value {
-        runtime::HeadlessRuntime::capabilities()
+    pub fn runtime_capabilities(&self) -> Value {
+        self.runtime_factory
+            .as_ref()
+            .map(|factory| factory.capabilities())
+            .unwrap_or_else(|| json!({"enabled": false}))
     }
 
     pub fn instance(&self) -> &Instance {
@@ -127,14 +173,7 @@ impl HeadlessHost {
             "automatic_save": false,
             "recovery_flush": true,
         });
-        #[cfg(feature = "headless-runtime")]
-        {
-            value["runtime"] = runtime::HeadlessRuntime::capabilities();
-        }
-        #[cfg(not(feature = "headless-runtime"))]
-        {
-            value["runtime"] = json!({"enabled":false});
-        }
+        value["runtime"] = self.runtime_capabilities();
         value
     }
 
@@ -155,8 +194,9 @@ impl HeadlessHost {
         } else {
             AdmissionGate::Ready
         };
+        let runtime_factory = self.runtime_factory.as_deref();
         let authorize = |operation: &str, requirements: &[AuthorizationRequirement]| {
-            supported_operation(operation)
+            supported_operation(operation, runtime_factory)
                 && crate::automation::authorization::authorize_host_operation(
                     operation,
                     requirements,
@@ -170,18 +210,17 @@ impl HeadlessHost {
         state["observation_kind"] = json!("headless_session_state");
         state["author_state_source"] = json!("document.query");
         state["write_enabled"] = json!(writable && !self.close_requested);
-        #[cfg(feature = "headless-runtime")]
         if let Some(runtime) = &mut self.runtime {
             runtime.service(std::time::Duration::ZERO, false);
         }
-        #[cfg(feature = "headless-runtime")]
         let runtime_access = self
             .runtime
-            .as_ref()
-            .and_then(runtime::HeadlessRuntime::access);
-        #[cfg(not(feature = "headless-runtime"))]
-        let runtime_access = None;
+            .as_deref()
+            .and_then(HeadlessRuntimeDriver::access);
+        let runtime_enabled = self.runtime_factory.is_some();
         let mut close_intent = false;
+        let runtime_factory_ref = self.runtime_factory.as_deref();
+        let runtime_slot = &mut self.runtime;
         self.automation.pump(
             HostContext {
                 session: Some(session.clone()),
@@ -192,7 +231,7 @@ impl HeadlessHost {
                     author_query: gate,
                     author_write: gate,
                     save_history: gate,
-                    author_freeze: if cfg!(feature = "headless-runtime") {
+                    author_freeze: if runtime_enabled {
                         gate
                     } else {
                         AdmissionGate::Pending
@@ -207,17 +246,17 @@ impl HeadlessHost {
                     close_intent = true;
                     return Ok(json!({"close_requested":true}));
                 }
-                #[cfg(feature = "headless-runtime")]
-                if matches!(
-                    intent,
-                    crate::automation::ViewIntent::Runtime { .. }
-                        | crate::automation::ViewIntent::RuntimePoll { .. }
-                        | crate::automation::ViewIntent::VerifiedFunctionPackageExecution { .. }
-                ) {
-                    return self
-                        .runtime
-                        .get_or_insert_with(|| runtime::HeadlessRuntime::new(session.clone()))
-                        .handle(intent);
+                if let Some(factory) = runtime_factory_ref {
+                    if matches!(
+                        intent,
+                        crate::automation::ViewIntent::Runtime { .. }
+                            | crate::automation::ViewIntent::RuntimePoll { .. }
+                            | crate::automation::ViewIntent::VerifiedFunctionPackageExecution { .. }
+                    ) {
+                        return runtime_slot
+                            .get_or_insert_with(|| factory.create(session.clone()))
+                            .handle(intent);
+                    }
                 }
                 Err(BridgeError::unsupported(
                     "this operation requires another Host capability",
@@ -243,7 +282,6 @@ impl HeadlessHost {
 
     /// A normal platform time turn. Service/observe/poll never calls this method.
     /// No author clock or state changes; all simulation uses the original Player driver.
-    #[cfg(feature = "headless-runtime")]
     pub fn advance_runtime(&mut self, delta: std::time::Duration) {
         if let Some(runtime) = &mut self.runtime {
             runtime.service(delta, true);
@@ -317,7 +355,6 @@ impl HeadlessHost {
     pub fn request_close(&mut self) {
         self.automation.set_accepting_requests(false);
         self.close_requested = true;
-        #[cfg(feature = "headless-runtime")]
         if let Some(runtime) = &mut self.runtime {
             runtime.request_close();
         }
@@ -329,7 +366,6 @@ impl HeadlessHost {
     fn resume_admission(&mut self) {
         self.close_requested = false;
         self.automation.set_accepting_requests(true);
-        #[cfg(feature = "headless-runtime")]
         if let Some(runtime) = &mut self.runtime {
             runtime.resume_admission();
         }
@@ -341,7 +377,6 @@ impl HeadlessHost {
         if !self.close_requested {
             return Ok(false);
         }
-        #[cfg(feature = "headless-runtime")]
         if self
             .runtime
             .as_ref()
@@ -385,9 +420,11 @@ impl HeadlessHost {
 }
 
 /// Host capability subset; the shared policy still checks all affected requirements.
-fn supported_operation(operation: &str) -> bool {
-    #[cfg(feature = "headless-runtime")]
-    if runtime::supported_operation(operation) {
+fn supported_operation(
+    operation: &str,
+    runtime_factory: Option<&dyn HeadlessRuntimeFactory>,
+) -> bool {
+    if runtime_factory.is_some_and(|factory| factory.supports_operation(operation)) {
         return true;
     }
     matches!(
@@ -508,7 +545,6 @@ mod tests {
         (temporary, host, client)
     }
 
-    #[cfg(feature = "headless-runtime")]
     #[test]
     fn optional_runtime_stays_uninitialized_for_author_state_observation() {
         let (_directory, mut host, client) = fixture();

@@ -5,12 +5,31 @@ use cell_storage::OperationContext;
 
 pub use cell_editor_protocol::wire_types::PublicationProfile;
 
+fn supports_function_release_profile(
+    target: cell_blueprint_function::LibraryTarget,
+    profile: &str,
+) -> bool {
+    use cell_blueprint_function::LibraryTarget;
+    use cell_blueprint_function_wasm::section::{BUFFER_PROFILE, PROFILE, TYPED_PROFILE};
+    match target {
+        LibraryTarget::Native | LibraryTarget::Web => {
+            matches!(
+                profile,
+                PROFILE
+                    | BUFFER_PROFILE
+                    | TYPED_PROFILE
+                    | cell_blueprint_function::HOST_TASK_WASM_PROFILE
+                    | cell_blueprint_function::node_v2::UNIFIED_NODE_V2_PROFILE
+            )
+        }
+    }
+}
+
 /// The actual product's immutable builtin/function-profile contract. No execution approval.
-pub(crate) fn publication_contracts() -> cell_publish::PublishContracts<'static> {
+pub fn publication_contracts() -> cell_publish::PublishContracts<'static> {
     cell_publish::PublishContracts {
         builtin_catalog: crate::builtin_function_libraries::catalog(),
-        supports_function_profile:
-            cell_player::application_runtime_host::supports_function_release_profile,
+        supports_function_profile: supports_function_release_profile,
         authorize_builtin: |catalog, call| {
             crate::builtin_function_libraries::authorize(catalog, call).map_err(|e| e.to_string())
         },

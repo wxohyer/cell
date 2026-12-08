@@ -17,13 +17,13 @@ use std::sync::{
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const REQUEST_QUEUE_CAPACITY: usize = 32;
+pub const REQUEST_QUEUE_CAPACITY: usize = 32;
 
 /// One admitted envelope and its sole response destination. Only the operation engine
 /// can consume these fields; dropping the response receiver never cancels an operation.
 pub struct Incoming {
-    pub(crate) envelope: Envelope,
-    pub(crate) response: SyncSender<Reply>,
+    pub envelope: Envelope,
+    pub response: SyncSender<Reply>,
 }
 
 /// Trusted Host adapter; implementors must preserve authentication, bounded admission

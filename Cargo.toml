@@ -34,6 +34,7 @@ members = [
     "editor/scene",
     "editor/resources",
     "editor/protocol",
+    "editor/host",
     "frontend/shared",
     "frontend/blueprint",
     "frontend/ui",
@@ -82,6 +83,7 @@ cell_fire = { path = "fire" }
 cell_perf = { path = "perf" }
 cell_editor = { path = "app/cell_editor" }
 cell_editor_protocol = { path = "editor/protocol" }
+cell_editor_host = { path = "editor/host" }
 cell_audio = { path = "audio" }
 kira = { version = "=0.12.5", default-features = false, features = ["cpal", "wav", "pcm", "mp3", "ogg", "vorbis"] }
 cpal = { version = "=0.18.2", default-features = false }

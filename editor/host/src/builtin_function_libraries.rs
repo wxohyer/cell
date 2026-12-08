@@ -1,5 +1,5 @@
 //! Editor adapter for the unique shared builtin function registry.
-pub(crate) use cell_player::functions::builtin::*;
+pub use cell_player::functions::builtin::*;
 
 #[cfg(test)]
 mod tests {

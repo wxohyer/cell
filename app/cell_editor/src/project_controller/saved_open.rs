@@ -311,7 +311,7 @@ pub(super) fn document_opened_event(
     browser_state: Option<ProjectBrowserViewState>,
 ) -> ProjectTaskEvent {
     let label = format!("{label} · {}", source.manifest().name);
-    source.into_open_event(None, |session| ProjectTaskEvent::ProjectOpened {
+    document_project::into_open_event(source, None, |session| ProjectTaskEvent::ProjectOpened {
         label,
         session,
         projects: Vec::new(),

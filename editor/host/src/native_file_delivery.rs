@@ -2,13 +2,13 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-pub(crate) struct NativeFileOutput {
+pub struct NativeFileOutput {
     pub path: String,
     pub overwrite: bool,
     pub extension: &'static str,
 }
 impl NativeFileOutput {
-    pub(crate) fn validate(&self) -> Result<(), DeliveryError> {
+    pub fn validate(&self) -> Result<(), DeliveryError> {
         let path = Path::new(&self.path);
         if self.path.is_empty()
             || self.path.len() > 4096
@@ -80,7 +80,7 @@ impl DeliveryError {
         result.code = error.code;
         result
     }
-    pub(crate) fn from_check(error: DeliveryCheckError) -> Self {
+    pub fn from_check(error: DeliveryCheckError) -> Self {
         match error {
             DeliveryCheckError::Busy => Self::busy(),
             DeliveryCheckError::Rejected(message) => Self::new("source", message),
@@ -129,7 +129,7 @@ pub struct DeliveryReceipt {
 pub struct StagedFile {
     output: NativeFileOutput,
     destination: PathBuf,
-    pub(crate) temporary: Option<PathBuf>,
+    pub temporary: Option<PathBuf>,
     bytes: u64,
     sha256: db::BlobId,
     delivered: bool,

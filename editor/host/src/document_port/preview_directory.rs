@@ -2,21 +2,21 @@
 use super::*;
 
 /// The author may stay at the same revision while SaveAll advances the Saved inventory.
-pub(super) type DirectoryBasis = (ProjectRevision, u64);
+pub type DirectoryBasis = (ProjectRevision, u64);
 
-pub(super) fn directory_basis(
+pub fn directory_basis(
     session: &dyn ProjectDocumentSessionPort,
 ) -> Result<DirectoryBasis, ProjectSessionPortError> {
     let state = session.state()?;
     Ok((ProjectRevision::new(state.author), state.saved_through))
 }
 
-pub(super) struct DirectoryPage {
-    pub(super) basis: DirectoryBasis,
-    pub(super) list: ProjectDocumentList,
-    pub(super) revisions: Vec<db::AssetRevision>,
-    pub(super) import_outputs: BTreeMap<AssetRevisionId, Vec<db::DependencyEdge>>,
-    pub(super) warning: Option<String>,
+pub struct DirectoryPage {
+    pub basis: DirectoryBasis,
+    pub list: ProjectDocumentList,
+    pub revisions: Vec<db::AssetRevision>,
+    pub import_outputs: BTreeMap<AssetRevisionId, Vec<db::DependencyEdge>>,
+    pub warning: Option<String>,
 }
 
 // Imported model animation clips are associated through the import record's exact output
@@ -68,7 +68,7 @@ fn interrupts_page(cause: &ProjectSessionPortError) -> bool {
 
 // A Saved raw resource carries an authenticated descriptor and role inventory. A paged
 // author document carries neither. Only the former becomes a disposable catalog version.
-pub(super) async fn read_directory_page(
+pub async fn read_directory_page(
     session: &dyn ProjectDocumentSessionPort,
     source: ProjectDocumentSource,
     after: Option<AssetId>,

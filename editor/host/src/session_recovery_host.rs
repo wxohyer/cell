@@ -12,7 +12,6 @@ use db::ProjectId;
 use web_time::Instant;
 
 struct RecoveryEvent {
-    observation: Option<crate::authoring_diagnostics::BoundCapture>,
     through: u64,
     result: Result<u64, ProjectSessionPortError>,
 }
@@ -190,20 +189,6 @@ impl RecoveryProject {
     fn tick(&mut self, now_ms: u64) -> Option<String> {
         let mut warning = None;
         if let Some(receipt) = self.tasks.poll() {
-            if let Ok(event) = &receipt {
-                let mut observation = event.observation.as_ref().map(|capture| {
-                    capture.point(
-                        cell_project::diagnostics::ProjectPerformanceStage::UiReceiptConsume,
-                        None,
-                    )
-                });
-                if let (Some(observation), Ok(synced)) = (&mut observation, &event.result) {
-                    observation.set_recovery_cursor(ProjectEditCursor {
-                        session: self.edit_session,
-                        seq: *synced,
-                    });
-                }
-            }
             self.retirement_retry = true;
             let pending = self.pending_through.take();
             match receipt {
@@ -249,28 +234,9 @@ impl RecoveryProject {
         }
         let through = self.scheduler.take_recovery_due(now_ms)?;
         let session = self.session.clone();
-        let epoch = self.edit_session;
-        let observation = crate::authoring_diagnostics::bind_capture();
         match self.tasks.dispatch(move || async move {
-            let mut flush_observation = observation.as_ref().map(|capture| {
-                capture.span(
-                    cell_project::diagnostics::ProjectPerformanceStage::UiRecoveryFlush,
-                    None,
-                )
-            });
             let result = session.flush_session_recovery().await;
-            if let (Some(observation), Ok(synced)) = (&mut flush_observation, &result) {
-                // Use the actual returned prefix, which may exceed the scheduled ticket.
-                observation.set_recovery_cursor(ProjectEditCursor {
-                    session: epoch,
-                    seq: *synced,
-                });
-            }
-            RecoveryEvent {
-                through,
-                result,
-                observation,
-            }
+            RecoveryEvent { through, result }
         }) {
             Ok(ProjectTaskDispatch::Pending) => {
                 self.pending_through = Some(through);
@@ -339,19 +305,19 @@ impl RecoveryProject {
 }
 
 #[cfg(test)]
-pub(crate) struct RecoveryDrainObservation {
-    pub(crate) project: ProjectId,
-    pub(crate) edit_session: ProjectEditSessionId,
-    pub(crate) task_host_pending: bool,
-    pub(crate) pending_through: Option<u64>,
-    pub(crate) observation_catchup_pending: bool,
-    pub(crate) retired: bool,
-    pub(crate) retirement_retry: bool,
-    pub(crate) latest_edit_seq: u64,
-    pub(crate) recovery_synced_seq: u64,
-    pub(crate) saved_through_seq: u64,
-    pub(crate) observed_edit_seq: u64,
-    pub(crate) observed_published_seq: Option<u64>,
+pub struct RecoveryDrainObservation {
+    pub project: ProjectId,
+    pub edit_session: ProjectEditSessionId,
+    pub task_host_pending: bool,
+    pub pending_through: Option<u64>,
+    pub observation_catchup_pending: bool,
+    pub retired: bool,
+    pub retirement_retry: bool,
+    pub latest_edit_seq: u64,
+    pub recovery_synced_seq: u64,
+    pub saved_through_seq: u64,
+    pub observed_edit_seq: u64,
+    pub observed_published_seq: Option<u64>,
 }
 
 #[cfg(test)]
@@ -385,7 +351,7 @@ struct PendingRestoreObservation {
 }
 
 #[derive(Default)]
-pub(crate) struct SessionRecoveryHost {
+pub struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
     bindings: Vec<RecoveryBinding>,
     pending_restores: Vec<PendingRestoreObservation>,
@@ -397,18 +363,18 @@ impl SessionRecoveryHost {
     /// Isolate tests of unsaved author state from independent autosave timing.
     /// Recovery work and explicit saves still use their original paths.
     #[cfg(test)]
-    pub(crate) fn hold_background_publication_for_test(&mut self, hold: bool) {
+    pub fn hold_background_publication_for_test(&mut self, hold: bool) {
         self.background_publication_held = hold;
     }
 
     #[cfg(test)]
-    pub(crate) fn background_publication_held_for_test(&self) -> bool {
+    pub fn background_publication_held_for_test(&self) -> bool {
         self.background_publication_held
     }
 
     /// Host-owned recovery tasks can contend with a newly wrapped provider.
     /// This only delays admission; it does not equate their Session identities.
-    pub(crate) fn has_pending_io(&self) -> bool {
+    pub fn has_pending_io(&self) -> bool {
         !self.pending_restores.is_empty()
             || self
                 .projects
@@ -418,7 +384,7 @@ impl SessionRecoveryHost {
 
     /// Exact-source recovery work may briefly own the resource mutex while
     /// freezing or acknowledging its batch. Dirty state/timers are not work.
-    pub(crate) fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {
+    pub fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {
         self.pending_restores
             .iter()
             .any(|pending| ProjectSessionHandle::ptr_eq(&pending.source, source))
@@ -429,7 +395,7 @@ impl SessionRecoveryHost {
 
     /// A trusted binding may reattach the same original provider. Late accepted
     /// receipts never activate it; keep its scheduler and outstanding tasks intact.
-    pub(crate) fn activate(&mut self, source: &ProjectSessionHandle) {
+    pub fn activate(&mut self, source: &ProjectSessionHandle) {
         let project = source.manifest().project_id;
         if let Some(binding) = self.bindings.iter_mut().find(|binding| {
             binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, source)
@@ -467,14 +433,14 @@ impl SessionRecoveryHost {
 
     /// Only a successful capability probe proving no Session authority may
     /// remove an unclassified binding. Never discard an existing receipt owner.
-    pub(crate) fn forget_published_binding(&mut self, source: &ProjectSessionHandle) {
+    pub fn forget_published_binding(&mut self, source: &ProjectSessionHandle) {
         self.bindings
             .retain(|binding| !ProjectSessionHandle::ptr_eq(&binding.session, source));
     }
 
     /// Detach only the exact original provider. Core validates its complete
     /// project/edit-session/cursor identity before its final reference is removed.
-    pub(crate) fn retire(&mut self, source: &ProjectSessionHandle) {
+    pub fn retire(&mut self, source: &ProjectSessionHandle) {
         let project = source.manifest().project_id;
         for binding in &mut self.bindings {
             if binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, source)
@@ -497,7 +463,7 @@ impl SessionRecoveryHost {
         self.bindings.retain_mut(|binding| !binding.try_retire());
     }
 
-    pub(crate) fn take_save_due(
+    pub fn take_save_due(
         &mut self,
         project: ProjectId,
         interaction_active: bool,
@@ -524,7 +490,7 @@ impl SessionRecoveryHost {
             },
         ))
     }
-    pub(crate) fn save_failed(&mut self, project: ProjectId, cursor: ProjectEditCursor) {
+    pub fn save_failed(&mut self, project: ProjectId, cursor: ProjectEditCursor) {
         if let Some(state) = self
             .projects
             .iter_mut()
@@ -534,7 +500,7 @@ impl SessionRecoveryHost {
             state.scheduler.save_failed(cursor.seq, now_ms);
         }
     }
-    pub(crate) fn restored(
+    pub fn restored(
         &mut self,
         project: ProjectId,
         session: ProjectSessionHandle,
@@ -592,7 +558,7 @@ impl SessionRecoveryHost {
     }
     /// A real Applied discard retires only the previous author epoch. Its in-flight
     /// recovery result remains owned and polled before scheduler bookkeeping leaves.
-    pub(crate) fn discarded(
+    pub fn discarded(
         &mut self,
         project: ProjectId,
         source: &ProjectSessionHandle,
@@ -646,7 +612,7 @@ impl SessionRecoveryHost {
     /// Restore acknowledgment may arrive after a legitimate accepted suffix. Core's
     /// exact lifecycle query supplies current prefixes; the old report never rewinds
     /// another epoch or an already running recovery receipt.
-    pub(crate) fn restored_exact(
+    pub fn restored_exact(
         &mut self,
         project: ProjectId,
         source: ProjectSessionHandle,
@@ -728,7 +694,7 @@ impl SessionRecoveryHost {
         self.restored(project, source, &actual)
     }
 
-    pub(crate) fn accepted(
+    pub fn accepted(
         &mut self,
         project: ProjectId,
         session: ProjectSessionHandle,
@@ -737,7 +703,7 @@ impl SessionRecoveryHost {
         self.accepted_edge(project, session, result.status, result.from, result.to);
     }
 
-    pub(crate) fn accepted_receipt(
+    pub fn accepted_receipt(
         &mut self,
         project: ProjectId,
         session: ProjectSessionHandle,
@@ -825,7 +791,7 @@ impl SessionRecoveryHost {
         self.retry_retirements();
     }
 
-    pub(crate) fn published(
+    pub fn published(
         &mut self,
         project: ProjectId,
         session: &ProjectSessionHandle,
@@ -873,7 +839,7 @@ impl SessionRecoveryHost {
     /// this maintenance lane. Do not poll/drop an older queued recovery result
     /// while Save is pending: only its actual same-source SavedThrough receipt
     /// can supersede a covered recovery ticket. Uncovered errors stay errors.
-    pub(crate) fn tick_with_publication(
+    pub fn tick_with_publication(
         &mut self,
         current_project: Option<ProjectId>,
         publication_pending: bool,
@@ -884,7 +850,7 @@ impl SessionRecoveryHost {
         self.tick(current_project)
     }
 
-    pub(crate) fn tick(&mut self, _current_project: Option<ProjectId>) -> Option<String> {
+    pub fn tick(&mut self, _current_project: Option<ProjectId>) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {
             if let Some(error) = state.tick(state.now_ms()) {
@@ -899,7 +865,7 @@ impl SessionRecoveryHost {
     }
 
     #[cfg(test)]
-    pub(crate) fn tick_after_for_test(&mut self, elapsed_ms: u64) -> Option<String> {
+    pub fn tick_after_for_test(&mut self, elapsed_ms: u64) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {
             if let Some(error) = state.tick(elapsed_ms) {
@@ -911,7 +877,7 @@ impl SessionRecoveryHost {
         warning
     }
 
-    pub(crate) fn has_work(&self) -> bool {
+    pub fn has_work(&self) -> bool {
         !self.pending_restores.is_empty()
             || self.projects.iter().any(RecoveryProject::has_work)
             || self
@@ -921,7 +887,7 @@ impl SessionRecoveryHost {
     }
 
     #[cfg(test)]
-    pub(crate) fn owns_source_for_test(&self, source: &ProjectSessionHandle) -> bool {
+    pub fn owns_source_for_test(&self, source: &ProjectSessionHandle) -> bool {
         self.projects
             .iter()
             .any(|state| ProjectSessionHandle::ptr_eq(&state.session, source))
@@ -934,7 +900,7 @@ impl SessionRecoveryHost {
     /// Observe all original-source records without cloning their authority handles.
     /// No record means no recovery owner, never a saved or synced baseline.
     #[cfg(test)]
-    pub(crate) fn drain_observations_for_test(&self) -> Vec<RecoveryDrainObservation> {
+    pub fn drain_observations_for_test(&self) -> Vec<RecoveryDrainObservation> {
         self.projects
             .iter()
             .map(|state| RecoveryDrainObservation {
@@ -955,7 +921,7 @@ impl SessionRecoveryHost {
     }
 
     #[cfg(test)]
-    pub(crate) fn synced_seq(
+    pub fn synced_seq(
         &self,
         project: ProjectId,
         edit_session: ProjectEditSessionId,

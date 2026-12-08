@@ -447,9 +447,7 @@ pub struct RecoveryCandidateRef {
 }
 impl RecoveryCandidateRef {
     #[cfg(feature = "memory-authoring-test")]
-    pub(crate) fn from_candidate(
-        candidate: &cell_project::session_recovery::RecoveryCandidate,
-    ) -> Self {
+    pub fn from_candidate(candidate: &cell_project::session_recovery::RecoveryCandidate) -> Self {
         Self {
             session: candidate.session,
             base_head: candidate.base_head,
@@ -814,7 +812,7 @@ pub enum OperationState {
 }
 /// Shared Native / opt-in Browser presentation; no query, execution or authority.
 #[cfg(feature = "memory-authoring-test")]
-pub(crate) fn command_result_wire(state: cell_project::ProjectCommandResultState) -> Reply {
+pub fn command_result_wire(state: cell_project::ProjectCommandResultState) -> Reply {
     use cell_project::{
         ProjectCommandResultDetails as Details, ProjectCommandResultState as State,
         ProjectSettledCommandOutcome as Outcome,
@@ -867,7 +865,7 @@ pub(crate) fn command_result_wire(state: cell_project::ProjectCommandResultState
 }
 
 #[cfg(feature = "memory-authoring-test")]
-pub(crate) fn queried_command_result_wire(
+pub fn queried_command_result_wire(
     query: &cell_project::ProjectCommandResultQuery,
     state: cell_project::ProjectCommandResultState,
 ) -> Reply {

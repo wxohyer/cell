@@ -146,7 +146,7 @@ impl BreakpointIntent {
     }
 
     /// Both engine dispatch and the final Host handler reject retired project/session requests.
-    pub(crate) fn validate_host(
+    pub fn validate_host(
         &self,
         project: Option<db::ProjectId>,
         generation: u64,

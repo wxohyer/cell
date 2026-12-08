@@ -638,6 +638,14 @@ impl CellEditor {
                 expected_grant_generation,
                 access,
             } => {
+                let access = match access {
+                    cell_editor_protocol::wire_types::SceneAnimatorAccess::Read => {
+                        cell_player::application_runtime_host::SceneAnimatorAccess::Read
+                    }
+                    cell_editor_protocol::wire_types::SceneAnimatorAccess::Seek => {
+                        cell_player::application_runtime_host::SceneAnimatorAccess::Seek
+                    }
+                };
                 self.revoke_application_scene_animator(run, expected_grant_generation, access)
                     .map_err(runtime_error)?;
                 self.runtime_observation()
@@ -647,6 +655,14 @@ impl CellEditor {
                 expected_grant_generation,
                 access,
             } => {
+                let access = match access {
+                    cell_editor_protocol::wire_types::PublicNumberAccess::Read => {
+                        cell_player::application_runtime_host::PublicNumberAccess::Read
+                    }
+                    cell_editor_protocol::wire_types::PublicNumberAccess::Write => {
+                        cell_player::application_runtime_host::PublicNumberAccess::Write
+                    }
+                };
                 self.revoke_application_public_number(run, expected_grant_generation, access)
                     .map_err(runtime_error)?;
                 self.runtime_observation()

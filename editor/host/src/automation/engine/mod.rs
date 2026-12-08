@@ -102,6 +102,7 @@ pub struct Automation {
     lifecycle_pending: HashMap<String, (u64, u64, String)>,
     imports: HashMap<String, ImportLease>,
     import_cleanup_receipts: HashMap<String, String>,
+    headless_runtime_enabled: bool,
 }
 
 impl Automation {
@@ -162,11 +163,16 @@ impl Automation {
             lifecycle_pending: HashMap::new(),
             imports: HashMap::new(),
             import_cleanup_receipts: HashMap::new(),
+            headless_runtime_enabled: false,
         })
     }
 
+    pub fn set_headless_runtime_enabled(&mut self, enabled: bool) {
+        self.headless_runtime_enabled = enabled;
+    }
+
     #[cfg(test)]
-    pub(crate) fn hold_publication_delivery_for_test(&mut self, hold: bool) {
+    pub fn hold_publication_delivery_for_test(&mut self, hold: bool) {
         self.publication_delivery_held = hold;
         if !hold {
             (self.wake)();
@@ -793,14 +799,14 @@ impl Automation {
             || matches!(&envelope.request, Request::Checked { request, .. } if matches!(request.as_ref(), Request::HeadlessGraphTrial { .. }));
         if headless_trial
             && (self.instance().host_kind != HostKind::HeadlessSession
-                || !cfg!(feature = "headless-runtime"))
+                || !self.headless_runtime_enabled)
         {
             return Err(BridgeError::unsupported(
                 "graph trial requires the explicit windowless runtime feature and Host",
             ));
         }
         if self.instance().host_kind == HostKind::HeadlessSession
-            && !headless_request_supported(&envelope.request)
+            && !headless_request_supported(&envelope.request, self.headless_runtime_enabled)
         {
             return Err(BridgeError::unsupported(
                 "this request requires another Host capability",

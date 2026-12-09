@@ -221,12 +221,12 @@ fn widget_create_border_beam_assigns_non_zero_default_size() {
     match slot {
         StoredSlot::Canvas { width, height, .. } => {
             assert_eq!(*width, StoredLength::Pixels(200.0));
-            assert_eq!(*height, StoredLength::Pixels(120.0));
+            assert_eq!(*height, StoredLength::Pixels(100.0));
         }
         other => {
             let item = other.item().expect("item layout");
             assert_eq!(item.width, StoredLength::Pixels(200.0));
-            assert_eq!(item.height, StoredLength::Pixels(120.0));
+            assert_eq!(item.height, StoredLength::Pixels(100.0));
         }
     }
 }

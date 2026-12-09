@@ -357,8 +357,11 @@ pub(super) fn apply_button_style(
     if let Some(value) = vector(element, style, "padding")? {
         target.padding = value;
     }
-    if let Some(value) = size(element, style)? {
-        target.min_size = value;
+    if let Some(value) = number(element, style, "width")? {
+        target.min_size.x = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.min_size.y = value.max(0.0);
     }
     if let Some(value) = number(element, style, "font-size")? {
         target.font_size = value;

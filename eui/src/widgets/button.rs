@@ -575,10 +575,20 @@ impl Widget for Button {
 
     fn preferred_size(&self) -> Vec2 {
         let text_size = self.measure_label();
-        if self.shape == ButtonShape::Circle
-            || (self.label.is_empty() && (self.icon.is_some() || self.loading))
-        {
+        if self.shape == ButtonShape::Circle {
             return Vec2::splat(self.style.min_size.y);
+        }
+        if self.label.is_empty() && (self.icon.is_some() || self.loading) {
+            if self.theme_managed {
+                return Vec2::splat(self.style.min_size.y);
+            }
+            let width = if self.style.min_size.x > 0.0 {
+                self.style.min_size.x
+            } else {
+                (self.icon_width() + self.style.padding.x * 2.0).max(self.style.min_size.y)
+            };
+            let height = (16.0 + self.style.padding.y * 2.0).max(self.style.min_size.y);
+            return Vec2::new(width, height);
         }
         Vec2::new(
             (text_size.x + self.icon_width() + self.style.padding.x * 2.0)

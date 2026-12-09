@@ -1493,6 +1493,27 @@ fn event_group_is_compact_and_secondary_menu_never_creates_a_handler() {
             .with_widget(options, |w| w.visibility()),
         Some(eui::WidgetVisibility::Collapsed)
     );
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    let button_bounds = ui
+        .runtime()
+        .scene()
+        .with_widget(button, |w| w.bounds())
+        .unwrap();
+    let menu_bounds = ui
+        .runtime()
+        .scene()
+        .with_widget(menu, |w| w.bounds())
+        .unwrap();
+    assert!(
+        button_bounds.width() >= 24.0 && button_bounds.height() >= 20.0,
+        "事件动作按钮必须具有可见宽高: {button_bounds:?}"
+    );
+    assert!(
+        button_bounds.max.x <= menu_bounds.min.x,
+        "事件动作按钮应位于更多菜单左侧: button={button_bounds:?}, menu={menu_bounds:?}"
+    );
     rows.begin_action_batch(&views);
     assert!(rows.handle_action(
         &UiAction::new(menu, UiActionKind::Activated),

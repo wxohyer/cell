@@ -122,20 +122,26 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.curve_create",
                 parent,
-                "Create Entity, Transform and Bezier/NURBS Free/Circle author component.",
+                "Create Entity, Transform and Curve component from either a standard preset (`scene.curve_preset`) or complete Curve JSON (`scene.curve`).",
                 vec![
                     p("scene.name", Some(Text), true, "Name"),
                     p(
+                        "scene.curve_preset",
+                        Some(Text),
+                        false,
+                        "Standard preset: bezier_curve, bezier_circle, nurbs_curve, nurbs_circle, or path (mutually exclusive with scene.curve)",
+                    ),
+                    p(
                         "scene.curve",
                         Some(Text),
-                        true,
-                        "Complete Curve JSON; max 256 KiB; max 256 control points, 16384 sampled segments",
+                        false,
+                        "Complete Curve JSON; max 256 KiB; max 256 control points, 16384 sampled segments (mutually exclusive with scene.curve_preset)",
                     ),
                     p(
                         "scene.initial_transform",
                         Some(Text),
-                        true,
-                        "Complete SceneTransform JSON",
+                        false,
+                        "Optional SceneTransform JSON; defaults to identity transform when omitted",
                     ),
                 ],
             ),
@@ -148,6 +154,17 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                     Some(Text),
                     true,
                     "Complete Curve JSON; max 256 KiB; finite local meters, positive weights and validated splines",
+                )],
+            ),
+            op(
+                "scene.curve_edit",
+                component,
+                "Apply a granular Blender-aligned curve edit operation to an existing Curve component (translate/rotate/scale points, set_handle, set_handle_type, set_spline_type, toggle_cyclic, switch_direction, subdivide, extrude, duplicate, make_segment, delete_vertices, dissolve_vertices, adjust_tilt, clear_tilt, scale_radius, set_output, set_dimensions, set_resolution, set_path).",
+                vec![p(
+                    "scene.curve_edit",
+                    Some(Text),
+                    true,
+                    "Tagged JSON edit command with `op` field (e.g. {\"op\":\"subdivide\",\"points\":[...]} or {\"op\":\"set_output\",\"output\":{\"output\":\"tube\",\"radius\":0.05,\"radial_segments\":12,\"cap_ends\":true}}); max 64 KiB",
                 )],
             ),
             op(

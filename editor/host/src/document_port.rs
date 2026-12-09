@@ -227,7 +227,7 @@ impl SelectedDocumentPort {
         Ok(snapshot)
     }
 
-    fn command_baseline(
+    async fn resolve_command_baseline(
         &self,
         command: &ProjectCommand,
         revision: ProjectRevision,
@@ -236,9 +236,87 @@ impl SelectedDocumentPort {
             ProjectCommand::ApplySemanticAction { asset, .. } => *asset,
             _ => return Err(unavailable()),
         };
-        Ok(self
-            .exact(self.manifest().project_id, revision, asset)?
-            .baseline)
+        self.exact_project(self.manifest().project_id, revision)?;
+        let snapshot = match self.current(asset) {
+            Ok(snapshot) if snapshot.baseline.project_revision() == revision => snapshot,
+            _ => self.session.open_document(asset).await?,
+        };
+        if snapshot.baseline.project_revision() != revision {
+            return Err(error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "工程版本已变化",
+            ));
+        }
+        self.session.authorize_document_view(snapshot.baseline)?;
+        Ok(snapshot.baseline)
+    }
+
+    async fn query_assets_for_source(
+        &self,
+        source: ProjectDocumentSource,
+        request: cell_project::ProjectAssetQuery,
+    ) -> Result<cell_project::ProjectAssetPage, ProjectSessionPortError> {
+        if request.schema_version != cell_project::ASSET_QUERY_SCHEMA_VERSION {
+            return Err(error(
+                ProjectSessionErrorCode::Unsupported,
+                "asset query protocol is unsupported",
+            ));
+        }
+        let current_revision = self.session.current_revision()?;
+        let revision = request.expected_revision.unwrap_or(current_revision);
+        self.exact_project(request.project, revision)?;
+        if request.limit == 0 || request.limit > cell_project::ASSET_QUERY_MAX_LIMIT {
+            return Err(error(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "asset query limit out of range",
+            ));
+        }
+        let mut after: Option<AssetId> = match request.cursor.as_deref() {
+            None => None,
+            Some(raw) => Some(raw.parse::<AssetId>().map_err(|_| {
+                error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "invalid asset query cursor",
+                )
+            })?),
+        };
+        let target_limit = request.limit as usize;
+        let mut assets = Vec::new();
+        let mut next_cursor = None;
+        loop {
+            let batch_limit = (target_limit.saturating_sub(assets.len()) + 1).min(256);
+            let list = self
+                .session
+                .list_project_documents(source, after, batch_limit)
+                .await?;
+            for record in list.assets {
+                if !request.kinds.is_empty() && !request.kinds.contains(&record.kind) {
+                    continue;
+                }
+                if assets.len() == target_limit {
+                    next_cursor = assets
+                        .last()
+                        .map(|entry: &AuthorizedAssetEntry| entry.asset.to_string());
+                    break;
+                }
+                assets.push(asset_entry(record));
+            }
+            if next_cursor.is_some() {
+                break;
+            }
+            match list.next_after {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        self.exact_project(request.project, revision)?;
+        Ok(cell_project::ProjectAssetPage {
+            schema_version: cell_project::ASSET_QUERY_SCHEMA_VERSION,
+            project: request.project,
+            project_revision: revision,
+            assets,
+            next_cursor,
+        })
     }
 
     fn records(
@@ -585,6 +663,50 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         self.session.read_document_blob(request, context)
     }
 
+    fn query_assets(
+        &self,
+        request: cell_project::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectAssetPage> {
+        Box::pin(async move {
+            self.query_assets_for_source(ProjectDocumentSource::Author, request)
+                .await
+        })
+    }
+
+    fn query_saved_assets(
+        &self,
+        request: cell_project::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectAssetPage> {
+        Box::pin(async move {
+            self.query_assets_for_source(ProjectDocumentSource::Saved, request)
+                .await
+        })
+    }
+
+    fn query_project_settings(
+        &self,
+        query: cell_project::ProjectSettingsQuery,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSettingsView> {
+        Box::pin(async move {
+            self.exact_project(query.project, query.expected_revision)?;
+            let manifest = self
+                .session
+                .project_manifest(ProjectDocumentSource::Author)?;
+            let settings = manifest.settings();
+            let manifest_bytes = serde_json::to_vec(&settings)
+                .map_err(|cause| error(ProjectSessionErrorCode::Internal, cause.to_string()))?;
+            self.exact_project(query.project, query.expected_revision)?;
+            Ok(cell_project::ProjectSettingsView {
+                project: query.project,
+                revision: query.expected_revision,
+                settings,
+                read_only: self.session.access_mode() != ProjectAccessMode::Writable,
+                manifest_hash: db::BlobId::for_bytes(&manifest_bytes),
+                external_settings: None,
+            })
+        })
+    }
+
     fn query_effective_capabilities(
         &self,
         query: cell_project::ProjectEffectiveCapabilitiesQuery,
@@ -628,7 +750,14 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             let mut commands = Vec::new();
             let mut domain_operations = Vec::new();
             if let Some(asset) = query.asset {
-                let document = self.exact(query.project, author, asset)?;
+                let document = match self.exact(query.project, author, asset) {
+                    Ok(document) => document,
+                    Err(_) => {
+                        let opened = self.session.open_document(asset).await?;
+                        self.session.authorize_document_view(opened.baseline)?;
+                        opened
+                    }
+                };
                 let failure = self
                     .session
                     .authorize_document_edit(document.baseline)
@@ -642,12 +771,14 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 // Undo and Redo are document commands. History availability is
                 // checked separately against the active document's live stacks.
                 commands.extend(
-                    ["undo", "redo"].map(|tag| ProjectEffectiveCommandCapability {
-                        tag: tag.into(),
-                        implemented: true,
-                        authorized: failure.is_none(),
-                        supported: failure.is_none(),
-                        reason: reason.map(str::to_owned),
+                    ["apply_semantic_action", "undo", "redo"].map(|tag| {
+                        ProjectEffectiveCommandCapability {
+                            tag: tag.into(),
+                            implemented: true,
+                            authorized: failure.is_none(),
+                            supported: failure.is_none(),
+                            reason: reason.map(str::to_owned),
+                        }
                     }),
                 );
                 let schema = self
@@ -674,6 +805,26 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                         reason: reason.map(str::to_owned),
                     }
                 }));
+            } else {
+                let writable = self.session.access_mode() == ProjectAccessMode::Writable;
+                let reason = (!writable).then(|| "read_only".to_owned());
+                commands.extend(
+                    [
+                        "save_all",
+                        "create_asset",
+                        "create_folder",
+                        "rename_entry",
+                        "set_entrypoint",
+                        "apply_semantic_action",
+                    ]
+                    .map(|tag| ProjectEffectiveCommandCapability {
+                        tag: tag.into(),
+                        implemented: true,
+                        authorized: writable,
+                        supported: writable,
+                        reason: reason.clone(),
+                    }),
+                );
             }
             self.exact_project(query.project, author)?;
             Ok(ProjectEffectiveCapabilities {
@@ -704,13 +855,33 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         request: ProjectDomainQuery,
     ) -> ProjectSessionFuture<'_, ProjectDomainView> {
         Box::pin(async move {
-            let current = self.current(request.asset)?;
+            let current = match self.current(request.asset) {
+                Ok(snapshot) => snapshot,
+                Err(_) => self.session.open_document(request.asset).await?,
+            };
             let state = self.session.state()?;
             let mut view = self
                 .session
                 .query_document(current.baseline, request)
                 .await?;
-            view.project_revision = ProjectRevision::new(state.saved_through);
+            view.project_revision = ProjectRevision::new(state.author);
+            Ok(view)
+        })
+    }
+
+    fn query_saved_domain(
+        &self,
+        request: ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, ProjectDomainView> {
+        Box::pin(async move {
+            let saved = self.session.open_saved_document(request.asset).await?;
+            self.session.recheck_saved_document(saved.baseline).await?;
+            let state = self.session.state()?;
+            let mut view = self
+                .session
+                .query_document(saved.baseline, request)
+                .await?;
+            view.project_revision = ProjectRevision::new(state.author);
             Ok(view)
         })
     }
@@ -721,13 +892,34 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         projection: ProjectDomainProjection,
     ) -> ProjectSessionFuture<'_, ProjectDomainProjectedView> {
         Box::pin(async move {
-            let current = self.current(request.asset)?;
+            let current = match self.current(request.asset) {
+                Ok(snapshot) => snapshot,
+                Err(_) => self.session.open_document(request.asset).await?,
+            };
             let state = self.session.state()?;
             let mut view = self
                 .session
                 .query_projected_document(current.baseline, request, projection)
                 .await?;
-            view.project_revision = ProjectRevision::new(state.saved_through);
+            view.project_revision = ProjectRevision::new(state.author);
+            Ok(view)
+        })
+    }
+
+    fn query_saved_projected_domain(
+        &self,
+        request: ProjectDomainQuery,
+        projection: ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, ProjectDomainProjectedView> {
+        Box::pin(async move {
+            let saved = self.session.open_saved_document(request.asset).await?;
+            self.session.recheck_saved_document(saved.baseline).await?;
+            let state = self.session.state()?;
+            let mut view = self
+                .session
+                .query_projected_document(saved.baseline, request, projection)
+                .await?;
+            view.project_revision = ProjectRevision::new(state.author);
             Ok(view)
         })
     }
@@ -779,7 +971,9 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
                     .prepare_project_command(expected_revision, command_id, command)
                     .await;
             }
-            let baseline = self.command_baseline(&command, expected_revision)?;
+            let baseline = self
+                .resolve_command_baseline(&command, expected_revision)
+                .await?;
             self.session
                 .prepare_document_command(baseline, command_id, command)
                 .await

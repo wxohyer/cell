@@ -156,7 +156,8 @@ pub(super) fn apply_request(
         "scene.parametric_mesh_create"
         | "scene.parametric_mesh_set"
         | "scene.curve_create"
-        | "scene.curve_set" => {
+        | "scene.curve_set"
+        | "scene.curve_edit" => {
             crate::parametric_editing::apply(scene, request, &mut ids)?;
         }
         "scene.ui_surface_add" | "scene.ui_surface_set" => {

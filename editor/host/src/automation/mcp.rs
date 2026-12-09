@@ -106,6 +106,13 @@ pub fn tools() -> Value {
             false
         ),
         tool(
+            "command.cancel",
+            "Release an unconsumed prepared handle without applying it. Never cancels an already applied command.",
+            json!({"prepared":{"type":"string"}}),
+            &["prepared"],
+            false
+        ),
+        tool(
             "operation.get",
             "Read a bounded in-process receipt. Errors retain the requested operation ID, including attach/transport failures; retry this read with that ID, never replay the original write. Unknown is not a guarantee that a write did not happen.",
             json!({"operation":{"type":"string"}}),

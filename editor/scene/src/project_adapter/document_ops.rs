@@ -505,7 +505,7 @@ impl SceneProjectAdapter {
                             "scene.parametric_mesh_set" => {
                                 node.kind.as_str().starts_with("scene.component.mesh.")
                             }
-                            "scene.curve_set" => {
+                            "scene.curve_set" | "scene.curve_edit" => {
                                 node.kind.as_str().starts_with("scene.component.curve.")
                             }
                             "scene.light_create" => true,

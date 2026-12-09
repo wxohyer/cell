@@ -148,9 +148,21 @@ fn tool_allowed_by_capabilities(name: &str, instance: &Instance, caps: &Value) -
         }
     }
     let write_enabled = caps
-        .pointer("/effective_authoring/write_enabled")
+        .get("write_enabled")
         .and_then(Value::as_bool)
+        .or_else(|| {
+            caps.pointer("/effective_authoring/write_enabled")
+                .and_then(Value::as_bool)
+        })
         .unwrap_or(false);
+    let no_project_write_granted = caps
+        .pointer("/effective_authoring/availability")
+        .and_then(Value::as_str)
+        == Some("no_project")
+        && caps
+            .get("write_granted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     if matches!(
         name,
         "command.prepare"
@@ -161,7 +173,7 @@ fn tool_allowed_by_capabilities(name: &str, instance: &Instance, caps: &Value) -
             | "history.undo"
             | "history.redo"
     ) {
-        return write_enabled;
+        return write_enabled || no_project_write_granted;
     }
     if name.starts_with("run.") {
         return caps
@@ -425,6 +437,7 @@ impl LocalProjectMcpBackend {
             "agent.capabilities",
             "project.info",
             "asset.list",
+            "project.catalog",
             "document.query",
             "capabilities.discover",
             "project.settings",
@@ -532,6 +545,29 @@ impl McpBackend for LocalProjectMcpBackend {
                     "limit": {"type": "integer", "minimum": 1, "maximum": 4096}
                 }),
                 &[],
+                true,
+                false,
+                true,
+            ),
+            tool_spec(
+                "project.catalog",
+                "Enumerate authorized resource metadata with revision-bound pagination (compatible with GUI MCP).",
+                json!({
+                    "query": {
+                        "type": "object",
+                        "properties": {
+                            "schema_version": {"type": "integer", "const": cell_project::ASSET_QUERY_SCHEMA_VERSION},
+                            "project": {"type": "string"},
+                            "expected_revision": {"type": ["integer", "null"]},
+                            "kinds": {"type": "array", "maxItems": 64},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 4096},
+                            "cursor": {"type": ["string", "null"]}
+                        },
+                        "required": ["schema_version", "project", "expected_revision", "kinds", "limit", "cursor"],
+                        "additionalProperties": false
+                    }
+                }),
+                &["query"],
                 true,
                 false,
                 true,
@@ -678,6 +714,15 @@ impl McpBackend for LocalProjectMcpBackend {
             "agent.capabilities" => Ok(self.agent_capabilities_value()),
             "project.info" => self.run_document_command(Command::ProjectInfo, None, None),
             "asset.list" => self.run_document_command(Command::AssetList, None, Some(&arguments)),
+            "project.catalog" => {
+                let query = obj.get("query").ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`query` object is required")
+                })?;
+                let parsed: cell_project::ProjectAssetQuery =
+                    serde_json::from_value(query.clone())
+                        .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                self.run_local_read(Request::Catalog { query: parsed })
+            }
             "document.query" => {
                 let query = obj.get("query").ok_or_else(|| {
                     McpToolCallError::new("invalid_request", "`query` object is required")

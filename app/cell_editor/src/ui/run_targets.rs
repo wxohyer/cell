@@ -9,9 +9,13 @@ impl CellEditor {
         &self,
         input: &crate::run_compile::PreparedRunInput,
     ) -> Result<Option<(eui::WidgetRef, GraphTrialCanvas)>, String> {
+        // 允许纯蓝图以及场景、预制体、UI 内嵌蓝图在图试跑时打开可视化调试画布
         if !matches!(self.application_run_ui.purpose, RunPurpose::GraphTrial(_))
             || !input.frozen.assets.get(&input.frozen.root).is_some_and(|asset| {
-                asset.kind == db::AssetKind::Blueprint
+                matches!(
+                    &asset.kind,
+                    db::AssetKind::Blueprint | db::AssetKind::Scene | db::AssetKind::Prefab
+                ) || matches!(&asset.kind, db::AssetKind::Custom(kind) if kind == "ui")
             })
         {
             return Ok(None);

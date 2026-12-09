@@ -1536,3 +1536,50 @@ fn stopping_run_preserves_a_dispatched_author_command_and_restores_its_owner() {
     assert_eq!(after.document.nodes.len(), before + 1);
     assert!(app.application_run_ui.shared.borrow().is_none());
 }
+
+#[test]
+fn titlebar_ui_logic_exposes_blueprint_trial_and_maximize_and_opens_graph_trial_canvas() {
+    use ui_editor_frontend::author_view::UiAuthorSurface;
+
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset: ui,
+        project_revision: snapshot.project_revision,
+        root: snapshot.document.as_ref().unwrap().root,
+        revision: snapshot.document_revision,
+        target: None,
+        host_event: "ui.mount".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
+    };
+    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
+    settle(&mut app, Some(outcome));
+
+    app.set_ui_author_surface(UiAuthorSurface::Logic).unwrap();
+    settle(&mut app, None);
+
+    let run = action_id(&mut app, PrimaryAction::BlueprintRun);
+    let stop = action_id(&mut app, PrimaryAction::BlueprintStop);
+    let maximize = action_id(&mut app, PrimaryAction::BlueprintMaximize);
+    assert!(enabled(&app, run), "UI 逻辑视图应启用试跑当前图按钮");
+    assert!(!enabled(&app, stop), "未试跑时停止试跑按钮应禁用");
+    assert!(enabled(&app, maximize), "UI 逻辑视图应启用蓝图全屏按钮");
+
+    assert!(activate(&mut app, run));
+    wait_graph_trial(&mut app);
+    assert!(
+        app.application_run_ui.graph_trial_canvas.is_some(),
+        "UI 内嵌蓝图试跑应打开可视化调试画布"
+    );
+    assert!(app.application_run_ui.graph_trial_canvas_visible());
+    let show_runtime = action_id(&mut app, PrimaryAction::GraphTrialShowRuntime);
+    assert!(enabled(&app, show_runtime));
+
+    let stop_run = action_id(&mut app, PrimaryAction::ApplicationStop);
+    assert!(activate(&mut app, stop_run));
+    settle(&mut app, None);
+    assert!(!app.application_run_ui.running());
+}

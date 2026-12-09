@@ -447,6 +447,14 @@ impl CellEditor {
                             PrimaryAction::UiPreview | PrimaryAction::UiCanvasSize
                         )
                     });
+                    // UI 逻辑视图补齐蓝图全屏 / 恢复按钮，与纯蓝图及场景/预制体逻辑视图对齐
+                    actions.push(item(
+                        PrimaryAction::BlueprintMaximize,
+                        "蓝图全屏 / 恢复",
+                        "cell/navigation/fullscreen",
+                        visible,
+                        ToolbarGroup::View,
+                    ));
                 }
                 (
                     "cell/resources/ui-scene",
@@ -622,10 +630,8 @@ impl CellEditor {
                     .map_or("尚未创建逻辑".into(), |name| format!("图：{name}"))
             };
         }
-        if kind != EditorKind::Blueprint
-            && kind != EditorKind::Ui
-            && self.author_surface_is_blueprint()
-        {
+        // 所有内嵌蓝图（场景、预制体、UI）在逻辑视图下统一提供当前图试跑控制
+        if kind != EditorKind::Blueprint && self.author_surface_is_blueprint() {
             actions.push(action(
                 PrimaryAction::BlueprintRun,
                 "试跑当前图",

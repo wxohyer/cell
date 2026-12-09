@@ -174,14 +174,21 @@ impl ProjectController {
         let Ok(catalog) = session.current_catalog() else {
             return false;
         };
+        // 允许纯蓝图及 UI/场景/预制体内嵌蓝图在无关场景改动时保留快照并重定基
+        let asset_supports_blueprint_rebase = |kind: &AssetKind| {
+            matches!(
+                kind,
+                AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab
+            ) || matches!(kind, AssetKind::Custom(custom) if custom == "ui")
+        };
         if catalog.project_id != current.project_id
             || !session.current_explorer_snapshot().is_ok_and(|latest| {
                 latest.project_id == current.project_id && latest.generation == current.generation
             })
-            || catalog
-                .assets
-                .get(&asset)
-                .is_none_or(|record| record.id != asset || record.kind != AssetKind::Blueprint)
+            || catalog.assets.get(&asset).is_none_or(|record| {
+                record.id != asset || !asset_supports_blueprint_rebase(&record.kind)
+            })
+            || changed_assets.contains(&asset)
             || changed_assets.iter().any(|changed| {
                 catalog
                     .assets

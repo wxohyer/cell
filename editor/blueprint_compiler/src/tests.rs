@@ -903,3 +903,116 @@ fn math_expression_compiles_with_connected_and_default_inputs() {
     assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
     assert_eq!(host.console_messages, ["8"]);
 }
+
+#[test]
+fn embedded_hosts_compile_timeline_math_expression_and_flow_control_identically() {
+    let cases = [
+        (
+            "blueprint.ready",
+            blueprint::ResourceKind::Blueprint,
+            None,
+        ),
+        ("ui.mount", blueprint::ResourceKind::Ui, Some(CompileModuleKind::Ui)),
+        (
+            "scene.ready",
+            blueprint::ResourceKind::Scene,
+            Some(CompileModuleKind::Scene),
+        ),
+        (
+            "prefab.ready",
+            blueprint::ResourceKind::Prefab,
+            Some(CompileModuleKind::Prefab),
+        ),
+    ];
+
+    for (host_event, resource_kind, explicit_module) in cases {
+        let (mut definition, owner, mut source) = fixture();
+        source.resource.kind = resource_kind;
+        definition.events[0].host_event = Some(host_event.into());
+        definition.handlers[0].host_event = host_event.into();
+
+        let mut ids = SequenceIdGenerator::new(98_970_000);
+        let sequence = NodeData::new(ids.generate(), NodeTemplate::Sequence);
+        let do_n = NodeData::new(ids.generate(), NodeTemplate::DoN);
+        let switch_int = NodeData::new(ids.generate(), NodeTemplate::SwitchOnInt);
+        let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+        let mut math = NodeData::new(ids.generate(), NodeTemplate::MathExpression);
+        let expr = blueprint_definition::MathExpression::parse("a * 2 + 1").unwrap();
+        math.property = NodeProperty::Text(expr.source().into());
+        math.dynamic_pins = expr.pin_definitions();
+        math.pins = (0..math.dynamic_pins.len()).map(|_| ids.generate()).collect();
+
+        let data = &mut definition.graphs[0].data;
+        let begin = data.nodes[0].clone();
+        let print = data.nodes[1].clone();
+        data.connections.clear();
+        data.connections.extend([
+            ConnectionData {
+                from_node: begin.id,
+                from_pin: begin.pins[0],
+                to_node: sequence.id,
+                to_pin: sequence.pins[0],
+            },
+            ConnectionData {
+                from_node: sequence.id,
+                from_pin: sequence.pins[1],
+                to_node: timeline.id,
+                to_pin: timeline.pins[0],
+            },
+            ConnectionData {
+                from_node: math.id,
+                from_pin: math.pins[1],
+                to_node: print.id,
+                to_pin: print.pins[1],
+            },
+            ConnectionData {
+                from_node: sequence.id,
+                from_pin: sequence.pins[2],
+                to_node: print.id,
+                to_pin: print.pins[0],
+            },
+        ]);
+        data.nodes.extend([sequence, do_n, switch_int, timeline, math]);
+
+        let module = explicit_module.unwrap_or(CompileModuleKind::Blueprint {
+            main_graph: definition.main_event_graph.unwrap(),
+        });
+        let program = compile_definition(CompileDefinitionInput {
+            owner,
+            source,
+            definition: &definition,
+            module,
+            required_bindings: &BTreeMap::new(),
+            imports: &BTreeMap::new(),
+            host_specs: &[],
+            library_catalog: &[],
+        })
+        .unwrap_or_else(|err| panic!("host {host_event} failed to compile: {err}"));
+
+        assert_eq!(program.startup.len(), 1, "host {host_event} startup");
+        let compiled = &program.graphs[&definition.main_event_graph.unwrap()];
+        assert!(
+            compiled
+                .nodes
+                .values()
+                .any(|node| matches!(node.kind, blueprint::NodeKind::Timeline(_))),
+            "host {host_event} missing Timeline"
+        );
+        assert!(
+            compiled
+                .nodes
+                .values()
+                .any(|node| matches!(node.kind, blueprint::NodeKind::MathExpression(_))),
+            "host {host_event} missing MathExpression"
+        );
+        assert_eq!(
+            compiled
+                .nodes
+                .values()
+                .filter(|node| matches!(node.kind, blueprint::NodeKind::FlowControl(_)))
+                .count(),
+            3,
+            "host {host_event} flow control node count"
+        );
+    }
+}

@@ -183,6 +183,7 @@ pub(super) struct Loaded {
 struct ReferenceRead {
     project: db::ProjectId,
     owner: db::AssetId,
+    owner_kind: EditorKind,
     owner_revision: u64,
     revision: cell_project::ProjectRevision,
     binding: blueprint_editor::BindingId,
@@ -199,6 +200,7 @@ async fn read_blueprint_reference(
     let ReferenceRead {
         project,
         owner,
+        owner_kind,
         owner_revision,
         revision,
         binding,
@@ -224,15 +226,50 @@ async fn read_blueprint_reference(
     {
         return Err("来源作者版本已改变".into());
     }
-    let program = blueprint_editor::program_document::decode_program(&own.document.bytes)
-        .map_err(|e| e.to_string())?;
-    let reference = program
+    // 按宿主资源类型解析当前蓝图槽位的资源绑定，支持纯蓝图及 UI/场景/预制体内嵌蓝图
+    let reference = match owner_kind {
+        EditorKind::Blueprint => blueprint_editor::program_document::decode_program(
+            &own.document.bytes,
+        )
+        .map_err(|e| e.to_string())?
         .attachment
         .slot
         .resources
         .get(&binding)
-        .ok_or("资源绑定尚未配置")?
-        .clone();
+        .cloned(),
+        EditorKind::Ui => ui_editor::UiProjectAdapter::new()
+            .decode_layout(&own.document.bytes)
+            .map_err(|e| e.to_string())?
+            .attachment
+            .as_ref()
+            .and_then(|attachment| attachment.slot.resources.get(&binding))
+            .cloned(),
+        EditorKind::Scene => scene_editor::SceneProjectAdapter::new()
+            .decode(&own.document.bytes)
+            .map_err(|e| e.to_string())?
+            .attachment
+            .as_ref()
+            .and_then(|attachment| attachment.slot.resources.get(&binding))
+            .map(|resource| cell_project::ProjectDomainAssetReference {
+                asset: resource.asset,
+                pinned_revision: resource.revision,
+                expected_kind: Some(resource.kind.clone()),
+            }),
+        EditorKind::Prefab => scene_editor::PrefabProjectAdapter::new()
+            .decode(&own.document.bytes)
+            .map_err(|e| e.to_string())?
+            .scene
+            .attachment
+            .as_ref()
+            .and_then(|attachment| attachment.slot.resources.get(&binding))
+            .map(|resource| cell_project::ProjectDomainAssetReference {
+                asset: resource.asset,
+                pinned_revision: resource.revision,
+                expected_kind: Some(resource.kind.clone()),
+            }),
+        _ => return Err("当前资源不支持蓝图引用导航".into()),
+    }
+    .ok_or("资源绑定尚未配置")?;
     let metadata = crate::run_input::read_with_backoff(context, || {
         session.read_asset_metadata(project, reference.asset, revision)
     })
@@ -284,11 +321,79 @@ async fn read_blueprint_reference(
     };
     let mut code_asset = reference.asset;
     let mut code_pin = reference.pinned_revision;
-    let (definition, main) = if target.0 == db::AssetKind::Blueprint {
-        let program = blueprint_editor::program_document::decode_program(&target.1)
-            .map_err(|e| e.to_string())?;
-        let main = program.main_graph;
-        let definition = match program.attachment.source {
+    // 目标资源支持纯蓝图、蓝图库以及携带内嵌/共享行为的 UI、场景、预制体
+    let target_source = match &target.0 {
+        db::AssetKind::Blueprint => {
+            let program = blueprint_editor::program_document::decode_program(&target.1)
+                .map_err(|e| e.to_string())?;
+            Some((program.attachment.source, Some(program.main_graph)))
+        }
+        db::AssetKind::Custom(kind) if kind == "ui" => {
+            let layout = ui_editor::UiProjectAdapter::new()
+                .decode_layout(&target.1)
+                .map_err(|e| e.to_string())?;
+            let attachment = layout.attachment.ok_or("目标界面尚未配置蓝图逻辑")?;
+            let main = attachment
+                .inline_definition()
+                .and_then(|definition| definition.main_event_graph);
+            Some((attachment.source, main))
+        }
+        db::AssetKind::Scene => {
+            let scene = scene_editor::SceneProjectAdapter::new()
+                .decode(&target.1)
+                .map_err(|e| e.to_string())?;
+            let attachment = scene.attachment.ok_or("目标场景尚未配置蓝图逻辑")?;
+            let main = attachment
+                .inline_definition()
+                .and_then(|definition| definition.main_event_graph);
+            let source = match attachment.source {
+                blueprint_editor::BehaviorSource::Inline { definition } => {
+                    blueprint_editor::BehaviorSource::Inline { definition }
+                }
+                blueprint_editor::BehaviorSource::Shared {
+                    resource,
+                    definition,
+                } => blueprint_editor::BehaviorSource::Shared {
+                    resource: cell_project::ProjectDomainAssetReference {
+                        asset: resource.asset,
+                        pinned_revision: resource.revision,
+                        expected_kind: Some(resource.kind),
+                    },
+                    definition,
+                },
+            };
+            Some((source, main))
+        }
+        db::AssetKind::Prefab => {
+            let prefab = scene_editor::PrefabProjectAdapter::new()
+                .decode(&target.1)
+                .map_err(|e| e.to_string())?;
+            let attachment = prefab.scene.attachment.ok_or("目标预制体尚未配置蓝图逻辑")?;
+            let main = attachment
+                .inline_definition()
+                .and_then(|definition| definition.main_event_graph);
+            let source = match attachment.source {
+                blueprint_editor::BehaviorSource::Inline { definition } => {
+                    blueprint_editor::BehaviorSource::Inline { definition }
+                }
+                blueprint_editor::BehaviorSource::Shared {
+                    resource,
+                    definition,
+                } => blueprint_editor::BehaviorSource::Shared {
+                    resource: cell_project::ProjectDomainAssetReference {
+                        asset: resource.asset,
+                        pinned_revision: resource.revision,
+                        expected_kind: Some(resource.kind),
+                    },
+                    definition,
+                },
+            };
+            Some((source, main))
+        }
+        _ => None,
+    };
+    let (definition, main) = if let Some((behavior_source, main)) = target_source {
+        let definition = match behavior_source {
             blueprint_editor::BehaviorSource::Inline { definition } => *definition,
             blueprint_editor::BehaviorSource::Shared {
                 resource,
@@ -350,14 +455,15 @@ async fn read_blueprint_reference(
                 library.definition
             }
         };
-        (definition, Some(main))
+        let main = main.or(definition.main_event_graph);
+        (definition, main)
     } else if target.0 == blueprint_editor::library_document::library_asset_kind() {
         let library = blueprint_editor::library_document::decode_library(&target.1)
             .map_err(|e| e.to_string())?;
         let main = library.definition.main_event_graph;
         (library.definition, main)
     } else {
-        return Err("所选资源不是蓝图或蓝图库".into());
+        return Err("所选资源不是蓝图、蓝图库或带逻辑的宿主资源".into());
     };
     let graph = if let Some(q) = qualified {
         if q.project != project.into_raw()
@@ -755,12 +861,9 @@ impl CellEditor {
     }
     pub(super) fn sync_blueprint_breadcrumb(&mut self) {
         let snapshot = self.project_controller.blueprint_snapshot();
+        // 纯蓝图及 UI/场景/预制体逻辑视图均维护面包屑导航路径
         let current = snapshot
-            .filter(|_| {
-                self.project_controller
-                    .active_document()
-                    .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
-            })
+            .filter(|_| self.author_surface_is_blueprint())
             .map(|s| {
                 let name = self
                     .project_controller
@@ -1004,6 +1107,10 @@ impl CellEditor {
             return Err("导航深度已达32层，请先返回祖先".into());
         }
         let selected = node.id;
+        let (_, owner_kind) = self
+            .project_controller
+            .active_document()
+            .ok_or("当前没有激活的资源文档")?;
         let (session, revision, generation) = self.project_controller.application_run_source()?;
         let project = snapshot.project;
         let owner = snapshot.asset;
@@ -1020,6 +1127,7 @@ impl CellEditor {
                     ReferenceRead {
                         project,
                         owner,
+                        owner_kind,
                         owner_revision,
                         revision,
                         binding,

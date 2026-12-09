@@ -662,6 +662,7 @@ fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage
             ReferenceRead {
                 project,
                 owner: parent,
+                owner_kind: EditorKind::Blueprint,
                 owner_revision,
                 revision,
                 binding,
@@ -723,4 +724,126 @@ fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage
             "retrying a view read must not change the Project baseline"
         );
     }
+}
+
+#[test]
+fn embedded_ui_blueprint_reference_navigation_and_breadcrumb_parity() {
+    use ui_editor_frontend::author_view::UiAuthorSurface;
+
+    let (_temporary, mut app, target) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset: ui,
+        project_revision: snapshot.project_revision,
+        root: snapshot.document.as_ref().unwrap().root,
+        revision: snapshot.document_revision,
+        target: None,
+        host_event: "ui.mount".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
+    };
+    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
+    settle(&mut app, Some(outcome));
+
+    app.set_ui_author_surface(UiAuthorSurface::Logic).unwrap();
+    settle(&mut app, None);
+    app.sync_blueprint_breadcrumb();
+    assert_eq!(
+        app.blueprint_navigation
+            .levels
+            .iter()
+            .map(|level| level.asset)
+            .collect::<Vec<_>>(),
+        vec![ui],
+        "UI 内嵌蓝图应同步面包屑根层级"
+    );
+
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    let definition = author(&app).0.id;
+    semantic(
+        &mut app,
+        blueprint_editor::behavior::definition_ref(ui.into_raw(), definition),
+        "behavior.binding_create",
+        BTreeMap::from([
+            ("behavior.kind".parse().unwrap(), V::Text("resource".into())),
+            ("behavior.name".parse().unwrap(), V::Text("TargetBp".into())),
+        ]),
+    );
+    let binding: BindingId = author(&app).0.bindings.last().unwrap().id;
+    semantic(
+        &mut app,
+        blueprint_editor::behavior::member_ref(ui.into_raw(), definition, "bindings", binding),
+        "behavior.resource_bind",
+        BTreeMap::from([(
+            "behavior.resource".parse().unwrap(),
+            V::Object(BTreeMap::from([
+                (
+                    "behavior.asset".parse().unwrap(),
+                    V::Text(target.to_string()),
+                ),
+                (
+                    "behavior.expected_kind".parse().unwrap(),
+                    V::Text("blueprint".into()),
+                ),
+            ])),
+        )]),
+    );
+    let before: Vec<_> = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .collect();
+    edit(
+        &mut app,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::GetBinding,
+            position: Vec2::new(200., 120.),
+        },
+    );
+    let node = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| !before.contains(&node.id))
+        .unwrap()
+        .id;
+    edit(
+        &mut app,
+        BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.symbol".into(),
+            value: V::Reference(Box::new(blueprint_editor::behavior::member_ref(
+                context.asset.into_raw(),
+                definition,
+                "bindings",
+                binding,
+            ))),
+        },
+    );
+
+    select(&mut app, node);
+    app.open_selected_blueprint_reference().unwrap();
+    wait_navigation(&mut app);
+    assert_eq!(
+        app.project_controller.active_document(),
+        Some((target, EditorKind::Blueprint)),
+        "UI 内嵌蓝图应能导航到引用的蓝图资源"
+    );
+    assert_eq!(
+        app.blueprint_navigation
+            .levels
+            .iter()
+            .map(|level| level.asset)
+            .collect::<Vec<_>>(),
+        vec![ui, target]
+    );
 }

@@ -72,6 +72,7 @@ pub mod editor {
     pub const INPUT_MOUSE: IconRef = IconRef::from_static("cell/editor/input-mouse");
     pub const INSTANCE_VARIABLE: IconRef = IconRef::from_static("cell/editor/instance-variable");
     pub const MATH_EXPRESSION: IconRef = IconRef::from_static("cell/editor/math-expression");
+    pub const MCP: IconRef = IconRef::from_static("cell/editor/mcp");
     pub const MODEL_CONTROL: IconRef = IconRef::from_static("cell/editor/model-control");
     pub const MODEL_HIERARCHY: IconRef = IconRef::from_static("cell/editor/model-hierarchy");
     pub const MODEL_MESH_NODE: IconRef = IconRef::from_static("cell/editor/model-mesh-node");
@@ -486,6 +487,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/math-expression.svg" => {
                 include_bytes!("../packs/cell/assets/editor/math-expression.svg")
             }
+            // sha256: 3375ee453941ba8362fc96ffe3d65082dba1c868cb72043f1be5c7bb2125a128
+            "assets/editor/mcp.svg" => include_bytes!("../packs/cell/assets/editor/mcp.svg"),
             // sha256: 1878bb10d4437db74e5a5c1102d8b6afb728be5f59873dcf4c2788441c86dbbd
             "assets/editor/model-control.svg" => {
                 include_bytes!("../packs/cell/assets/editor/model-control.svg")
@@ -745,6 +748,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: f13c5fb7d66174e70b36f3ce4eb1e44b1599a9de923d324849c6e8251a921f1b
             "assets/editor/variants/16/math-expression.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/math-expression.svg")
+            }
+            // sha256: 0dfcb8b07eb02e47d50fb9847b258750a648961fc1a1fdff6c29afa1abc1e993
+            "assets/editor/variants/16/mcp.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/mcp.svg")
             }
             // sha256: 14c0e2e6607192c3ad797a6505c8d77378f070640594f4cfa35bfcc8c120fa04
             "assets/editor/variants/16/model-control.svg" => {

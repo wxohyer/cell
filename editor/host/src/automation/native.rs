@@ -513,7 +513,9 @@ fn registered_instances() -> Result<Vec<Instance>, BridgeError> {
         {
             continue;
         }
-        if unsafe { libc::kill(instance.pid as libc::pid_t, 0) } != 0 {
+        if unsafe { libc::kill(instance.pid as libc::pid_t, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM)
+        {
             continue;
         }
         result.push(instance);

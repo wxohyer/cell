@@ -239,7 +239,7 @@
                   <TreeNode key="accessibility" label="辅助功能"/>
                 </TreeNode>
                 <TreeNode key="render" label="渲染" icon-ref="cell/editor/view-trace"/>
-                <TreeNode key="mcp" label="MCP 自动化" icon-ref="cell/editor/settings"/>
+                <TreeNode key="mcp" label="MCP 自动化" icon-ref="cell/editor/mcp"/>
               </TreeView>
             </Frame></Left>
             <Center><DockPanel class="ce-global-dock">

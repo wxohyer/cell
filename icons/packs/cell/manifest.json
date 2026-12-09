@@ -1990,6 +1990,39 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/mcp",
+      "category": "editor",
+      "tags": [
+        "mcp",
+        "model-context-protocol",
+        "automation",
+        "settings"
+      ],
+      "description": "Model Context Protocol (MCP) automation",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/mcp.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/mcp.svg"
+          }
+        }
+      ],
+      "license": "User-provided"
+    },
+    {
       "name": "editor/snap",
       "category": "editor",
       "tags": [

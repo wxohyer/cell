@@ -1798,6 +1798,22 @@ fn render_surface_inspector_confirms_once_and_updates_the_embedded_scene_in_plac
 }
 
 #[test]
+fn single_leaf_attribute_preflights_without_cloning_the_layout() {
+    use ui_editor::owning_working::{author_work_stats, reset_author_work_stats, stop_author_work_stats};
+    let (views, _, button) = canvas_fixture();
+    views.set_selection(Some(button));
+    let lease = inspector_lease(&views);
+    reset_author_work_stats();
+    let result = views.submit_inspector_field(lease, "attribute.enabled", "false");
+    let work = author_work_stats();
+    stop_author_work_stats();
+    assert!(result.unwrap());
+    assert_eq!(work.full_layout_clones, 0);
+    assert!(matches!(views.drain_actions().as_slice(),
+        [UiAuthorAction::SetProperties { edits, .. }] if edits.len() == 1 && edits[0].node == button));
+}
+
+#[test]
 fn typed_input_attributes_preserve_whitespace_and_confirm_current_read_only_without_mutation() {
     let (views, _, node) = canvas_fixture();
     let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();

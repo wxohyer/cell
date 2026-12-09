@@ -205,6 +205,19 @@ fn paste_success_empty_payload_and_invalid_result_have_distinct_outcomes() {
 }
 
 #[test]
+fn empty_clipboard_read_does_not_replace_or_clear_a_selection() {
+    let (mut runtime, first, _) = setup();
+    let request = command(&mut runtime, UiInputCommand::Paste).clipboard_requests.remove(0);
+    let frame = complete(&mut runtime, &request, Ok(Some(String::new())));
+    assert_eq!(text(&runtime, first), "hello世界");
+    assert!(frame.actions.is_empty());
+    assert_eq!(
+        runtime.scene().with_widget(first, |w| w.clipboard_snapshot().unwrap().selected_text),
+        Some(Some("hello世界".into())),
+    );
+}
+
+#[test]
 fn independent_windows_cannot_consume_each_others_completion() {
     let (mut first, _, _) = setup();
     let (mut second, second_editor, _) = setup();

@@ -182,6 +182,38 @@ impl LayoutDocument {
             .find(|link| link.child == child)
             .map(|link| &link.slot)
     }
+    /// Preflight a single leaf inspector edit against the registered pure contracts.
+    /// This does not authorize or mutate project data. Document-wide budgets,
+    /// relation integrity and revision checks still belong to the owning command.
+    pub fn preflight_leaf_attribute(
+        &self,
+        id: UiNodeId,
+        key: &str,
+        value: Option<&str>,
+        incoming: Option<StoredSlot>,
+        styles: &StyleSheet,
+        registry: &WidgetFactoryRegistry,
+    ) -> Result<bool, LayoutError> {
+        let Some(original) = self.nodes.get(&id) else { return Ok(false) };
+        if !original.children.is_empty() || original.resource_instance.is_some()
+            || (id != self.root && incoming.is_none())
+            || !matches!(original.tag.as_str(), "Label" | "Button" | "Switch" | "TextInput" | "TimePicker")
+            || !matches!(key, "enabled" | "disabled" | "checked" | "read-only" | "placeholder"
+                | "error" | "password" | "submit-on-blur" | "text-align" | "type" | "font-weight"
+                | "font-size" | "color" | "checked-text" | "unchecked-text" | "semantics-label")
+        {
+            return Ok(false);
+        }
+        let mut candidate = original.clone();
+        match value {
+            Some(text) => { candidate.attributes.insert(key.into(), text.into()); }
+            None => { candidate.attributes.remove(key); }
+        }
+        cell_ui_eui::lowering::validate_local_authoring(
+            &candidate, incoming, styles, registry, |child| self.nodes.get(&child),
+        )
+    }
+
     pub fn validate_tree(
         &self,
         registry: &WidgetFactoryRegistry,

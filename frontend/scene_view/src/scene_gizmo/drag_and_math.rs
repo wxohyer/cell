@@ -11,6 +11,7 @@ pub(crate) struct TransformDrag {
     pub(super) operation: DragOperation,
     pub(super) handle: Handle,
     pub(super) value: SceneTransform,
+    pub(super) local_translation_delta: V3,
     pub(super) accumulated_degrees: f64,
     pub(super) scale_factor: f64,
 }
@@ -49,6 +50,10 @@ impl TransformDrag {
             DragOperation::Translate { constraint, start } => {
                 let current = constraint.solve(self.projection.ray(point)?, self.pivot)?;
                 let delta = self.inverse_parent.transform_vector(sub(current, *start));
+                // Translation is stored in parent space, but the handles are
+                // drawn in the rotated local basis. Report local author units.
+                self.local_translation_delta = rotation_inverse(self.original.rotation)?
+                    .transform_vector(delta);
                 if delta != [0.; 3] {
                     value.translation = add(value.translation, delta);
                 }
@@ -126,11 +131,11 @@ impl TransformDrag {
     pub(crate) fn feedback(&self) -> String {
         match self.handle {
             Handle::Axis(axis) => {
-                let delta = self.value.translation[axis] - self.original.translation[axis];
+                let delta = self.local_translation_delta[axis];
                 format!("平移 {} · Δ {:+.3}", self.handle.label(), delta)
             }
             Handle::Plane(a, b) => {
-                let delta = sub(self.value.translation, self.original.translation);
+                let delta = self.local_translation_delta;
                 format!(
                     "平移 {} · Δ [{:+.3}, {:+.3}]",
                     self.handle.label(),

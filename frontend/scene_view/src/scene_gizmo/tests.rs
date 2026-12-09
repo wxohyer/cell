@@ -160,6 +160,20 @@ fn negative_nonuniform_parent_and_rotated_child_use_exact_inverse_vector() {
 }
 
 #[test]
+fn rotated_axis_feedback_reports_local_not_parent_component() {
+    let h = std::f64::consts::FRAC_PI_4;
+    let child = SceneTransform { rotation: [0., 0., h.sin(), h.cos()], ..Default::default() };
+    let (snapshot, entity) = fixture(SceneTransform::default(), child);
+    let size = Vec2::new(800., 600.);
+    let g = Geometry::new(&snapshot, entity, front_camera(size), size).unwrap();
+    let start = g.projection.project(g.pivot).unwrap().0;
+    let end = g.projection.project(add(g.pivot, g.axes[0])).unwrap().0;
+    let mut drag = g.begin(Handle::Axis(0), start).unwrap();
+    close(drag.update(end).unwrap().translation, [0., 1., 0.]);
+    assert!(drag.feedback().contains("+1.000"));
+}
+
+#[test]
 fn plane_drag_preserves_unselected_axis_and_near_parallel_constraints_reject() {
     let (snapshot, entity) = fixture(SceneTransform::default(), SceneTransform::default());
     let size = Vec2::new(800., 600.);

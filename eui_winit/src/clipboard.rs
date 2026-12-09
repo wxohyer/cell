@@ -130,13 +130,16 @@ mod web {
             let weak_window = Arc::downgrade(window);
             let paste = Closure::wrap(Box::new(move |event: web_sys::ClipboardEvent| {
                 if let (Some(queue), Some(window)) = (queue.upgrade(), weak_window.upgrade()) {
-                    let text = event
-                        .clipboard_data()
-                        .and_then(|data| data.get_data("text/plain").ok());
+                    let Some(data) = event.clipboard_data() else { return };
+                    // getData returns "" both for empty text and for an absent MIME type.
+                    if !data.types().iter().any(|ty| ty.as_string().as_deref() == Some("text/plain")) {
+                        return;
+                    }
+                    let Ok(text) = data.get_data("text/plain") else { return };
                     event.prevent_default();
                     queue
                         .borrow_mut()
-                        .push((input::UiInputCommand::Paste, text));
+                        .push((input::UiInputCommand::Paste, Some(text)));
                     window.request_redraw();
                 }
             }) as Box<dyn FnMut(_)>);

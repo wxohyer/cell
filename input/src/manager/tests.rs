@@ -9,6 +9,41 @@ mod tests {
     use crate::config::{ActionConfig, BindingConfig, ContextConfig, TriggerConfig};
     use winit::keyboard::KeyCode;
 
+    #[test]
+    fn primary_touch_routes_scaled_edges_and_os_cancel_is_not_an_up() {
+        use crate::{UiInputEventKind as E, UiPointerButton};
+        use winit::event::{DeviceId, Touch};
+        let touch = |id, phase, x| WindowEvent::Touch(Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: winit::dpi::PhysicalPosition::new(x, 20.),
+            force: None,
+            id,
+        });
+        let mut m = InputManager::new();
+        m.set_pointer_scale_factor(2.);
+        m.next_frame();
+        assert!(m.handle_window_event(&touch(1, TouchPhase::Started, 40.)));
+        assert!(!m.handle_window_event(&touch(2, TouchPhase::Started, 140.)));
+        assert!(m.handle_window_event(&touch(1, TouchPhase::Moved, 50.)));
+        let frame = m.next_frame();
+        assert_eq!(frame.pointer_position(), Some(Vec2::new(25., 10.)));
+        assert_eq!(frame.ui().events().iter().filter(|e| matches!(
+            e.kind, E::PointerButton { button: UiPointerButton::Primary, pressed: true }
+        )).count(), 1);
+        assert!(m.handle_window_event(&touch(1, TouchPhase::Cancelled, 50.)));
+        let frame = m.next_frame();
+        assert!(matches!(frame.ui().events(), [event] if matches!(event.kind, E::PointerLeave) && !event.pointer_down));
+        assert!(!frame.ui().pointer_released());
+        assert!(!m.handle_window_event(&touch(2, TouchPhase::Ended, 140.)));
+        m.handle_window_event(&touch(3, TouchPhase::Started, 60.));
+        m.handle_window_event(&touch(3, TouchPhase::Ended, 60.));
+        let frame = m.next_frame();
+        assert!(frame.ui().events().iter().any(|e| matches!(
+            e.kind, E::PointerButton { button: UiPointerButton::Primary, pressed: false }
+        ) && e.pointer_position == Some(Vec2::new(30., 10.))));
+    }
+
     fn keyboard(key: &str) -> BindingConfig {
         BindingConfig::Keyboard {
             key: key.to_owned(),

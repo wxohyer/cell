@@ -461,13 +461,34 @@ pub(super) fn attribute_edits(
     use ui_editor::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
     let key = field.strip_prefix("attribute.").ok_or("不是控件属性")?;
     let document = state.document.as_ref().ok_or("未打开 UI 文档")?;
+    if state.selected_nodes.len() > MAX_PROPERTY_EDITS {
+        return Err("本次属性修改超过 256 项预算".into());
+    }
     let targets = if state.selected_nodes.is_empty() {
         vec![state.selected.ok_or("未选择控件")?]
     } else {
         state.selected_nodes.clone()
     };
+    if let [target] = targets.as_slice()
+        && let Some(preview) = &state.preview
+        && let Some(node) = document.nodes.get(target)
+        && crate::inspector_schema::attribute_is_supported(&state.registry, &node.tag, key)
+        && document.preflight_leaf_attribute(
+            *target, key, value, preview.stored_slot(*target), preview.stylesheet(), &state.registry,
+        ).map_err(|error| error.to_string())?
+    {
+        return Ok(vec![UiPropertyEdit {
+            node: *target,
+            property: field.to_owned(),
+            value: value.map_or(cell_semantics::SemanticValue::Null, |text| {
+                cell_semantics::SemanticValue::Text(text.to_owned())
+            }),
+        }]);
+    }
+    // Opaque factories, composition, structural/multi-target edits and an
+    // unmounted preview retain the original full candidate validation.
     let mut candidate = (**document).clone();
-    let mut edits = Vec::new();
+    let mut edits = Vec::with_capacity(targets.len());
     for target in targets {
         let node = document.nodes.get(&target).ok_or("控件目标已失效")?;
         if !crate::inspector_schema::attribute_is_supported(&state.registry, &node.tag, key) {
@@ -491,9 +512,6 @@ pub(super) fn attribute_edits(
                 cell_semantics::SemanticValue::Text,
             ),
         });
-    }
-    if edits.len() > MAX_PROPERTY_EDITS {
-        return Err("本次属性修改超过 256 项预算".into());
     }
     let lowered = candidate
         .to_ir(&state.registry, LayoutBudget::default())

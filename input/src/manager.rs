@@ -19,6 +19,8 @@ use crate::ui::{UiInputCollector, UiInputFrame};
 pub struct InputManager {
     contexts: Vec<InputContext>,
     cursor_position: Option<Vec2>,
+    primary_touch: Option<(winit::event::DeviceId, u64)>,
+    ignore_touch_mouse_release: bool,
     pressed_mouse_buttons: HashSet<MouseButton>,
     previous_actions: HashMap<ActionId, PreviousAction>,
     live_actions: HashMap<ActionId, PreviousAction>,
@@ -38,6 +40,8 @@ impl Default for InputManager {
         Self {
             contexts: Vec::new(),
             cursor_position: None,
+            primary_touch: None,
+            ignore_touch_mouse_release: false,
             pressed_mouse_buttons: HashSet::new(),
             previous_actions: HashMap::new(),
             live_actions: HashMap::new(),

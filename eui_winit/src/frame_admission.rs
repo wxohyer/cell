@@ -148,6 +148,7 @@ pub(crate) fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
             | WindowEvent::Ime(_)
             | WindowEvent::CursorMoved { .. }
             | WindowEvent::CursorLeft { .. }
+            | WindowEvent::Touch(_)
             | WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
             | WindowEvent::PinchGesture { .. }

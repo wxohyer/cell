@@ -2,14 +2,14 @@
 
 日期：2026-10-11。源码基线：`codex/anisotropic-metal`，
 `7883292c133f2a592a44f44055781df7918a0caa` 加本轮工作树修改。
-本记录服务于 [RT6 实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
+本记录服务于 [RT6 实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-plan-2026-10-05.md)
 和[材质升级设计](../../docs/architecture/path-tracing-upgrade-design.md)中的各向异性阶段。
 
 **当前结论：旧各向同性多重散射补偿不能覆盖本任务的各向异性参数范围。**
 下述 CPU 参考与白炉计算用于定义数学目标、定位近似误差；它们不代表生产 shader、GPU、
 光栅预览、编辑器作者操作或保存重开已经验收。每材质方向性能量表已实现，
 首批 CPU 数学资格通过；生产接线仍须另行验收。
-后续函数级GPU数值结果见[阶段证据](../../docs/development/evidence/anisotropic-metal-2026-10-11/README.md)，
+后续函数级GPU数值结果见[阶段证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/anisotropic-metal-2026-10-11/README.md)，
 该结果仍不覆盖完整场景或Cycles画质。
 
 ## 参数与坐标约定

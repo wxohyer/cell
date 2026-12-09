@@ -206,5 +206,5 @@ Native window/render/audio behavior, real browser execution, standalone executab
 packaging and startup/size/performance measurements have separate evidence gates.
 A successful codec roundtrip, Cargo build or HTTP asset response does not establish
 those results. Current phase status and remaining platform acceptance are tracked
-in the [implementation record](../docs/development/cell-player-implementation-progress.md);
+in the [implementation record](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md);
 this README does not declare P4 complete.

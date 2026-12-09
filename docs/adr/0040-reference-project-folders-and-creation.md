@@ -9,7 +9,7 @@
 R4A已提交`5352f371`。目录唯一作者值为`ProjectResourceState.folders`，原初始化
 从标准目录与资产父路径补集合；Catalog、Content物理目录及Explorer缓存均不能恢复
 用户创建的空目录。已有CreateFolder Command和资源规则，但reference尚无目录effect。
-本片沿[正常项目矩阵](../development/large-document-p3-r4-capability-matrix.md)接入，
+本片沿[正常项目矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)接入，
 不建立另一作者、History或文件写入器。GUI、属性面板与渲染验收后置，Preview不动。
 
 ## 唯一作者与三种来源
@@ -84,4 +84,4 @@ R4B2/B3及其它R4阶段继续按矩阵推进。
 
 本片需要Native真实文件、必要真实Chrome IDB、CLI实际创建/查询/保存/关闭冷开，及
 freeze N/tail M、scope隔离、实际缺坏材料拒绝/还原正控。未受影响的R4A/R3证据按影响
-复用，源码、编译、测试与实际运行分别登记；最终结果见[阶段记录](../development/large-document-p2-p3-progress.md)。
+复用，源码、编译、测试与实际运行分别登记；最终结果见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。

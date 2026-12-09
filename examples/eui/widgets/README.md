@@ -5,7 +5,7 @@
 
 ## 运行
 
-按[验证矩阵](../../../docs/development/validation-matrix.md)核对 LFS 字体后，从工作区根运行：
+按[验证矩阵](../../../docs/development/build-and-test.md#验证矩阵)核对 LFS 字体后，从工作区根运行：
 
 ```bash
 cargo run --locked -p widgets

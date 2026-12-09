@@ -38,7 +38,7 @@ RUSTFLAGS='-C debuginfo=0 -C opt-level=3 -C panic=abort -C link-arg=--max-memory
 
 将seal后的原始SHA-256补入 `probe-vectors.json.module_digest`，Native/Web共用同一份计划与文件。
 入口说明不替代实际模块、执行、取消/预算与GUI冷重开报告。当前阶段验收见
-[函数库进展](../../../docs/development/blueprint-function-library-progress.md)。
+[函数库进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。
 
 SDK本地输出超限会受控返回buffer ABI2；该终态表示系统拒绝，不能据此伪归Host实际预算故障。
 共享向量的 `expected_protocol_failure` 要求拒绝且没有成功输出；已声明codec错误用ABI1并保留

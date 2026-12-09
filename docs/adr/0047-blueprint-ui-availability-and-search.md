@@ -2,7 +2,7 @@
 
 - 状态：Accepted，用户于 2026-10-29 批准第三版界面闭环，完整验收后独立提交。
 - 基线：`bd2618ae6eab97c2d4c16d78458dafd68a8c9496`。
-- 验证与范围见[第三版交付记录](../development/blueprint-ui-workflow-v3.md)。
+- 验证与范围见[第三版交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-ui-workflow-v3.md)。
 
 ## 能力不是新的作者权威
 

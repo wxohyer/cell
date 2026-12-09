@@ -63,4 +63,4 @@
 内置新增基本信息、入口、书本和实验图标，立方体与演示复用现有图标。
 
 本版按新项目和当前格式验收，不承诺旧工程兼容。实际 Workbench GPU 渲染图和桌面操作记录见
-[首版验收](../../../docs/development/evidence/project-settings-v1-2026-10-02/README.md)。
+[首版验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/project-settings-v1-2026-10-02/README.md)。

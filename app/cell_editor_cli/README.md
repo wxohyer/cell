@@ -21,7 +21,7 @@ cargo run --locked -p cell_editor_cli -- --help
 
 ## 原生文档分区工程
 
-本地创建、打开及下列读写命令默认使用 `cell-document-project` v3。`--document-project` 可显式选择这一命令路径，并不选择旧版本。正常打开拒绝 v2；已有 v2 工程用[离线升级工具](#离线升级-v2-工程)。
+本地创建、打开及下列读写命令默认使用 `cell-document-project` v3。`--document-project` 可显式选择这一命令路径，并不选择旧版本。正常打开拒绝 v2；v2 转换能力见[离线转换边界](#离线升级-v2-工程)。
 
 ```bash
 cell_editor_cli --project /absolute/Empty.cell --name Empty --json project create
@@ -62,7 +62,7 @@ Saved，其他未保存修改仍需 `project save`。查询原导入的结果可
 macOS 和 Linux 的 `--project PATH --write project compact` 运行原项目会话的空间整理，
 报告段数、逻辑字节、读代和读者占用情况。
 
-Agent 发现、编辑、对账与运行观察见下文，能力边界见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)。各阶段证据汇总在[Agent 记录](../../docs/development/cell-editor-cli-agent-progress.md)。
+Agent 发现、编辑、对账与运行观察见下文，能力边界见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)。各阶段证据汇总在[Agent 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)。
 
 ## 恢复原创建
 
@@ -87,7 +87,7 @@ operation 或创建回退；未知字段被拒绝。
 项目安装会轮换 generation 与 attach grant；本轮实际遇到等待读的鉴权竞态，重新读取
 原 operation 后得到已完成的恢复。它不能作为重新发送 Create 或 Recover 的依据。
 设计见[ADR-0037](../../docs/adr/0037-original-creation-recovery.md)，当前实际验收与限制见
-[P3 阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+[P3 阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 原命令结果与详情过期
 
@@ -112,7 +112,7 @@ Host正文到期返回`payload_expired`，用户显式ACK返回`acknowledged`，
 本轮仅进行CLI/无界面核心流程、真实Native文件与真实浏览器IndexedDB验证，GUI、属性
 及渲染验收另列阶段。现有Web显式诊断桥可读`operation:"session.result"`，保留实现，
 本轮不以该桥运行GUI验收。合同见[ADR-0038](../../docs/adr/0038-command-result-facts-and-details.md)，
-实际结果与限制见[P3阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+实际结果与限制见[P3阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## Agent 结果协议（A0）
 
@@ -130,7 +130,7 @@ durability、原 operation、next_actions、exit_code；`result` 完整保留原
 `accepted_in_session` 不证明已保存；项目全部保存需要同一来源的 `fully_published`。
 传输失败可以保留原退出码 6 而 completion/effect 为 unknown；没有 operation 不能证明未发送。
 ACK 回应的 `release_acknowledgement` 与随后查询得到的 `acknowledged_summary` 分开，
-不会默认 ACK、重试写入或补完整回执。A0 验收见[阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。
+不会默认 ACK、重试写入或补完整回执。A0 验收见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)。
 
 计量工具 `scripts/agent_cli_benchmark.py record|summarize` 要求显式 Codex 输出目录，使用
 不可覆盖的 invocation ID 和原始三流/hash，分别统计 CLI、ACK、poll、显式 Agent 决策。
@@ -307,23 +307,9 @@ operation 的 completion/effect/delivery/exit；`run_check` 与顶层退出码�
 
 首轮复用有界 poll，不新增 JSONL 常驻服务；语义交互、真实物理点击、画面与声音分别验收。
 
-## Python 客户端与配方（A5）
+## 历史 Python companion（A5）
 
-[Python companion](python/README.md) 提供仅用标准库的显式 CLI 客户端与三个配方：读取
-指定字段、外部审阅后确认并保存一个属性事务、编辑后运行检查并观察一次原 operation 的
-中断。客户端直接调用此 CLI，验证原 `cell.agent_reply` v1 或既有 CLI 聚合；不会重算领域
-命令、分页、健康或保存事实，不自动重试、ACK、授权或启动 Host。
-
-`Result` 保留原始输入/输出/诊断字节、原 envelope、退出码和本地交付失败，完整结果与任务
-成功分别检查。`as_record()` 可导出证据；`read_result()` 读入审阅文件仍为 untrusted/imported，
-不证明原进程完成或授予 ACK 权限。显式 `apply_reviewed_plan(..., explicit_reviewed=True)`
-只传原 handle/context，Host 再验证身份、权限、版本与 TTL。完整输入不证明 Host 已收到。
-
-Python 包与原 C7 managed CLI 安装分开：`scripts/package_cell_editor_agent_sdk.py` 输出固定
-成员归档，不改变 bin/helper/manifest 的原验证与更新规则。解包客户端显式指定已安装 CLI
-绝对路径，可在无 Cargo PATH 的目录运行。SDK 和安装包实际验收、三流及限制见
-[Agent 阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。无具体消费方的新 MCP
-映射与 TypeScript 客户端依已批准计划保留后续范围，现有 stdio MCP adapter 不变。
+当前分支不含 `app/cell_editor_cli/python/` 客户端和配方。虽然打包脚本仍在树中，缺少该源码不能按原说明构建 SDK。CLI 的 Agent 和 MCP 入口不依赖此客户端，按上文选择。历史验收见 [A5 历史阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)。
 
 ## 构建与连接
 
@@ -433,8 +419,8 @@ prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使�
 `project save-settings` 入口，metadata-only 变更也实际发布。`SaveAll` 仍走原审阅入口，
 不提供额外的 Preserve 参数。是否可执行以当前 Core producer、项目权限及 Host 委托权限
 的交集为准；离线 recognized 命令不代表当前 supported，`normal_project_ready` 仍为 false。
-本片边界和实际收据见[能力矩阵](../../docs/development/large-document-p3-r4-capability-matrix.md)
-及[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+本片边界和实际收据见[能力矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)
+及[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 资产列表、document query/discover 与 entrypoint 复用原 typed 查询格式；document query
 读取所选文档时执行原 Adapter 的正文、引用、领域关系及存储对象完整性校验，范围限于该读取，
@@ -451,11 +437,11 @@ operation、运行、视图和项目生命周期均返回 Unsupported（退出�
 拒绝不支持的请求，raw `request` 不能绕过。C4a 的独立写入通过下节长寿命会话接入，
 `--project PATH` 本身继续只读，不能隐式取得 writer。
 只读 Host 不抢占现有 writer lease，不隐式保存或丢弃 retained 作者状态；实际并行读取、来源
-隔离与文件不变证据见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
+隔离与文件不变证据见 [C3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c3-evidence.md)。
 
 ## 独立可写长会话（C4a）
 
-本节描述 C4a 的接入合同，本轮 macOS 实际验收见 [C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)，
+本节描述 C4a 的接入合同，本轮 macOS 实际验收见 [C4a 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4a-evidence.md)，
 不从命令示例推导已通过验收。先以前台进程明确打开 writer，再从另一 CLI 进程精确连接：
 
 ```bash
@@ -496,7 +482,7 @@ Session，诊断写 stderr 后继续服务；通过另一 `--session` 客户端�
 ## 关闭、状态与恢复选择（C4b）
 
 本节登记 C4b 接入合同；测试、运行与最终候选仍以
-[C4b 记录](../../docs/development/cell-editor-cli-c4b-evidence.md)为准，本轮 macOS 范围已通过，额外 profile 失败单列。
+[C4b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4b-evidence.md)为准，本轮 macOS 范围已通过，额外 profile 失败单列。
 命令连接已存在的 `--session`，不把 `--project PATH` 改成临时可写入口。
 
 | 命令 | JSON body / 结果来源 |
@@ -542,7 +528,7 @@ close 在原 pump 内暂停准入，同一轮后续尚未执行的队列请求�
 这两个命名入口使用同一产品 D5 装配与 `cell_publish::build::publish_saved_main`，保存
 main 的完整依赖闭包经正式构建及读回，不是只查项目 header。固定 profile 为
 `native.raster`（默认）或 `web.raster`；不接 pathtrace、任意 target 或隐式动态集合。
-本轮已核Native/GUI空闲交付与同源结果见 [C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)；
+本轮已核Native/GUI空闲交付与同源结果见 [C5a记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5a-evidence.md)；
 UI Canvas文字/Web浏览器/听觉不在本轮通过范围，实际提交身份见Git。
 
 连接已有 GUI/headless 时，flags 决定 profile/输出，JSON 只提供原读取的完整 context 和 PR：
@@ -596,7 +582,7 @@ Native 输出必须为项目外、4096 UTF-8 字节以内的绝对 `.cellapp` �
 ## 项目生命周期与资源交换（C5b 本轮macOS验收完成）
 
 本节对应新隔离源码的实际接口；已核自动/Native/三类GUI导入保存冷开与剩余新候选connected GUI export实际验证见
-[C5b 记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。不继承 C5a 通过或将
+[C5b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5b-evidence.md)。不继承 C5a 通过或将
 私有 snapshot 当验收提交。下列输入继续使用同一正式 Request codec、原 operation
 get/wait/ack 与原 opaque plan；CLI 不读源包正文入 JSON，不写项目目录或自建 staging。
 
@@ -701,7 +687,7 @@ Native `recipe inspect|render` 只从明确 `--project` 的 Saved Recipe 调原�
 写入。本新增CLI范围的Native实际、独立解码与效果门已核；gui=false/未执行GUI，
 不追加未改GUI renderer门，OIDN SDK未验。最新父修候选inspect/Compact4 PNG/不覆盖已核，
 代码与验收记录按同一独立阶段提交交付，见
-[C5c记录](../../docs/development/cell-editor-cli-c5c-evidence.md)。
+[C5c记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5c-evidence.md)。
 
 ```bash
 cargo build --locked -p cell_editor_cli --features pathtrace --target-dir /Volumes/App/codex/cell-runtime/native-target
@@ -732,14 +718,14 @@ lifetime 预算，原 Missing 继续保留。CLI 的新 default 空 feature 也�
 
 ## 独立 CLI 发行（C7 本轮macOS限定范围完成）
 
-`scripts/package_cell_editor_cli.py` 负责固定 bin/helper 目录、helper-first 编译 pin 与 managed 更新。默认作者与可选 runtime/pathtrace/oidn 以实际 Cargo feature 声明为准；deployment manifest 不授执行。最终2244两包、受影响Native、final payload managed update与G0/G1 installed GUI闭环已核；旧a47 OS14/Recipe保原窗口。X1/X2、Developer ID公证、Native Pending Cancel/OIDN SDK/完整RSS未验，代码与记录按同一独立阶段提交交付，见[发行合同](../../docs/development/cell-editor-cli-distribution.md)、[C7 记录](../../docs/development/cell-editor-cli-c7-evidence.md)与[验收矩阵](../../docs/development/cell-editor-cli-c7-acceptance.md)。
+`scripts/package_cell_editor_cli.py` 负责固定 bin/helper 目录、helper-first 编译 pin 与 managed 更新。默认作者与可选 runtime/pathtrace/oidn 以实际 Cargo feature 声明为准；deployment manifest 不授执行。最终2244两包、受影响Native、final payload managed update与G0/G1 installed GUI闭环已核；旧a47 OS14/Recipe保原窗口。X1/X2、Developer ID公证、Native Pending Cancel/OIDN SDK/完整RSS未验，代码与记录按同一独立阶段提交交付，见[发行合同](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-distribution.md)、[C7 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c7-evidence.md)与[验收矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c7-acceptance.md)。
 
 ## 原运行控制与无窗口试跑（C6）
 
 CLI可选 `runtime=[cell_editor/headless-runtime]`；默认关闭，合法命名run/runtime/execution
 在读取body/Provider前Unsupported5。enabled调用须显式已有 `--instance` 或 `--session`，
 `--project`独立读取不能启动Run；原Run/operation/grant ledger不变。本轮macOS限定范围的
-自动、Native、共享wasm与最终GUI验收见[C6记录](../../docs/development/cell-editor-cli-c6-evidence.md)。
+自动、Native、共享wasm与最终GUI验收见[C6记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c6-evidence.md)。
 旧channel四profile、source-conflict GUI、父Busy smoke及最终7d3诊断/GUI各保原身份；
 有限guest非零→Stop排空不证明Stop当刻kill，未观察到准备sequence时未发送CancelStart。
 
@@ -802,7 +788,7 @@ failed-start直到child与credits均0。sticky quarantine即使settled仍禁新l
 
 C4c 的 `batch --file PATH` 只编排既有 typed Request/回执，不新增作品写入路径；本阶段
 完整测试、GUI/Headless 三域与新 GUI 重开门禁见
-[C4c 记录](../../docs/development/cell-editor-cli-c4c-evidence.md)，尚不由命令示例推导通过。
+[C4c 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4c-evidence.md)，尚不由命令示例推导通过。
 
 ```bash
 cell_editor_cli --session SESSION_STARTUP_ID --json batch --file /Volumes/App/codex/Cell-editor-cli/c4/c4c/requests/status-save.json
@@ -1041,17 +1027,12 @@ RecoveryRequired/Unknown 仍保留原未知状态与退出码 7。
 
 ## 验证与后续边界
 
-[CLI 实施记录](../../docs/development/cell-editor-cli-progress.md)与[Agent 实施记录](../../docs/development/cell-editor-cli-agent-progress.md)索引各阶段的候选、回归和实际运行范围；命令示例或源码不代替实测。`.cellapp` 的检查与运行见 [Cell](../cell/README.md)，配方 GPU、预算和输出合同见[无窗口配方命令](../cell_editor/docs/render-recipe-cli.md)。
+[CLI 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-progress.md)与[Agent 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)索引各阶段的候选、回归和实际运行范围；命令示例或源码不代替实测。`.cellapp` 的检查与运行见 [Cell](../cell/README.md)，配方 GPU、预算和输出合同见[无窗口配方命令](../cell_editor/docs/render-recipe-cli.md)。
 
 ## 离线升级 v2 工程
 
-在支持该 Unix 示例的 Native 环境中，关闭原工程并保留稳定副本，向不存在的独立 `.cell` 位置升级：
-
-```bash
-cargo run --release --locked -p cell_editor_cli --example upgrade_v2_project -- /absolute/OldV2.cell /absolute/NewV3.cell
-```
-
-[升级示例](examples/upgrade_v2_project.rs)只读源容器，写出 v3 并以只读方式重开核对身份。它不是 `cell_editor_cli` 子命令，也不是 GUI/Web 的兼容 reader；不要覆盖原工程。报告分别列出 Author、Saved、升级用时和空间变化，不表示可以继续查询升级前的命令回执。未知格式、缺失资料及损坏输入不会通过常规打开自动修复。
+当前分支没有 `upgrade_v2_project` Cargo example，也没有对应 CLI 子命令。正常打开、GUI 和 Web 导入拒绝 v2。
+Native Provider 仍保留 [显式离线转换 API](../../project/src/store/desktop.rs)，由调用方负责选择未存在的独立目标，并保留源工程。
 
 ## 长会话回执边界
 

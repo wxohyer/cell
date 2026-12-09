@@ -28,7 +28,7 @@ Query 宿主外部状态改变后，在下一 VM slice 前调用 `notify_library
 真实 SDK 的 compute/query/write 经 RunSession/RuntimeHost 的测试与 Task 受控回执测试分开。
 实际执行由 [Player](../player/README.md) 的 Host 接入 [WASM 后端](../blueprint_function_wasm/README.md)，
 作品导入与授权仍由应用组合根拥有。Runtime 签发和接纳票据，不直接运行 WASM；组件级测试、
-真实后端和 Native/Web 编辑器验收相互独立，见[函数库阶段证据](../docs/development/blueprint-function-library-progress.md)。
+真实后端和 Native/Web 编辑器验收相互独立，见[函数库阶段证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。
 
 ## 启动与所有权
 
@@ -86,7 +86,7 @@ Core 已统一预留 VM 控制结构、三个 RunBudget Arc、根帧／Vec、子
 该缓存不改变真实 Bytes 所有权、冻结资源校验、任务调度或任意预算门禁。
 每项额外保存一个 `usize`，默认 4096 项在 64 位平台最多增加约 32 KiB 固定费用记录，
 不复制完成值。2026-10-22 的 277 项 Runtime 回归、显式计账 CPU 对照及 wasm 检查已通过；
-完整课件的窗口交互和帧率验收仍单独进行，见[运行性能记录](../docs/development/engine-runtime-performance-2026-10-21.md)。
+完整课件的窗口交互和帧率验收仍单独进行，见[运行性能记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/engine-runtime-performance-2026-10-21.md)。
 已明确的控制、数据、单值及 prepared 索引／scratch 预算错误按精确 Core 错误文本转换为
 Budget，其他协议错误保留原文；公共调用的 scope 校验仍保持原协议分类。
 
@@ -328,7 +328,7 @@ Delay/Event/HostTask 等待。Task 来源不是同步栈帧。终态历史有界
 端点来源；公开回执入队后仍保留 Runtime 归属，实际消费或取消才回收，不能误送平台取消。
 暂停中的 Host 访问匹配确切单步或安装 scope；效果及取消连续 panic 时也收回临时能力，
 取消不重试。实现与平台证据分别见[跨实例调试契约](../docs/architecture/blueprint-debug-calls.md)
-及[实施记录](../docs/development/blueprint-debugging-implementation-2026-10-11.md)。
+及[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)。
 
 ## 运行期 Bytes
 

@@ -7,7 +7,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 核心类型 | `ColorPicker`、`ColorPickerValue`、`ColorPickerEvent` |
-| 实现 | [控件源码](../src/widgets/color_picker.rs) |
+| 实现 | [控件源码](../src/widgets/color_picker/mod.rs) |
 | 职责与边界 | 颜色与渐变的局部候选及确认；来源 token、项目租约和提交由宿主适配。 |
 
 

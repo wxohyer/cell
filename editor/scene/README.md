@@ -52,7 +52,7 @@ RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB �
 原引用集合，`source_set` 和新增跨资产依赖本阶段未开放。未绑定 source 的配方
 是合法可保存作者正文，实际渲染仍须绑定来源。普通创建、编辑和 Native 的实际
 交付结果由本轮全局验收记录分别列出，源码入口不代替运行证明。
-完整范围、默认项目与 Native 门见[资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)。
+完整范围、默认项目与 Native 门见[资源创建与基础编辑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/resource-creation-basic-editing.md)。
 
 ## 按文档打开的工程
 
@@ -143,9 +143,9 @@ Snapshot 始终投影有效默认值；canonical 正文仍在精确中性时省�
 `material.texture_binding_add/set/remove` 编辑完整七用途绑定；Add 由 Project 分配新 LocalId，
 Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only 关系根读取实际 Texture 描述并验证授权。
 完整目标、完整正反 Diff、无变化与保存重开复用同一 Project 路径，
-[纹理后端证据](../../docs/development/evidence/material-texture-author-actions/README.md)不代表纹理 GUI。
+[纹理后端证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-texture-author-actions/README.md)不代表纹理 GUI。
 [作者合同](../../docs/architecture/material-authoring-actions.md)记录已实现操作与后续 Inspector／HDR 范围；
-[无窗口项目证据](../../docs/development/evidence/material-pbr-author-actions/README.md)不代表 GUI 或画面验收。
+[无窗口项目证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-pbr-author-actions/README.md)不代表 GUI 或画面验收。
 
 `material.definition_set` 通过 `MaterialDefinitionEdit` 一次确认完整 PBR 基础参数、扩展、
 Alpha、双面与至多七个完整纹理绑定。DTO 是 Command 输入，不是新持久格式。保留绑定必须保留
@@ -323,7 +323,7 @@ Project 适配器继续执行原 Session 授权及 generation 检查，缓存命
 
 这些源码边界和合同测试不代表完整平台验收。实际 Native/Web 运行、音频设备、真实窗口
 交互、独立分发以及性能/体积门分别记录在
-[实施记录](../../docs/development/cell-player-implementation-progress.md)，不能由编译或
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)，不能由编译或
 纯快照测试推导 P4 已完成。
 
 ## 关闭项目 typed delta 准入

@@ -41,7 +41,7 @@ Core 的 `prepare` 默认相机与实际编码共用 `camera::frame` 校验，�
 正交不使用FOV，aspect、near/far和投影范围在准备阶段明确拒绝非法输入。此处不扩大
 Recipe作者格式的参数范围，不派生或覆盖原裁剪值。原始Trace输入中的大有限法线和灯光
 方向在f32平方长度溢出时使用f64归一化，普通向量继续原计算顺序与浮点位。
-本轮原失败、CPU与两ABI实际画面见[审查修复记录](../../docs/development/path-tracing-audit-fixes-2026-10-18.md)。
+本轮原失败、CPU与两ABI实际画面见[审查修复记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-audit-fixes-2026-10-18.md)。
 
 ## 迁移与验证
 

@@ -9,7 +9,7 @@
 
 本版将特效从远期扩展提升为首个内燃机课件的正式交付内容。
 配套：[三维资源](three-d-asset-system.md)、[渲染管线](three-d-rendering-system.md)、
-[实施步骤与验收](../development/three-d-implementation-plan.md)。
+[实施步骤与验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-plan.md)。
 
 ## 1. 用户场景与能力分级
 

@@ -39,13 +39,16 @@ Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求
 
 `BehaviorIdentityMap` 统一重写当前定义的图、节点、Pin、声明、类型、局部变量和内部引用。
 正常新建使用新身份；确定性映射用于一次完整复制及其镜像。外部资源和精确版本由 owning Adapter 映射。
-`NodeTemplate::BASIC_ALL` 保存当前 28 个基础模板；`ALL` 同时包含声明依赖与运行模板。
+`NodeTemplate::BASIC_ALL` 保存当前 29 个基础模板；`ALL` 同时包含声明依赖与运行模板。
 
 流程控制模板提供 Switch on Int、Switch on String、DoN、DoOnce、FlipFlop、ForLoop、
 ForLoopWithBreak、Gate、MultiGate、Sequence 和 WhileLoop。两个 Switch 可开关 Default；
-Int 按起始整数和输出顺序匹配，String 按区分大小写的完整字符串匹配。Switch、
+Int 按起始整数和输出顺序匹配，String 默认忽略大小写；启用区分大小写后才按原字符串完整匹配。Switch、
 MultiGate、Sequence 的动态输出由 `FlowOutputLayout` 保存顺序与稳定 key，重命名或删除
 相邻分支时保留原连线身份。节点运行时的计数、开关、循环进度属于执行实例。
+
+`Timeline` 的时间输入与 Float 输出为固定 Pin；关键帧及循环模式由[曲线合同](src/timeline.rs)校验，
+取样不持有播放状态。用户操作见 [Timeline](../docs/architecture/blueprint-timeline.md)。
 
 函数库调用使用单一 `LibraryCall` 模板。`BlueprintDefinition.library_imports` 保存受预算的
 静态库合同与精确实现引用；缺少已安装实现仍能保留、复制和保存节点。节点端口只由
@@ -125,7 +128,7 @@ LocalTarget 声明校验 Some；没有 Host 上下文的调用拒绝目标。Lib
 SDK、Runtime、Command/Inspector 与双端实际运行须分别验收。
 
 字段形状见[契约](../docs/architecture/blueprint-function-library-contract-v1.md#b2a-绑定对象上下文声明)，
-阶段边界见[M6B2 方案](../docs/development/blueprint-function-library-m6b2-plan.md)。
+阶段边界见[M6B2 方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6b2-plan.md)。
 
 ## 库来源名义类型（M4B）
 

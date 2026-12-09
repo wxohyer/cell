@@ -4,7 +4,7 @@
 真实 Native 文件／Chrome IDB 同组十项验证。本片传输现有 `RecoveryHistoryRecord`
 投影的字段与正文精确字节，使用真实 publication CAS。
 它不是整个 `ProjectChangeSetData`，也不是可执行 effect、Entry、作者根或恢复安装凭据。
-实际接线与退出门见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+实际接线与退出门见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 投影与身份
 

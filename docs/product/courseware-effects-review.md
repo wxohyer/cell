@@ -48,5 +48,5 @@ S1/S2 可独立验证，但首版完成必须包含 S3/S4，不只交付孤立�
 
 - 已核对当前资源、Scene、项目 Adapter、动画和 HDR overlay 入口；复用已有边界，明确尚缺的 Effect 能力。
 - 已查阅三款工具与 glTF 的官方格式/导出资料，来源链接保留在交换规格。
-- 设计评审时只交付文档；当前实施与验收证据另见[施工记录](../development/courseware-effects-implementation.md)，不要把此处设计说明当作运行完成。
+- 设计评审时只交付文档；当前实施与验收证据另见[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-implementation.md)，不要把此处设计说明当作运行完成。
 - 最终文档检查结果由本次交付说明报告，不将文档通过检查视为功能验收。

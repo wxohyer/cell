@@ -95,5 +95,5 @@ CPU 测试在 `src/graph/tests.rs`，覆盖错误图、覆盖/保留语义、外
 无 GPU 编译通过只证明计划正确；R16 必须通过实际 pass 执行、关闭 Feature 后无分配、
 颜色/深度像素对照以及提交期间资源保活验收。
 
-相关：[实施计划](../../docs/development/render-pipeline-integration-plan.md)、
+相关：[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-plan.md)、
 [设备资源预算](device-resources.md)、[显示策略](view-policies.md)。

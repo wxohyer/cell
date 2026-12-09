@@ -57,6 +57,14 @@ Scene、Blueprint、UI 高层编辑前端不互相依赖；本包复用窄共享
 
 展台页可切换圆形展台、平面地面或弧形摄影棚并实时调色。模型预览将所选表面按完整模型尺寸摆在主体下方。光栅与光追复用同一份展台几何、变换和线性表面色。
 
+### 模型预览光追
+
+这是 Model 文档的预览能力，不等于 Scene、运行器或发布包的渲染模式。在模型页上使用宿主提供的显示模式开关；能否进入光追取决于当前构建、资源和设备，仍需用实际模型验证。模型播放与允许取样的暂停姿态应分开验。参见[模型视口](src/model_preview.rs)与[模型控制](src/model_controls.rs)。
+
+## 材质预览
+
+材质展示台、授权来源及完整表单的 Draft 预览从[展示台](src/material_preview.rs)与[材质草稿预览](docs/material-draft-preview.md)查起；预览不等于确认或保存。
+
 ## 作者表单与预览规则
 
 连续输入仅改变本地 Draft；Apply 冻结原基线并请求一次正式命令，Cancel 仅丢弃未提交候选。
@@ -98,4 +106,4 @@ python3 scripts/check_docs.py
 ```
 
 CPU、编译、离屏 GPU、实际 Native/Web 交互和保存重开分别验收；上述命令不是本次运行通过声明。
-详见[验证矩阵](../../docs/development/validation-matrix.md)。
+详见[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)。

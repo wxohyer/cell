@@ -58,4 +58,4 @@ git diff --check
 
 Rust 修改另做格式与受影响包测试；模板修改验证正式解析和构建，
 交互或作品能力修改再做实际应用、确认/取消与保存重开验收。
-具体命令见各项目和[验证矩阵](../docs/development/validation-matrix.md)。
+具体命令见各项目和[验证矩阵](../docs/development/build-and-test.md#验证矩阵)。

@@ -9,7 +9,7 @@
 `e2bb9cbd`，工作分支 `codex/large-document-p0`。P0 的诊断实现和实际测量另行验收。
 
 本合同细化[总体设计](large-document-authoring-and-storage-design.md)与
-[实施计划](../development/large-document-authoring-implementation-plan.md)，由
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)，由
 [ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)记录长期决策。
 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)及
 [ADR-0030](../adr/0030-memory-first-editor-authoring.md)继续有效。
@@ -120,7 +120,7 @@ Source review 不代替旧二进制实测；能力门验收前只允许纯 effec
 ### 2.5 P1 实施定标（2026-10-24）
 
 本节记录 P1 实施中已明确的预算与展示成本边界，不改写 P0 的诊断结果，也不表示 P1
-构建、运行或性能验收已经完成；当期证据见 [P1 实施记录](../development/large-document-p1-progress.md)。
+构建、运行或性能验收已经完成；当期证据见 [P1 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)。
 
 | 操作或交付 | P1 硬上限与行为 |
 | --- | --- |

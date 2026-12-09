@@ -133,4 +133,4 @@ flowchart TD
 - [GPU 预览与坐标契约](../../../../render/docs/static-scene-preview.md)
 - [现有工具层实现](../../../../eui_components/src/viewport_tools.rs)
 
-设计阶段只做源码核对、设计文件与文档校验，未执行新功能编译/测试/运行。施工记录见[Scene 视口实施记录](../../../../docs/development/scene-viewport-implementation.md)。在线设计稿浏览器连接超时，本轮不覆盖 MasterGo；原稿链接为视觉基准，局部详图为待评审的可编辑 SVG。
+设计阶段只做源码核对、设计文件与文档校验，未执行新功能编译/测试/运行。施工记录见[Scene 视口实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-viewport-implementation.md)。在线设计稿浏览器连接超时，本轮不覆盖 MasterGo；原稿链接为视觉基准，局部详图为待评审的可编辑 SVG。

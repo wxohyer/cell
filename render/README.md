@@ -6,7 +6,7 @@
 `render` 默认不启用 Cargo feature；`pathtrace` 提供光追核心，`pathtrace-denoise-oidn` 在
 Native 上增加 CPU OIDN 适配。Editor 默认构建包含 `pathtrace`，模型预览光追在系统设置里默认关闭。
 RenderRecipe GUI 与单配方 CLI 复用同一核心；GUI 预览只提供 Denoise Off，Native CLI 支持 PNG／线性 EXR 与可选 CPU OIDN。启用模型预览光追后，Model 浏览器在动画未播放时使用临时光追（节点动画按暂停帧取样）。Material/Scene 视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围。
-当前逐材质支持域、实时近似及入口限制见[支持表与收尾计划](../docs/development/path-tracing-closeout-plan-2026-10-12.md)，
+当前逐材质支持域、实时近似及入口限制见[支持表与收尾计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-closeout-plan-2026-10-12.md)，
 CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.md)。
 
 - `core`：`RenderContext`、设备能力探测和 GPU 初始化；[设备资源域与预算](docs/device-resources.md)说明显式共享、准入和在途生命周期。
@@ -95,7 +95,7 @@ GPU 回归应记录提交、平台、Adapter/后端与实际执行结果；没�
 编译代替。浏览器实际运行与不同后端支持范围还需单列，不能把一个原生后端的结果外推到所有平台。
 
 离屏 benchmark 分别测量复用 UI mesh 和每帧重新上传 UI mesh 的端到端 GPU 完成耗时；
-详细口径见[性能基准测试](../docs/development/performance-benchmarking.md)。
+详细口径见[性能基准测试](../docs/development/debugging-and-performance.md#性能基准)。
 
 ## 可缩放 SVG 的局部抗锯齿
 

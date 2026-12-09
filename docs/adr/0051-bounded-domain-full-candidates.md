@@ -5,13 +5,13 @@
 >
 > 集成说明：本决策来自 WIP 分支原 ADR-0049，重新编号以保留主目录已有的注释编辑决策身份。
 > 本轮获用户批准保留主线 typed UI 与蓝图第四版能力；Full 限制仅约束合法 None 后的 Full 路径。
-> 实施与独立验收以 [D1 主线集成记录](../development/domain-full-d1-main-integration.md) 为准。
+> 实施与独立验收以 [D1 主线集成记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/domain-full-d1-main-integration.md) 为准。
 
 - 状态：Accepted，用户于 2026-10-29 具体批准提案与实施计划；本次收口 G0 合同。
 - 源码基线：`3908fa3e7dbf1363e03ef37c32a7f6b1d8339931`，`codex/large-document-p1`。
 - D1：共享 DomainFull Core 与受限 UI Builtin producer；实现／动态验收均 NOT RUN。
 - 具体映射见[批准提案](../architecture/r4d-bounded-full-candidates-proposal.md)、
-  [实施计划](../development/r4d-full-candidate-plan.md)与[进展](../development/large-document-p4-p6-progress.md#16-r4d-domainfull-g0-合同已批准)。
+  [实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)与[进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md#16-r4d-domainfull-g0-合同已批准)。
 
 ## 决策与当前事实
 

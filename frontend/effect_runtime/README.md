@@ -48,5 +48,5 @@ cargo test --locked -p effect_render_shared
 ```
 
 本包只有兼容入口；修改正式实现还需验证 `cell_player` 对应测试及 Scene/Effect 集成。
-环境、锁定依赖与跨平台门禁见[验证矩阵](../../docs/development/validation-matrix.md)，
+环境、锁定依赖与跨平台门禁见[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)，
 编译和单测不代替实际特效画面验收。

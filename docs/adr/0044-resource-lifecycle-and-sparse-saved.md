@@ -117,4 +117,4 @@ main。其它partial不选择资源metadata，saved_through按本次覆盖的全
 每个实际叶任务仍从原作业累计收取容器费用，不借增大Wasm栈或重置额度恢复。
 
 GUI、属性面板与渲染验收后置，Preview不动；本批源码完成不代表运行通过，实际结果
-统一写入[阶段记录](../development/large-document-p2-p3-progress.md)。
+统一写入[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。

@@ -9,7 +9,7 @@
 本合同落实[输入与命令](editor-interaction-command-contract.md)、
 [存储类型独立](storage-type-independence-contract.md)和
 [内存权威与持久化](project-memory-persistence-contract.md)三项强制边界。
-参考的是 Blueprint 已通过的[完整长历史链路](../development/blueprint-cold-open-resident-accounting.md)，
+参考的是 Blueprint 已通过的[完整长历史链路](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-cold-open-resident-accounting.md)，
 其历史收据不能代替本次初始 1.0 候选的验收。
 
 ## 1. 唯一作者根

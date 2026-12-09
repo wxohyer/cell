@@ -46,7 +46,7 @@
 的 Rust payload（当前上限约 8 MiB；旧保留块可能更大），另有目录、日志、正文描述和存储后端开销。
 既有可变正文仍按原路径聚合，此处不宣称所有项目数据都已流式化。
 候选图、完整发布、Undo/Redo 与重开的原生测量见
-[D1d 验证记录](../../docs/development/three-d-implementation-progress.md#d1d-验证记录)。
+[D1d 验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md#d1d-验证记录)。
 
 ## 候选资源图
 

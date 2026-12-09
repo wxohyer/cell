@@ -57,5 +57,5 @@ Remote 查询和设置写命令在服务端能力未接入前明确 Unsupported�
 - `project/tests/project_settings.rs`：真实 Desktop 保存、关闭、外部手改、重新打开、刷新及只读拒绝。
 - `project/tests/web_project_settings.rs`：浏览器端同一命令、Manifest 镜像与关闭重开。
 
-历史首版结果见[首版证据](../../docs/development/evidence/project-settings-v1-2026-10-02/README.md)。
+历史首版结果见[首版证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/project-settings-v1-2026-10-02/README.md)。
 Chrome 命令测试不等于 Web 设置页的手工交互验收。

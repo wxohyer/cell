@@ -4,7 +4,7 @@
 
 核对基线：M6 提交 `e47b1ad4`。本文记录 M7 的实施合同；各生产层已进入整合，最终证据以实施记录为准。
 格式迁移目标：BP4 / UI5 / Scene7 / Prefab7，Project epoch11 / Intent9。App 已注册新格式 Adapter；旧文档普通保存仍保持原版本，既有项目需要显式迁移。
-本合同接续[已批准实施计划](../development/embedded-blueprint-implementation-plan-2026-09-29.md)。拟议 API 仅在实现记录列明通过后成为当前能力。
+本合同接续[已批准实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)。拟议 API 仅在实现记录列明通过后成为当前能力。
 
 ## 1. crate 所有权与已有阻点
 

@@ -2,21 +2,21 @@
 
 日期：2026-09-07。状态：**提案，待架构评审；本文中的新 crate、类型和接口尚未实现**。
 
-当前范围已收敛为[图标资源管理首期实施方案](../development/icon-resource-management-plan.md)：
+当前范围已收敛为[图标资源管理首期实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-resource-management-plan.md)：
 只新增 `cell_icons`，SVG 光栅后端先置于其内部，先在现有 `ui_showcase` 完成真实控件验收。
 本文的 `cell_graphics` 抽取、画布矢量和三维结构属于长期目标，不能作为首期前置任务；
 阶段顺序与首期接口以新的实施方案为准。
 
-图标产品接入现已完成一批原生/Web 验证，见[交付记录](../development/icon-resource-management-followup.md)。
+图标产品接入现已完成一批原生/Web 验证，见[交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-resource-management-followup.md)。
 下一阶段的二维范围、迁移映射与验收已细化为
-[可缩放 SVG 实施方案](../development/canvas-svg-implementation-plan.md)，目前仍为提案；
+[可缩放 SVG 实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/canvas-svg-implementation-plan.md)，目前仍为提案；
 本次不自动启动三维迁移或完整复杂 SVG 支持。
 
 本方案整理图标分类、注册、规格、位图与 SVG 双路径渲染，以及 `math` 中 SVG、UI Mesh、
 3D Mesh 的职责调整。三维部分已按补充需求扩展为
 [统一三维资源、场景与运行体系](three-d-asset-system.md)，不再仅抽取模型库。
 源码事实见[审计记录](../history/icon-and-graphics-audit-2026-09-07.md)，
-迁移顺序与验收见[实施方案](../development/icon-and-graphics-implementation-plan.md)。
+迁移顺序与验收见[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-and-graphics-implementation-plan.md)。
 当前正式边界仍以[模块边界](module-boundaries.md)、Cargo manifest 和源码为准。
 
 ## 1. 需求归纳与范围

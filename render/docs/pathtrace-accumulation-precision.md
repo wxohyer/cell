@@ -70,7 +70,7 @@ Material30 v7／Material32 原完整 Pixel80 门为四场景 × 两 ABI、16×16
 
 ## 后续可见性更正的版本边界
 
-2026-10-18的[有限光源端点修复](../../docs/development/path-tracing-shadow-endpoint-2026-10-18.md#e3-可见性更正与历史零ulp合同的设计冲突)
+2026-10-18的[有限光源端点修复](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-shadow-endpoint-2026-10-18.md#e3-可见性更正与历史零ulp合同的设计冲突)
 改变了历史fixture中被采样emitter自身误挡的RGB贡献。原零ULP门、fixture和参考仍保留，
 在E3生产`536a59eb`下实际失败；上述本版零ULP验收是累计精度版本的历史结论，不能外推到后续有意
 修正可见性的版本。独立实际GPU诊断通过完整Pixel96重放、旧可见性恢复、全部20个分歧
@@ -80,5 +80,5 @@ Material30 v7／Material32 原完整 Pixel80 门为四场景 × 两 ABI、16×16
 E5最终生产`5e417e81`已再次运行未修改的原历史门，case0–2双ABI共6/8对失败、
 case3双ABI通过；最终事件诊断仍为20处旧自遮挡变化，完整Pixel96桥接、旧可见性恢复
 及独立f64几何证明全部通过，没有新增差异。最终尺度发光target也通过原镜面64SPP／
-`3e-7`门。新结果追加于[最终源码记录](../../docs/development/path-tracing-shadow-endpoint-2026-10-18.md#e5-最终源码复验与第1项收尾)，
+`3e-7`门。新结果追加于[最终源码记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-shadow-endpoint-2026-10-18.md#e5-最终源码复验与第1项收尾)，
 不将历史门失败改名为通过，也不更换冻结参考。

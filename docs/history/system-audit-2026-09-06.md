@@ -110,7 +110,7 @@ MemoryStorage 的同路径行为则保留文件，跨后端契约不一致。
 
 ### C05 · P1 · Blueprint 数据环导致进程栈溢出
 
-[execution.rs](../../blueprint/src/execution.rs) 331、553 行递归求上游值，未检查 active node、
+[execution.rs](https://github.com/wxohyer/cell/blob/10f5d5f660eb93b3e5c38ec2871ddfe109b3795b/blueprint/src/execution.rs) 331、553 行递归求上游值，未检查 active node、
 数据深度或求值预算。执行流的步数限制不能约束这条数据递归路径。
 
 编辑器在 [model.rs](../../editor/blueprint/src/model.rs) 821 行附近只禁止同节点自连；
@@ -141,7 +141,7 @@ EUI 声明式入口见 [builder.rs](../../eui/src/declarative/builder.rs) 1268�
 
 ### C07 · P1 · 有限正数时长仍能触发 Duration 转换 panic
 
-[execution.rs](../../blueprint/src/execution.rs) 242–249、507 行附近只检查 finite/non-negative，
+[execution.rs](https://github.com/wxohyer/cell/blob/10f5d5f660eb93b3e5c38ec2871ddfe109b3795b/blueprint/src/execution.rs) 242–249、507 行附近只检查 finite/non-negative，
 然后调用 `Duration::from_secs_f64`；编辑器编译在
 [model.rs](../../editor/blueprint/src/model.rs) 970、1000 行附近也只有相同检查。
 
@@ -251,11 +251,11 @@ List 已过滤 sensitive，持久变量注册也有保护，不把这些路径�
 
 ### C15 · P2 · Loop 缓存副作用，body 实际只执行一次
 
-[execution.rs](../../blueprint/src/execution.rs) 285、338 行对所有节点结果查写缓存；
+[execution.rs](https://github.com/wxohyer/cell/blob/10f5d5f660eb93b3e5c38ec2871ddfe109b3795b/blueprint/src/execution.rs) 285、338 行对所有节点结果查写缓存；
 414 行附近的 Loop 反复读取同一 body，没有新的迭代求值范围。
 
 **复现：** count=3、body=ConsoleLog，成功结果只有一条日志。
-已有 [interpreter_tests.rs](../../blueprint/tests/interpreter_tests.rs) 96 行附近只测试常量 body 最终值。
+已有 [interpreter_tests.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/blueprint/tests/interpreter_tests.rs) 96 行附近只测试常量 body 最终值。
 
 **建议：** 区分纯值计算与效果执行；缓存按运行/迭代限定，循环纳入统一预算、取消和 yield。
 当前编辑器模板未暴露 Loop，因此这是 runtime 公开契约问题，不宣称当前 GUI 已出现该循环错误。
@@ -263,7 +263,7 @@ List 已过滤 sensitive，持久变量注册也有保护，不把这些路径�
 ### C16 · P2 · Graph 静默接受不存在的数据 pin
 
 [graph.rs](../../blueprint/src/graph.rs) 221 行附近把缺失 pin 视为 Any；
-[execution.rs](../../blueprint/src/execution.rs) 553 行忽略 `_from_pin`。
+[execution.rs](https://github.com/wxohyer/cell/blob/10f5d5f660eb93b3e5c38ec2871ddfe109b3795b/blueprint/src/execution.rs) 553 行忽略 `_from_pin`。
 
 **复现：** 从 Const 的不存在输出名连到 Output，connect 返回 Ok，求值仍返回 42。
 模型生成拼错 pin 时可能得到貌似成功的错误图。
@@ -441,8 +441,8 @@ Core、Blueprint/Editor、EUI Components 等完整规则，dev/build 边直接�
 - [CI](../../.github/workflows/rust.yml) 65 行固定 wasm-bindgen-cli=0.2.126，依赖侧采用范围版本且未锁定，
   将来容易出现 test runner 与 wasm-bindgen schema 不匹配；本次尚未遇到此错误。
 - 本次 Rust 1.90.0 下执行仓库要求的严格 Clippy 失败：
-  [execution.rs](../../blueprint/src/execution.rs) 229、239 行 needless_borrow；
-  [font/system.rs](../../eui/src/font/system.rs) 237 行 too_many_arguments。
+  [execution.rs](https://github.com/wxohyer/cell/blob/10f5d5f660eb93b3e5c38ec2871ddfe109b3795b/blueprint/src/execution.rs) 229、239 行 needless_borrow；
+  [font/system.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font/system.rs) 237 行 too_many_arguments。
   本地结果不能代替线上 CI 状态，但同一门禁在当前基线上不能通过。
 - Cargo profile 还保留已不存在的 `wasm_debug_demo` package override，构建输出持续警告。
 

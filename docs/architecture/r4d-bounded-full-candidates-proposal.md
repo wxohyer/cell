@@ -2,7 +2,7 @@
 
 > 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
-> 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
+> 以[集成记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
 
 > 状态：**Accepted / G0 合同已批准，D1 实现与验收 NOT RUN**，2026-10-29。
 > 当前事实基线 `3908fa3e7dbf1363e03ef37c32a7f6b1d8339931`（`codex/large-document-p1`）。
@@ -26,9 +26,9 @@ P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优
 
 [输入与作品权威契约](editor-interaction-command-contract.md)继续适用：GUI/Agent/CLI
 共享 Command；连续交互仅更新 Draft，确认一次事务；Editor 不另建历史或持久化入口。
-[实施拆分](../development/r4d-full-candidate-plan.md)明确可先行的只读工作和批准门。
+[实施拆分](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)明确可先行的只读工作和批准门。
 
-2026-10-29后续[Effect消费者审计](../development/r4d-effect-consumer-audit.md)已把
+2026-10-29后续[Effect消费者审计](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-effect-consumer-audit.md)已把
 当前六变体的热接受、冷重放、双栈、Save proof、闭包计费和权限重算落到具体符号；
 实施清单据此补齐选择性 match/let-else 路径。该审计只提供源码事实；本次新 wire/profile 的批准来自本轮 G0，动态门仍 NOT RUN。
 
@@ -256,7 +256,7 @@ save_replay/selection/latest proof、closure/declared、WAL/transport 及有效�
 A−C⊆D、C∪A∪D 与完整 ObjectRef 身份核验；logical ImageID 不代替 exact ImageRef。
 prepared/pending/projection/SaveFlight/Unknown/原 plan 是真实 holder，未写 journal 不等于 orphan。
 
-按[对象生存合同](project-object-liveness-contract.md)及[P5-A 工具](../development/p5-typed-retention-preparation.md)
+按[对象生存合同](project-object-liveness-contract.md)及[P5-A 工具](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p5-typed-retention-preparation.md)
 同步审核 `Role` 闭集和所有 effect variant/边；DomainFull 复用现 Effect/Image/RawBody
 角色，不凭空增加 Role。现 closed Role 枚举、格式登记、P5 source-binding/inventory/checker
 均需逐项复核；未知 variant/role 不能默认叶子，不能只刷 hash 让门转绿。P5 根覆盖仍 BLOCKED、
@@ -274,7 +274,7 @@ producer 继续分片，不能以 G0 或 D1 继承为已完成。改 CodecIdenti
 主要硬门：新 effect 全消费者闭合；nonce/local ID/cold cause 精确复算；原池接受前 upper；
 UI canonical 与全双 Diff 的持久完备性（含 ±0）；N/M、Preserve/UndoSave 与精确 Saved；
 当前权限/取消/Unknown/原 CID。超限或缺 upper 稳定拒绝，保留已确认修改，不截断 Diff、
-不清历史、不开第二 writer。执行和状态见[实施计划](../development/r4d-full-candidate-plan.md)。
+不清历史、不开第二 writer。执行和状态见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)。
 
 
 ## 封闭内置 UI 的成功证明
@@ -291,5 +291,5 @@ frozen 状态，以及逐条重放原 Full reducer 和核对完整双 Diff。Roo
 被省掉的临时 Widget UUID、分配失败或清理副作用，不扩大任何预算或权限。
 
 完整闭集、发行／失效、费用与否证门见
-[限定 UI opener 计划](../development/r4d-full-candidate-plan.md#7-封闭-ui-opener-的进程内成功证明)。
+[限定 UI opener 计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md#7-封闭-ui-opener-的进程内成功证明)。
 这不是 GC Root 完成、删除许可或其它领域的默认证明能力。

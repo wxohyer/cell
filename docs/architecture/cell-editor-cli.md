@@ -2,16 +2,16 @@
 
 原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价与Inspector重开范围（提交f75fe4ba）；C5a本轮macOS Saved/D5/GUI发布交付验收完成；C5b本轮macOS生命周期/Settings/资源交换与GUI正常退出、镜像/正式冷开后态验收完成，旧live状态读取限制保留，代码与本轮验收记录纳入同一个独立提交**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
-当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
-实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
+当前实施边界以[阶段计划 V2](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-plan.md)为准，
+实际实现和验证见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-progress.md)。
 
 2026-10-20 新增[Agent 接入设计草案](cell-editor-cli-agent.md)与
-[独立实施计划](../development/cell-editor-cli-agent-plan.md)，用于下一轮能力增强；
+[独立实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-plan.md)，用于下一轮能力增强；
 不改变下文历史阶段与当前已实现接口的边界。
 
 2026-10-19 衔接：用户已批准独立 Cargo package `app/cell_editor_cli`；C1 仅接已有 GUI
 的只读查询与 operation 观察，不开放作者写入、MCP 或独立项目 Session。
-新基线已具备共享 Publish/Player/纯编译器，差异见[源码重审](../development/cell-editor-cli-review-2026-10-19.md)。
+新基线已具备共享 Publish/Player/纯编译器，差异见[源码重审](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-review-2026-10-19.md)。
 下文保留 V1 源码审计及目标合同；其中全面抽取 application service、再次拆运行内核等旧路线
 不作为本轮任务。C2 的实际 API 与协议升级单列如下，后续仍按现行计划逐阶段验收。
 
@@ -23,7 +23,7 @@
 
 ## C2 当前最小接入（2026-10-19）
 
-本节描述 C2 实现边界，验证状态见 [C2 记录](../development/cell-editor-cli-c2-evidence.md)，
+本节描述 C2 实现边界，验证状态见 [C2 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c2-evidence.md)，
 不将后文 V1 全面拆分方案当成当前目录或已验收能力。
 
 - `cell_editor::session_api::configure_product_session(&dyn ProjectSessionPort)` 共享唯一的十个
@@ -59,7 +59,7 @@
 ## C3 独立只读接入（2026-10-19）
 
 本节描述 C3 已实现的独立只读范围；本轮 macOS 测试、真实运行与限制见
-[C3 记录](../development/cell-editor-cli-c3-evidence.md)，不代表独立可写会话或所有平台已完成。
+[C3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c3-evidence.md)，不代表独立可写会话或所有平台已完成。
 
 独立 CLI 使用 `--project PATH [--source author|saved]`，默认 author，与 `--instance` 互斥。
 Native `LocalTransport` 延迟经 `DesktopProjectStoreProvider` 打开 ReadOnly Session，再调用
@@ -92,7 +92,7 @@ checked 作者写、保存/历史、operation、runtime、view 与生命周期�
 ## C4a 长寿命 writer 接入（2026-10-19–20）
 
 本节描述 C4a 当前接入，实际门禁和候选身份见
-[C4a 记录](../development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复及 batch/三域等价
+[C4a 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复及 batch/三域等价
 分别归 C4b/C4c，不能由本节说明推导验收完成。
 
 `cell_editor::headless::HeadlessHost` 经正式 Desktop Provider 打开 Writable Session，调用
@@ -119,7 +119,7 @@ SIGINT/SIGTERM 只请求停止，Host 先关新作者准入、排空原写结果
 ## C4b lifecycle 与恢复接入（2026-10-20）
 
 本节记录当前源码接入；测试、实际运行、最终候选与限制见
-[C4b 记录](../development/cell-editor-cli-c4b-evidence.md)，不回写 C4a 历史验收。
+[C4b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4b-evidence.md)，不回写 C4a 历史验收。
 
 Core `query_session_lifecycle` 按当前 Principal 与精确 project/revision/edit cursor 返回
 accepted cursor、实际 saved-through/recovery-synced 和 unpublished/fully-published/
@@ -153,7 +153,7 @@ C4c 当前仅在 CLI 前端编排原 Request/回执与显式结果依赖，不�
 batch 目标一次固定原 Instance 与逻辑 ProjectId/session_generation；discard/restore 的合法
 作者 epoch 变化不误判为换 Session，但后续请求仍要保留其真实新来源。首错停止、完整成功
 前缀、完整 Diff/分页、新 ID 双射、保存重开及新构建 GUI 打开 headless 作品均单独验收，
-本轮已核门禁见 [C4c记录](../development/cell-editor-cli-c4c-evidence.md)。实际152项完整比较、
+本轮已核门禁见 [C4c记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4c-evidence.md)。实际152项完整比较、
 139个非基线ID双射与三份saved-body/DTO独立复核通过；解锁后五张作者/Inspector原图、
 同签名App新受控冷开及wait0/端点退休均已取得证据。UI Canvas未显示Label文字，Scene
 为空Entity，旧PID21438的exit保持unknown；不把作者重开验收扩为RuntimeUI/mesh/声音。
@@ -178,7 +178,7 @@ C4c 的实际长会话达到原完整 receipt 容量后，CLI 另窄接显式 Op
 ## C5a 保存制作与交付接入（本轮macOS验收完成，2026-10-20）
 
 本节记录隔离实现与本轮macOS验收；正确资源新App真实菜单空闲交付、连接Checked与
-LocalSaved完整包相等及受控退出见 [C5a记录](../development/cell-editor-cli-c5a-evidence.md)。
+LocalSaved完整包相等及受控退出见 [C5a记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5a-evidence.md)。
 C4c已真实提交f75fe4ba；本私有snapshot不作为验收commit，不回填任何旧exit/失败。
 
 App `publication_service` 统一 GUI、连接 Host 与单次 CurrentSaved 的 profile/真实 EUI/
@@ -211,7 +211,7 @@ Web浏览器与声音未计通过。旧17产物/862调用/192测试保持旧窗�
 ## C5b 项目生命周期与资源交换（本轮macOS验收完成，2026-10-20）
 
 本节记录已实现接入与本轮macOS有界验收，实际入口、证据和限制见
-[C5b 记录](../development/cell-editor-cli-c5b-evidence.md)。共享 lifecycle service 只委托原
+[C5b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5b-evidence.md)。共享 lifecycle service 只委托原
 Provider/Create 与新 Session Adapter 初始化，GUI 继续原 ProjectIntent/sequence/generation，
 headless 保持固定 binding；独立 open 只作原前台 serve --write 别名，不增 rebind。
 
@@ -241,7 +241,7 @@ owner，取消后继续await，不丢future/重启job/造Pending。机器结果�
 warnings/失败getter，正式report codec与partial/report完成标记仍原helper拥有。新
 optional CLI→Storage 边只取typedCancellationToken，CLIdefault[]没有消除既有Editor
 默认feature。已知≤512MiB子集与Missing限制保持；当前源码与验收门禁见
-[C5c记录](../development/cell-editor-cli-c5c-evidence.md)。C5c自身CLI adapter测试/运行/效果门已核：
+[C5c记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5c-evidence.md)。C5c自身CLI adapter测试/运行/效果门已核：
 最终同源Metal双ABI/PNG/EXR与Root实际看图。Shared GUI作者/输入/preview/renderer未改，
 gui=false如实保留，不追加未改GUI renderer门。最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖，
 旧双ABI/EXR矩阵保留原窗口；父C5b已提交f45a2ad9，C5c代码与验收记录按同一独立阶段提交交付；
@@ -269,7 +269,7 @@ Stop/failure/failed-start保原owner到真实退休，pendinglen0不是child/rea
 清隔离。原observation另投影diagnostics_total与bounded4096窗，保RuntimeError.kind、
 完整typed scope/source及可空library_error.kind/code（≤256），message/field/path/reference/
 private值脱敏；不改变VM阈值或debug授权。本轮macOS限定范围已验收，见
-[C6记录](../development/cell-editor-cli-c6-evidence.md)：CLI121/132与定向CPU/helper、
+[C6记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c6-evidence.md)：CLI121/132与定向CPU/helper、
 旧channel四profile/Trial/UIpause/Debug、sameRun stale与shared wasm分窗记录；latched准备
 revision_conflict终态保原cause、Engine成功观察瞬态策略不变。最终7d3诊断exact1/0/0及
 新GUI同Run物理click/Pause/Resume/Stop、author query/20文件纯度与原Popen退出0另列，
@@ -300,12 +300,12 @@ V2 已批准从 C1 建立独立 `app/cell_editor_cli` package/binary，初期复
 
 | 当前源码 | 已有能力 | 本次设计需要处理的部分 |
 | --- | --- | --- |
-| [Cargo.toml](../../app/cell_editor/Cargo.toml)、[Bridge binary](../../app/cell_editor/src/bin/cell_editor_bridge.rs) | GUI、Bridge、可选配方 CLI；Bridge 从 stdin 读 JSON，连接运行中 Editor | 没有 `cell_editor_cli`，Bridge 不打开独立 Session；现有 app 依赖包含前端、窗口与渲染 |
+| [Cargo.toml](../../app/cell_editor/Cargo.toml)、[Bridge binary](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/bin/cell_editor_bridge.rs) | GUI、Bridge、可选配方 CLI；Bridge 从 stdin 读 JSON，连接运行中 Editor | 没有 `cell_editor_cli`，Bridge 不打开独立 Session；现有 app 依赖包含前端、窗口与渲染 |
 | [Session ports](../../project/src/session_port.rs)、[Command](../../project/src/command.rs) | 查询、Command、Adapter、外改端口以及明确错误码 | 复用正式端口，不按 CLI 再造资源规则或直接改 Content |
 | [Project lifecycle](../../project/src/lifecycle.rs)、[Provider](../../project/src/store.rs) | Create/Import 的受信任 Host 命令入口；Provider 打开和发现项目 | 共享生命周期编排；保留 CreatedNeedsOpen/Unknown 等确定性差异 |
 | [Controller](../../app/cell_editor/src/project_controller.rs) 的 `register_session_adapters` | 10 个 Adapter 和 main entrypoint policy 的现有产品装配 | 提取这一处注册表；Controller 还混合 Browser、选择、预览及文档状态，不整体搬进 headless |
-| [Automation engine](../../app/cell_editor/src/automation/engine/mod.rs) | 原 Session 来源检查、prepare/apply、操作回执、tombstone、迟到结果消费 | 引擎持有 Unix Server、线程和 GUI Host 上下文；须拆分传输与共享用例 |
-| [Automation protocol](../../app/cell_editor/src/automation/protocol.rs)、[schema](../../app/cell_editor/src/automation/schema.rs) | 统一请求与 schema，操作有容量和输入输出预算 | prepare/save/history 只公开 published revision；需要补查询时 author cursor 前置条件 |
+| [Automation engine](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/engine/mod.rs) | 原 Session 来源检查、prepare/apply、操作回执、tombstone、迟到结果消费 | 引擎持有 Unix Server、线程和 GUI Host 上下文；须拆分传输与共享用例 |
+| [Automation protocol](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/protocol.rs)、[schema](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/schema.rs) | 统一请求与 schema，操作有容量和输入输出预算 | prepare/save/history 只公开 published revision；需要补查询时 author cursor 前置条件 |
 | [run_input](../../app/cell_editor/src/run_input.rs)、[ApplicationRun](../../app/cell_editor/src/application_run.rs) | 授权冻结依赖闭包、ConfirmedAuthor/SavedPublished、共享 RunSession 驱动 | `run_compile` 的 trial context 和具体 UI/Scene Host 仍有 frontend 依赖，完整 headless runtime 需要独立阶段 |
 | [配方 CLI](../../app/cell_editor/src/recipe_render_cli.rs)、[出图 Job](../../app/cell_editor/src/recipe_render_job_cli.rs) | 只读 Session、已保存配方检查、无窗口 GPU 渲染与受控输出 | 复用现有 Job；无窗口出图仍可能需要 GPU，不等于 CPU-only |
 
@@ -315,11 +315,11 @@ V2 已批准从 C1 建立独立 `app/cell_editor_cli` package/binary，初期复
 
 [强制契约](editor-interaction-command-contract.md) 和
 [ADR-0030](../adr/0030-memory-first-editor-authoring.md) 中“生产仍逐命令发布”的历史时态，
-以及[早期施工记录](../development/editor-memory-first-implementation.md)的默认关闭描述，
+以及[早期施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-memory-first-implementation.md)的默认关闭描述，
 与当前 manifest/调用链有差异。实现以当前源和正式回执为准；新 CLI 不据旧文档强制切回耐久编辑。
 本提案记录这项漂移，不重写历史验收记录。
 
-[Native/Web 共用工具提案](../development/native-web-tools-webmcp-plan-2026-10-12.md)
+[Native/Web 共用工具提案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/native-web-tools-webmcp-plan-2026-10-12.md)
 已经提出 tools/codec、共享执行和 Host Port。本方案沿用同一拆分；CLI、MCP、后续 WebMCP
 使用同一个能力目录和执行层。该旧提案中的工具数量、作者格式数字和缺口状态须按当前源码重核。
 WebMCP 外部接入不在本轮 CLI 实施范围内。
@@ -538,7 +538,7 @@ capabilities 分别说明 supported、authorized、available 与原因。UI/Scen
 - 本轮不扩展公网协作服务、远程部署、通用脚本语言、任意 Shell、整批作者事务或全 GUI 无窗口模拟。
   后续 WebMCP 使用同一共用层，具体接入按其独立计划评审。
 
-C7 部署层只负责原 CLI/helper 字节、固定相对路径、编译 pin 和安装事务，不能成为 Project/Run/函数 grant 的权威。实际 managed_by/schema_version manifest 及 Python/Rust 自动格式覆盖范围见[发行合同](../development/cell-editor-cli-distribution.md)；最终macOS两包/受影响Native、final payload managed update与G0/G1 installed GUI同Run闭环已验收；旧OS14/Recipe不回填新包，X1/X2/公证/SDK/Native Pending Cancel/RSS等后续限制保留，见[C7记录](../development/cell-editor-cli-c7-evidence.md)。本次仅build-after prose，不改原source receipt或父阶段完成事实。
+C7 部署层只负责原 CLI/helper 字节、固定相对路径、编译 pin 和安装事务，不能成为 Project/Run/函数 grant 的权威。实际 managed_by/schema_version manifest 及 Python/Rust 自动格式覆盖范围见[发行合同](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-distribution.md)；最终macOS两包/受影响Native、final payload managed update与G0/G1 installed GUI同Run闭环已验收；旧OS14/Recipe不回填新包，X1/X2/公证/SDK/Native Pending Cancel/RSS等后续限制保留，见[C7记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c7-evidence.md)。本次仅build-after prose，不改原source receipt或父阶段完成事实。
 
 ## 8. 完成判据
 

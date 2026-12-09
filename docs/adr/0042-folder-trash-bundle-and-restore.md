@@ -75,8 +75,8 @@ family/header类型数和registry。不能用重生成宽泛白名单代替独�
 N/tailM的Checkpoint/Preserve、原CID事实与详情退休、新Provider冷开、缺坏材料拒绝/
 还原，以及Native真实文件和真实浏览器IndexedDB。Host授权、opaque prepare/cancel与
 正式CLI保存/正常关闭/新进程冷开另列收据，不能由Core测试替代。
-实际结果与证据继承见[阶段记录](../development/large-document-p2-p3-progress.md)。
+实际结果与证据继承见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 GUI、属性面板和渲染验收独立后置，Preview不动；含资产子树、资产生命周期、多owner/
-依赖及其余领域接入继续按[R4矩阵](../development/large-document-p3-r4-capability-matrix.md)
+依赖及其余领域接入继续按[R4矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)
 推进，`normal_project_ready`保持false，本片不作为完整R4/P3完成结论。

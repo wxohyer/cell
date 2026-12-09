@@ -1,7 +1,7 @@
 # P3.1a 共享内存历史根
 
 本文描述 P3.1a 的内存合同与显式遗留边界，验收状态见
-[P2／P3 实施记录](../../docs/development/large-document-p2-p3-progress.md)。
+[P2／P3 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 它不启用 P3.0a 的对象 writer、持久 EntryId、引用 WAL、新 capability 或迁移。
 
 ## 根、条目与借用视图

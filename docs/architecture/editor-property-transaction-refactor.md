@@ -2,17 +2,17 @@
 
 > 格式代际说明（2026-10-04）：本文保留当时设计与数字；其中旧格式兼容、epoch 屏障和迁移方案已被[当前格式基线](format-baseline.md)取代，不是当前可调用 API。
 
-> 当前实施状态以[纠正记录](../development/property-refactor-correction.md)为准。
+> 当前实施状态以[纠正记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/property-refactor-correction.md)为准。
 > 下列 R1a–R7g 叙述为早期过程记录，未通过完整验收；其中关系证书和 Journal 会话接入已撤下。
 > 2026-10-06 清理进一步删除未接入的 `cell_project::delta_journal` 协议模型与独立写入助手；
 > 下文 R7 系列 API 均为历史记录。当前持久发布与作者恢复帧见 [cell_project 架构](../../project/docs/architecture.md)。
 
 日期：2026-09-19。状态：**R0 外部变更基线修复已实施；R1 尚未开始，未取得优化后性能数据**。
 
-依据：[三编辑器 Release 实测](../development/three-editor-release-audit-2026-09-19.md)。
+依据：[三编辑器 Release 实测](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-editor-release-audit-2026-09-19.md)。
 本次源码核对基线为 `main@b451a483c7326bac8ca57627ebbe3dcb11e3cdd0`；审计中的产品性能
 基线为 `a82c95a68c2c53afe1e028721cb2dcbe240a6f5a`。本文没有重跑或改写审计数据。
-施工顺序与验收门禁见[实施计划](../development/three-editor-property-refactor-plan-2026-09-19.md)。
+施工顺序与验收门禁见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-editor-property-refactor-plan-2026-09-19.md)。
 
 R0 已先修复启动时部分发布回执造成的 `ReloadAvailable` 误报：Watcher 保留完整的启动磁盘
 扫描，只用回执覆盖确实列出的路径；对应回归覆盖部分回执、正常启动和回执路径的后续外改。

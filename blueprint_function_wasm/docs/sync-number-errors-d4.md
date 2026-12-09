@@ -79,7 +79,7 @@ cargo test --locked --offline -p cell_blueprint_function_wasm --no-default-featu
 后续执行器错误 trap/未知索引/计费失败优先级、同 VM 捕获与旧 profile、共享 wasm 检查、
 GUI/无窗口 Command 对等、Undo/Redo、保存冷重开与 Native/Chrome 实际运行仍是独立门。
 相关基础见[同步 Number D2 合同](sync-number-function-d2.md)与
-[M6 计划](../../docs/development/blueprint-function-library-m6-plan.md)。
+[M6 计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6-plan.md)。
 
 ## IEEE min/max 对照补充
 

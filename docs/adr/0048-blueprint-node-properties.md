@@ -3,7 +3,7 @@
 - 状态：Accepted，用户于 2026-10-29 批准第四版节点属性编辑，测试后提交。
 - 基线：`cb2e7972d814e72ac4062668597237dde5d278e8`。
 - 范围：默认 Reference 项目的普通独立 Inline Blueprint，常量与节点参数。
-- 实现及实际验收结果见[第四版交付记录](../development/blueprint-node-properties-v4.md)。
+- 实现及实际验收结果见[第四版交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-node-properties-v4.md)。
 
 ## 决策
 

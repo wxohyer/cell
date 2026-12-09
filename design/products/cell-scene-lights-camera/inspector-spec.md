@@ -2,7 +2,7 @@
 
 - 状态：approved
 - 更新时间：2026-10-03
-- 关联：[视觉稿](README.md)、[实施方案](../../../docs/development/scene-lights-camera-implementation-plan-2026-10-03.md)
+- 关联：[视觉稿](README.md)、[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-lights-camera-implementation-plan-2026-10-03.md)
 
 以下是拟议首版合同，不代表当前实现。默认值是易于编辑的起点，不是现实灯具或真实太阳标定值。
 

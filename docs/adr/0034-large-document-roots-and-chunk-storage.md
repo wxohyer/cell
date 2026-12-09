@@ -5,7 +5,7 @@
 - 审查基线：`e2bb9cbd`，`codex/large-document-p0`
 - 详细合同：[P0 冻结合同](../architecture/large-document-p0-contracts.md)
 - 设计：[大文档编辑与存储](../architecture/large-document-authoring-and-storage-design.md)
-- 阶段：[实施计划](../development/large-document-authoring-implementation-plan.md)
+- 阶段：[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)
 
 2026-10-26 更新：用户取消旧项目格式兼容要求。本 ADR 中的兼容读取、旧恢复转换、双版本
 能力升级及迁移退出要求由 [ADR-0035](0035-single-project-format-baseline.md)替代；共享根、

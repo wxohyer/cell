@@ -27,4 +27,4 @@ vectors入口产生9个实际Rust对照向量与热调用配置。运行前通�
 执行同一模块字节。原始未封口WASM不能替代封口模块或完整plan。
 
 示例和SDK/隔离后端运行不等于Editor的正式Command、Inspector、RunSession、保存或冷重开
-已验收；这些分别记录于[阶段进度](../../../docs/development/blueprint-function-library-progress.md)。
+已验收；这些分别记录于[阶段进度](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。

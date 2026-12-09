@@ -30,7 +30,7 @@ cargo check --locked -p cell_ui --target wasm32-unknown-unknown
 ```
 
 设计及迁移范围见[运行器设计](../docs/architecture/cell-player-and-release-design.md)与
-[分阶段计划](../docs/development/cell-player-refactor-plan.md)。
+[分阶段计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。
 
 ## 发布 UI codec
 

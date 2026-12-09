@@ -4,8 +4,8 @@
 
 编辑器与本地 CLI 的文档工程入口创建和打开 `cell-document-project` v3。Bootstrap 与
 `cell.document-project.head` 均使用整数 `3`，目录页和文档根使用 `CDP3`，页头版本是独立的
-整数 `1`。当前读取器拒绝 v2 和 packed 工程，不自动转换。桌面 Provider 另有显式离线
-[v2 → v3 工具入口](../../app/cell_editor_cli/examples/upgrade_v2_project.rs)，写入独立目标，
+整数 `1`。当前读取器拒绝 v2 和 packed 工程，不自动转换。Native Provider 保留显式离线
+[v2 → v3 转换 API](../../project/src/store/desktop.rs)，本分支未提供独立 CLI 示例；转换写入独立目标，
 不是普通打开或 Web 导入的一部分。见[文档分区设计](document-scoped-project-storage.md)、
 [Bootstrap codec](../../db/src/document_storage.rs)和[分页 codec](../../project/src/document_storage_pages.rs)。
 
@@ -77,7 +77,7 @@ QA 材料不批量改写、不删除，本轮运行使用新建的受控项目�
 [机器登记](format-baseline-registry.json)仍是当前格式目录的唯一来源，
 `scripts/check_format_baseline.py --check --self-test` 检查源码绑定、当前整数版本和拒绝
 负例；它不能替代编解码、保存重开、Native／Web 后端或 GUI 的实际运行。
-本轮基线、测试命令与实际结果见[重置记录](../development/document-format-reset-2026-11-06.md)。
+本轮基线、测试命令与实际结果见[重置记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/document-format-reset-2026-11-06.md)。
 
 ## 历史演进与阶段登记记录
 
@@ -108,7 +108,7 @@ request、必填可空birth、仅目标node/presentation的before/after、原Pin
 producer/reader已物理删除，不读descriptor6历史，不增加fallback或迁移器。
 NodeInsert2、WireDelta1、Diff2、Snapshot1、Program1、working2与Reference4保持；
 Pin出生合同见[ADR-0054](../adr/0054-confirmed-property-pin-birth.md)，实施范围见
-[700节点记录](../development/blueprint-storage-700-progress.md)。格式登记及静态检查
+[700节点记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)。格式登记及静态检查
 不代表Main运行、真实外部包GUI、保存新进程或600/700完整阶段验收已完成。
 
 2026-11-01 Enabled联合候选新增独立`cell.semantic_diff`当前schema2，要求显式
@@ -116,14 +116,14 @@ schema_id/schema_version/changes，只读当前格式；SemanticSnapshot保持1�
 descriptor切为5。作者正文、working和Project Reference不机械升版；新变体、全部
 生产/消费者和费用校准按[ADR-0053](../adr/0053-enabled-state-semantic-diff.md)同片接线。
 旧无头Diff与旧候选项目不加reader或迁移器，QA按原配方重建；实施与验收状态见
-[700节点记录](../development/blueprint-storage-700-progress.md)，格式登记不等于阶段已通过。
+[700节点记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)，格式登记不等于阶段已通过。
 
 > 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
-> 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
+> 以[集成记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
 
 2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0051-bounded-domain-full-candidates.md)
-及[实施计划](../development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
+及[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
 Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
 allocation key/无delta、确定身份和全消费者同片。**当前集成候选的源码和机器登记已切换到 v3，
 D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成记录。本文下方既有版本／历史
@@ -149,7 +149,7 @@ P1 对项目信封作唯一受控扩展：默认新建项目仍写 Manifest 1 / 
 未知能力均拒绝。普通打开不会偷偷升级；半态只由原 intent 绑定的显式恢复命令处理。
 迁移保护原作品、历史和恢复材料，取得唯一租约并耐久验证后才接受新 UI property effect。
 原 P1 迁移入口文档 `app/cell_editor/docs/project-format-upgrade.md` 已随接口移除；
-其当时范围见 [P1 记录](../development/large-document-p1-progress.md)和
+其当时范围见 [P1 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)和
 [ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)。
 
 这是现行 v1 项目的单次显式升级，不恢复此前全部历史 decoder。Content 仍是完整 JSON，
@@ -187,7 +187,7 @@ checker 中的封闭声明、绑定名称和两个方法 token profile 与独立
 匹配规则、负例和拒绝策略不变。现有 `Envelope<T>` 的 role / version / project、
 严格 Serde 和 RawBody 独立字节入口不变，没有新增格式 family 或 header；
 仍为 134 个 family、118 个 envelope/codec header。静态登记不证明闭包、预算或
-运行验收通过，实际阶段证据见[当前进展](../development/large-document-p2-p3-progress.md)。
+运行验收通过，实际阶段证据见[当前进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 R3-B 新增 Native Provider 的位置元数据 family `cell-native-creation-location`：
 实际 `NativeCreationLocation` 位于 `project/src/store.rs`，固定文件为
@@ -283,7 +283,7 @@ C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.edi
 与指定 `producer_function` 由 AST 核对真实 dict 的确切整数版本字面量；不扫描发现其它 Python
 格式，不证明赋值后的数据流。Python reader/writer 作为 manual codec review，不计入 Rust Serde
 free-call inventory，读写拒绝和实际 OS 发布仍由独立执行证据负责。合同见
-[CLI 部署](../development/cell-editor-cli-distribution.md#部署-manifest-的实际格式边界)。
+[CLI 部署](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-distribution.md#部署-manifest-的实际格式边界)。
 
 序列化 inventory 只排除能证明为 test-only 的具体 Rust item/module，不在首次
 `cfg(test)` 处截断文件。测试子模块声明、static 和 inline module 后的生产代码仍受审计；
@@ -326,7 +326,7 @@ CLI 批处理输入 `cell.automation_cli_batch` v1 是独立的前端编排信�
 steps/bindings，不新增作者文档格式或执行权威。每个构造后的 Request 仍经原严格 Request
 codec；输出继续使用 `cell.automation_cli_reply` v1。大小、顺序依赖、完整结果预算和本阶段
 验收见 [CLI batch](../../app/cell_editor_cli/README.md#批处理c4c)与
-[C4c 记录](../development/cell-editor-cli-c4c-evidence.md)。
+[C4c 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4c-evidence.md)。
 
 Blueprint 作者节点 `NodeData` 只保存逻辑；图的 `GraphData.presentation` 持久保存按稳定
 NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Prefab 都严格要求版本 1，
@@ -381,8 +381,8 @@ M6A 的错误模式沿现有 Blueprint/UI/Scene/Prefab 内嵌作者信封及片�
 未知值、错误形状和额外字段拒绝。捕获只允许声明过业务错误的 compute Task。
 其 failed 与三个错误文本口使用宿主保留角色的稳定身份，不加入外部成功输出合同。
 普通调用和其它节点的动态口上限仍为 514，捕获节点为新增四口扩至 518，总领域预算不变。
-相关实现与本阶段验证状态以 [M6 方案](../development/blueprint-function-library-m6-plan.md)
-和[阶段进展](../development/blueprint-function-library-progress.md)为准。
+相关实现与本阶段验证状态以 [M6 方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6-plan.md)
+和[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)为准。
 
 来源声明和重绑定仍经 Project Command：客户端声明与授权读取的确切包描述比较，跨项目片段中的
 不可用来源只能变成保留合同的未解析状态，不能自动选择 latest 或静默授予执行。执行授权意图
@@ -450,7 +450,7 @@ status1 独立 kind 保留完整原 Wire，Business 仍须由父层按原合同�
 C7最终2244包已沿实际安装/Native诊断正负例核对同一登记，现有87family/89Rust headers
 和checker不变。旧a47 OS14与最终新payload update分窗记录，格式/纯测试不冒充GUI或
 跨平台验收。本次发行证据文案是build/runtime_end之后的10MD增量，不改变已构建的
-registry或产品source_inputs_sha256；详见[发行矩阵](../development/cell-editor-cli-c7-acceptance.md)。
+registry或产品source_inputs_sha256；详见[发行矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c7-acceptance.md)。
 
 ## 可选读取规模 QA 信封
 
@@ -464,7 +464,7 @@ Report 的 `&'static str` 身份字段按实际只读 header 登记，status 按
 
 Registry 同时登记 Native/Web 配置解码和结果序列化的具体调用；共享诊断 snapshot helper
 只投影原 Core/UI/work capture。静态登记不证明采样、分配或可见集验收通过；运行证据由
-[读取侧扩展验收](../development/large-document-p1-progress.md#读取侧放大对照建议)另行记录。
+[读取侧扩展验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md#读取侧放大对照建议)另行记录。
 
 实验脚本另产生 `cell.qa.read-scale.plan` 与 `.summary` 版本 1：分别来自
 `scripts/read_scale_benchmark.py` 的 `plan.result` 与 `aggregate.summary`。

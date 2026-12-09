@@ -184,7 +184,7 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 [总体方案](../docs/architecture/icon-and-graphics-system.md)。
 
 决策见 [ADR-0025](../docs/adr/0025-icon-resources.md)，首期实施与验收见
-[实施方案](../docs/development/icon-resource-management-plan.md)。
+[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-resource-management-plan.md)。
 
 ## 应用品牌图标
 

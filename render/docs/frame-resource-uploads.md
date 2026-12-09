@@ -60,6 +60,6 @@ Web依赖实际map通知；queue-done只能作为辅助，不能假定它晚于m
 
 ## 证据与范围
 
-阶段记录见[R13上传与Host验证](../../docs/development/evidence/render-pipeline/r13-upload-host.md)。
+阶段记录见[R13上传与Host验证](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/render-pipeline/r13-upload-host.md)。
 FX正式接线见[课件特效](courseware-effects.md)。帧额度仅约束遵守该入口的producer；
 UI、兼容同步入口及尚未迁移路径不能被宣称已全部限速。CPU字节额度也不等于CPU时间上限。

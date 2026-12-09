@@ -1,9 +1,9 @@
 # 蓝图函数库统一设计方案
 
-> 状态：2026-10-11 已批准分阶段实施；M0 契约与实现状态见[里程碑](../development/blueprint-function-library-milestones.md)。
+> 状态：2026-10-11 已批准分阶段实施；M0 契约与实现状态见[里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)。
 > 源码核对基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`，核对开始时工作区干净。
 > 本方案统一内置 Rust 函数与外部 WASM 函数的描述、作者引用和调用语义；未完成阶段不视为已可用能力。
-> 实施拆分与验收见[实施里程碑](../development/blueprint-function-library-milestones.md)。
+> 实施拆分与验收见[实施里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)。
 
 M0 已明确的字段与编码以[标量契约 v1](blueprint-function-library-contract-v1.md)和对应 Rust 校验为准；
 本页描述总体范围及后续演进，不把后续 Bytes、复合类型或 Host 能力算作标量 v1。
@@ -49,8 +49,8 @@ WASM、静态描述、完整性索引、帮助和许可。用户导入一次，�
 ## 2 最初基线与具体缺口
 
 本节保留方案实施前的源码基线，不是当前能力清单。M0–M5 的实际实现、依赖、
-测试与产品验收见[阶段进展](../development/blueprint-function-library-progress.md)；
-用户已批准继续 [M6 五类能力](../development/blueprint-function-library-m6-plan.md)。
+测试与产品验收见[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)；
+用户已批准继续 [M6 五类能力](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6-plan.md)。
 
 以下是核对基线的源码事实；下文拟议类型名均非现成接口。
 
@@ -686,7 +686,7 @@ Native 离线在无 Rust 工具链、无全局缓存环境验收；Web 离线明
 ## 15 评审与验收边界
 
 本方案给出可实施的默认选择，M0 冻结 SDK 语法、机器 Schema、后端/profile 和测试档，随后按
-[实施里程碑](../development/blueprint-function-library-milestones.md)逐版交付。
+[实施里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)逐版交付。
 内置标量闭环与外部标量闭环分别验收；Bytes 和复合类型不得以 mock 数据或 JSON 后门提前宣称支持。
 
 首版完成要求包括：内置与外部目录统一、实际函数调用、错误与取消、GUI/无窗口 Command 等价、
@@ -695,4 +695,4 @@ Draft/Undo/Redo、精确依赖保存冷重开、缺包无损、真实 Native/Web
 
 相关约束：[输入与作品权威](editor-interaction-command-contract.md)、
 [受控数据作者说明](../../editor/blueprint/docs/controlled-runtime-authoring.md)、
-[格式基线](format-baseline.md)、[验证矩阵](../development/validation-matrix.md)。
+[格式基线](format-baseline.md)、[验证矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/validation-matrix.md)。

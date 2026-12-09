@@ -135,7 +135,7 @@ Apple M4 Metal已执行两ABI各1,944组数值probe、12个16×16/256SPP/32深�
 Blender5.2.0 LTS CPU2线程、4096SPP的系数匹配均匀HG体积参考已执行，
 12组均值最大绝对差0.000539595，包含纯吸收、散射与完整closure混合。
 具体节点映射、保守closure数量警告、初次Metal编译延迟、失败配方和未验范围见
-[实际验收证据](../../docs/development/evidence/subsurface-scattering-2026-10-11/README.md)。
+[实际验收证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/subsurface-scattering-2026-10-11/README.md)。
 此结果不授予完整Principled SSS等价或Native/Web窗口验收。
 
 ## 2026-10-11 小亮窗质量门后续
@@ -153,7 +153,7 @@ Y-up 相机校准通过。最初 Glass IOR 1 参考对原、新 Cell 都有约 0
 能量均值一致。原失败完整保留，未放宽门或增加原验收 SPP；不声称已定位 Cycles 内核缺陷。
 
 准确来源、门限、校准、收敛、对比图及 32 次新物理 Job／12 次既有 Job 结果见
-[质量门关闭证据](../../docs/development/evidence/material-quality-closure-2026-10-11/README.md)。
+[质量门关闭证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-quality-closure-2026-10-11/README.md)。
 最终正式 CLI 的 PNG／linear 原始摘要与此前 NEE 批次完全一致，64/64、invalid=0、
 GPU 错误检查通过。最终 Native 应用请求保存既有配方后完成 64/64，正常退出并由同一
 签名二进制重开，再运行原配方完成 64/64；作者文件未变，仅 session／lease 文件变化。

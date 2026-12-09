@@ -73,5 +73,5 @@ Entry及领域正文不在此重新编码。1000引用上限门只验证metadata
 本片以Native真实文件、真实Chrome IDB、CLI实际改名/移动/保存/关闭新PID冷开、
 有限拒绝/预算/权限/cold材料正反控验收。全部默认目录普通策略与不复活、合法No-op、
 真实旧None No-op及prefix增长拒绝有独立收据；未受影响R4B1/R3证据按源和路径复用。
-源码、编译、测试、运行及未验分别登记于[阶段记录](../development/large-document-p2-p3-progress.md)。
+源码、编译、测试、运行及未验分别登记于[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 GUI、属性面板和渲染验收后置，Preview不动；Delete/Restore及含资产子树继续后续阶段。

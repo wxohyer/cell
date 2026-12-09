@@ -98,7 +98,7 @@ cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_d
 精确版本、Undo/Redo、各作者读取入口、权限及故障恢复。
 Web 回归使用真实 Chrome/IndexedDB，关闭该测试数据库的连接后只读重开，检查保存依赖与
 baseline/draft 不变量；不把此存储测试算作编辑器页面或画布的视觉验收。
-构建和测试的实际结果由[本批实施进度](../../docs/development/three-d-implementation-progress.md)
+构建和测试的实际结果由[本批实施进度](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)
 记录，GUI 与三维材质效果另行验收。
 
 当前行为格式保留动态 Pin、Handle/Resource、Function/Task 和完整身份。

@@ -5,7 +5,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 核心类型 | `TextInput`、`TextInputStyle`、`TextInputEvent` |
-| 实现 | [控件源码](../src/widgets/text_input.rs) |
+| 实现 | [控件源码](../src/widgets/text_input/mod.rs) |
 | 职责与边界 | 文字、选区、IME 与局部编辑缓冲；不替代项目 Undo/Redo。 |
 
 

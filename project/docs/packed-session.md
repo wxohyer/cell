@@ -4,10 +4,10 @@
 packed 使用 `cell-packed-project/1` 与 `packed_v1`；更早 Reference 阶段和 P1 迁移是历史证据。
 全局历史、旧 Catalog 上限和已发布主入口预览不得套用到文档分区会话。
 
-- 旧冷恢复的行为与版本绑定在[完整生命周期](../../docs/development/blueprint-cold-lifecycle-verification.md)、
-  [性能对照](../../docs/development/blueprint-cold-open-performance.md)、
-  [分配与代码整理](../../docs/development/blueprint-cold-open-refactor.md)及
-  [长历史驻留计费](../../docs/development/blueprint-cold-open-resident-accounting.md)；测试数、阶段提交与
+- 旧冷恢复的行为与版本绑定在[完整生命周期](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-cold-lifecycle-verification.md)、
+  [性能对照](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-cold-open-performance.md)、
+  [分配与代码整理](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-cold-open-refactor.md)及
+  [长历史驻留计费](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-cold-open-resident-accounting.md)；测试数、阶段提交与
   收敛计划的原收据以这些记录和 [CI 配置](../../.github/workflows/cold-open-convergence.yml)为准。
 - [引用 WAL 与预留](reference-wal-reservations.md)、[原准备命令结果](prepared-outcomes.md)、
   [接受态与恢复](accepted-root-commands.md)、[内存增量](session-incremental-authoring.md)、
@@ -15,7 +15,7 @@ packed 使用 `cell-packed-project/1` 与 `packed_v1`；更早 Reference 阶段�
 - [历史对象 codec](history-objects-codec.md)、[历史 payload codec](history-payloads-codec.md)、
   [恢复记录对象传输](recovery-record-object-transport.md)是局部合同，不凭其存在推断生产路径接线；
   早期未接线的 `history_sequence_wal.rs` 已删除。
-- 原 Reference 普通资源能力见 [P3-R4 矩阵](../../docs/development/large-document-p3-r4-capability-matrix.md)；
+- 原 Reference 普通资源能力见 [P3-R4 矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)；
   导入依赖与真实 SDK 见[引用格式资源导入](../../docs/architecture/reference-resource-import-design.md)和
   [G1 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)。
 
@@ -252,7 +252,7 @@ walker Future；每条叶子的 retained／ordinary Future 内联在这个已付
 默认零属性，保留完整身份/state、coverage 与源 `*.omitted` 标记；预算包含完整 Project DTO。
 schema-only 只取已授权 Adapter schema，不构建完整快照。Desktop/Web 保留原租约/外改规则，
 其它 Port 默认 Unsupported；Native/Web CLI 传输能力另由 Host 声明。接入与本轮验收见
-[Agent 阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。
+[Agent 阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)。
 
 同步 `ProjectSessionQueryPort::authorize_saved_publication_asset_views` 为延迟发布交付提供
 窄 Saved 验权：先核当前 project.view，资产存在性来自最后 Published Catalog，asset.view 来自
@@ -262,7 +262,7 @@ schema-only 只取已授权 Adapter schema，不构建完整快照。Desktop/Web
 调用方仍须在交付前经 Saved snapshot 核 Head 与确切 inventory，不能拿此短授权替代来源
 新鲜度或运行许可。Saved 策略预算包含去重资产与额外 project.view 的检查项，原 CurrentAuthor
 asset-only API 保持不变。4 MiB 编码策略预算只属于新 Saved 分支；CurrentAuthor 不新增策略
-序列化，也保持原策略检查计数/错误顺序。新接入当前状态见 [C5a 记录](../../docs/development/cell-editor-cli-c5a-evidence.md)。
+序列化，也保持原策略检查计数/错误顺序。新接入当前状态见 [C5a 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5a-evidence.md)。
 
 `ProjectSessionQueryPort::current_project_revision` 只读取绑定 Session 的当前发布游标，Native/Web
 不物化 Explorer、正文或目录。Native 锁竞争与 Web 借用竞争明确返回 Busy；Web 已观察到外部
@@ -277,7 +277,7 @@ duplicate/unknown/missing/sequence。`raytracing_enabled` 是必填布尔命令�
 manifest_hash/context/PR，经 prepare/Apply 接受作者事务，正式保存发布与接受分离；本阶段用
 显式 Settings save 接入，
 不能自动刷新 hash 或以缺 main 隐式清空入口。C5b 接入与定向证据见
-[阶段记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。
+[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5b-evidence.md)。
 
 `ProjectSessionQueryPort::supports_local_paths` 只表示定位能力；默认false，Web／Remote不提供
 本机目录。Desktop的`query_local_project_root(project, expected_revision)`核实project.view、
@@ -373,7 +373,7 @@ cursor 绑定来源、访问模式、Principal、当前策略、筛选条件和 
 改名、移动、新建和删除不会混入 saved 结果；当前权限撤销仍可拒绝旧保存内容。
 ReadOnly 打开期间和读取时核对实际加载的确切 Head 字节；即使 ProjectRevision 相同，
 retained author root 或已加载权威映像变化也返回冲突，要求重新打开，不能把旧状态标为新来源。
-CLI 只读接线及本轮验收状态见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
+CLI 只读接线及本轮验收状态见 [C3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c3-evidence.md)。
 `ProjectSessionQueryPort::query_assets(ProjectAssetQuery)` 是独立的授权资产枚举入口。
 Desktop/Web 共用资源会话实现和其绑定 Principal，先检查 `asset.view` 再返回资产 ID、类型、
 名称、相对路径和保存版本；不会返回隐藏条目计数、策略、目录骨架或完整 Catalog。
@@ -487,12 +487,12 @@ from/to、PR、完整结果摘要与长度、根元数据摘要和覆盖数。�
 
 ## 未接线专项：受限作者与 Saved 读作业
 
-[P4-A0-1 Full作者读作业](../../docs/development/p4-full-author-read-job.md)在原QueryPort和
+[P4-A0-1 Full作者读作业](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-full-author-read-job.md)在原QueryPort和
 opaque author lease上提供累计额度、逐次授权与取消检查；当前只支持已有working copy的
-ConfirmedAuthor，未接生产消费者，Saved/页/GC保护留后片。[P4–P6进展](../../docs/development/large-document-p4-p6-progress.md)
+ConfirmedAuthor，未接生产消费者，Saved/页/GC保护留后片。[P4–P6进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)
 分别记录接口、只读保留准备和证据账本的验收，不据此开放正常项目容量或真实删除。
 
-[精确Saved读作业A0-2](../../docs/development/p4-exact-saved-read-job.md)固定历史AssetRevision
+[精确Saved读作业A0-2](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-exact-saved-read-job.md)固定历史AssetRevision
 与内容锚点，原Session权限/生命周期/严格PR和含cache的source检查，以及同一Budget/IO
 累计收费均经限定Native/真实IDB验收。它不自动选择Selected/Published，不提供GC pin，
 当前只支持已登记Blueprint Fullprofile且未接生产消费者；旧API补验及基线阻塞见交付记录。

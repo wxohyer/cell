@@ -8,7 +8,7 @@ ProjectSession的已接受内存状态驱动当前作品，Draft保持临时；�
 > 状态：已采纳的强制架构约束，自 2026-09-10 起适用于所有 Editor 及新增编辑能力。
 > 本文规定必须遵守的边界，不表示现有调用链已全部完成迁移。
 > 决策见 [ADR-0029](../adr/0029-editor-input-command-authority.md)；当前缺口与验收里程碑见
-> [边界收敛记录](../development/editor-boundary-adoption.md)。
+> [边界收敛记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)。
 
 本文适用于 Blueprint、UI、Scene、资源编辑器、Project Browser，以及其 GUI、Agent、CLI、
 自动化和远程入口。正式应用与 Arena 接入作品编辑时遵守同一契约。
@@ -245,5 +245,5 @@ Catalog、History 或提交判据。保持 [Storage 边界](storage-system.md)�
 
 现有脚本只能证明其实际覆盖范围：check_docs 校验文档结构，workspace_dependencies 校验依赖边；
 它们尚不能证明 app 内部事件语义、作品写入链或前端能力对等。当前仍需源码审查和上述运行契约测试。
-后续源码边界扫描与豁免登记见[收敛里程碑](../development/editor-boundary-adoption.md)；
+后续源码边界扫描与豁免登记见[收敛里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)；
 不能通过全 app 白名单或压制诊断使违规路径“通过”。纯文档变更无需冒充执行了这些产品测试。

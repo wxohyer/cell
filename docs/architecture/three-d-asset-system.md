@@ -1,7 +1,7 @@
 # Cell 统一三维资源、场景与运行体系
 
 日期：2026-09-08。状态：**方案已批准，分阶段实施中**。已落地范围与验证以
-[实施记录](../development/three-d-implementation-progress.md)及
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)及
 [静态资源格式 v1](../../three_d/docs/asset-format-v1.md)为准；下文其余阶段仍是设计目标。
 
 本版按 Unity 风格场景编辑、FBX/Blender/Unity/UE5 资源来源、现代可配置渲染、
@@ -9,14 +9,14 @@
 用户已明确旧可运行三维项目仅为实验，可以直接废弃：旧实验API、shader和示例效果无兼容目标。
 配套阅读：[渲染管线设计](three-d-rendering-system.md)、
 [特效与流体设计](three-d-effects-system.md)、
-[分阶段迁移与验收](../development/three-d-implementation-plan.md)、
+[分阶段迁移与验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-plan.md)、
 [当前源码审计](../history/three-d-system-audit-2026-09-08.md)。
 这是下一阶段设计入口；不把拟建能力记为当前已支持，也不改变此前二维/图标工作的验收状态。
 
 本方案将“移出 math 的 3D Mesh”扩展为统一的三维领域项目，覆盖资源中间格式、
 导入与生成、Prefab、场景搭建和蓝图驱动运行。用户已确认外部格式指 **glTF/GLB**，
 不包含灯具 GLDF。配套见[图标与二维图形方案](icon-and-graphics-system.md)、
-[实施方案](../development/icon-and-graphics-implementation-plan.md)和
+[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-and-graphics-implementation-plan.md)和
 [源码审计](../history/icon-and-graphics-audit-2026-09-07.md)。
 
 ## 1. 总体模型

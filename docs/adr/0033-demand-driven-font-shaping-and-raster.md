@@ -2,8 +2,8 @@
 
 - 状态：Accepted（设计已批准；实现按阶段验收）
 - 日期：2026-10-22
-- 范围：[详细设计](../architecture/font-memory-refactor-design.md)、[施工方案](../development/font-memory-refactor-plan.md)
-- 进度：[实施记录](../development/font-memory-refactor-progress.md)
+- 范围：[详细设计](../architecture/font-memory-refactor-design.md)、[施工方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-plan.md)
+- 进度：[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)
 
 ## 背景
 

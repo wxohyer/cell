@@ -5,7 +5,7 @@
 
 ## 背景
 
-用户批准按[实施步骤](../development/three-d-implementation-plan.md)开工：旧可运行三维项目
+用户批准按[实施步骤](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-plan.md)开工：旧可运行三维项目
 仅为实验，直接退役，不保留API/效果兼容；建设Cell自己的资源格式、现代渲染和课件特效。
 
 ## 决策
@@ -25,7 +25,7 @@
 不维护旧三维实验源码/API/示例文件兼容。基础数学、EUI通用动画、正式项目会话与UI
 继续可用。大Blob、格式、运行、渲染分别小批提交与验收；平台和功能支持按实际证据发布。
 本ADR采用设计方向，不能视为所有规划能力已经实现；当前状态见
-[实施记录](../development/three-d-implementation-progress.md)。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)。
 
 ## 替代方案
 

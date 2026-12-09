@@ -226,4 +226,4 @@ cluster 到原字符串 UTF-8 byte span 的映射。
 仍未提供完整 Bidi、彩色 Emoji、完整 CSS weight/style/stretch 匹配及 iOS/Android provider。
 这些能力应在文本布局层与 `FontManager` 之间演进，不改变 `FontAtlas` 到 WGPU 的上传协议。
 
-本次后端迁移的阶段状态、测试与实机证据见[实施记录](../../docs/development/font-memory-refactor-progress.md)。
+本次后端迁移的阶段状态、测试与实机证据见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)。

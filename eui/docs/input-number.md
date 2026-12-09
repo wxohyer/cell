@@ -5,7 +5,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 核心类型 | `InputNumber`、`InputNumberStyle`、`InputNumberEvent` |
-| 实现 | [控件源码](../src/widgets/input_number.rs) |
+| 实现 | [控件源码](../src/widgets/input_number/mod.rs) |
 | 职责与边界 | 有限数值的文本与步进编辑，输出编辑生命周期；不直接写作者状态。 |
 
 

@@ -3,12 +3,12 @@
 日期：2026-09-08。状态：**详细设计提案；本文类型、pass 和效果尚未实施**。
 主方案见[三维资源与运行体系](three-d-asset-system.md)，事实基线见
 [源码审计](../history/three-d-system-audit-2026-09-08.md)，推进顺序见
-[实施与验收计划](../development/three-d-implementation-plan.md)。课件气流/火焰/水见
+[实施与验收计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-plan.md)。课件气流/火焰/水见
 [特效与流体设计](three-d-effects-system.md)。旧三维实验直接退役，不要求旧API或旧画面兼容。
 
 > 2026-09-15 源码复核：本文是早期目标提案，以下“现有 render::graph / Playground”和 three_d/effects“拟建”的基线描述已过时。
-> 当前固定渲染入口、已实现能力与问题见[本次审计](../development/render-pipeline-audit-2026-09-15.md)，
-> 收敛后的逐提交路线见[整合实施计划](../development/render-pipeline-integration-plan.md)。目标能力不等于已实施能力。
+> 当前固定渲染入口、已实现能力与问题见[本次审计](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-audit-2026-09-15.md)，
+> 收敛后的逐提交路线见[整合实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-plan.md)。目标能力不等于已实施能力。
 
 ## 1. 设计取舍
 

@@ -3,9 +3,9 @@
 状态：2026-10-28，R4C1已有资产路径的CLI/无界面核心门已通过，R4C其余能力仍按矩阵推进；
 R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
 真实Blueprint/Fs、NativePort健康事件及Chrome相关门；R2b实际声明/闭包计费及其GUI/冷开证据独立保留。具体阶段提交和限制见
-[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 下文保留 R1a/R1b/R2a 各片的合同及历史证据，不把历史退出状态当作整个 P3 的当前结论。
-这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
+这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)
 继续约束后续工作。
 
 ## R4C2–C5：联合资源生命周期候选
@@ -25,7 +25,7 @@ Folders中的trash，Author/SelectedSaved/Published各有真实根。Saved index
 保存及当前权限；无逻辑变化边不制造空checkpoint。恢复独立重算原CID对应历史身份，
 不再次分配Create/Copy身份，不改原Entry。详细字段、scope与平台任务合同见
 [ADR-0044](../../docs/adr/0044-resource-lifecycle-and-sparse-saved.md)，
-分层验收见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+分层验收见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 范围
 
@@ -62,7 +62,7 @@ Host 在交付时再叠当前 grant，不能使用 worker 启动时的旧授权�
 的完整 fingerprint 保持原义，能力限制另作 metadata。正常项目矩阵尚未闭合，
 `normal_project_ready` 保持 false；GUI、属性面板和渲染验收后置，Preview 不动。
 设计见 [ADR-0039](../../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)，
-动态结果与未验范围统一见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+动态结果与未验范围统一见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## R4B1：目录持久根与正式创建
 
@@ -90,7 +90,7 @@ UndoSave不改作者或物理根。Checkpoint/Preserve沿原History合同，prev
 Port/CLI提供明确的folders-only三来源查询，不用Catalog/Explorer猜空目录；命名saved
 读SelectedSaved，Published为显式source。CreateFolder以外的目录生命周期仍未开放，
 normal_project_ready保持false。合同见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)，
-运行/继承/未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+运行/继承/未验范围见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 冷恢复shared state的嵌套future使用同原Budget的有界堆容器：调用factory前按实际
 Future+PinBox大小（≤32KiB）收work/stage/resident，再构造/分配；后轴拒绝不回滚前轴
@@ -137,7 +137,7 @@ SaveAll、Checkpoint/Preserve、N/tailM与UndoSave保整个bundle；即使活动
 trash不同仍dirty。部分scope不选目录；冷恢复hydrate完整活动集合与记录，不能用
 Catalog或缓存补全。保B1有界future与B2 fresh History metadata/final D carry，原闭包
 与字节校验不放宽。合同见[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)，
-动态结果、证据继承和本轮未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+动态结果、证据继承和本轮未验范围见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## R4C1：已有资产路径与保存选择
 
@@ -163,7 +163,7 @@ VERSION不新增。所有proof进入原RequiredCollector/ledger/Source C/D与三
 共享已验证Arc；尾重放token carrier有界并先预算，不提供CAS存在信用。保原有界
 cold future、fresh History metadata与final D carry。设计见
 [ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)，实际测试、
-CLI/Native/真实IDB与未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+CLI/Native/真实IDB与未验范围见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 接受与预留
 
@@ -221,7 +221,7 @@ ReadAuthority 额外绑定原 live 身份，保留原 head/state/revision/权限
 不新增 wire、公开 ABI、第二 Session 或预算池。新增 Weak/坐标是有界捕获元数据，Save tail
 仍受原256事件约束；原64MiB pending模型不代表已计量全部SaveFlight驻留。不声称本片
 已移动派生索引计算或取得时延收益。
-实现与实际验证状态见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+实现与实际验证状态见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## R1b-2A1：Index 投影与强 root 上界
 
@@ -295,7 +295,7 @@ CP/Plan/HEAD仍走原control escrow，不增预算。
 **有限边界。** history projection/ledger仍在Hot。旧pre-Review visit耗尽时尚未构造候选，
 `Maintenance { prepared: None }`仍可能重做该阶段的domain准备；本片只保证已形成facts/
 原候选的投影、维护和Exact续接不重做语义/IDs，不宣称整个热路径已完全分层。实际验收和
-已通过/未运行项以[阶段记录](../../docs/development/large-document-p2-p3-progress.md)为准。
+已通过/未运行项以[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)为准。
 
 ## R1c：接受前的可续接历史准入
 
@@ -322,7 +322,7 @@ More、裁剪和恢复同一任务不建立新Cold、不退回已消费额度；
 Native/Web端口先归还Mutex/owned Resource再驱动原任务，续接时重取同Session并重验
 外改与原来源。内部节点步与Host让出分开计数；外层有限界覆盖原历史最多1000次裁剪及
 原pending维护，预算继续约束全部工作，不拿增加循环次数代替预算证明。具体实现、
-测试、运行与尚未验证项见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+测试、运行与尚未验证项见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ### 冷开连续普通帧的已验证事实复用
 
@@ -392,7 +392,7 @@ make_mut或另一Arc不能复用。只有incoming首次完整hash可复用，每
 排序，删除实际BTreeSet分配。没有改变任一预算上限、退款或隐藏新的Cold。
 
 本片Native86/Chrome43 exact、两端1000与自然CP/完整cold、最终包实际Native/Web
-GUI及新PID冷开均通过；具体binary/source/限制见[当前阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+GUI及新PID冷开均通过；具体binary/source/限制见[当前阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 Native AX toolbar、最终GUI新增Save entry与Web未暴露live状态不冒称通过，malformed
 真实IDB仍留R3故障补门。普通项目、nonFull、UI按行和Preview不随本片启用。
 
@@ -425,7 +425,7 @@ WaitSaveLane是maintenance等待者，不拥有Save CID：needs_reconcile并不�
 原publication/flush写入算法没有另建。真实publisher的Projecting取消经自然CP的实际
 Pending读取验证，原job/预算归还后继续；Source/Intent/Final故障沿同plan收敛，Final重ACK
 同bytes不等于重新执行命令。本片5个Native内核、6个真实Blueprint/Fs及3个Chrome相关
-门通过，具体分层与保留现场见[当前阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+门通过，具体分层与保留现场见[当前阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 租约/异Head/原query耗尽留A2；creation、详情过期、kill/真实IDB fault及GUI迟到结果
 分别留后续R3，不由本片推定完成。UI刷新实施已移出本次总计划，Preview继续暂停。
 
@@ -446,7 +446,7 @@ lease释放adapter、Native后台sticky事件和OS takeover是三种证据，前
 OS takeover/kill仍未验；合法heartbeat sidecar与作品/HEAD/CAS写入分别统计。
 
 Native内核4、正式Blueprint/Fs及Port9、Chrome相关3门通过，实际byte守恒与source
-指纹见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。没有新增wire、
+指纹见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。没有新增wire、
 生产fault开关或任何界面刷新。creation、结果expiry、实际kill/full IDB与GUI迟到结果
 保后续R3阶段，Preview继续暂停。
 
@@ -479,7 +479,7 @@ index 成功要求实际 transaction completion 和读回，保留已有导航�
 原 `ifAvailable`，不排队等待外来 writer，也不把释放回执当作 grant。
 
 Native 文件、真实 Chrome IndexedDB、公有 Blueprint 模板及 Host/CLI 路由的验收
-分别登记在[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。生成外部
+分别登记在[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。生成外部
 故障现场的 testcase 只证明真实 Unknown 现场可供接续，不计为恢复通过。实际 CLI、
 GUI 与冷开有各自门禁；R3-C 结果生命周期和 R3-D 其余后端故障仍单独推进。设计决策见
 [ADR-0037](../../docs/adr/0037-original-creation-recovery.md)。
@@ -539,7 +539,7 @@ bytes还原后才恢复。跨浏览器进程门分为未恢复现场producer与c
 origin且不同Chrome主PID、前PID退出，不将导出JSON写回DB来冒充cold。producer本身
 仅生成故障现场，不计恢复通过。
 
-实际执行与有限覆盖见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+实际执行与有限覆盖见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 三Save切点不自动代表Create/flush/CP每个私有步骤、硬件断电或所有任意IDB损坏均已验。
 未受影响的R3-A/B/C及1000/规范编码证据复用，新增失败只扩大相应受影响门。
 

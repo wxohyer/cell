@@ -14,7 +14,7 @@ Curve 有 4 个创建预设；生成后仍保留参数，随时可以在所属�
 ## 评审入口
 
 - [全部参数、默认值、校验和 Inspector 规格](parameter-spec.md)
-- [分阶段实施计划与验收条件](../../../docs/development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
+- [分阶段实施计划与验收条件](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
 - [图标评审板](icon-sheet.svg)与 [PNG 预览](icon-sheet.png)
 - [现有灯光与相机交互](../cell-scene-lights-camera/README.md)
 

@@ -2,7 +2,7 @@
 
 - 状态：Accepted（用户授权实施 G0–G4）
 - 日期：2026-09-07
-- 范围：[可缩放 SVG 实施计划](../development/canvas-svg-implementation-plan.md)
+- 范围：[可缩放 SVG 实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/canvas-svg-implementation-plan.md)
 
 ## 决策
 

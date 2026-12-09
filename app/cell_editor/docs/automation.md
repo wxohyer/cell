@@ -5,19 +5,19 @@
 协议版本为 `1`；C2 在该基线内升级作者输入为严格 context 合同，旧弱写明确拒绝。
 C4a 的独立 CLI 另提供长期无窗口 Host，复用本协议和原 engine；启动、精确 `--session`
 选择及阶段验收见 [CLI README](../../cell_editor_cli/README.md)和
-[C4a 记录](../../../docs/development/cell-editor-cli-c4a-evidence.md)。本页的 Bridge/MCP 仍描述
+[C4a 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4a-evidence.md)。本页的 Bridge/MCP 仍描述
 连接 GUI 的入口，不能据此推导无窗口 Host 具有全部 runtime/view/import 能力。
 C4b 的 lifecycle status、Settings save、project-wide discard、close 与明确 recovery
 restore/reconcile 已接入原 Request/engine/receipt；语法及本阶段门禁见
 [CLI C4b](../../cell_editor_cli/README.md#关闭状态与恢复选择c4b)和
-[C4b 记录](../../../docs/development/cell-editor-cli-c4b-evidence.md)。这些新增 Request 不使旧
+[C4b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4b-evidence.md)。这些新增 Request 不使旧
 Bridge 子命令或 MCP 自动获得相同入口；以实际 frontend/Host 准入和原 Session 授权为准。
 C5a 增加同一 Checked Request 内的 ValidateSaved/PublishSaved，profile 与 NativeOutput
 是现有协议的 nested DTO，完整 context/PR 沿用原 engine/operation；阶段结果分别说明
 build/report 与 delivery/error/receipt，不传包字节或 private SourceEvidence。可信本地
 CurrentSaved没有wire variant。本轮真实GUI/Connected/LocalSaved包同字节与正式状态不变、
 空闲交付和旧资源候选/endpoint失败分别见
-[C5a 记录](../../../docs/development/cell-editor-cli-c5a-evidence.md)与
+[C5a 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5a-evidence.md)与
 [CLI 保存发布](../../cell_editor_cli/README.md#保存来源校验与发布c5a)。旧 Bridge/MCP
 工具不因 Request 增加就自动开放相同命名入口。
 C5b 原 import3d/function-package/package prepare/cancel 与资源包 export 均要求单层
@@ -33,7 +33,7 @@ handle 且原 run cleanup 确证后才返回 known failure phase preparation_fai
 但父 reservation/close-block 保留。Unknown Apply 保 exact apply_operation，只由原 Core
 完整 Accepted receipt 消费，不能 cleanup/ACK。ProjectSettings 为正式只读 Port/manifest_hash 加原 whole context；资源包 export
 actual closure evidence 非 wire，严格 .cellpack output 与既有 .cellapp 分开验证。实现、
-最终 frontend、本轮验收及限制见 [C5b 记录](../../../docs/development/cell-editor-cli-c5b-evidence.md)。
+最终 frontend、本轮验收及限制见 [C5b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5b-evidence.md)。
 
 C6的可选headless-runtime沿原Runtime/Debug/UI/FunctionPackageExecution plain Request与
 run/owner/object/grant lease；普通控制不收作者Checked/context，source-stale仍允许原Stop。
@@ -43,7 +43,7 @@ RuntimeIntent变体skip_deserializing、GUI/MCP不advertise。运行与GUI共用
 stickyq独立。observation保原diagnostics_total/有界窗与typed kind、scope/source，
 library_error仅bounded code与typed身份，message/field/path/reference/private值脱敏，不授
 debug/capture/grant。本轮限定macOS验收、最终诊断exact与新GUI窗口见
-[C6记录](../../../docs/development/cell-editor-cli-c6-evidence.md)，不把本页旧GUI/runtime
+[C6记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c6-evidence.md)，不把本页旧GUI/runtime
 历史回归移作新candidate通过；代码与记录按同一独立阶段提交交付。
 
 正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
@@ -159,7 +159,7 @@ MCP 上表作者工具对应的五类请求和 Bridge 分组参数要求 `expect
 `capabilities` 声明 `strict_author_context:true`、`checked_request_method:"checked"` 和完整字段集。
 新 CLI 写前检查这些能力，旧 Host 明确不支持；C1 读命令、原工具名和 reply v1 信封保留。
 这是公共作者输入合同升级，旧 Bridge/MCP 脚本必须先读取 context 再显式传回，不能依赖自动填基线。
-实际接入和兼容回归状态见 [C2 记录](../../../docs/development/cell-editor-cli-c2-evidence.md)。
+实际接入和兼容回归状态见 [C2 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c2-evidence.md)。
 
 示例（ID、revision 和 context 必须由当前查询取得）：
 
@@ -516,7 +516,7 @@ Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行
 参考：[MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、
 [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、
 [Editor 权威契约](../../../docs/architecture/editor-interaction-command-contract.md)、
-[实施计划](../../../docs/development/editor-authoring-ai-access-implementation-plan-2026-09-28.md)。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-authoring-ai-access-implementation-plan-2026-09-28.md)。
 
 ## 项目运行与运行界面（M6）
 

@@ -12,7 +12,7 @@
 用户补充“文档格式归一，不做旧文档格式兼容”。本设计采用项目及各领域作者文档的
 单一当前格式；不开发旧格式 reader、迁移器或双写。首个交付是新建的 600～700 节点
 普通独立 Inline Blueprint，解决确认后等待、小操作写入放大、长期空间增长及可靠重开。
-实施顺序、指标和里程碑以[实施计划](../development/blueprint-storage-700-implementation-plan.md)
+实施顺序、指标和里程碑以[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)
 为唯一入口；本页定义机制和代码所有权。
 
 2026-11-01用户明确要求所有存储工作遵守[存储与具体类型解耦契约](storage-type-independence-contract.md)。
@@ -33,10 +33,10 @@
 不增加 GUI 私有保存、历史或作者状态。遵守[输入与作品权威契约](editor-interaction-command-contract.md)。
 
 本设计替代[原总体设计](large-document-authoring-and-storage-design.md)及
-[原 P2–P6 排程](../development/large-document-authoring-implementation-plan.md)中该目标的后续执行顺序：
+[原 P2–P6 排程](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)中该目标的后续执行顺序：
 基线 → 通用作者/增量基础 → 公共字段回显与结构局部化按接口接续 → 持久页与恢复
 → 有限保留与回收 → 最终验收。持久化执行协议可基于现格式提前审查和独立验证。
-已完成阶段和历史首红保留；[P4–P6 进展](../development/large-document-p4-p6-progress.md)
+已完成阶段和历史首红保留；[P4–P6 进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)
 作为既有成果账本，不再作为当前 NEXT 列表。
 
 本轮纳入必要的 Blueprint 属性回显与可再编辑验收，替代此前这一部分 GUI 后置的安排。
@@ -257,6 +257,6 @@ QA 才进行删除故障演练，用户原项目的清理需有具体可审阅�
 | P6 账本、已有诊断 | 直接采集新候选原始回执 | 当前产品速度/字节/空间；不重复扩建通用工具 |
 | D1 已验证局部修复、R57 备份 | 前者按来源复核复用，后者仅作设计参考 | 新格式新建 700 节点及完整长链，不继承失败为通过 |
 
-各阶段状态、数值指标、未验证项和原始收据由[实施计划](../development/blueprint-storage-700-implementation-plan.md)
+各阶段状态、数值指标、未验证项和原始收据由[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)
 统一管理。编译、功能测试、Native/IDB 实际运行、GUI 回显、磁盘空间分别记录；不拼接不同候选
 的通过项声称同一产品通过。本轮只交付文档，所有新增能力保持 NOT RUN。

@@ -3,7 +3,7 @@
 - 状态：Accepted，用户于 2026-10-29 批准按版本推进，第一版先完成节点编辑。
 - 起始基线：`1d45dd8680919e7a7fc7565bac08e89299335e0b`。
 - 范围：默认 Reference 项目的独立 Inline Blueprint，添加、移动、删除节点。
-- 验证状态与限制见[第一版交付记录](../development/blueprint-node-editing-v1.md)。
+- 验证状态与限制见[第一版交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-node-editing-v1.md)。
 
 ## 问题
 

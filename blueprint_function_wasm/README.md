@@ -21,7 +21,7 @@ Profile 独立验证，不从旧 profile 推断新能力。同步后端默认 `F
 见[Native 资格](docs/instance-qualification-e2.md)、[Web 池](docs/web-instance-pool-e3.md)与
 [实例成本基线](docs/instance-baseline-e1.md)。Task 的 fresh 实例/Worker 不因此复用。
 产品导入流程见[项目函数库](../app/cell_editor/docs/function-libraries.md)；交付时各端的实际运行、
-异常与限制见[阶段证据索引](../docs/development/blueprint-function-library-progress.md)。
+异常与限制见[阶段证据索引](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。
 
 ## 静态入口
 
@@ -60,7 +60,7 @@ Profile 独立验证，不从旧 profile 推断新能力。同步后端默认 `F
 `process::Supervisor::drain_state` 只读观察 `active_jobs`、`owned_credits` 和 `quarantined`，
 不初始化 helper，不授执行权限或额度。credit 在原 guard 析构后才退出计数；取消或丢弃
 本地 Task 不等于子进程已回收。jobs 与 credits 均归零才算排空；sticky quarantine 独立，
-重新建 Run 不会解除。真实进程与运行器验收边界见 [C6 记录](../docs/development/cell-editor-cli-c6-evidence.md)。
+重新建 Run 不会解除。真实进程与运行器验收边界见 [C6 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c6-evidence.md)。
 
 ## 执行与所有权
 
@@ -131,7 +131,7 @@ Web 在 typed 验证前终止实际 Worker，按相同 36 MiB 费用预约同步
 这些守卫不隔离任意 Native 业务私有分配，也不代表浏览器进程 RSS 上限。
 
 实际 [typed Rust guest](../examples/blueprint/typed_functions/README.md) 生成同一封包供 Native/
-Chrome 对照；[阶段进展](../docs/development/blueprint-function-library-progress.md) 分开报告
+Chrome 对照；[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md) 分开报告
 执行器、App 接入与编辑器验收。`native_typed` 覆盖真实 WASM ABI 故障、fresh Store、
 staging output drop与取消退出；`typed_profile_package` 验证声明布局篡改和排序等价。
 `typed_web` 是显式 HTTP fixture 的实际 Chrome Worker 门，Node doubles 仅验证宿主生命周期。

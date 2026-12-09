@@ -14,4 +14,4 @@ cargo run --locked -p plot_demo
 
 组件API与预算见 [Plot 使用说明](../../../eui_components/docs/plot.md)。
 共享展示页使用 `UI_SHOWCASE_PAGE=plots cargo run --locked -p ui_showcase`，也支持Web。
-实现阶段与实际验收见 [实施记录](../../../docs/development/plot-implementation-progress.md)。
+实现阶段与实际验收见 [实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。

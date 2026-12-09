@@ -6,8 +6,8 @@
 
 已批准的[跨平台运行器与发布格式设计](../../docs/architecture/cell-player-and-release-design.md)
 覆盖发布文件播放、与项目捆绑分发和 WASM 网页嵌入；
-[分阶段重构计划](../../docs/development/cell-player-refactor-plan.md)列出模块迁移与验收顺序。
-当前按计划推进，实际阶段与证据见[实施记录](../../docs/development/cell-player-implementation-progress.md)。
+[分阶段重构计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)列出模块迁移与验收顺序。
+当前按计划推进，实际阶段与证据见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)。
 
 运行器使用光栅；[运行器 Cargo 配置](Cargo.toml)不提供 `pathtrace` 或 OIDN feature。两者在 Editor 的配方入口中另行配置。
 
@@ -16,9 +16,9 @@
 已实现 `.cellapp` 范围读取、完整性核验、领域 DTO 解码、精确行为/实例/来源/构造覆盖交叉校验，
 以及共享 Player 的 Native／Web 薄应用壳。窗口提供打开、停止、暂停与继续；业务 Host、UI 输入、运行推进、
 Scene 光栅呈现和音频沿 `cell_player` 的唯一实现。当前阶段的编译、测试与真实窗口证据由
-[实施记录](../../docs/development/cell-player-implementation-progress.md)逐项记录。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)逐项记录。
 
-macOS 通用包、项目捆绑的历史实测与限制见上面的实施记录；Web 内燃机课件的 Chrome 验收单列在 [P6 记录](../../docs/development/cell-web-runtime-p6-evidence.md)。
+macOS 通用包、项目捆绑的历史实测与限制见上面的实施记录；Web 内燃机课件的 Chrome 验收单列在 [P6 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-web-runtime-p6-evidence.md)。
 
 ```bash
 cargo run --locked -p cell -- /path/to/project.cellapp
@@ -50,7 +50,7 @@ macOS 打包同样可使用 `--widget-features color-picker,math-formula`，省�
 [EUI 条件编译合同](../../eui/docs/widget-features.md)。
 
 同源码、同 Release 配方的实际大小、启动和内存对比见
-[精简与全量 Release 对比（2026-10-29）](../../docs/development/cell-release-feature-comparison-2026-10-29.md)。
+[精简与全量 Release 对比（2026-10-29）](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-release-feature-comparison-2026-10-29.md)。
 结果区分程序包字节、项目安装终点、稳态内存和实际 UI 验收，不用体积降幅推算所有课件的运行收益。
 
 VS Code 可选择 `macOS: Debug Cell (.app)` 或 `macOS: Release Cell (.app)`，先打包再运行。使用 Debug 做源码断点调试；配置与产物位置见[开发指南](../../docs/development/desktop-and-web.md)。
@@ -183,7 +183,7 @@ startButton.onclick = () => player.start().catch(error => console.error(error));
 WASM 应使用正确 MIME；项目文件不得使用改变范围语义的整体 Content-Encoding。
 
 浏览器真实画面、交互、声音、取消与重建的本轮结果见
-[P6 实施记录](../../docs/development/cell-player-implementation-progress.md#p6web-运行入口)。
+[P6 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md#p6web-运行入口)。
 构建通过不代表上述运行验收通过。Web 不提供 pathtrace，也不启动 Native helper。
 
 浏览器传输回归不需要额外 npm 依赖，在仓库根目录运行：

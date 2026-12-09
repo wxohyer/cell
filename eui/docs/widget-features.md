@@ -4,7 +4,7 @@ EUI 的基础输入、布局、主题、事件和 Scene 默认可用；低频复
 显式启用。`default = []`，`all-widgets` 聚合全部可选控件，不作为默认值。
 这是真正的条件编译，不是运行时隐藏控件或给工厂放一个空实现。
 
-相同 Cell Release 配方的实测结果见[精简与全量对比](../../docs/development/cell-release-feature-comparison-2026-10-29.md)。
+相同 Cell Release 配方的实测结果见[精简与全量对比](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-release-feature-comparison-2026-10-29.md)。
 其中可见基础 UI 的安装时间与内存采用每版 7 个有效新进程，不能从包体积直接外推全部运行收益。
 
 ## 可选清单
@@ -131,5 +131,5 @@ cargo tree --locked -p cell -e normal,build,features -f '{p} {f}'
 CI / 本地需要分别执行最小、每项单开、全部开启的 Native / wasm 检查，不能把这些目标
 放在一个命令里后宣称全部独立通过。源码测试中的可选用例随 feature 编译，完整用例用
 `--features all-widgets` 执行，不用 dev-dependency 偷开全量来掩盖最小构建。
-命令入口见[验证矩阵](../../docs/development/validation-matrix.md)，本轮结果见
+命令入口见[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)，本轮结果见
 [按需编译验收](widget-features-acceptance.md)。

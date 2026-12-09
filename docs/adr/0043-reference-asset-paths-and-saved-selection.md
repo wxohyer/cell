@@ -7,7 +7,7 @@
 
 ## 范围与现有规则
 
-[R4矩阵](../development/large-document-p3-r4-capability-matrix.md)重新核对六项资产命令。
+[R4矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)重新核对六项资产命令。
 普通创建需要owner birth、未保存资产无Saved pin与首次revision；删除/恢复需要完整
 资产墓碑、retired image及拓扑；复制需要正式Adapter身份重映射。这些后续分片不能
 通过放宽Unsupported或用模板替代领域创建来完成。
@@ -93,7 +93,7 @@ AssetPaths端点、cause和WAL/历史顺序独立证明，不全局放宽Catalog
 Asset/Entry/CID身份、批次与No-op、取消/当前权限、保存后Undo不覆盖新pin、三来源与
 部分保存隔离、N/tailM、保存/正常关闭/新进程冷开，以及实际材料缺坏拒绝与还原。
 按受影响调用方运行测试，未变长链与故障证据明确复用，实际状态见
-[阶段记录](../development/large-document-p2-p3-progress.md)。
+[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 R4C2–5及R4D/E/F继续后续分片，normal_project_ready保持false；本片不代表默认空
 项目普通资产创建或完整R4C已完成。GUI、属性面板与渲染验收后置，Preview不动。

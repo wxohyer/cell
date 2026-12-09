@@ -2,7 +2,7 @@
 
 > 本页记录基础 PBR 参数和纹理绑定命令的合同及首批实施范围，基线为 `raytrace` / `5b6e4d21`。
 
-本提案落实[光追实施计划 RT5](../development/path-tracing-implementation-plan-2026-10-05.md#rt5-正式材质-作者命令与来源保真)
+本提案落实[光追实施计划 RT5](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-plan-2026-10-05.md#rt5-正式材质-作者命令与来源保真)
 的基础材质作者子阶段，遵守[输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
 六个 PBR 基础参数和七个纹理用途使用统一 Project Command 入口。完整材质 Inspector 也支持光学扩展，其分组和输入范围见[材质定义 Inspector](../../frontend/asset_preview/docs/material-definition-inspector.md)。
 RenderRecipe 项目资源、HDR 像素格式及高级 BSDF 按[升级设计](path-tracing-upgrade-design.md)的独立边界实施；
@@ -287,10 +287,10 @@ Inspector按材质显示支持/近似/不支持及原因，派生F0、吸收系�
 Inspector/Draft/作者预览 → GUI与无窗口等价及feature-off。高级扩展、HDR和Recipe另按RT5范围继续。
 新字段/纹理操作落地后同步[材质资源格式](../../three_d/docs/asset-format-v1.md)、
 [scene_editor README](../../editor/scene/README.md)、
-[材质预览说明](../development/material-previewer.md)与相关frontend导航。
+[材质预览说明](../../frontend/asset_preview/README.md#材质预览)与相关frontend导航。
 
-基础参数新增测试及实际 Desktop 项目验收见[实施证据](../development/evidence/material-pbr-author-actions/README.md)；
-纹理命令、来源与身份见[纹理后端证据](../development/evidence/material-texture-author-actions/README.md)。
+基础参数新增测试及实际 Desktop 项目验收见[实施证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-pbr-author-actions/README.md)；
+纹理命令、来源与身份见[纹理后端证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-texture-author-actions/README.md)。
 以下其它测试仍作为后续工作可复用落点，不表示本阶段完成它们对应的全部能力：
 
 | 当前测试文件 | 可复用的现有覆盖 |

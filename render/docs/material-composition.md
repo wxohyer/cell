@@ -95,7 +95,7 @@ Snapshot 的 Solid renderer specialization 名称代表共用 closed pipeline，
 
 以下为 2026-10-11 的 `3df964ac` 集成批次：`raytrace` 在 `cea67aed` 基线整合三份 candidate。
 该批次来源与验收摘要见
-[集成证据](../../docs/development/evidence/advanced-materials-2026-10-11/summary.json)。
+[集成证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/advanced-materials-2026-10-11/summary.json)。
 本机完整日志、原始浮点图、正式项目、Native 应用包及固定项目快照保存在
 `/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01`。
 
@@ -143,7 +143,7 @@ f64 解析 box／HG 随机游走与纯 Beer 均值复核；错误的初次 Glass
 
 这一修复把高级分支从中性场景的编译输入中静态排除，实际恢复原始像素门；不推断具体
 Metal ISA 指令，也没有旧 Shader 生产回退、旧作者格式或数值补偿常量。
-门限与完整结果见[质量门关闭证据](../../docs/development/evidence/material-quality-closure-2026-10-11/README.md)。
+门限与完整结果见[质量门关闭证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-quality-closure-2026-10-11/README.md)。
 最终 Native 请求保存既有配方、正常退出、同一签名二进制重开原配方后再次完成 64/64；
 作者文件不变，只有 session／lease 变化，本次没有新增作者参数写入。真实 pipeline 为
 Compact4／Solid、advanced_surface=false、key8，日志／截图／AX 保留。调用方

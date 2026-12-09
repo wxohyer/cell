@@ -63,7 +63,7 @@ Lost／Outdated 的 surface 恢复继续强制同尺寸配置。viewport uniform
 受控提交槽退休与同一 UI mesh 的像素位置检查，CPU 格式检查不代替浏览器 resize 验收。
 
 真实GPU交错、像素与调度回归见
-[UI preparation恢复](../docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
+[UI preparation恢复](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
 
 Surface 帧在调用应用 GPU producer 前检查真实 tracked submission 槽。UI preparation 已占满槽时，
 Host 保留延期需求并等待既有提交退休，不先创建会被丢弃的 producer 编码批次。Web 沿现有合并的
@@ -76,7 +76,7 @@ texture（Web 的延迟 configure 也在此处执行，Native 保持 producer �
 因此不得先取得画布，再因后续资源延期而放弃绘制，否则可能把未绘制的 drawing buffer 呈现为黑／透明帧。
 Web 若在晚取得画布时遇到暂时 surface 错误，仍提交已准入的离屏编码并安装正常退休通知，
 避免将真实 Trace batch 当作未提交作业丢弃；该帧不组合或呈现主 UI。
-本轮修复和实际采样范围见[Web 蓝图拖动完整帧边界](../docs/development/blueprint-web-drag-frame-coherence.md)。
+本轮修复和实际采样范围见[Web 蓝图拖动完整帧边界](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-web-drag-frame-coherence.md)。
 CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
 [src/lib.rs](src/lib.rs) 和 [ui-preparation retry GPU tests](src/ui_preparation_retry_gpu_tests.rs)。
 
@@ -123,7 +123,7 @@ macOS故障提示使用原窗口的原生标题；Overlay窗口临时显示原�
 或重建原生窗口。该适配不激活应用、不改变Input、不创建阻塞alert或新窗口。
 不以take_error清空诊断当作恢复成功，也不销毁在途旧GPU帧。Cell使用该hook停止失败Run并呈现状态；
 Editor的已接受项目命令和保存回执仍通过原服务入口消费。实现及验收见
-[运行资源与启动性能实施记录](../docs/development/cell-runtime-performance-progress.md)。
+[运行资源与启动性能实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-runtime-performance-progress.md)。
 
 ## 剪贴板
 
@@ -395,6 +395,6 @@ Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁
 
 `gpu_surface_unavailable` 在窗口遮挡／挂起、零尺寸或 surface 获取失败时通知上层撤回只依赖
 surface 的等待准入。已提交任务仍退休；无窗口依赖的 job 使用 service_host_work 与 HostWaker
-继续编码有限批次。实际光追迁移与验收见[实施记录](../docs/development/path-tracing-implementation-progress-2026-10-05.md)。
+继续编码有限批次。实际光追迁移与验收见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-progress-2026-10-05.md)。
 
 `NativeMenuItem::submenu`提供嵌套菜单描述。macOS递归装配子项，叶项仍沿原生菜单语义事件回到应用；enabled、accelerator及动态描述比较保持。项目定位或最近记录由应用／Provider管理，Host不拥有项目状态。

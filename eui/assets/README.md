@@ -10,7 +10,6 @@
 ## 目录
 
 - [`fonts/`](fonts/)：Cell 自带字体与许可证；
-- [`icons/`](icons/README.md)：旧图标目录的迁移导航，不再保存运行时源文件；
 - [`Cell 图标包`](../../icons/packs/cell/manifest.json)：分类、引用、来源与规格的统一清单。
 
 新增或修改共享图标只维护 `icons/` 下的正式源和清单，不在这里、应用目录和设计目录

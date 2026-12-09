@@ -48,7 +48,7 @@ Cycles Principled closure、GGX 多次散射玻璃或各向异性玻璃。
 exclusive refit和共享candidate的共用验证在任何安装前拒绝闭介质场景的变换变化；
 精确packed no-op继续允许。这个限制覆盖整个含Solid/SSS场景，包括仅移动其中普通物体，
 避免场景尺度变化绕过原吸收偏移与闭壳资格。拒绝保留原TLAS、实例、光源、bounds和digest，
-不产生半安装候选。实际回归见[审查修复记录](../../docs/development/path-tracing-audit-fixes-2026-10-18.md)。
+不产生半安装候选。实际回归见[审查修复记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-audit-fixes-2026-10-18.md)。
 
 普通 visibility 阴影射线仍将玻璃视作遮挡物；没有直线透明阴影替代折射，没有 MNEE、
 光子映射或其他专用焦散算法。路径续射可抵达折射／内部反射后的发光端点，但有限深度
@@ -120,5 +120,5 @@ Cycles 是主要画质参照。对照应保存同一几何、法线、材质参�
 
 必要证据分别包括作者保存重开、数学参考、实际GPU两ABI、白炉／吸收／嵌套与凹体
 Job、旧模型回归、同场景Cycles图、正式CLI和实际窗口。执行状态由
-[本轮实施记录](../../docs/development/path-tracing-implementation-progress-2026-10-05.md)
+[本轮实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-progress-2026-10-05.md)
 及当次原件给出；本能力说明不自行授予完整性能、WebGPU或全部RT阶段完成。

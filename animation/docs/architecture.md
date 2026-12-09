@@ -43,7 +43,7 @@ examples/animation ──> eui_winit ──> render / input / platform
 
 旧骨骼运行时与 glTF 导入 feature 已退役，新的 rig/clip 数据和来源转换分别由
 cell_3d / cell_3d_tools 设计负责。当前进度见
-[实施记录](../../docs/development/three-d-implementation-progress.md)。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)。
 通用动画继续提供曲线、补间、序列、图与 JSON，不反向依赖三维资产或编辑器。
 
 ## 所有权边界

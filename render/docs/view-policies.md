@@ -20,7 +20,7 @@ UnlitTextured、SceneLit 与 FlatColor 的直接光、IBL 和阴影由当前请�
 `ViewPresentationState` 已移除；可见性和运行时钟继续由现行 Host/运行会话拥有。
 场景的显示预设 UI 在 R17 接入。独占运行工作区、完整设备账本与 Render Graph 是后续独立阶段。
 
-见[实施计划](../../docs/development/render-pipeline-integration-plan.md)和[施工记录](../../docs/development/render-pipeline-integration-progress.md)。
+见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-plan.md)和[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-progress.md)。
 
 ## 按需数据准备
 

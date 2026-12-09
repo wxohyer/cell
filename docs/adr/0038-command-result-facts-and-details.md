@@ -61,6 +61,6 @@ Web只在既有显式诊断桥内复用同Port和同结果转换，不新增Prin
 用户本轮进一步明确以CLI/无界面事务核心收口，保留现有实现，暂不运行Native/Web GUI、
 属性面板或渲染交互验收。界面接线保留但验收另开阶段，不用此前GUI证据冒称本片通过。
 实现、编译、Native真实文件/真实浏览器IDB测试及正式CLI无界面冷开分别登记在
-[阶段记录](../development/large-document-p2-p3-progress.md)。冷开、撤权、预算、伪水位与原
+[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。冷开、撤权、预算、伪水位与原
 CID重交须保原作者/Saved/历史及HEAD/CAS；Host测试不能替代Core和真实后端证据。
 后续真实进程故障与Host时序门仍按R3-D推进，界面刷新与Preview保持独立范围。

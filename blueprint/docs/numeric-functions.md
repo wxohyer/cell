@@ -29,4 +29,4 @@ try_divide/try_multiply/try_exp/try_sqrt/try_log/try_pow返回`result,valid`，�
 未提交请求重复返回，0请求不推进，剩余总预算限制波次大小。它不持有VM或函数，
 因此相同采样算法也能用于纯Rust Plot。跨波次总步骤/内存由上层协调器累计，不能每波重置。
 
-实施及Native/Web证据见[五阶段记录](../../docs/development/plot-implementation-progress.md)。
+实施及Native/Web证据见[五阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。

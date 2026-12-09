@@ -6,7 +6,7 @@
 设计承接：[统一三维资源与场景体系](../architecture/three-d-asset-system.md)。
 本文的行号指上述提交；后续迁移后应以相应模块的当前 README 与源码为准。
 后续用户已明确旧三维实验可直接废弃。本文“保留旧playground作对照”等迁移建议已被
-[当前实施步骤](../development/three-d-implementation-plan.md)的退役清单替代；源码事实仍为原审计快照。
+[当前实施步骤](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-plan.md)的退役清单替代；源码事实仍为原审计快照。
 
 ## 1. 当前正式入口与所有权
 

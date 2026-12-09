@@ -14,6 +14,6 @@
 
 验证来自 R13 整合工作树：CPU 3项、Apple M4 / Metal 4项通过；其中包含大坐标精度及低额度
 分帧路径。wasm 为编译检查，未声称高斯浏览器实机已通过。
-[Metal](../../docs/development/evidence/render-pipeline/r13-gaussian-metal.txt)、
-[CPU](../../docs/development/evidence/render-pipeline/r13-gaussian-cpu.txt)、
-[wasm](../../docs/development/evidence/render-pipeline/r13-gaussian-wasm.txt)。
+[Metal](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/render-pipeline/r13-gaussian-metal.txt)、
+[CPU](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/render-pipeline/r13-gaussian-cpu.txt)、
+[wasm](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/render-pipeline/r13-gaussian-wasm.txt)。

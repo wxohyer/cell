@@ -6,9 +6,9 @@
 
 本文补充[700节点总体设计](blueprint-storage-700-design.md)，并遵守
 [内存权威与可靠恢复契约](project-memory-persistence-contract.md)。2026-11-01修订后的
-[实施计划](../development/blueprint-storage-700-implementation-plan.md)按输入门推进：
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)按输入门推进：
 G1b稳定后接续S2公共字段回显；G2–G4继续结构局部化；S3-P可提前审查和验证发布协议，
-S3-D在通用记录与提交合同稳定后实现页/恢复。实施证据进入[阶段记录](../development/blueprint-storage-700-progress.md)。
+S3-D在通用记录与提交合同稳定后实现页/恢复。实施证据进入[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)。
 
 ## 0. 本次选定的最小路线
 

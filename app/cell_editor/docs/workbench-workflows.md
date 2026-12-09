@@ -12,6 +12,9 @@
 
 ## 蓝图
 
+- `Switch on String` 默认忽略大小写，可在属性中开启区分。支持动态分支的节点可在画布添加执行输出，或右键移除动态输出。
+- `Timeline` 双击打开关键帧面板。用 `Time (s)` 驱动 Float 取样；时间需由调用者提供，不是 UE 自主播放节点。见 [Timeline 用法和验收](../../../docs/architecture/blueprint-timeline.md)。
+
 已有 UI、Scene 和 Prefab 缺少蓝图附件时，在可写工程里第一次点击「逻辑」会为该资源创建可编辑的空图。已有内联图继续打开原图，共享附件继续引用原蓝图库。
 
 节点库可搜索、拖放或激活添加；蓝图层级项拖到本画布定位已有节点，而不是复制节点。用兼容 Pin 拖连；按断线修饰键点击 Pin 或对应可见连线。节点移动和连接只在确认时提交一次，视觉融合动画不产生后续命令。文字字段按 Enter 或字段规则确认，Esc 可取消未提交输入。见[前端交互](../../../frontend/blueprint/README.md)、[连线反馈](blueprint-wire-feedback.md)、[颜色合成](blueprint-color-composition.md)和[属性提交响应](blueprint-property-latency.md)。
@@ -38,10 +41,10 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 ## 图片、模型、特效与声音
 
-- 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](../../../docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。
+- 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。
 - 文件菜单的「导入图片」可多选（至多 32 张、单文件 64 MiB、整批 128 MiB），用选择时的授权项目和目录执行一次命令。「导入 HDR 纹理」是另外的纹理及来源记录入口，不能与图片的 HDR 显示混为一谈；见 [HDR 作者入口](../../../editor/scene/README.md#hdr-纹理导入)。
-- 模型有独立层级、材质槽和动画片段面板；隐藏模型节点只影响该预览。参见[模型预览器](../../../docs/development/model-previewer.md)和[材质预览器](../../../docs/development/material-previewer.md)。Gaussian 预览不使用普通 PBR 重照明。
-- `.celleffect` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](../../../docs/development/courseware-effects-acceptance.md)。
+- 模型有独立层级、材质槽和动画片段面板；隐藏模型节点只影响该预览。参见[模型预览器](../../../frontend/asset_preview/README.md#模型预览光追)和[材质预览器](../../../frontend/asset_preview/README.md#材质预览)。Gaussian 预览不使用普通 PBR 重照明。
+- `.celleffect` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-acceptance.md)。
 - 「导入声音」接受 WAV/MP3/OGG；将资源拖入 Scene 生成声音来源。试听与项目运行互斥，不写作者状态；Web 需要实际浏览器输入激活音频。见[音频作者入口](../../../editor/scene/README.md#声音作者入口)及[音频示例](audio-stage12-acceptance.md)。
 
 ## 运行与调试
@@ -64,14 +67,14 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 ## 专题验证
 
-从仓库根目录执行[验证矩阵](../../../docs/development/validation-matrix.md)的文档、Desktop 或 wasm32 门禁；选用本次涉及的实际功能验证。下面是额外的本地工具，不是默认产品模式：
+从仓库根目录执行[验证矩阵](../../../docs/development/build-and-test.md#验证矩阵)的文档、Desktop 或 wasm32 门禁；选用本次涉及的实际功能验证。下面是额外的本地工具，不是默认产品模式：
 
 | 用途 | 入口与限制 |
 | --- | --- |
 | Scene 演示项目 | `scene-demo`；Desktop 为 `CELL_SCENE_DEMO_PATH` 指定尚不存在的 `.cell` 路径；Web 需加 `--features scene-demo`，用 `?cell-scene-demo=create` 启动。重开已有工程时移除该参数。 |
-| 3D 与课件生成 | `three-d-acceptance` 下的 `cell_3d_acceptance`；见[内燃机 3D 记录](../../../docs/development/engine-courseware-3d-progress.md)、[课件交付检查](../../../docs/development/petrol-engine-courseware-delivery.md)和[参考图特效](../../../docs/development/engine-effects-reference-redesign.md)。 |
-| 图片浏览生成 | `cargo run --locked -p cell_editor --features image-browser-acceptance --bin cell_image_browser_acceptance -- /tmp/ImageBrowserAcceptance.cell /tmp/ImageBrowserSources`；输出位置互相独立且不能已存在。见[图片验收](../../../docs/development/image-resource-browser-validation.md)。 |
+| 3D 与课件生成 | `three-d-acceptance` 下的 `cell_3d_acceptance`；见[内燃机 3D 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/engine-courseware-3d-progress.md)、[课件交付检查](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/petrol-engine-courseware-delivery.md)和[参考图特效](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/engine-effects-reference-redesign.md)。 |
+| 图片浏览生成 | `cargo run --locked -p cell_editor --features image-browser-acceptance --bin cell_image_browser_acceptance -- /tmp/ImageBrowserAcceptance.cell /tmp/ImageBrowserSources`；输出位置互相独立且不能已存在。见[图片验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-validation.md)。 |
 | 音频生成 | `audio-demo` 下的 `cell_audio_demo`；运行、听觉验证与局限见[音频验收](audio-stage12-acceptance.md)。 |
-| 内存与规模诊断 | `read-scale-benchmark`、`allocation-observation`、`allocation-diagnostics` 的测量范围见[读取侧对照](../../../docs/development/read-amplification-acceptance-2026-10-24.md)及[分配热点](../../../docs/development/ui-allocation-hotspots-2026-10-24.md)。这些功能不改变工程格式或保存保证。 |
+| 内存与规模诊断 | `read-scale-benchmark`、`allocation-observation`、`allocation-diagnostics` 的测量范围见[读取侧对照](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/read-amplification-acceptance-2026-10-24.md)及[分配热点](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/ui-allocation-hotspots-2026-10-24.md)。这些功能不改变工程格式或保存保证。 |
 
-历史交付记录保留各自源码、平台和作品输入范围：例如[编辑器回归 R32](../../../docs/development/editor-regression-r32.md)、[嵌入行为](../../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)及[调试实施](../../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。不能用其中某次验收代替当前版本的窗口运行。字体准备失败、渲染任务取消等恢复边界见[运行性能实施](../../../docs/development/cell-runtime-performance-progress.md)及[渲染整合](../../../docs/development/render-pipeline-integration-progress.md)。
+历史交付记录保留各自源码、平台和作品输入范围：例如[编辑器回归 R32](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-regression-r32.md)、[嵌入行为](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)及[调试实施](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)。不能用其中某次验收代替当前版本的窗口运行。字体准备失败、渲染任务取消等恢复边界见[运行性能实施](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-runtime-performance-progress.md)及[渲染整合](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-progress.md)。

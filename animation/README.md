@@ -24,7 +24,7 @@
 - `animation` 不依赖 `eui`、`input`、`render` 或窗口/GPU；EUI 集成示例位于
   `examples/animation`，由独立应用组合这些能力。
 - 旧骨骼与 glTF 导入实验已退役；新的三维动画由 cell_3d 设计负责，
-  见[三维实施记录](../docs/development/three-d-implementation-progress.md)。
+  见[三维实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)。
 
 ## 验证
 

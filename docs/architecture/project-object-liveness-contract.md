@@ -24,7 +24,7 @@ Native 保存完成后，后台在原工程目录上使用只读挂载运行正�
 
 实际清理要求 Native 后端能验证本地文件系统的跨进程锁和目录身份，其他后端保留读取与保存
 能力。已接受但尚未同步的编辑仍遵循原恢复契约。GC 的诊断或失败独立于已确认的保存结果。
-新旧工程的盘点、分配空间和进程故障验收见[保存后对象回收验收](../development/post-save-object-collection-validation.md)。
+新旧工程的盘点、分配空间和进程故障验收见[保存后对象回收验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/post-save-object-collection-validation.md)。
 
 ## 1. 目的、当前事实与历史依据
 
@@ -32,9 +32,9 @@ ProjectSession 仍是作者状态、历史、发布和恢复的唯一权威；St
 本合同区分完整对象身份、引用用途、验证依赖、计费和持有者生命周期，遵守
 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)、
 [大文档设计](large-document-authoring-and-storage-design.md)与
-[实施计划](../development/large-document-authoring-implementation-plan.md)。
-启动与证据状态见[P4–P6 进展](../development/large-document-p4-p6-progress.md)，
-读取者清单见[P4 消费者](../development/p4-document-reader-checklist.md)。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)。
+启动与证据状态见[P4–P6 进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)，
+读取者清单见[P4 消费者](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-document-reader-checklist.md)。
 
 当前 schema 为 **22 Role / 21 typed 对象**：RawBody 以 exact bytes 单列，其余按 typed
 Envelope 校验；二者统计口径不同。新增于旧稿的 Folders 与 ResourceArchive 必须登记。
@@ -42,7 +42,7 @@ Envelope 校验；二者统计口径不同。新增于旧稿的 Folders 与 Reso
 读取唯一 RawBody；当前 Image 只证明领域语义，不提供旧 Saved 字节地址。
 R3-C 也已实现 Terminal fact 与详情用途退休：过水位的本结果用途不再冷读 Request/Diff，
 原 CID/binding/终态事实保留，查询可返回 ResultDetailsExpired。以上是源码/已有阶段记录事实，
-不是本次新运行结论；运行范围以[阶段记录](../development/large-document-p2-p3-progress.md)为准。
+不是本次新运行结论；运行范围以[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)为准。
 
 2026-10-26 旧稿绑定 R18/R1a `type-checkpoint-r2` 在制快照、Main `bb5760a6`、20 Role，
 证据在 `/Volumes/App/codex/cell-large-document-p2-p3-20261025/p5-prep-liveness` 的

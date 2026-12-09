@@ -6,7 +6,7 @@
 
 > 2026-10-30：用户认可当前新格式 600～700 节点 Blueprint 优先交付，接续以
 > [具体设计](blueprint-storage-700-design.md)和
-> [分阶段实施计划](../development/blueprint-storage-700-implementation-plan.md)为准。
+> [分阶段实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)为准。
 > 保留本文的 Project 权威、Saved、事务与恢复边界；新文档替代该目标的后续顺序，
 > 将必要的属性回显与实际 GUI 验收前移。项目及领域作者文档归一为各自唯一当前格式，
 > 不保留旧格式兼容。用户已授权从 S0 基线实施，新增格式尚未改变源码或登记。
@@ -16,13 +16,13 @@
 后续存储/容量阶段不以该刷新优化为前置。
 2026-10-29 用户批准 P4/P5/P6 复核细化，当前源码基线 `cb2e7972`（含蓝图 V3）；
 本次合同同步不复跑历史验收。先合同独立提交，再并行 A0 Full reader、P5-A 只读准备、
-P6 外围账本，当前片与未验状态见[进展账本](../development/large-document-p4-p6-progress.md)。
+P6 外围账本，当前片与未验状态见[进展账本](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)。
 本次按现有代码重新审查 P2–P6，
 替换旧方案中已经不适用的后续安排；不是新格式、容量或 GC 已上线的声明。
 P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 
-依据：[本次审查记录](../development/large-document-p2-p6-design-review-2026-10-26.md)、
-[修订实施计划](../development/large-document-authoring-implementation-plan.md)、
+依据：[本次审查记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p6-design-review-2026-10-26.md)、
+[修订实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)、
 [单一格式决策](../adr/0035-single-project-format-baseline.md)和
 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
 用户已取消旧项目格式兼容。批准的 canonical / Saved 合同见
@@ -48,12 +48,12 @@ P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 
 当前 `cb2e7972` 已包含 R2 的精确 revision.content canonical Full Saved anchor、R3 的
 原 plan/事实与详情生命周期，以及 R4C 生命周期和 R4D 蓝图节点/连线/V3 的限定交付。
-源码与运行范围分别见[实施记录](../development/large-document-p2-p3-progress.md)、
-[能力矩阵](../development/large-document-p3-r4-capability-matrix.md)与
-[蓝图 V3](../development/blueprint-ui-workflow-v3.md)；本次未复跑其外部收据。
+源码与运行范围分别见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)、
+[能力矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)与
+[蓝图 V3](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-ui-workflow-v3.md)；本次未复跑其外部收据。
 22 Role / 21 typed、Folders/Archive/resource effects 与剩余根缺口见
 [生存期合同](project-object-liveness-contract.md)。整体 R4D/E/F、normal-project、页/容量和 GC
-不能从这些局部交付推定完成。历史审查详见[原记录](../development/large-document-p2-p6-design-review-2026-10-26.md)。
+不能从这些局部交付推定完成。历史审查详见[原记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p6-design-review-2026-10-26.md)。
 旧 Chrome、Native 并发和新 Native 结果属于各自候选，不能拼成当前版本总体通过。
 
 ## 2. 保留的权威与统一数据流
@@ -303,7 +303,7 @@ QA 隔离项目的删除演练与用户原项目的实际清理分开授权、�
 P6-core 与 P6-gui 分组：core 保留实际 CLI、Native 真实文件、真实 Chrome IDB 和完整作品
 语义、容量/故障/长会话/回收后消费者；gui 当前后置，独立验真实输入、属性/结构与界面冷开。
 P6-final 仍要求两组和 P4/P5 前置闭合。外围账本关联 source→build→artifact→test→run/GUI，
-既有[输入 verifier](../development/acceptance-candidate-verifier.md)仍只核列出字节/名单，
+既有[输入 verifier](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/acceptance-candidate-verifier.md)仍只核列出字节/名单，
 不执行命令、不认证构建来源，也不把历史 recorded hash 当实际文件已核。
 必须分别记录编译、合成单测、实际 CAS/Session、进程/浏览器冷开、真实 GUI/CLI、视觉与
 物理空间。无窗口 CellEditor 输入测试不能替代 OS 窗口，fresh Provider 不能替代进程冷启。
@@ -324,7 +324,7 @@ Undo、全部必要消费者、Native 与真实 Chrome。旧项目迁移/旧 rea
 P5 独立授权删除；P6 贯穿式验证加最终同源验收。OPFS/pack/预览优化不进入当前关键路径。
 
 这些建议不要求丢弃已有源码。具体保留/改造映射、阶段顺序和退出条件见
-[实施计划](../development/large-document-authoring-implementation-plan.md)。后续按相关依赖分片推进，
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)。后续按相关依赖分片推进，
 A0/P5-A 准备/P6 账本可并行，共享 Core 一次一包；不再使用历史 R1a 活跃指针。
 每片按有限合同审查、验证、文档同步后独立提交；GUI/属性/渲染后置，不自动启动 UI 行级更新。
 GC 对真实原项目的执行仍须落在已确认的具体保留计划内，Preview 优化继续暂停。

@@ -2,7 +2,7 @@
 
 > 格式代际说明（2026-10-04）：本文保留当时设计与数字；其中旧格式兼容、epoch 屏障和迁移方案已被[当前格式基线](format-baseline.md)取代，不是当前可调用 API。
 
-日期：2026-09-13。状态：**2026-09-13 方案已批准并实施；本轮验证完成，待用户最终验收。实际接口/性能/差异见[施工记录](../development/courseware-effects-implementation.md)。**
+日期：2026-09-13。状态：**2026-09-13 方案已批准并实施；本轮验证完成，待用户最终验收。实际接口/性能/差异见[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-implementation.md)。**
 
 上游：[产品设计](../product/courseware-effects-prd.md)。配套：[文件规格](courseware-effect-format-v1.md)、
 [评审与阶段](../product/courseware-effects-review.md)。本提案收拢旧[特效总体设计](three-d-effects-system.md)的首版范围，

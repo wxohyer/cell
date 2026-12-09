@@ -19,7 +19,7 @@
 显示 6.6.7。官方实际运行覆盖基础／受控选择、动态追加、禁用、三尺寸、横纵排列、block、
 胶囊及图标；删除选中项只有上游源码说明，没有官网 live 操作入口。
 源码、参考实测、Cell 运行和决策四类证据分别记录，完整验收见
-[本轮实施记录](../../docs/development/segmented-control-refactor.md)。
+[本轮实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/segmented-control-refactor.md)。
 
 | 维度 | 官方参考事实 | Cell 基线 `0cbe265e` | 本轮合同 |
 | --- | --- | --- | --- |
@@ -140,4 +140,4 @@ icon-size/icon-gap、focus ring 和 divider。完整登记以 `WidgetFactoryRegi
 Showcase 的 Navigation 页有独立 Segmented 卡：基础尺寸、方向、均分、胶囊、图标、禁用、
 受控数字镜像／计数、静默 Host、动态项与空／全禁用。实际验收还需检查顶栏主题入口，
 构建、自动、Native/Web 运行、视觉和辅助功能边界分别记录于
-[本轮实施记录](../../docs/development/segmented-control-refactor.md)。
+[本轮实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/segmented-control-refactor.md)。

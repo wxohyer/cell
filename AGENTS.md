@@ -45,7 +45,7 @@
 
 ## 依赖与验证
 - 构建前读取 rust-toolchain.toml/Cargo.lock；使用 --locked，勿顺带升级工具链或依赖。
-- EUI 构建前运行环境检查确认 LFS 资源实体化；验证命令见 docs/development/validation-matrix.md。
+- EUI 构建前运行环境检查确认 LFS 资源实体化；验证命令见 docs/development/build-and-test.md#验证矩阵。
 - 共享第三方版本集中在 workspace.dependencies，子包继承并只补必要 feature。
 - 按改动风险运行相关测试；新增跨 crate 边同时更新理由和边界检查。
 - 文档：check_docs + diff --check；Rust：fmt + 受影响包测试。

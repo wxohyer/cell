@@ -10,7 +10,7 @@
 
 ## 运行
 
-先按[验证矩阵](../../../docs/development/validation-matrix.md)核对 LFS 字体，再从工作区根运行：
+先按[验证矩阵](../../../docs/development/build-and-test.md#验证矩阵)核对 LFS 字体，再从工作区根运行：
 
 ```bash
 cargo run --locked -p ui_showcase
@@ -284,7 +284,7 @@ cargo bench --locked -p ui_showcase --bench showcase
 常规渲染应保持一个 GPU batch/draw call；CPU paint range 数只用于验证 painter order，
 不应再直接转化为 draw call。完整口径见
 [EUI 性能架构](../../../eui/docs/performance.md)和
-[性能基准测试](../../../docs/development/performance-benchmarking.md)。
+[性能基准测试](../../../docs/development/debugging-and-performance.md#性能基准)。
 
 ## 图标资源验证页
 
@@ -349,7 +349,7 @@ cargo test --locked -p ui_showcase --lib all_pages_runtime_performance_walkthrou
 完整 mesh 内容及来源身份比较在计时外执行，输出另记活动动画及活动/保留 Widget 数。
 这是固定1600×1000的 Debug CPU `update + process_frame` 诊断，不包含 Host、AX publish、GPU 或窗口；
 不能代替 Native/Web 滚动、焦点、浮层和视觉验收。
-对比、原始生成物和未完成门禁见 [UI 全链路走查](../../../docs/development/evidence/ui-full-audit-2026-10-17/README.md)。
+对比、原始生成物和未完成门禁见 [UI 全链路走查](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/ui-full-audit-2026-10-17/README.md)。
 
 ## 数学公式验证页
 
@@ -387,7 +387,7 @@ wasm 编译与实际浏览器显示分别验收，不以任一项代替其余验
 sin、exp、倒数、对数、平方根、分段和静态点列共用 `eui_components::Plot`；
 页面按钮切换数据源、轴策略、等比例、复位及当前数据适配。绘图区支持拖动平移、
 滚轮/捏合缩放、方向键与Page Up/Down。通用组件与[独立示例](../plot/README.md)
-不依赖蓝图或项目；正式蓝图和教案接入按[五阶段记录](../../../docs/development/plot-implementation-progress.md)推进。
+不依赖蓝图或项目；正式蓝图和教案接入按[五阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)推进。
 
 绘图页另有六个二次函数案例：三式同图、两实根、重根、无实根、开口向下和退化直线，
 MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同图的三个普通Rust函数独立

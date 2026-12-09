@@ -71,8 +71,8 @@ CSS、clip/mask/filter、嵌入位图及外部引用。非零 SVG2 径向起始�
 
 `cargo test --locked -p cell_graphics`；共享路径另执行 wasm32 检查。
 测试覆盖 SVG 语义、恶意复杂度、缓存旧帧、帧追加/分离/回滚引用。
-[实施计划](../docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](../docs/adr/0026-cpu-graphics.md)。
-[渐变交付与验证](../docs/development/svg-gradient-acceptance.md)。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](../docs/adr/0026-cpu-graphics.md)。
+[渐变交付与验证](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/svg-gradient-acceptance.md)。
 
 ## 外部图像引用
 

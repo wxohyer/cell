@@ -1,7 +1,7 @@
 # 工程容器格式
 
 > 状态：`.cell/` 目录工程与 `.cellpack` 作者资源交换已实现；`.cellarchive` 归档待实现。
-> 新增 `.cellapp` 用于发布运行，实施与验收进度见[共享运行层实施记录](../development/cell-player-implementation-progress.md)。
+> 新增 `.cellapp` 用于发布运行，实施与验收进度见[共享运行层实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)。
 
 Cell 将“正在编辑的工程”“用于交换的归档”“发布运行包”和“可随时删除的调试导出”
 分开管理，避免把源数据、历史数据和临时检查文件混在一起。

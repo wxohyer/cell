@@ -30,5 +30,5 @@ latest Save proof，独立提交`4d0d85e5`；其它表示、正常项目及R3生
 Main是后续唯一集成/验收线，private候选只读保留。每阶段冻结同一源码、检查实际测试名单与二进制，Native/Web/GUI证据按范围记录；测试、实际运行、文档完成后独立提交。常规可逆实现不再次索要批准；用户原项目的真实删除仍受具体保留计划约束。
 
 设计与执行边界见[总体设计](../architecture/large-document-authoring-and-storage-design.md)、
-[实施计划](../development/large-document-authoring-implementation-plan.md)及
-[阶段记录](../development/large-document-p2-p3-progress.md)。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)及
+[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。

@@ -2,7 +2,7 @@
 
 正式代码位于 `cell_3d::asset`，项目入口为 `scene_editor::ThreeDResourceAdapter`。
 本格式定义当前完整资源结构；来源解析、跨资源运行编译和画面验收属于各自模块。
-[实施记录](../../docs/development/three-d-implementation-progress.md)区分各阶段证据。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)区分各阶段证据。
 
 ## 身份、编码与预算
 

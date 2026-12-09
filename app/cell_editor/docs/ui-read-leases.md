@@ -31,4 +31,4 @@ Session、binding、文档 generation 变化时退休旧候选。作者游标或
 
 实现位于 `src/project_controller/ui_author.rs`。确定性末次资格化回归位于
 `src/project_controller/ui_snapshot_qualification_tests.rs`；完整门和实际应用证据见
-[Editor 回归记录](../../../docs/development/editor-regression-r32.md)。
+[Editor 回归记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-regression-r32.md)。

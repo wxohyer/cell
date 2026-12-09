@@ -36,7 +36,7 @@ cargo clippy --locked -p math --all-targets -- -D warnings
 向量、路径、颜色、形状和通用几何算法继续由 math 提供。
 
 旧 3D Mesh/Material/Texture 容器与 OBJ/glTF I/O 已退役；新的三维资源属于 cell_3d 设计范围，
-进度见[三维实施记录](../docs/development/three-d-implementation-progress.md)。
+进度见[三维实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)。
 本包不依赖 UI、GPU、图标资源或应用。
 
 `geometry::curve` 还提供有界 f64 三次 Bézier 和有理 B-spline 求值：

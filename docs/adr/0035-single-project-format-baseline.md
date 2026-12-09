@@ -22,7 +22,7 @@ Reference、SemanticDiff、UI runtime、Blueprint descriptor／NodeInsert／work
 查询／恢复、capability 协商、升级回退 API 与实现全部移除，不保留退役 API 壳。
 旧项目和未引用的旧迁移材料不作当前 reader 输入，也不自动改写或删除。原有作者权威、
 权限、预算、完整 Diff、保存与恢复不变量继续适用。
-本次验证单独记录于[重置记录](../development/document-format-reset-2026-11-06.md)，
+本次验证单独记录于[重置记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/document-format-reset-2026-11-06.md)，
 旧阶段收据不继承为新候选的通过证明。以下原决策文字保留其历史上下文。
 
 ## 背景
@@ -73,7 +73,7 @@ Web、文档与独立提交继续分阶段交付。此前历史计划中的兼�
 
 本 ADR 只批准兼容范围和单基线策略，不把尚未实现的新 reader、writer 或恢复链写成当前
 产品事实。当前代码／格式事实与阶段进度仍见[格式基线](../architecture/format-baseline.md)
-及[实施记录](../development/large-document-p2-p3-progress.md)。
+及[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 新布局、无环对象图、单 Head 发布与预算设计见
 [项目引用状态格式](../architecture/project-reference-state-format.md)。该设计已审查，实际读写纵切片

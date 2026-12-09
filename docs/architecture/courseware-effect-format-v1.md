@@ -1,6 +1,6 @@
 # Effect v1 文件与交换规格草案
 
-日期：2026-09-13。状态：**v1 已实现；机器可读约束见 [JSON Schema](../../three_d/docs/effect-format-v1.schema.json)，运行边界与验证见[施工记录](../development/courseware-effects-implementation.md)。**
+日期：2026-09-13。状态：**v1 已实现；机器可读约束见 [JSON Schema](../../three_d/docs/effect-format-v1.schema.json)，运行边界与验证见[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-implementation.md)。**
 
 本文是后续类型定义、JSON Schema、Agent 操作说明和兼容测试的共同设计输入。
 语法、求值与限制必须同时实现才可宣布支持；不能仅据此后缀接受未验证 JSON。

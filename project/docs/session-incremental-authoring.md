@@ -58,7 +58,7 @@ typed 工作态，核对 Adapter/schema/Domain、正文预算、领域关系、�
 回退仍使用同一 WorkingCopy、Project History 和会话接受协议。
 
 逐操作、generic 属性字段族、正式 Adapter schema 集合与格式消费者边界见
-[大文档 P0 清单](../../docs/development/large-document-p0-inventory.md)。清单记录源码适用性，
+[大文档 P0 清单](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p0-inventory.md)。清单记录源码适用性，
 不替代对应阶段的 Native/Web、GUI 或性能验收。
 
 局部 Diff 包含节点及 Pin 的有界投影变化，并通过节点完整 SemanticRef 携带实际持久字段

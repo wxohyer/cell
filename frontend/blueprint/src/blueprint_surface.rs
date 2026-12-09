@@ -104,6 +104,13 @@ struct CanvasZoomRequest {
     factor: f32,
 }
 
+/// 打开底部面板时间轴编辑器的请求，仅携带目标上下文与节点 ID。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineEditRequest {
+    pub context: BlueprintEditContext,
+    pub node: NodeId,
+}
+
 fn disconnect_icon_rect(point: Vec2) -> Rect {
     let half = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.disconnect_icon_half_size;
     Rect::from_min_max(point - Vec2::splat(half), point + Vec2::splat(half))
@@ -191,6 +198,7 @@ struct State {
     widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
     widget_reference_label_context: Option<BlueprintEditContext>,
     widget_getter_requests: Vec<WidgetGetterRequest>,
+    timeline_edit_requests: Vec<TimelineEditRequest>,
 }
 
 impl State {
@@ -502,7 +510,6 @@ struct View {
     field_inline: Option<Rect>,
     field_selection: Vec<NodeId>,
     field_error: Option<String>,
-    timeline_cursor: f64,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
     hovered_node: Option<NodeId>,
     hovered_value: Option<NodeId>,
@@ -584,8 +591,6 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
     r.draw_text(p, s, color(), size, None);
 }
 
-#[path = "blueprint_timeline_editor.rs"]
-mod timeline_editor;
 mod surface_impl;
 mod view_canvas_paint;
 mod view_hover_and_hit;

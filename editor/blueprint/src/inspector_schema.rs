@@ -185,8 +185,8 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
             FieldEditorKind::Boolean
         }
         Field::PrintColor => FieldEditorKind::Color,
-        Field::FlowAdd | Field::FlowRemove(_) => FieldEditorKind::Action,
-        Field::FlowCase(_) | Field::MathExpression | Field::Timeline => FieldEditorKind::Text,
+        Field::FlowAdd | Field::FlowRemove(_) | Field::Timeline => FieldEditorKind::Action,
+        Field::FlowCase(_) | Field::MathExpression => FieldEditorKind::Text,
         Field::FlowDefault | Field::FlowCaseSensitive => FieldEditorKind::Boolean,
         Field::FlowStart | Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::Width | Field::Height | Field::PrintDuration => {

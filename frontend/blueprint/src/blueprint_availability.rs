@@ -4,7 +4,7 @@ use blueprint_editor::{KEY_EVENT_SET_MODIFIERS_ACTION, inspector_schema::Field};
 use std::collections::BTreeMap;
 
 const NODES_MOVE: &str = "blueprint.nodes_move";
-const PROPERTY_SET: &str = "blueprint.property_set";
+pub(crate) const PROPERTY_SET: &str = "blueprint.property_set";
 pub(crate) const NODE_CREATE: &str = "blueprint.node_create";
 pub(crate) const INPUT_EVENT_CREATE: &str = "blueprint.input_event_create";
 const KEY_EVENT_REBIND: &str = "blueprint.key_event_set_input";

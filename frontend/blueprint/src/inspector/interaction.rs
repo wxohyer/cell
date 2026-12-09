@@ -315,17 +315,22 @@ impl BlueprintNodeInspector {
                 .rows
                 .row(&key)
                 .and_then(|row| row.id("blueprint-row-action"));
-            if button == Some(action.source)
-                && action.kind == UiActionKind::Activated
-                && snapshot.editable
-                && views
-                    .submit_inspector_field(
-                        snapshot.context, snapshot.node, spec.field, "activate".into(),
-                    )
-                    .unwrap_or(false)
-            {
-                self.submitted_generation = views.inspector_draft_generation();
-                self.submitted = Some(key);
+            if button == Some(action.source) && action.kind == UiActionKind::Activated {
+                if spec.field == Field::Timeline {
+                    views.request_timeline_editor(snapshot.context, snapshot.node);
+                } else if snapshot.editable
+                    && views
+                        .submit_inspector_field(
+                            snapshot.context,
+                            snapshot.node,
+                            spec.field,
+                            "activate".into(),
+                        )
+                        .unwrap_or(false)
+                {
+                    self.submitted_generation = views.inspector_draft_generation();
+                    self.submitted = Some(key);
+                }
             }
             return true;
         }

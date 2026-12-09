@@ -617,6 +617,10 @@ impl CellEditor {
             }
             changed = true;
         }
+        for request in self.blueprint_views.take_timeline_edit_requests() {
+            self.open_blueprint_timeline(request.context, request.node);
+            changed = true;
+        }
         for message in self.blueprint_views.take_ui_feedback() {
             self.show_project_message(
                 "blueprint-input",
@@ -631,6 +635,15 @@ impl CellEditor {
             self.apply_blueprint_action(edit);
             changed = true;
         }
+        if let Some(edit) = self.blueprint_timeline.take_pending_edit() {
+            self.apply_blueprint_action(edit);
+            changed = true;
+        }
+        if self.blueprint_timeline.take_close_requested() {
+            self.close_blueprint_timeline();
+            changed = true;
+        }
+        changed |= self.sync_blueprint_timeline();
         for drop in self.blueprint_palette.take_drops() {
             let current = self.blueprint_views.canvas_geometry();
             if !self.editor_area_visible()

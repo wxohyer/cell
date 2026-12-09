@@ -33,6 +33,7 @@ mod node_color_preview;
 pub mod organization_view;
 pub mod slot_inspector;
 pub mod spatial_index;
+pub mod timeline_panel;
 
 /// 声明式蓝图属性槽；节点族字段规则仍归领域层。
 pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(

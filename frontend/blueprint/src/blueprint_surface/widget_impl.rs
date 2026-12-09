@@ -367,7 +367,6 @@ impl Widget for View {
                     if let Some(field) = self.field
                         && self.field_inline.is_some()
                         && s.context == Some(field.context)
-                        && self.timeline_panel().is_none()
                     {
                         self.render_inline_field(r);
                     }
@@ -433,9 +432,6 @@ impl Widget for View {
                 12.,
                 Some((box_rect.width() - 18.).max(0.)),
             );
-        }
-        if let Some(panel) = self.timeline_panel() {
-            self.render_timeline(r, panel);
         }
         r.pop_clip();
     }
@@ -553,9 +549,7 @@ impl Widget for View {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
-                if self.timeline_field_active() {
-                    self.cancel_field();
-                } else if !self.commit_field() {
+                if !self.commit_field() {
                     ctx.request_focus_for(self.field_input.id());
                 } else {
                     self.cancel_field();
@@ -631,9 +625,6 @@ impl Widget for View {
             self.cancel_field();
             ctx.release_pointer();
             ctx.request_paint();
-            return;
-        }
-        if self.handle_timeline_pointer(ctx, event) {
             return;
         }
         let document = self.state.borrow().document.clone();
@@ -973,20 +964,29 @@ impl Widget for View {
                                     } else {
                                         if let Some(click) = value_click {
                                             if click.double_click {
-                                                if let Some(target) = document.node(node)
-                                                    && let Some(spec) =
+                                                if let Some(target) = document.node(node) {
+                                                    if target.template
+                                                        == blueprint_editor::NodeTemplate::Timeline
+                                                    {
+                                                        let mut s = self.state.borrow_mut();
+                                                        s.timeline_edit_requests.push(
+                                                            TimelineEditRequest { context, node },
+                                                        );
+                                                        s.epoch = s.epoch.wrapping_add(1);
+                                                    } else if let Some(spec) =
                                                         BlueprintPaint::inline_value_field(target)
-                                                {
-                                                    self.begin_field_at(
-                                                        FieldLease {
-                                                            context,
-                                                            node,
-                                                            field: spec.field,
-                                                        },
-                                                        spec.value,
-                                                        click.anchor,
-                                                        ctx,
-                                                    );
+                                                    {
+                                                        self.begin_field_at(
+                                                            FieldLease {
+                                                                context,
+                                                                node,
+                                                                field: spec.field,
+                                                            },
+                                                            spec.value,
+                                                            click.anchor,
+                                                            ctx,
+                                                        );
+                                                    }
                                                 }
                                             } else {
                                                 self.last_value_click =

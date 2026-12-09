@@ -312,6 +312,7 @@ impl CellEditor {
             recipe_author_ui: Default::default(),
             material_overlay: Default::default(),
             blueprint_views,
+            blueprint_timeline: blueprint_timeline::BlueprintTimelineDock::new(),
             inspector_host,
             model_hierarchy,
             model_controls: model_controls::ModelControlsDock::new(),

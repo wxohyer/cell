@@ -46,6 +46,8 @@ mod behavior_reuse;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
 mod blueprint_breakpoints;
+#[path = "ui/blueprint_timeline.rs"]
+mod blueprint_timeline;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -339,6 +341,7 @@ pub struct CellEditor {
     recipe_author_ui: render_recipe_author::RecipeAuthorUi,
     material_overlay: material_overlay::MaterialOverlayUi,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
+    blueprint_timeline: blueprint_timeline::BlueprintTimelineDock,
     inspector_host: inspector_host::InspectorHost,
     model_hierarchy: asset_preview::model_hierarchy::ModelHierarchyPanel,
     model_controls: model_controls::ModelControlsDock,

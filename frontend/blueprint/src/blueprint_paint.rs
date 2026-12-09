@@ -365,11 +365,7 @@ impl BlueprintPaint {
         scale: f32,
         label: &str,
     ) {
-        let label = if node.template == NodeTemplate::Timeline {
-            "双击编辑关键帧"
-        } else {
-            label
-        };
+        let label = label;
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
             renderer.draw_rounded_rect(
                 pill,

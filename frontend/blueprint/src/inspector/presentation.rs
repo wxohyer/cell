@@ -352,19 +352,24 @@ impl BlueprintNodeInspector {
                 );
             }
             FieldEditorKind::Action => {
-                let label = if field == Field::FlowAdd {
-                    "添加引脚"
+                let label = match field {
+                    Field::FlowAdd => "添加引脚",
+                    Field::Timeline => "打开时间轴编辑器",
+                    _ => "移除引脚",
+                };
+                let enabled = if field == Field::Timeline {
+                    true
                 } else {
-                    "移除引脚"
+                    editable
                 };
                 updates.patch::<eui::Button>(
                     ui.runtime_mut().scene_mut(),
                     row.id("blueprint-row-action").unwrap(),
                     &key.field,
-                    |w| w.label() != label || w.is_enabled() != editable,
+                    |w| w.label() != label || w.is_enabled() != enabled,
                     |w| {
                         w.set_label(label);
-                        w.set_enabled(editable);
+                        w.set_enabled(enabled);
                     },
                 );
             }

@@ -478,6 +478,44 @@ impl BlueprintViews {
     pub fn take_widget_getter_requests(&self) -> Vec<WidgetGetterRequest> {
         std::mem::take(&mut self.state.borrow_mut().widget_getter_requests)
     }
+    pub fn request_timeline_editor(&self, context: BlueprintEditContext, node: NodeId) {
+        let mut state = self.state.borrow_mut();
+        state
+            .timeline_edit_requests
+            .push(TimelineEditRequest { context, node });
+        state.epoch = state.epoch.wrapping_add(1);
+    }
+    pub fn take_timeline_edit_requests(&self) -> Vec<TimelineEditRequest> {
+        std::mem::take(&mut self.state.borrow_mut().timeline_edit_requests)
+    }
+    /// 获取当前画布中指定 Timeline 节点的实时快照（上下文、标题、序列化定义、是否只读）。
+    pub fn timeline_node_snapshot(
+        &self,
+        graph: crate::blueprint_actions::BlueprintGraphViewKey,
+        node: NodeId,
+    ) -> Option<(BlueprintEditContext, String, String, bool)> {
+        let state = self.state.borrow();
+        let context = state.context.or(state.author_context)?;
+        if context.view_key() != graph {
+            return None;
+        }
+        let target = state.document.as_ref()?.node(node)?;
+        if target.template != blueprint_editor::NodeTemplate::Timeline {
+            return None;
+        }
+        let serialized = blueprint_editor::inspector_schema::field(
+            target,
+            blueprint_editor::inspector_schema::Field::Timeline,
+        )
+        .map(|spec| spec.value)
+        .unwrap_or_default();
+        let read_only = state.read_only
+            || state.busy
+            || state
+                .operation_reason(crate::blueprint_availability::PROPERTY_SET)
+                .is_some();
+        Some((context, target.title.clone(), serialized, read_only))
+    }
     pub fn has_pending_widget_getter_requests(&self) -> bool {
         !self.state.borrow().widget_getter_requests.is_empty()
     }

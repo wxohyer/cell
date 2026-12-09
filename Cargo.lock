@@ -5572,6 +5572,7 @@ dependencies = [
  "editor_ui_shared",
  "eui",
  "eui_components",
+ "input",
  "math",
  "ui_editor",
 ]

@@ -756,9 +756,35 @@ fn timeline_executes_play_update_event_and_finished_in_the_vm() {
     let (mut definition, owner, source) = fixture();
     let mut ids = SequenceIdGenerator::new(98_950_000);
     let mut timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
-    let tl_source = "v2;0.05;0,0,0,0|F:track_0:Alpha:0,0,L;0.05,1,L|E:track_1:MidEvent:0.025";
-    timeline.property = NodeProperty::Text(tl_source.into());
-    timeline.dynamic_pins = blueprint_definition::timeline_signature(tl_source)
+    let tl_def = blueprint_definition::TimelineDefinition {
+        length: 0.05,
+        use_last_keyframe: false,
+        auto_play: false,
+        looping: false,
+        ignore_time_dilation: false,
+        tracks: vec![
+            blueprint_definition::TimelineTrack {
+                id: "track_0".into(),
+                name: "Alpha".into(),
+                kind: blueprint_definition::TimelineTrackKind::Float {
+                    keys: vec![
+                        blueprint_definition::TimelineFloatKey::linear(0.0, 0.0),
+                        blueprint_definition::TimelineFloatKey::linear(0.05, 1.0),
+                    ],
+                },
+            },
+            blueprint_definition::TimelineTrack {
+                id: "track_1".into(),
+                name: "MidEvent".into(),
+                kind: blueprint_definition::TimelineTrackKind::Event {
+                    keys: vec![blueprint_definition::TimelineEventKey { time: 0.025 }],
+                },
+            },
+        ],
+    };
+    let tl_source = tl_def.encode();
+    timeline.property = NodeProperty::Text(tl_source.clone());
+    timeline.dynamic_pins = blueprint_definition::timeline_signature(&tl_source)
         .unwrap()
         .emit()
         .unwrap();

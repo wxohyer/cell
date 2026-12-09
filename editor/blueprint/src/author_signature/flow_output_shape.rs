@@ -288,9 +288,26 @@ mod tests {
         let property = NodeProperty::Text(initial.into());
         let raw = serde_json::json!({ "property": &property });
         let field = "blueprint.timeline";
-        let next_source =
-            "v2;5;0,0,1,0|F:track_0:Alpha:0,0,L;5,1,L|V:track_1:Offset:0,0,L;5,1,C/0,0,L/0,0,L|E:track_2:Hit:2.5";
-        let value = SemanticValue::Text(next_source.into());
+        let next_source = blueprint_definition::TimelineDefinition {
+            length: 5.0,
+            use_last_keyframe: false,
+            auto_play: false,
+            looping: true,
+            ignore_time_dilation: false,
+            tracks: vec![
+                blueprint_definition::TimelineTrack::new_float("track_0", "Alpha", 5.0),
+                blueprint_definition::TimelineTrack::new_vector("track_1", "Offset", 5.0),
+                blueprint_definition::TimelineTrack {
+                    id: "track_2".into(),
+                    name: "Hit".into(),
+                    kind: blueprint_definition::TimelineTrackKind::Event {
+                        keys: vec![blueprint_definition::TimelineEventKey { time: 2.5 }],
+                    },
+                },
+            ],
+        }
+        .encode();
+        let value = SemanticValue::Text(next_source.clone());
         let wire_value = serde_json::to_value(&value).unwrap();
         let compact = serde_json::json!([
             null, null, null, null,

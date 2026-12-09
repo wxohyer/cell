@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fmt::Write;
 
-/// 默认时间轴（v2 紧凑文本格式）：5 秒时长，含一条默认浮点轨 `NewTrack_0`。
-pub const DEFAULT_TIMELINE: &str = "v2;5;0,0,0,0|F:track_0:NewTrack_0:0,0,L;5,1,L";
+/// 默认时间轴：5 秒时长，含一条默认浮点贝塞尔轨 `NewTrack_0`。
+pub const DEFAULT_TIMELINE: &str =
+    "fcurve;5;0,0,0,0|F:track_0:NewTrack_0:0,0,B,A,-1.5,0,C,1.5,0,C;5,1,B,A,3.5,1,C,6.5,1,C";
 
 pub const MAX_TIMELINE_KEYS: usize = 64;
 pub const MAX_TIMELINE_TRACKS: usize = 16;
@@ -108,8 +109,8 @@ impl TimelineHandleType {
 #[serde(rename_all = "snake_case")]
 pub enum TimelineInterpMode {
     Constant,
-    #[default]
     Linear,
+    #[default]
     Bezier,
     Sine,
     Quad,
@@ -192,9 +193,9 @@ impl TimelineInterpMode {
 
     pub fn from_code(code: &str) -> Result<Self, String> {
         match code.trim() {
-            "" | "L" => Ok(Self::Linear),
             "S" => Ok(Self::Constant),
-            "B" | "C" => Ok(Self::Bezier),
+            "L" => Ok(Self::Linear),
+            "B" => Ok(Self::Bezier),
             "SI" => Ok(Self::Sine),
             "Q2" => Ok(Self::Quad),
             "Q3" => Ok(Self::Cubic),
@@ -227,15 +228,6 @@ impl TimelineInterpMode {
                 | Self::Bounce
                 | Self::Elastic
         )
-    }
-
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Linear => Self::Bezier,
-            Self::Bezier => Self::Constant,
-            Self::Constant => Self::Linear,
-            _ => Self::Bezier,
-        }
     }
 }
 
@@ -283,17 +275,13 @@ impl TimelineEasingType {
 
     pub fn from_code(code: &str) -> Result<Self, String> {
         match code.trim() {
-            "" | "A" => Ok(Self::Auto),
+            "A" => Ok(Self::Auto),
             "I" => Ok(Self::EaseIn),
             "O" => Ok(Self::EaseOut),
             "IO" => Ok(Self::EaseInOut),
             _ => Err(format!("未知的缓动类型：{code}")),
         }
     }
-}
-
-fn default_handle() -> [f64; 2] {
-    [0.0, 0.0]
 }
 
 fn default_back_overshoot() -> f64 {
@@ -310,11 +298,9 @@ pub struct TimelineFloatKey {
     pub interp: TimelineInterpMode,
     #[serde(default)]
     pub easing: TimelineEasingType,
-    #[serde(default = "default_handle")]
     pub handle_left: [f64; 2],
     #[serde(default)]
     pub handle_left_type: TimelineHandleType,
-    #[serde(default = "default_handle")]
     pub handle_right: [f64; 2],
     #[serde(default)]
     pub handle_right_type: TimelineHandleType,
@@ -328,35 +314,11 @@ pub struct TimelineFloatKey {
 
 impl TimelineFloatKey {
     pub const fn linear(time: f64, value: f64) -> Self {
-        Self {
-            time,
-            value,
-            interp: TimelineInterpMode::Linear,
-            easing: TimelineEasingType::Auto,
-            handle_left: [time - 0.25, value],
-            handle_left_type: TimelineHandleType::AutoClamped,
-            handle_right: [time + 0.25, value],
-            handle_right_type: TimelineHandleType::AutoClamped,
-            back: DEFAULT_BACK_OVERSHOOT,
-            amplitude: 0.0,
-            period: 0.0,
-        }
+        Self::with_interp(time, value, TimelineInterpMode::Linear)
     }
 
     pub const fn bezier(time: f64, value: f64) -> Self {
-        Self {
-            time,
-            value,
-            interp: TimelineInterpMode::Bezier,
-            easing: TimelineEasingType::Auto,
-            handle_left: [time - 0.25, value],
-            handle_left_type: TimelineHandleType::AutoClamped,
-            handle_right: [time + 0.25, value],
-            handle_right_type: TimelineHandleType::AutoClamped,
-            back: DEFAULT_BACK_OVERSHOOT,
-            amplitude: 0.0,
-            period: 0.0,
-        }
+        Self::with_interp(time, value, TimelineInterpMode::Bezier)
     }
 
     pub const fn with_interp(time: f64, value: f64, interp: TimelineInterpMode) -> Self {
@@ -415,7 +377,6 @@ impl TimelineFloatKey {
             self.handle_left_type = next_type;
         }
 
-        // 限制手柄不跨越关键帧自身时间点（避免曲线时间回折）
         let clamped_t = if is_right {
             target_time.max(self.time)
         } else {
@@ -427,7 +388,6 @@ impl TimelineFloatKey {
             self.handle_left = [clamped_t, target_value];
         }
 
-        // 对齐手柄：反向保持共线，且维持对侧手柄原有长度
         if self.handle_left_type == TimelineHandleType::Aligned
             && self.handle_right_type == TimelineHandleType::Aligned
         {
@@ -465,16 +425,6 @@ impl TimelineFloatKey {
             && self.amplitude == 0.0
             && self.period == 0.0
     }
-
-    fn can_encode_compact(&self) -> bool {
-        matches!(
-            self.interp,
-            TimelineInterpMode::Linear | TimelineInterpMode::Constant
-        ) && self.easing == TimelineEasingType::Auto
-            && self.handle_left_type == TimelineHandleType::AutoClamped
-            && self.handle_right_type == TimelineHandleType::AutoClamped
-            && self.has_default_dynamic_params()
-    }
 }
 
 /// 按 Blender `calchandles_fcurve` 规则重算曲线上所有 Auto / AutoClamped / Vector / Aligned 控制柄。
@@ -489,7 +439,6 @@ pub fn recalculate_handles(keys: &mut [TimelineFloatKey]) {
         let prev = if i > 0 { Some(coords[i - 1]) } else { None };
         let next = if i + 1 < n { Some(coords[i + 1]) } else { None };
 
-        // 1. Auto / AutoClamped 自动切线计算
         let left_auto = matches!(
             key.handle_left_type,
             TimelineHandleType::Auto | TimelineHandleType::AutoClamped
@@ -510,7 +459,6 @@ pub fn recalculate_handles(keys: &mut [TimelineFloatKey]) {
             }
         }
 
-        // 2. Vector 手柄：指向相邻关键帧 1/3 处
         if key.handle_left_type == TimelineHandleType::Vector {
             key.handle_left = if let Some(pr) = prev {
                 [p[0] - (p[0] - pr[0]) / 3.0, p[1] - (p[1] - pr[1]) / 3.0]
@@ -530,7 +478,6 @@ pub fn recalculate_handles(keys: &mut [TimelineFloatKey]) {
             };
         }
 
-        // 3. Aligned 手柄：若刚从其他类型切换而来且不共线，按均值切线对齐
         if key.handle_left_type == TimelineHandleType::Aligned
             && key.handle_right_type == TimelineHandleType::Aligned
         {
@@ -581,7 +528,6 @@ fn compute_auto_handles(
             let hr_dx = dx_r / 3.0;
 
             if clamped {
-                // 极值点或平台处切线置平，防止过冲
                 if dy_l * dy_r <= 0.0 {
                     slope = 0.0;
                 } else {
@@ -889,112 +835,89 @@ impl TimelineDefinition {
         Ok(())
     }
 
-    /// 解析 `v2;...`（兼容旧 3 字段与 Blender 完整字段）或旧版 `v1;...` 格式。
+    /// 解析 `fcurve;...` 格式时间轴数据。
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.len() > MAX_TEXT_BYTES {
             return Err("Timeline 数据超过长度上限".into());
         }
-        let trimmed = text.trim();
-        if let Some(body) = trimmed.strip_prefix("v2;") {
-            let mut sections = body.split('|');
-            let header = sections.next().ok_or("缺少 Timeline 头信息")?;
-            let mut header_parts = header.split(';');
-            let length = header_parts
-                .next()
-                .ok_or("缺少时长")?
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| "时长必须为有效数值")?;
-            let flags_str = header_parts.next().ok_or("缺少标志位")?;
-            let mut flags = flags_str.split(',');
-            let parse_flag = |part: Option<&str>| -> Result<bool, String> {
-                match part.map(str::trim) {
-                    Some("1") => Ok(true),
-                    Some("0") => Ok(false),
-                    _ => Err("Timeline 标志位必须为 0 或 1".into()),
-                }
-            };
-            let use_last_keyframe = parse_flag(flags.next())?;
-            let auto_play = parse_flag(flags.next())?;
-            let looping = parse_flag(flags.next())?;
-            let ignore_time_dilation = parse_flag(flags.next())?;
-            let mut tracks = Vec::new();
-            for section in sections {
-                if section.is_empty() {
-                    continue;
-                }
-                let mut parts = section.splitn(4, ':');
-                let tag = parts.next().ok_or("缺少轨道类型")?;
-                let id = parts.next().ok_or("缺少轨道 ID")?.to_owned();
-                let name = unescape_name(parts.next().ok_or("缺少轨道名称")?)?;
-                let payload = parts.next().unwrap_or("");
-                let kind = match tag {
-                    "F" => TimelineTrackKind::Float {
-                        keys: parse_float_keys(payload)?,
-                    },
-                    "V" => {
-                        let mut curves = payload.split('/');
-                        let x = parse_float_keys(curves.next().unwrap_or(""))?;
-                        let y = parse_float_keys(curves.next().unwrap_or(""))?;
-                        let z = parse_float_keys(curves.next().unwrap_or(""))?;
-                        TimelineTrackKind::Vector { x, y, z }
-                    }
-                    "C" => {
-                        let mut curves = payload.split('/');
-                        let r = parse_float_keys(curves.next().unwrap_or(""))?;
-                        let g = parse_float_keys(curves.next().unwrap_or(""))?;
-                        let b = parse_float_keys(curves.next().unwrap_or(""))?;
-                        let a = parse_float_keys(curves.next().unwrap_or(""))?;
-                        TimelineTrackKind::Color { r, g, b, a }
-                    }
-                    "E" => TimelineTrackKind::Event {
-                        keys: parse_event_keys(payload)?,
-                    },
-                    _ => return Err(format!("未知的轨道类型：{tag}")),
-                };
-                tracks.push(TimelineTrack { id, name, kind });
+        let body = text
+            .trim()
+            .strip_prefix("fcurve;")
+            .ok_or("不支持的 Timeline 格式（需要 fcurve;...）")?;
+        let mut sections = body.split('|');
+        let header = sections.next().ok_or("缺少 Timeline 头信息")?;
+        let mut header_parts = header.split(';');
+        let length = header_parts
+            .next()
+            .ok_or("缺少时长")?
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| "时长必须为有效数值")?;
+        let flags_str = header_parts.next().ok_or("缺少标志位")?;
+        let mut flags = flags_str.split(',');
+        let parse_flag = |part: Option<&str>| -> Result<bool, String> {
+            match part.map(str::trim) {
+                Some("1") => Ok(true),
+                Some("0") => Ok(false),
+                _ => Err("Timeline 标志位必须为 0 或 1".into()),
             }
-            let def = Self {
-                length,
-                use_last_keyframe,
-                auto_play,
-                looping,
-                ignore_time_dilation,
-                tracks,
+        };
+        let use_last_keyframe = parse_flag(flags.next())?;
+        let auto_play = parse_flag(flags.next())?;
+        let looping = parse_flag(flags.next())?;
+        let ignore_time_dilation = parse_flag(flags.next())?;
+        let mut tracks = Vec::new();
+        for section in sections {
+            if section.is_empty() {
+                continue;
+            }
+            let mut parts = section.splitn(4, ':');
+            let tag = parts.next().ok_or("缺少轨道类型")?;
+            let id = parts.next().ok_or("缺少轨道 ID")?.to_owned();
+            let name = unescape_name(parts.next().ok_or("缺少轨道名称")?)?;
+            let payload = parts.next().unwrap_or("");
+            let kind = match tag {
+                "F" => TimelineTrackKind::Float {
+                    keys: parse_float_keys(payload)?,
+                },
+                "V" => {
+                    let mut curves = payload.split('/');
+                    let x = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let y = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let z = parse_float_keys(curves.next().unwrap_or(""))?;
+                    TimelineTrackKind::Vector { x, y, z }
+                }
+                "C" => {
+                    let mut curves = payload.split('/');
+                    let r = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let g = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let b = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let a = parse_float_keys(curves.next().unwrap_or(""))?;
+                    TimelineTrackKind::Color { r, g, b, a }
+                }
+                "E" => TimelineTrackKind::Event {
+                    keys: parse_event_keys(payload)?,
+                },
+                _ => return Err(format!("未知的轨道类型：{tag}")),
             };
-            def.validate()?;
-            return Ok(def);
+            tracks.push(TimelineTrack { id, name, kind });
         }
-        if trimmed.starts_with("v1;") {
-            let legacy = TimelineCurve::parse(trimmed).map_err(str::to_owned)?;
-            let mut keys: Vec<TimelineFloatKey> = legacy
-                .keys()
-                .iter()
-                .map(|k| TimelineFloatKey::linear(k.time, k.value))
-                .collect();
-            recalculate_handles(&mut keys);
-            let def = Self {
-                length: legacy.duration(),
-                use_last_keyframe: false,
-                auto_play: false,
-                looping: legacy.looping(),
-                ignore_time_dilation: false,
-                tracks: vec![TimelineTrack {
-                    id: "track_0".into(),
-                    name: "NewTrack_0".into(),
-                    kind: TimelineTrackKind::Float { keys },
-                }],
-            };
-            def.validate()?;
-            return Ok(def);
-        }
-        Err("不支持的 Timeline 格式（需要 v2;... 或 v1;...）".into())
+        let def = Self {
+            length,
+            use_last_keyframe,
+            auto_play,
+            looping,
+            ignore_time_dilation,
+            tracks,
+        };
+        def.validate()?;
+        Ok(def)
     }
 
-    /// 序列化为紧凑的 `v2;...` 字符串（保留 Blender 控制柄、插值模式与缓动参数）。
+    /// 序列化为 `fcurve;...` 字符串（完整保存 Blender 控制柄、插值模式与缓动参数）。
     pub fn encode(&self) -> String {
         let mut out = format!(
-            "v2;{};{},{},{},{}",
+            "fcurve;{};{},{},{},{}",
             self.length,
             u8::from(self.use_last_keyframe),
             u8::from(self.auto_play),
@@ -1154,67 +1077,46 @@ fn parse_float_keys(payload: &str) -> Result<Vec<TimelineFloatKey>, String> {
         return Ok(Vec::new());
     }
     let mut keys = Vec::new();
-    let mut needs_handle_recalc = false;
     for item in payload.split(';') {
         if item.is_empty() {
             continue;
         }
         let fields: Vec<&str> = item.split(',').collect();
-        if fields.len() < 2 {
-            return Err("关键帧格式无效".into());
+        if fields.len() != 10 && fields.len() != 13 {
+            return Err("关键帧字段数量必须为 10 或 13".into());
         }
-        let time = parse_f64(fields.first().copied(), "关键帧时间无效")?;
-        let value = parse_f64(fields.get(1).copied(), "关键帧值无效")?;
-        let interp = match fields.get(2).copied() {
-            None => TimelineInterpMode::Linear,
-            Some(code) => TimelineInterpMode::from_code(code)?,
-        };
-        if fields.len() <= 3 {
-            needs_handle_recalc = true;
-            keys.push(TimelineFloatKey::with_interp(time, value, interp));
+        let time = parse_f64(Some(fields[0]), "关键帧时间无效")?;
+        let value = parse_f64(Some(fields[1]), "关键帧值无效")?;
+        let interp = TimelineInterpMode::from_code(fields[2])?;
+        let easing = TimelineEasingType::from_code(fields[3])?;
+        let hlx = parse_f64(Some(fields[4]), "左手柄时间无效")?;
+        let hly = parse_f64(Some(fields[5]), "左手柄值无效")?;
+        let hlt = TimelineHandleType::from_code(fields[6])?;
+        let hrx = parse_f64(Some(fields[7]), "右手柄时间无效")?;
+        let hry = parse_f64(Some(fields[8]), "右手柄值无效")?;
+        let hrt = TimelineHandleType::from_code(fields[9])?;
+        let (back, amplitude, period) = if fields.len() == 13 {
+            (
+                parse_f64(Some(fields[10]), "Back 参数无效")?,
+                parse_f64(Some(fields[11]), "Amplitude 参数无效")?,
+                parse_f64(Some(fields[12]), "Period 参数无效")?,
+            )
         } else {
-            if fields.len() < 10 {
-                return Err("关键帧控制柄字段不完整".into());
-            }
-            let easing = TimelineEasingType::from_code(fields[3])?;
-            let hlx = parse_f64(fields.get(4).copied(), "左手柄时间无效")?;
-            let hly = parse_f64(fields.get(5).copied(), "左手柄值无效")?;
-            let hlt = TimelineHandleType::from_code(fields[6])?;
-            let hrx = parse_f64(fields.get(7).copied(), "右手柄时间无效")?;
-            let hry = parse_f64(fields.get(8).copied(), "右手柄值无效")?;
-            let hrt = TimelineHandleType::from_code(fields[9])?;
-            let back = if fields.len() >= 11 {
-                parse_f64(fields.get(10).copied(), "Back 参数无效")?
-            } else {
-                DEFAULT_BACK_OVERSHOOT
-            };
-            let amplitude = if fields.len() >= 12 {
-                parse_f64(fields.get(11).copied(), "Amplitude 参数无效")?
-            } else {
-                0.0
-            };
-            let period = if fields.len() >= 13 {
-                parse_f64(fields.get(12).copied(), "Period 参数无效")?
-            } else {
-                0.0
-            };
-            keys.push(TimelineFloatKey {
-                time,
-                value,
-                interp,
-                easing,
-                handle_left: [hlx, hly],
-                handle_left_type: hlt,
-                handle_right: [hrx, hry],
-                handle_right_type: hrt,
-                back,
-                amplitude,
-                period,
-            });
-        }
-    }
-    if needs_handle_recalc {
-        recalculate_handles(&mut keys);
+            (DEFAULT_BACK_OVERSHOOT, 0.0, 0.0)
+        };
+        keys.push(TimelineFloatKey {
+            time,
+            value,
+            interp,
+            easing,
+            handle_left: [hlx, hly],
+            handle_left_type: hlt,
+            handle_right: [hrx, hry],
+            handle_right_type: hrt,
+            back,
+            amplitude,
+            period,
+        });
     }
     Ok(keys)
 }
@@ -1224,27 +1126,23 @@ fn encode_float_keys(out: &mut String, keys: &[TimelineFloatKey]) {
         if i > 0 {
             out.push(';');
         }
-        if key.can_encode_compact() {
-            write!(out, "{},{},{}", key.time, key.value, key.interp.code()).unwrap();
-        } else {
-            write!(
-                out,
-                "{},{},{},{},{},{},{},{},{},{}",
-                key.time,
-                key.value,
-                key.interp.code(),
-                key.easing.code(),
-                key.handle_left[0],
-                key.handle_left[1],
-                key.handle_left_type.code(),
-                key.handle_right[0],
-                key.handle_right[1],
-                key.handle_right_type.code(),
-            )
-            .unwrap();
-            if !key.has_default_dynamic_params() {
-                write!(out, ",{},{},{}", key.back, key.amplitude, key.period).unwrap();
-            }
+        write!(
+            out,
+            "{},{},{},{},{},{},{},{},{},{}",
+            key.time,
+            key.value,
+            key.interp.code(),
+            key.easing.code(),
+            key.handle_left[0],
+            key.handle_left[1],
+            key.handle_left_type.code(),
+            key.handle_right[0],
+            key.handle_right[1],
+            key.handle_right_type.code(),
+        )
+        .unwrap();
+        if !key.has_default_dynamic_params() {
+            write!(out, ",{},{},{}", key.back, key.amplitude, key.period).unwrap();
         }
     }
 }
@@ -1343,7 +1241,14 @@ pub fn sample_float_keys(keys: &[TimelineFloatKey], seconds: f64) -> f64 {
         TimelineInterpMode::Linear => before.value + (after.value - before.value) * alpha,
         TimelineInterpMode::Bezier => eval_bezier_segment(before, *after, seconds),
         mode => {
-            let eased = eval_easing(mode, before.easing, alpha, before.back, before.amplitude, before.period);
+            let eased = eval_easing(
+                mode,
+                before.easing,
+                alpha,
+                before.back,
+                before.amplitude,
+                before.period,
+            );
             before.value + (after.value - before.value) * eased
         }
     }
@@ -1356,7 +1261,6 @@ fn eval_bezier_segment(before: TimelineFloatKey, after: TimelineFloatKey, t: f64
     let mut p1 = [before.handle_right[0].max(p0[0]), before.handle_right[1]];
     let mut p2 = [after.handle_left[0].min(p3[0]), after.handle_left[1]];
 
-    // Blender 防止控制柄横向重叠导致曲线回折
     let span = p3[0] - p0[0];
     let d1 = p1[0] - p0[0];
     let d2 = p3[0] - p2[0];
@@ -1540,123 +1444,6 @@ pub fn timeline_shape_upper(source: &str) -> Result<SignatureShape, DefinitionEr
     Ok(shape)
 }
 
-// ============================================================================
-// 旧版 v1 单曲线结构（保留用于旧数据解析与兼容测试）
-// ============================================================================
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TimelineKey {
-    pub time: f64,
-    pub value: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TimelineCurve {
-    duration: f64,
-    looping: bool,
-    keys: Box<[TimelineKey]>,
-}
-
-impl TimelineCurve {
-    pub fn new(
-        duration: f64,
-        looping: bool,
-        keys: Vec<TimelineKey>,
-    ) -> Result<Self, &'static str> {
-        if !(0.0 < duration && duration <= MAX_DURATION) {
-            return Err("时长必须大于 0 且不超过 1000000 秒");
-        }
-        if keys.is_empty() || keys.len() > MAX_TIMELINE_KEYS {
-            return Err("关键帧数量必须在 1 到 64 之间");
-        }
-        if keys.iter().any(|key| {
-            !(0.0..=duration).contains(&key.time)
-                || !(-MAX_ABS_VALUE..=MAX_ABS_VALUE).contains(&key.value)
-        }) || keys.windows(2).any(|pair| pair[0].time >= pair[1].time)
-        {
-            return Err("关键帧时间须严格递增且在时间轴内，值须为有限数");
-        }
-        Ok(Self {
-            duration,
-            looping,
-            keys: keys.into_boxed_slice(),
-        })
-    }
-
-    pub fn parse(text: &str) -> Result<Self, &'static str> {
-        if text.len() > MAX_TEXT_BYTES {
-            return Err("Timeline 文本过长");
-        }
-        let mut parts = text.split(';').map(str::trim);
-        if parts.next() != Some("v1") {
-            return Err("格式：v1;时长;clamp 或 loop;时间:值;时间:值");
-        }
-        let number = |s: &str| s.trim().parse::<f64>().map_err(|_| "请输入有效数值");
-        let duration = number(parts.next().ok_or("缺少时长")?)?;
-        let looping = match parts.next() {
-            Some("loop") => true,
-            Some("clamp") => false,
-            _ => return Err("模式只能是 clamp 或 loop"),
-        };
-        let mut keys = Vec::new();
-        for part in parts {
-            if keys.len() == MAX_TIMELINE_KEYS {
-                return Err("关键帧最多 64 个");
-            }
-            let (time, value) = part.split_once(':').ok_or("关键帧格式应为 时间:值")?;
-            keys.push(TimelineKey {
-                time: number(time)?,
-                value: number(value)?,
-            });
-        }
-        Self::new(duration, looping, keys)
-    }
-
-    pub fn encode(&self) -> String {
-        let mut text = format!(
-            "v1;{:e};{}",
-            self.duration,
-            if self.looping { "loop" } else { "clamp" }
-        );
-        for key in &self.keys {
-            write!(text, ";{:e}:{:e}", key.time, key.value).expect("String write");
-        }
-        text
-    }
-
-    pub fn duration(&self) -> f64 {
-        self.duration
-    }
-    pub fn looping(&self) -> bool {
-        self.looping
-    }
-    pub fn keys(&self) -> &[TimelineKey] {
-        &self.keys
-    }
-
-    pub fn sample(&self, seconds: f64) -> Option<f64> {
-        if !seconds.is_finite() {
-            return None;
-        }
-        let t = if self.looping {
-            let phase = seconds.rem_euclid(self.duration);
-            if phase >= self.duration { 0.0 } else { phase }
-        } else {
-            seconds.clamp(0.0, self.duration)
-        };
-        let index = self.keys.partition_point(|key| key.time <= t);
-        if index == 0 {
-            return Some(self.keys[0].value);
-        }
-        let before = self.keys[index - 1];
-        let Some(after) = self.keys.get(index) else {
-            return Some(before.value);
-        };
-        let alpha = (t - before.time) / (after.time - before.time);
-        Some(before.value + (after.value - before.value) * alpha)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1669,35 +1456,10 @@ mod tests {
         assert_eq!(def.tracks.len(), 1);
         assert_eq!(def.tracks[0].id, "track_0");
         assert_eq!(def.tracks[0].name, "NewTrack_0");
-        assert_eq!(def.tracks[0].sample_float(2.5), Some(0.5));
+        assert!((def.tracks[0].sample_float(2.5).unwrap() - 0.5).abs() < 1e-6);
         let encoded = def.encode();
         assert_eq!(encoded, DEFAULT_TIMELINE);
         assert_eq!(TimelineDefinition::parse(&encoded).unwrap(), def);
-    }
-
-    #[test]
-    fn legacy_v1_migrates_cleanly() {
-        let def = TimelineDefinition::parse("v1;2;loop;0:1;2:5").unwrap();
-        assert_eq!(def.length, 2.0);
-        assert!(def.looping);
-        assert_eq!(def.tracks.len(), 1);
-        assert_eq!(def.tracks[0].sample_float(1.0), Some(3.0));
-    }
-
-    #[test]
-    fn legacy_v2_cubic_migrates_to_bezier_with_auto_clamped_handles() {
-        let def = TimelineDefinition::parse("v2;2;0,0,0,0|F:track_0:Smooth:0,0,C;1,1,C;2,0,L")
-            .unwrap();
-        let TimelineTrackKind::Float { keys } = &def.tracks[0].kind else {
-            panic!("expected float track");
-        };
-        assert_eq!(keys[0].interp, TimelineInterpMode::Bezier);
-        assert_eq!(keys[1].handle_left_type, TimelineHandleType::AutoClamped);
-        // 极值点 (1, 1) 的 AutoClamped 手柄应水平且不过冲
-        assert!((keys[1].handle_left[1] - 1.0).abs() < 1e-6);
-        assert!((keys[1].handle_right[1] - 1.0).abs() < 1e-6);
-        let mid = sample_float_keys(keys, 0.5);
-        assert!((0.0..=1.0).contains(&mid));
     }
 
     #[test]
@@ -1747,7 +1509,6 @@ mod tests {
         let encoded = def.encode();
         let reparsed = TimelineDefinition::parse(&encoded).unwrap();
         assert_eq!(reparsed, def);
-        // 采样每个区间中点，确认均为有限数
         for i in 0..all_modes.len() {
             let v = reparsed.tracks[0].sample_float(i as f64 + 0.5).unwrap();
             assert!(v.is_finite(), "mode {:?} sampled non-finite", all_modes[i]);
@@ -1762,13 +1523,11 @@ mod tests {
         ];
         recalculate_handles(&mut keys);
         let baseline = sample_float_keys(&keys, 1.0);
-        // 拖高第一个关键帧的右手柄，中点值应明显抬高
         keys[0].drag_handle(true, 0.8, 2.5);
         assert_eq!(keys[0].handle_right_type, TimelineHandleType::Aligned);
         let raised = sample_float_keys(&keys, 1.0);
         assert!(raised > baseline + 0.3);
 
-        // 设为 Free 后，拖动左手柄不影响右手柄
         keys[0].set_handle_type(TimelineHandleType::Free);
         let right_before = keys[0].handle_right;
         keys[0].drag_handle(false, -0.5, -1.0);
@@ -1806,7 +1565,6 @@ mod tests {
         ];
         recalculate_handles(&mut keys);
         assert_eq!(sample_float_keys(&keys, 0.9), 0.0);
-        // Cubic EaseIn at u=0.5 => 0.125 => 10 + 10 * 0.125 = 11.25
         let mid_cubic = sample_float_keys(&keys, 1.5);
         assert!((mid_cubic - 11.25).abs() < 1e-6);
     }
@@ -1819,19 +1577,5 @@ mod tests {
         def.tracks.pop();
         def.tracks.push(TimelineTrack::new_float("track_0", "Dup", 5.0));
         assert!(def.validate().is_err());
-    }
-
-    #[test]
-    fn legacy_curve_endpoints_interpolation_and_looping() {
-        let curve = TimelineCurve::parse("v1;1;clamp;0:0;1:1").unwrap();
-        assert_eq!(curve.sample(0.75), Some(0.75));
-        assert_eq!(curve.sample(0.25), Some(0.25));
-        assert_eq!(curve.sample(100.0), Some(1.0));
-        assert_eq!(curve.sample(-100.0), Some(0.0));
-        assert_eq!(curve.sample(f64::NAN), None);
-        let looped = TimelineCurve::parse("v1;1;loop;0:2;1:6").unwrap();
-        assert_eq!(looped.sample(1.0), Some(2.0));
-        assert_eq!(looped.sample(-0.5), Some(4.0));
-        assert_eq!(TimelineCurve::parse(&looped.encode()).unwrap(), looped);
     }
 }

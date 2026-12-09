@@ -554,6 +554,7 @@ impl AuthorView {
             layout_hover_point: None,
             hovered_resize_handle: None,
             hovered_align_op: None,
+            hovered_zoom_button: None,
             guides: Vec::new(),
             scroll: 0.,
             keyboard_row: 0,
@@ -1177,6 +1178,163 @@ impl AuthorView {
                 11.0,
                 None,
             );
+        }
+        r.pop_clip();
+    }
+
+    /// 设计画布右下角的悬浮缩放控制条（- / 100% / + / 适应）。
+    pub(super) fn zoom_bar_layout(
+        &self,
+        s: &State,
+    ) -> Option<(Rect, [(ZoomBarButton, Rect); 4])> {
+        if !matches!(self.kind, Kind::Canvas)
+            || s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Design
+            || s.document.is_none()
+        {
+            return None;
+        }
+        let pad_x = 5.0;
+        let pad_y = 3.0;
+        let btn_h = 22.0;
+        let gap = 2.0;
+        let sep_w = 7.0;
+        let minus_w = 24.0;
+        let pct_w = 46.0;
+        let plus_w = 24.0;
+        let fit_w = 36.0;
+        let total_w = pad_x * 2.0 + minus_w + gap + pct_w + gap + plus_w + sep_w + fit_w;
+        let bar_h = btn_h + pad_y * 2.0;
+        let content_min_x = self.bounds.min.x + CANVAS_RULER_SIZE;
+        let content_min_y = self.bounds.min.y + CANVAS_RULER_SIZE;
+        if self.bounds.max.x - content_min_x < total_w + 16.0
+            || self.bounds.max.y - content_min_y < bar_h + 16.0
+        {
+            return None;
+        }
+        let bar_max = Vec2::new(
+            (self.bounds.max.x - 12.0).round(),
+            (self.bounds.max.y - 12.0).round(),
+        );
+        let bar_min = bar_max - Vec2::new(total_w, bar_h);
+        let bar_rect = Rect::from_min_max(bar_min, bar_max);
+        let y = bar_min.y + pad_y;
+        let mut x = bar_min.x + pad_x;
+        let minus_rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + minus_w, y + btn_h));
+        x += minus_w + gap;
+        let pct_rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + pct_w, y + btn_h));
+        x += pct_w + gap;
+        let plus_rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + plus_w, y + btn_h));
+        x += plus_w + sep_w;
+        let fit_rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + fit_w, y + btn_h));
+        Some((
+            bar_rect,
+            [
+                (ZoomBarButton::ZoomOut, minus_rect),
+                (ZoomBarButton::ResetZoom, pct_rect),
+                (ZoomBarButton::ZoomIn, plus_rect),
+                (ZoomBarButton::FitCanvas, fit_rect),
+            ],
+        ))
+    }
+
+    pub(super) fn zoom_bar_contains(&self, s: &State, screen_point: Vec2) -> bool {
+        let Some((bar_rect, _)) = self.zoom_bar_layout(s) else {
+            return false;
+        };
+        screen_point.x >= bar_rect.min.x
+            && screen_point.x <= bar_rect.max.x
+            && screen_point.y >= bar_rect.min.y
+            && screen_point.y <= bar_rect.max.y
+    }
+
+    pub(super) fn hit_zoom_bar(&self, s: &State, screen_point: Vec2) -> Option<ZoomBarButton> {
+        let (bar_rect, buttons) = self.zoom_bar_layout(s)?;
+        if screen_point.x < bar_rect.min.x
+            || screen_point.x > bar_rect.max.x
+            || screen_point.y < bar_rect.min.y
+            || screen_point.y > bar_rect.max.y
+        {
+            return None;
+        }
+        buttons.into_iter().find_map(|(button, rect)| {
+            (screen_point.x >= rect.min.x
+                && screen_point.x <= rect.max.x
+                && screen_point.y >= rect.min.y
+                && screen_point.y <= rect.max.y)
+                .then_some(button)
+        })
+    }
+
+    pub(super) fn render_zoom_bar(&self, r: &mut Renderer, s: &State) {
+        let Some((bar_rect, buttons)) = self.zoom_bar_layout(s) else {
+            return;
+        };
+        let content_clip = Rect::from_min_max(
+            self.bounds.min + canvas_ruler_offset(s.mode),
+            self.bounds.max,
+        );
+        r.push_clip(content_clip);
+        r.draw_rect(
+            bar_rect,
+            Some(Color32::from_rgb(28, 33, 42).with_alpha(238)),
+            Some(StrokeStyle::new(
+                Color32::from_rgb(86, 102, 126).with_alpha(190),
+                1.0,
+            )),
+        );
+        let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(160);
+        let pct_label = format!("{}%", (s.zoom * 100.0).round() as i32);
+        for (button, rect) in buttons {
+            if button == ZoomBarButton::FitCanvas {
+                let sep_x = rect.min.x - 4.0;
+                r.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(sep_x, bar_rect.min.y + 6.0),
+                        Vec2::new(sep_x + 1.0, bar_rect.max.y - 6.0),
+                    ),
+                    Some(sep_color),
+                    None,
+                );
+            }
+            let hovered = self.hovered_zoom_button == Some(button);
+            if hovered {
+                r.draw_rect(
+                    rect,
+                    Some(Color32::from_rgb(86, 157, 255).with_alpha(64)),
+                    Some(StrokeStyle::new(
+                        Color32::from_rgb(86, 157, 255).with_alpha(190),
+                        1.0,
+                    )),
+                );
+            }
+            let label = match button {
+                ZoomBarButton::ZoomOut => "-",
+                ZoomBarButton::ResetZoom => pct_label.as_str(),
+                ZoomBarButton::ZoomIn => "+",
+                ZoomBarButton::FitCanvas => "适应",
+            };
+            let font_size = match button {
+                ZoomBarButton::ZoomOut | ZoomBarButton::ZoomIn => 13.0,
+                ZoomBarButton::ResetZoom | ZoomBarButton::FitCanvas => 11.0,
+            };
+            let layout = r.layout_text_with_font(
+                label,
+                font_size,
+                Vec2::ZERO,
+                None,
+                eui::FontId::default(),
+            );
+            let text_pos = Vec2::new(
+                (rect.min.x + (rect.width() - layout.bounds.width()) * 0.5).round(),
+                (rect.min.y + (rect.height() - layout.bounds.height()) * 0.5).round(),
+            );
+            let text_color = if hovered {
+                Color32::from_rgb(238, 244, 255)
+            } else {
+                Color32::from_rgb(198, 208, 222)
+            };
+            r.draw_text(text_pos, label, text_color, font_size, None);
         }
         r.pop_clip();
     }

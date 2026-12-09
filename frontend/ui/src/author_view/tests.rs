@@ -3860,3 +3860,159 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .is_none()
     );
 }
+
+#[test]
+fn design_canvas_floating_zoom_bar_buttons_hover_and_absorb_padding_clicks() {
+    let (views, mut scene, first) = canvas_fixture();
+    views.set_canvas_size_mode(UiCanvasSizeMode::Fixed {
+        width: 800,
+        height: 600,
+    });
+    views.set_selection(Some(first));
+    views.drain_actions();
+
+    let size = Vec2::new(600., 400.);
+    scene.update(size, UiInput::default());
+
+    let (bar_rect, buttons) = {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let state = views.state.borrow();
+        view.zoom_bar_layout(&state)
+            .expect("设计模式下应显示右下角悬浮缩放条")
+    };
+    let center_of = |target: ZoomBarButton| {
+        let (_, rect) = buttons
+            .iter()
+            .copied()
+            .find(|(b, _)| *b == target)
+            .unwrap();
+        (rect.min + rect.max) * 0.5
+    };
+
+    // 悬停在「+」按钮上应高亮并切换指针光标（0 布局失效）
+    let plus_pos = center_of(ZoomBarButton::ZoomIn);
+    let hover = scene.update(
+        size,
+        UiInput {
+            pointer: Some(eui::PointerState {
+                position: plus_pos,
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        },
+    );
+    assert_eq!(hover.timings.layout_passes, 0);
+    assert_eq!(hover.cursor_icon, Some(eui::CursorIcon::Pointer));
+    assert_eq!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .hovered_zoom_button,
+        Some(ZoomBarButton::ZoomIn)
+    );
+
+    // 点击「+」放大，且不改变选中项、不产出作者编辑动作
+    scene.update(size, pointer(plus_pos, true, false));
+    scene.update(size, pointer(plus_pos, false, true));
+    assert!((views.zoom_factor() - 1.25).abs() < 1e-4);
+    assert_eq!(views.state.borrow().selected, Some(first));
+    assert!(views.drain_actions().is_empty());
+
+    // 点击「-」缩小回 100%
+    let minus_pos = center_of(ZoomBarButton::ZoomOut);
+    scene.update(size, pointer(minus_pos, true, false));
+    scene.update(size, pointer(minus_pos, false, true));
+    assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
+
+    // 点击「适应」使 800×600 画布完整适配 600×400 视口（zoom < 0.7）
+    let fit_pos = center_of(ZoomBarButton::FitCanvas);
+    scene.update(size, pointer(fit_pos, true, false));
+    scene.update(size, pointer(fit_pos, false, true));
+    assert!(views.zoom_factor() < 0.7);
+    assert_eq!(views.state.borrow().selected, Some(first));
+
+    // 点击百分比按钮重置为 100%
+    let reset_pos = center_of(ZoomBarButton::ResetZoom);
+    scene.update(size, pointer(reset_pos, true, false));
+    scene.update(size, pointer(reset_pos, false, true));
+    assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
+
+    // 点击缩放条内部边距不应误取消当前选中控件
+    let pad_pos = Vec2::new(bar_rect.min.x + 1.0, bar_rect.min.y + 1.0);
+    scene.update(size, pointer(pad_pos, true, false));
+    scene.update(size, pointer(pad_pos, false, true));
+    assert_eq!(views.state.borrow().selected, Some(first));
+    assert!(views.drain_actions().is_empty());
+
+    // 切换到预览模式后悬浮缩放条隐藏
+    AuthorView::activate_toolbar(&mut views.state.borrow_mut(), 1);
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .zoom_bar_layout(&views.state.borrow())
+            .is_none()
+    );
+}
+
+#[test]
+fn design_canvas_zoom_keyboard_shortcuts_zoom_fit_and_reset() {
+    let (views, mut scene, _first) = canvas_fixture();
+    views.set_canvas_size_mode(UiCanvasSizeMode::Fixed {
+        width: 800,
+        height: 600,
+    });
+
+    let size = Vec2::new(600., 400.);
+    scene.update(size, UiInput::default());
+    // 先点击画布获取焦点
+    scene.update(size, pointer(Vec2::new(100., 100.), true, false));
+    scene.update(size, pointer(Vec2::new(100., 100.), false, true));
+
+    let send_key = |scene: &mut eui::UiScene, ch: &str, command: bool, control: bool| {
+        scene.update_with_event(
+            size,
+            UiInput::default(),
+            eui::UiEventKind::KeyState {
+                key: input::UiInputKey::Character(ch.into()),
+                pressed: true,
+                repeat: false,
+                modifiers: eui::UiModifiers {
+                    command,
+                    control,
+                    ..Default::default()
+                },
+            },
+        );
+    };
+
+    // 未按 Cmd/Ctrl 时普通字符键不触发缩放
+    send_key(&mut scene, "=", false, false);
+    assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
+
+    // Cmd + = 放大
+    send_key(&mut scene, "=", true, false);
+    assert!((views.zoom_factor() - 1.25).abs() < 1e-4);
+
+    // Ctrl + - 缩小
+    send_key(&mut scene, "-", false, true);
+    assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
+
+    // Cmd + 0 适应画布
+    send_key(&mut scene, "0", true, false);
+    assert!(views.zoom_factor() < 0.7);
+
+    // Cmd + 1 重置 100%
+    send_key(&mut scene, "1", true, false);
+    assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
+
+    // 预览模式下不响应设计画布缩放快捷键
+    AuthorView::activate_toolbar(&mut views.state.borrow_mut(), 1);
+    send_key(&mut scene, "=", true, false);
+    assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
+}

@@ -438,6 +438,7 @@ impl Widget for AuthorView {
                 }
                 if design_mode {
                     self.render_alignment_bar(r, &s);
+                    self.render_zoom_bar(r, &s);
                     self.render_canvas_rulers(r, &s);
                     self.render_context_menu(r, &s);
                 }
@@ -471,6 +472,7 @@ impl Widget for AuthorView {
             self.scroll,
             self.hovered_resize_handle,
             self.hovered_align_op,
+            self.hovered_zoom_button,
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),
@@ -492,6 +494,7 @@ impl Widget for AuthorView {
             self.scroll,
             self.hovered_resize_handle,
             self.hovered_align_op,
+            self.hovered_zoom_button,
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),

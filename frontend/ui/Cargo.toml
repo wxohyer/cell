@@ -19,3 +19,4 @@ ui_editor = { path = "../../editor/ui", features = ["all-widgets"] }
 
 [dev-dependencies]
 blueprint_definition = { workspace = true }
+input = { path = "../../input" }

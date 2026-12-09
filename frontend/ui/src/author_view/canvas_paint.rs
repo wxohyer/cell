@@ -64,6 +64,7 @@ impl AuthorView {
             self.layout_hover_point = None;
             self.hovered_resize_handle = None;
             self.hovered_align_op = None;
+            self.hovered_zoom_button = None;
             self.context_menu = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
@@ -202,6 +203,23 @@ impl AuthorView {
             }
             ctx.release_pointer();
 
+            return;
+        }
+        if matches!(self.kind, Kind::Canvas)
+            && s.mode == UiAuthorMode::Design
+            && self.drag.is_none()
+            && let Some(shortcut) = editor_input::zoom_shortcut(event)
+        {
+            self.context_menu = None;
+            self.marquee = None;
+            let button = match shortcut {
+                editor_input::ZoomShortcut::ZoomIn => ZoomBarButton::ZoomIn,
+                editor_input::ZoomShortcut::ZoomOut => ZoomBarButton::ZoomOut,
+                editor_input::ZoomShortcut::FitCanvas => ZoomBarButton::FitCanvas,
+                editor_input::ZoomShortcut::ResetZoom => ZoomBarButton::ResetZoom,
+            };
+            execute_zoom_bar_button(&mut s, button);
+            ctx.stop_propagation();
             return;
         }
         if editor_input::is_key_event(event) {
@@ -382,6 +400,7 @@ impl AuthorView {
                 ctx.request_paint();
             }
             if self.context_menu.is_some() {
+                self.hovered_zoom_button = None;
                 let next_hover = point.and_then(|pos| self.hit_context_menu(pos));
                 let mut pointer_cursor = false;
                 if let Some(menu) = &mut self.context_menu {
@@ -406,7 +425,17 @@ impl AuthorView {
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
-                let next_handle = if next_align.is_some() {
+                let next_zoom = if next_align.is_some() {
+                    None
+                } else {
+                    point.and_then(|pos| self.hit_zoom_bar(&s, pos))
+                };
+                if self.hovered_zoom_button != next_zoom {
+                    self.hovered_zoom_button = next_zoom;
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
+                let next_handle = if next_align.is_some() || next_zoom.is_some() {
                     None
                 } else {
                     point
@@ -418,7 +447,7 @@ impl AuthorView {
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
-                ctx.set_cursor_icon(if next_align.is_some() {
+                ctx.set_cursor_icon(if next_align.is_some() || next_zoom.is_some() {
                     eui::CursorIcon::Pointer
                 } else {
                     next_handle.map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon)
@@ -433,6 +462,7 @@ impl AuthorView {
             }
             self.hovered_resize_handle = None;
             self.hovered_align_op = None;
+            self.hovered_zoom_button = None;
             self.clear_transient();
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
@@ -523,6 +553,15 @@ impl AuthorView {
                         }
                         if let Some(op) = self.hit_alignment_bar(&s, pointer.position) {
                             apply_align_selection(&mut s, op);
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        if let Some(button) = self.hit_zoom_bar(&s, pointer.position) {
+                            execute_zoom_bar_button(&mut s, button);
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        if self.zoom_bar_contains(&s, pointer.position) {
                             ctx.stop_propagation();
                             return;
                         }

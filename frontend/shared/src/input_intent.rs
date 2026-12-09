@@ -129,6 +129,38 @@ pub fn is_key_event(event: &UiEvent) -> bool {
     matches!(event.kind, UiEventKind::Key(_))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum ZoomShortcut {
+    ZoomIn,
+    ZoomOut,
+    FitCanvas,
+    ResetZoom,
+}
+
+#[allow(dead_code)]
+pub fn zoom_shortcut(event: &UiEvent) -> Option<ZoomShortcut> {
+    let UiEventKind::KeyState {
+        key: input::UiInputKey::Character(ch),
+        pressed: true,
+        modifiers,
+        ..
+    } = &event.kind
+    else {
+        return None;
+    };
+    if !(modifiers.command || modifiers.control) || modifiers.alt {
+        return None;
+    }
+    match ch.as_str() {
+        "=" | "+" => Some(ZoomShortcut::ZoomIn),
+        "-" | "_" => Some(ZoomShortcut::ZoomOut),
+        "0" => Some(ZoomShortcut::FitCanvas),
+        "1" => Some(ZoomShortcut::ResetZoom),
+        _ => None,
+    }
+}
+
 #[allow(dead_code)]
 pub fn is_focus_out(event: &UiEvent) -> bool {
     matches!(

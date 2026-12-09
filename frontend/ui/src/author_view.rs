@@ -563,6 +563,14 @@ pub(super) struct CanvasContextMenu {
     pub(super) hovered_index: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ZoomBarButton {
+    ZoomOut,
+    ResetZoom,
+    ZoomIn,
+    FitCanvas,
+}
+
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
 struct AuthorView {
     id: WidgetId,
@@ -583,6 +591,7 @@ struct AuthorView {
     layout_hover_point: Option<Vec2>,
     hovered_resize_handle: Option<ResizeHandle>,
     hovered_align_op: Option<UiAlignOp>,
+    hovered_zoom_button: Option<ZoomBarButton>,
     guides: Vec<AlignmentGuide>,
 }
 

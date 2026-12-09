@@ -381,6 +381,25 @@ pub(super) fn execute_canvas_context_action(s: &mut State, action: CanvasContext
     }
 }
 
+pub(super) fn execute_zoom_bar_button(s: &mut State, button: ZoomBarButton) {
+    match button {
+        ZoomBarButton::ZoomOut => {
+            let zoom = (s.zoom / 1.25).max(s.zoom.min(0.1));
+            set_view_zoom(s, zoom);
+        }
+        ZoomBarButton::ZoomIn => {
+            let zoom = (s.zoom * 1.25).min(8.0);
+            set_view_zoom(s, zoom);
+        }
+        ZoomBarButton::ResetZoom => {
+            set_view_zoom(s, 1.0);
+        }
+        ZoomBarButton::FitCanvas => {
+            let _ = fit_canvas_state(s);
+        }
+    }
+}
+
 pub(super) fn set_view_zoom(state: &mut State, zoom: f32) {
     state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
     let center = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) * 0.5;

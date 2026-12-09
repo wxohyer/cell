@@ -520,7 +520,9 @@ impl SceneInteraction {
             return false;
         };
         modal.solver.toggle_axis(axis);
-        if let Some(pos) = self.last_pointer
+        if let Some(value) = modal.solver.numeric_value() {
+            modal.candidate = Some(modal.solver.solve_numeric(value));
+        } else if let Some(pos) = self.last_pointer
             && let Ok(candidate) = modal.solver.solve(pos)
         {
             modal.candidate = Some(candidate);
@@ -534,10 +536,52 @@ impl SceneInteraction {
             return false;
         };
         modal.solver.toggle_plane(excluded_axis);
-        if let Some(pos) = self.last_pointer
+        if let Some(value) = modal.solver.numeric_value() {
+            modal.candidate = Some(modal.solver.solve_numeric(value));
+        } else if let Some(pos) = self.last_pointer
             && let Ok(candidate) = modal.solver.solve(pos)
         {
             modal.candidate = Some(candidate);
+        }
+        true
+    }
+
+    /// 模态变换期间输入数字、小数点或负号（Blender 精确数值直输）。
+    pub fn curve_modal_push_numeric(&mut self, ch: char) -> bool {
+        let Some(modal) = &mut self.curve_modal else {
+            return false;
+        };
+        if !modal.solver.push_numeric_char(ch) {
+            return false;
+        }
+        if let Some(value) = modal.solver.numeric_value() {
+            modal.candidate = Some(modal.solver.solve_numeric(value));
+        } else if let Some(pos) = self.last_pointer
+            && let Ok(candidate) = modal.solver.solve(pos)
+        {
+            modal.candidate = Some(candidate);
+        } else {
+            modal.candidate = None;
+        }
+        true
+    }
+
+    /// 模态变换期间按 Backspace 删除最后一位数值字符。
+    pub fn curve_modal_pop_numeric(&mut self) -> bool {
+        let Some(modal) = &mut self.curve_modal else {
+            return false;
+        };
+        if !modal.solver.pop_numeric_char() {
+            return false;
+        }
+        if let Some(value) = modal.solver.numeric_value() {
+            modal.candidate = Some(modal.solver.solve_numeric(value));
+        } else if let Some(pos) = self.last_pointer
+            && let Ok(candidate) = modal.solver.solve(pos)
+        {
+            modal.candidate = Some(candidate);
+        } else {
+            modal.candidate = None;
         }
         true
     }
@@ -937,6 +981,11 @@ impl SceneInteraction {
                 &self.selected_control_points,
             );
             self.mesh.vertices.extend(parameter_mesh.vertices);
+        }
+        if let Some(modal) = &self.curve_modal {
+            self.mesh
+                .vertices
+                .extend(modal.solver.overlay_mesh(self.last_pointer).vertices);
         }
         Ok(())
     }

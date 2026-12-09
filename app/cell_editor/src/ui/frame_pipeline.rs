@@ -158,7 +158,7 @@ impl CellEditor {
             .tick_scene_camera_inertia(&self.declarative, delta_seconds);
         let scene_input = crate::editor_input::scene_frame_input(input);
         self.editor_documents.begin_scene_input();
-        self.handle_scene_curve_shortcuts(input);
+        let scene_curve_keys_consumed = self.handle_scene_curve_shortcuts(input);
         if scene_input.primary_pressed
             && self.editor_area_visible()
             && let Some((project, asset)) = input
@@ -490,6 +490,19 @@ impl CellEditor {
         };
         let mut input_error = None;
         let mut filter = |scene: &mut eui::UiScene, event: &input::UiInputEvent| {
+            if scene_curve_keys_consumed
+                && matches!(
+                    event.kind,
+                    input::UiInputEventKind::Key { .. }
+                        | input::UiInputEventKind::Text { .. }
+                        | input::UiInputEventKind::Command {
+                            command: input::UiInputCommand::Cut,
+                            ..
+                        }
+                )
+            {
+                return true;
+            }
             let Some(view) = blueprint_input_view else {
                 return false;
             };
@@ -524,7 +537,7 @@ impl CellEditor {
             size,
             input,
             prepare_pointer.then_some(&mut prepare),
-            blueprint_input_view.is_some().then_some(&mut filter),
+            (blueprint_input_view.is_some() || scene_curve_keys_consumed).then_some(&mut filter),
         );
         if let Some(error) = input_error {
             self.show_project_message(

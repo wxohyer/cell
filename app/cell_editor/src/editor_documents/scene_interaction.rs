@@ -342,6 +342,24 @@ impl EditorDocuments {
                 preview.interaction.curve_modal_toggle_plane(excluded_axis)
             })
     }
+    pub fn scene_curve_modal_push_numeric(&mut self, ch: char) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.curve_modal_push_numeric(ch)
+            })
+    }
+    pub fn scene_curve_modal_pop_numeric(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.curve_modal_pop_numeric()
+            })
+    }
     pub fn confirm_scene_curve_modal(
         &mut self,
         controller: &mut ProjectController,

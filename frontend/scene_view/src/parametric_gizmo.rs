@@ -595,6 +595,7 @@ impl ParameterGeometry {
             start_pixel,
             start_world_hit,
             constraint: AxisConstraint::None,
+            numeric_input: String::new(),
         })
     }
     /// 仅绘制编辑辅助图形；运行 Line/Tube 由领域管线生成。
@@ -811,6 +812,7 @@ pub struct CurveModalSolver {
     start_pixel: Vec2,
     start_world_hit: V3,
     constraint: AxisConstraint,
+    numeric_input: String,
 }
 
 impl CurveModalSolver {
@@ -823,6 +825,54 @@ impl CurveModalSolver {
     pub fn base_curve(&self) -> &Curve {
         &self.base_curve
     }
+    pub fn numeric_input(&self) -> &str {
+        &self.numeric_input
+    }
+    pub fn numeric_value(&self) -> Option<f64> {
+        if self.numeric_input.is_empty()
+            || self.numeric_input == "-"
+            || self.numeric_input == "."
+            || self.numeric_input == "-."
+        {
+            return None;
+        }
+        self.numeric_input
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    }
+    pub fn push_numeric_char(&mut self, ch: char) -> bool {
+        match ch {
+            '-' => {
+                if self.numeric_input.starts_with('-') {
+                    self.numeric_input.remove(0);
+                } else if self.numeric_input.len() < 16 {
+                    self.numeric_input.insert(0, '-');
+                }
+                true
+            }
+            '.' => {
+                if !self.numeric_input.contains('.') && self.numeric_input.len() < 16 {
+                    self.numeric_input.push('.');
+                    true
+                } else {
+                    false
+                }
+            }
+            c if c.is_ascii_digit() => {
+                if self.numeric_input.len() < 16 {
+                    self.numeric_input.push(c);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+    pub fn pop_numeric_char(&mut self) -> bool {
+        self.numeric_input.pop().is_some()
+    }
     pub fn toggle_axis(&mut self, axis: usize) {
         self.constraint = self.constraint.toggle_axis(axis);
     }
@@ -830,13 +880,75 @@ impl CurveModalSolver {
         self.constraint = self.constraint.toggle_plane(excluded_axis);
     }
     pub fn feedback(&self) -> String {
-        format!(
-            "{}{} · 左键/Enter 确认 · 右键/Esc 取消 · X/Y/Z 轴向锁定",
-            self.op.label(),
-            self.constraint.label()
-        )
+        if !self.numeric_input.is_empty() {
+            let unit = match self.op {
+                CurveModalOp::Grab => "m",
+                CurveModalOp::Rotate | CurveModalOp::Tilt => "°",
+                CurveModalOp::Scale | CurveModalOp::Radius => "×",
+            };
+            format!(
+                "{}{} = {}{} · Enter 确认 · Backspace 退格 · Esc 取消",
+                self.op.label(),
+                self.constraint.label(),
+                self.numeric_input,
+                unit
+            )
+        } else {
+            format!(
+                "{}{} · 拖动或输入数值 · 左键/Enter 确认 · 右键/Esc 取消 · X/Y/Z 轴向锁定",
+                self.op.label(),
+                self.constraint.label()
+            )
+        }
+    }
+    /// 按 Blender 数值直输求解候选曲线（Grab=米，Rotate/Tilt=角度°，Scale/Radius=倍率）。
+    pub fn solve_numeric(&self, value: f64) -> SceneComponentKind {
+        let mut next = self.base_curve.clone();
+        match self.op {
+            CurveModalOp::Grab => {
+                let mut delta = [0.0; 3];
+                match self.constraint {
+                    AxisConstraint::Axis(a) => delta[a] = value,
+                    AxisConstraint::Plane(excluded) => {
+                        delta[if excluded == 0 { 1 } else { 0 }] = value;
+                    }
+                    AxisConstraint::None => delta[0] = value,
+                }
+                next.translate_points(&self.selected, delta);
+            }
+            CurveModalOp::Rotate => {
+                let axis = self.rotation_axis();
+                next.rotate_points(&self.selected, self.pivot_local, axis, value.to_radians());
+            }
+            CurveModalOp::Scale => {
+                let scale = match self.constraint {
+                    AxisConstraint::None => [value, value, value],
+                    AxisConstraint::Axis(a) => {
+                        let mut v = [1.0; 3];
+                        v[a] = value;
+                        v
+                    }
+                    AxisConstraint::Plane(excluded) => {
+                        let mut v = [value; 3];
+                        v[excluded] = 1.0;
+                        v
+                    }
+                };
+                next.scale_points(&self.selected, self.pivot_local, scale);
+            }
+            CurveModalOp::Tilt => {
+                next.adjust_tilt(&self.selected, value.to_radians());
+            }
+            CurveModalOp::Radius => {
+                next.scale_radius(&self.selected, value.max(0.001));
+            }
+        }
+        next.into_component()
     }
     pub fn solve(&self, pixel: Vec2) -> Result<SceneComponentKind, String> {
+        if let Some(value) = self.numeric_value() {
+            return Ok(self.solve_numeric(value));
+        }
         let mut next = self.base_curve.clone();
         match self.op {
             CurveModalOp::Grab => {
@@ -860,17 +972,7 @@ impl CurveModalSolver {
             }
             CurveModalOp::Rotate => {
                 let angle = self.screen_angle_delta(pixel);
-                let axis = match self.constraint {
-                    AxisConstraint::Axis(0) => [1.0, 0.0, 0.0],
-                    AxisConstraint::Axis(1) => [0.0, 1.0, 0.0],
-                    AxisConstraint::Axis(2) => [0.0, 0.0, 1.0],
-                    _ => normalize(
-                        self.geometry
-                            .inverse_linear
-                            .transform_vector(self.geometry.camera.forward),
-                    )
-                    .unwrap_or([0.0, 0.0, 1.0]),
-                };
+                let axis = self.rotation_axis();
                 next.rotate_points(&self.selected, self.pivot_local, axis, angle);
             }
             CurveModalOp::Scale => {
@@ -900,6 +1002,75 @@ impl CurveModalSolver {
             }
         }
         Ok(next.into_component())
+    }
+    /// 绘制 Blender 风格的轴向/平面锁定辅助线与旋转/缩放枢轴连线。
+    pub fn overlay_mesh(&self, cursor: Option<Vec2>) -> GizmoMesh {
+        const AXIS_COLORS: [[f32; 4]; 3] = [
+            [0.92, 0.25, 0.25, 0.85],
+            [0.35, 0.82, 0.28, 0.85],
+            [0.25, 0.55, 0.96, 0.85],
+        ];
+        let mut mesh = GizmoMesh::default();
+        let draw_axis = |mesh: &mut GizmoMesh, axis: usize| {
+            let Some((p0, _)) = self.geometry.project(self.pivot_local) else {
+                return;
+            };
+            let mut unit = [0.0; 3];
+            unit[axis] = 0.05;
+            let p1 = self
+                .geometry
+                .project(add(self.pivot_local, unit))
+                .or_else(|| self.geometry.project(sub(self.pivot_local, unit)))
+                .map(|(p, _)| p);
+            let Some(p1) = p1 else {
+                return;
+            };
+            let delta = p1 - p0;
+            let len = delta.length();
+            if !len.is_finite() || len < 1e-4 {
+                return;
+            }
+            let dir = delta / len;
+            let span = self.geometry.size.x.max(self.geometry.size.y) * 1.5;
+            line(mesh, p0 - dir * span, p0 + dir * span, AXIS_COLORS[axis]);
+        };
+        match self.constraint {
+            AxisConstraint::Axis(a) if a < 3 => draw_axis(&mut mesh, a),
+            AxisConstraint::Plane(excluded) if excluded < 3 => {
+                for axis in 0..3 {
+                    if axis != excluded {
+                        draw_axis(&mut mesh, axis);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if matches!(
+            self.op,
+            CurveModalOp::Rotate
+                | CurveModalOp::Scale
+                | CurveModalOp::Tilt
+                | CurveModalOp::Radius
+        ) {
+            marker(&mut mesh, self.pivot_pixel, 4.5, true, ACTIVE_COLOR);
+            if let Some(cursor) = cursor {
+                line(&mut mesh, self.pivot_pixel, cursor, [0.85, 0.85, 0.85, 0.6]);
+            }
+        }
+        mesh
+    }
+    fn rotation_axis(&self) -> V3 {
+        match self.constraint {
+            AxisConstraint::Axis(0) => [1.0, 0.0, 0.0],
+            AxisConstraint::Axis(1) => [0.0, 1.0, 0.0],
+            AxisConstraint::Axis(2) => [0.0, 0.0, 1.0],
+            _ => normalize(
+                self.geometry
+                    .inverse_linear
+                    .transform_vector(self.geometry.camera.forward),
+            )
+            .unwrap_or([0.0, 0.0, 1.0]),
+        }
     }
     fn screen_angle_delta(&self, pixel: Vec2) -> f64 {
         let a = self.start_pixel - self.pivot_pixel;
@@ -1447,5 +1618,67 @@ mod tests {
         assert!((moved.splines[0].points[0].co[0] - curve.splines[0].points[0].co[0]).abs() > 0.05);
         assert!((moved.splines[0].points[0].co[1] - curve.splines[0].points[0].co[1]).abs() < 1e-6);
         assert!((moved.splines[0].points[0].co[2] - curve.splines[0].points[0].co[2]).abs() < 1e-6);
+        assert!(!solver.overlay_mesh(Some(start + Vec2::new(40., -30.))).vertices.is_empty());
+    }
+
+    #[test]
+    fn curve_modal_numeric_input_supports_grab_rotate_scale_and_negation() {
+        let curve = CurvePreset::Path.default_curve(&mut SystemIdGenerator);
+        let original = curve.clone().into_component();
+        let all: BTreeSet<_> = curve.point_ids().into_iter().collect();
+        let p0 = curve.splines[0].points[0].id;
+        let size = Vec2::new(800., 600.);
+        let geometry = ParameterGeometry::new(&original, Affine3d::IDENTITY, camera(size), size)
+            .unwrap()
+            .with_curve_controls(true);
+        let start = geometry
+            .handle_pixel(ParameterHandle::NurbsPoint(p0))
+            .unwrap();
+
+        // G X 2.5 -> - -> Backspace -> exact -2.0 on X
+        let mut grab = geometry
+            .begin_curve_modal(curve.clone(), CurveModalOp::Grab, all.clone(), start)
+            .unwrap();
+        grab.toggle_axis(0);
+        for ch in ['2', '.', '5', '-'] {
+            assert!(grab.push_numeric_char(ch));
+        }
+        assert_eq!(grab.numeric_input(), "-2.5");
+        assert_eq!(grab.numeric_value(), Some(-2.5));
+        assert!(grab.feedback().contains("-2.5m"));
+        let SceneComponentKind::Curve(moved) = grab.solve(start).unwrap() else {
+            unreachable!()
+        };
+        assert!((moved.splines[0].points[0].co[0] - (curve.splines[0].points[0].co[0] - 2.5)).abs() < 1e-9);
+        assert!((moved.splines[0].points[0].co[1] - curve.splines[0].points[0].co[1]).abs() < 1e-9);
+        assert!(grab.pop_numeric_char());
+        assert_eq!(grab.numeric_input(), "-2.");
+        assert_eq!(grab.numeric_value(), Some(-2.0));
+
+        // R Z 90 -> rotates around Z by 90°
+        let mut rot = geometry
+            .begin_curve_modal(curve.clone(), CurveModalOp::Rotate, all.clone(), start)
+            .unwrap();
+        rot.toggle_axis(2);
+        for ch in ['9', '0'] {
+            assert!(rot.push_numeric_char(ch));
+        }
+        let SceneComponentKind::Curve(rotated) = rot.solve(start).unwrap() else {
+            unreachable!()
+        };
+        // Path starts at [-2, 0, 0]; rotating +90° around Z around pivot [0,0,0] moves it to [0, -2, 0] or [0, 2, 0]
+        assert!(rotated.splines[0].points[0].co[0].abs() < 1e-6);
+        assert!((rotated.splines[0].points[0].co[1].abs() - 2.0).abs() < 1e-6);
+        assert!(!rot.overlay_mesh(Some(start + Vec2::new(20., 20.))).vertices.is_empty());
+
+        // S 2 -> doubles distance from pivot
+        let mut scale = geometry
+            .begin_curve_modal(curve.clone(), CurveModalOp::Scale, all, start)
+            .unwrap();
+        assert!(scale.push_numeric_char('2'));
+        let SceneComponentKind::Curve(scaled) = scale.solve(start).unwrap() else {
+            unreachable!()
+        };
+        assert!((scaled.splines[0].points[0].co[0] - curve.splines[0].points[0].co[0] * 2.0).abs() < 1e-9);
     }
 }

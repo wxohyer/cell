@@ -123,7 +123,7 @@ impl CellEditor {
         opened
     }
 
-    pub(super) fn handle_scene_curve_shortcuts(&mut self, input: &eui::UiInputFrame) {
+    pub(super) fn handle_scene_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
         self.editor_documents
             .set_scene_shift_down(input.modifiers().shift);
         if !self.project_controller.scene_editor_active()
@@ -133,14 +133,14 @@ impl CellEditor {
             || self.preview_error.is_some()
             || self.project_controller.has_pending_author_operation()
         {
-            return;
+            return false;
         }
         let focused = self.declarative.runtime().scene().focused_widget();
         let viewport_allowed = focused.is_none()
             || focused == Some(self.scene_ui.viewport)
             || focused == Some(self.scene_ui.hierarchy);
         if !viewport_allowed {
-            return;
+            return false;
         }
         let viewport_pointer = self
             .editor_documents
@@ -196,8 +196,14 @@ impl CellEditor {
                                 .confirm_scene_curve_modal(&mut self.project_controller)
                             {
                                 self.apply_project_outcome(outcome);
-                                handled_any = true;
                             }
+                            handled_any = true;
+                        }
+                        UiInputKey::Backspace
+                            if self.editor_documents.scene_curve_modal_active() =>
+                        {
+                            self.editor_documents.scene_curve_modal_pop_numeric();
+                            handled_any = true;
                         }
                         UiInputKey::Delete
                             if self.editor_documents.scene_curve_control_mode().is_some()
@@ -246,6 +252,15 @@ impl CellEditor {
                                             .editor_documents
                                             .scene_curve_modal_toggle_axis(axis);
                                     }
+                                } else if !ctrl
+                                    && !mods.alt
+                                    && ch.chars().count() == 1
+                                    && let Some(c) = ch.chars().next()
+                                    && (c.is_ascii_digit() || c == '.' || c == '-')
+                                {
+                                    handled_any |= self
+                                        .editor_documents
+                                        .scene_curve_modal_push_numeric(c);
                                 }
                                 continue;
                             }
@@ -410,6 +425,7 @@ impl CellEditor {
         if handled_any {
             self.refresh_scene_ui();
         }
+        handled_any
     }
 
     pub(super) fn scene_create_action(&mut self, action: &eui::UiAction) -> bool {

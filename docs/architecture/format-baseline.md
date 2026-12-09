@@ -9,6 +9,13 @@
 不是普通打开或 Web 导入的一部分。见[文档分区设计](document-scoped-project-storage.md)、
 [Bootstrap codec](../../db/src/document_storage.rs)和[分页 codec](../../project/src/document_storage_pages.rs)。
 
+### 旧领域迁移接口的退役边界
+
+历史 `ProjectDomainMigration`、`MigrateDomains`、最低 epoch 与旧 opt-in 已退出当前作者接口。
+[历史实现](https://github.com/wxohyer/cell/blob/501b7a09/project/src/domain_migration.rs)只用于追溯。
+这不等于取消当前版本事务恢复、Undo/Redo 或前述 Native v2 → v3 容器转换 API；
+三者分别受 ProjectSession、领域 Adapter 与对应容器版本合同约束。
+
 ### 文档工程的资源导入
 
 资源批量导入复用同一 Bootstrap、HEAD、目录、文档根、索引页和段，正文与附属角色分别进入

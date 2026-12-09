@@ -20,8 +20,7 @@
 通用组件至少定义：默认、悬停、按下、键盘聚焦和禁用状态。输入类组件还应定义空值、
 已填写、校验失败和只读状态。组件必须在高 DPI 下保持可读，并能通过键盘和指针操作。
 
-当前视觉样张见 [`../../../design/foundations/`](../../../design/foundations/README.md) 和
- [`../../../design/components/`](../../../design/components/README.md)。
+当前视觉样张见 [组件视觉稿](../../../design/components/README.md)。
 
 完整 EUI 控件清单和待评审视觉方案见
 [`../../../design/components/eui-widget-system/`](../../../design/components/eui-widget-system/README.md)。

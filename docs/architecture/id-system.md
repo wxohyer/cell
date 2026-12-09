@@ -100,7 +100,7 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 当前 Project 与领域 Adapter 使用统一当前格式，并在提交和重开时验证同一组身份不变量。
 Blueprint 持久连线引用 `BlueprintPinId`，加载后再解析为编辑/运行时索引。
 旧版 `LegacyProjectImporter` 与领域迁移入口已退休；历史决策见
-[领域格式迁移记录](project-domain-migration.md)，不作为当前 API 或客体 SDK 接入入口。
+[旧领域迁移接口的退役边界](format-baseline.md#旧领域迁移接口的退役边界)，不作为当前 API 或客体 SDK 接入入口。
 
 ## 验证要求
 

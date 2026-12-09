@@ -32,14 +32,49 @@ fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
 }
 
 impl CellEditor {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    pub(super) fn automation_write_enabled(&self) -> bool {
+        self.mcp_allow_write
+            || std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1")
+    }
+
+    pub(super) fn apply_global_mcp_preferences(
+        &mut self,
+        preferences: &crate::global_preferences::GlobalPreferences,
+    ) {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        {
+            self.mcp_enabled = preferences.mcp_enabled;
+            self.mcp_allow_write = preferences.mcp_allow_write;
+            if self.mcp_enabled {
+                if self.automation.is_none()
+                    && let Some(wake) = self.automation_wake.clone()
+                {
+                    match crate::automation::Automation::start(wake) {
+                        Ok(server) => self.automation = Some(server),
+                        Err(error) => log::error!("自动化端点启动失败：{}", error.message),
+                    }
+                }
+            } else if let Some(mut server) = self.automation.take() {
+                server.set_accepting_requests(false);
+                drop(server);
+            }
+        }
+        #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+        let _ = preferences;
+    }
+
     pub(super) fn boot_automation(&mut self, wake: eui_winit::HostWaker) {
         self.project_controller
             .set_host_completion_waker(wake.clone());
         #[cfg(all(unix, not(target_arch = "wasm32")))]
-        if self.automation.is_none() {
-            match crate::automation::Automation::start(wake) {
-                Ok(server) => self.automation = Some(server),
-                Err(error) => log::error!("自动化端点启动失败：{}", error.message),
+        {
+            self.automation_wake = Some(wake.clone());
+            if self.mcp_enabled && self.automation.is_none() {
+                match crate::automation::Automation::start(wake) {
+                    Ok(server) => self.automation = Some(server),
+                    Err(error) => log::error!("自动化端点启动失败：{}", error.message),
+                }
             }
         }
         #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
@@ -96,8 +131,7 @@ impl CellEditor {
             };
             let write_access = self.project_controller.has_project_write_access();
             // The endpoint defaults to same-user read access. Write activation is explicit.
-            let writes =
-                std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1");
+            let writes = self.automation_write_enabled();
             let project_scope = self
                 .project_controller
                 .current_project_id()
@@ -227,8 +261,8 @@ impl CellEditor {
             "project":self.project_controller.current_project_id(),
             "session_generation":self.project_controller.automation_generation(),
             "active_view":active,"pending":self.project_controller.has_pending_operation(),
-            "write_enabled":self.project_controller.has_project_write_access() && std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value=="1"),
-            "personal_breakpoint_write_enabled":self.project_controller.current_project_id().is_some() && std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value=="1"),
+            "write_enabled":self.project_controller.has_project_write_access() && self.automation_write_enabled(),
+            "personal_breakpoint_write_enabled":self.project_controller.current_project_id().is_some() && self.automation_write_enabled(),
             "observation_kind":"workbench_view_state",
             "author_state_source":"document.query",
         })

@@ -19,7 +19,7 @@ impl CellEditor {
         let output_bytes = intent.output_bytes();
         // Private reads deliberately require the independent explicit write capability too.
         if !self.project_controller.has_project_write_access()
-            || !std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1")
+            || !self.automation_write_enabled()
         {
             return Err(BridgeError::new(
                 "permission_denied",

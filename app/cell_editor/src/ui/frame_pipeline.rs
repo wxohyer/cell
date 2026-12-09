@@ -600,6 +600,14 @@ impl CellEditor {
                 .request_clipboard_copy(text);
             frame.clipboard_requests.push(request);
         }
+        if let Some(text) = self.global_settings.take_clipboard_text() {
+            let request = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .request_clipboard_copy(text);
+            frame.clipboard_requests.push(request);
+        }
         if self.declarative.runtime().scene().overlay_keyboard_owned()
             && let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()
         {

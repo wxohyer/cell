@@ -334,6 +334,12 @@ pub struct CellEditor {
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation: Option<crate::automation::Automation>,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
+    automation_wake: Option<eui_winit::HostWaker>,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    mcp_enabled: bool,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    mcp_allow_write: bool,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation_editor_ui: automation_editor_ui::EditorUiHost,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,

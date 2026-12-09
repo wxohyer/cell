@@ -10,6 +10,7 @@ enum Category {
     Status,
     Accessibility,
     Render,
+    Mcp,
 }
 
 impl Category {
@@ -20,6 +21,7 @@ impl Category {
             "status" => Some(Self::Status),
             "accessibility" => Some(Self::Accessibility),
             "render" => Some(Self::Render),
+            "mcp" => Some(Self::Mcp),
             _ => None,
         }
     }
@@ -31,6 +33,7 @@ impl Category {
             Self::Status => "status",
             Self::Accessibility => "accessibility",
             Self::Render => "render",
+            Self::Mcp => "mcp",
         }
     }
 
@@ -41,6 +44,7 @@ impl Category {
             Self::Status => "状态栏",
             Self::Accessibility => "辅助功能",
             Self::Render => "渲染",
+            Self::Mcp => "MCP 自动化",
         }
     }
 
@@ -59,6 +63,8 @@ enum Preference {
     SceneRealtime,
     UiOffscreen,
     ModelRayTracing,
+    McpEnabled,
+    McpAllowWrite,
 }
 
 impl Preference {
@@ -70,6 +76,8 @@ impl Preference {
             Self::SceneRealtime => preferences.scene_realtime_rendering,
             Self::UiOffscreen => preferences.ui_offscreen_rendering,
             Self::ModelRayTracing => preferences.model_preview_ray_tracing,
+            Self::McpEnabled => preferences.mcp_enabled,
+            Self::McpAllowWrite => preferences.mcp_allow_write,
         }
     }
 
@@ -81,6 +89,8 @@ impl Preference {
             Self::SceneRealtime => &mut preferences.scene_realtime_rendering,
             Self::UiOffscreen => &mut preferences.ui_offscreen_rendering,
             Self::ModelRayTracing => &mut preferences.model_preview_ray_tracing,
+            Self::McpEnabled => &mut preferences.mcp_enabled,
+            Self::McpAllowWrite => &mut preferences.mcp_allow_write,
         } = checked;
     }
 
@@ -91,6 +101,11 @@ impl Preference {
             }
             Self::ModelRayTracing if !cfg!(feature = "pathtrace") => {
                 Some("当前编辑器构建未启用光线追踪。")
+            }
+            Self::McpEnabled | Self::McpAllowWrite
+                if !cfg!(all(unix, not(target_arch = "wasm32"))) =>
+            {
+                Some("桌面版（macOS / Linux）支持本机 MCP 自动化服务。")
             }
             _ => None,
         }
@@ -128,7 +143,7 @@ impl Setting {
     }
 }
 
-const SETTINGS: [Setting; 6] = [
+const SETTINGS: [Setting; 8] = [
     Setting {
         preference: Preference::Fps,
         key: "fps",
@@ -183,6 +198,24 @@ const SETTINGS: [Setting; 6] = [
         aliases: "model ray tracing pathtrace path tracing render 光线追踪 光线跟踪",
         mode: Some(["常规", "光追"]),
     },
+    Setting {
+        preference: Preference::McpEnabled,
+        key: "mcp-enabled",
+        category: Category::Mcp,
+        title: "启用 MCP 自动化服务",
+        description: "在本机启动 MCP Unix Socket 服务，供 AI 客户端和 cell_editor_cli 连接，立即生效。",
+        aliases: "mcp automation bridge socket cli ai 自动化 服务",
+        mode: Some(["已停用", "已启用"]),
+    },
+    Setting {
+        preference: Preference::McpAllowWrite,
+        key: "mcp-allow-write",
+        category: Category::Mcp,
+        title: "允许 MCP 写入与运行时调试",
+        description: "允许已连接的 MCP 客户端修改项目、触发预览交互并控制运行时调试，立即生效。",
+        aliases: "mcp write debug runtime edit 写入 调试 运行时 权限",
+        mode: Some(["只读", "可写"]),
+    },
 ];
 
 #[derive(Clone, Copy)]
@@ -201,6 +234,15 @@ struct RowIds {
 }
 
 #[derive(Clone, Copy)]
+struct McpInfoIds {
+    visibility: WidgetId,
+    status: WidgetId,
+    endpoint: WidgetId,
+    config: WidgetId,
+    copy: WidgetId,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct GlobalSettingsIds {
     modal: WidgetId,
     search: WidgetId,
@@ -214,6 +256,7 @@ pub(super) struct GlobalSettingsIds {
     message: WidgetId,
     close: WidgetId,
     rows: [RowIds; SETTINGS.len()],
+    mcp_info: McpInfoIds,
 }
 
 impl GlobalSettingsIds {
@@ -246,7 +289,16 @@ impl GlobalSettingsIds {
                     .transpose()?,
             })
         };
-        let [first, second, third, fourth, fifth, sixth] = &SETTINGS;
+        let [
+            first,
+            second,
+            third,
+            fourth,
+            fifth,
+            sixth,
+            seventh,
+            eighth,
+        ] = &SETTINGS;
         Ok(Self {
             modal: id("modal")?,
             search: id("search")?,
@@ -266,7 +318,16 @@ impl GlobalSettingsIds {
                 row(fourth)?,
                 row(fifth)?,
                 row(sixth)?,
+                row(seventh)?,
+                row(eighth)?,
             ],
+            mcp_info: McpInfoIds {
+                visibility: id("mcp-info-visible")?,
+                status: id("mcp-status")?,
+                endpoint: id("mcp-endpoint")?,
+                config: id("mcp-config")?,
+                copy: id("mcp-copy")?,
+            },
         })
     }
 
@@ -292,6 +353,39 @@ impl GlobalSettingsIds {
     }
 }
 
+struct McpRuntimeInfo {
+    running: bool,
+    instance_id: Option<String>,
+    endpoint: String,
+    env_write_forced: bool,
+    config_json: String,
+}
+
+fn mcp_cli_command_path() -> String {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("cell_editor_cli");
+        if sibling.is_file() {
+            return sibling.display().to_string();
+        }
+    }
+    "cell_editor_cli".into()
+}
+
+fn mcp_client_config_json() -> String {
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "cell_editor": {
+                "command": mcp_cli_command_path(),
+                "args": ["mcp"]
+            }
+        }
+    }))
+    .unwrap_or_default()
+}
+
 #[derive(Default)]
 pub(super) struct GlobalSettingsState {
     preferences: GlobalPreferences,
@@ -300,11 +394,16 @@ pub(super) struct GlobalSettingsState {
     query: String,
     startup_restart_preferences: Option<bool>,
     notice: String,
+    pending_clipboard: Option<String>,
 }
 
 impl GlobalSettingsState {
     pub(super) fn record_startup_preferences(&mut self, preferences: &GlobalPreferences) {
         self.startup_restart_preferences = Some(Self::restart_preferences(preferences));
+    }
+
+    pub(super) fn take_clipboard_text(&mut self) -> Option<String> {
+        self.pending_clipboard.take()
     }
 
     fn restart_preferences(preferences: &GlobalPreferences) -> bool {
@@ -328,10 +427,11 @@ impl GlobalSettingsState {
         }
     }
 
-    fn render(&self, ids: GlobalSettingsIds, scene: &mut UiScene) {
+    fn render(&self, ids: GlobalSettingsIds, scene: &mut UiScene, mcp_info: &McpRuntimeInfo) {
         let defaults = GlobalPreferences::default();
         let mut total_modified = 0;
         let mut total_visible = 0;
+        let mut mcp_rows_visible = false;
         for (setting, row) in SETTINGS.iter().zip(ids.rows) {
             let checked = setting.preference.get(&self.preferences);
             let modified = checked != setting.preference.get(&defaults);
@@ -339,6 +439,9 @@ impl GlobalSettingsState {
             total_modified += usize::from(modified);
             let shown = self.shows(setting, modified);
             total_visible += usize::from(shown);
+            if shown && setting.category == Category::Mcp {
+                mcp_rows_visible = true;
+            }
             visible(scene, row.row, shown);
             let marker = if modified {
                 eui::WidgetVisibility::Visible
@@ -361,6 +464,39 @@ impl GlobalSettingsState {
                 };
                 label(scene, id, mode);
             }
+        }
+        let show_mcp_card = cfg!(all(unix, not(target_arch = "wasm32")))
+            && ((!self.filtering() && self.category == Category::Mcp)
+                || (self.filtering() && mcp_rows_visible));
+        visible(scene, ids.mcp_info.visibility, show_mcp_card);
+        if show_mcp_card {
+            let write_mode = if self.preferences.mcp_allow_write {
+                if mcp_info.env_write_forced {
+                    "可写（环境变量同时生效）"
+                } else {
+                    "可写"
+                }
+            } else if mcp_info.env_write_forced {
+                "可写（由 CELL_EDITOR_AUTOMATION_WRITE=1 强制开启）"
+            } else {
+                "只读"
+            };
+            let status_text = if mcp_info.running {
+                let instance = mcp_info.instance_id.as_deref().unwrap_or("-");
+                format!("状态：运行中 · 权限：{write_mode} · 实例：{instance}")
+            } else {
+                format!("状态：未启动 · 权限：{write_mode}")
+            };
+            let endpoint_text = if mcp_info.running {
+                format!("Socket：{}", mcp_info.endpoint)
+            } else {
+                format!("注册目录：{}", mcp_info.endpoint)
+            };
+            label(scene, ids.mcp_info.status, &status_text);
+            label(scene, ids.mcp_info.endpoint, &endpoint_text);
+            update::<Typography>(scene, ids.mcp_info.config, |config| {
+                config.set_text(mcp_info.config_json.as_str());
+            });
         }
         update::<Checkbox>(scene, ids.filter, |filter| {
             filter.set_checked(self.modified_only);
@@ -390,6 +526,8 @@ impl GlobalSettingsState {
             format!("{total_visible} 项设置")
         } else if self.category == Category::Render {
             "控制此设备上编辑器的渲染方式。".into()
+        } else if self.category == Category::Mcp {
+            "配置本机 MCP 自动化服务、写入权限与 AI 客户端连接信息。".into()
         } else {
             "应用于此设备上的所有项目。".into()
         };
@@ -411,6 +549,42 @@ impl GlobalSettingsState {
 }
 
 impl CellEditor {
+    fn mcp_runtime_info(&self) -> McpRuntimeInfo {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        {
+            let (running, instance_id, endpoint) = match &self.automation {
+                Some(server) => {
+                    let instance = server.instance();
+                    (true, Some(instance.instance.clone()), instance.socket.clone())
+                }
+                None => {
+                    let dir = std::env::var("CELL_EDITOR_AUTOMATION_DIR")
+                        .unwrap_or_else(|_| "/tmp/cell-editor-baseline-1-<uid>".into());
+                    (false, None, dir)
+                }
+            };
+            let env_write_forced =
+                std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1");
+            McpRuntimeInfo {
+                running,
+                instance_id,
+                endpoint,
+                env_write_forced,
+                config_json: mcp_client_config_json(),
+            }
+        }
+        #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+        {
+            McpRuntimeInfo {
+                running: false,
+                instance_id: None,
+                endpoint: "仅桌面版可用".into(),
+                env_write_forced: false,
+                config_json: mcp_client_config_json(),
+            }
+        }
+    }
+
     pub(super) fn open_global_settings(&mut self) {
         match GlobalPreferences::load() {
             Ok(preferences) => self.present_global_settings(preferences),
@@ -433,11 +607,12 @@ impl CellEditor {
         };
 
         let ids = self.ids.global_settings;
+        let mcp_info = self.mcp_runtime_info();
         let scene = self.declarative.runtime_mut().scene_mut();
         ids.prepare_rows(scene);
         update::<TextInput>(scene, ids.search, |field| field.set_text_silent(""));
         update::<Modal>(scene, ids.modal, |modal| modal.set_visible(true));
-        state.render(ids, scene);
+        self.global_settings.render(ids, scene, &mcp_info);
         self.reset_global_settings_scroll();
         self.declarative
             .runtime_mut()
@@ -456,6 +631,12 @@ impl CellEditor {
                         modal.set_visible(false);
                     },
                 );
+                return true;
+            }
+            (id, UiActionKind::Activated, _) if id == ids.mcp_info.copy => {
+                self.global_settings.pending_clipboard = Some(mcp_client_config_json());
+                self.global_settings.notice = "已复制 MCP 配置 JSON 到剪贴板".into();
+                self.render_global_settings();
                 return true;
             }
             (id, UiActionKind::Dismissed, _) if id == ids.modal => return true,
@@ -530,6 +711,7 @@ impl CellEditor {
             Ok(preferences) => {
                 self.set_status_fps_visible(preferences.show_status_fps);
                 self.apply_global_rendering_preferences(&preferences);
+                self.apply_global_mcp_preferences(&preferences);
                 self.global_settings.preferences = preferences;
                 self.global_settings.notice = if self.global_settings.restart_pending() {
                     "已保存 · 有更改将在重启后生效"
@@ -561,9 +743,11 @@ impl CellEditor {
     }
 
     fn render_global_settings(&mut self) {
+        let mcp_info = self.mcp_runtime_info();
         self.global_settings.render(
             self.ids.global_settings,
             self.declarative.runtime_mut().scene_mut(),
+            &mcp_info,
         );
     }
 
@@ -689,7 +873,7 @@ mod tests {
         });
         let ids = app.ids.global_settings;
         app.runtime_mut().render(Vec2::new(1440.0, 900.0));
-        assert_eq!(visible_settings(&app).len(), 6);
+        assert_eq!(visible_settings(&app).len(), 8);
 
         let search = |query: &str| {
             UiAction::new(ids.search, UiActionKind::ValueChanged)
@@ -725,6 +909,42 @@ mod tests {
             scene.with_widget(ids.modal, |widget| widget.visibility()),
             Some(eui::WidgetVisibility::Collapsed)
         );
+    }
+
+    #[test]
+    fn global_settings_mcp_category_displays_info_and_copies_config() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences::default());
+        let ids = app.ids.global_settings;
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("mcp".into())),
+                }
+            )
+        ));
+        assert_eq!(visible_settings(&app), ["mcp-enabled", "mcp-allow-write"]);
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        {
+            let scene = app.declarative.runtime().scene();
+            assert_eq!(
+                scene.with_widget(ids.mcp_info.visibility, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
+            );
+            assert!(app.handle_global_settings_action(&UiAction::new(
+                ids.mcp_info.copy,
+                UiActionKind::Activated
+            )));
+            let copied = app
+                .global_settings
+                .take_clipboard_text()
+                .expect("MCP config JSON copied");
+            let parsed: serde_json::Value = serde_json::from_str(&copied).unwrap();
+            assert_eq!(parsed["mcpServers"]["cell_editor"]["args"][0], "mcp");
+        }
     }
 
     #[test]

@@ -15,9 +15,7 @@ impl CellEditor {
         let session_generation = self.project_controller.automation_generation();
         intent.validate_host(project, session_generation)?;
         let readonly = matches!(&intent, BreakpointIntent::List { .. });
-        if !readonly
-            && !std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1")
-        {
+        if !readonly && !self.automation_write_enabled() {
             return Err(BridgeError::new(
                 "permission_denied",
                 "personal breakpoint writes require explicit Host opt-in",

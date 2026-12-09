@@ -239,6 +239,7 @@
                   <TreeNode key="accessibility" label="辅助功能"/>
                 </TreeNode>
                 <TreeNode key="render" label="渲染" icon-ref="cell/editor/view-trace"/>
+                <TreeNode key="mcp" label="MCP 自动化" icon-ref="cell/editor/settings"/>
               </TreeView>
             </Frame></Left>
             <Center><DockPanel class="ce-global-dock">
@@ -399,6 +400,70 @@
                           <Switch slot-cross-align="center" id="global-settings-model-ray-tracing" class="ce-global-switch"/>
                         </HBox>
                       </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-mcp-enabled-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-mcp-enabled-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-mcp-enabled-category-visible"><Label id="global-settings-mcp-enabled-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-mcp-enabled-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-mcp-enabled-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-mcp-enabled-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-mcp-enabled-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Label slot-cross-align="center" id="global-settings-mcp-enabled-mode" class="ce-global-mode"/>
+                          <Switch slot-cross-align="center" id="global-settings-mcp-enabled" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-mcp-allow-write-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-mcp-allow-write-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-mcp-allow-write-category-visible"><Label id="global-settings-mcp-allow-write-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-mcp-allow-write-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-mcp-allow-write-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-mcp-allow-write-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-mcp-allow-write-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Label slot-cross-align="center" id="global-settings-mcp-allow-write-mode" class="ce-global-mode"/>
+                          <Switch slot-cross-align="center" id="global-settings-mcp-allow-write" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-mcp-info-visible" state="collapsed" slot-cross-align="stretch">
+                    <VBox padding="12 0 4 0" spacing="8">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <Frame class="ce-global-mcp-card" slot-cross-align="stretch">
+                        <VBox padding="0" spacing="8">
+                          <HBox padding="0" spacing="8" slot-cross-align="stretch">
+                            <Label slot-cross-align="center" class="ce-global-row-title" text="MCP 客户端配置" slot-grow="1"/>
+                            <Button slot-cross-align="center" slot-height="28px" id="global-settings-mcp-copy" class="ce-global-done" text="复制配置 JSON" icon-ref="cell/actions/copy"/>
+                          </HBox>
+                          <Label id="global-settings-mcp-status" class="ce-global-caption" text=""/>
+                          <Label id="global-settings-mcp-endpoint" class="ce-global-caption" text=""/>
+                          <Typography id="global-settings-mcp-config" class="ce-global-mcp-code" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                      </Frame>
                     </VBox>
                   </Visibility>
                 </VBox>

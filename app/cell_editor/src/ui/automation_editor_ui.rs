@@ -245,7 +245,7 @@ impl CellEditor {
         let inspector = self.blueprint_views.inspector_identity();
         let active_view = None; // Filled from bounded live Scene only at consumption.
         let project_writable = self.project_controller.has_project_write_access();
-        let writes = std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1");
+        let writes = self.automation_write_enabled();
         let project_scope = self
             .project_controller
             .current_project_id()

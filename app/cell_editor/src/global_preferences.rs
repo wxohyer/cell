@@ -15,6 +15,8 @@ pub(crate) struct GlobalPreferences {
     pub scene_realtime_rendering: bool,
     pub ui_offscreen_rendering: bool,
     pub model_preview_ray_tracing: bool,
+    pub mcp_enabled: bool,
+    pub mcp_allow_write: bool,
 }
 
 impl Default for GlobalPreferences {
@@ -26,6 +28,8 @@ impl Default for GlobalPreferences {
             scene_realtime_rendering: false,
             ui_offscreen_rendering: false,
             model_preview_ray_tracing: false,
+            mcp_enabled: true,
+            mcp_allow_write: false,
         }
     }
 }
@@ -39,6 +43,7 @@ impl GlobalPreferences {
             _ => self.ui_offscreen_rendering,
         }
     }
+
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -182,5 +187,23 @@ mod tests {
         assert!(preferences.ui_surface_cache_enabled(Some("unknown")));
         assert!(!preferences.ui_surface_cache_enabled(Some("0")));
         assert!(GlobalPreferences::default().ui_surface_cache_enabled(Some("1")));
+    }
+
+    #[test]
+    fn mcp_preferences_round_trip_independently() {
+        let store = cell_storage::MemoryStorage::default();
+        for mcp_enabled in [false, true] {
+            for mcp_allow_write in [false, true] {
+                let preferences = GlobalPreferences {
+                    mcp_enabled,
+                    mcp_allow_write,
+                    ..Default::default()
+                };
+                preferences.write(&store).unwrap();
+                let saved = GlobalPreferences::read(&store).unwrap();
+                assert_eq!(saved.mcp_enabled, mcp_enabled);
+                assert_eq!(saved.mcp_allow_write, mcp_allow_write);
+            }
+        }
     }
 }

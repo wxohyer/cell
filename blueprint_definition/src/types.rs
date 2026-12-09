@@ -120,6 +120,11 @@ static MATH_PINS: [PinDefinition; 3] = [
     PinDefinition::new("b", "B", PinType::Number, PinDirection::Input),
     PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
 ];
+static MATH_EXPRESSION_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("a", "a", PinType::Number, PinDirection::Input),
+    PinDefinition::new("b", "b", PinType::Number, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
+];
 static PRINT_PINS: [PinDefinition; 8] = [
     PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
     PinDefinition::new("value", "In String", PinType::String, PinDirection::Input),
@@ -290,10 +295,11 @@ pub enum NodeTemplate {
     Sequence,
     WhileLoop,
     Timeline,
+    MathExpression,
 }
 
 impl NodeTemplate {
-    pub const BASIC_ALL: [Self; 29] = [
+    pub const BASIC_ALL: [Self; 30] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -323,9 +329,10 @@ impl NodeTemplate {
         Self::Sequence,
         Self::WhileLoop,
         Self::Timeline,
+        Self::MathExpression,
     ];
 
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 68] = [
         Self::BeginPlay,
         Self::InputEvent,
         Self::FunctionEntry,
@@ -393,6 +400,7 @@ impl NodeTemplate {
         Self::Sequence,
         Self::WhileLoop,
         Self::Timeline,
+        Self::MathExpression,
     ];
     pub fn requires_definition_context(self) -> bool {
         !Self::BASIC_ALL.contains(&self)
@@ -404,6 +412,7 @@ impl NodeTemplate {
         matches!(
             self,
             Self::BeginPlay
+                | Self::MathExpression
                 | Self::SwitchOnInt
                 | Self::SwitchOnString
                 | Self::MultiGate
@@ -472,6 +481,7 @@ impl NodeTemplate {
             Self::Delay => "延迟",
             Self::FormatText => "Format Text",
             Self::Timeline => "Timeline",
+            Self::MathExpression => "Math Expression",
             Self::Append => "Append",
             Self::GetVariable => "读取变量",
             Self::ArrayMake => "创建数组",
@@ -544,6 +554,7 @@ impl NodeTemplate {
             Self::Delay => "等待指定秒数后继续执行",
             Self::FormatText => "使用 {0}、{1}… 格式化文本",
             Self::Timeline => "时间轴曲线：按秒取样；双击节点编辑关键帧",
+            Self::MathExpression => "按数学表达式自动生成输入引脚并求值；双击节点编辑公式",
             Self::Append => "串接两个字符串",
             Self::GetVariable => "读取变量；引用声明与注册的类型签名",
             Self::ArrayMake => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
@@ -644,7 +655,8 @@ impl NodeTemplate {
             | Self::Divide
             | Self::Not
             | Self::Compare
-            | Self::Convert => NodeCategory::Math,
+            | Self::Convert
+            | Self::MathExpression => NodeCategory::Math,
             Self::PrintString
             | Self::Delay
             | Self::FormatText
@@ -678,6 +690,7 @@ impl NodeTemplate {
             Self::Delay => [210.0, 142.0],
             Self::FormatText => [230.0, 170.0],
             Self::Timeline => [240.0, 118.0],
+            Self::MathExpression => [250.0, 136.0],
             Self::Append => [210.0, 142.0],
             _ => [240.0, 152.0],
         }
@@ -713,6 +726,7 @@ impl NodeTemplate {
             Self::Delay => &DELAY_PINS,
             Self::FormatText => &FORMAT_TEXT_PINS,
             Self::Timeline => &TIMELINE_PINS,
+            Self::MathExpression => &MATH_EXPRESSION_PINS,
             Self::Append => &APPEND_PINS,
             Self::Subtract | Self::Divide => &MATH_PINS,
             Self::Compare => &COMPARE_PINS,

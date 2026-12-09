@@ -392,6 +392,50 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             .and_then(|seconds| curve.sample(seconds))
             .map(Value::Float)
             .ok_or_else(|| "Timeline requires a finite numeric time".into()),
+        NodeKind::MathExpression(expr) => {
+            let mut inputs = Vec::with_capacity(expr.inputs().len());
+            for input in expr.inputs() {
+                let raw = machine.read_input(node, &input.name)?;
+                let value = match input.data_type {
+                    blueprint_definition::MathExprType::Number => raw
+                        .as_f64()
+                        .filter(|v| v.is_finite())
+                        .map(blueprint_definition::MathValue::Number)
+                        .ok_or_else(|| {
+                            format!("Math Expression 引脚 {} 需要有限数值", input.name)
+                        })?,
+                    blueprint_definition::MathExprType::Boolean => {
+                        match raw.cast_to(&ValueType::Bool) {
+                            Some(Value::Bool(b)) => blueprint_definition::MathValue::Boolean(b),
+                            _ => {
+                                return Err(format!(
+                                    "Math Expression 引脚 {} 需要布尔值",
+                                    input.name
+                                ));
+                            }
+                        }
+                    }
+                    blueprint_definition::MathExprType::Vector => match raw {
+                        Value::Vector(v) if v.iter().all(|c| c.is_finite()) => {
+                            blueprint_definition::MathValue::Vector(v)
+                        }
+                        _ => {
+                            return Err(format!(
+                                "Math Expression 引脚 {} 需要有限向量",
+                                input.name
+                            ));
+                        }
+                    },
+                };
+                inputs.push(value);
+            }
+            let result = expr.eval_with_values(&inputs, || machine.budget().step())?;
+            Ok(match result {
+                blueprint_definition::MathValue::Number(v) => Value::Float(v),
+                blueprint_definition::MathValue::Boolean(v) => Value::Bool(v),
+                blueprint_definition::MathValue::Vector(v) => Value::Vector(v),
+            })
+        }
         NodeKind::Append => {
             let a = machine.read_input(node, "a")?.to_string_lossy();
             let b = machine.read_input(node, "b")?.to_string_lossy();

@@ -311,6 +311,9 @@ fn signature_fields<'a>(
     let mut result = SignatureRecipe::new();
     match node.property {
         NodeProperty::FlowOutputs(layout) => return flow_output_signature(node.template, layout),
+        NodeProperty::Text(source) if node.template == NodeTemplate::MathExpression => {
+            return math_expression_signature(source);
+        }
         NodeProperty::LibraryCall(property) => {
             result.validate_library(property);
             if property.is_unselected() {
@@ -700,6 +703,13 @@ pub fn flow_output_signature(
     }
     let mut recipe = SignatureRecipe::new();
     recipe.extend(SignatureFragment::FlowOutputs { template, layout });
+    Ok(recipe)
+}
+
+/// 数学表达式的动态输入与输出签名。生成引脚时同步解析并做类型检查。
+pub fn math_expression_signature(source: &str) -> Result<SignatureRecipe<'_>, DefinitionError> {
+    let mut recipe = SignatureRecipe::new();
+    recipe.extend(SignatureFragment::MathExpression { source });
     Ok(recipe)
 }
 

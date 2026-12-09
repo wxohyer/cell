@@ -8,6 +8,7 @@ mod controlled_types;
 mod data;
 mod default_source;
 mod flow_control;
+mod math_expression;
 mod timeline;
 pub mod function_library;
 pub mod work_observation;
@@ -32,6 +33,12 @@ pub use controlled_types::*;
 pub use data::*;
 pub use default_source::*;
 pub use flow_control::*;
+pub use math_expression::{
+    DEFAULT_MATH_EXPRESSION, MATH_EXPRESSION_OUTPUT_PIN_ID, MATH_EXPRESSION_OUTPUT_PIN_LABEL,
+    MAX_MATH_EXPRESSION_BYTES, MAX_MATH_EXPRESSION_DEPTH, MAX_MATH_EXPRESSION_INPUTS,
+    MAX_MATH_EXPRESSION_NODES, MAX_MATH_IDENTIFIER_BYTES, MathExprInput, MathExprType,
+    MathExpression, MathValue, math_expression_shape_upper,
+};
 pub use timeline::{DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, TimelineCurve, TimelineKey};
 pub use function_library::{HostContextObjectKind, HostContextSpec};
 pub use host_input::*;

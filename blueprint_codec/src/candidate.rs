@@ -166,6 +166,7 @@ pub(crate) fn measure(
                 | NodeKindData::ConsoleLog { .. }
                 | NodeKindData::PrintString
                 | NodeKindData::Timeline { .. }
+                | NodeKindData::MathExpression { .. }
                 | NodeKindData::Append
                 | NodeKindData::Output { .. } => 0,
             };

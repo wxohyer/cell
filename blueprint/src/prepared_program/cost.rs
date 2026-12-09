@@ -127,6 +127,13 @@ fn graph_cost(
             NodeKind::Timeline(curve) => {
                 budget.rows::<blueprint_definition::TimelineKey>(curve.keys().len(), 0)?
             }
+            NodeKind::MathExpression(expr) => {
+                budget.rows::<blueprint_definition::MathExprInput>(
+                    expr.inputs().len(),
+                    expr.source().len(),
+                )?;
+                budget.rows::<u64>(expr.node_count(), 0)?;
+            }
             NodeKind::SubGraph { graph, .. } => {
                 budget.rows::<Arc<Graph>>(1, 0)?;
                 graph_cost(program, graph, budget, seen, count, nodes, pins, depth + 1)?

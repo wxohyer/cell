@@ -177,6 +177,7 @@ pub enum NodeKind {
     },
     Append,
     Timeline(std::sync::Arc<blueprint_definition::TimelineCurve>),
+    MathExpression(std::sync::Arc<blueprint_definition::MathExpression>),
     SubGraph {
         graph: Arc<Graph>,
         entry: NodeId,
@@ -442,6 +443,26 @@ impl Node {
                 input_types.insert("time".into(), ValueType::Float);
                 output_types.insert("out".into(), ValueType::Float);
                 vec!["out".into()]
+            }
+            NodeKind::MathExpression(expr) => {
+                for input in expr.inputs() {
+                    let ty = match input.data_type {
+                        blueprint_definition::MathExprType::Number => ValueType::Float,
+                        blueprint_definition::MathExprType::Boolean => ValueType::Bool,
+                        blueprint_definition::MathExprType::Vector => ValueType::Vector,
+                    };
+                    input_types.insert(input.name.clone(), ty);
+                }
+                let out_ty = match expr.output_type() {
+                    blueprint_definition::MathExprType::Number => ValueType::Float,
+                    blueprint_definition::MathExprType::Boolean => ValueType::Bool,
+                    blueprint_definition::MathExprType::Vector => ValueType::Vector,
+                };
+                output_types.insert(
+                    blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_ID.into(),
+                    out_ty,
+                );
+                vec![blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_ID.into()]
             }
             NodeKind::Append => {
                 input_types.insert("a".into(), ValueType::Str);

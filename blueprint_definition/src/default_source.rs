@@ -245,6 +245,7 @@ pub fn default_property_source(template: NodeTemplate) -> NodePropertyRef<'stati
         NodeTemplate::PrintString => NodePropertyRef::PrintString(default_print_string_source()),
         NodeTemplate::FormatText => NodePropertyRef::Text("Value: {0}"),
         NodeTemplate::Timeline => NodePropertyRef::Text(crate::DEFAULT_TIMELINE),
+        NodeTemplate::MathExpression => NodePropertyRef::Text(crate::DEFAULT_MATH_EXPRESSION),
         NodeTemplate::Delay => NodePropertyRef::Duration(0.2),
         NodeTemplate::GetVariable | NodeTemplate::SetVariable => NodePropertyRef::Variable(None),
         NodeTemplate::GetLocal | NodeTemplate::SetLocal => NodePropertyRef::Local(None),
@@ -341,7 +342,7 @@ impl NodeData {
             (
                 crate::signature::declared_pin_layout_recipe(template, 1, id)
                     .expect("declared default pin layout"),
-                template.has_editable_flow_outputs(),
+                template.has_editable_flow_outputs() || template == NodeTemplate::MathExpression,
             )
         };
         DefaultNodeSource {

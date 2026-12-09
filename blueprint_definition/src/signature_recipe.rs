@@ -507,6 +507,9 @@ pub(crate) enum SignatureFragment<'a> {
         template: NodeTemplate,
         layout: &'a FlowOutputLayout,
     },
+    MathExpression {
+        source: &'a str,
+    },
 }
 impl<'a> From<SignaturePin<'a>> for SignatureFragment<'a> {
     fn from(v: SignaturePin<'a>) -> Self {
@@ -723,6 +726,9 @@ impl<'a> SignatureRecipe<'a> {
                         layout.has_default,
                     )?)?;
                 }
+                MathExpression { source } => {
+                    shape.add(math_expression_shape_upper(source)?)?;
+                }
                 LibraryErrors => {
                     shape.add_pin(PinDirection::Output, 6, "业务失败".len())?;
                     for label in ["错误代码", "错误消息", "错误字段"] {
@@ -874,6 +880,26 @@ impl<'a> SignatureRecipe<'a> {
                             None,
                         ));
                     }
+                }
+                MathExpression { source } => {
+                    let parsed = crate::MathExpression::parse(source)
+                        .map_err(DefinitionError::InvalidDeclaration)?;
+                    for input in parsed.inputs() {
+                        push(recipe_pin(
+                            input.name.as_str(),
+                            input.name.as_str(),
+                            input.data_type.pin_type(),
+                            PinDirection::Input,
+                            None,
+                        ));
+                    }
+                    push(recipe_pin(
+                        MATH_EXPRESSION_OUTPUT_PIN_ID,
+                        MATH_EXPRESSION_OUTPUT_PIN_LABEL,
+                        parsed.output_type().pin_type(),
+                        PinDirection::Output,
+                        None,
+                    ));
                 }
                 LibraryErrors => {
                     push(recipe_pin(

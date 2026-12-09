@@ -829,3 +829,37 @@ fn timeline_curve_survives_runtime_package_roundtrip() {
     assert_eq!(curve.as_ref(), &timeline);
     assert_eq!(curve.sample(2.5), Some(2.0));
 }
+
+#[test]
+fn math_expression_survives_runtime_package_roundtrip_and_executes() {
+    let mut program = fixture();
+    let graph = Arc::make_mut(program.graphs.values_mut().next().unwrap());
+    let expr = def::MathExpression::parse("(1 + x) * 2 + y").unwrap();
+    graph.add_node(Node::new(
+        "math",
+        NodeKind::MathExpression(Arc::new(expr.clone())),
+    ));
+    graph.add_node(Node::new(
+        "x_val",
+        NodeKind::Const {
+            value: Value::Float(3.0),
+        },
+    ));
+    graph.add_node(Node::new(
+        "y_val",
+        NodeKind::Const {
+            value: Value::Float(4.5),
+        },
+    ));
+    graph.connect("x_val", "out", "math", "x").unwrap();
+    graph.connect("y_val", "out", "math", "y").unwrap();
+    graph.connect("math", "result", "print", "in").unwrap();
+    let decoded = roundtrip(&program);
+    let restored_graph = decoded.graphs.values().next().unwrap();
+    let NodeKind::MathExpression(restored) = &restored_graph.nodes["math"].kind else {
+        panic!("MathExpression package kind lost");
+    };
+    assert_eq!(restored.as_ref(), &expr);
+    assert_eq!(run(&program), run(&decoded));
+    assert_eq!(run(&decoded), ["12.5"]);
+}

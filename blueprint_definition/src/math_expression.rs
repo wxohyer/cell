@@ -1,0 +1,1696 @@
+//! 数学表达式节点的有界词法分析、语法解析、静态类型推导与纯求值内核。
+//! 供蓝图定义校验、编辑器动态引脚签名、编译器与运行时共享。
+
+use crate::{DefinitionError, PinDefinition, PinDirection, PinType, SignatureShape};
+
+/// 新建数学表达式节点的默认表达式文本。
+pub const DEFAULT_MATH_EXPRESSION: &str = "a + b";
+/// 单个数学表达式允许的最大 UTF-8 字节数。
+pub const MAX_MATH_EXPRESSION_BYTES: usize = 1024;
+/// 单个数学表达式允许的最大动态输入引脚数量。
+pub const MAX_MATH_EXPRESSION_INPUTS: usize = 32;
+/// 单个数学表达式允许的最大语法树节点数量。
+pub const MAX_MATH_EXPRESSION_NODES: usize = 256;
+/// 单个数学表达式允许的最大递归嵌套深度。
+pub const MAX_MATH_EXPRESSION_DEPTH: usize = 32;
+/// 单个变量标识符允许的最大字节数。
+pub const MAX_MATH_IDENTIFIER_BYTES: usize = 64;
+/// 数学表达式节点的固定输出引脚 ID。
+pub const MATH_EXPRESSION_OUTPUT_PIN_ID: &str = "result";
+/// 数学表达式节点的固定输出引脚标签。
+pub const MATH_EXPRESSION_OUTPUT_PIN_LABEL: &str = "结果";
+
+/// 数学表达式支持的数据类型（与蓝图 `PinType` 精确对应）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MathExprType {
+    Number,
+    Boolean,
+    Vector,
+}
+
+impl MathExprType {
+    pub const fn pin_type(self) -> PinType {
+        match self {
+            Self::Number => PinType::Number,
+            Self::Boolean => PinType::Boolean,
+            Self::Vector => PinType::Vector,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Number => "数值",
+            Self::Boolean => "布尔",
+            Self::Vector => "向量",
+        }
+    }
+}
+
+/// 数学表达式推导出的动态输入变量引脚描述。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MathExprInput {
+    pub name: String,
+    pub data_type: MathExprType,
+}
+
+/// 数学表达式求值阶段的运行时值。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MathValue {
+    Number(f64),
+    Boolean(bool),
+    Vector([f64; 3]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnaryOp {
+    Neg,
+    Pos,
+    Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Pow,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
+    Xor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuiltinFunc {
+    // 单参数值函数
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Sind,
+    Cosd,
+    Tand,
+    DegToRad,
+    RadToDeg,
+    Abs,
+    Floor,
+    Ceil,
+    Round,
+    Trunc,
+    Frac,
+    Sign,
+    Square,
+    Sqrt,
+    Exp,
+    Ln,
+    Log10,
+    Log2,
+    Saturate,
+    // 双参数值函数
+    Min,
+    Max,
+    Pow,
+    Atan2,
+    Fmod,
+    // 三参数值函数
+    Clamp,
+    Lerp,
+    // 条件选择
+    Select,
+    // 向量函数
+    Vector,
+    Dot,
+    Cross,
+    Length,
+    Distance,
+    Normalize,
+    GetX,
+    GetY,
+    GetZ,
+}
+
+impl BuiltinFunc {
+    fn lookup(name: &str) -> Option<Self> {
+        let lower = name.to_ascii_lowercase();
+        Some(match lower.as_str() {
+            "sin" => Self::Sin,
+            "cos" => Self::Cos,
+            "tan" => Self::Tan,
+            "asin" | "arcsin" => Self::Asin,
+            "acos" | "arccos" => Self::Acos,
+            "atan" | "arctan" => Self::Atan,
+            "sind" => Self::Sind,
+            "cosd" => Self::Cosd,
+            "tand" => Self::Tand,
+            "d2r" | "radians" => Self::DegToRad,
+            "r2d" | "degrees" => Self::RadToDeg,
+            "abs" => Self::Abs,
+            "floor" => Self::Floor,
+            "ceil" | "fceil" => Self::Ceil,
+            "round" => Self::Round,
+            "trunc" => Self::Trunc,
+            "frac" => Self::Frac,
+            "sign" => Self::Sign,
+            "square" => Self::Square,
+            "sqrt" => Self::Sqrt,
+            "exp" => Self::Exp,
+            "ln" | "loge" => Self::Ln,
+            "log10" => Self::Log10,
+            "log2" => Self::Log2,
+            "saturate" => Self::Saturate,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            "pow" | "power" => Self::Pow,
+            "atan2" => Self::Atan2,
+            "fmod" | "mod" => Self::Fmod,
+            "clamp" => Self::Clamp,
+            "lerp" => Self::Lerp,
+            "select" => Self::Select,
+            "vector" | "vec" | "vect" => Self::Vector,
+            "dot" => Self::Dot,
+            "cross" => Self::Cross,
+            "length" | "vsize" => Self::Length,
+            "distance" => Self::Distance,
+            "normalize" => Self::Normalize,
+            "getx" => Self::GetX,
+            "gety" => Self::GetY,
+            "getz" => Self::GetZ,
+            _ => return None,
+        })
+    }
+
+    const fn arity(self) -> usize {
+        match self {
+            Self::Sin
+            | Self::Cos
+            | Self::Tan
+            | Self::Asin
+            | Self::Acos
+            | Self::Atan
+            | Self::Sind
+            | Self::Cosd
+            | Self::Tand
+            | Self::DegToRad
+            | Self::RadToDeg
+            | Self::Abs
+            | Self::Floor
+            | Self::Ceil
+            | Self::Round
+            | Self::Trunc
+            | Self::Frac
+            | Self::Sign
+            | Self::Square
+            | Self::Sqrt
+            | Self::Exp
+            | Self::Ln
+            | Self::Log10
+            | Self::Log2
+            | Self::Saturate
+            | Self::Length
+            | Self::Normalize
+            | Self::GetX
+            | Self::GetY
+            | Self::GetZ => 1,
+            Self::Min
+            | Self::Max
+            | Self::Pow
+            | Self::Atan2
+            | Self::Fmod
+            | Self::Dot
+            | Self::Cross
+            | Self::Distance => 2,
+            Self::Clamp | Self::Lerp | Self::Select | Self::Vector => 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum ExprNode {
+    Number(f64),
+    Bool(bool),
+    Input(usize),
+    Unary {
+        op: UnaryOp,
+        operand: usize,
+    },
+    Binary {
+        op: BinaryOp,
+        lhs: usize,
+        rhs: usize,
+    },
+    Call1 {
+        func: BuiltinFunc,
+        arg0: usize,
+    },
+    Call2 {
+        func: BuiltinFunc,
+        arg0: usize,
+        arg1: usize,
+    },
+    Call3 {
+        func: BuiltinFunc,
+        arg0: usize,
+        arg1: usize,
+        arg2: usize,
+    },
+}
+
+/// 已校验且类型完备的数学表达式。
+#[derive(Clone, Debug, PartialEq)]
+pub struct MathExpression {
+    source: String,
+    inputs: Box<[MathExprInput]>,
+    output_type: MathExprType,
+    nodes: Box<[ExprNode]>,
+    root: usize,
+}
+
+impl MathExpression {
+    /// 解析并静态检查数学表达式，同时推导所有动态输入引脚与输出引脚类型。
+    pub fn parse(source: &str) -> Result<Self, String> {
+        if source.len() > MAX_MATH_EXPRESSION_BYTES {
+            return Err(format!(
+                "数学表达式过长，最多允许 {MAX_MATH_EXPRESSION_BYTES} 字节"
+            ));
+        }
+        let trimmed = source.trim();
+        if trimmed.is_empty() {
+            return Err("数学表达式不能为空".into());
+        }
+        let tokens = tokenize(trimmed)?;
+        let mut parser = Parser {
+            tokens: &tokens,
+            pos: 0,
+            nodes: Vec::new(),
+            input_names: Vec::new(),
+        };
+        let root = parser.parse_or(0)?;
+        if parser.pos != parser.tokens.len() {
+            return Err(format!(
+                "数学表达式存在多余符号：{}",
+                parser.tokens[parser.pos].describe()
+            ));
+        }
+        let mut checker = TypeChecker {
+            nodes: &parser.nodes,
+            input_names: &parser.input_names,
+            input_types: vec![None; parser.input_names.len()],
+        };
+        let root_ty = checker.infer(root)?;
+        let output_type = root_ty.unwrap_or(MathExprType::Number);
+        let input_types = checker.input_types;
+        let inputs = parser
+            .input_names
+            .into_iter()
+            .zip(input_types)
+            .map(|(name, ty)| MathExprInput {
+                name,
+                data_type: ty.unwrap_or(MathExprType::Number),
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Ok(Self {
+            source: source.to_owned(),
+            inputs,
+            output_type,
+            nodes: parser.nodes.into_boxed_slice(),
+            root,
+        })
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn inputs(&self) -> &[MathExprInput] {
+        &self.inputs
+    }
+
+    pub fn output_type(&self) -> MathExprType {
+        self.output_type
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// 生成对应的蓝图动态引脚签名（所有推导输入引脚 + 唯一输出引脚 `result`）。
+    pub fn pin_definitions(&self) -> Vec<PinDefinition> {
+        let mut pins = Vec::with_capacity(self.inputs.len() + 1);
+        for input in &self.inputs {
+            pins.push(PinDefinition {
+                id: std::borrow::Cow::Owned(input.name.clone()),
+                label: std::borrow::Cow::Owned(input.name.clone()),
+                data_type: input.data_type.pin_type(),
+                direction: PinDirection::Input,
+                port: None,
+            });
+        }
+        pins.push(PinDefinition {
+            id: std::borrow::Cow::Borrowed(MATH_EXPRESSION_OUTPUT_PIN_ID),
+            label: std::borrow::Cow::Borrowed(MATH_EXPRESSION_OUTPUT_PIN_LABEL),
+            data_type: self.output_type.pin_type(),
+            direction: PinDirection::Output,
+            port: None,
+        });
+        pins
+    }
+
+    /// 使用按 `self.inputs()` 顺序预读取好的值切片进行纯求值。
+    pub fn eval_with_values(
+        &self,
+        input_values: &[MathValue],
+        mut step: impl FnMut() -> Result<(), String>,
+    ) -> Result<MathValue, String> {
+        if input_values.len() != self.inputs.len() {
+            return Err(format!(
+                "数学表达式输入参数数量不匹配：需要 {} 个，实际 {} 个",
+                self.inputs.len(),
+                input_values.len()
+            ));
+        }
+        self.eval_node(self.root, input_values, &mut step)
+    }
+
+    /// 纯求值执行。每次节点求值前调用 `step` 以受运行时预算约束。
+    pub fn eval(
+        &self,
+        mut read_input: impl FnMut(&str, MathExprType) -> Result<MathValue, String>,
+        step: impl FnMut() -> Result<(), String>,
+    ) -> Result<MathValue, String> {
+        let mut input_values = Vec::with_capacity(self.inputs.len());
+        for input in &self.inputs {
+            input_values.push(read_input(&input.name, input.data_type)?);
+        }
+        self.eval_with_values(&input_values, step)
+    }
+
+    fn eval_node(
+        &self,
+        index: usize,
+        inputs: &[MathValue],
+        step: &mut impl FnMut() -> Result<(), String>,
+    ) -> Result<MathValue, String> {
+        step()?;
+        match self.nodes[index] {
+            ExprNode::Number(n) => Ok(MathValue::Number(n)),
+            ExprNode::Bool(b) => Ok(MathValue::Boolean(b)),
+            ExprNode::Input(slot) => Ok(inputs[slot]),
+            ExprNode::Unary { op, operand } => {
+                let value = self.eval_node(operand, inputs, step)?;
+                match (op, value) {
+                    (UnaryOp::Pos, MathValue::Number(v)) => Ok(MathValue::Number(v)),
+                    (UnaryOp::Pos, MathValue::Vector(v)) => Ok(MathValue::Vector(v)),
+                    (UnaryOp::Neg, MathValue::Number(v)) => checked_num(-v),
+                    (UnaryOp::Neg, MathValue::Vector(v)) => checked_vec([-v[0], -v[1], -v[2]]),
+                    (UnaryOp::Not, MathValue::Boolean(b)) => Ok(MathValue::Boolean(!b)),
+                    _ => Err("数学表达式一元运算类型不匹配".into()),
+                }
+            }
+            ExprNode::Binary { op, lhs, rhs } => {
+                // 逻辑与/或支持短路求值，避免无意义计算或除零。
+                if op == BinaryOp::And {
+                    let MathValue::Boolean(left) = self.eval_node(lhs, inputs, step)? else {
+                        return Err("&& 左侧需要布尔值".into());
+                    };
+                    if !left {
+                        return Ok(MathValue::Boolean(false));
+                    }
+                    let MathValue::Boolean(right) = self.eval_node(rhs, inputs, step)? else {
+                        return Err("&& 右侧需要布尔值".into());
+                    };
+                    return Ok(MathValue::Boolean(right));
+                }
+                if op == BinaryOp::Or {
+                    let MathValue::Boolean(left) = self.eval_node(lhs, inputs, step)? else {
+                        return Err("|| 左侧需要布尔值".into());
+                    };
+                    if left {
+                        return Ok(MathValue::Boolean(true));
+                    }
+                    let MathValue::Boolean(right) = self.eval_node(rhs, inputs, step)? else {
+                        return Err("|| 右侧需要布尔值".into());
+                    };
+                    return Ok(MathValue::Boolean(right));
+                }
+                let left = self.eval_node(lhs, inputs, step)?;
+                let right = self.eval_node(rhs, inputs, step)?;
+                eval_binary(op, left, right)
+            }
+            ExprNode::Call1 { func, arg0 } => {
+                let a = self.eval_node(arg0, inputs, step)?;
+                eval_call1(func, a)
+            }
+            ExprNode::Call2 { func, arg0, arg1 } => {
+                let a = self.eval_node(arg0, inputs, step)?;
+                let b = self.eval_node(arg1, inputs, step)?;
+                eval_call2(func, a, b)
+            }
+            ExprNode::Call3 {
+                func,
+                arg0,
+                arg1,
+                arg2,
+            } => {
+                let a = self.eval_node(arg0, inputs, step)?;
+                if func == BuiltinFunc::Select {
+                    let MathValue::Boolean(cond) = a else {
+                        return Err("select 第一个参数需要布尔值".into());
+                    };
+                    return self.eval_node(if cond { arg1 } else { arg2 }, inputs, step);
+                }
+                let b = self.eval_node(arg1, inputs, step)?;
+                let c = self.eval_node(arg2, inputs, step)?;
+                eval_call3(func, a, b, c)
+            }
+        }
+    }
+}
+
+/// 零堆分配计算数学表达式动态签名的费用上界，供增量预检与 `SignatureRecipe::shape_upper` 使用。
+pub fn math_expression_shape_upper(source: &str) -> Result<SignatureShape, DefinitionError> {
+    if source.len() > MAX_MATH_EXPRESSION_BYTES {
+        return Err(DefinitionError::Budget);
+    }
+    let bytes = source.as_bytes();
+    let mut index = 0usize;
+    let mut inputs = 0u64;
+    let mut id_bytes = 0u64;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_alphabetic() || byte == b'_' {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            let ident = &source[start..index];
+            // 跳过后面的空白，若紧跟 '(' 则是函数调用，不是输入引脚。
+            let mut look = index;
+            while look < bytes.len() && bytes[look].is_ascii_whitespace() {
+                look += 1;
+            }
+            let is_call = look < bytes.len() && bytes[look] == b'(';
+            let is_const = matches!(ident, "true" | "false" | "pi" | "PI");
+            if !is_call && !is_const {
+                if inputs < MAX_MATH_EXPRESSION_INPUTS as u64 {
+                    inputs += 1;
+                    id_bytes = id_bytes
+                        .checked_add(ident.len().min(MAX_MATH_IDENTIFIER_BYTES) as u64)
+                        .ok_or(DefinitionError::Budget)?;
+                }
+            }
+        } else {
+            index += 1;
+        }
+    }
+    Ok(SignatureShape {
+        pins: inputs + 1,
+        inputs,
+        outputs: 1,
+        id_bytes: id_bytes + MATH_EXPRESSION_OUTPUT_PIN_ID.len() as u64,
+        label_bytes: id_bytes + MATH_EXPRESSION_OUTPUT_PIN_LABEL.len() as u64,
+        generated_work: inputs + 1,
+    })
+}
+
+fn checked_num(value: f64) -> Result<MathValue, String> {
+    if value.is_finite() {
+        Ok(MathValue::Number(value))
+    } else {
+        Err("数学表达式产生非有限数值（NaN 或无穷大）".into())
+    }
+}
+
+fn checked_vec(value: [f64; 3]) -> Result<MathValue, String> {
+    if value.iter().all(|v| v.is_finite()) {
+        Ok(MathValue::Vector(value))
+    } else {
+        Err("数学表达式向量运算产生非有限数值".into())
+    }
+}
+
+fn eval_binary(op: BinaryOp, left: MathValue, right: MathValue) -> Result<MathValue, String> {
+    use MathValue as V;
+    match (op, left, right) {
+        (BinaryOp::Add, V::Number(a), V::Number(b)) => checked_num(a + b),
+        (BinaryOp::Sub, V::Number(a), V::Number(b)) => checked_num(a - b),
+        (BinaryOp::Mul, V::Number(a), V::Number(b)) => checked_num(a * b),
+        (BinaryOp::Div, V::Number(a), V::Number(b)) => {
+            if b == 0.0 {
+                return Err("数学表达式除以 0".into());
+            }
+            checked_num(a / b)
+        }
+        (BinaryOp::Rem, V::Number(a), V::Number(b)) => {
+            if b == 0.0 {
+                return Err("数学表达式取模除数为 0".into());
+            }
+            checked_num(a % b)
+        }
+        (BinaryOp::Pow, V::Number(a), V::Number(b)) => checked_num(a.powf(b)),
+        (BinaryOp::Add, V::Vector(a), V::Vector(b)) => {
+            checked_vec([a[0] + b[0], a[1] + b[1], a[2] + b[2]])
+        }
+        (BinaryOp::Sub, V::Vector(a), V::Vector(b)) => {
+            checked_vec([a[0] - b[0], a[1] - b[1], a[2] - b[2]])
+        }
+        (BinaryOp::Mul, V::Vector(v), V::Number(s))
+        | (BinaryOp::Mul, V::Number(s), V::Vector(v)) => {
+            checked_vec([v[0] * s, v[1] * s, v[2] * s])
+        }
+        (BinaryOp::Div, V::Vector(v), V::Number(s)) => {
+            if s == 0.0 {
+                return Err("数学表达式向量除以 0".into());
+            }
+            checked_vec([v[0] / s, v[1] / s, v[2] / s])
+        }
+        (BinaryOp::Lt, V::Number(a), V::Number(b)) => Ok(V::Boolean(a < b)),
+        (BinaryOp::Gt, V::Number(a), V::Number(b)) => Ok(V::Boolean(a > b)),
+        (BinaryOp::Le, V::Number(a), V::Number(b)) => Ok(V::Boolean(a <= b)),
+        (BinaryOp::Ge, V::Number(a), V::Number(b)) => Ok(V::Boolean(a >= b)),
+        (BinaryOp::Eq, V::Number(a), V::Number(b)) => Ok(V::Boolean(a == b)),
+        (BinaryOp::Ne, V::Number(a), V::Number(b)) => Ok(V::Boolean(a != b)),
+        (BinaryOp::Eq, V::Boolean(a), V::Boolean(b)) => Ok(V::Boolean(a == b)),
+        (BinaryOp::Ne, V::Boolean(a), V::Boolean(b)) => Ok(V::Boolean(a != b)),
+        (BinaryOp::Eq, V::Vector(a), V::Vector(b)) => Ok(V::Boolean(a == b)),
+        (BinaryOp::Ne, V::Vector(a), V::Vector(b)) => Ok(V::Boolean(a != b)),
+        (BinaryOp::Xor, V::Boolean(a), V::Boolean(b)) => Ok(V::Boolean(a ^ b)),
+        _ => Err("数学表达式二元运算类型不匹配".into()),
+    }
+}
+
+fn eval_call1(func: BuiltinFunc, a: MathValue) -> Result<MathValue, String> {
+    match (func, a) {
+        (BuiltinFunc::Sin, MathValue::Number(x)) => checked_num(x.sin()),
+        (BuiltinFunc::Cos, MathValue::Number(x)) => checked_num(x.cos()),
+        (BuiltinFunc::Tan, MathValue::Number(x)) => checked_num(x.tan()),
+        (BuiltinFunc::Asin, MathValue::Number(x)) => {
+            if !(-1.0..=1.0).contains(&x) {
+                return Err("asin 参数必须在 [-1, 1] 范围内".into());
+            }
+            checked_num(x.asin())
+        }
+        (BuiltinFunc::Acos, MathValue::Number(x)) => {
+            if !(-1.0..=1.0).contains(&x) {
+                return Err("acos 参数必须在 [-1, 1] 范围内".into());
+            }
+            checked_num(x.acos())
+        }
+        (BuiltinFunc::Atan, MathValue::Number(x)) => checked_num(x.atan()),
+        (BuiltinFunc::Sind, MathValue::Number(x)) => checked_num(x.to_radians().sin()),
+        (BuiltinFunc::Cosd, MathValue::Number(x)) => checked_num(x.to_radians().cos()),
+        (BuiltinFunc::Tand, MathValue::Number(x)) => checked_num(x.to_radians().tan()),
+        (BuiltinFunc::DegToRad, MathValue::Number(x)) => checked_num(x.to_radians()),
+        (BuiltinFunc::RadToDeg, MathValue::Number(x)) => checked_num(x.to_degrees()),
+        (BuiltinFunc::Abs, MathValue::Number(x)) => checked_num(x.abs()),
+        (BuiltinFunc::Floor, MathValue::Number(x)) => checked_num(x.floor()),
+        (BuiltinFunc::Ceil, MathValue::Number(x)) => checked_num(x.ceil()),
+        (BuiltinFunc::Round, MathValue::Number(x)) => checked_num(x.round()),
+        (BuiltinFunc::Trunc, MathValue::Number(x)) => checked_num(x.trunc()),
+        (BuiltinFunc::Frac, MathValue::Number(x)) => checked_num(x - x.floor()),
+        (BuiltinFunc::Sign, MathValue::Number(x)) => {
+            checked_num(if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            })
+        }
+        (BuiltinFunc::Square, MathValue::Number(x)) => checked_num(x * x),
+        (BuiltinFunc::Sqrt, MathValue::Number(x)) => {
+            if x < 0.0 {
+                return Err("sqrt 参数不能为负数".into());
+            }
+            checked_num(x.sqrt())
+        }
+        (BuiltinFunc::Exp, MathValue::Number(x)) => checked_num(x.exp()),
+        (BuiltinFunc::Ln, MathValue::Number(x)) => {
+            if x <= 0.0 {
+                return Err("ln 参数必须大于 0".into());
+            }
+            checked_num(x.ln())
+        }
+        (BuiltinFunc::Log10, MathValue::Number(x)) => {
+            if x <= 0.0 {
+                return Err("log10 参数必须大于 0".into());
+            }
+            checked_num(x.log10())
+        }
+        (BuiltinFunc::Log2, MathValue::Number(x)) => {
+            if x <= 0.0 {
+                return Err("log2 参数必须大于 0".into());
+            }
+            checked_num(x.log2())
+        }
+        (BuiltinFunc::Saturate, MathValue::Number(x)) => checked_num(x.clamp(0.0, 1.0)),
+        (BuiltinFunc::Length, MathValue::Vector(v)) => {
+            checked_num((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
+        }
+        (BuiltinFunc::Normalize, MathValue::Vector(v)) => {
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if len == 0.0 || !len.is_finite() {
+                return Err("normalize 不能对零向量归一化".into());
+            }
+            checked_vec([v[0] / len, v[1] / len, v[2] / len])
+        }
+        (BuiltinFunc::GetX, MathValue::Vector(v)) => checked_num(v[0]),
+        (BuiltinFunc::GetY, MathValue::Vector(v)) => checked_num(v[1]),
+        (BuiltinFunc::GetZ, MathValue::Vector(v)) => checked_num(v[2]),
+        _ => Err("数学表达式函数参数类型不匹配".into()),
+    }
+}
+
+fn eval_call2(func: BuiltinFunc, a: MathValue, b: MathValue) -> Result<MathValue, String> {
+    match (func, a, b) {
+        (BuiltinFunc::Min, MathValue::Number(x), MathValue::Number(y)) => checked_num(x.min(y)),
+        (BuiltinFunc::Max, MathValue::Number(x), MathValue::Number(y)) => checked_num(x.max(y)),
+        (BuiltinFunc::Pow, MathValue::Number(x), MathValue::Number(y)) => checked_num(x.powf(y)),
+        (BuiltinFunc::Atan2, MathValue::Number(y), MathValue::Number(x)) => {
+            checked_num(y.atan2(x))
+        }
+        (BuiltinFunc::Fmod, MathValue::Number(x), MathValue::Number(y)) => {
+            if y == 0.0 {
+                return Err("fmod 除数不能为 0".into());
+            }
+            checked_num(x % y)
+        }
+        (BuiltinFunc::Dot, MathValue::Vector(u), MathValue::Vector(v)) => {
+            checked_num(u[0] * v[0] + u[1] * v[1] + u[2] * v[2])
+        }
+        (BuiltinFunc::Cross, MathValue::Vector(u), MathValue::Vector(v)) => checked_vec([
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]),
+        (BuiltinFunc::Distance, MathValue::Vector(u), MathValue::Vector(v)) => {
+            let dx = u[0] - v[0];
+            let dy = u[1] - v[1];
+            let dz = u[2] - v[2];
+            checked_num((dx * dx + dy * dy + dz * dz).sqrt())
+        }
+        _ => Err("数学表达式双参函数参数类型不匹配".into()),
+    }
+}
+
+fn eval_call3(
+    func: BuiltinFunc,
+    a: MathValue,
+    b: MathValue,
+    c: MathValue,
+) -> Result<MathValue, String> {
+    match (func, a, b, c) {
+        (
+            BuiltinFunc::Clamp,
+            MathValue::Number(v),
+            MathValue::Number(lo),
+            MathValue::Number(hi),
+        ) => {
+            let (min_v, max_v) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+            checked_num(v.clamp(min_v, max_v))
+        }
+        (
+            BuiltinFunc::Lerp,
+            MathValue::Number(x),
+            MathValue::Number(y),
+            MathValue::Number(alpha),
+        ) => checked_num(x + (y - x) * alpha),
+        (
+            BuiltinFunc::Vector,
+            MathValue::Number(x),
+            MathValue::Number(y),
+            MathValue::Number(z),
+        ) => checked_vec([x, y, z]),
+        _ => Err("数学表达式三参函数参数类型不匹配".into()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 词法分析器
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+enum Token {
+    Number(f64),
+    Ident(String),
+    Plus,
+    Minus,
+    Star,
+    StarStar,
+    Slash,
+    Percent,
+    Bang,
+    Caret,
+    LParen,
+    RParen,
+    Comma,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    EqEq,
+    BangEq,
+    AndAnd,
+    OrOr,
+}
+
+impl Token {
+    fn describe(&self) -> String {
+        match self {
+            Self::Number(n) => n.to_string(),
+            Self::Ident(s) => s.clone(),
+            Self::Plus => "+".into(),
+            Self::Minus => "-".into(),
+            Self::Star => "*".into(),
+            Self::StarStar => "**".into(),
+            Self::Slash => "/".into(),
+            Self::Percent => "%".into(),
+            Self::Bang => "!".into(),
+            Self::Caret => "^".into(),
+            Self::LParen => "(".into(),
+            Self::RParen => ")".into(),
+            Self::Comma => ",".into(),
+            Self::Lt => "<".into(),
+            Self::Gt => ">".into(),
+            Self::Le => "<=".into(),
+            Self::Ge => ">=".into(),
+            Self::EqEq => "==".into(),
+            Self::BangEq => "!=".into(),
+            Self::AndAnd => "&&".into(),
+            Self::OrOr => "||".into(),
+        }
+    }
+}
+
+fn tokenize(source: &str) -> Result<Vec<Token>, String> {
+    let bytes = source.as_bytes();
+    let mut index = 0usize;
+    let mut tokens = Vec::new();
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if tokens.len() >= MAX_MATH_EXPRESSION_NODES * 2 {
+            return Err("数学表达式过于复杂，超出语法单元上限".into());
+        }
+        if byte.is_ascii_digit()
+            || (byte == b'.' && index + 1 < bytes.len() && bytes[index + 1].is_ascii_digit())
+        {
+            let start = index;
+            let mut has_dot = byte == b'.';
+            index += 1;
+            while index < bytes.len() {
+                let c = bytes[index];
+                if c.is_ascii_digit() {
+                    index += 1;
+                } else if c == b'.' && !has_dot {
+                    has_dot = true;
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+            if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+                let exp_start = index;
+                index += 1;
+                if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+                    index += 1;
+                }
+                let digits_start = index;
+                while index < bytes.len() && bytes[index].is_ascii_digit() {
+                    index += 1;
+                }
+                if index == digits_start {
+                    return Err(format!("无效的科学计数法字面量：{}", &source[start..=exp_start]));
+                }
+            }
+            if index < bytes.len() && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'_') {
+                return Err("标识符不能以数字开头".into());
+            }
+            let text = &source[start..index];
+            let value = text
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("无效的数值字面量：{text}"))?;
+            tokens.push(Token::Number(value));
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            let ident = &source[start..index];
+            if ident.len() > MAX_MATH_IDENTIFIER_BYTES {
+                return Err(format!(
+                    "变量或函数名过长（最多 {MAX_MATH_IDENTIFIER_BYTES} 字节）：{ident}"
+                ));
+            }
+            tokens.push(Token::Ident(ident.to_owned()));
+            continue;
+        }
+        let next = bytes.get(index + 1).copied();
+        match (byte, next) {
+            (b'*', Some(b'*')) => {
+                tokens.push(Token::StarStar);
+                index += 2;
+            }
+            (b'<', Some(b'=')) => {
+                tokens.push(Token::Le);
+                index += 2;
+            }
+            (b'>', Some(b'=')) => {
+                tokens.push(Token::Ge);
+                index += 2;
+            }
+            (b'=', Some(b'=')) => {
+                tokens.push(Token::EqEq);
+                index += 2;
+            }
+            (b'!', Some(b'=')) => {
+                tokens.push(Token::BangEq);
+                index += 2;
+            }
+            (b'&', Some(b'&')) => {
+                tokens.push(Token::AndAnd);
+                index += 2;
+            }
+            (b'|', Some(b'|')) => {
+                tokens.push(Token::OrOr);
+                index += 2;
+            }
+            (b'+', Some(b'+')) | (b'-', Some(b'-')) => {
+                return Err("数学表达式不支持自增/自减运算符 ++ 或 --".into());
+            }
+            (b'<', Some(b'<')) | (b'>', Some(b'>')) => {
+                return Err("数学表达式不支持位移运算符 << 或 >>".into());
+            }
+            (b'+', _) => {
+                tokens.push(Token::Plus);
+                index += 1;
+            }
+            (b'-', _) => {
+                tokens.push(Token::Minus);
+                index += 1;
+            }
+            (b'*', _) => {
+                tokens.push(Token::Star);
+                index += 1;
+            }
+            (b'/', _) => {
+                tokens.push(Token::Slash);
+                index += 1;
+            }
+            (b'%', _) => {
+                tokens.push(Token::Percent);
+                index += 1;
+            }
+            (b'!', _) => {
+                tokens.push(Token::Bang);
+                index += 1;
+            }
+            (b'^', _) => {
+                tokens.push(Token::Caret);
+                index += 1;
+            }
+            (b'(', _) => {
+                tokens.push(Token::LParen);
+                index += 1;
+            }
+            (b')', _) => {
+                tokens.push(Token::RParen);
+                index += 1;
+            }
+            (b',', _) => {
+                tokens.push(Token::Comma);
+                index += 1;
+            }
+            (b'<', _) => {
+                tokens.push(Token::Lt);
+                index += 1;
+            }
+            (b'>', _) => {
+                tokens.push(Token::Gt);
+                index += 1;
+            }
+            (b'?', _) | (b':', _) => {
+                return Err("数学表达式不支持三元运算符 ?:，请改用 select(cond, a, b)".into());
+            }
+            (b'&', _) | (b'|', _) => {
+                return Err("数学表达式不支持按位运算符 & 或 |，逻辑运算请使用 && 或 ||".into());
+            }
+            (b'[', _) | (b']', _) => {
+                return Err("数学表达式不支持下标运算符 []".into());
+            }
+            _ => {
+                let ch = source[index..].chars().next().unwrap_or('?');
+                return Err(format!("数学表达式包含不支持的字符：{ch}"));
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+// ---------------------------------------------------------------------------
+// 递归下降语法分析器
+// ---------------------------------------------------------------------------
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+    nodes: Vec<ExprNode>,
+    input_names: Vec<String>,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn push_node(&mut self, node: ExprNode) -> Result<usize, String> {
+        if self.nodes.len() >= MAX_MATH_EXPRESSION_NODES {
+            return Err(format!(
+                "数学表达式节点过多，最多允许 {MAX_MATH_EXPRESSION_NODES} 个运算节点"
+            ));
+        }
+        let id = self.nodes.len();
+        self.nodes.push(node);
+        Ok(id)
+    }
+
+    fn check_depth(depth: usize) -> Result<(), String> {
+        if depth > MAX_MATH_EXPRESSION_DEPTH {
+            return Err(format!(
+                "数学表达式嵌套过深，最多允许 {MAX_MATH_EXPRESSION_DEPTH} 层"
+            ));
+        }
+        Ok(())
+    }
+
+    fn intern_input(&mut self, name: &str) -> Result<usize, String> {
+        if name == MATH_EXPRESSION_OUTPUT_PIN_ID {
+            return Err(format!(
+                "变量名不能使用保留输出引脚名称 {MATH_EXPRESSION_OUTPUT_PIN_ID}"
+            ));
+        }
+        if let Some(slot) = self.input_names.iter().position(|n| n == name) {
+            return Ok(slot);
+        }
+        if self.input_names.len() >= MAX_MATH_EXPRESSION_INPUTS {
+            return Err(format!(
+                "数学表达式输入变量过多，最多允许 {MAX_MATH_EXPRESSION_INPUTS} 个"
+            ));
+        }
+        let slot = self.input_names.len();
+        self.input_names.push(name.to_owned());
+        Ok(slot)
+    }
+
+    fn parse_or(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_xor(depth + 1)?;
+        while matches!(self.peek(), Some(Token::OrOr)) {
+            self.pos += 1;
+            let rhs = self.parse_xor(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary {
+                op: BinaryOp::Or,
+                lhs,
+                rhs,
+            })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_xor(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_and(depth + 1)?;
+        while matches!(self.peek(), Some(Token::Caret)) {
+            self.pos += 1;
+            let rhs = self.parse_and(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary {
+                op: BinaryOp::Xor,
+                lhs,
+                rhs,
+            })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_and(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_equality(depth + 1)?;
+        while matches!(self.peek(), Some(Token::AndAnd)) {
+            self.pos += 1;
+            let rhs = self.parse_equality(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary {
+                op: BinaryOp::And,
+                lhs,
+                rhs,
+            })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_equality(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_relational(depth + 1)?;
+        while let Some(op) = match self.peek() {
+            Some(Token::EqEq) => Some(BinaryOp::Eq),
+            Some(Token::BangEq) => Some(BinaryOp::Ne),
+            _ => None,
+        } {
+            self.pos += 1;
+            let rhs = self.parse_relational(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_relational(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_additive(depth + 1)?;
+        while let Some(op) = match self.peek() {
+            Some(Token::Lt) => Some(BinaryOp::Lt),
+            Some(Token::Gt) => Some(BinaryOp::Gt),
+            Some(Token::Le) => Some(BinaryOp::Le),
+            Some(Token::Ge) => Some(BinaryOp::Ge),
+            _ => None,
+        } {
+            self.pos += 1;
+            let rhs = self.parse_additive(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_additive(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_multiplicative(depth + 1)?;
+        while let Some(op) = match self.peek() {
+            Some(Token::Plus) => Some(BinaryOp::Add),
+            Some(Token::Minus) => Some(BinaryOp::Sub),
+            _ => None,
+        } {
+            self.pos += 1;
+            let rhs = self.parse_multiplicative(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_multiplicative(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let mut lhs = self.parse_unary(depth + 1)?;
+        while let Some(op) = match self.peek() {
+            Some(Token::Star) => Some(BinaryOp::Mul),
+            Some(Token::Slash) => Some(BinaryOp::Div),
+            Some(Token::Percent) => Some(BinaryOp::Rem),
+            _ => None,
+        } {
+            self.pos += 1;
+            let rhs = self.parse_unary(depth + 1)?;
+            lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_unary(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        match self.peek() {
+            Some(Token::Minus) => {
+                self.pos += 1;
+                let operand = self.parse_unary(depth + 1)?;
+                self.push_node(ExprNode::Unary {
+                    op: UnaryOp::Neg,
+                    operand,
+                })
+            }
+            Some(Token::Plus) => {
+                self.pos += 1;
+                let operand = self.parse_unary(depth + 1)?;
+                self.push_node(ExprNode::Unary {
+                    op: UnaryOp::Pos,
+                    operand,
+                })
+            }
+            Some(Token::Bang) => {
+                self.pos += 1;
+                let operand = self.parse_unary(depth + 1)?;
+                self.push_node(ExprNode::Unary {
+                    op: UnaryOp::Not,
+                    operand,
+                })
+            }
+            _ => self.parse_power(depth + 1),
+        }
+    }
+
+    fn parse_power(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let lhs = self.parse_primary(depth + 1)?;
+        if matches!(self.peek(), Some(Token::StarStar)) {
+            self.pos += 1;
+            let rhs = self.parse_unary(depth + 1)?;
+            return self.push_node(ExprNode::Binary {
+                op: BinaryOp::Pow,
+                lhs,
+                rhs,
+            });
+        }
+        Ok(lhs)
+    }
+
+    fn parse_primary(&mut self, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        match self.peek().cloned() {
+            Some(Token::Number(n)) => {
+                self.pos += 1;
+                self.push_node(ExprNode::Number(n))
+            }
+            Some(Token::Ident(name)) => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(Token::LParen)) {
+                    self.parse_call(&name, depth + 1)
+                } else {
+                    match name.as_str() {
+                        "true" => self.push_node(ExprNode::Bool(true)),
+                        "false" => self.push_node(ExprNode::Bool(false)),
+                        "pi" | "PI" => self.push_node(ExprNode::Number(std::f64::consts::PI)),
+                        _ => {
+                            let slot = self.intern_input(&name)?;
+                            self.push_node(ExprNode::Input(slot))
+                        }
+                    }
+                }
+            }
+            Some(Token::LParen) => {
+                self.pos += 1;
+                let inner = self.parse_or(depth + 1)?;
+                if !matches!(self.peek(), Some(Token::RParen)) {
+                    return Err("缺少匹配的右括号 )".into());
+                }
+                self.pos += 1;
+                Ok(inner)
+            }
+            Some(other) => Err(format!("此处不应出现符号：{}", other.describe())),
+            None => Err("数学表达式不完整，缺少操作数".into()),
+        }
+    }
+
+    fn parse_call(&mut self, name: &str, depth: usize) -> Result<usize, String> {
+        Self::check_depth(depth)?;
+        let func = BuiltinFunc::lookup(name)
+            .ok_or_else(|| format!("未知的数学函数：{name}"))?;
+        // 消费 '('
+        self.pos += 1;
+        let mut args = Vec::new();
+        if !matches!(self.peek(), Some(Token::RParen)) {
+            loop {
+                args.push(self.parse_or(depth + 1)?);
+                if matches!(self.peek(), Some(Token::Comma)) {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        if !matches!(self.peek(), Some(Token::RParen)) {
+            return Err(format!("函数 {name} 调用缺少右括号 )"));
+        }
+        self.pos += 1;
+        let expected = func.arity();
+        if args.len() != expected {
+            return Err(format!(
+                "函数 {name} 需要 {expected} 个参数，但传入了 {} 个",
+                args.len()
+            ));
+        }
+        match args.as_slice() {
+            [arg0] => self.push_node(ExprNode::Call1 { func, arg0: *arg0 }),
+            [arg0, arg1] => self.push_node(ExprNode::Call2 {
+                func,
+                arg0: *arg0,
+                arg1: *arg1,
+            }),
+            [arg0, arg1, arg2] => self.push_node(ExprNode::Call3 {
+                func,
+                arg0: *arg0,
+                arg1: *arg1,
+                arg2: *arg2,
+            }),
+            _ => unreachable!("arity checked"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 静态类型推导与检查
+// ---------------------------------------------------------------------------
+
+struct TypeChecker<'a> {
+    nodes: &'a [ExprNode],
+    input_names: &'a [String],
+    input_types: Vec<Option<MathExprType>>,
+}
+
+impl TypeChecker<'_> {
+    fn constrain_node(&mut self, index: usize, expected: MathExprType) -> Result<(), String> {
+        match self.nodes[index] {
+            ExprNode::Input(slot) => {
+                if let Some(current) = self.input_types[slot] {
+                    if current != expected {
+                        return Err(format!(
+                            "变量 {} 类型冲突：已推导为{}，但此处需要{}",
+                            self.input_names[slot],
+                            current.label(),
+                            expected.label()
+                        ));
+                    }
+                } else {
+                    self.input_types[slot] = Some(expected);
+                }
+                Ok(())
+            }
+            ExprNode::Unary {
+                op: UnaryOp::Pos | UnaryOp::Neg,
+                operand,
+            } => self.constrain_node(operand, expected),
+            ExprNode::Call3 {
+                func: BuiltinFunc::Select,
+                arg1,
+                arg2,
+                ..
+            } => {
+                self.constrain_node(arg1, expected)?;
+                self.constrain_node(arg2, expected)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn require(&mut self, index: usize, expected: MathExprType, context: &str) -> Result<(), String> {
+        let actual = self.infer(index)?;
+        match actual {
+            Some(ty) if ty == expected => Ok(()),
+            Some(ty) => Err(format!(
+                "{context}需要{}类型，但实际为{}类型",
+                expected.label(),
+                ty.label()
+            )),
+            None => self.constrain_node(index, expected),
+        }
+    }
+
+    fn infer(&mut self, index: usize) -> Result<Option<MathExprType>, String> {
+        match self.nodes[index] {
+            ExprNode::Number(_) => Ok(Some(MathExprType::Number)),
+            ExprNode::Bool(_) => Ok(Some(MathExprType::Boolean)),
+            ExprNode::Input(slot) => Ok(self.input_types[slot]),
+            ExprNode::Unary { op, operand } => match op {
+                UnaryOp::Not => {
+                    self.require(operand, MathExprType::Boolean, "逻辑非 !")?;
+                    Ok(Some(MathExprType::Boolean))
+                }
+                UnaryOp::Neg | UnaryOp::Pos => match self.infer(operand)? {
+                    Some(MathExprType::Boolean) => Err("一元 +/- 不支持布尔类型".into()),
+                    other => Ok(other),
+                },
+            },
+            ExprNode::Binary { op, lhs, rhs } => self.infer_binary(op, lhs, rhs),
+            ExprNode::Call1 { func, arg0 } => match func {
+                BuiltinFunc::Length | BuiltinFunc::GetX | BuiltinFunc::GetY | BuiltinFunc::GetZ => {
+                    self.require(arg0, MathExprType::Vector, "向量函数")?;
+                    Ok(Some(MathExprType::Number))
+                }
+                BuiltinFunc::Normalize => {
+                    self.require(arg0, MathExprType::Vector, "normalize")?;
+                    Ok(Some(MathExprType::Vector))
+                }
+                _ => {
+                    self.require(arg0, MathExprType::Number, "数学函数")?;
+                    Ok(Some(MathExprType::Number))
+                }
+            },
+            ExprNode::Call2 { func, arg0, arg1 } => match func {
+                BuiltinFunc::Dot | BuiltinFunc::Distance => {
+                    self.require(arg0, MathExprType::Vector, "向量函数")?;
+                    self.require(arg1, MathExprType::Vector, "向量函数")?;
+                    Ok(Some(MathExprType::Number))
+                }
+                BuiltinFunc::Cross => {
+                    self.require(arg0, MathExprType::Vector, "cross")?;
+                    self.require(arg1, MathExprType::Vector, "cross")?;
+                    Ok(Some(MathExprType::Vector))
+                }
+                _ => {
+                    self.require(arg0, MathExprType::Number, "数学函数")?;
+                    self.require(arg1, MathExprType::Number, "数学函数")?;
+                    Ok(Some(MathExprType::Number))
+                }
+            },
+            ExprNode::Call3 {
+                func,
+                arg0,
+                arg1,
+                arg2,
+            } => match func {
+                BuiltinFunc::Select => {
+                    self.require(arg0, MathExprType::Boolean, "select 条件")?;
+                    let left = self.infer(arg1)?;
+                    let right = self.infer(arg2)?;
+                    match (left, right) {
+                        (Some(a), Some(b)) if a == b => Ok(Some(a)),
+                        (Some(a), Some(b)) => Err(format!(
+                            "select 两个分支类型不一致：{} 与 {}",
+                            a.label(),
+                            b.label()
+                        )),
+                        (Some(ty), None) => {
+                            self.constrain_node(arg2, ty)?;
+                            Ok(Some(ty))
+                        }
+                        (None, Some(ty)) => {
+                            self.constrain_node(arg1, ty)?;
+                            Ok(Some(ty))
+                        }
+                        (None, None) => Ok(None),
+                    }
+                }
+                BuiltinFunc::Vector => {
+                    self.require(arg0, MathExprType::Number, "vector 分量")?;
+                    self.require(arg1, MathExprType::Number, "vector 分量")?;
+                    self.require(arg2, MathExprType::Number, "vector 分量")?;
+                    Ok(Some(MathExprType::Vector))
+                }
+                BuiltinFunc::Clamp | BuiltinFunc::Lerp => {
+                    self.require(arg0, MathExprType::Number, "数学函数")?;
+                    self.require(arg1, MathExprType::Number, "数学函数")?;
+                    self.require(arg2, MathExprType::Number, "数学函数")?;
+                    Ok(Some(MathExprType::Number))
+                }
+                _ => unreachable!("invalid 3-arg function"),
+            },
+        }
+    }
+
+    fn infer_binary(
+        &mut self,
+        op: BinaryOp,
+        lhs: usize,
+        rhs: usize,
+    ) -> Result<Option<MathExprType>, String> {
+        match op {
+            BinaryOp::And | BinaryOp::Or => {
+                self.require(lhs, MathExprType::Boolean, "逻辑运算符")?;
+                self.require(rhs, MathExprType::Boolean, "逻辑运算符")?;
+                Ok(Some(MathExprType::Boolean))
+            }
+            BinaryOp::Xor => {
+                let left = self.infer(lhs)?;
+                let right = self.infer(rhs)?;
+                if matches!(left, Some(MathExprType::Number))
+                    || matches!(right, Some(MathExprType::Number))
+                {
+                    return Err("^ 用于布尔异或；幂运算请使用 ** 或 pow(a, b)".into());
+                }
+                self.require(lhs, MathExprType::Boolean, "布尔异或 ^")?;
+                self.require(rhs, MathExprType::Boolean, "布尔异或 ^")?;
+                Ok(Some(MathExprType::Boolean))
+            }
+            BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge => {
+                self.require(lhs, MathExprType::Number, "比较运算符")?;
+                self.require(rhs, MathExprType::Number, "比较运算符")?;
+                Ok(Some(MathExprType::Boolean))
+            }
+            BinaryOp::Eq | BinaryOp::Ne => {
+                let left = self.infer(lhs)?;
+                let right = self.infer(rhs)?;
+                match (left, right) {
+                    (Some(a), Some(b)) if a == b => Ok(Some(MathExprType::Boolean)),
+                    (Some(a), Some(b)) => Err(format!(
+                        "相等比较两侧类型不一致：{} 与 {}",
+                        a.label(),
+                        b.label()
+                    )),
+                    (Some(ty), None) => {
+                        self.constrain_node(rhs, ty)?;
+                        Ok(Some(MathExprType::Boolean))
+                    }
+                    (None, Some(ty)) => {
+                        self.constrain_node(lhs, ty)?;
+                        Ok(Some(MathExprType::Boolean))
+                    }
+                    (None, None) => {
+                        self.constrain_node(lhs, MathExprType::Number)?;
+                        self.constrain_node(rhs, MathExprType::Number)?;
+                        Ok(Some(MathExprType::Boolean))
+                    }
+                }
+            }
+            BinaryOp::Rem | BinaryOp::Pow => {
+                self.require(lhs, MathExprType::Number, "算术运算符")?;
+                self.require(rhs, MathExprType::Number, "算术运算符")?;
+                Ok(Some(MathExprType::Number))
+            }
+            BinaryOp::Add | BinaryOp::Sub => {
+                let left = self.infer(lhs)?;
+                let right = self.infer(rhs)?;
+                match (left, right) {
+                    (Some(MathExprType::Boolean), _) | (_, Some(MathExprType::Boolean)) => {
+                        Err("加减运算符不支持布尔类型".into())
+                    }
+                    (Some(MathExprType::Vector), Some(MathExprType::Vector)) => {
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    (Some(MathExprType::Vector), None) => {
+                        self.constrain_node(rhs, MathExprType::Vector)?;
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    (None, Some(MathExprType::Vector)) => {
+                        self.constrain_node(lhs, MathExprType::Vector)?;
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    (Some(MathExprType::Vector), Some(MathExprType::Number))
+                    | (Some(MathExprType::Number), Some(MathExprType::Vector)) => {
+                        Err("向量不能直接与标量相加减".into())
+                    }
+                    (Some(MathExprType::Number), None) => {
+                        self.constrain_node(rhs, MathExprType::Number)?;
+                        Ok(Some(MathExprType::Number))
+                    }
+                    (None, Some(MathExprType::Number)) => {
+                        self.constrain_node(lhs, MathExprType::Number)?;
+                        Ok(Some(MathExprType::Number))
+                    }
+                    (Some(MathExprType::Number), Some(MathExprType::Number)) => {
+                        Ok(Some(MathExprType::Number))
+                    }
+                    (None, None) => {
+                        self.constrain_node(lhs, MathExprType::Number)?;
+                        self.constrain_node(rhs, MathExprType::Number)?;
+                        Ok(Some(MathExprType::Number))
+                    }
+                }
+            }
+            BinaryOp::Mul => {
+                let left = self.infer(lhs)?;
+                let right = self.infer(rhs)?;
+                match (left, right) {
+                    (Some(MathExprType::Boolean), _) | (_, Some(MathExprType::Boolean)) => {
+                        Err("乘法运算符不支持布尔类型".into())
+                    }
+                    (Some(MathExprType::Vector), Some(MathExprType::Vector)) => {
+                        Err("向量相乘请使用 dot(a, b) 或 cross(a, b)".into())
+                    }
+                    (Some(MathExprType::Vector), None) => {
+                        self.constrain_node(rhs, MathExprType::Number)?;
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    (None, Some(MathExprType::Vector)) => {
+                        self.constrain_node(lhs, MathExprType::Number)?;
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    (Some(MathExprType::Vector), Some(MathExprType::Number))
+                    | (Some(MathExprType::Number), Some(MathExprType::Vector)) => {
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    _ => {
+                        self.require(lhs, MathExprType::Number, "乘法")?;
+                        self.require(rhs, MathExprType::Number, "乘法")?;
+                        Ok(Some(MathExprType::Number))
+                    }
+                }
+            }
+            BinaryOp::Div => {
+                let left = self.infer(lhs)?;
+                let right = self.infer(rhs)?;
+                match (left, right) {
+                    (Some(MathExprType::Boolean), _) | (_, Some(MathExprType::Boolean)) => {
+                        Err("除法运算符不支持布尔类型".into())
+                    }
+                    (_, Some(MathExprType::Vector)) => Err("向量不能作为除数".into()),
+                    (Some(MathExprType::Vector), _) => {
+                        self.require(rhs, MathExprType::Number, "向量除法标量")?;
+                        Ok(Some(MathExprType::Vector))
+                    }
+                    _ => {
+                        self.require(lhs, MathExprType::Number, "除法")?;
+                        self.require(rhs, MathExprType::Number, "除法")?;
+                        Ok(Some(MathExprType::Number))
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eval_num(expr: &str, vars: &[(&str, f64)]) -> f64 {
+        let parsed = MathExpression::parse(expr).unwrap();
+        let value = parsed
+            .eval(
+                |name, _| {
+                    let v = vars.iter().find(|(k, _)| *k == name).map_or(0.0, |(_, v)| *v);
+                    Ok(MathValue::Number(v))
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        let MathValue::Number(n) = value else {
+            panic!("expected Number, got {value:?}");
+        };
+        n
+    }
+
+    #[test]
+    fn parses_ue_style_expression_and_deduplicates_inputs_in_order() {
+        let expr = MathExpression::parse("(1 + x) * sin(myVar) - 2.4 / (x + 1)").unwrap();
+        assert_eq!(expr.output_type(), MathExprType::Number);
+        assert_eq!(
+            expr.inputs(),
+            &[
+                MathExprInput {
+                    name: "x".into(),
+                    data_type: MathExprType::Number,
+                },
+                MathExprInput {
+                    name: "myVar".into(),
+                    data_type: MathExprType::Number,
+                },
+            ]
+        );
+        let result = eval_num(
+            "(1 + x) * sin(myVar) - 2.4 / (x + 1)",
+            &[("x", 3.0), ("myVar", std::f64::consts::FRAC_PI_2)],
+        );
+        assert!((result - (4.0 * 1.0 - 2.4 / 4.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn infers_boolean_and_vector_types_and_evaluates_correctly() {
+        let cmp = MathExpression::parse("a > 10 && !flag").unwrap();
+        assert_eq!(cmp.output_type(), MathExprType::Boolean);
+        assert_eq!(cmp.inputs()[0].data_type, MathExprType::Number);
+        assert_eq!(cmp.inputs()[1].data_type, MathExprType::Boolean);
+        let value = cmp
+            .eval(
+                |name, _| match name {
+                    "a" => Ok(MathValue::Number(12.0)),
+                    "flag" => Ok(MathValue::Boolean(false)),
+                    _ => unreachable!(),
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        assert_eq!(value, MathValue::Boolean(true));
+
+        let vec_expr = MathExpression::parse("length(vector(x, y, 0) * 2)").unwrap();
+        assert_eq!(vec_expr.output_type(), MathExprType::Number);
+        let len = eval_num("length(vector(x, y, 0) * 2)", &[("x", 3.0), ("y", 4.0)]);
+        assert!((len - 10.0).abs() < 1e-12);
+
+        let dot_expr = MathExpression::parse("dot(u, v) + 1").unwrap();
+        assert_eq!(dot_expr.inputs()[0].data_type, MathExprType::Vector);
+        assert_eq!(dot_expr.inputs()[1].data_type, MathExprType::Vector);
+        assert_eq!(dot_expr.output_type(), MathExprType::Number);
+    }
+
+    #[test]
+    fn supports_builtin_math_functions_and_precedence() {
+        assert!((eval_num("2 + 3 * 4", &[]) - 14.0).abs() < 1e-12);
+        assert!((eval_num("2 ** 3 ** 2", &[]) - 512.0).abs() < 1e-12);
+        assert!((eval_num("clamp(x, 0, 10)", &[("x", 15.0)]) - 10.0).abs() < 1e-12);
+        assert!((eval_num("lerp(10, 20, 0.25)", &[]) - 12.5).abs() < 1e-12);
+        assert!((eval_num("select(x > 0, x, -x)", &[("x", -7.0)]) - 7.0).abs() < 1e-12);
+        assert!((eval_num("sin(d2r(90)) + cos(pi)", &[]) - 0.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rejects_invalid_syntax_type_conflicts_and_runtime_errors() {
+        for bad in [
+            "",
+            "   ",
+            "1 +",
+            "(a + b",
+            "1a + 2",
+            "a ? b : c",
+            "a & b",
+            "a++",
+            "unknownFunc(1)",
+            "sin(1, 2)",
+            "x && (x + 1)",
+            "2 ^ 3",
+            "result + 1",
+        ] {
+            assert!(MathExpression::parse(bad).is_err(), "should fail: {bad}");
+        }
+        let div0 = MathExpression::parse("1 / x").unwrap();
+        assert!(div0.eval(|_, _| Ok(MathValue::Number(0.0)), || Ok(())).is_err());
+    }
+
+    #[test]
+    fn shape_upper_bounds_actual_emitted_pins() {
+        for src in [
+            DEFAULT_MATH_EXPRESSION,
+            "(1 + x) * sin(myVar) - 2.4 / (x + 1)",
+            "a > 10 && !flag",
+            "clamp(v, 0, 1) + pi",
+        ] {
+            let parsed = MathExpression::parse(src).unwrap();
+            let pins = parsed.pin_definitions();
+            let upper = math_expression_shape_upper(src).unwrap();
+            assert!(upper.pins >= pins.len() as u64, "{src}");
+            assert!(
+                upper.inputs
+                    >= pins
+                        .iter()
+                        .filter(|p| p.direction == PinDirection::Input)
+                        .count() as u64
+            );
+            assert_eq!(upper.outputs, 1);
+            assert!(upper.id_bytes >= pins.iter().map(|p| p.id.len() as u64).sum::<u64>());
+            assert!(upper.label_bytes >= pins.iter().map(|p| p.label.len() as u64).sum::<u64>());
+        }
+    }
+}

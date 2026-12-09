@@ -672,6 +672,7 @@ pub(crate) enum NodeKindData {
     },
     Append,
     Timeline { curve: <String as Codec>::Data },
+    MathExpression { expression: <String as Codec>::Data },
     SubGraph {
         graph: <Arc<Graph> as Codec>::Data,
         entry: <String as Codec>::Data,
@@ -915,6 +916,9 @@ impl Codec for NodeKind {
             Self::Append => NodeKindData::Append,
             Self::Timeline(curve) => NodeKindData::Timeline {
                 curve: curve.encode().encode(c)?,
+            },
+            Self::MathExpression(expr) => NodeKindData::MathExpression {
+                expression: expr.source().to_owned().encode(c)?,
             },
             Self::SubGraph {
                 graph,
@@ -1165,6 +1169,9 @@ impl Codec for NodeKind {
             NodeKindData::Timeline { curve } => Self::Timeline(Arc::new(
                 def::TimelineCurve::parse(&String::decode(curve, c)?)
                     .map_err(str::to_owned)?,
+            )),
+            NodeKindData::MathExpression { expression } => Self::MathExpression(Arc::new(
+                def::MathExpression::parse(&String::decode(expression, c)?)?,
             )),
             NodeKindData::SubGraph {
                 graph,

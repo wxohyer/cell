@@ -726,7 +726,7 @@ pub(super) const RAW_ACTIONS: &[ActionSource<'static>] = &[
         reversible: true,
     },
 ];
-pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 27] = &[
+pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 28] = &[
     SchemaValueSource::Text("blueprint.title"),
     SchemaValueSource::Text("blueprint.enabled"),
     SchemaValueSource::Text("blueprint.width"),
@@ -751,6 +751,7 @@ pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 27] = &[
     SchemaValueSource::Text("blueprint.collection_count"),
     SchemaValueSource::Text("blueprint.flow_outputs"),
     SchemaValueSource::Text("blueprint.math_expression"),
+    SchemaValueSource::Text("blueprint.timeline"),
     SchemaValueSource::Text("blueprint.library_input"),
     SchemaValueSource::Text("blueprint.library_parameter"),
     SchemaValueSource::Text("blueprint.library_context"),

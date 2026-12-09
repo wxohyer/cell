@@ -15,6 +15,9 @@ pub(crate) enum LocalSignatureSummary {
     MathExpression {
         shape: SignatureShape,
     },
+    Timeline {
+        shape: SignatureShape,
+    },
 }
 
 impl LocalSignatureSummary {
@@ -34,6 +37,12 @@ impl LocalSignatureSummary {
                 let shape = blueprint_definition::math_expression_shape_upper(expr).ok()?;
                 Some(Self::MathExpression { shape })
             }
+            blueprint_definition::NodePropertyRef::Text(source)
+                if template == NodeTemplate::Timeline =>
+            {
+                let shape = blueprint_definition::timeline_shape_upper(source).ok()?;
+                Some(Self::Timeline { shape })
+            }
             _ => None,
         }
     }
@@ -46,7 +55,7 @@ impl LocalSignatureSummary {
                 has_default,
             } => blueprint_definition::flow_output_shape(template, outputs, has_default)
                 .map_err(|e| failure(e.to_string())),
-            Self::MathExpression { shape } => Ok(shape),
+            Self::MathExpression { shape } | Self::Timeline { shape } => Ok(shape),
         }
     }
 
@@ -101,6 +110,17 @@ impl LocalSignatureSummary {
                     .map_err(|e| failure(e.to_string()))?;
                 Ok(Self::MathExpression { shape })
             }
+            Self::Timeline { .. } => {
+                if name != "blueprint.timeline" {
+                    return Err(failure("该字段不属于时间轴节点"));
+                }
+                let source = value
+                    .text()
+                    .ok_or_else(|| failure("时间轴定义必须为文本"))?;
+                let shape = blueprint_definition::timeline_shape_upper(source)
+                    .map_err(|e| failure(e.to_string()))?;
+                Ok(Self::Timeline { shape })
+            }
         }
     }
 }
@@ -121,6 +141,21 @@ pub(crate) fn local_wire_shapes(
             .ok_or_else(|| failure("数学表达式内容缺失"))?;
         let before = LocalSignatureSummary::MathExpression {
             shape: blueprint_definition::math_expression_shape_upper(source)
+                .map_err(|e| failure(e.to_string()))?,
+        };
+        let after = before.project(name, SignatureArgument::Wire(value))?;
+        return Ok(Some((before.shape()?, after.shape()?)));
+    }
+    if template == NodeTemplate::Timeline {
+        let property = field(node, "property", 4).ok_or_else(|| failure("时间轴节点缺少属性"))?;
+        if field(property, "kind", 0).and_then(|kind| kind.as_str()) != Some("text") {
+            return Err(failure("时间轴节点属性类型无效"));
+        }
+        let source = field(property, "value", 1)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| failure("时间轴定义缺失"))?;
+        let before = LocalSignatureSummary::Timeline {
+            shape: blueprint_definition::timeline_shape_upper(source)
                 .map_err(|e| failure(e.to_string()))?,
         };
         let after = before.project(name, SignatureArgument::Wire(value))?;
@@ -244,5 +279,69 @@ mod tests {
         assert_eq!(updated.pin_id(2).unwrap(), result_pin_id);
         assert_eq!(graph.connections.len(), 1);
         assert_eq!(graph.connections[0].from_node, val_a);
+    }
+
+    #[test]
+    fn timeline_signature_preflight_is_zero_alloc_and_preserves_matching_wires() {
+        let template = NodeTemplate::Timeline;
+        let initial = blueprint_definition::DEFAULT_TIMELINE;
+        let property = NodeProperty::Text(initial.into());
+        let raw = serde_json::json!({ "property": &property });
+        let field = "blueprint.timeline";
+        let next_source =
+            "v2;5;0,0,1,0|F:track_0:Alpha:0,0,L;5,1,L|V:track_1:Offset:0,0,L;5,1,C/0,0,L/0,0,L|E:track_2:Hit:2.5";
+        let value = SemanticValue::Text(next_source.into());
+        let wire_value = serde_json::to_value(&value).unwrap();
+        let compact = serde_json::json!([
+            null, null, null, null,
+            ["text", initial]
+        ]);
+        let ((typed, wire, compact_shape), bytes, _) = measured_peak_bytes(|| {
+            let before =
+                LocalSignatureSummary::from_source(template, property.borrowed_source()).unwrap();
+            let typed = before.project_typed(field, &value).unwrap().shape().unwrap();
+            let shape = |node| {
+                local_wire_shapes(template, node, field, &wire_value)
+                    .unwrap()
+                    .unwrap()
+                    .1
+            };
+            (typed, shape(&raw), shape(&compact))
+        });
+        assert_eq!(typed, wire);
+        assert_eq!(typed, compact_shape);
+        assert_eq!(typed.inputs, 7);
+        assert_eq!(
+            typed.outputs,
+            3 + blueprint_definition::MAX_TIMELINE_TRACKS as u64
+        );
+        assert_eq!(bytes, 0);
+
+        // 验证重命名与增删轨道时保留同 track.id 的引脚身份和连线
+        let mut graph = BlueprintEditor::new();
+        let begin = graph.add_node(NodeTemplate::BeginPlay, math::Vec2::ZERO);
+        let timeline = graph.add_node(NodeTemplate::Timeline, math::Vec2::new(260., 0.));
+        let print = graph.add_node(NodeTemplate::PrintString, math::Vec2::new(560., 0.));
+        graph.connect(begin, 0, timeline, 0).unwrap();
+        graph.connect(timeline, 10, print, 1).unwrap();
+        let track0_pin_id = graph.node(timeline).unwrap().pin_id(10).unwrap();
+        let mut ids = cell_id::SequenceIdGenerator::new(2500);
+        edit_graph_timeline(
+            &mut graph,
+            timeline,
+            &SemanticValue::Text(next_source.into()),
+            &mut |_| Ok(cell_id::IdGeneratorExt::generate(&mut ids)),
+        )
+        .unwrap();
+        let updated = graph.node(timeline).unwrap();
+        assert_eq!(updated.pin_count(), 13);
+        assert_eq!(updated.pin(10).unwrap().id, "track_0");
+        assert_eq!(updated.pin(10).unwrap().label, "Alpha");
+        assert_eq!(updated.pin_id(10).unwrap(), track0_pin_id);
+        assert_eq!(updated.pin(11).unwrap().id, "track_1");
+        assert_eq!(updated.pin(11).unwrap().data_type, PinType::Vector);
+        assert_eq!(updated.pin(12).unwrap().id, "track_2");
+        assert_eq!(updated.pin(12).unwrap().data_type, PinType::Flow);
+        assert_eq!(graph.connections.len(), 2);
     }
 }

@@ -7,7 +7,10 @@
 pub mod attachment_working;
 pub mod author_commands;
 pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
-pub use blueprint_definition::{MAX_TIMELINE_KEYS, TimelineCurve, TimelineKey};
+pub use blueprint_definition::{
+    MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS, TimelineCurve, TimelineDefinition, TimelineEventKey,
+    TimelineFloatKey, TimelineInterpMode, TimelineKey, TimelineTrack, TimelineTrackKind,
+};
 mod codec_work_observation;
 mod creation_template;
 mod property_pin_birth;

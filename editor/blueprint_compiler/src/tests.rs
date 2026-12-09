@@ -725,7 +725,7 @@ fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
 }
 
 #[test]
-fn timeline_lowers_with_typed_pins_and_a_zero_time_default() {
+fn timeline_lowers_with_typed_pins_and_a_zero_new_time_default() {
     let (mut definition, owner, source) = fixture();
     let graph = definition.main_event_graph.unwrap();
     let mut ids = SequenceIdGenerator::new(98_900_000);
@@ -736,13 +736,15 @@ fn timeline_lowers_with_typed_pins_and_a_zero_time_default() {
     let program = compile(&definition, owner, source).unwrap();
     let graph = &program.graphs[&graph];
     let node = &graph.nodes[&id];
-    let blueprint::NodeKind::Timeline(curve) = &node.kind else {
+    let blueprint::NodeKind::Timeline(def) = &node.kind else {
         panic!("Timeline was not lowered");
     };
-    assert_eq!(curve.sample(0.5), Some(0.5));
-    assert_eq!(node.input_types["time"], blueprint::ValueType::Float);
-    assert_eq!(node.output_types["out"], blueprint::ValueType::Float);
-    let (input, _) = &node.inputs["time"];
+    assert_eq!(def.length, 5.0);
+    assert_eq!(def.tracks.len(), 1);
+    assert_eq!(node.input_types["new_time"], blueprint::ValueType::Float);
+    assert_eq!(node.output_types["direction"], blueprint::ValueType::Name);
+    assert_eq!(node.output_types["track_0"], blueprint::ValueType::Float);
+    let (input, _) = &node.inputs["new_time"];
     assert!(matches!(
         &graph.nodes[input].kind,
         blueprint::NodeKind::Const { value: blueprint::Value::Float(value) } if *value == 0.0
@@ -750,33 +752,121 @@ fn timeline_lowers_with_typed_pins_and_a_zero_time_default() {
 }
 
 #[test]
-fn timeline_samples_a_connected_time_in_the_vm() {
+fn timeline_executes_play_update_event_and_finished_in_the_vm() {
     let (mut definition, owner, source) = fixture();
     let mut ids = SequenceIdGenerator::new(98_950_000);
-    let mut time = NodeData::new(ids.generate(), NodeTemplate::Float);
-    time.property = NodeProperty::Float(0.25);
-    let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    let mut timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    let tl_source = "v2;0.05;0,0,0,0|F:track_0:Alpha:0,0,L;0.05,1,L|E:track_1:MidEvent:0.025";
+    timeline.property = NodeProperty::Text(tl_source.into());
+    timeline.dynamic_pins = blueprint_definition::timeline_signature(tl_source)
+        .unwrap()
+        .emit()
+        .unwrap();
+    timeline.pins = (0..timeline.dynamic_pins.len())
+        .map(|_| ids.generate())
+        .collect();
+
+    let mut print_event = NodeData::new(ids.generate(), NodeTemplate::PrintString);
+    if let NodeProperty::PrintString(settings) = &mut print_event.property {
+        settings.text = "mid_event".into();
+    }
+    let mut print_finished = NodeData::new(ids.generate(), NodeTemplate::PrintString);
+    if let NodeProperty::PrintString(settings) = &mut print_finished.property {
+        settings.text = "finished".into();
+    }
+
+    let pin = |node: &NodeData, role: &str| {
+        let index = (0..node.pin_count())
+            .find(|&i| node.pin(i).unwrap().id.as_ref() == role)
+            .unwrap();
+        node.pins[index]
+    };
+
     let data = &mut definition.graphs[0].data;
-    let print = &data.nodes[1];
+    let begin = data.nodes[0].clone();
+    let print_update = data.nodes[1].clone();
+    data.connections.clear();
     data.connections.extend([
         ConnectionData {
-            from_node: time.id,
-            from_pin: time.pins[0],
+            from_node: begin.id,
+            from_pin: pin(&begin, "then"),
             to_node: timeline.id,
-            to_pin: timeline.pins[0],
+            to_pin: pin(&timeline, "play_from_start"),
         },
         ConnectionData {
             from_node: timeline.id,
-            from_pin: timeline.pins[1],
-            to_node: print.id,
-            to_pin: print.pins[1],
+            from_pin: pin(&timeline, "update"),
+            to_node: print_update.id,
+            to_pin: pin(&print_update, "exec"),
+        },
+        ConnectionData {
+            from_node: timeline.id,
+            from_pin: pin(&timeline, "track_0"),
+            to_node: print_update.id,
+            to_pin: pin(&print_update, "value"),
+        },
+        ConnectionData {
+            from_node: timeline.id,
+            from_pin: pin(&timeline, "track_1"),
+            to_node: print_event.id,
+            to_pin: pin(&print_event, "exec"),
+        },
+        ConnectionData {
+            from_node: timeline.id,
+            from_pin: pin(&timeline, "finished"),
+            to_node: print_finished.id,
+            to_pin: pin(&print_finished, "exec"),
         },
     ]);
-    data.nodes.extend([time, timeline]);
+    data.nodes.extend([timeline, print_event, print_finished]);
 
-    let (result, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
-    assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
-    assert_eq!(host.console_messages, ["0.25"]);
+    let program = std::sync::Arc::new(compile(&definition, owner, source).unwrap());
+    let entry = program.startup[0];
+    let mut run_ids = SequenceIdGenerator::new(98_500_000);
+    let run = run_ids.generate();
+    let owner_handle = blueprint::OwnerHandle {
+        run,
+        owner: run_ids.generate(),
+        generation: 1,
+    };
+    let instance = blueprint::InstanceHandle {
+        owner: owner_handle,
+        instance: run_ids.generate(),
+        generation: 1,
+    };
+    let scope = blueprint::InvocationScope {
+        run,
+        owner: owner_handle,
+        instance,
+        invocation: run_ids.generate(),
+        task: run_ids.generate(),
+    };
+    let mut vm = blueprint::ProgramInvocation::new(
+        program,
+        entry,
+        scope,
+        blueprint::NamedValues::new(),
+        blueprint::ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = MessageCaptureHost::default();
+    let mut steps = 0;
+    loop {
+        let step = vm.step(&mut host, 1024);
+        steps += 1;
+        assert!(steps < 64, "timeline did not finish in bounded steps");
+        match step.state {
+            blueprint::InvocationState::Completed(_) => break,
+            blueprint::InvocationState::Suspended(blueprint::Suspension::Delay(_)) => {
+                vm.resume(blueprint::ResumePayload::DelayElapsed).unwrap();
+            }
+            other => panic!("unexpected timeline state: {other:?}"),
+        }
+    }
+    assert!(host.console_messages.iter().any(|m| m == "0"));
+    assert!(host.console_messages.iter().any(|m| m == "mid_event"));
+    assert!(host.console_messages.iter().any(|m| m == "1"));
+    assert_eq!(host.console_messages.last().map(String::as_str), Some("finished"));
 }
 
 #[test]

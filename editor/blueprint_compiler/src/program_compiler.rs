@@ -1392,7 +1392,7 @@ fn stage2_lower_graphs(
                         )
                         .collect()
                 }
-                (NodeTemplate::Timeline, _) => vec![("time".into(), Value::Float(0.0))],
+                (NodeTemplate::Timeline, _) => vec![("new_time".into(), Value::Float(0.0))],
                 (NodeTemplate::MathExpression, NodeProperty::Text(source)) => {
                     let parsed = blueprint_definition::MathExpression::parse(source)
                         .map_err(error)?;
@@ -1500,7 +1500,10 @@ fn stage2_lower_graphs(
                 let target_id = runtime_id(to.id);
                 let target_pin = to.pin(ti).unwrap();
                 // 原有节点只有一个执行入口；多入口指令需要保留目标角色。
-                let target_role = if matches!(runtime.nodes[&target_id].kind, NodeKind::FlowControl(_)) {
+                let target_role = if matches!(
+                    runtime.nodes[&target_id].kind,
+                    NodeKind::FlowControl(_) | NodeKind::Timeline(_)
+                ) {
                     target_pin.id.as_ref()
                 } else {
                     "exec"
@@ -1904,6 +1907,7 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                 || matches!(
                     node.template,
                     NodeTemplate::Delay
+                        | NodeTemplate::Timeline
                         | NodeTemplate::WaitEvent
                         | NodeTemplate::HostTask
                         | NodeTemplate::CallTask

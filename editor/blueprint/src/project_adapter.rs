@@ -1513,6 +1513,14 @@ fn apply_scoped_reducer(
                     &mut |slot| pin_identity.fresh_pin(request, slot),
                 );
             }
+            if property == "blueprint.timeline" {
+                return crate::author_signature::edit_graph_timeline(
+                    editor,
+                    node,
+                    value,
+                    &mut |slot| pin_identity.fresh_pin(request, slot),
+                );
+            }
             if property == "blueprint.arguments" {
                 let count = crate::author_signature::format_arguments(value)?;
                 let previous = editor
@@ -1557,11 +1565,7 @@ fn apply_scoped_reducer(
                         editor.presentation.nodes.insert(id, layout);
                     }
                 }
-                "blueprint.value" if node.template == NodeTemplate::Timeline => {
-                    let text = text_value(value)?;
-                    blueprint_definition::TimelineCurve::parse(text).map_err(invalid_request)?;
-                    node.property = NodeProperty::Text(text.into());
-                }
+
                 "blueprint.value" => set_node_value(&mut node.property, value)?,
                 "blueprint.print_to_screen"
                 | "blueprint.print_to_log"

@@ -246,13 +246,21 @@ impl NodeRowSource<'_> {
         {
             sink.property("blueprint.math_expression", S::PropertyText(source), true)?;
         }
+        if node.template == NodeTemplate::Timeline
+            && let NodePropertyRef::Text(source) = node.property
+        {
+            sink.property("blueprint.timeline", S::PropertyText(source), true)?;
+        }
         sink.property(
             "blueprint.value",
             S::NodeValue(node.property),
             !matches!(
                 node.property,
                 NodePropertyRef::None | NodePropertyRef::FlowOutputs(_)
-            ) && node.template != NodeTemplate::MathExpression
+            ) && !matches!(
+                node.template,
+                NodeTemplate::MathExpression | NodeTemplate::Timeline
+            )
                 && !node.template.requires_definition_context(),
         )?;
         sink.property(

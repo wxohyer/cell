@@ -154,8 +154,14 @@ fn slot_field_key_groups(slot: StoredSlot) -> [&'static [&'static str]; 4] {
         ],
         StoredSlot::Wrap { .. } => [ITEM_FIELDS, &[], &[], &[]],
         StoredSlot::Canvas { .. } => [
-            ITEM_FIELDS,
-            &["canvas.x", "canvas.y", "canvas.z_index"],
+            &[
+                "canvas.x",
+                "canvas.y",
+                "canvas.width",
+                "canvas.height",
+                "canvas.z_index",
+            ],
+            &[],
             &[],
             &[],
         ],
@@ -329,9 +335,17 @@ fn slot_field(slot: StoredSlot, key: &str) -> Option<(&'static str, SlotValue)> 
             "dock.vertical" => ("垂直对齐", V::Alignment(vertical)),
             _ => return None,
         },
-        StoredSlot::Canvas { x, y, z_index, .. } => match key {
+        StoredSlot::Canvas {
+            x,
+            y,
+            width,
+            height,
+            z_index,
+        } => match key {
             "canvas.x" => ("位置X", V::Float(x)),
             "canvas.y" => ("位置Y", V::Float(y)),
+            "canvas.width" => ("宽度", V::Length(width)),
+            "canvas.height" => ("高度", V::Length(height)),
             "canvas.z_index" => ("层级 Z", V::SignedInt(z_index)),
             _ => return None,
         },
@@ -443,14 +457,13 @@ fn parse_length(value: &str) -> Option<StoredLength> {
 
 fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
     match slot {
-        StoredSlot::Content {} => None,
+        StoredSlot::Content {} | StoredSlot::Canvas { .. } => None,
         StoredSlot::Anchor { item, .. }
         | StoredSlot::Overlay { item, .. }
         | StoredSlot::Linear { item, .. }
         | StoredSlot::Grid { item, .. }
         | StoredSlot::Wrap { item }
-        | StoredSlot::Dock { item, .. }
-        | StoredSlot::Canvas { item, .. } => Some(item),
+        | StoredSlot::Dock { item, .. } => Some(item),
     }
 }
 
@@ -461,6 +474,25 @@ pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<
         return None;
     }
     let number = || value.trim().parse::<f32>().ok();
+    if let StoredSlot::Canvas {
+        x,
+        y,
+        width,
+        height,
+        z_index,
+    } = &mut slot
+    {
+        match key {
+            "canvas.x" => *x = number()?,
+            "canvas.y" => *y = number()?,
+            "canvas.width" => *width = parse_length(value)?,
+            "canvas.height" => *height = parse_length(value)?,
+            "canvas.z_index" => *z_index = value.trim().parse::<i32>().ok()?,
+            _ => return None,
+        }
+        slot.to_eui().ok()?;
+        return Some(slot);
+    }
     let align = || match value.trim().to_ascii_lowercase().as_str() {
         "start" => Some(StoredAlign::Start),
         "center" => Some(StoredAlign::Center),
@@ -609,12 +641,7 @@ pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<
                 "overlay.vertical" => *vertical = align()?,
                 _ => return None,
             },
-            StoredSlot::Canvas { x, y, z_index, .. } => match key {
-                "canvas.x" => *x = number()?,
-                "canvas.y" => *y = number()?,
-                "canvas.z_index" => *z_index = value.trim().parse::<i32>().ok()?,
-                _ => return None,
-            },
+
             _ => return None,
         },
     }
@@ -691,6 +718,7 @@ mod tests {
             StoredSlot::Wrap {
                 item: Default::default(),
             },
+            StoredSlot::from_eui(eui::layout::CanvasSlot::default()),
         ] {
             let specs = slot_field_specs(slot);
             assert_eq!(

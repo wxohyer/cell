@@ -55,15 +55,18 @@ fn content_edges_roundtrip_without_external_layout_fields() {
 fn canvas_multi_child_slot_roundtrip_with_position_size_and_z_index() {
     let registry = WidgetFactoryRegistry::new();
     let budget = LayoutBudget::default();
+    let default = default_slot(&registry, "Canvas").unwrap();
     assert_eq!(
-        default_slot(&registry, "Canvas").unwrap(),
+        default,
         StoredSlot::Canvas {
-            item: StoredItemLayout::default(),
             x: 0.0,
             y: 0.0,
+            width: StoredLength::Auto,
+            height: StoredLength::Auto,
             z_index: 0,
         }
     );
+    assert_eq!(default.item(), None);
     let mut document = LayoutDocument::new("CanvasLayout", UiLayoutNode::new("Canvas"));
     let first = document
         .add_node(
@@ -71,13 +74,10 @@ fn canvas_multi_child_slot_roundtrip_with_position_size_and_z_index() {
             0,
             UiLayoutNode::new("Button"),
             StoredSlot::Canvas {
-                item: StoredItemLayout {
-                    width: StoredLength::Pixels(120.0),
-                    height: StoredLength::Pixels(40.0),
-                    ..Default::default()
-                },
                 x: 24.0,
                 y: 36.0,
+                width: StoredLength::Pixels(120.0),
+                height: StoredLength::Pixels(40.0),
                 z_index: 2,
             },
             &registry,
@@ -90,13 +90,10 @@ fn canvas_multi_child_slot_roundtrip_with_position_size_and_z_index() {
             1,
             UiLayoutNode::new("Button"),
             StoredSlot::Canvas {
-                item: StoredItemLayout {
-                    width: StoredLength::Pixels(90.0),
-                    height: StoredLength::Pixels(32.0),
-                    ..Default::default()
-                },
                 x: 40.0,
                 y: 50.0,
+                width: StoredLength::Pixels(90.0),
+                height: StoredLength::Pixels(32.0),
                 z_index: -1,
             },
             &registry,
@@ -110,29 +107,27 @@ fn canvas_multi_child_slot_roundtrip_with_position_size_and_z_index() {
     assert_eq!(
         decoded.layout(first),
         Some(&StoredSlot::Canvas {
-            item: StoredItemLayout {
-                width: StoredLength::Pixels(120.0),
-                height: StoredLength::Pixels(40.0),
-                ..Default::default()
-            },
             x: 24.0,
             y: 36.0,
+            width: StoredLength::Pixels(120.0),
+            height: StoredLength::Pixels(40.0),
             z_index: 2,
         })
     );
     assert_eq!(
         decoded.layout(second),
         Some(&StoredSlot::Canvas {
-            item: StoredItemLayout {
-                width: StoredLength::Pixels(90.0),
-                height: StoredLength::Pixels(32.0),
-                ..Default::default()
-            },
             x: 40.0,
             y: 50.0,
+            width: StoredLength::Pixels(90.0),
+            height: StoredLength::Pixels(32.0),
             z_index: -1,
         })
     );
+    let attrs = decoded.layout(first).unwrap().to_attributes();
+    assert_eq!(attrs.len(), 5);
+    assert!(!attrs.contains_key("slot-margin"));
+    assert!(!attrs.contains_key("slot-min-width"));
 }
 
 #[test]

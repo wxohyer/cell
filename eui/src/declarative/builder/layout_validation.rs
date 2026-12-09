@@ -567,9 +567,7 @@ pub(super) fn validate_incoming_slot(
         }
         SlotParentKind::Canvas => {
             let slot = layout_slots::parse_canvas_slot(element)?;
-            let exact = slot.item.size.width != LayoutLength::Auto
-                || slot.item.size.height != LayoutLength::Auto
-                || slot.item.limits != Default::default();
+            let exact = slot.width != LayoutLength::Auto || slot.height != LayoutLength::Auto;
             (ValidatedSlot::Canvas(slot), exact)
         }
         SlotParentKind::None | SlotParentKind::Unsupported => {
@@ -597,12 +595,19 @@ pub(super) fn validate_incoming_slot(
 }
 
 fn exact_request_field(slot: ValidatedSlot) -> &'static str {
+    if let ValidatedSlot::Canvas(slot) = slot {
+        return if slot.width != LayoutLength::Auto {
+            "slot-width"
+        } else {
+            "slot-height"
+        };
+    }
     let item = match slot {
         ValidatedSlot::Anchor(slot) => slot.item,
         ValidatedSlot::Overlay(slot) => slot.item,
         ValidatedSlot::Linear(slot) => slot.item,
         ValidatedSlot::Item(slot) => slot,
-        ValidatedSlot::Canvas(slot) => slot.item,
+        ValidatedSlot::Canvas(_) => unreachable!(),
     };
     if item.size.width != LayoutLength::Auto {
         "slot-width"

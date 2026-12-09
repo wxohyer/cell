@@ -85,13 +85,33 @@ pub(super) fn parse_item_slot(element: &UiElement) -> Result<ItemLayout, Declara
     parse_item(element)
 }
 
-/// Canvas 拥有画布坐标 (x, y)、前后层级 z-index 与公共尺寸字段。
+/// Canvas 仅拥有画布坐标 (x, y)、尺寸 (width, height) 与前后层级 z-index。
 pub(super) fn parse_canvas_slot(element: &UiElement) -> Result<CanvasSlot, DeclarativeError> {
-    validate_attributes(element, &["slot-x", "slot-y", "slot-z-index"])?;
+    const CANVAS_ALLOWED: &[&str] = &[
+        "slot-x",
+        "slot-y",
+        "slot-width",
+        "slot-height",
+        "slot-z-index",
+    ];
+    for key in element.attributes.keys() {
+        if key.starts_with("slot-") && !CANVAS_ALLOWED.contains(&key.as_str()) {
+            return Err(build_error(
+                element,
+                format!("'{key}' is not supported by this parent slot"),
+            ));
+        }
+    }
+    for (field, legacy) in [("slot-width", "width"), ("slot-height", "height")] {
+        if element.attribute(field).is_some() {
+            reject_legacy_size(element, legacy, field)?;
+        }
+    }
     let slot = CanvasSlot {
-        item: parse_item(element)?,
         x: optional(element, "slot-x", parse_pixels)?.unwrap_or(0.0),
         y: optional(element, "slot-y", parse_pixels)?.unwrap_or(0.0),
+        width: optional(element, "slot-width", parse_length)?.unwrap_or_default(),
+        height: optional(element, "slot-height", parse_length)?.unwrap_or_default(),
         z_index: optional(element, "slot-z-index", parse_i32)?.unwrap_or(0),
     };
     slot.validate()
@@ -500,6 +520,18 @@ mod tests {
         assert!(parse_overlay_slot(&element(r#"slot-x="point(0, 0)""#)).is_err());
         assert!(parse_linear_slot(&element(r#"slot-pivot-y="1""#)).is_err());
         assert!(parse_overlay_slot(&element(r#"slot-wdith="50%""#)).is_err());
+        assert!(parse_canvas_slot(&element(r#"slot-margin="8px""#)).is_err());
+        assert!(parse_canvas_slot(&element(r#"slot-min-width="40px""#)).is_err());
+        assert!(parse_canvas_slot(&element(r#"slot-max-width="200px""#)).is_err());
+        let canvas = parse_canvas_slot(&element(
+            r#"slot-x="12px" slot-y="24px" slot-width="100px" slot-height="auto" slot-z-index="3""#,
+        ))
+        .unwrap();
+        assert_eq!(canvas.x, 12.0);
+        assert_eq!(canvas.y, 24.0);
+        assert_eq!(canvas.width, LayoutLength::Pixels(100.0));
+        assert_eq!(canvas.height, LayoutLength::Auto);
+        assert_eq!(canvas.z_index, 3);
     }
 
     #[test]

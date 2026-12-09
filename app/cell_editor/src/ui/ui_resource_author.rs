@@ -322,9 +322,10 @@ fn public_slot_layout(
     let slot = match layout {
         UiSlotLayout::Content => StoredSlot::Content {},
         UiSlotLayout::Canvas => StoredSlot::Canvas {
-            item,
             x: 0.,
             y: 0.,
+            width: ui_editor::layout_document::StoredLength::Auto,
+            height: ui_editor::layout_document::StoredLength::Auto,
             z_index: 0,
         },
         UiSlotLayout::Wrap => StoredSlot::Wrap { item },

@@ -4,35 +4,41 @@ use crate::widgets::widget::WidgetSurface;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
-use crate::layout::{ItemLayout, LayoutError, LayoutLength, LayoutSupport, MeasureInput};
+use crate::layout::{LayoutError, LayoutLength, LayoutSupport, MeasureInput};
 use crate::renderer::Renderer;
 use crate::widgets::widget::{
     EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
     UiEventPhase, Widget, WidgetId, WidgetRef,
 };
 
-/// [`Canvas`] 中单个子控件的画布定位与层级配置。
+/// [`Canvas`] 中单个子控件的画布定位、尺寸与层级配置。
 ///
-/// 子控件按 `(x, y)` 定位在画布内容坐标系中，尺寸由 `item`（宽、高、最小/最大尺寸、外边距）决定，
+/// 子控件按 `(x, y)` 定位在画布内容坐标系中，尺寸由 `width`/`height` 决定，
 /// 前后绘制与指针命中顺序由 `z_index` 决定（值越大越靠前，同值保持添加顺序）。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CanvasSlot {
-    pub item: ItemLayout,
     pub x: f32,
     pub y: f32,
+    pub width: LayoutLength,
+    pub height: LayoutLength,
     pub z_index: i32,
 }
 
 impl CanvasSlot {
     /// 校验画布定位与尺寸字段是否为合法有限数值。
     pub fn validate(&self) -> Result<(), LayoutError> {
-        self.item.validate()?;
         if !self.x.is_finite() {
             return Err(LayoutError::new("slot-x", "requires a finite number"));
         }
         if !self.y.is_finite() {
             return Err(LayoutError::new("slot-y", "requires a finite number"));
         }
+        self.width
+            .validate()
+            .map_err(|error| LayoutError::new("slot-width", error.to_string()))?;
+        self.height
+            .validate()
+            .map_err(|error| LayoutError::new("slot-height", error.to_string()))?;
         Ok(())
     }
 
@@ -48,24 +54,11 @@ impl CanvasSlot {
             LayoutLength::Pixels(value) => value.max(0.0),
             LayoutLength::Percent(ratio) => (basis * ratio).max(0.0),
         };
-        let raw_size = Vec2::new(
-            resolve_axis(self.item.size.width, basis_size.x.max(0.0), intrinsic.x),
-            resolve_axis(self.item.size.height, basis_size.y.max(0.0), intrinsic.y),
-        );
         let size = Vec2::new(
-            raw_size
-                .x
-                .max(self.item.limits.min.x)
-                .min(self.item.limits.max[0].unwrap_or(f32::INFINITY)),
-            raw_size
-                .y
-                .max(self.item.limits.min.y)
-                .min(self.item.limits.max[1].unwrap_or(f32::INFINITY)),
+            resolve_axis(self.width, basis_size.x.max(0.0), intrinsic.x),
+            resolve_axis(self.height, basis_size.y.max(0.0), intrinsic.y),
         );
-        let min = Vec2::new(
-            self.x + self.item.margin.left,
-            self.y + self.item.margin.top,
-        );
+        let min = Vec2::new(self.x, self.y);
         Ok(Rect::from_min_max(min, min + size))
     }
 }
@@ -612,8 +605,8 @@ impl Canvas {
                     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
                 }
             };
-            max_extent.x = max_extent.x.max((rect.max.x + entry.slot.item.margin.right).max(0.0));
-            max_extent.y = max_extent.y.max((rect.max.y + entry.slot.item.margin.bottom).max(0.0));
+            max_extent.x = max_extent.x.max(rect.max.x.max(0.0));
+            max_extent.y = max_extent.y.max(rect.max.y.max(0.0));
             resolved_rects.push(rect);
         }
 
@@ -702,8 +695,8 @@ impl Widget for Canvas {
             for entry in &self.children {
                 let intrinsic = entry.widget.preferred_size();
                 if let Ok(rect) = entry.slot.resolve_canvas_rect(Vec2::ZERO, intrinsic) {
-                    extent.x = extent.x.max((rect.max.x + entry.slot.item.margin.right).max(0.0));
-                    extent.y = extent.y.max((rect.max.y + entry.slot.item.margin.bottom).max(0.0));
+                    extent.x = extent.x.max(rect.max.x.max(0.0));
+                    extent.y = extent.y.max(rect.max.y.max(0.0));
                 }
             }
             if extent == Vec2::ZERO {
@@ -844,8 +837,8 @@ impl crate::widgets::widget::WidgetSurface for Canvas {
                     .widget
                     .measure_with(MeasureInput::loose(Vec2::splat(f32::INFINITY)));
                 if let Ok(rect) = entry.slot.resolve_canvas_rect(Vec2::ZERO, child_intrinsic) {
-                    extent.x = extent.x.max((rect.max.x + entry.slot.item.margin.right).max(0.0));
-                    extent.y = extent.y.max((rect.max.y + entry.slot.item.margin.bottom).max(0.0));
+                    extent.x = extent.x.max(rect.max.x.max(0.0));
+                    extent.y = extent.y.max(rect.max.y.max(0.0));
                 }
             }
             if extent == Vec2::ZERO {
@@ -883,7 +876,7 @@ mod tests {
     #[test]
     fn canvas_positions_multiple_children_with_size_and_z_order() {
         use crate::Button;
-        use crate::layout::{ItemLayout, LayoutLength, LayoutSize};
+        use crate::layout::LayoutLength;
 
         let mut canvas = Canvas::new();
         canvas.set_padding(Vec2::ZERO);
@@ -891,15 +884,10 @@ mod tests {
             .push(
                 Button::new("Back"),
                 CanvasSlot {
-                    item: ItemLayout {
-                        size: LayoutSize {
-                            width: LayoutLength::Pixels(120.0),
-                            height: LayoutLength::Pixels(40.0),
-                        },
-                        ..ItemLayout::default()
-                    },
                     x: 20.0,
                     y: 30.0,
+                    width: LayoutLength::Pixels(120.0),
+                    height: LayoutLength::Pixels(40.0),
                     z_index: 5,
                 },
             )
@@ -908,15 +896,10 @@ mod tests {
             .push(
                 Button::new("Front"),
                 CanvasSlot {
-                    item: ItemLayout {
-                        size: LayoutSize {
-                            width: LayoutLength::Pixels(80.0),
-                            height: LayoutLength::Pixels(32.0),
-                        },
-                        ..ItemLayout::default()
-                    },
                     x: 50.0,
                     y: 60.0,
+                    width: LayoutLength::Pixels(80.0),
+                    height: LayoutLength::Pixels(32.0),
                     z_index: 1,
                 },
             )

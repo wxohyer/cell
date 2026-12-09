@@ -445,6 +445,9 @@ impl AuthorView {
                     if let Some(i) = item_mut(&mut d.current) {
                         i.width = StoredLength::Pixels((d.bounds.width() + delta.x).max(0.));
                         i.height = StoredLength::Pixels((d.bounds.height() + delta.y).max(0.));
+                    } else if let StoredSlot::Canvas { width, height, .. } = &mut d.current {
+                        *width = StoredLength::Pixels((d.bounds.width() + delta.x).max(0.));
+                        *height = StoredLength::Pixels((d.bounds.height() + delta.y).max(0.));
                     }
                     if let StoredSlot::Anchor { x, y, pivot, .. } = &mut d.current {
                         for (axis, delta, pivot) in [(x, delta.x, pivot[0]), (y, delta.y, pivot[1])]

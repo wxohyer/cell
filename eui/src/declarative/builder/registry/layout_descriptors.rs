@@ -83,6 +83,15 @@ const ALL_SLOT_PARENTS: &[SlotParentKind] = &[
     SlotParentKind::Grid,
     SlotParentKind::Dock,
     SlotParentKind::Wrap,
+];
+const SIZE_SLOT_PARENTS: &[SlotParentKind] = &[
+    SlotParentKind::Anchor,
+    SlotParentKind::Overlay,
+    SlotParentKind::HorizontalLinear,
+    SlotParentKind::VerticalLinear,
+    SlotParentKind::Grid,
+    SlotParentKind::Dock,
+    SlotParentKind::Wrap,
     SlotParentKind::Canvas,
 ];
 const ANCHOR_PARENTS: &[SlotParentKind] = &[SlotParentKind::Anchor];
@@ -123,14 +132,14 @@ pub(super) static SLOT_FIELDS: &[SlotFieldDescriptor] = &[
         Length,
         LENGTH_UNITS,
         Some("auto"),
-        ALL_SLOT_PARENTS
+        SIZE_SLOT_PARENTS
     ),
     slot_field!(
         "slot-height",
         Length,
         LENGTH_UNITS,
         Some("auto"),
-        ALL_SLOT_PARENTS
+        SIZE_SLOT_PARENTS
     ),
     slot_field!(
         "slot-min-width",

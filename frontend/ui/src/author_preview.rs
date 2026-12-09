@@ -1432,7 +1432,7 @@ mod tests {
 
     #[test]
     fn canvas_preview_positions_multiple_children_and_updates_z_order_live() {
-        use ui_editor::layout_document::{StoredItemLayout, StoredLength};
+        use ui_editor::layout_document::StoredLength;
         let registry = WidgetFactoryRegistry::new();
         let budget = LayoutBudget::default();
         let mut root = UiLayoutNode::new("Canvas");
@@ -1444,13 +1444,10 @@ mod tests {
                 0,
                 UiLayoutNode::new("Button"),
                 StoredSlot::Canvas {
-                    item: StoredItemLayout {
-                        width: StoredLength::Pixels(120.),
-                        height: StoredLength::Pixels(40.),
-                        ..Default::default()
-                    },
                     x: 20.,
                     y: 30.,
+                    width: StoredLength::Pixels(120.),
+                    height: StoredLength::Pixels(40.),
                     z_index: 3,
                 },
                 &registry,
@@ -1463,13 +1460,10 @@ mod tests {
                 1,
                 UiLayoutNode::new("Button"),
                 StoredSlot::Canvas {
-                    item: StoredItemLayout {
-                        width: StoredLength::Pixels(90.),
-                        height: StoredLength::Pixels(30.),
-                        ..Default::default()
-                    },
                     x: 40.,
                     y: 50.,
+                    width: StoredLength::Pixels(90.),
+                    height: StoredLength::Pixels(30.),
                     z_index: 1,
                 },
                 &registry,
@@ -1489,13 +1483,10 @@ mod tests {
         );
         // 通过 apply_layout_slots 原地更新位置、尺寸和层级 Z。
         let updated = StoredSlot::Canvas {
-            item: StoredItemLayout {
-                width: StoredLength::Pixels(150.),
-                height: StoredLength::Pixels(55.),
-                ..Default::default()
-            },
             x: 80.,
             y: 90.,
+            width: StoredLength::Pixels(150.),
+            height: StoredLength::Pixels(55.),
             z_index: 10,
         };
         preview

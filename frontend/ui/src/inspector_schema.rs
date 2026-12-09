@@ -187,15 +187,6 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 "slot.overlay.vertical" => 1,
                 _ => 2,
             });
-        } else if matches!(slot, StoredSlot::Canvas { .. }) {
-            slot_fields.sort_by_key(|field| match field.key.as_str() {
-                "slot.canvas.x" => 0,
-                "slot.canvas.y" => 1,
-                "slot.item.width" => 2,
-                "slot.item.height" => 3,
-                "slot.canvas.z_index" => 4,
-                _ => 5,
-            });
         }
         rows.extend(slot_fields);
         rows.extend(
@@ -272,18 +263,21 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                     },
                     Editor::AnchorPreset,
                 )),
-                "slot.layout_tool" if !all_anchor() => Some(field(
-                    key,
-                    "布局工具",
-                    match slot {
-                        StoredSlot::Canvas { .. } => "画布支持拖动定位、调整尺寸与设置层级 Z",
-                        StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
-                        StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
-                        StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
-                        _ => "锚点预设仅支持 Anchor 父容器",
-                    },
-                    Editor::ReadOnly,
-                )),
+                "slot.layout_tool"
+                    if !all_anchor() && !matches!(slot, StoredSlot::Canvas { .. }) =>
+                {
+                    Some(field(
+                        key,
+                        "布局工具",
+                        match slot {
+                            StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
+                            StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
+                            StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
+                            _ => "锚点预设仅支持 Anchor 父容器",
+                        },
+                        Editor::ReadOnly,
+                    ))
+                }
                 "slot.width_unit" | "slot.height_unit" if all_item() => Some(field(
                     key,
                     if key == "slot.width_unit" {
@@ -1317,13 +1311,10 @@ mod tests {
                 public_slot: None,
                 child,
                 slot: StoredSlot::Canvas {
-                    item: StoredItemLayout {
-                        width: ui_editor::layout_document::StoredLength::Pixels(160.0),
-                        height: ui_editor::layout_document::StoredLength::Pixels(44.0),
-                        ..Default::default()
-                    },
                     x: 32.0,
                     y: 48.0,
+                    width: ui_editor::layout_document::StoredLength::Pixels(160.0),
+                    height: ui_editor::layout_document::StoredLength::Pixels(44.0),
                     z_index: 5,
                 },
             });
@@ -1334,13 +1325,13 @@ mod tests {
             .map(|row| row.key.as_str())
             .collect();
         assert_eq!(
-            &slot_keys[..6],
-            &[
+            slot_keys,
+            vec![
                 "slot.section",
                 "slot.canvas.x",
                 "slot.canvas.y",
-                "slot.item.width",
-                "slot.item.height",
+                "slot.canvas.width",
+                "slot.canvas.height",
                 "slot.canvas.z_index",
             ]
         );
@@ -1350,6 +1341,13 @@ mod tests {
                 .unwrap()
                 .value,
             "32"
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.key == "slot.canvas.width")
+                .unwrap()
+                .value,
+            "160px"
         );
         assert_eq!(
             rows.iter()

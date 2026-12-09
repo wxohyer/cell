@@ -186,9 +186,10 @@ impl EuiLayoutConvert<StoredSlot> for CanvasSlot {
     fn into_layout_value(self) -> StoredSlot {
         let value = self;
         StoredSlot::Canvas {
-            item: value.item.into_layout_value(),
             x: value.x,
             y: value.y,
+            width: value.width.into_layout_value(),
+            height: value.height.into_layout_value(),
             z_index: value.z_index,
         }
     }
@@ -342,14 +343,16 @@ impl EuiSlotExt for StoredSlot {
                 cross_align: cross_align.into_layout_value(),
             }),
             Self::Canvas {
-                item,
                 x,
                 y,
+                width,
+                height,
                 z_index,
             } => EuiSlot::Canvas(CanvasSlot {
-                item: item.into_layout_value(),
                 x,
                 y,
+                width: width.into_layout_value(),
+                height: height.into_layout_value(),
                 z_index,
             }),
         };
@@ -472,17 +475,35 @@ fn visit_region(slot: StoredSlot, emit: &mut Emit<'_>) {
         emit("resizable", format_args!("{resizable}"));
     }
 }
+fn emit_length(field: &'static str, length: StoredLength, emit: &mut Emit<'_>) {
+    match length {
+        StoredLength::Auto => emit(field, format_args!("auto")),
+        StoredLength::Pixels(v) => emit(field, format_args!("{v}px")),
+        StoredLength::Percent(v) => emit(field, format_args!("{}%", f64::from(v) * 100.0)),
+    }
+}
+
 fn visit_slot(slot: StoredSlot, emit: &mut Emit<'_>) {
+    if let StoredSlot::Canvas {
+        x,
+        y,
+        width,
+        height,
+        z_index,
+    } = slot
+    {
+        emit("slot-x", format_args!("{x}px"));
+        emit("slot-y", format_args!("{y}px"));
+        emit_length("slot-width", width, emit);
+        emit_length("slot-height", height, emit);
+        emit("slot-z-index", format_args!("{z_index}"));
+        return;
+    }
     let Some(item) = slot.item() else {
         return;
     };
-    for (field, length) in [("slot-width", item.width), ("slot-height", item.height)] {
-        match length {
-            StoredLength::Auto => emit(field, format_args!("auto")),
-            StoredLength::Pixels(v) => emit(field, format_args!("{v}px")),
-            StoredLength::Percent(v) => emit(field, format_args!("{}%", f64::from(v) * 100.0)),
-        }
-    }
+    emit_length("slot-width", item.width, emit);
+    emit_length("slot-height", item.height, emit);
     emit("slot-min-width", format_args!("{}px", item.min[0]));
     emit("slot-min-height", format_args!("{}px", item.min[1]));
     emit(
@@ -533,11 +554,6 @@ fn visit_slot(slot: StoredSlot, emit: &mut Emit<'_>) {
                 "slot-cross-align",
                 format_args!("{}", align_text(cross_align)),
             );
-        }
-        StoredSlot::Canvas { x, y, z_index, .. } => {
-            emit("slot-x", format_args!("{x}px"));
-            emit("slot-y", format_args!("{y}px"));
-            emit("slot-z-index", format_args!("{z_index}"));
         }
         _ => {}
     }

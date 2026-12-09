@@ -571,9 +571,8 @@ pub(super) fn incoming(s: &State) -> Option<StoredSlot> {
 }
 pub(super) fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
     match slot {
-        StoredSlot::Content {} => None,
+        StoredSlot::Content {} | StoredSlot::Canvas { .. } => None,
         StoredSlot::Anchor { item, .. }
-        | StoredSlot::Canvas { item, .. }
         | StoredSlot::Overlay { item, .. }
         | StoredSlot::Linear { item, .. }
         | StoredSlot::Grid { item, .. }

@@ -197,6 +197,17 @@ impl TreeNode {
         self
     }
 
+    /// 比较两个节点的尾部行动作是否一致（图标、文案与启用状态）。
+    pub fn same_row_action(&self, other: &Self) -> bool {
+        match (&self.action, &other.action) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.icon == b.icon && a.label == b.label && a.enabled == b.enabled
+            }
+            _ => false,
+        }
+    }
+
     pub fn with_expanded_icon(mut self, icon: TreeNodeIcon) -> Self {
         self.expanded_icon = Some(icon);
         self

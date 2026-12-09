@@ -247,8 +247,9 @@ impl CellEditor {
                 HierarchyAction::Select { kind, context, .. }
                 | HierarchyAction::SelectMany { kind, context, .. }
                 | HierarchyAction::TreeDrop { kind, context, .. }
-                | HierarchyAction::ContextCommand { kind, context, .. } => (*kind, *context),
-                HierarchyAction::Rename { kind, context, .. } => (*kind, *context),
+                | HierarchyAction::ContextCommand { kind, context, .. }
+                | HierarchyAction::Rename { kind, context, .. }
+                | HierarchyAction::ToggleVisibility { kind, context, .. } => (*kind, *context),
                 HierarchyAction::LocateCanvas { context, .. } => {
                     (HierarchyKind::Blueprint, *context)
                 }
@@ -386,6 +387,24 @@ impl CellEditor {
                                     );
                             }
                         }
+                    }
+                }
+                HierarchyAction::ToggleVisibility { key, .. } => {
+                    if kind == HierarchyKind::Ui
+                        && let Ok(node) = key.parse::<ui_editor::UiNodeId>()
+                        && let Some(visible) = self
+                            .project_controller
+                            .ui_snapshot()
+                            .and_then(|s| s.document.as_ref())
+                            .and_then(|doc| doc.nodes.get(&node))
+                            .map(|n| n.visible)
+                    {
+                        let outcome = self.project_controller.ui_set_node_property(
+                            node,
+                            "visible",
+                            cell_semantics::SemanticValue::Bool(!visible),
+                        );
+                        self.apply_project_outcome(outcome);
                     }
                 }
                 HierarchyAction::TreeDrop {

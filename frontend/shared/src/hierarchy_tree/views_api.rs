@@ -190,7 +190,7 @@ impl HierarchyViews {
                         v.context != context
                             || v.writable != writable
                             || v.paste_targets != paste_targets
-                            || !same_roots(v.tree().roots(), &roots)
+                            || !same_roots(&v.raw_roots, &roots)
                             || !same_selection(v.tree(), selected_keys, primary)
                     })
                 })
@@ -253,7 +253,26 @@ impl HierarchyViews {
                 | UiActionKind::Activated
                 | UiActionKind::Dismissed
                 | UiActionKind::Submitted
+                | UiActionKind::ValueChanged
+                | UiActionKind::Custom
         ) {
+            return false;
+        }
+        if matches!(action.kind, UiActionKind::ValueChanged | UiActionKind::Submitted) {
+            let is_search = self.shared.borrow().views.iter().any(|(_, root, _, _)| {
+                scene
+                    .with_widget(*root, |w| {
+                        w.as_any()
+                            .downcast_ref::<Hierarchy>()
+                            .is_some_and(|v| v.has_search_bar() && v.search_input.id() == action.source)
+                    })
+                    .unwrap_or(false)
+            });
+            if is_search {
+                return true;
+            }
+        }
+        if action.kind == UiActionKind::ValueChanged {
             return false;
         }
         if action.kind == UiActionKind::Submitted {
@@ -372,6 +391,34 @@ impl HierarchyViews {
             return true;
         }
         if action.source != tree {
+            return true;
+        }
+        if action.kind == UiActionKind::Custom {
+            let UiActionValue::Selection {
+                key: Some(eui::UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            else {
+                return true;
+            };
+            if let Some(Some(context)) = scene.with_widget(root, |w| {
+                w.as_any().downcast_ref::<Hierarchy>().and_then(|v| {
+                    v.context.filter(|context| {
+                        v.writable
+                            && v.event_context.is_none_or(|input| input == *context)
+                            && node_by_key(&v.raw_roots, key).is_some()
+                    })
+                })
+            }) {
+                self.shared
+                    .borrow_mut()
+                    .actions
+                    .push(HierarchyAction::ToggleVisibility {
+                        kind,
+                        context,
+                        key: key.clone(),
+                    });
+            }
             return true;
         }
         let (keys, primary) = match &action.value {

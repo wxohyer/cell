@@ -124,6 +124,11 @@ pub enum HierarchyAction {
         key: String,
         name: String,
     },
+    ToggleVisibility {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        key: String,
+    },
 }
 /// 多个层级控件共用的视图登记、待消费动作与取消标记。
 #[derive(Default)]
@@ -142,7 +147,9 @@ mod views_api;
 mod widget;
 mod widget_impl;
 
-use widget::{Hierarchy, contains, node_by_key, rename_style, same_roots, same_selection};
+use widget::{
+    Hierarchy, contains, node_by_key, rename_style, same_roots, same_selection, search_style,
+};
 #[cfg(test)]
 use widget::same_icon;
 

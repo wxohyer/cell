@@ -971,6 +971,15 @@ impl ProjectController {
                 "请先选择 UI 节点",
             );
         };
+        self.ui_set_node_property(node, property, value)
+    }
+
+    pub fn ui_set_node_property(
+        &mut self,
+        node: UiNodeId,
+        property: &str,
+        value: SemanticValue,
+    ) -> ProjectControllerOutcome {
         self.ui_action(
             "ui.property_set",
             Some(node),

@@ -4,6 +4,164 @@ use super::*;
 
 pub(super) const CANVAS_RULER_SIZE: f32 = 24.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResizeHandle {
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+impl ResizeHandle {
+    /// 命中顺序优先四角手柄，避免小尺寸控件边缘与角手柄重叠时误触。
+    pub(super) const ALL: [Self; 8] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomRight,
+        Self::BottomLeft,
+        Self::Top,
+        Self::Right,
+        Self::Bottom,
+        Self::Left,
+    ];
+    pub(super) const RIGHT_BOTTOM: [Self; 3] = [Self::BottomRight, Self::Right, Self::Bottom];
+
+    pub(super) fn for_slot(slot: StoredSlot) -> &'static [Self] {
+        match slot {
+            StoredSlot::Canvas { .. } => &Self::ALL,
+            StoredSlot::Content {} => &[],
+            StoredSlot::Anchor { .. }
+            | StoredSlot::Overlay { .. }
+            | StoredSlot::Linear { .. }
+            | StoredSlot::Grid { .. }
+            | StoredSlot::Wrap { .. }
+            | StoredSlot::Dock { .. } => &Self::RIGHT_BOTTOM,
+        }
+    }
+
+    pub(super) fn is_visible_for_size(self, screen_bounds: Rect) -> bool {
+        match self {
+            Self::Top | Self::Bottom => screen_bounds.width() >= 22.0,
+            Self::Left | Self::Right => screen_bounds.height() >= 22.0,
+            Self::TopLeft | Self::TopRight | Self::BottomRight | Self::BottomLeft => true,
+        }
+    }
+
+    pub(super) fn anchor_point(self, rect: Rect) -> Vec2 {
+        let mid_x = (rect.min.x + rect.max.x) * 0.5;
+        let mid_y = (rect.min.y + rect.max.y) * 0.5;
+        match self {
+            Self::TopLeft => rect.min,
+            Self::Top => Vec2::new(mid_x, rect.min.y),
+            Self::TopRight => Vec2::new(rect.max.x, rect.min.y),
+            Self::Right => Vec2::new(rect.max.x, mid_y),
+            Self::BottomRight => rect.max,
+            Self::Bottom => Vec2::new(mid_x, rect.max.y),
+            Self::BottomLeft => Vec2::new(rect.min.x, rect.max.y),
+            Self::Left => Vec2::new(rect.min.x, mid_y),
+        }
+    }
+
+    pub(super) fn screen_rect(self, screen_bounds: Rect) -> Rect {
+        let center = self.anchor_point(screen_bounds);
+        let half = match self {
+            Self::TopLeft | Self::TopRight | Self::BottomRight | Self::BottomLeft => {
+                Vec2::splat(4.0)
+            }
+            Self::Top | Self::Bottom => {
+                let half_w = (screen_bounds.width() * 0.2).clamp(4.0, 8.0);
+                Vec2::new(half_w, 3.0)
+            }
+            Self::Left | Self::Right => {
+                let half_h = (screen_bounds.height() * 0.2).clamp(4.0, 8.0);
+                Vec2::new(3.0, half_h)
+            }
+        };
+        Rect::from_min_max(center - half, center + half)
+    }
+
+    pub(super) fn hit_rect(self, screen_bounds: Rect) -> Rect {
+        let rect = self.screen_rect(screen_bounds);
+        let pad = match self {
+            Self::TopLeft | Self::TopRight | Self::BottomRight | Self::BottomLeft => {
+                Vec2::splat(5.0)
+            }
+            Self::Top | Self::Bottom | Self::Left | Self::Right => Vec2::splat(4.0),
+        };
+        Rect::from_min_max(rect.min - pad, rect.max + pad)
+    }
+
+    pub(super) fn cursor_icon(self) -> eui::CursorIcon {
+        match self {
+            Self::TopLeft | Self::BottomRight => eui::CursorIcon::NwseResize,
+            Self::TopRight | Self::BottomLeft => eui::CursorIcon::NeswResize,
+            Self::Left | Self::Right => eui::CursorIcon::EwResize,
+            Self::Top | Self::Bottom => eui::CursorIcon::NsResize,
+        }
+    }
+
+    pub(super) fn apply_resize(self, slot: &mut StoredSlot, orig_bounds: Rect, delta: Vec2) {
+        let orig_w = orig_bounds.width();
+        let orig_h = orig_bounds.height();
+        let adjust_left = matches!(self, Self::Left | Self::TopLeft | Self::BottomLeft);
+        let adjust_right = matches!(self, Self::Right | Self::TopRight | Self::BottomRight);
+        let adjust_top = matches!(self, Self::Top | Self::TopLeft | Self::TopRight);
+        let adjust_bottom = matches!(self, Self::Bottom | Self::BottomLeft | Self::BottomRight);
+
+        if let StoredSlot::Canvas {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } = slot
+        {
+            if adjust_right {
+                *width = StoredLength::Pixels((orig_w + delta.x).max(0.0));
+            } else if adjust_left {
+                let new_w = (orig_w - delta.x).max(0.0);
+                *x += orig_w - new_w;
+                *width = StoredLength::Pixels(new_w);
+            }
+            if adjust_bottom {
+                *height = StoredLength::Pixels((orig_h + delta.y).max(0.0));
+            } else if adjust_top {
+                let new_h = (orig_h - delta.y).max(0.0);
+                *y += orig_h - new_h;
+                *height = StoredLength::Pixels(new_h);
+            }
+            return;
+        }
+
+        if let Some(item) = item_mut(slot) {
+            if adjust_right {
+                item.width = StoredLength::Pixels((orig_w + delta.x).max(0.0));
+            }
+            if adjust_bottom {
+                item.height = StoredLength::Pixels((orig_h + delta.y).max(0.0));
+            }
+        }
+        if let StoredSlot::Anchor { x, y, pivot, .. } = slot {
+            if adjust_right {
+                match x {
+                    StoredAnchorAxis::Point { offset, .. } => *offset += delta.x * pivot[0],
+                    StoredAnchorAxis::Stretch { end_inset, .. } => *end_inset -= delta.x,
+                }
+            }
+            if adjust_bottom {
+                match y {
+                    StoredAnchorAxis::Point { offset, .. } => *offset += delta.y * pivot[1],
+                    StoredAnchorAxis::Stretch { end_inset, .. } => *end_inset -= delta.y,
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn canvas_ruler_offset(mode: UiAuthorMode) -> Vec2 {
     match mode {
         UiAuthorMode::Design => Vec2::splat(CANVAS_RULER_SIZE),
@@ -210,6 +368,7 @@ impl AuthorView {
             painted_epochs: (0, 0),
             local_dirty: true,
             layout_hover_point: None,
+            hovered_resize_handle: None,
             scroll: 0.,
             keyboard_row: 0,
             keyboard_revision: None,
@@ -251,6 +410,55 @@ impl AuthorView {
     }
     pub(super) fn point(&self, p: Vec2, s: &State) -> Vec2 {
         (p - self.bounds.min - s.pan) / s.zoom
+    }
+
+    pub(super) fn hit_selected_resize_handle(
+        &self,
+        state: &State,
+        screen_point: Vec2,
+    ) -> Option<(UiNodeId, Rect, PreviewGeneration, StoredSlot, ResizeHandle)> {
+        if state.mode != UiAuthorMode::Design
+            || state.read_only
+            || state.busy
+            || state.selected_nodes.len() != 1
+            || !canvas_content_contains(self.bounds, screen_point)
+        {
+            return None;
+        }
+        let node = state.selected?;
+        let slot = incoming(state)?;
+        let handles = ResizeHandle::for_slot(slot);
+        if handles.is_empty() {
+            return None;
+        }
+        let preview = self
+            .transient
+            .as_ref()
+            .filter(|_| self.transient_revision == Some(state.revision))
+            .or(state.preview.as_ref())?;
+        let geometry = preview.geometry()?;
+        let preview_node = geometry.nodes.get(&node).filter(|n| n.visible)?;
+        let screen_bounds = Rect::from_min_max(
+            self.bounds.min + state.pan + preview_node.actual_bounds.min * state.zoom,
+            self.bounds.min + state.pan + preview_node.actual_bounds.max * state.zoom,
+        );
+        let handle = handles.iter().copied().find(|handle| {
+            if !handle.is_visible_for_size(screen_bounds) {
+                return false;
+            }
+            let rect = handle.hit_rect(screen_bounds);
+            screen_point.x >= rect.min.x
+                && screen_point.x <= rect.max.x
+                && screen_point.y >= rect.min.y
+                && screen_point.y <= rect.max.y
+        })?;
+        Some((
+            node,
+            preview_node.actual_bounds,
+            geometry.generation,
+            slot,
+            handle,
+        ))
     }
     pub(super) fn is_layout_container(state: &State, node: &ui_editor::layout_document::UiLayoutNode) -> bool {
         state

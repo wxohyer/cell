@@ -465,6 +465,7 @@ struct Drag {
     slot: StoredSlot,
     current: StoredSlot,
     resize: bool,
+    resize_handle: Option<ResizeHandle>,
     group: Vec<(UiNodeId, StoredSlot)>,
     group_current: Vec<(UiNodeId, StoredSlot)>,
     selection: Vec<UiNodeId>,
@@ -485,6 +486,7 @@ struct AuthorView {
     painted_epochs: (u64, u64),
     local_dirty: bool,
     layout_hover_point: Option<Vec2>,
+    hovered_resize_handle: Option<ResizeHandle>,
 }
 
 mod canvas_interaction;

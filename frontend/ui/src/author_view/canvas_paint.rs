@@ -62,6 +62,7 @@ impl AuthorView {
         let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
         if preview_event {
             self.layout_hover_point = None;
+            self.hovered_resize_handle = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
@@ -316,12 +317,27 @@ impl AuthorView {
                 self.local_dirty = true;
                 ctx.request_paint();
             }
+            if self.drag.is_none() {
+                let next_handle = point
+                    .and_then(|pos| self.hit_selected_resize_handle(&s, pos))
+                    .map(|(_, _, _, _, handle)| handle);
+                if self.hovered_resize_handle != next_handle {
+                    self.hovered_resize_handle = next_handle;
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
+                ctx.set_cursor_icon(
+                    next_handle.map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon),
+                );
+            }
         }
         if pointer.phase == editor_input::PointerPhase::Cancel {
             if self.drag.take().is_some() {
                 s.set_inspector_draft(&[]);
             }
+            self.hovered_resize_handle = None;
             self.clear_transient();
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
             return;
         }
@@ -366,51 +382,91 @@ impl AuthorView {
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
                         let point = self.point(pointer.position, &s);
-                        let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
-                            let doc = s.document.as_ref()?;
-                            let n = Self::hit_preview(doc, g, doc.root, point)?;
-                            Some((n.node, n.actual_bounds, g.generation))
-                        });
-                        Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
-                        if let Some((node, bounds, generation)) = hit
-                            && !s.read_only
-                            && !s.busy
+                        let no_modifiers = !pointer.modifiers.shift
+                            && !pointer.modifiers.control
+                            && !pointer.modifiers.command;
+                        if no_modifiers
                             && !s.inspector.pending_canvas()
-                            && let Some(slot) = incoming(&s)
+                            && let Some((node, bounds, generation, slot, handle)) =
+                                self.hit_selected_resize_handle(&s, pointer.position)
                         {
-                            let resize =
-                                s.selected_nodes.len() == 1 && (point - bounds.max).length() < 12.;
-                            let group = selected_move_roots(&s);
-                            if !pointer.modifiers.shift
-                                && !pointer.modifiers.control
-                                && !pointer.modifiers.command
-                                && !group.is_empty()
-                                && (group.iter().all(|(_, slot)| {
-                                    matches!(
-                                        slot,
-                                        StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. }
-                                    )
-                                }) || resize)
+                            let group = vec![(node, slot)];
+                            self.hovered_resize_handle = Some(handle);
+                            self.drag = Some(Drag {
+                                node,
+                                revision: s.revision,
+                                generation,
+                                view_pan: s.pan,
+                                view_bounds: s.canvas_bounds,
+                                view_zoom: s.zoom,
+                                view_size_mode: s.canvas_size_mode,
+                                view_interaction_generation: s.canvas_interaction_generation,
+                                start: point,
+                                bounds,
+                                slot,
+                                current: slot,
+                                resize: true,
+                                resize_handle: Some(handle),
+                                group_current: group.clone(),
+                                group,
+                                selection: s.selected_nodes.clone(),
+                            });
+                            ctx.set_cursor_icon(handle.cursor_icon());
+                            ctx.capture_pointer();
+                        } else {
+                            let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
+                                let doc = s.document.as_ref()?;
+                                let n = Self::hit_preview(doc, g, doc.root, point)?;
+                                Some((n.node, n.actual_bounds, g.generation))
+                            });
+                            Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
+                            if let Some((node, bounds, generation)) = hit
+                                && !s.read_only
+                                && !s.busy
+                                && !s.inspector.pending_canvas()
+                                && let Some(slot) = incoming(&s)
                             {
-                                self.drag = Some(Drag {
-                                    node,
-                                    revision: s.revision,
-                                    generation,
-                                    view_pan: s.pan,
-                                    view_bounds: s.canvas_bounds,
-                                    view_zoom: s.zoom,
-                                    view_size_mode: s.canvas_size_mode,
-                                    view_interaction_generation: s.canvas_interaction_generation,
-                                    start: point,
-                                    bounds,
-                                    slot,
-                                    current: slot,
-                                    resize,
-                                    group_current: group.clone(),
-                                    group,
-                                    selection: s.selected_nodes.clone(),
-                                });
-                                ctx.capture_pointer();
+                                let resize = s.selected_nodes.len() == 1
+                                    && !ResizeHandle::for_slot(slot).is_empty()
+                                    && (point - bounds.max).length() < 12.;
+                                let resize_handle = resize.then_some(ResizeHandle::BottomRight);
+                                let group = selected_move_roots(&s);
+                                if no_modifiers
+                                    && !group.is_empty()
+                                    && (group.iter().all(|(_, slot)| {
+                                        matches!(
+                                            slot,
+                                            StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. }
+                                        )
+                                    }) || resize)
+                                {
+                                    self.hovered_resize_handle = resize_handle;
+                                    self.drag = Some(Drag {
+                                        node,
+                                        revision: s.revision,
+                                        generation,
+                                        view_pan: s.pan,
+                                        view_bounds: s.canvas_bounds,
+                                        view_zoom: s.zoom,
+                                        view_size_mode: s.canvas_size_mode,
+                                        view_interaction_generation: s
+                                            .canvas_interaction_generation,
+                                        start: point,
+                                        bounds,
+                                        slot,
+                                        current: slot,
+                                        resize,
+                                        resize_handle,
+                                        group_current: group.clone(),
+                                        group,
+                                        selection: s.selected_nodes.clone(),
+                                    });
+                                    ctx.set_cursor_icon(resize_handle.map_or(
+                                        eui::CursorIcon::Grabbing,
+                                        ResizeHandle::cursor_icon,
+                                    ));
+                                    ctx.capture_pointer();
+                                }
                             }
                         }
                     } else {
@@ -442,22 +498,9 @@ impl AuthorView {
                 let delta = point - d.start;
                 d.current = d.slot;
                 if d.resize {
-                    if let Some(i) = item_mut(&mut d.current) {
-                        i.width = StoredLength::Pixels((d.bounds.width() + delta.x).max(0.));
-                        i.height = StoredLength::Pixels((d.bounds.height() + delta.y).max(0.));
-                    } else if let StoredSlot::Canvas { width, height, .. } = &mut d.current {
-                        *width = StoredLength::Pixels((d.bounds.width() + delta.x).max(0.));
-                        *height = StoredLength::Pixels((d.bounds.height() + delta.y).max(0.));
-                    }
-                    if let StoredSlot::Anchor { x, y, pivot, .. } = &mut d.current {
-                        for (axis, delta, pivot) in [(x, delta.x, pivot[0]), (y, delta.y, pivot[1])]
-                        {
-                            match axis {
-                                StoredAnchorAxis::Point { offset, .. } => *offset += delta * pivot,
-                                StoredAnchorAxis::Stretch { end_inset, .. } => *end_inset -= delta,
-                            }
-                        }
-                    }
+                    let handle = d.resize_handle.unwrap_or(ResizeHandle::BottomRight);
+                    handle.apply_resize(&mut d.current, d.bounds, delta);
+                    ctx.set_cursor_icon(handle.cursor_icon());
                 } else if let StoredSlot::Anchor { x, y, .. } = &mut d.current {
                     fn shift(a: &mut StoredAnchorAxis, v: f32) {
                         match a {
@@ -559,6 +602,13 @@ impl AuthorView {
                 } else {
                     s.set_inspector_draft(&[]);
                 }
+                self.hovered_resize_handle = self
+                    .hit_selected_resize_handle(&s, pointer.position)
+                    .map(|(_, _, _, _, handle)| handle);
+                ctx.set_cursor_icon(
+                    self.hovered_resize_handle
+                        .map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon),
+                );
                 ctx.release_pointer();
             } else if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview {
                 let point = self.point(pointer.position, &s);

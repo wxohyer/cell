@@ -238,15 +238,96 @@ impl Widget for AuthorView {
                                 None,
                                 Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
                             );
-                            r.draw_rect(
-                                Rect::from_min_max(
-                                    b.max - Vec2::splat(4.),
-                                    b.max + Vec2::splat(4.),
-                                ),
-                                Some(Color32::from_rgb(86, 157, 255)),
-                                None,
-                            );
                             r.pop_clip();
+                        }
+                        if s.selected_nodes.len() == 1
+                            && let Some(selected_id) = s.selected
+                            && let Some(n) = g.nodes.get(&selected_id).filter(|node| node.visible)
+                            && let Some(slot) = incoming(&s)
+                        {
+                            let handles = ResizeHandle::for_slot(slot);
+                            if !handles.is_empty() {
+                                let content_clip = Rect::from_min_max(
+                                    viewport.min + canvas_ruler_offset(s.mode),
+                                    viewport.max,
+                                );
+                                let b = Rect::from_min_max(
+                                    viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                    viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                                );
+                                let active_handle = self
+                                    .drag
+                                    .as_ref()
+                                    .and_then(|d| d.resize_handle)
+                                    .or(self.hovered_resize_handle);
+                                r.push_clip(content_clip);
+                                for &handle in handles {
+                                    if !handle.is_visible_for_size(b) {
+                                        continue;
+                                    }
+                                    let rect = handle.screen_rect(b);
+                                    let highlighted = active_handle == Some(handle);
+                                    let fill = if highlighted {
+                                        Color32::from_rgb(86, 157, 255)
+                                    } else {
+                                        Color32::from_rgb(245, 248, 255)
+                                    };
+                                    let stroke = StrokeStyle::new(
+                                        Color32::from_rgb(56, 132, 244),
+                                        if highlighted { 1.5 } else { 1.25 },
+                                    );
+                                    r.draw_rect(rect, Some(fill), Some(stroke));
+                                }
+                                if self.drag.as_ref().is_some_and(|d| d.resize) {
+                                    let label = format!(
+                                        "{:.0} × {:.0}",
+                                        n.actual_bounds.width().max(0.0),
+                                        n.actual_bounds.height().max(0.0)
+                                    );
+                                    let layout = r.layout_text_with_font(
+                                        &label,
+                                        11.0,
+                                        Vec2::ZERO,
+                                        None,
+                                        eui::FontId::default(),
+                                    );
+                                    let pill_w = layout.bounds.width().max(42.0) + 12.0;
+                                    let pill_h = 20.0;
+                                    let mut pill_min = Vec2::new(
+                                        (b.min.x + b.max.x - pill_w) * 0.5,
+                                        b.max.y + 8.0,
+                                    );
+                                    if pill_min.y + pill_h > content_clip.max.y - 4.0 {
+                                        pill_min.y = (b.min.y - pill_h - 8.0)
+                                            .max(content_clip.min.y + 4.0);
+                                    }
+                                    pill_min.x = pill_min.x.clamp(
+                                        content_clip.min.x + 4.0,
+                                        (content_clip.max.x - pill_w - 4.0)
+                                            .max(content_clip.min.x + 4.0),
+                                    );
+                                    let pill = Rect::from_min_max(
+                                        pill_min,
+                                        pill_min + Vec2::new(pill_w, pill_h),
+                                    );
+                                    r.draw_rect(
+                                        pill,
+                                        Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
+                                        Some(StrokeStyle::new(
+                                            Color32::from_rgb(86, 157, 255).with_alpha(210),
+                                            1.0,
+                                        )),
+                                    );
+                                    r.draw_text(
+                                        pill.min + Vec2::new(6.0, 4.0),
+                                        &label,
+                                        Color32::from_rgb(235, 240, 248),
+                                        11.0,
+                                        None,
+                                    );
+                                }
+                                r.pop_clip();
+                            }
                         }
                     }
                 } else {
@@ -283,6 +364,7 @@ impl Widget for AuthorView {
         };
         let local_before = (
             self.scroll,
+            self.hovered_resize_handle,
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
@@ -299,6 +381,7 @@ impl Widget for AuthorView {
         );
         let local_after = (
             self.scroll,
+            self.hovered_resize_handle,
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),

@@ -2927,3 +2927,223 @@ fn logic_surface_rejects_preview_input_and_automation_without_runtime_mutation()
     assert!(views.drain_actions().is_empty());
     assert_eq!(views.mode(), UiAuthorMode::Preview);
 }
+
+#[test]
+fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area() {
+    use ui_editor::layout_document::{ChildLink, UiLayoutNode};
+
+    let make_canvas_fixture = || {
+        let views = UiAuthorViews::new();
+        {
+            let mut state = views.state.borrow_mut();
+            state.canvas_size_mode = UiCanvasSizeMode::Fixed {
+                width: 800,
+                height: 600,
+            };
+            state.pan = Vec2::new(24., 24.);
+        }
+        let mut doc = LayoutDocument::new("Canvas Gizmo", UiLayoutNode::new("Canvas"));
+        let button = UiLayoutNode::new("Button");
+        let id = button.id;
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                public_slot: None,
+                child: id,
+                slot: StoredSlot::Canvas {
+                    x: 80.,
+                    y: 60.,
+                    width: StoredLength::Pixels(120.),
+                    height: StoredLength::Pixels(44.),
+                    z_index: 2,
+                },
+            });
+        doc.nodes.insert(id, button);
+        views.set_document(Some(Arc::new(doc)), 15);
+        views.set_selection(Some(id));
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(600., 400.);
+        scene.update(size, Default::default());
+        views.drain_actions();
+        (views, scene, id, size)
+    };
+
+    // 1. 悬停不同手柄时更新 hovered_resize_handle 并反馈对应缩放光标
+    {
+        let (views, mut scene, id, size) = make_canvas_fixture();
+        let (bounds, origin) = {
+            let state = views.state.borrow();
+            (
+                state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
+                state.pan,
+            )
+        };
+        let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
+        for (handle, expected_cursor) in [
+            (ResizeHandle::Right, eui::CursorIcon::EwResize),
+            (ResizeHandle::Bottom, eui::CursorIcon::NsResize),
+            (ResizeHandle::TopLeft, eui::CursorIcon::NwseResize),
+            (ResizeHandle::TopRight, eui::CursorIcon::NeswResize),
+        ] {
+            let pos = handle.anchor_point(screen_bounds);
+            let frame = scene.update(
+                size,
+                UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: pos,
+                        pressed: false,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                scene
+                    .root()
+                    .as_any()
+                    .downcast_ref::<AuthorView>()
+                    .unwrap()
+                    .hovered_resize_handle,
+                Some(handle)
+            );
+            assert_eq!(frame.cursor_icon, Some(expected_cursor));
+        }
+    }
+
+    // 2. 拖动右边中点仅修改宽度，保持位置与高度不变
+    {
+        let (views, mut scene, id, size) = make_canvas_fixture();
+        let (bounds, origin) = {
+            let state = views.state.borrow();
+            (
+                state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
+                state.pan,
+            )
+        };
+        let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
+        let right_mid = ResizeHandle::Right.anchor_point(screen_bounds);
+        scene.update(size, pointer(right_mid, true, false));
+        scene.update(size, pointer(right_mid + Vec2::new(35., 18.), false, false));
+        scene.update(size, pointer(right_mid + Vec2::new(35., 18.), false, true));
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [UiAuthorAction::SetSlot {
+                node,
+                slot: StoredSlot::Canvas {
+                    x: 80.,
+                    y: 60.,
+                    width: StoredLength::Pixels(155.),
+                    height: StoredLength::Pixels(44.),
+                    z_index: 2,
+                },
+                ..
+            }] if *node == id
+        ));
+    }
+
+    // 3. 拖动下边中点仅修改高度，保持位置与宽度不变
+    {
+        let (views, mut scene, id, size) = make_canvas_fixture();
+        let (bounds, origin) = {
+            let state = views.state.borrow();
+            (
+                state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
+                state.pan,
+            )
+        };
+        let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
+        let bottom_mid = ResizeHandle::Bottom.anchor_point(screen_bounds);
+        scene.update(size, pointer(bottom_mid, true, false));
+        scene.update(
+            size,
+            pointer(bottom_mid + Vec2::new(22., 26.), false, false),
+        );
+        scene.update(size, pointer(bottom_mid + Vec2::new(22., 26.), false, true));
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [UiAuthorAction::SetSlot {
+                node,
+                slot: StoredSlot::Canvas {
+                    x: 80.,
+                    y: 60.,
+                    width: StoredLength::Pixels(120.),
+                    height: StoredLength::Pixels(70.),
+                    z_index: 2,
+                },
+                ..
+            }] if *node == id
+        ));
+    }
+
+    // 4. 拖动左边中点同步移动 x 并保持右边缘锚定
+    {
+        let (views, mut scene, id, size) = make_canvas_fixture();
+        let (bounds, origin) = {
+            let state = views.state.borrow();
+            (
+                state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
+                state.pan,
+            )
+        };
+        let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
+        let left_mid = ResizeHandle::Left.anchor_point(screen_bounds);
+        scene.update(size, pointer(left_mid, true, false));
+        scene.update(size, pointer(left_mid + Vec2::new(-20., 9.), false, false));
+        scene.update(size, pointer(left_mid + Vec2::new(-20., 9.), false, true));
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [UiAuthorAction::SetSlot {
+                node,
+                slot: StoredSlot::Canvas {
+                    x: 60.,
+                    y: 60.,
+                    width: StoredLength::Pixels(140.),
+                    height: StoredLength::Pixels(44.),
+                    z_index: 2,
+                },
+                ..
+            }] if *node == id
+        ));
+    }
+
+    // 5. 拖动左上角手柄外侧区域不会取消选中，且同步调整 x/y/宽/高并锚定右下角
+    {
+        let (views, mut scene, id, size) = make_canvas_fixture();
+        let (bounds, origin) = {
+            let state = views.state.borrow();
+            (
+                state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
+                state.pan,
+            )
+        };
+        let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
+        // 故意点在左上角控件边界外侧 3px 的手柄外半区
+        let outer_top_left = ResizeHandle::TopLeft.anchor_point(screen_bounds) - Vec2::splat(3.);
+        scene.update(size, pointer(outer_top_left, true, false));
+        assert_eq!(views.state.borrow().selected, Some(id));
+        scene.update(
+            size,
+            pointer(outer_top_left + Vec2::new(-15., -10.), false, false),
+        );
+        scene.update(
+            size,
+            pointer(outer_top_left + Vec2::new(-15., -10.), false, true),
+        );
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [UiAuthorAction::SetSlot {
+                node,
+                slot: StoredSlot::Canvas {
+                    x: 65.,
+                    y: 50.,
+                    width: StoredLength::Pixels(135.),
+                    height: StoredLength::Pixels(54.),
+                    z_index: 2,
+                },
+                ..
+            }] if *node == id
+        ));
+    }
+}

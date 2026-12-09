@@ -141,6 +141,39 @@ fn breakpoint_explicit_checkpoint_overrides_node_default_for_only_one_request() 
     assert_eq!(child.cursor.runtime_node, "child");
 }
 
+#[test]
+fn deferred_delay_keeps_original_visit_in_wait_cursor_and_trace() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("seq", NodeKind::FlowControl(FlowControl::Sequence {
+        outputs: vec!["out_0".into(), "out_1".into()],
+    })));
+    graph.add_node(Node::new("timer", NodeKind::Delay));
+    graph.add_node(Node::new("sibling", NodeKind::ConsoleLog { prefix: None }));
+    constant(&mut graph, "seconds", Value::Float(1.0));
+    constant(&mut graph, "msg", Value::Str("ran".into()));
+    graph.connect("seconds", "out", "timer", "duration").unwrap();
+    graph.connect("msg", "out", "sibling", "in").unwrap();
+    graph.connect_execution("seq", "out_0", "timer").unwrap();
+    graph.connect_execution("seq", "out_1", "sibling").unwrap();
+    let (mut program, entry) = program(graph, "seq", vec![]);
+    mark_sources(&mut program);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program), entry, scope(), NamedValues::new(), ExecutionLimits::default(),
+    ).unwrap();
+    vm.set_debug_capture_policy(DebugCapturePolicy {
+        trace_events: 64, trace_bytes: 16_384, ..Default::default()
+    }).unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(complete(&mut vm, &mut host, 1), InvocationState::Suspended(Suspension::Delay(_))));
+    vm.debug_request_pause().unwrap();
+    let cursor = &vm.debug_pause().unwrap().cursor;
+    assert_eq!(cursor.runtime_node, "timer");
+    assert!(cursor.ordinal < host.messages[0].call.ordinal);
+    let trace = vm.debug_trace(64, 16_384).unwrap();
+    assert_eq!(trace.events.iter().filter(|e| e.cursor.runtime_node == "timer"
+        && e.cursor.ordinal == cursor.ordinal && e.cursor.phase == DebugPhase::AfterEffect).count(), 1);
+}
+
 fn mark_sources(program: &mut CompiledProgram) {
     let mut ids = cell_id::SystemIdGenerator;
     for (graph_id, graph) in &program.graphs {

@@ -204,7 +204,7 @@ impl ProgramInvocation {
         Ok(true)
     }
 
-    pub(super) fn advance_flow(&mut self) -> Result<bool, String> {
+    pub(super) fn advance_flow(&mut self, host: &dyn Host) -> Result<bool, String> {
         let frame = self.frames.last_mut().ok_or("missing flow frame")?;
         match frame.continuations.pop() {
             Some(Continuation::Sequence { node, next }) => {
@@ -239,10 +239,21 @@ impl ProgramInvocation {
                 frame.route(&graph.nodes[&path.node], "completed");
                 let duration = path.deadline - frame.delay_clock;
                 frame.delay_clock = path.deadline;
-                if !duration.is_zero() {
-                    self.suspended_node = Some(path.node);
+                let call = EffectCallId {
+                    invocation: self.scope.invocation,
+                    frame: frame.id,
+                    node: path.node,
+                    ordinal: path.ordinal,
+                };
+                if duration.is_zero() {
+                    // Another path already advanced the virtual clock to this deadline.
+                    self.record_debug_wait(&call);
+                } else {
+                    self.suspended_node = Some(call.node.clone());
+                    self.deferred_wait_ordinal = Some(call.ordinal);
                     self.suspended_outputs.clear();
                     self.state = InvocationState::Suspended(Suspension::Delay(duration));
+                    self.capture_debug_wait(host, &call)?;
                 }
             }
         }

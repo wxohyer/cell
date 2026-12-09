@@ -419,7 +419,9 @@ impl Widget for View {
             self.draw_organization_properties_controls(r);
         }
         if matches!(self.kind, Kind::Canvas)
-            && let Some(error) = s.current_operation_error()
+            && let Some(error) = s.current_operation_error().or_else(|| {
+                s.sequence_advisory.borrow_mut().message(s.document.as_ref()?, s.selected?)
+            })
         {
             let box_rect = Rect::from_min_max(
                 Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),

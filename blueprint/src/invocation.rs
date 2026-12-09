@@ -299,6 +299,8 @@ pub struct ProgramInvocation {
     state: InvocationState,
     host_epoch: Option<u64>,
     suspended_node: Option<NodeId>,
+    // Only deferred waits can outlive a later visit in the same frame.
+    deferred_wait_ordinal: Option<u64>,
     suspended_outputs: BTreeMap<String, ValueType>,
     suspended_host_outputs: Option<Vec<HostParameter>>,
     last_source: Option<SourceLocation>,

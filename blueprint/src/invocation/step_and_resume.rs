@@ -306,7 +306,7 @@ impl ProgramInvocation {
             frame.effects.insert(
                 node,
                 EffectResult {
-                    ordinal: frame.ordinal,
+                    ordinal: self.deferred_wait_ordinal.take().unwrap_or(frame.ordinal),
                     values: checked,
                 },
             );
@@ -498,7 +498,7 @@ impl ProgramInvocation {
                 frame.push_eval(evaluation);
                 return Ok(());
             }
-            if self.advance_flow()? {
+            if self.advance_flow(host)? {
                 return Ok(());
             }
             return self.complete_frame();

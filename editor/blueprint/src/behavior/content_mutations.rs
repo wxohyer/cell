@@ -980,6 +980,7 @@ pub(super) fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                         | "blueprint.collection_body"
                         | "blueprint.collection_count"
                         | "blueprint.flow_outputs"
+                        | "blueprint.math_expression"
                 ) {
                     let (_, _, node) = crate::parse_node_target(&request.target)
                         .ok_or_else(|| failure("typed node target required"))?;

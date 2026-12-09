@@ -1393,6 +1393,24 @@ fn stage2_lower_graphs(
                         .collect()
                 }
                 (NodeTemplate::Timeline, _) => vec![("time".into(), Value::Float(0.0))],
+                (NodeTemplate::MathExpression, NodeProperty::Text(source)) => {
+                    let parsed = blueprint_definition::MathExpression::parse(source)
+                        .map_err(error)?;
+                    parsed
+                        .inputs()
+                        .iter()
+                        .map(|input| {
+                            let default_val = match input.data_type {
+                                blueprint_definition::MathExprType::Number => Value::Float(0.0),
+                                blueprint_definition::MathExprType::Boolean => Value::Bool(false),
+                                blueprint_definition::MathExprType::Vector => {
+                                    Value::Vector([0.0, 0.0, 0.0])
+                                }
+                            };
+                            (input.name.clone(), default_val)
+                        })
+                        .collect()
+                }
                 (NodeTemplate::Append, _) => vec![
                     ("a".into(), Value::Str(String::new())),
                     ("b".into(), Value::Str(String::new())),

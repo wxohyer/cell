@@ -558,6 +558,11 @@ fn program_inventory() -> Value {
                 },
                 "discovery": "从当前节点 blueprint.value 的 JSON 文本读取 value.outputs[].key。删除按稳定键选中引脚，同时移除该引脚上的连线。"
             })),
+            NodeTemplate::MathExpression => Some(json!({
+                "property": "blueprint.math_expression",
+                "value_kind": "text",
+                "discovery": "传入合法数学表达式文本（支持算术、比较、逻辑、向量与常用数学函数）。输入变量自动按首次出现顺序生成动态输入引脚，并推导唯一输出引脚 result 类型。"
+            })),
             NodeTemplate::Convert => Some(json!({"property":"blueprint.conversion_type", "value_kind":"text", "choices_property":"blueprint.conversion_choices"})),
             NodeTemplate::Compare => Some(json!({"property":"blueprint.comparison", "value_kind":"text", "choices_property":"blueprint.comparison_choices"})),
             NodeTemplate::Return => Some(json!({"discovery":"Output pins derive from the current entry interface. Query current node pins after interface changes."})),

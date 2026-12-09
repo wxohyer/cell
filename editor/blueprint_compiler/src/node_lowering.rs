@@ -134,6 +134,13 @@ pub fn runtime_kind_for_node(node: &NodeData) -> Result<RuntimeNodeKind, Compile
             )),
             _ => return Err(CompileError::InvalidProperty(node.id)),
         },
+        NodeTemplate::MathExpression => match &node.property {
+            NodeProperty::Text(value) => RuntimeNodeKind::MathExpression(std::sync::Arc::new(
+                blueprint_definition::MathExpression::parse(value)
+                    .map_err(|_| CompileError::InvalidProperty(node.id))?,
+            )),
+            _ => return Err(CompileError::InvalidProperty(node.id)),
+        },
         _ => return Err(CompileError::InvalidProperty(node.id)),
     };
 

@@ -778,3 +778,38 @@ fn timeline_samples_a_connected_time_in_the_vm() {
     assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
     assert_eq!(host.console_messages, ["0.25"]);
 }
+
+#[test]
+fn math_expression_compiles_with_connected_and_default_inputs() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_960_000);
+    let mut x = NodeData::new(ids.generate(), NodeTemplate::Float);
+    x.property = NodeProperty::Float(3.0);
+    let mut math = NodeData::new(ids.generate(), NodeTemplate::MathExpression);
+    let expr = blueprint_definition::MathExpression::parse("(1 + x) * 2 + y").unwrap();
+    math.property = NodeProperty::Text(expr.source().into());
+    math.dynamic_pins = expr.pin_definitions();
+    math.pins = (0..math.dynamic_pins.len()).map(|_| ids.generate()).collect();
+    let data = &mut definition.graphs[0].data;
+    let print = &data.nodes[1];
+    // 仅连接 x（索引 0），y（索引 1）保持未连接由编译器补默认值 0.0，结果输出为索引 2。
+    data.connections.extend([
+        ConnectionData {
+            from_node: x.id,
+            from_pin: x.pins[0],
+            to_node: math.id,
+            to_pin: math.pins[0],
+        },
+        ConnectionData {
+            from_node: math.id,
+            from_pin: math.pins[2],
+            to_node: print.id,
+            to_pin: print.pins[1],
+        },
+    ]);
+    data.nodes.extend([x, math]);
+
+    let (result, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
+    assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
+    assert_eq!(host.console_messages, ["8"]);
+}

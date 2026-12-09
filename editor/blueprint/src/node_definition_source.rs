@@ -47,6 +47,10 @@ pub(crate) fn definition_source(template: NodeTemplate) -> NodeDefinitionSource<
         NodeTemplate::Object => (NodeIntent::Provide, &["对象", "引用"]),
         NodeTemplate::Add => (NodeIntent::Transform, &["相加", "求和"]),
         NodeTemplate::Multiply => (NodeIntent::Transform, &["相乘", "乘法"]),
+        NodeTemplate::MathExpression => (
+            NodeIntent::Transform,
+            &["数学表达式", "公式", "表达式", "math expression"],
+        ),
         NodeTemplate::PrintString => (NodeIntent::Communicate, &["显示文字", "输出日志", "通知"]),
         NodeTemplate::Delay => (NodeIntent::Wait, &["等待", "稍后继续"]),
         NodeTemplate::FormatText => (NodeIntent::Transform, &["格式化文字", "填入文本"]),

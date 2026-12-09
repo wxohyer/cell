@@ -45,6 +45,7 @@ pub(crate) const fn blueprint_node_kind(template: crate::NodeTemplate) -> &'stat
         crate::NodeTemplate::Object => "blueprint.data.object",
         crate::NodeTemplate::Add => "blueprint.math.add",
         crate::NodeTemplate::Multiply => "blueprint.math.multiply",
+        crate::NodeTemplate::MathExpression => "blueprint.math.expression",
         crate::NodeTemplate::PrintString => "blueprint.output.print_string",
         crate::NodeTemplate::Delay => "blueprint.flow.delay",
         crate::NodeTemplate::FormatText => "blueprint.text.format",
@@ -725,7 +726,7 @@ pub(super) const RAW_ACTIONS: &[ActionSource<'static>] = &[
         reversible: true,
     },
 ];
-pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 26] = &[
+pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 27] = &[
     SchemaValueSource::Text("blueprint.title"),
     SchemaValueSource::Text("blueprint.enabled"),
     SchemaValueSource::Text("blueprint.width"),
@@ -749,6 +750,7 @@ pub(super) const PROPERTY_NAMES: &[SchemaValueSource<'static>; 26] = &[
     SchemaValueSource::Text("blueprint.collection_body"),
     SchemaValueSource::Text("blueprint.collection_count"),
     SchemaValueSource::Text("blueprint.flow_outputs"),
+    SchemaValueSource::Text("blueprint.math_expression"),
     SchemaValueSource::Text("blueprint.library_input"),
     SchemaValueSource::Text("blueprint.library_parameter"),
     SchemaValueSource::Text("blueprint.library_context"),

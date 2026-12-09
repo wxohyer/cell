@@ -9,6 +9,51 @@ mod flow_outputs;
 mod flow_output_shape;
 pub(crate) use flow_output_shape::{LocalSignatureSummary, local_wire_shapes};
 pub(crate) use flow_outputs::edit_graph_outputs;
+
+/// 独立图编辑会话与含声明的 Project 共用数学表达式签名、引脚保留与连线清理规则。
+pub(crate) fn edit_graph_math_expression(
+    editor: &mut BlueprintEditor,
+    node: NodeId,
+    value: &SemanticValue,
+    fresh: &mut dyn FnMut(usize) -> Result<BlueprintPinId, ProjectCommandError>,
+) -> Result<(), ProjectCommandError> {
+    let mut data = editor.to_graph_data().map_err(|e| failure(e.to_string()))?;
+    let original = data
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .ok_or_else(|| failure("找不到数学表达式节点"))?;
+    if original.template != NodeTemplate::MathExpression {
+        return Err(failure("数学表达式属性仅适用于 Math Expression 节点"));
+    }
+    let SemanticValue::Text(source) = value else {
+        return Err(failure("数学表达式必须为文本"));
+    };
+    blueprint_definition::MathExpression::parse(source).map_err(failure)?;
+    let expected = blueprint_definition::math_expression_signature(source)
+        .and_then(|recipe| recipe.emit())
+        .map_err(|e| failure(e.to_string()))?;
+    let (next, presentation) = configured_target(
+        original,
+        data.presentation.nodes.get(&node),
+        NodeProperty::Text(source.clone()),
+        expected,
+        None,
+        &|node, pin| {
+            data.connections.iter().any(|edge| {
+                (edge.from_node == node && edge.from_pin == pin)
+                    || (edge.to_node == node && edge.to_pin == pin)
+            })
+        },
+        fresh,
+    )?;
+    install_configured_node(&mut data, node, next, presentation);
+    let mut next = BlueprintEditor::from_graph_data(&data).map_err(|e| failure(e.to_string()))?;
+    next.view = editor.view;
+    next.selected_node = editor.selected_node;
+    *editor = next;
+    Ok(())
+}
 #[path = "author_signature/raw_signature_projection.rs"]
 mod raw_signature_projection;
 #[path = "author_signature/signature_argument.rs"]
@@ -69,7 +114,10 @@ pub(crate) fn configured_target(
             .filter(|id| {
                 !matches!(
                     next.template,
-                    NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
+                    NodeTemplate::FunctionEntry
+                        | NodeTemplate::Return
+                        | NodeTemplate::CallFunction
+                        | NodeTemplate::MathExpression
                 ) || original
                     .pin_index(**id)
                     .and_then(|index| original.pin(index))
@@ -88,7 +136,10 @@ pub(crate) fn configured_target(
         && !next.template.has_editable_flow_outputs()
         && !matches!(
             next.template,
-            NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
+            NodeTemplate::FunctionEntry
+                | NodeTemplate::Return
+                | NodeTemplate::CallFunction
+                | NodeTemplate::MathExpression
         )
     {
         return Err(failure(
@@ -439,6 +490,7 @@ fn signature_field(name: &str) -> Option<crate::inspector_schema::Field> {
         "blueprint.collection_body" => Field::CollectionBody,
         "blueprint.collection_count" => Field::CollectionCount,
         "blueprint.flow_outputs" => Field::FlowAdd,
+        "blueprint.math_expression" => Field::MathExpression,
         _ => return None,
     })
 }
@@ -501,6 +553,18 @@ fn project_signature_fields<'a>(
     if name == "blueprint.flow_outputs" {
         return flow_outputs::project(template, source, value)
             .map(ProjectedSignatureProperty::OwnedInline);
+    }
+    if name == "blueprint.math_expression" {
+        if template != NodeTemplate::MathExpression {
+            return Err(failure("数学表达式属性仅适用于 Math Expression 节点"));
+        }
+        let text = value
+            .text()
+            .ok_or_else(|| failure("数学表达式必须为文本"))?;
+        blueprint_definition::MathExpression::parse(text).map_err(failure)?;
+        return Ok(ProjectedSignatureProperty::OwnedInline(NodeProperty::Text(
+            text.to_owned(),
+        )));
     }
     let field = typed_signature_field(name)?;
     let last = || -> Result<&str, ProjectCommandError> {

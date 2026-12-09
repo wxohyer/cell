@@ -1505,6 +1505,14 @@ fn apply_scoped_reducer(
                     &mut |slot| pin_identity.fresh_pin(request, slot),
                 );
             }
+            if property == "blueprint.math_expression" {
+                return crate::author_signature::edit_graph_math_expression(
+                    editor,
+                    node,
+                    value,
+                    &mut |slot| pin_identity.fresh_pin(request, slot),
+                );
+            }
             if property == "blueprint.arguments" {
                 let count = crate::author_signature::format_arguments(value)?;
                 let previous = editor

@@ -241,13 +241,19 @@ impl NodeRowSource<'_> {
                 Ok(())
             })?;
         }
+        if node.template == NodeTemplate::MathExpression
+            && let NodePropertyRef::Text(source) = node.property
+        {
+            sink.property("blueprint.math_expression", S::PropertyText(source), true)?;
+        }
         sink.property(
             "blueprint.value",
             S::NodeValue(node.property),
             !matches!(
                 node.property,
                 NodePropertyRef::None | NodePropertyRef::FlowOutputs(_)
-            ) && !node.template.requires_definition_context(),
+            ) && node.template != NodeTemplate::MathExpression
+                && !node.template.requires_definition_context(),
         )?;
         sink.property(
             "blueprint.requires_definition_context",

@@ -20,6 +20,7 @@ pub enum Field {
     FlowStart,
     FlowDefault,
     FlowCaseSensitive,
+    MathExpression,
     Value,
     PrintText,
     PrintScreen,
@@ -58,7 +59,10 @@ pub enum InputModifier {
 impl Field {
     /// 这些签名字段直接验证作者输入，不从声明候选列表中选择。
     pub(crate) fn accepts_free_signature_value(self) -> bool {
-        matches!(self, Self::CollectionCount | Self::FlowAdd)
+        matches!(
+            self,
+            Self::CollectionCount | Self::FlowAdd | Self::MathExpression
+        )
     }
 
     /// Presentation only. Advanced rows keep the same author command and identity.
@@ -90,6 +94,7 @@ impl Field {
             Self::FlowStart => "flow.start_index",
             Self::FlowDefault => "flow.default",
             Self::FlowCaseSensitive => "flow.case_sensitive",
+            Self::MathExpression => "math.expression",
             Self::Value => "value",
             Self::PrintText => "print.text",
             Self::PrintScreen => "print.screen",
@@ -179,7 +184,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         }
         Field::PrintColor => FieldEditorKind::Color,
         Field::FlowAdd | Field::FlowRemove(_) => FieldEditorKind::Action,
-        Field::FlowCase(_) => FieldEditorKind::Text,
+        Field::FlowCase(_) | Field::MathExpression => FieldEditorKind::Text,
         Field::FlowDefault | Field::FlowCaseSensitive => FieldEditorKind::Boolean,
         Field::FlowStart | Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::Width | Field::Height | Field::PrintDuration => {
@@ -335,7 +340,11 @@ pub fn value_effects(before: &BlueprintNode, after: &BlueprintNode) -> Option<Ve
                 | (P::Text(_), P::Text(_))
                 | (P::Object(_), P::Object(_)) => {
                     if a != b {
-                        changed.push(Field::Value);
+                        changed.push(if before.template == crate::NodeTemplate::MathExpression {
+                            Field::MathExpression
+                        } else {
+                            Field::Value
+                        });
                     }
                 }
                 _ if a == b => {}
@@ -473,6 +482,11 @@ fn field_values(
             row!(Field::PrintDuration, "持续秒数", p.duration.to_string());
             row!(Field::PrintKey, "键", p.key.clone());
         }
+        crate::NodeProperty::Text(source)
+            if node.template == crate::NodeTemplate::MathExpression =>
+        {
+            row!(Field::MathExpression, "表达式", source.clone());
+        }
         value if requested.is_none_or(|field| field == Field::Value) => {
             let value = match value {
                 crate::NodeProperty::Color(v) => format_components(v),
@@ -601,6 +615,10 @@ pub fn parse_field(
                 return Err("参数数量应为 1 至 8 的整数".into());
             }
             ("blueprint.arguments", V::Number(count))
+        }
+        Field::MathExpression => {
+            blueprint_definition::MathExpression::parse(value)?;
+            ("blueprint.math_expression", V::Text(value.into()))
         }
         Field::Value => (
             "blueprint.value",

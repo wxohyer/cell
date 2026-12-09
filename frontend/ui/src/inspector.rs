@@ -344,17 +344,6 @@ impl UiWidgetInspector {
         if target_changed {
             self.cancel_color_draft(ui);
             self.cancel_formula_draft(ui);
-            if expanded(ui, self.coordinate_group, "coordinates") {
-                updates.patch::<eui::Collapse>(
-                    ui,
-                    self.coordinate_group,
-                    "coordinates",
-                    |_| true,
-                    |collapse| {
-                        collapse.set_expanded("coordinates", false);
-                    },
-                );
-            }
         }
         let coordinates_expanded = expanded(ui, self.coordinate_group, "coordinates");
         if refresh_schema {

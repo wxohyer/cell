@@ -5,6 +5,159 @@ use super::*;
 pub(super) const CANVAS_RULER_SIZE: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GuideAxis {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct AlignmentGuide {
+    pub(super) axis: GuideAxis,
+    pub(super) pos: f32,
+    pub(super) span_start: f32,
+    pub(super) span_end: f32,
+}
+
+pub(super) fn snap_drag_delta(
+    state: &State,
+    drag: &Drag,
+    raw_delta: Vec2,
+    modifiers: eui::UiModifiers,
+) -> (Vec2, Vec<AlignmentGuide>) {
+    let mut delta = if modifiers.shift {
+        if raw_delta.x.abs() >= raw_delta.y.abs() {
+            Vec2::new(raw_delta.x, 0.0)
+        } else {
+            Vec2::new(0.0, raw_delta.y)
+        }
+    } else {
+        raw_delta
+    };
+    if modifiers.alt {
+        return (delta, Vec::new());
+    }
+
+    let moved = Rect::from_min_max(drag.bounds.min + delta, drag.bounds.max + delta);
+    let threshold = (5.0 / state.zoom.max(0.1)).clamp(2.0, 12.0);
+    let mut guides = Vec::new();
+    let mut snapped_x = false;
+    let mut snapped_y = false;
+
+    if let (Some(doc), Some(geometry)) = (
+        state.document.as_ref(),
+        state.preview.as_ref().and_then(|p| p.geometry()),
+    ) {
+        let parent_id = doc.nodes.iter().find_map(|(&pid, node)| {
+            node.children
+                .iter()
+                .any(|c| c.child == drag.node)
+                .then_some(pid)
+        });
+        let mut refs: Vec<Rect> = Vec::new();
+        if let Some(pid) = parent_id {
+            if let Some(parent_geo) = geometry.nodes.get(&pid).filter(|n| n.visible) {
+                refs.push(parent_geo.actual_bounds);
+            }
+            if let Some(parent_node) = doc.nodes.get(&pid) {
+                for link in &parent_node.children {
+                    if link.child == drag.node || drag.selection.contains(&link.child) {
+                        continue;
+                    }
+                    if let Some(sib_geo) = geometry.nodes.get(&link.child).filter(|n| n.visible) {
+                        refs.push(sib_geo.actual_bounds);
+                    }
+                }
+            }
+        }
+
+        if delta.x != 0.0 {
+            let moved_xs = [
+                moved.min.x,
+                (moved.min.x + moved.max.x) * 0.5,
+                moved.max.x,
+            ];
+            let mut best: Option<(f32, f32, Rect)> = None;
+            for &ref_rect in &refs {
+                let ref_xs = [
+                    ref_rect.min.x,
+                    (ref_rect.min.x + ref_rect.max.x) * 0.5,
+                    ref_rect.max.x,
+                ];
+                for mx in moved_xs {
+                    for rx in ref_xs {
+                        let diff = rx - mx;
+                        if diff.abs() <= threshold
+                            && best.is_none_or(|(b, _, _)| diff.abs() < b.abs())
+                        {
+                            best = Some((diff, rx, ref_rect));
+                        }
+                    }
+                }
+            }
+            if let Some((diff, pos, ref_rect)) = best {
+                delta.x += diff;
+                snapped_x = true;
+                let new_min_y = drag.bounds.min.y + delta.y;
+                let new_max_y = drag.bounds.max.y + delta.y;
+                guides.push(AlignmentGuide {
+                    axis: GuideAxis::Vertical,
+                    pos,
+                    span_start: new_min_y.min(ref_rect.min.y),
+                    span_end: new_max_y.max(ref_rect.max.y),
+                });
+            }
+        }
+
+        if delta.y != 0.0 {
+            let moved_ys = [
+                moved.min.y,
+                (moved.min.y + moved.max.y) * 0.5,
+                moved.max.y,
+            ];
+            let mut best: Option<(f32, f32, Rect)> = None;
+            for &ref_rect in &refs {
+                let ref_ys = [
+                    ref_rect.min.y,
+                    (ref_rect.min.y + ref_rect.max.y) * 0.5,
+                    ref_rect.max.y,
+                ];
+                for my in moved_ys {
+                    for ry in ref_ys {
+                        let diff = ry - my;
+                        if diff.abs() <= threshold
+                            && best.is_none_or(|(b, _, _)| diff.abs() < b.abs())
+                        {
+                            best = Some((diff, ry, ref_rect));
+                        }
+                    }
+                }
+            }
+            if let Some((diff, pos, ref_rect)) = best {
+                delta.y += diff;
+                snapped_y = true;
+                let new_min_x = drag.bounds.min.x + delta.x;
+                let new_max_x = drag.bounds.max.x + delta.x;
+                guides.push(AlignmentGuide {
+                    axis: GuideAxis::Horizontal,
+                    pos,
+                    span_start: new_min_x.min(ref_rect.min.x),
+                    span_end: new_max_x.max(ref_rect.max.x),
+                });
+            }
+        }
+    }
+
+    if !snapped_x && delta.x != 0.0 {
+        delta.x = (drag.bounds.min.x + delta.x).round() - drag.bounds.min.x;
+    }
+    if !snapped_y && delta.y != 0.0 {
+        delta.y = (drag.bounds.min.y + delta.y).round() - drag.bounds.min.y;
+    }
+
+    (delta, guides)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ResizeHandle {
     TopLeft,
     Top,
@@ -369,6 +522,7 @@ impl AuthorView {
             local_dirty: true,
             layout_hover_point: None,
             hovered_resize_handle: None,
+            guides: Vec::new(),
             scroll: 0.,
             keyboard_row: 0,
             keyboard_revision: None,
@@ -802,5 +956,6 @@ impl AuthorView {
     pub(super) fn clear_transient(&mut self) {
         self.transient = None;
         self.transient_revision = None;
+        self.guides.clear();
     }
 }

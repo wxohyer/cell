@@ -3356,3 +3356,79 @@ fn coordinate_group_projects_only_the_changed_axis_from_real_canvas_drafts() {
         original_name
     );
 }
+
+#[test]
+fn attribute_group_defaults_expanded_and_coordinates_fold_state_persists_across_selection() {
+    let (views, mut ui, mut inspector, original, first, owner) = fixture("AnchorPanel");
+    // 1. 控件配置与外观分组默认展开
+    let attr_group = ui.output().id("ui-attribute-group").unwrap();
+    let attr_expanded = ui
+        .runtime()
+        .scene()
+        .with_widget(attr_group, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Collapse>()
+                .unwrap()
+                .item("attributes")
+                .unwrap()
+                .is_expanded()
+        })
+        .unwrap();
+    assert!(attr_expanded, "控件配置与外观分组应默认展开");
+
+    // 2. 展开坐标分组后切换选中到另一个同级控件，展开状态应保持
+    let mut document = (*original).clone();
+    let second_node = UiLayoutNode::new("Button");
+    let second = second_node.id;
+    document.nodes.insert(second, second_node);
+    let slot = *document.layout(first).unwrap();
+    document
+        .nodes
+        .get_mut(&document.root)
+        .unwrap()
+        .children
+        .push(ChildLink {
+            public_slot: None,
+            child: second,
+            slot,
+        });
+    views.set_document(Some(Arc::new(document)), 8);
+    views.set_selection(Some(first));
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+
+    let coord_group = inspector.coordinate_group;
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(coord_group, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("coordinates", true);
+        });
+    inspector.handle_action(
+        &UiAction::new(coord_group, UiActionKind::Expanded)
+            .with_value(UiActionValue::Text("coordinates".into())),
+        &views,
+        &mut ui,
+    );
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(inspector.coordinates_expanded);
+
+    // 切换选中到第二个控件
+    views.set_selection(Some(second));
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(inspector.coordinates_expanded);
+    let coord_still_expanded = ui
+        .runtime()
+        .scene()
+        .with_widget(coord_group, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Collapse>()
+                .unwrap()
+                .item("coordinates")
+                .unwrap()
+                .is_expanded()
+        })
+        .unwrap();
+    assert!(coord_still_expanded, "切换选中控件后坐标分组应保持原有展开状态");
+}

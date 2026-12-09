@@ -191,6 +191,11 @@ impl UiAuthorViews {
         self.state.borrow().canvas_size_mode
     }
 
+    pub fn set_canvas_size_mode(&self, mode: UiCanvasSizeMode) -> bool {
+        let mut state = self.state.borrow_mut();
+        set_viewport_mode(&mut state, mode)
+    }
+
     pub fn zoom_factor(&self) -> f32 {
         self.state.borrow().zoom
     }

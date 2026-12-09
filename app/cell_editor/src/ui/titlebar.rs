@@ -882,6 +882,21 @@ impl CellEditor {
             self.sync_editor_titlebar();
             return true;
         }
+        if let ToolbarCommand::SetCanvasSize(mode) = command {
+            if !current
+                .actions
+                .iter()
+                .any(|a| a.action == PrimaryAction::UiCanvasSize && a.enabled)
+            {
+                return true;
+            }
+            if let Some(views) = self.editor_documents.active_ui_views() {
+                views.set_canvas_size_mode(mode);
+                views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+            }
+            self.sync_editor_titlebar();
+            return true;
+        }
         let ToolbarCommand::Primary(command) = command else {
             return true;
         };

@@ -487,6 +487,7 @@ struct AuthorView {
     local_dirty: bool,
     layout_hover_point: Option<Vec2>,
     hovered_resize_handle: Option<ResizeHandle>,
+    guides: Vec<AlignmentGuide>,
 }
 
 mod canvas_interaction;

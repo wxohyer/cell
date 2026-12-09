@@ -87,6 +87,75 @@ pub(crate) enum ToolbarGroup {
 pub(crate) enum ToolbarCommand {
     Primary(PrimaryAction),
     SetZoom(f32),
+    SetCanvasSize(ui_editor_frontend::author_view::UiCanvasSizeMode),
+}
+
+pub(crate) const UI_CANVAS_SIZE_PRESETS: &[(
+    &str,
+    &str,
+    ui_editor_frontend::author_view::UiCanvasSizeMode,
+)] = &[
+    (
+        "fullscreen",
+        "全屏（自适应）",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fullscreen,
+    ),
+    (
+        "1920x1080",
+        "1920 × 1080 · 桌面 FHD",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+            width: 1920,
+            height: 1080,
+        },
+    ),
+    (
+        "1280x720",
+        "1280 × 720 · 桌面 HD",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+            width: 1280,
+            height: 720,
+        },
+    ),
+    (
+        "1024x768",
+        "1024 × 768 · 平板",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+            width: 1024,
+            height: 768,
+        },
+    ),
+    (
+        "800x600",
+        "800 × 600 · 窗口",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+            width: 800,
+            height: 600,
+        },
+    ),
+    (
+        "390x844",
+        "390 × 844 · 手机竖屏",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+            width: 390,
+            height: 844,
+        },
+    ),
+    (
+        "844x390",
+        "844 × 390 · 手机横屏",
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+            width: 844,
+            height: 390,
+        },
+    ),
+];
+
+pub(crate) fn canvas_size_preset_mode(
+    key: &str,
+) -> Option<ui_editor_frontend::author_view::UiCanvasSizeMode> {
+    UI_CANVAS_SIZE_PRESETS
+        .iter()
+        .find_map(|(preset_key, _, mode)| (*preset_key == key).then_some(*mode))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,6 +195,7 @@ enum RowItem {
 /// A Button leaf with its stable accessible label retained in the icon-only layout.
 struct ActionButton {
     button: Button,
+    dropdown: Option<eui::Dropdown>,
     presentation: ActionPresentation,
     compact: bool,
     theme: Theme,
@@ -134,8 +204,17 @@ impl ActionButton {
     fn new(presentation: ActionPresentation) -> Self {
         let button = Button::new(&presentation.label)
             .with_icon_ref(cell_icons::IconRef::from_static(presentation.icon));
+        let dropdown = (presentation.action == PrimaryAction::UiCanvasSize).then(|| {
+            let mut dropdown = eui::Dropdown::new("");
+            dropdown.set_placement(eui::DropdownPlacement::BottomLeft);
+            for &(key, label, _) in UI_CANVAS_SIZE_PRESETS {
+                let _ = dropdown.push(eui::MenuEntry::item(key, label));
+            }
+            dropdown
+        });
         let mut result = Self {
             button,
+            dropdown,
             presentation,
             compact: false,
             theme: Theme::default(),
@@ -165,6 +244,13 @@ impl ActionButton {
         style.disabled.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
         style.disabled.text_color = self.theme.palette.muted;
         self.button.set_enabled(self.presentation.enabled);
+        if let Some(dropdown) = &mut self.dropdown {
+            dropdown.apply_theme(&self.theme);
+            dropdown.set_disabled(!self.presentation.enabled);
+            let dstyle = dropdown.style_mut();
+            dstyle.popup_min_width = 188.;
+            dstyle.popup_offset = 6.;
+        }
     }
     fn update(&mut self, presentation: &ActionPresentation) {
         if &self.presentation == presentation {
@@ -198,7 +284,9 @@ impl ActionButton {
 }
 impl Widget for ActionButton {
     fn id(&self) -> WidgetId {
-        self.button.id()
+        self.dropdown
+            .as_ref()
+            .map_or_else(|| self.button.id(), Widget::id)
     }
     fn bounds(&self) -> Rect {
         self.button.bounds()
@@ -210,16 +298,36 @@ impl Widget for ActionButton {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn render(&self, renderer: &mut Renderer) {
+        if self.dropdown.as_ref().is_some_and(eui::Dropdown::is_open) {
+            renderer.draw_rounded_rect(
+                self.button.bounds(),
+                CornerRadii::same(4.),
+                Some(self.theme.palette.field),
+                None,
+            );
+        }
         self.button.render(renderer);
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        self.button.handle_event(ctx, event);
+        if let Some(dropdown) = &mut self.dropdown {
+            dropdown.handle_event(ctx, event);
+        } else {
+            self.button.handle_event(ctx, event);
+        }
     }
     fn invalidation(&self) -> WidgetInvalidation {
-        self.button.invalidation()
+        let base = self.button.invalidation();
+        if let Some(dropdown) = &self.dropdown {
+            base.max(dropdown.invalidation())
+        } else {
+            base
+        }
     }
     fn mark_clean(&mut self) {
         self.button.mark_clean();
+        if let Some(dropdown) = &mut self.dropdown {
+            dropdown.mark_clean();
+        }
     }
     fn apply_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
@@ -247,6 +355,12 @@ impl Widget for ActionButton {
             ..eui::WidgetPolicy::DEFAULT
         }
     }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        self.dropdown.is_some().then_some(self as &dyn eui::OverlayWidget)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        self.dropdown.is_some().then_some(self as &mut dyn eui::OverlayWidget)
+    }
     fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
         Some(self)
     }
@@ -261,11 +375,38 @@ impl Widget for ActionButton {
     }
 }
 
+impl eui::OverlayWidget for ActionButton {
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.dropdown.as_ref()?.overlay_descriptor()
+    }
+    fn dismiss_overlay(&mut self, reason: eui::OverlayDismissReason) -> Option<eui::WidgetUpdate> {
+        self.dropdown.as_mut()?.dismiss_overlay(reason)
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if let Some(dropdown) = &mut self.dropdown {
+            dropdown.prepare_overlay(viewport);
+        }
+    }
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        self.dropdown
+            .as_ref()
+            .is_some_and(eui::OverlayWidget::overlay_escapes_parent_clip)
+    }
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if let Some(dropdown) = &self.dropdown {
+            dropdown.render_overlay(renderer);
+        }
+    }
+}
+
 impl eui::BoundedSemanticsWidget for ActionButton {
     fn semantics(&self) -> WidgetSemantics {
         let mut semantics = self.button.semantics();
         semantics.label = Some(self.presentation.label.clone());
         semantics.selected = Some(self.presentation.selected);
+        if let Some(dropdown) = &self.dropdown {
+            semantics.expanded = Some(dropdown.is_open());
+        }
         semantics
     }
 }
@@ -273,6 +414,10 @@ impl eui::BoundedSemanticsWidget for ActionButton {
 impl eui::WidgetSurface for ActionButton {
     fn arrange_in_slot(&mut self, bounds: Rect) {
         self.button.arrange_in_slot(bounds);
+        if let Some(dropdown) = &mut self.dropdown {
+            dropdown.style_mut().size = bounds.size();
+            dropdown.layout(bounds.min, bounds.size());
+        }
     }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         self.button.collect_icon_requests(collector);
@@ -462,8 +607,15 @@ impl TitlebarToolbar {
             return None;
         }
         let button = self.buttons.iter().find(|b| b.id() == action.source)?;
-        match action.kind {
-            UiActionKind::Activated if button.presentation.enabled => Some((
+        match (&action.kind, &action.value) {
+            (UiActionKind::Activated, UiActionValue::Text(key))
+                if button.presentation.enabled
+                    && button.presentation.action == PrimaryAction::UiCanvasSize =>
+            {
+                canvas_size_preset_mode(key)
+                    .map(|mode| (ToolbarCommand::SetCanvasSize(mode), self.model.owner.clone()))
+            }
+            (UiActionKind::Activated, _) if button.presentation.enabled => Some((
                 ToolbarCommand::Primary(button.presentation.action),
                 self.model.owner.clone(),
             )),

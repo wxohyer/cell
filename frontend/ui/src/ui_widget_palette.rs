@@ -28,6 +28,8 @@ pub(super) struct UiWidgetPalette {
     expanded: Vec<String>,
     dirty: bool,
     rendered: Cell<bool>,
+    painted_target_gen: u64,
+    rendered_target_gen: Cell<Option<u64>>,
 }
 impl UiWidgetPalette {
     pub(super) fn new(state: Rc<RefCell<State>>) -> Self {
@@ -56,12 +58,24 @@ impl UiWidgetPalette {
             expanded: vec!["布局".into(), "基础控件".into()],
             dirty: true,
             rendered: Cell::new(false),
+            painted_target_gen: 0,
+            rendered_target_gen: Cell::new(None),
         };
         result.rebuild();
         result
     }
     pub(super) fn input_id(&self) -> WidgetId {
         self.search.id()
+    }
+    pub(super) fn target_indicator_text(&self) -> (String, bool) {
+        let s = self.state.borrow();
+        if let Some(parent_id) = s.palette_parent()
+            && let Some(node) = s.document.as_ref().and_then(|d| d.nodes.get(&parent_id))
+        {
+            (format!("添加到: {} ({})", node.name, node.tag), true)
+        } else {
+            ("当前目标不可添加子节点".to_owned(), false)
+        }
     }
     fn rebuild(&mut self) {
         self.rendered.set(false);
@@ -241,8 +255,8 @@ impl Widget for UiWidgetPalette {
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         // 内容、过滤条件与宽度变化由 ScrollView/Collapse 报告；
-        // 此包装控件自身的 dirty 标记仅影响固定外壳的绘制。
-        if self.dirty {
+        // 此包装控件自身的 dirty 标记和插入目标变化仅影响固定外壳的绘制。
+        if self.dirty || self.painted_target_gen != self.state.borrow().author_target_generation() {
             eui::WidgetInvalidation::Paint
         } else {
             eui::WidgetInvalidation::Clean
@@ -251,6 +265,9 @@ impl Widget for UiWidgetPalette {
     fn mark_clean(&mut self) {
         if self.rendered.replace(false) {
             self.dirty = false;
+            if let Some(target_gen) = self.rendered_target_gen.take() {
+                self.painted_target_gen = target_gen;
+            }
             self.search.mark_clean();
             self.scroll.mark_clean();
         }
@@ -263,8 +280,26 @@ impl Widget for UiWidgetPalette {
     }
     fn render(&self, r: &mut Renderer) {
         self.rendered.set(true);
+        self.rendered_target_gen
+            .set(Some(self.state.borrow().author_target_generation()));
         r.push_clip(self.bounds);
         r.render_widget(&self.search);
+        let inset = PANEL_INSET.min(self.bounds.width() * 0.5);
+        let target_rect = Rect::from_min_max(
+            self.bounds.min + Vec2::new(inset, 42.),
+            Vec2::new(self.bounds.max.x - inset, self.bounds.min.y + 60.),
+        );
+        if target_rect.width() > 4. && target_rect.height() > 0. {
+            let (label, available) = self.target_indicator_text();
+            let text_color = if available {
+                Color32::from_rgb(156, 178, 208)
+            } else {
+                muted()
+            };
+            r.push_clip(target_rect);
+            r.draw_text(target_rect.min + Vec2::new(2., 3.), &label, text_color, 10.5, None);
+            r.pop_clip();
+        }
         r.render_widget(&self.scroll);
         r.draw_icon(
             &builtin::navigation::SEARCH,
@@ -321,8 +356,8 @@ impl eui::WidgetSurface for UiWidgetPalette {
             }
         }
         self.scroll.layout(
-            r.min + Vec2::new(0., 44.),
-            Vec2::new(r.width(), (r.height() - 44.).max(0.)),
+            r.min + Vec2::new(0., 64.),
+            Vec2::new(r.width(), (r.height() - 64.).max(0.)),
         );
         self.dirty = true;
     }
@@ -447,6 +482,8 @@ struct PaletteRow {
     tag: String,
     state: Rc<RefCell<State>>,
     press: Option<Lease>,
+    hovered: bool,
+    pressed: bool,
     dirty: bool,
     painted: u64,
     rendered_epoch: Cell<Option<u64>>,
@@ -460,6 +497,8 @@ impl PaletteRow {
             tag,
             state,
             press: None,
+            hovered: false,
+            pressed: false,
             dirty: true,
             painted: 0,
             rendered_epoch: Cell::new(None),
@@ -521,12 +560,41 @@ impl Widget for PaletteRow {
         }
         if let Some(pointer) = editor_input::pointer(event) {
             match pointer.phase {
+                PointerPhase::Enter => {
+                    if !self.hovered {
+                        self.hovered = true;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
+                    if self.lease().is_some() {
+                        ctx.set_cursor_icon(eui::CursorIcon::Pointer);
+                    }
+                }
+                PointerPhase::Leave => {
+                    if self.hovered || self.pressed {
+                        self.hovered = false;
+                        self.pressed = false;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
+                }
                 PointerPhase::Begin => {
                     self.press = self.lease();
+                    if self.press.is_some() && !self.pressed {
+                        self.pressed = true;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
                     ctx.capture_pointer();
                     ctx.request_focus();
                 }
                 PointerPhase::End => {
+                    if self.pressed {
+                        self.pressed = false;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
                     if let Some(lease) = self.press.take()
                         && pointer.position.x >= self.bounds.min.x
                         && pointer.position.x <= self.bounds.max.x
@@ -539,6 +607,11 @@ impl Widget for PaletteRow {
                 }
                 PointerPhase::Cancel => {
                     self.press = None;
+                    if self.pressed {
+                        self.pressed = false;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
                     ctx.release_pointer();
                 }
                 _ => {}
@@ -576,7 +649,24 @@ impl Widget for PaletteRow {
     }
     fn render(&self, r: &mut Renderer) {
         self.rendered_epoch.set(Some(self.state.borrow().epoch));
-        r.draw_rounded_rect(self.bounds, 5., Some(self.background), None);
+        let enabled = self.lease().is_some();
+        let (bg, border) = if enabled && self.pressed {
+            (
+                Color32::from_rgb(52, 65, 86),
+                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.0)),
+            )
+        } else if enabled && self.hovered {
+            (
+                Color32::from_rgb(44, 52, 66),
+                Some(StrokeStyle::new(
+                    Color32::from_rgb(86, 157, 255).with_alpha(150),
+                    1.0,
+                )),
+            )
+        } else {
+            (self.background, None)
+        };
+        r.draw_rounded_rect(self.bounds, 5., Some(bg), border);
         r.push_clip(self.bounds);
         let color = if self.lease().is_some() {
             Color32::from_rgb(211, 219, 232)
@@ -1109,5 +1199,88 @@ mod tests {
         assert!(
             matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create {tag,..}] if tag=="Button")
         );
+    }
+
+    #[test]
+    fn palette_row_hover_and_press_use_paint_only_invalidation_and_target_indicator_updates() {
+        use ui_editor::layout_document::UiLayoutNode;
+        let views = UiAuthorViews::new();
+        let registry = ui_editor::layout_document::author_registry();
+        let mut root = UiLayoutNode::new("AnchorPanel");
+        root.name = "RootCanvas".into();
+        let mut doc = LayoutDocument::new("PaletteTarget", root);
+        let root_id = doc.root;
+        let mut child_box = UiLayoutNode::new("VBox");
+        child_box.name = "HeaderBar".into();
+        let vbox_id = doc
+            .add_node(
+                root_id,
+                0,
+                child_box,
+                doc.default_slot(root_id, &registry).unwrap(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+        views.set_document(Some(Arc::new(doc)), 1);
+
+        let palette_view = AuthorView::new(Kind::Palette, views.state.clone());
+        let mut scene = eui::UiScene::new(palette_view);
+        let size = Vec2::new(260., 500.);
+        scene.update(size, Default::default());
+
+        let indicator = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .palette_controls
+                .as_ref()
+                .unwrap()
+                .target_indicator_text()
+        };
+        assert_eq!(indicator(&scene), ("添加到: RootCanvas (AnchorPanel)".into(), true));
+
+        // 切换选中容器后提示条自动更新，且无需布局重排
+        views.set_selection(Some(vbox_id));
+        views.invalidate_changed_views(&mut scene);
+        assert_eq!(indicator(&scene), ("添加到: HeaderBar (VBox)".into(), true));
+        let frame = scene.update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(frame.mesh_changed);
+
+        // 悬停第一张卡片触发绘制更新与手型光标，但 0 次布局
+        let card_pos = Vec2::new(30., 114.);
+        let hover_frame = scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: card_pos,
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hover_frame.timings.layout_passes, 0);
+        assert!(hover_frame.mesh_changed);
+        assert_eq!(hover_frame.cursor_icon, Some(eui::CursorIcon::Pointer));
+
+        // 按下卡片触发 pressed 状态重绘，依然 0 次布局
+        let press_frame = scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: card_pos,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(press_frame.timings.layout_passes, 0);
+        assert!(press_frame.mesh_changed);
     }
 }

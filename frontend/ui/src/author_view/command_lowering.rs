@@ -127,6 +127,27 @@ pub(super) fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     true
 }
 
+/// 将画布视口切换到指定的预设模式；属于会话视图状态，不写入作品历史。
+pub(super) fn set_viewport_mode(state: &mut State, mode: UiCanvasSizeMode) -> bool {
+    if state.canvas_size_mode == mode {
+        return false;
+    }
+    let viewport = match mode {
+        UiCanvasSizeMode::Fullscreen => {
+            Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height())
+        }
+        UiCanvasSizeMode::Fixed { width, height } => Vec2::new(width as f32, height as f32),
+    };
+    if update_viewport(state, viewport) {
+        state.canvas_size_mode = mode;
+        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    } else {
+        false
+    }
+}
+
 /// 查看预设属于会话视图状态；根节点始终接收查看宿主的尺寸。
 pub(super) fn cycle_viewport(state: &mut State) {
     let next = match state.canvas_size_mode {
@@ -150,17 +171,7 @@ pub(super) fn cycle_viewport(state: &mut State) {
         },
         _ => UiCanvasSizeMode::Fullscreen,
     };
-    let viewport = match next {
-        UiCanvasSizeMode::Fullscreen => {
-            Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height())
-        }
-        UiCanvasSizeMode::Fixed { width, height } => Vec2::new(width as f32, height as f32),
-    };
-    if update_viewport(state, viewport) {
-        state.canvas_size_mode = next;
-        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
-        state.epoch = state.epoch.wrapping_add(1);
-    }
+    let _ = set_viewport_mode(state, next);
 }
 pub(super) fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
     Some(UiAuthorAction::Create {

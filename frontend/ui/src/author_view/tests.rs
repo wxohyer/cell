@@ -2174,14 +2174,14 @@ fn palette_uses_author_registry_and_defaults_to_root() {
         )
     );
     let mut scene = eui::UiScene::new(AuthorView::new(Kind::Palette, views.state.clone()));
-    // 搜索框和首个 Collapse 标题下方的第一张卡片。
+    // 搜索框、插入目标提示条和首个 Collapse 标题下方的第一张卡片。
     scene.update(
         Vec2::new(260., 500.),
-        pointer(Vec2::new(30., 94.), true, false),
+        pointer(Vec2::new(30., 114.), true, false),
     );
     scene.update(
         Vec2::new(260., 500.),
-        pointer(Vec2::new(30., 94.), false, true),
+        pointer(Vec2::new(30., 114.), false, true),
     );
     assert!(
         matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create{parent,..}] if *parent==root)
@@ -3162,4 +3162,204 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
             }] if *node == id
         ));
     }
+}
+
+#[test]
+fn canvas_drag_snaps_pixels_locks_axis_with_shift_bypasses_with_alt_and_aligns_guides() {
+    use ui_editor::layout_document::UiLayoutNode;
+
+    let (views, mut scene, first) = canvas_fixture();
+    let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let sibling = UiLayoutNode::new("Button");
+    let sibling_id = sibling.id;
+    doc.add_node(
+        doc.root,
+        1,
+        sibling,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 200.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 120.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    views.set_document(Some(Arc::new(doc)), 8);
+    views.set_selection(Some(first));
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+
+    let drag = {
+        let state = views.state.borrow();
+        let geo = state.preview.as_ref().unwrap().geometry().unwrap();
+        let slot = *state.document.as_ref().unwrap().layout(first).unwrap();
+        Drag {
+            node: first,
+            selection: vec![first],
+            revision: state.revision,
+            generation: geo.generation,
+            start: Vec2::ZERO,
+            bounds: geo.nodes[&first].actual_bounds,
+            slot,
+            current: slot,
+            view_pan: state.pan,
+            view_bounds: state.canvas_bounds,
+            view_zoom: state.zoom,
+            view_size_mode: state.canvas_size_mode,
+            view_interaction_generation: state.canvas_interaction_generation,
+            resize: false,
+            resize_handle: None,
+            group: vec![(first, slot)],
+            group_current: vec![(first, slot)],
+        }
+    };
+
+    let state = views.state.borrow();
+    // 1. 普通拖拽四舍五入到 1px 整数像素
+    let (snapped, guides) = snap_drag_delta(&state, &drag, Vec2::new(14.6, 22.3), Default::default());
+    assert_eq!(snapped, Vec2::new(15.0, 22.0));
+    assert!(guides.is_empty());
+
+    // 2. 按住 Alt 绕过吸附与参考线
+    let (free, free_guides) = snap_drag_delta(
+        &state,
+        &drag,
+        Vec2::new(198.4, 22.3),
+        eui::UiModifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(free, Vec2::new(198.4, 22.3));
+    assert!(free_guides.is_empty());
+
+    // 3. 按住 Shift 锁定主轴方向
+    let (axis_locked, _) = snap_drag_delta(
+        &state,
+        &drag,
+        Vec2::new(33.2, 8.4),
+        eui::UiModifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(axis_locked, Vec2::new(33.0, 0.0));
+
+    // 4. 靠近兄弟节点左边缘 (x=200) 和顶边缘 (y=120) 时触发智能对齐吸附并产出两条参考线
+    let (aligned, aligned_guides) = snap_drag_delta(
+        &state,
+        &drag,
+        Vec2::new(197.0, 122.0),
+        Default::default(),
+    );
+    assert_eq!(aligned, Vec2::new(200.0, 120.0));
+    assert_eq!(aligned_guides.len(), 2);
+    assert!(aligned_guides.iter().any(|g| g.axis == GuideAxis::Vertical && (g.pos - 200.0).abs() < 0.01));
+    assert!(aligned_guides.iter().any(|g| g.axis == GuideAxis::Horizontal && (g.pos - 120.0).abs() < 0.01));
+    let _ = sibling_id;
+}
+
+#[test]
+fn canvas_arrow_keys_nudge_selected_anchor_and_canvas_nodes() {
+    let (views, mut scene, node) = canvas_fixture();
+    views.set_selection(Some(node));
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+    let canvas = views.canvas_widget_id(&scene).unwrap();
+    scene.request_focus(canvas);
+    scene.update(size, Default::default());
+    views.drain_actions();
+
+    // 普通方向键微调 1px
+    scene.update_with_event(
+        size,
+        Default::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::ArrowRight,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    );
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::SetSlot {
+            node: target,
+            slot: StoredSlot::Anchor {
+                x: StoredAnchorAxis::Point { offset: 1.0, .. },
+                y: StoredAnchorAxis::Point { offset: 0.0, .. },
+                ..
+            },
+            ..
+        }] if *target == node
+    ));
+
+    // Shift + 方向键微调 10px
+    scene.update_with_event(
+        size,
+        Default::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::ArrowDown,
+            repeat_count: 1,
+            modifiers: eui::UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        }),
+    );
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::SetSlot {
+            node: target,
+            slot: StoredSlot::Anchor {
+                x: StoredAnchorAxis::Point { offset: 0.0, .. },
+                y: StoredAnchorAxis::Point { offset: 10.0, .. },
+                ..
+            },
+            ..
+        }] if *target == node
+    ));
+}
+
+#[test]
+fn set_canvas_size_mode_switches_presets_directly() {
+    let views = UiAuthorViews::new();
+    let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+    scene.update(Vec2::new(600., 400.), Default::default());
+    assert_eq!(views.canvas_size_mode(), UiCanvasSizeMode::Fullscreen);
+
+    let fhd = UiCanvasSizeMode::Fixed {
+        width: 1920,
+        height: 1080,
+    };
+    assert!(views.set_canvas_size_mode(fhd));
+    assert_eq!(views.canvas_size_mode(), fhd);
+    assert_eq!(views.state.borrow().viewport, Vec2::new(1920., 1080.));
+    assert_eq!(views.toolbar_state().canvas_size_label, "1920×1080 ▾");
+    // 重复设置同一模式返回 false 且不触发无谓变更
+    assert!(!views.set_canvas_size_mode(fhd));
+
+    let mobile = UiCanvasSizeMode::Fixed {
+        width: 390,
+        height: 844,
+    };
+    assert!(views.set_canvas_size_mode(mobile));
+    assert_eq!(views.canvas_size_mode(), mobile);
+    assert_eq!(views.state.borrow().viewport, Vec2::new(390., 844.));
+
+    assert!(views.set_canvas_size_mode(UiCanvasSizeMode::Fullscreen));
+    assert_eq!(views.canvas_size_mode(), UiCanvasSizeMode::Fullscreen);
+    assert_eq!(views.state.borrow().viewport, Vec2::new(600., 400.));
+    assert!(views.drain_actions().is_empty());
 }

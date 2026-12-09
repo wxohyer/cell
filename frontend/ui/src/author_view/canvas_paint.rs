@@ -264,6 +264,64 @@ impl AuthorView {
                     return;
                 }
             }
+            if matches!(self.kind, Kind::Canvas)
+                && s.mode == UiAuthorMode::Design
+                && !s.read_only
+                && !s.busy
+                && self.drag.is_none()
+                && !key_modifiers.control
+                && !key_modifiers.command
+                && !key_modifiers.alt
+                && let UiEventKind::Key(key_event) = &event.kind
+            {
+                let dir = match key_event.key {
+                    eui::UiKey::ArrowLeft => Some(Vec2::new(-1.0, 0.0)),
+                    eui::UiKey::ArrowRight => Some(Vec2::new(1.0, 0.0)),
+                    eui::UiKey::ArrowUp => Some(Vec2::new(0.0, -1.0)),
+                    eui::UiKey::ArrowDown => Some(Vec2::new(0.0, 1.0)),
+                    _ => None,
+                };
+                if let Some(dir) = dir {
+                    let step = if key_modifiers.shift { 10.0 } else { 1.0 };
+                    let nudge = dir * step;
+                    let group = selected_move_roots(&s);
+                    if !group.is_empty()
+                        && group.iter().all(|(_, slot)| {
+                            matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. })
+                        })
+                    {
+                        let edits: Vec<(UiNodeId, StoredSlot)> = group
+                            .into_iter()
+                            .map(|(id, slot)| (id, translated_slot(slot, nudge)))
+                            .collect();
+                        if edits.iter().all(|(_, slot)| slot.to_eui().is_ok()) {
+                            let revision = s.revision;
+                            let generation = s
+                                .preview
+                                .as_ref()
+                                .and_then(|p| p.geometry())
+                                .map(|g| g.generation);
+                            if edits.len() == 1 {
+                                let (node, slot) = edits[0];
+                                s.actions.push(UiAuthorAction::SetSlot {
+                                    node,
+                                    revision,
+                                    generation,
+                                    slot,
+                                });
+                            } else {
+                                s.actions.push(UiAuthorAction::SetSlots {
+                                    edits,
+                                    revision,
+                                    generation,
+                                });
+                            }
+                            ctx.stop_propagation();
+                            return;
+                        }
+                    }
+                }
+            }
             if key_action(&s, event, UiAuthorKeyAction::Delete)
                 && !s.input_actions.author_shortcuts_managed
                 && !s.read_only
@@ -495,7 +553,19 @@ impl AuthorView {
         if pointer.phase == editor_input::PointerPhase::Update {
             let point = self.point(pointer.position, &s);
             if let Some(d) = &mut self.drag {
-                let delta = point - d.start;
+                let raw_delta = point - d.start;
+                let delta = if d.resize {
+                    self.guides.clear();
+                    if pointer.modifiers.alt {
+                        raw_delta
+                    } else {
+                        Vec2::new(raw_delta.x.round(), raw_delta.y.round())
+                    }
+                } else {
+                    let (snapped, guides) = snap_drag_delta(&s, d, raw_delta, pointer.modifiers);
+                    self.guides = guides;
+                    snapped
+                };
                 d.current = d.slot;
                 if d.resize {
                     let handle = d.resize_handle.unwrap_or(ResizeHandle::BottomRight);
@@ -576,6 +646,7 @@ impl AuthorView {
             }
         }
         if pointer.phase == editor_input::PointerPhase::End {
+            self.guides.clear();
             if let Some(d) = self.drag.take() {
                 if Self::valid_drag(&s, &d)
                     && d.group != d.group_current

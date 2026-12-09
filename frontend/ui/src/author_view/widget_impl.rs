@@ -240,21 +240,45 @@ impl Widget for AuthorView {
                             );
                             r.pop_clip();
                         }
+                        let content_clip = Rect::from_min_max(
+                            viewport.min + canvas_ruler_offset(s.mode),
+                            viewport.max,
+                        );
+                        if !self.guides.is_empty() {
+                            r.push_clip(content_clip);
+                            let guide_color = Color32::from_rgb(255, 92, 138);
+                            for guide in &self.guides {
+                                let (start, end) = match guide.axis {
+                                    GuideAxis::Vertical => {
+                                        let x = viewport.min.x + s.pan.x + guide.pos * s.zoom;
+                                        let y0 =
+                                            viewport.min.y + s.pan.y + guide.span_start * s.zoom;
+                                        let y1 = viewport.min.y + s.pan.y + guide.span_end * s.zoom;
+                                        (Vec2::new(x, y0), Vec2::new(x, y1))
+                                    }
+                                    GuideAxis::Horizontal => {
+                                        let y = viewport.min.y + s.pan.y + guide.pos * s.zoom;
+                                        let x0 =
+                                            viewport.min.x + s.pan.x + guide.span_start * s.zoom;
+                                        let x1 = viewport.min.x + s.pan.x + guide.span_end * s.zoom;
+                                        (Vec2::new(x0, y), Vec2::new(x1, y))
+                                    }
+                                };
+                                r.draw_polyline_aa(&[start, end], StrokeStyle::new(guide_color, 1.0));
+                            }
+                            r.pop_clip();
+                        }
                         if s.selected_nodes.len() == 1
                             && let Some(selected_id) = s.selected
                             && let Some(n) = g.nodes.get(&selected_id).filter(|node| node.visible)
                             && let Some(slot) = incoming(&s)
                         {
                             let handles = ResizeHandle::for_slot(slot);
-                            if !handles.is_empty() {
-                                let content_clip = Rect::from_min_max(
-                                    viewport.min + canvas_ruler_offset(s.mode),
-                                    viewport.max,
-                                );
-                                let b = Rect::from_min_max(
-                                    viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                    viewport.min + s.pan + n.actual_bounds.max * s.zoom,
-                                );
+                            let b = Rect::from_min_max(
+                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                            );
+                            if !handles.is_empty() || self.drag.is_some() {
                                 let active_handle = self
                                     .drag
                                     .as_ref()
@@ -278,12 +302,20 @@ impl Widget for AuthorView {
                                     );
                                     r.draw_rect(rect, Some(fill), Some(stroke));
                                 }
-                                if self.drag.as_ref().is_some_and(|d| d.resize) {
-                                    let label = format!(
-                                        "{:.0} × {:.0}",
-                                        n.actual_bounds.width().max(0.0),
-                                        n.actual_bounds.height().max(0.0)
-                                    );
+                                if let Some(drag) = self.drag.as_ref() {
+                                    let label = if drag.resize {
+                                        format!(
+                                            "{:.0} × {:.0}",
+                                            n.actual_bounds.width().max(0.0),
+                                            n.actual_bounds.height().max(0.0)
+                                        )
+                                    } else {
+                                        format!(
+                                            "X {:.0}  Y {:.0}",
+                                            n.actual_bounds.min.x,
+                                            n.actual_bounds.min.y
+                                        )
+                                    };
                                     let layout = r.layout_text_with_font(
                                         &label,
                                         11.0,
@@ -365,6 +397,7 @@ impl Widget for AuthorView {
         let local_before = (
             self.scroll,
             self.hovered_resize_handle,
+            self.guides.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
@@ -382,6 +415,7 @@ impl Widget for AuthorView {
         let local_after = (
             self.scroll,
             self.hovered_resize_handle,
+            self.guides.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),

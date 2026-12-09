@@ -58,5 +58,5 @@
 - [EUI 注册与绘制准备](../../eui/README.md#注册图标)
 - [模块边界](../architecture/module-boundaries.md)
 - [依赖理由](../architecture/dependencies.md#图标依赖理由)
-- [首期实施与验收方案](../development/icon-resource-management-plan.md)
+- [首期实施与验收方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-resource-management-plan.md)
 - [UI Showcase](../../examples/eui/ui_showcase/README.md)

@@ -3,7 +3,7 @@
 > **历史施工设计。** 本文细化早期[内存优先方案](editor-memory-first-authoring-proposal-2026-09-23.md)的
 > 保存并发；下文的重基、恢复 epoch 和 `memory-authoring-test` 是当时的候选，不是当前接口。
 > 冻结精确保存版本、隔离后续作者状态、保留失败材料等现行要求见[内存与恢复契约](project-memory-persistence-contract.md)。
-> 阶段事实见[内存优先施工记录](../development/editor-memory-first-implementation.md)。
+> 阶段事实见[内存优先施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-memory-first-implementation.md)。
 
 ## 问题与边界
 

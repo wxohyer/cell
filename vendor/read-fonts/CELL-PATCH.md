@@ -47,7 +47,7 @@ flag 执行策略没有在此修改，不能把本补丁描述为这些独立接
 一字节 phantom 指令 + short-loca 偶数字节尾填充形式的顶层／真实复合子节点回归；
 Reader 快速读取与迭代器都返回零点，错误的非空 buffer 仍须 `InvalidArrayLen`。
 这里不把 table 的四字节对齐误称为每个 glyph 的对齐要求。
-实际执行及平台门见[字体重构实施记录](../../docs/development/font-memory-refactor-progress.md)。
+实际执行及平台门见[字体重构实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)。
 
 上游固定头门槛、生成来源及零点快速读取修正发布后，评估相同版本组并移除 path patch；须重新运行同一
 Reader／Skrifa／HarfRust 真实路径、坏数据和预算回归，不顺带升级无关依赖。后续重新生成

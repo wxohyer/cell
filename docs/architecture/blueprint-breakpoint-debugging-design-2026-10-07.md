@@ -1,7 +1,7 @@
 # 蓝图断点调试设计方案
 
 > 后续状态：用户已批准 2026-10-11 的扩展方案，实施进度见
-> [蓝图调试与 VM 改进记录](../development/blueprint-debugging-implementation-2026-10-11.md)。
+> [蓝图调试与 VM 改进记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)。
 > 下文保留为旧提案；其中 SourceLocation 自带冻结版本、命中相位与逐实例安装的描述
 > 不作为当前协议依据，新的精确版本和原子校验以源码及实施记录为准。
 

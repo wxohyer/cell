@@ -26,11 +26,11 @@ cd app/cell_editor
 NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 ```
 
-打开 `http://127.0.0.1:8080/`。Trunk 开发使用 `web-dev`，发布可运行 `trunk build --release --locked`；配置监听共享模块，发布仍使用 `release`。启动排障、示例工程及静态托管见 [Web 启动与 Sites 发布](../../docs/development/web-startup-and-sites.md)。
+打开 `http://127.0.0.1:8080/`。Trunk 开发使用 `web-dev`，发布可运行 `trunk build --release --locked`；配置监听共享模块，发布仍使用 `release`。启动排障、示例工程及静态托管见 [Web 启动与 Sites 发布](../../docs/development/desktop-and-web.md#web-与静态导出)。
 
 ## 工程、保存与历史
 
-- 桌面、Web 和 CLI 的正式文档工程入口采用 **`cell-document-project` v3**。工程容器版本独立于 Blueprint、UI、Scene 等领域各自的 schema 版本。日常打开不兼容 v2；已有 v2 副本使用 CLI 文档中的[独立离线升级工具](../cell_editor_cli/README.md#离线升级-v2-工程)，不在原项目上转换。
+- 桌面、Web 和 CLI 的正式文档工程入口采用 **`cell-document-project` v3**。工程容器版本独立于 Blueprint、UI、Scene 等领域各自的 schema 版本。日常打开不兼容 v2；v2 的支持边界见 [Project 格式说明](../../project/README.md#当前工程格式与兼容边界)；本分支不提供原 README 所述离线 CLI 示例。
 - Web 通过 IndexedDB 管理项目，以 Web Locks 持有同站点的单写者租约。要带入桌面作品，先保存，再选择「文件 → 导入项目… → 选择项目目录…」并选择完整 `.cell` 目录（含隐藏项目数据）；导入后从当前站点的「打开项目」重开。下载交换包不等于保存浏览器项目。详见[项目文件夹导入](../../project/docs/project-folder-import.md)。
 - 文档按需打开，历史由 ProjectSession 管理：每个打开的文档最多保留 100 步 Undo/Redo，最后一个编辑视图关闭后释放该文档的历史。历史释放不等于放弃已接受的作者正文；恢复同步与正式保存独立。见[文档存储设计](../../docs/architecture/document-scoped-project-storage.md)。
 - 工作台自动保存侧栏和面板的位置、尺寸、显隐、面板最大化和居中布局。下次打开同一个项目时恢复这些设置。桌面配置文件位于工程内的 `.cell/editor/workbench-layout.json`，Web 存在浏览器的项目存储中。布局变更独立于作品的保存和撤销历史。只读项目恢复已保存的布局。
@@ -47,9 +47,9 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 | UI 实时渲染 | 关闭（按需） | 为可见的 UI 编辑画布持续请求刷新；关闭时交互及内容变化仍可刷新。 |
 | 场景实时渲染 | 关闭（按需） | 为可见的场景编辑视口持续请求刷新。 |
 | UI 离屏渲染 | 关闭 | Desktop 和 Web 即时启用静态 UI 层及支持面板的 GPU 纹理复用。与“实时渲染”独立，也不同于 UI 文档中[单个容器或 Plot 的离屏表面属性](../../editor/ui/README.md#作者结构与布局)。 |
-| 模型预览光追 | 关闭（常规） | 有光追能力的构建可为静态网格及支持的暂停姿态启用光追；动画播放仍使用光栅。详见[模型预览器](../../docs/development/model-previewer.md#模型预览光追)。 |
+| 模型预览光追 | 关闭（常规） | 有光追能力的构建可为静态网格及支持的暂停姿态启用光追；动画播放仍使用光栅。详见[模型预览器](../../frontend/asset_preview/README.md#模型预览光追)。 |
 
-桌面诊断可以分别用 `CELL_UI_SURFACE_CACHE=0/1` 覆盖工作台缓存及应用向 Host 提供的保留层偏好，用 `CELL_UI_RETAINED_LAYER=0/1` 单独覆盖 Host 保留合成；两者不修改持久偏好。见[分栏拖动诊断配方](../../docs/development/ui-surface-splitter-baseline.md)。
+桌面诊断可以分别用 `CELL_UI_SURFACE_CACHE=0/1` 覆盖工作台缓存及应用向 Host 提供的保留层偏好，用 `CELL_UI_RETAINED_LAYER=0/1` 单独覆盖 Host 保留合成；两者不修改持久偏好。见[原分栏拖动验收记录（历史）](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/ui-surface-splitter-baseline.md)。
 
 ## 作者工作流
 
@@ -85,4 +85,4 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 | [蓝图读取](docs/blueprint-read-leases.md)、[UI 读取](docs/ui-read-leases.md)、[Scene 读取](docs/scene-read-leases.md) | 授权、版本、读取租约与迟到结果。 |
 | [自动化](docs/automation.md)、[CLI](../cell_editor_cli/README.md) | 连接、授权、操作回执与无窗口模式。 |
 
-默认 feature 为 `memory-first-authoring` 和 `pathtrace`；`memory-authoring-test` 是前者兼容别名，不是运行时测试模式。诊断及验收工具按 [Cargo feature](Cargo.toml) 显式启用，入口见[专题验证](docs/workbench-workflows.md#专题验证)。日常检查按[验证矩阵](../../docs/development/validation-matrix.md)执行；Native 窗口、Web 浏览器、GPU 图像与声音分别验收，编译通过不替代实际运行。
+默认 feature 为 `memory-first-authoring` 和 `pathtrace`；`memory-authoring-test` 是前者兼容别名，不是运行时测试模式。诊断及验收工具按 [Cargo feature](Cargo.toml) 显式启用，入口见[专题验证](docs/workbench-workflows.md#专题验证)。日常检查按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)执行；Native 窗口、Web 浏览器、GPU 图像与声音分别验收，编译通过不替代实际运行。

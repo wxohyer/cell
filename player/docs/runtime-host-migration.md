@@ -2,7 +2,7 @@
 
 本文件记录 P2 之后的 P3 协作切分和源码迁移状态。共享上下文已实现为 `PreparedPlayerInput`，
 三个 Host 已使用同一上下文；阶段验收仍以统一测试和实际运行记录为准。审查基线为
-`14fb6ae1` 上的三个 App Host，按 [阶段计划](../../docs/development/cell-player-refactor-plan.md)
+`14fb6ae1` 上的三个 App Host，按 [阶段计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)
 逐项迁移原实现，保留同一个 Player/RunSession，不新增简化的产品 Host。
 
 ## 运行准备与作者证明分开

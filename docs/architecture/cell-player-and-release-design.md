@@ -3,8 +3,8 @@
 状态：用户已于 2026-10-18 批准分阶段实施，P0–P4 进行中；尚未完成的模块不代表现有能力。
 设计审计基线：`bd01a96a`；实施起点：`cell_app` / `14fb6ae1`。
 冻结决策见 [ADR-0032](../adr/0032-cell-player-and-runtime-package.md)，实际进展见
-[实施记录](../development/cell-player-implementation-progress.md)。
-执行顺序见[分阶段重构计划](../development/cell-player-refactor-plan.md)。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)。
+执行顺序见[分阶段重构计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。
 
 ## 1. 产品目标与交付方式
 
@@ -30,7 +30,7 @@ Web 目标把同一 Rust 运行层编译为 WASM，外加薄 JS 接口；不把 
 ## 2. 实施前的基础与缺口
 
 本节保留方案评审时的源码基线及迁移理由，不表示实施后的当前落点。实际模块与验收状态见
-[实施记录](../development/cell-player-implementation-progress.md)及各模块 README。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)及各模块 README。
 
 | 当前能力 | 源码落点 | 本次设计的处理 |
 | --- | --- | --- |
@@ -439,7 +439,7 @@ feature 合并掩盖缺失依赖。缺必需能力在 load 阶段拒绝。
 
 主要风险是运行身份/SourceMap 被误裁剪、UI/Scene 迁移引入作者依赖、动态闭包遗漏、异步退休行为
 变化、平台能力被 Native/Web 标签掩盖，以及把完整发行大小误当可执行文件大小。
-对应回归、基线和退出条件见[重构计划](../development/cell-player-refactor-plan.md)。
+对应回归、基线和退出条件见[重构计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。
 
 三模式产品边界、六个模块职责、`.cellapp` 命名、容器/DTO 分离、平台交付范围和阶段顺序已获实施
 授权。先落实 P0 协议与基线，独立基础模块可并行开发；阶段完成必须符合计划退出条件。

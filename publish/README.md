@@ -105,5 +105,5 @@ cargo check --locked -p cell_publish --target wasm32-unknown-unknown
 
 [真实工程用例](../app/cell_editor/src/run_release_tests.rs)验证精确 Saved 选择、脏作者状态不变、
 独立运行描述与外部函数归档。[交付设计](../docs/architecture/cell-player-and-release-design.md)和
-[发布实际验收](../docs/development/cell-editor-cli-c5a-evidence.md)区分编码/读回、应用运行、界面和音频，
+[发布实际验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5a-evidence.md)区分编码/读回、应用运行、界面和音频，
 旧收据不自动证明当前版本或其他平台。

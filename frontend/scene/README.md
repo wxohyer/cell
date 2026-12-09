@@ -80,7 +80,7 @@ renderer 不推进仿真。运行相机使用显式 `RunCameraPlan`：有效主 
 
 ## 验证入口
 
-从工作区根目录执行，构建前先按[验证矩阵](../../docs/development/validation-matrix.md)检查环境：
+从工作区根目录执行，构建前先按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)检查环境：
 
 ```bash
 cargo test --locked -p scene_editor_frontend

@@ -12,7 +12,7 @@
 `a2a39b07` 时的 Fontdue／未保留 baseline 描述，属于设计输入。当前生产候选已改为
 Skrifa／Harfrust／Vello CPU，公式 atom 使用共享 `MeasuredText`，保留真实 line metrics，
 纯测量不准备像素；首次 paint 通过同一结果补 pixels。当前支持边界见[字体系统](fonts.md)，
-本次候选是否通过门禁以[字体重构实施记录](../../docs/development/font-memory-refactor-progress.md)为准。
+本次候选是否通过门禁以[字体重构实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)为准。
 
 ## 目标与范围
 
@@ -35,14 +35,14 @@ Blueprint 能力负责。公式内部结构编辑、中文段落自动混排、�
 | 能力 | 当前入口 | 对本设计的影响 |
 | --- | --- | --- |
 | 文字与段落 | [Typography](../src/widgets/typography.rs)、[Text](../src/widgets/text.rs) | 已有样式、主题、测量和失效模式可复用；当前没有公式树或段内多样式模型 |
-| 字体与字形 | [FontAtlas](../src/font.rs)、[FontManager](../src/font/manager.rs) | 统一字体来源、fallback、图集、错误和 DPI；不建立公式专用字体加载器 |
-| 文字几何 | [TextGeometry](../src/font/text_geometry.rs) | `TextLine` 当前仅公开 top、height、boundaries，未保留公式需要的真实基线与 ascent/descent |
+| 字体与字形 | [FontAtlas](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font.rs)、[FontManager](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font/manager.rs) | 统一字体来源、fallback、图集、错误和 DPI；不建立公式专用字体加载器 |
+| 文字几何 | [TextGeometry](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font/text_geometry.rs) | `TextLine` 当前仅公开 top、height、boundaries，未保留公式需要的真实基线与 ascent/descent |
 | 测量上下文 | [text_measure](../src/widgets/widget/text_measure.rs) | Scene 测量共享字体上下文；作者验证另有无字体的私有作用域 |
 | 绘制 | [Renderer](../src/renderer.rs) | 已有 `draw_text_layout`、矩形、AA 折线和多边形，能表达字形、分数线、根号和括号 |
 | 字体失效 | [UiScene](../src/widgets/scene.rs) | 字体配置改变会重排；DPI 改变当前主要标记绘制 dirty，公式尺寸缓存需补充度量失效处理 |
 | 布局 | [Widget](../src/widgets/widget/widget_trait.rs)、[Slot 契约](slot-layout.md) | 控件必须实现精确 Slot 排列；当前没有可直接使用的通用行内对象基线协议 |
-| 声明式 | [registry](../src/declarative/builder/registry.rs)、[bindings](../src/declarative/builder/bindings.rs) | 可以注册 builtin、Text 绑定和独立样式适配器 |
-| XML 文本 | [document](../src/declarative/document.rs) | 普通文本及实体可读取；当前 CDATA 被忽略，不能将其写成已支持用法 |
+| 声明式 | [registry](../src/declarative/builder/registry/mod.rs)、[bindings](../src/declarative/builder/bindings.rs) | 可以注册 builtin、Text 绑定和独立样式适配器 |
+| XML 文本 | [document](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/declarative/document.rs) | 普通文本及实体可读取；当前 CDATA 被忽略，不能将其写成已支持用法 |
 | 作者接入 | [ui_eui lowering](../../ui_eui/src/lowering.rs) | 当前作者树要求 builtin、Slot 能力及可表达子拓扑；仅注册应用 custom widget 不足以进入 UI 作品 |
 | 作者正文 | [中立 UI 模型](../../ui/src/model.rs) | 复用节点 text 存源码；不增加第二份 source/latex 正文或独立作品文件 |
 
@@ -407,7 +407,7 @@ x_{1,2}=\frac{-b\pm\sqrt{b^2-4ac}}{2a}
 - 可访问性：沿现有 Text role 提供说明，隐藏/折叠不暴露，默认不增加焦点项。
 - 字体准备失败沿宿主整帧失败协议，不被占位符或缓存掩盖。
 
-编译前执行 [环境校验](../../docs/development/validation-matrix.md)及 LFS 字体实体化检查；
+编译前执行 [环境校验](../../docs/development/build-and-test.md#验证矩阵)及 LFS 字体实体化检查；
 使用锁定工具链和 `--locked`。按阶段运行受影响包测试、wasm 检查、fmt、check_docs、
 diff 检查，不以依赖检查代替实际显示与作品合同验收。
 

@@ -30,7 +30,7 @@ Cell 采用以下强制开发约束：
 所有 Editor 另须遵守[输入、命令与作品权威强制契约](editor-interaction-command-contract.md)：
 人机输入由统一 Input 解释为设备无关意图；Project/Document 是唯一作品事实来源，Domain Adapter
 接入 Project Core，Storage Port 隔离平台。上述规则是开发约束；现有设备语义残留等缺口见
-[收敛记录](../development/editor-boundary-adoption.md)，不能视作已经全库验收。
+[收敛记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)，不能视作已经全库验收。
 
 ## 当前编译期结构
 
@@ -514,4 +514,4 @@ git diff --check
 - [运行时控制系统](runtime-control.md)
 - [Cell Console 系统](console-system.md)
 - [架构决策记录](../adr/README.md)
-- [2026-09-07 项目结构与可靠性审查](../development/cell-project-review-2026-09-07.md)
+- [2026-09-07 项目结构与可靠性审查](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-project-review-2026-09-07.md)

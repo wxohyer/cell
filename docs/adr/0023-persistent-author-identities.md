@@ -16,7 +16,7 @@ Undo/Redo 恢复记录中的身份。复制按目标 AssetId 命名空间重映�
 普通命令准备持有冻结的 ChangeSet、请求和身份，应用消费原计划并再次检查状态与权限。
 格式迁移由 ProjectSession 发布，Adapter 只转换隔离字节。迁移先发布 Head 3 屏障，随后
 转换作者正文；保留 Checkpoint、源字节、映射与当前历史的只读备份，开始新的项目 Undo 段。
-目录与恢复契约见[领域格式迁移](../architecture/project-domain-migration.md)。
+目录与恢复契约见[现行格式及退役边界](../architecture/format-baseline.md#旧领域迁移接口的退役边界)。
 
 ## 后果
 

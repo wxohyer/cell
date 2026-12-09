@@ -23,17 +23,17 @@ schema 与 delta version 同步采用各自当前 1.0 基线，仍逐轴校验�
 旧格式兼容、P1 迁移计划／执行／查询／恢复、capability 协商及升级回退 API 与实现
 已移除，不保留退役 API 壳。Reference 不将未引用的旧迁移残留用作恢复输入，也不
 改写或删除这些材料。当前映射见[格式基线](format-baseline.md)，本轮验证见
-[重置记录](../development/document-format-reset-2026-11-06.md)。以下日期段落记录早期
+[重置记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/document-format-reset-2026-11-06.md)。以下日期段落记录早期
 设计与阶段验收，其中 v3／v4 等数字及“当前”不覆盖本节，也不证明重置后的运行结果。
 
 ## 历史设计与实施说明
 
 > 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
-> 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
+> 以[集成记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
 
 2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0051-bounded-domain-full-candidates.md)
-及[实施计划](../development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
+及[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
 Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
 allocation key/无delta、确定身份和全消费者同片。**当前集成候选的源码和机器登记已切换到 v3，
 D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成记录。本文下方既有版本／历史
@@ -43,17 +43,17 @@ D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成
 2026-10-28当前补充：C2–C5联合资源生命周期候选已统一ResourceArchive与稀疏Saved；
 具体字段、原预算及兼容拒绝边界见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
 下文保留早期纵切片设计，不能以旧owner等集或Folders trash约定解释当前候选；
-本批实施与实际验收状态以[阶段记录](../development/large-document-p2-p3-progress.md)为准。
+本批实施与实际验收状态以[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)为准。
 
 2026-10-26 重审说明：本文记录实现候选所依据的阶段格式设计。用户已完成 P2–P6
 整体方案审阅并批准恢复实施；新的[总体设计修订稿](large-document-authoring-and-storage-design.md)与
-[实施计划](../development/large-document-authoring-implementation-plan.md)已批准。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)已批准。
 下文候选 wire 与实现事实保留；canonical/Saved anchor、热冷职责按
 [ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)分阶段调整，不能冒称已实现。
 
 状态：2026-10-26，设计已通过独立审查，实际纵切片实现中；当前生产实现尚未切换。范围依据
 [ADR-0035](../adr/0035-single-project-format-baseline.md)，实现与验收见
-[P2／P3 记录](../development/large-document-p2-p3-progress.md)。新格式只设一个基线，
+[P2／P3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。新格式只设一个基线，
 不提供旧项目 reader、转换器、双 writer 或能力迁移握手。未知格式在任何作品写入前拒绝。
 预览优化保持暂停，正式容量仍由 P4 单独验收。
 
@@ -194,7 +194,7 @@ checkpoint 存在的声明，也不因 byte cache 命中免除费用。CP/Plan/H
 读取、解码及库存 metadata 消耗同一个原预算；不另建逻辑预算池，已验证 payload 不重复解码。
 Save 的普通 tail 仍沿原 uncovered WAL union。派生库存只在本次验证中使用，不新增
 wire 权威或另一预算池。
-该合同的实现与分阶段验收状态见[当前进展](../development/large-document-p2-p3-progress.md)。
+该合同的实现与分阶段验收状态见[当前进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 进程内证明复用也须保确切身份：接受前incoming字节证明绑定原不可变batch的Arc和
 Project，每次仍核当前pending的完整引用及别名长度。冷开Index复用只接受原成功验证

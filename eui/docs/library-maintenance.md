@@ -67,7 +67,7 @@ Menu 直接由 Dropdown 处理绘制、事件和换肤，不能只因看到一�
 ## 验证与交付
 
 纯注释、导航及死代码清理与行为修复分别说明。验证遵循
-[工作区矩阵](../../docs/development/validation-matrix.md)：文档检查及 `diff --check`、
+[工作区矩阵](../../docs/development/build-and-test.md#验证矩阵)：文档检查及 `diff --check`、
 Rust 格式与受影响包测试、共享代码的 wasm 检查、真实 GUI 和视觉验收各自提供证据。
 事件和失效修复优先通过正式 Scene 路由观察 Action、布局次数、焦点与浮层结果，避免只
 检查实现私有标志。没有实际运行的项目不能记为通过。
@@ -101,15 +101,15 @@ Rust，也没有重新执行构建。测试专用接口可以在后续独立评�
 
 | 符号及定义 | 实际引用与本轮处理 |
 | --- | --- |
-| [RunScript](../src/font/backend.rs) 的 `code`、`language_code` | [候选管线测试](../src/font/candidate_tests.rs)的报告与[冷进程探针](../src/font/candidate_probe.rs)读取脚本、语言标签；探针经 `cfg(test)` 的 candidate_tests 模块接入。生产整形使用不同的 `script`、`language` 方法。保留验证输出，后续可收窄两个报告方法。 |
-| [BackendFace](../src/font/backend.rs) 的 `trim`、`outline`、`draw_outline`、`rasterize` | `trim` 被 backend/cache 的 owner 退役测试调用；单字形轮廓和栅格化入口被 backend、cache、candidate、FontAtlas 测试及冷探针调用。`draw_outline` 是 `outline` 的内部转接。生产使用 `outline_bounds_batch`、`rasterize_batch`，继续共用 `draw_outline_with_validation`、`render_raster` 等真实实现。保留独立单字形验证路径，后续只评估测试外层入口的条件编译。 |
-| [GlyphOutline](../src/font/backend.rs) 的 `instance` | backend 的坐标 owner 测试实际读取 `grown.instance.coords`，验证轮廓保留正确坐标拥有者。生产栅格化当前读取来源、TTC face 和 paint，不读取这个 instance 副本。保留测试证据；若收窄字段，须同时保持坐标 owner 生命周期验证。 |
-| [RasterGlyph](../src/font/backend.rs) 的 `bounds` | backend 的轮廓／像素范围测试、candidate 的变化字体比较及 CPU 拼图读取；生产批量回调消费像素宽高和 alpha。保留独立像素范围验证，不误报生产正在读取此字段。 |
-| [layout::MeasuredGlyph](../src/font/layout.rs) 的 `cluster`、`x`、`y`、`advance`、`script` | candidate 测试与冷探针逐项导出簇、原点、advance、脚本和语言；CPU 参考图使用 x/y 摆放字形。生产转成 measurement 结果时读取其它身份、实例及边界字段，不保留这些报告字段。后续可评估测试报告载荷的收窄，不能删掉候选对照能力。 |
-| [layout::MeasuredText::heap_bytes](../src/font/layout.rs) | candidate 的管线报告与冷探针读取临时测量载荷大小；不是生产 LRU 的准入预算入口。保留基线报告口径，后续可改为测试专用。 |
-| [measurement::MeasuredText::heap_bytes](../src/font/measurement.rs) | [绘制投影测试](../src/font/paint_projection_tests.rs)读取，比较容量计费与坐标 owner 计费差额；生产预算使用 `checked_heap_bytes(true)`、`checked_conservative_bytes`，不能为消除此 warning 删除这些真实预算实现。当前只需保留测试比较入口。 |
-| [MeasuredSourceDiagnostic](../src/font/measurement.rs) 的 `font`、`source`、`error` | 整个诊断集合在生产中通过 `is_empty` 阻止临时来源失败结果复用，其容量按结构实际大小计费。`source` 还被 [MathFormula 恢复测试](../src/widgets/math_formula.rs)逐项读取；`font`、`error` 当前仅被构造与 Clone/Debug 派生携带，未找到生产或测试逐字段消费者。保留集合的恢复语义；这两个写入后未读的载荷是明确后续项，应单独选择接入可见诊断或缩减载荷，不能声称已经有诊断读取。 |
-| [Unicode 表](../src/font/linebreak/tables.rs) 的 `EMOJI_TABLE`、`EMOJI_MODIFIER_BASE_TABLE` | 全库没有找到定义之外的引用；当前兼容断行状态机读取的是 LINEBREAK 系列表。它们是随 xi-unicode／Fontdue 来源带入的未消费表，保留来源版权与数据一致性；若精简，单独处理生成／上游同步与来源说明，不伪称当前算法需要这两张表。 |
+| [RunScript](../../eui_font/src/backend.rs) 的 `code`、`language_code` | [候选管线测试](../../eui_font/src/candidate_tests.rs)的报告与[冷进程探针](../../eui_font/src/candidate_probe.rs)读取脚本、语言标签；探针经 `cfg(test)` 的 candidate_tests 模块接入。生产整形使用不同的 `script`、`language` 方法。保留验证输出，后续可收窄两个报告方法。 |
+| [BackendFace](../../eui_font/src/backend.rs) 的 `trim`、`outline`、`draw_outline`、`rasterize` | `trim` 被 backend/cache 的 owner 退役测试调用；单字形轮廓和栅格化入口被 backend、cache、candidate、FontAtlas 测试及冷探针调用。`draw_outline` 是 `outline` 的内部转接。生产使用 `outline_bounds_batch`、`rasterize_batch`，继续共用 `draw_outline_with_validation`、`render_raster` 等真实实现。保留独立单字形验证路径，后续只评估测试外层入口的条件编译。 |
+| [GlyphOutline](../../eui_font/src/backend.rs) 的 `instance` | backend 的坐标 owner 测试实际读取 `grown.instance.coords`，验证轮廓保留正确坐标拥有者。生产栅格化当前读取来源、TTC face 和 paint，不读取这个 instance 副本。保留测试证据；若收窄字段，须同时保持坐标 owner 生命周期验证。 |
+| [RasterGlyph](../../eui_font/src/backend.rs) 的 `bounds` | backend 的轮廓／像素范围测试、candidate 的变化字体比较及 CPU 拼图读取；生产批量回调消费像素宽高和 alpha。保留独立像素范围验证，不误报生产正在读取此字段。 |
+| [layout::MeasuredGlyph](../../eui_font/src/layout.rs) 的 `cluster`、`x`、`y`、`advance`、`script` | candidate 测试与冷探针逐项导出簇、原点、advance、脚本和语言；CPU 参考图使用 x/y 摆放字形。生产转成 measurement 结果时读取其它身份、实例及边界字段，不保留这些报告字段。后续可评估测试报告载荷的收窄，不能删掉候选对照能力。 |
+| [layout::MeasuredText::heap_bytes](../../eui_font/src/layout.rs) | candidate 的管线报告与冷探针读取临时测量载荷大小；不是生产 LRU 的准入预算入口。保留基线报告口径，后续可改为测试专用。 |
+| [measurement::MeasuredText::heap_bytes](../../eui_font/src/measurement.rs) | [绘制投影测试](../../eui_font/src/paint_projection_tests.rs)读取，比较容量计费与坐标 owner 计费差额；生产预算使用 `checked_heap_bytes(true)`、`checked_conservative_bytes`，不能为消除此 warning 删除这些真实预算实现。当前只需保留测试比较入口。 |
+| [MeasuredSourceDiagnostic](../../eui_font/src/measurement.rs) 的 `font`、`source`、`error` | 整个诊断集合在生产中通过 `is_empty` 阻止临时来源失败结果复用，其容量按结构实际大小计费。`source` 还被 [MathFormula 恢复测试](../src/widgets/math_formula.rs)逐项读取；`font`、`error` 当前仅被构造与 Clone/Debug 派生携带，未找到生产或测试逐字段消费者。保留集合的恢复语义；这两个写入后未读的载荷是明确后续项，应单独选择接入可见诊断或缩减载荷，不能声称已经有诊断读取。 |
+| [Unicode 表](../../eui_font/src/linebreak/tables.rs) 的 `EMOJI_TABLE`、`EMOJI_MODIFIER_BASE_TABLE` | 全库没有找到定义之外的引用；当前兼容断行状态机读取的是 LINEBREAK 系列表。它们是随 xi-unicode／Fontdue 来源带入的未消费表，保留来源版权与数据一致性；若精简，单独处理生成／上游同步与来源说明，不伪称当前算法需要这两张表。 |
 | [HarfRust 的 free function `shape`](../../vendor/harfrust/src/hb/face.rs) | vendor 的公开重导出受 `experimental_font_api` feature 控制，当前构建不启用；EUI 使用 `ShaperData`／`ShaperInstance` 构建后调用 shaper 的方法 `shape`。这是第三方另一入口的告警，不修改 vendor 或启用无关 feature 来消警。 |
 
 上表中的 `MeasuredSourceDiagnostic.font/error` 与两张 Unicode 表具有明确的未消费证据，

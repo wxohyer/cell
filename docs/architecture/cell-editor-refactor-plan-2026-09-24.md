@@ -8,7 +8,7 @@
 > 替代同路径前两版施工顺序。沿用原路径供评审，历史版本保留于 Git。
 
 2026-09-26 的第二轮源码走查与剩余实施顺序见
-[模块化与声明式界面补全实施计划](../development/cell-editor-modularization-implementation-plan-2026-09-26.md)。
+[模块化与声明式界面补全实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-implementation-plan-2026-09-26.md)。
 它细化未完成阶段、修正动态字段身份合同；下文初始源码描述需按该计划与当前源码区分历史和现状。
 
 评审阅读顺序：第 3 节目录/模块责任 → 第 4 节三层界面 → 第 5 节 UMG/Unity Inspector 与
@@ -33,7 +33,7 @@
 
 模块化继续遵守[输入、命令与作品权威契约](editor-interaction-command-contract.md)。
 已批准的[内存优先作者会话](editor-memory-first-authoring-proposal-2026-09-23.md)是编辑响应的
-底层依赖；其[施工记录](../development/editor-memory-first-implementation.md)仍有应用接入、
+底层依赖；其[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-memory-first-implementation.md)仍有应用接入、
 保存并发和 Worker 门禁，本版不把这些未完成能力当作现状。
 
 ## 2. 当前代码中保留、迁移和补齐的能力
@@ -41,7 +41,7 @@
 | 源码事实 | 本版处理 |
 | --- | --- |
 | `blueprint_editor`、`ui_editor`、`scene_editor` 已拥有作者模型/Adapter；真正画布、Inspector、Palette、Gizmo、预览仍集中在 `app/cell_editor` | 核心保持无窗口；将完整前端功能连同 XML/CSS 和测试迁出，而非只移动辅助函数 |
-| [ViewportTools](../../eui_components/src/viewport_tools.rs) 已使用 `OverlayPanel` 加 Editor content 和 `AnchorPanel`；[声明式工厂](../../eui_components/src/declarative.rs) 当前仅支持单一 Content/Tools，额外固定工具由 Rust 添加 | 扩展已有工厂支持显式工具层/多锚定工具；不建立另一套平行三层容器 |
+| [ViewportTools](../../eui_components/src/viewport_tools.rs) 已使用 `OverlayPanel` 加 Editor content 和 `AnchorPanel`；[声明式工厂](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui_components/src/declarative.rs) 当前仅支持单一 Content/Tools，额外固定工具由 Rust 添加 | 扩展已有工厂支持显式工具层/多锚定工具；不建立另一套平行三层容器 |
 | 基线中的 EditorToolbar 是 app 私有通用包装（现已下沉到 [EditToolbar](../../eui_components/src/edit_toolbar.rs)，旧转发文件已删除）；[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 逐个创建领域工具条 | 通用包装下沉 `eui_components::EditToolbar`，按钮与布局改由各前端声明式模板提供 |
 | [BuildOutput](../../eui/src/declarative/builder.rs) 保留 ID/命令/绑定；根 DeclarativeUi 不自动接收动态子模板命令，主题 prepare/apply 当前为 crate 内部 API | 做一次共用模板实例挂载；EUI 仅补通用最小接入 API，保留焦点和 Widget 身份 |
 | [缩略图控制器](../../app/cell_editor/src/project_controller/asset_thumbnails.rs) 当前只有 16 MiB/128 项内存缓存；[请求键](../../frontend/asset_preview/src/asset_thumbnail.rs) 含全局 ProjectRevision，默认输出 192×192 | 新增派生文件缓存；分开内容键与授权/请求键，取消无关项目修订造成的整批失效 |
@@ -305,7 +305,7 @@ GPU 对象来模拟作者修改。
 XML/CSS/组件实现 → Native/Web 截图与交互对照”的流程。UMG/Unity 是功能交互参考，
 不是替换 Cell 品牌、色彩、字体和 Workbench 布局的整套皮肤。
 这里的“现有界面基线”专指当前程序实际运行的 Blueprint、UI、Scene 界面；
-以 [M0 运行截图](../development/cell-editor-modularization-m0-baseline-2026-09-25.md#运行界面与交互基线)
+以 [M0 运行截图](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m0-baseline-2026-09-25.md#运行界面与交互基线)
 和原生窗口交互为准。历史设计图与当前实现有差异，不能作为迁移后的外观验收标准。
 
 先设计共用三层模板、EditToolbar/浮动工具、属性行和布局/向量小编辑器，再分别设计三域
@@ -540,12 +540,12 @@ AcceptedInSession/RecoverySynced/Published；Save 冻结/重基、自动恢复�
 
 初始源码核对和文档设计不代表目标已完成。实际施工进度及每阶段编译、自动回归、
 真实 Native/Web 交互、视觉和性能证据见
-[M0 基线](../development/cell-editor-modularization-m0-baseline-2026-09-25.md)、
-[M1 目录与共用 UI](../development/cell-editor-modularization-m1-2026-09-25.md)和
-[M2 共享资源](../development/cell-editor-modularization-m2-2026-09-25.md)，以及
-[M3 UI 前端](../development/cell-editor-modularization-m3-ui-2026-09-25.md)与
-[M3 Blueprint 前端](../development/cell-editor-modularization-m3-blueprint-2026-09-25.md)与
-[M3 Scene 前端](../development/cell-editor-modularization-m3-scene-2026-09-25.md)和
-[M4 资源预览与缩略图](../development/cell-editor-modularization-m4-2026-09-25.md)及
-[M5 Browser](../development/cell-editor-modularization-m5-browser-2026-09-25.md)与
-[M5 文档 Host](../development/cell-editor-modularization-m5-host-2026-09-25.md)。
+[M0 基线](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m0-baseline-2026-09-25.md)、
+[M1 目录与共用 UI](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m1-2026-09-25.md)和
+[M2 共享资源](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m2-2026-09-25.md)，以及
+[M3 UI 前端](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m3-ui-2026-09-25.md)与
+[M3 Blueprint 前端](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m3-blueprint-2026-09-25.md)与
+[M3 Scene 前端](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m3-scene-2026-09-25.md)和
+[M4 资源预览与缩略图](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m4-2026-09-25.md)及
+[M5 Browser](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m5-browser-2026-09-25.md)与
+[M5 文档 Host](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-m5-host-2026-09-25.md)。

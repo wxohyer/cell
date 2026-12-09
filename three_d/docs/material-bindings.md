@@ -64,4 +64,4 @@ Definition 的 entity/component 采用 `Namespaced(新Prefab).derive("entity/旧
 - 槽来源身份必须遵守不复用规则；关系存在性检查不能区分任意重导入时冒用原 LocalId 的新槽。
   正式重导入入口须在后续来源身份阶段承接该不变量。
 - PBR、Material 参数编辑 UI、SkinnedMeshRenderer、嵌套实例、variants 和任意属性路径覆盖
-  不在本格式批次中。实际平台与视觉结果以[实施记录](../../docs/development/three-d-implementation-progress.md)为准。
+  不在本格式批次中。实际平台与视觉结果以[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)为准。

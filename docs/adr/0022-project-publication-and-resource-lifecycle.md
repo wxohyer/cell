@@ -1,6 +1,6 @@
 # ADR 0022：项目发布指针与资源生命周期
 
-- 状态：Accepted；实现与迁移验收由[系统改进计划 I2](../development/system-improvement-plan.md)跟踪。
+- 状态：Accepted；实现与迁移验收由[系统改进计划 I2](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/system-improvement-plan.md)跟踪。
 - 日期：2026-09-06。
 - 依据：系统审计 C01–C03；用户已批准实施整个改进方案。
 

@@ -1,7 +1,7 @@
 # M6E1 新实例成本基线与 E2 资格合同（Main工具接入）
 
 原候选基线 `fedb828a` 只用于追溯；当前 Main 在已接受 C4 与 D2 之上引入本独立工具阶段。
-遵循 [M6E 顺序](../../docs/development/blueprint-function-library-m6-plan.md#m6e-实例优化)：
+遵循 [M6E 顺序](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6-plan.md#m6e-实例优化)：
 先采集成本，随后实施新 ABI/静态资格，再分别考虑 Native、Web 的池及跨作用域竞争。
 本切片提供可执行 harness 和下版合同，不增加生产池、修改旧 ABI 或宣称复用收益。
 

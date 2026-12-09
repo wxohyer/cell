@@ -29,7 +29,7 @@ macOS 打包、Web 开发及平台差异见[桌面与 Web](docs/development/desk
 | [Cell](app/cell/README.md) | 打开和运行已发布的 `.cellapp`，不是作者工程编辑器。 |
 | [EUI Showcase](examples/eui/ui_showcase/README.md) / [Arena](arena/README.md) | 控件演示与独立实验，不是产品功能清单。 |
 
-当前正式编辑工程使用 `cell-document-project` **v3**。项目按文档加载，每份打开的文档在会话内保留最多 100 项 Undo/Redo，关闭最后一个编辑视图时释放该历史。普通打开不会自动升级 v2；确有需要时使用[显式离线升级入口](app/cell_editor_cli/examples/upgrade_v2_project.rs)，不要覆盖源工程。作者工程、领域格式和发布容器各自独立版本化，见[格式登记](docs/architecture/format-baseline.md)。
+当前正式编辑工程使用 `cell-document-project` **v3**。项目按文档加载，每份打开的文档在会话内保留最多 100 项 Undo/Redo，关闭最后一个编辑视图时释放该历史。普通打开不会自动升级 v2；当前分支的 [v2 兼容与离线迁移边界](project/README.md#当前工程格式与兼容边界)见 Project 文档，不在原工程上试升级。作者工程、领域格式和发布容器各自独立版本化，见[格式登记](docs/architecture/format-baseline.md)。
 
 ## 工作区
 

@@ -5,7 +5,7 @@
 
 ## 目录
 
-- [`foundations/`](foundations/README.md)：色彩、字体、间距、圆角和层级等视觉基础。
+- [设计系统](../docs/product/ui/design-system.md)：色彩、字体、间距、圆角和层级的正式规则；本目录保留视觉稿，不维护第二套值。
 - [`components/`](components/README.md)：EUI 通用组件的视觉稿及完整状态。
 - [`products/`](products/README.md)：具体应用的页面、流程与业务状态设计。
 - [`templates/`](templates/README.md)：视觉稿说明和评审记录模板。

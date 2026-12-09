@@ -36,7 +36,7 @@ GPU 资源使用设备共池、Scene 工作集与 Host 帧配额。新姿态的�
 同一图像 ID 的目标纹理重建仍须绘制，不把尺寸相同当成同一张目标。
 
 当前渐进粒度是完整资源，尚未实现单一纹理的 mip 逐级精化。内置初始化与工作室环境的
-上传配额接入正在同一施工阶段完成；最终验收以[施工记录](../../../docs/development/render-pipeline-integration-progress.md)为准。
+上传配额接入正在同一施工阶段完成；最终验收以[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-progress.md)为准。
 
 ## 验证边界
 

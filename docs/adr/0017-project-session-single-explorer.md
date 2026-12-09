@@ -130,7 +130,7 @@ Revision、Snapshot 和 Diff，但尚无项目级高层编排者。
 ## 关联文档
 
 - [项目会话、单一 Explorer 与统一事务系统](../architecture/project-session-explorer.md)
-- [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)
+- [项目会话与 Explorer 实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/project-session-explorer-implementation-plan.md)
 - [Project Explorer 产品规范](../product/ui/project-explorer.md)
 - [文档与资源管理系统](../architecture/document-resource-system.md)
 - [工程容器格式](../architecture/project-container-format.md)

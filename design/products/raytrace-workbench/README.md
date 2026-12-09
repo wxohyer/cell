@@ -4,7 +4,7 @@
 - 更新时间：2026-10-05
 - 目标平台：Cell Desktop；本轮以本机网页原型表达 EUI 的布局与交互。
 - 目标窗口：1440 × 900；紧凑布局覆盖 980 × 680。
-- 对应方案：[架构设计](../../../docs/architecture/path-tracing-upgrade-design.md)与[实施计划](../../../docs/development/path-tracing-implementation-plan-2026-10-05.md)。
+- 对应方案：[架构设计](../../../docs/architecture/path-tracing-upgrade-design.md)与[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-plan-2026-10-05.md)。
 
 ## 查看原型
 

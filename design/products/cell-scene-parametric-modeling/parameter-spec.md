@@ -2,7 +2,7 @@
 
 - 状态：approved
 - 日期：2026-10-03
-- 关联：[设计总览](README.md)、[实施方案](../../../docs/development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
+- 关联：[设计总览](README.md)、[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
 
 以下为用户已确认实施方案的默认值和候选预算；实际API与性能验证随实施记录更新。
 

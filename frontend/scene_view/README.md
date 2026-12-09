@@ -76,5 +76,5 @@ cargo test --locked -p scene_view
 cargo check --locked -p scene_view --target wasm32-unknown-unknown
 ```
 
-构建前检查资源与环境，入口见[验证矩阵](../../docs/development/validation-matrix.md)。
+构建前检查资源与环境，入口见[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)。
 Scene/Prefab 的真实拾取、Gizmo、相机、GPU 图像及 Web 交互需另做集成验收；列出命令不表示已执行。

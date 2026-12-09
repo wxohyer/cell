@@ -17,7 +17,7 @@ ProjectSession 和 Storage Port；课件以冻结命令从空工程重建，旧�
 | Undo/Redo 命令无文档参数，会话直接取项目栈顶。检查点保存双栈，WAL、终态回执和保存期间的编辑均与全局历史相联。 | 修改命令目标、内存记录、保存和恢复协议。只改条数或把单一历史按标签页过滤，都无法实现文档独立。 |
 | 整理后的对照工程逻辑量 41.78 MiB、分配量 56.64 MiB、4,416 个文件。活动语义 Diff 14.81 MiB、Delta 8.68 MiB、终态和原请求共 7.54 MiB，1,000 个历史条目本身仅 0.52 MiB。4,361 个索引页逻辑量 2.27 MiB，分配量 17.04 MiB。 | 优先压缩结果材料、取消永久链、合并物理索引文件。100 步本身无法解释可回收多少字节。 |
 
-实现依据见[正式恢复](../../project/src/reference_format/load.rs)、[作者与目录恢复](../../project/src/reference_format/load_state.rs)、[项目命令](../../project/src/command.rs)、[历史执行](../../project/src/reference_session.rs)、[持久结构](../../project/src/reference_format/schema.rs)、[物理包读取](../../project/src/reference_format/pack_store.rs)及[已有课件实测](../development/packed-project-format-plan.md)。
+实现依据见[正式恢复](../../project/src/reference_format/load.rs)、[作者与目录恢复](../../project/src/reference_format/load_state.rs)、[项目命令](../../project/src/command.rs)、[历史执行](../../project/src/reference_session.rs)、[持久结构](../../project/src/reference_format/schema.rs)、[物理包读取](../../project/src/reference_format/pack_store.rs)及[已有课件实测](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/packed-project-format-plan.md)。
 
 对照来源以用户指定的 `baseline/Picker3/Reader.cell` 为样本锚点，重建、归档和实机测量各用独立副本。旧版“允许写入”和新版“真实命令 Accepted”端点不同，在冻结阶段补测前不据此计算倍率。既有离线空间实验将相同 27,312 个活动对象按 256 KiB 独立帧压缩，加裸索引和控制文件后为 5.50–5.75 MiB；此数未计完整提交与故障协议，只用于提出 8 MiB 试验门槛。
 

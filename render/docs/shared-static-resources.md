@@ -27,4 +27,4 @@ Host以poll-only唤醒完成回执，不能为了退休不断制造新绘制。�
 
 当前纳管 Geometry、Texture 与 Material uniform/bind group。默认白图/identity、pipeline辅助、动态skin/instance、
 FX/Gaussian、UI和view targets继续按实施计划逐类迁移；本步骤不表示整应用GPU预算已覆盖。
-Stage/Queue隐藏分配不是设备物理内存读数。详见[设备域](device-resources.md)和[实施记录](../../docs/development/render-pipeline-integration-progress.md)。
+Stage/Queue隐藏分配不是设备物理内存读数。详见[设备域](device-resources.md)和[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-progress.md)。

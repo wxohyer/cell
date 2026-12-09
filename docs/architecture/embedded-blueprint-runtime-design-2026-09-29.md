@@ -2,7 +2,7 @@
 
 > 状态：2026-09-29 用户已批准编码实施，按 M0–M7 每阶段一个中文提交推进。设计核对基线：`interractive / e36049ade3baf2b5cf7ee4579eed8eaed83903be`；实现接续文档提交 `210a2386`。本文的拟议类型、命令和目录只有在相应阶段记录完成后才是当前 API。
 
-需求来源为[《审查蓝图入口设计》对话](https://chatgpt.com/c/6aba4f29-b718-83ea-9bfb-248ed936dd5e)中的用户需求及方案。原方案审查 `main / ef8f438c`；本次重新核对当前工作区，并纳入已经完成的[公开 Command 界面创作验收](../development/four-stroke-ui-public-command-report-2026-09-28.md)。实施拆分见[实施计划](../development/embedded-blueprint-implementation-plan-2026-09-29.md)。
+需求来源为[《审查蓝图入口设计》对话](https://chatgpt.com/c/6aba4f29-b718-83ea-9bfb-248ed936dd5e)中的用户需求及方案。原方案审查 `main / ef8f438c`；本次重新核对当前工作区，并纳入已经完成的[公开 Command 界面创作验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/four-stroke-ui-public-command-report-2026-09-28.md)。实施拆分见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)。
 
 ## 1. 目标与范围
 
@@ -21,7 +21,7 @@
 | 当前事实 | 证据与设计影响 |
 | --- | --- |
 | 蓝图仍要求唯一启用的 BeginPlay；公开编辑模板为 17 类 | [model.rs](../../editor/blueprint/src/model.rs) 的 `compile_runtime_graph`、`NodeTemplate`。相关蓝图目录与原方案基线之间无差异；多事件入口仍需实现 |
-| `event_inbox` 按名称覆盖；`Object` 是字符串；只读取首数据输出 | [execution.rs](../../blueprint/src/execution.rs)、[value.rs](../../blueprint/src/value.rs)。不能作为有序事件、实例引用和完整多返回值能力使用 |
+| `event_inbox` 按名称覆盖；`Object` 是字符串；只读取首数据输出 | [execution.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/blueprint/src/execution.rs)、[value.rs](../../blueprint/src/value.rs)。不能作为有序事件、实例引用和完整多返回值能力使用 |
 | 当时的蓝图试跑随活动目标/作者版本变化而取消 | 本行保留 2026-09-29 设计基线；历史 `blueprint_runtime.rs` 已在 P6 收敛时删除。当前图试跑与项目运行均由 [ApplicationRun](../../app/cell_editor/src/application_run.rs) 持有冻结来源和独立生命周期，[ui/blueprint.rs](../../app/cell_editor/src/ui/blueprint.rs) 只转发正式运行命令与同步输出，现行执行归属见[执行内核说明](blueprint-execution-kernel.md) |
 | Scene 已有独立 Preparing/Running/Paused/Stopped、RunId、冻结来源及取消 | [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)。复用已有实现，逐步拆出状态与宿主操作；不能宣称场景运行从零开始 |
 | Scene 运行仍拒绝 Custom 组件、Animator controller；采样缺少每 Animator 独立播放相位 | 同上及 [scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs)。新增资源行为不借用未实现的 controller 或任意 Custom 数据 |
@@ -30,7 +30,7 @@
 | Prefab 展开已区分实例和定义局部对象，`local_to_entity` 仅存根映射 | [projection.rs](../../three_d/src/projection.rs)。内部目标通过派生投影身份解析，不要求把全部内部实体写回作者 Scene |
 | entrypoints 与 SetEntrypoint 已存在，但无完整运行入口接入 | [project_layout.rs](../../db/src/project_layout.rs)、[command.rs](../../project/src/command.rs)、[transaction.rs](../../project/src/transaction.rs)。命令只验证资产存在，Bridge 当前未开放该命令 |
 | `manifest()` 是打开时缓存，不能作为修改入口后的当前事实 | [open.rs](../../project/src/open.rs)、[snapshot.rs](../../project/src/snapshot.rs)。需要从当前资源状态读取入口的版本绑定窄查询 |
-| 静态 UI 已能通过公开命令完整创作，但长流程会耗尽回执 | [验收报告](../development/four-stroke-ui-public-command-report-2026-09-28.md)。128 条回执包含 query/prepare/apply，需消费确认能力与完整参数发现 |
+| 静态 UI 已能通过公开命令完整创作，但长流程会耗尽回执 | [验收报告](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/four-stroke-ui-public-command-report-2026-09-28.md)。128 条回执包含 query/prepare/apply，需消费确认能力与完整参数发现 |
 
 原方案的总体归属可采用，但作四项调整：复用 Scene 运行基础；补入口权威查询；把最小公开 Event/Command 接口纳入场景联动的必需范围；把公开 Command 对等验收放进每个阶段。
 

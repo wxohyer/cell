@@ -22,4 +22,4 @@ CPU 指纹3项、渲染CPU2项和实际Apple M4/Metal2项通过；覆盖SH像素
 预算拒绝、fallback、巨大坐标与在途生命周期。原生结果不代表WebGL实测。
 
 相关：[设备预算](device-resources.md)、[静态共享](shared-static-resources.md)、
-[实施计划](../../docs/development/render-pipeline-integration-plan.md)。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-plan.md)。

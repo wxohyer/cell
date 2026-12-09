@@ -2,7 +2,7 @@
 
 - 状态：Accepted，2026-10-29，用户明确选择“创建及基础编辑闭环”。
 - 基线：`59b2f13a26f5e6c4bf791035bdb72feca3e4709e`。
-- 实施和实际门禁见[交付记录](../development/resource-creation-basic-editing.md)。
+- 实施和实际门禁见[交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/resource-creation-basic-editing.md)。
 
 ## 范围与分阶段接入
 

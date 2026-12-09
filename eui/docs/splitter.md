@@ -113,4 +113,4 @@ Panel 有独立稳定 ID 与 content_id；折叠只退出活动绘制／命中�
 现有中立语义没有独立的 orientation/min/max 字段；内部语义或 Canvas 截图不代表系统
 VoiceOver／浏览器 DOM 辅助功能已经验收。
 
-实现、独立审查与分平台验证见 [本轮开发记录](../../docs/development/splitter-implementation.md)。
+实现、独立审查与分平台验证见 [本轮开发记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/splitter-implementation.md)。

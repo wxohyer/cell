@@ -2,7 +2,7 @@
 
 **状态：五阶段实施与本轮Native/Web、教师保存冷开验收完成。** 2026-10-21。
 性能建议目标和小型Editor测试弹窗的限制见实施记录，不表示完整设备矩阵已全部验收。
-当前交付与验证见[实施记录](../../../docs/development/plot-implementation-progress.md)。
+当前交付与验证见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。
 
 本文件是产品与教学入口；完整组件职责、函数采样、蓝图接口、作者合同和阶段门禁见
 [通用 Plot 与 Blueprint 接入设计](../../../docs/architecture/blueprint-plot-design.md)。
@@ -230,7 +230,7 @@ MathFormula只接教案生成的LaTeX展示文本。通用Blueprint函数可以�
 
 ## 教案数学验收向量
 
-以下是数学验收基准；独立数值测试已实际通过，正式发布包与视觉门禁的准确状态见[实施记录](../../../docs/development/plot-implementation-progress.md)：
+以下是数学验收基准；独立数值测试已实际通过，正式发布包与视觉门禁的准确状态见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)：
 
 | 输入 | 预期 |
 | --- | --- |
@@ -278,7 +278,7 @@ cargo run --locked -p ui_editor --example parabola_lesson -- /Volumes/App/codex/
 ```
 
 目标目录必须是新的；不要覆盖已有教师修改。具体已验证项目、发布物、Native/Web与Showcase
-入口见[实施记录](../../../docs/development/plot-implementation-progress.md)。学生调参属于Run状态，
+入口见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。学生调参属于Run状态，
 修改默认值或函数图才是作者编辑，保存/Undo/重开继续走统一Project Session。
 
 当前交互版滑条用于a的[-3,3]、次参数的[-8,8]探究；数字框保留完整有限值而不按滑条范围

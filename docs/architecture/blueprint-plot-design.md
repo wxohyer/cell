@@ -1,7 +1,7 @@
 # 通用 Plot Widget、函数采样与 Blueprint 接入设计
 
 状态：**用户已于2026-10-21批准，按五阶段实施中**。
-当前实现与验证见[实施记录](../development/plot-implementation-progress.md)。
+当前实现与验证见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。
 
 产品与教案入口：[二次函数互动教案](../../design/products/cell-parabola-lesson/README.md)。
 本方案按工作树 `6272a368` 审计，相关公式能力已合并到 main `4c30430e`。
@@ -366,7 +366,7 @@ typed ABI载体固定如下，不能直接把Rust DTO作为VM参数：
 
 现有应用已有组件工厂组合入口，如
 [author_run_service](../../app/cell_editor/src/author_run_service.rs)、
-[publication_service](../../app/cell_editor/src/publication_service.rs)；Player生产API接收registry。
+[publication_service](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/publication_service.rs)；Player生产API接收registry。
 缺口是作者层builtin-only与缺少纯自定义属性验证，不是重新建立一套Player。
 
 拟议最小接入：

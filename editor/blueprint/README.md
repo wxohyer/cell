@@ -86,7 +86,7 @@ source cursor 绑定出生身份，只记录真实新增节点／Pin、presentat
 codec；不提供旧 descriptor、内部候选格式或 topology node_create 的兼容 reader。
 原 Reference 容器见[历史导入设计](../../docs/architecture/reference-resource-import-design.md)。
 具体已验结果与600冷开、连线剩余首红见
-[700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
+[700节点实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
 
 G3当前根子片将节点业务顺序统一为同一持久槽表的NodeId前后链接，保留退休值，
 删除重复ordinal／tail／previous来源。comments、groupPins、events、handlers的当前
@@ -109,7 +109,7 @@ WireDelta1共同位于唯一standalone descriptor8。记录仅含原request、�
 避免非法小payload借大来源分配。预算将DTO／codec／读取比较与候选各根I/R/D分开，
 保留真实before全删／after全加和GroupPin四层引用更新；不提高Hot限额。
 旧standalone topology nodes_delete与descriptor7历史明确拒绝，无兼容reader。
-Main GUI、Saved／新进程和后续长历史范围以[实施记录](../../docs/development/blueprint-storage-700-progress.md)为准。
+Main GUI、Saved／新进程和后续长历史范围以[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)为准。
 
 S1b为Program建立当前边顺序、Pin邻接和route的持久根，借用
 `connections_iter` / `connection_count` / `routes_iter` / `route`读取；显式完整物化出口
@@ -166,8 +166,8 @@ schema1，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enable
 禁止借连线修改节点、事件或其它展示字段；完整 owning codec 继续核验类型和来源。
 重复连接和空断开先走正式验证，再以精确临时证明返回零历史、零作者版本变化；
 该证明不能持久化或回放。节点增量格式保持当前NodeInsert2，连线仍受原结构预算和独立图范围限制。
-当前S1b验证见[存储实施记录](../../docs/development/blueprint-storage-700-progress.md)；
-[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)保留此前界面交付范围。
+当前S1b验证见[存储实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)；
+[连线编辑第二版](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-wire-editing-v2.md)保留此前界面交付范围。
 第四版将 `blueprint.property_set` 接入相同 Reference producer。普通独立蓝图可修改
 名称、启用、节点宽度和高度、常量值、Print String 设置、Format Text 参数数量，以及转换、比较、集合、
 宿主签名和既有声明的节点选择。现有 LibraryCall 的输入／参数覆盖及上下文绑定复用
@@ -197,7 +197,7 @@ Print String 的 `blueprint.text_color` 使用四个 `0–1` 的 RGBA 分量，A
 普通属性同值仍核对目标、类型、权限及基线，以不可持久化的临时 no-op proof 返回
 零事务／零历史；普通 Float／Vector 的正负零按原持久字节区分，Library override 原有
 归一规则独立保留。单次参数拓扑仍受 4 MiB delta／8 MiB 配对 Diff 预算，超限原子拒绝，
-并非大图结构编辑的稀疏性能优化。验收见[节点属性第四版](../../docs/development/blueprint-node-properties-v4.md)。
+并非大图结构编辑的稀疏性能优化。验收见[节点属性第四版](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-node-properties-v4.md)。
 
 DomainFull 集成继续保留上述第四版 typed producer，不以早期四种常量的受限属性门槛
 覆盖当前能力。精确同值仍执行完整字段 reducer、身份和基线校验，不要求分配下一个
@@ -404,7 +404,7 @@ Vector 的默认值／override，只读摘要不在每帧复制复合正文。�
 所属 Definition 的完整地址。确认前先借用校验整体预算，再生成同一 `SetProperty`；
 临时验证只携带当前 import／function ID 与待改字段，不复制节点的其它复合 override。
 Bytes 仍只接受运行时连线。前端表单、Command、编译及真实应用验收分别记录于
-[阶段进展](../../docs/development/blueprint-function-library-progress.md)。
+[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。
 
 
 ## 函数库对象上下文（M6B2a）

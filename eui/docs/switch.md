@@ -18,7 +18,7 @@
 显示 6.6.7。官方页面的真实交互覆盖点击、键盘、拖出取消、禁用恢复、加载、两尺寸和两态内容；
 受控 checked 则依据官方 API 与 [6.6.7 实现](https://github.com/ant-design/ant-design/blob/6.6.7/components/switch/index.tsx)，
 没有将 defaultChecked 演示说成独立受控验收。Cell 的最终构建、自动、运行与视觉结论分别记录于
-[本轮实施与验收](../../docs/development/switch-refactor.md)。
+[本轮实施与验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/switch-refactor.md)。
 
 | 维度 | Ant Design 参考事实 | Cell 基线 `8197b6e5` | 本轮 EUI 合同 |
 | --- | --- | --- | --- |
@@ -103,4 +103,4 @@ Showcase 的 Data Entry 中有独立 Switch 卡片，展示两尺寸、中文/�
 Host 按钮不伪造 Change；演示不计时假扮异步任务完成。
 
 构建、自动测试、Native/Web 实际运行、视觉证据与未验证部分见
-[本轮实施与验收](../../docs/development/switch-refactor.md)。
+[本轮实施与验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/switch-refactor.md)。

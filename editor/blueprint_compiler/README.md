@@ -32,7 +32,7 @@ Node/Pin/Graph 身份与当前源映射继续保留，不能把运行所用身�
 
 兼容期间 `blueprint_editor::program_compiler`、`typed_compiler` 和只读库目录 API 仅重导出此处
 实现；现有调用方不需要同时迁移。移除兼容出口的门槛见
-[阶段计划](../../docs/development/cell-player-refactor-plan.md)。
+[阶段计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。
 
 ## 验证
 

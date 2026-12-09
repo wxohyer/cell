@@ -3,7 +3,7 @@
 - 状态：采纳，分阶段实施
 - 日期：2026-09-09
 - 设计：[统一布局契约](../architecture/eui-layout-system.md)
-- 实施：[阶段与验收](../development/eui-layout-implementation-plan.md)
+- 实施：[阶段与验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/eui-layout-implementation-plan.md)
 
 ## 决策
 

@@ -1,7 +1,7 @@
 # 3D 场景层级、组件与代码导读
 
 核对日期：2026-10-03。原始源码审查基线 `08fae7fa`；灯光与相机增量见
-[实施方案](../development/scene-lights-camera-implementation-plan-2026-10-03.md)。
+[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-lights-camera-implementation-plan-2026-10-03.md)。
 
 本文解释当前实现，供组织场景和阅读代码使用。示例名称是组织建议，并非仓库中已有的场景文件。
 当前功能的自动化、GPU、离屏视觉与平台验收状态以实施方案和证据记录为准。

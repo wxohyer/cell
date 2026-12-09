@@ -1,6 +1,6 @@
 # 蓝图个人断点配置与冻结运行绑定
 
-本契约对应[调试实施记录](../development/blueprint-debugging-implementation-2026-10-11.md)的
+本契约对应[调试实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)的
 P2 配置与运行绑定，以及 P3 画布、离线列表和命中导航。实际验收范围见实施记录。
 
 ## 所有权与身份

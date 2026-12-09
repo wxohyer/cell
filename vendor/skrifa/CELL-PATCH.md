@@ -33,7 +33,7 @@ non-pedantic 绘制模式。来源、结构、轮廓和资源预算失败仍由�
 
 ## 验证与移除
 
-候选的实际执行状态见[字体重构实施记录](../../docs/development/font-memory-refactor-progress.md)。
+候选的实际执行状态见[字体重构实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)。
 上游发布包的完整 cfg(test) 引用了未随包提供的 `font_test_data` 支持，本目录 manifest
 加原锁文件的 unit 构建因此失败，原始日志在 F2 生成物中保留，未向生产依赖补入测试包。
 分类可另由最小隔离 harness 直接 include 精确补丁源与真实 read-fonts 类型验证，仅提供

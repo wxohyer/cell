@@ -2,7 +2,7 @@
 
 本文描述 P4 的当前实现。断点配置与冻结源码绑定见
 [个人断点契约](blueprint-personal-breakpoints.md)，分阶段证据见
-[调试实施记录](../development/blueprint-debugging-implementation-2026-10-11.md)。
+[调试实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)。
 
 ## 所有权与正式入口
 

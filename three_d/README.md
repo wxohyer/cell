@@ -66,7 +66,7 @@ Model 静态层级在实际遍历时惰性准备，只有整次投影成功且�
 
 `display` 提供 GPU 无关的临时显示请求。`picking` 提供射线、AABB 和三角形最近命中，
 见[拾取](docs/picking.md)。`gaussian` 保存各向异性高斯与球谐颜色的纯数据和预算，来源
-见[模型预览器](../docs/development/model-previewer.md)。`gaussian_decode` 拥有唯一有界 PLY/SPLAT/KSplat
+见[模型预览器](../frontend/asset_preview/README.md#模型预览光追)。`gaussian_decode` 拥有唯一有界 PLY/SPLAT/KSplat
 来源 decoder 与容量预检，工具与发布运行资源读取共享该实现，不引入文件或 Project IO。
 这些模块不拥有作品写入或运行时钟。
 
@@ -173,4 +173,4 @@ Scene/Prefab 和 Effect JSON 共用有界流式预检：在 DTO 构造前限制�
 发行 DTO、纯投影、Gaussian decoder 与资源引用扫描均已由共享资源准备和 Player 使用；
 本 crate 不拥有项目授权、作者历史、运行窗口或 GPU 设备。当前源码接入不等于完整 P4
 平台验收：Native/Web 实际运行、独立可执行文件分发和启动/体积/性能结果按
-[实施记录](../docs/development/cell-player-implementation-progress.md)分别核验。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)分别核验。

@@ -9,7 +9,7 @@
 
 维护基线为 `02c6d583` 加 Descriptions（2026-10-28），交叉核对
 [`widgets`](../src/widgets/mod.rs)、[`layout`](../src/layout/mod.rs) 和
-[`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry.rs)。
+[`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry/mod.rs)。
 
 | 口径 | 数量 | 说明 |
 | --- | ---: | --- |
@@ -29,7 +29,7 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 控件一定回写 ViewModel。静态标签、Action、Rust setter 和动态绑定是不同能力。
 `—` 表示未注册标准值绑定。具体读写和验证见
 [绑定适配器](../src/declarative/builder/bindings.rs)，XML 结构见
-[内置工厂](../src/declarative/builder/builtins.rs)。
+[内置工厂](../src/declarative/builder/builtins/mod.rs)。
 
 ## 基础展示与装饰（12）
 
@@ -58,14 +58,14 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 | 稳定键互斥组、方向键导航、圆形／按钮外观 | [RadioGroup](../src/widgets/radio_group.rs) | `RadioGroup`；Text（业务键） | [Radio](radio.md) |
 | 即时布尔切换；加载、只读、两态文字／图标 | [Switch](../src/widgets/switch.rs) | `Switch`；Checked | [Switch](switch.md) |
 | 稳定条目身份单选；横纵排列、尺寸、block | [SegmentedControl](../src/widgets/segmented.rs)、SegmentItem | `SegmentedControl`；Selected（数字索引）；Item 为数据 | [分段选择](segmented-control.md) |
-| 单／多行编辑、选择、IME、密码、装饰、清除和计数 | [TextInput](../src/widgets/text_input.rs) | `TextInput`；Text | [TextInput](text-input.md)、[文本编辑](text-editing.md) |
-| 数字文本、按钮步进与拖动；编辑生命周期 | [InputNumber](../src/widgets/input_number.rs) | `InputNumber`；Value | [InputNumber](input-number.md) |
+| 单／多行编辑、选择、IME、密码、装饰、清除和计数 | [TextInput](../src/widgets/text_input/mod.rs) | `TextInput`；Text | [TextInput](text-input.md)、[文本编辑](text-editing.md) |
+| 数字文本、按钮步进与拖动；编辑生命周期 | [InputNumber](../src/widgets/input_number/mod.rs) | `InputNumber`；Value | [InputNumber](input-number.md) |
 | 标量或 typed 双端区间；刻度、反向、纵向、完成／取消 | [Slider](../src/widgets/slider.rs) | `Slider`；Value；双端区间使用 typed Host API | [Slider](slider.md) |
 | 稳定 value 单值选择；折叠分组、搜索、清除和禁用项 | [Select](../src/widgets/select.rs)、SelectOption、SelectGroup | `Select`；Text（option value）；Option 为数据 | [Select](components.md#select) |
 | 自由文本与受控候选；允许任意输入值 | [AutoComplete](../src/widgets/auto_complete.rs)、AutoCompleteOption | `AutoComplete`；Text；Option 为数据 | [AutoComplete](components.md#autocomplete) |
 | 单日期输入、年月导航、范围与可选确认 | [DatePicker](../src/widgets/date_picker.rs)、DateValue | `DatePicker`；Text | [DatePicker](date-picker.md) |
 | 单时间输入、候选列、禁用规则、草稿确认／取消 | [TimePicker](../src/widgets/time_picker.rs)、TimeValue | `TimePicker`；Text（完整 HH:mm:ss，与显示分离） | [TimePicker](time-picker.md) |
-| 单色／有界线性渐变；弹层或内联色板、通道和预设 | [ColorPicker](../src/widgets/color_picker.rs)、ColorPickerValue | `ColorPicker`；Text（规范化 CSS 值） | [ColorPicker](color-picker.md) |
+| 单色／有界线性渐变；弹层或内联色板、通道和预设 | [ColorPicker](../src/widgets/color_picker/mod.rs)、ColorPickerValue | `ColorPicker`；Text（规范化 CSS 值） | [ColorPicker](color-picker.md) |
 
 支持连续编辑生命周期的控件由宿主把 EditStarted、ValueChanged、EditConfirmed 映射到
 Draft 和一次 Project Command；EditCancelled 取消当前草稿。各控件实际动作以专题合同为准。
@@ -125,7 +125,7 @@ Inspector 组合真实基础 Widget，不拥有项目对象、权限、作者事
 | 确认／取消提示；业务执行由应用决定 | [Popconfirm](../src/widgets/popconfirm.rs) | `Popconfirm`；无 Widget 子内容 | [浮层](components.md#modalpopover-与-popconfirm) |
 | 单内容模态浮层、遮罩和焦点作用域 | [Modal](../src/widgets/modal.rs) | `Modal`；单子节点 | [图层](layer-management.md) |
 | 视口四边抽屉、遮罩、Esc、关闭和动画 | [Drawer](../src/widgets/drawer.rs) | `Drawer`；单子节点 | [Drawer](components.md#drawer) |
-| 浮动窗口、移动／缩放／折叠、可选最大化 | [Window](../src/widgets/window.rs) | `Window`；内容由工厂组合 | [Window](window.md) |
+| 浮动窗口、移动／缩放／折叠、可选最大化 | [Window](../src/widgets/window/mod.rs) | `Window`；内容由工厂组合 | [Window](window.md) |
 | 屏幕消息；类型、队列、计时、更新和关闭 | [Message](../src/widgets/message.rs)、MessageConfig | `Message`；初始配置，无 Widget 子内容 | [Message](components.md#message) |
 
 本类均未注册标准值绑定；`open` 等静态属性不等于动态 `bind`。
@@ -167,6 +167,6 @@ Scene 统一负责浮层次序、命中、关闭与焦点；应用消费 Action 
   布局适配；自定义容器经 WidgetBuildContext 构建子树，不绕开身份、绑定与命令索引。
 
 查用法先读专题，再运行 [Showcase](../../examples/eui/ui_showcase/README.md)。验证按
-[仓库矩阵](../../docs/development/validation-matrix.md)与 [EUI 基线](verification.md)
+[仓库矩阵](../../docs/development/build-and-test.md#验证矩阵)与 [EUI 基线](verification.md)
 分别记录源码、测试、Native、Web、视觉和性能。维护本表须同时核对公开导出、Widget 实现
 和 registry；增加标签或数据条目不能只改一个总数。

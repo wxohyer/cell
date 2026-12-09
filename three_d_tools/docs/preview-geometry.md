@@ -32,5 +32,5 @@ encoded数组精确预留，decoded allowance保守按两倍payload及UV Vec槽�
 新增回归覆盖属性逐值往返、四UV、fingerprint／Blob身份、限制／非法索引／NaN／取消，
 以及8种StagePreset的全部构件。独立审查修复了8MiB与4MiB单块不一致，并显式列出
 Model的UV TypedStream容量。包测试及wasm编译见
-[实施证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/preview-geometry-results.json)。
+[实施证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/pathtrace-rt2c-2026-10-05/preview-geometry-results.json)。
 该段仅提供纯包装能力；Native光栅／分屏与生产Host预算登记继续接入，没有GUI验收结论。

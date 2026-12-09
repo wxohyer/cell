@@ -9,7 +9,7 @@ GUI、CLI、Agent 不另建作者状态或历史，不得绕过正式命令。
 | 格式 | 支持的入口 |
 | --- | --- |
 | `cell-document-project` v3 | 桌面及 Web 编辑器、本地 CLI 新建和编辑默认格式。文档 Provider 的普通可写和只读打开均使用 v3；浏览器也可导入完整的 v3 `.cell` 目录。 |
-| `cell-document-project` v2 | 普通打开（包括只读）和浏览器目录导入均拒绝。桌面提供单独的离线升级，从只读、稳定的源写入新的 v3 `.cell` 目录，不覆盖源或既有目标。 |
+| `cell-document-project` v2 | 普通打开（包括只读）和浏览器目录导入均拒绝。Native Provider 保留显式离线转换 API，从只读、稳定的源写入新的 v3 `.cell` 目录；当前分支不提供独立 CLI 示例。 |
 | `cell-document-project` v1、旧 Reference | 不属于当前文档 reader 或离线升级输入。 |
 | `cell-packed-project` v1 | 不属于当前文档 reader 或离线升级输入。独立的 packed 会话/Provider 仍存于源码；CLI 的非文档本地只读入口可对符合其严格格式和授权检查的 packed 工程工作。不把低层旧 API 当成当前产品作者入口。 |
 
@@ -17,15 +17,11 @@ GUI、CLI、Agent 不另建作者状态或历史，不得绕过正式命令。
 [生命周期命令](src/lifecycle.rs)。v3 Bootstrap、HEAD 的版本字段为整数 `3`；不可变段中
 的文档页使用 `CDP3`。这些版本独立于领域正文、`.cellpack` 和运行发行包。
 
-离线升级调用 `DesktopProjectStoreProvider::upgrade_v2_document_project`。它从源 HEAD
+离线转换 API 为 [`DesktopProjectStoreProvider::upgrade_v2_document_project`](src/store/desktop.rs)。它从源 HEAD
 读取作者及 Saved，复用领域 Adapter 重包已分页文档，并可调用调用方注入的原始资源转换，
 保留项目、资产、作者和 Saved 身份。目标以源序号建立新检查点，不保留旧命令回执明细。
 报告与原始资源转换 DTO 的跨平台可见性不提供 Web 升级。
-Unix 工具示例（源目录在执行期间保持稳定，目标必须尚不存在）：
-
-```bash
-cargo run --release --locked -p cell_editor_cli --example upgrade_v2_project -- source-v2.cell target-v3.cell
-```
+当前分支没有 `upgrade_v2_project` Cargo example；不要把历史示例命令当作当前工具。
 
 ## 当前文档会话
 
@@ -94,7 +90,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 ### 迁移前的领域材料验证
 
 旧 P1 的迁移注册表、升级、回退和半态恢复入口均已退役；其实际范围保留在
-[历史验证记录](../docs/development/large-document-p1-progress.md)，与上面的 v2 → v3 离线入口无关。
+[历史验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)，与上面的 v2 → v3 离线入口无关。
 
 ## Publication 对象无损精简
 
@@ -122,4 +118,4 @@ zlib 数据）物理封装。CAS 文件名、Head、引用长度和所有校验�
 共享会话准入在任何作者写入之前以 `BudgetExceeded` 拒绝超限请求，不静默截断。
 旧历史说明继续完整读取，撤销重做不会因旧说明超限而失效。
 
-完整执行顺序、兼容边界和验证语义见[项目历史无损精简](../docs/development/project-history-compaction.md)。
+完整执行顺序、兼容边界和验证语义见[项目历史无损精简](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/project-history-compaction.md)。

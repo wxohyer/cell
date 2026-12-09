@@ -3,7 +3,7 @@
 - 状态：Accepted，用户于 2026-10-29 批准继续第二版连线编辑，测试后独立提交。
 - 基线：`f1e730bd1bb99bf647cc6a48876ed6afe4747237`。
 - 范围：默认 Reference 项目的普通独立 Inline Blueprint，连接、断开及替换连线。
-- 验证状态见[第二版交付记录](../development/blueprint-wire-editing-v2.md)。
+- 验证状态见[第二版交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-wire-editing-v2.md)。
 
 ## 决策
 

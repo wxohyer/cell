@@ -4,11 +4,11 @@
 单帧 magic 为 `CELLWAL1`，仅接受当前完整结构。`WalFrameV2` 是保留的 Rust 类型名，
 不代表 wire 仍支持版本 2；旧帧不 fallback、不迁移。映射与本轮验证见
 [格式基线](../../docs/architecture/format-baseline.md)和
-[重置记录](../../docs/development/document-format-reset-2026-11-06.md)。
+[重置记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/document-format-reset-2026-11-06.md)。
 
 本模块提供未接线的纯 codec 合同。当前生产历史、保存与恢复路径
 不消费这些对象；普通项目不能仅凭本模块存在就使用新历史格式。后续接入进度见
-[P2／P3 记录](../../docs/development/large-document-p2-p3-progress.md)。
+[P2／P3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 入口为 [`history_objects`](../src/history_objects.rs)。它沿用 Project／db 身份与 Blob
 摘要工具，不引入新的作者、历史、存储或权限权威。

@@ -3,8 +3,8 @@
 状态：**用户已于 2026-10-22 批准；生产后端迁移与本轮字体范围验证已落地，实际结果和未覆盖项见当前结论**。
 审查工作区为 `/Volumes/App/worktrees/bb2b/Cell`，源码基线
 `8815d26b7998223a3bd21d9d0c7a54a20d3d7d02`（detached HEAD，开始时工作区干净）。
-本文记录源码审查、已批准设计与[施工方案](../development/font-memory-refactor-plan.md)。
-实施、当前性能与验证证据见[阶段记录](../development/font-memory-refactor-progress.md)。历史数值不作为当前实测；[当前验收结论](../development/font-memory-refactor-acceptance.md)区分已验范围与产品限制。
+本文记录源码审查、已批准设计与[施工方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-plan.md)。
+实施、当前性能与验证证据见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)。历史数值不作为当前实测；[当前验收结论](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-acceptance.md)区分已验范围与产品限制。
 路线修订：用户提出直接采用 `skrifa + harfrust + vello_cpu`，本稿已据此调整；
 此前 ab_glyph 首选提案被替代；用户已明确授权此修订版的 F0–F4 实施、验证与独立提交。
 
@@ -34,8 +34,8 @@
 
 ### 2.1 主要成本已经从目录初始化转移到首次使用
 
-当前字体入口见 [font.rs](../../eui/src/font.rs)、[manager.rs](../../eui/src/font/manager.rs)、
-[cache.rs](../../eui/src/font/cache.rs)、[data.rs](../../eui/src/font/data.rs)。
+当前字体入口见 [font.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font.rs)、[manager.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font/manager.rs)、
+[cache.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font/cache.rs)、[data.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui/src/font/data.rs)。
 下表行号均对应上述源码基线，后续文件变化时以符号名为准。
 
 | 事实 | 源码定位 | 影响 |
@@ -87,7 +87,7 @@ Widget 测量 / 文本绘制
 
 ### 2.3 历史数值与当前未知项
 
-仓库[性能实施记录](../development/cell-runtime-performance-progress.md)已经记录：
+仓库[性能实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-runtime-performance-progress.md)已经记录：
 
 | 样本 | 历史结果 | 本次用途 |
 | --- | --- | --- |
@@ -456,5 +456,5 @@ raster／alpha 提取耗时、RGBA 与其它 scratch 峰值（可测部分）、
 | Vello RGBA 暂存／alpha 接入错误 | RGBA scratch 准入、R8 coverage 和合成回读 | 瞬时峰值无界、字边变黑或重复 gamma |
 
 完整实施顺序、角色、命令、性能目标、真实运行矩阵和审批边界见
-[施工方案](../development/font-memory-refactor-plan.md)。
+[施工方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-plan.md)。
 上述范围与技术路线已获批准；收益数字仍需以基线／候选实测证明。

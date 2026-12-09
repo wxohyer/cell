@@ -6,10 +6,10 @@
 本文面向通过工具调用完成 Cell 作品任务的 Agent，定义 CLI 的下一轮增强范围。
 除阶段记录明确交付的接口外，文中的 `agent` 命令、DTO 和模块名仍为提案。
 当前已落地结果 profile、发现/投影、单命令编辑、严格顺序工作流、有界运行观察/检查与薄Python接入，见
-[Agent 阶段记录](../development/cell-editor-cli-agent-progress.md)。
+[Agent 阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)。
 现有接口见 [CLI README](../../app/cell_editor_cli/README.md)，原 C1–C7 的实施与验收
-继续以[既有记录](../development/cell-editor-cli-progress.md)为准。
-阶段、指标和故障验收见[实施计划](../development/cell-editor-cli-agent-plan.md)。
+继续以[既有记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-progress.md)为准。
+阶段、指标和故障验收见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-plan.md)。
 
 ## 1. 目标与取舍
 
@@ -35,14 +35,14 @@ JSON 紧凑排版本身已经存在；本轮需要减少重复信息、补齐机
 | 当前基础 | 源码依据 | Agent 接入缺口 |
 |---|---|---|
 | GUI `--instance`、Headless `--session`、独立只读 `--project` | [backend.rs](../../app/cell_editor_cli/src/backend.rs) | 需显式组合 CLI、构建 feature、Host、授权和目标领域的有效能力 |
-| capabilities 含 schema bundle、限制与部分 grant | [engine.rs](../../app/cell_editor/src/automation/engine/mod.rs)、[protocol.rs](../../app/cell_editor/src/automation/protocol.rs) | 初始发现体积大；缺按命令/领域获取、可缓存的机器描述 |
+| capabilities 含 schema bundle、限制与部分 grant | [engine.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/engine/mod.rs)、[protocol.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/protocol.rs) | 初始发现体积大；缺按命令/领域获取、可缓存的机器描述 |
 | query/discover 共用完整领域查询；节点含 properties、relations、affordances | [domain_query.rs](../../project/src/domain_query.rs)、[node.rs](../../semantics/src/node.rs) | 缺 schema-only、字段/属性投影；反复输出相同定义 |
 | 查询已有 scope、kinds、limit、绑定基线的 cursor | [provider.rs](../../semantics/src/provider.rs) | 缺有总预算的分页迭代；Agent 容易把一页成功当全部完成 |
-| 严格 context、opaque prepared、apply、完整 Diff 与 Session save | [engine.rs](../../app/cell_editor/src/automation/engine/mod.rs)、[session_review.rs](../../project/src/session_review.rs) | Agent 需自行拼 DTO、复制完整引用、辨认可写属性类型 |
-| operation get/wait/ack；Pending/Unknown 和 tombstone | [protocol.rs](../../app/cell_editor/src/automation/protocol.rs) | 原回执层级及保留策略复杂；缺统一机器化的后续动作 |
+| 严格 context、opaque prepared、apply、完整 Diff 与 Session save | [engine.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/engine/mod.rs)、[session_review.rs](../../project/src/session_review.rs) | Agent 需自行拼 DTO、复制完整引用、辨认可写属性类型 |
+| operation get/wait/ack；Pending/Unknown 和 tombstone | [protocol.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/protocol.rs) | 原回执层级及保留策略复杂；缺统一机器化的后续动作 |
 | batch 顺序首错停止、结果引用、完整成功前缀 | [batch.rs](../../app/cell_editor_cli/src/batch.rs) | 缺 validate/explain；跨步骤恢复需同时理解生效、交付和保存状态 |
 | 可选 runtime、诊断、UI 观察及控制 | [CLI README](../../app/cell_editor_cli/README.md) | 缺面向任务的有界反馈与断线后继续观察的统一入口 |
-| 已有 stdio MCP adapter | [mcp.rs](../../app/cell_editor/src/automation/mcp.rs) | 不是 CLI 全能力的自动映射；后续应复用新契约，不能另做执行器 |
+| 已有 stdio MCP adapter | [mcp.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/app/cell_editor/src/automation/mcp.rs) | 不是 CLI 全能力的自动映射；后续应复用新契约，不能另做执行器 |
 
 已有安全边界必须保留：
 

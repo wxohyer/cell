@@ -148,7 +148,7 @@ Web runner 与 Worker 作为同源静态资源随应用分发；动态 import、
 
 开发构建对 Cranelift 编译器相关依赖开启优化，使真实 Rust guest 冷编译能在既定准备期限内
 完成；该配置不放宽期限、profile 或 fuel。阶段验证、实际运行、视觉与发行能力分别以
-[函数库进展](../../../docs/development/blueprint-function-library-progress.md)和对应证据为准。
+[函数库进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)和对应证据为准。
 
 ## 数值边界
 
@@ -237,7 +237,7 @@ UI 构造参数的 Native 实际表单、取消、一次提交、Undo/Redo、完
 先设置项目入口并保存，再使用“文件 → 发布已保存项目（Native）…”生成 `.cellapp`，
 由独立 Cell 运行器打开。“发布已保存项目（Web 目标）…”生成 Web 目标数据，实际网页运行器
 嵌入属于 P6。发布沿最后保存基线核验精确依赖、函数实现与许可，不自动保存 Draft，
-也不携带本次执行授权。新流程的实际验收见[共享运行实施记录](../../../docs/development/cell-player-implementation-progress.md)。
+也不携带本次执行授权。新流程的实际验收见[共享运行实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)。
 
 需要在另一项目中继续编辑时，使用资源浏览器的“导出资源包”生成 `.cellpack`，通过 Project
 导入后核对来源，并为新项目重新授权。`.cellpack` 与 `.cellapp` 的用途和内容不同。

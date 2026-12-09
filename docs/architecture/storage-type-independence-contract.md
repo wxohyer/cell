@@ -106,7 +106,7 @@ checkpoint、冷恢复、精确 Saved、导入导出、引用闭包、保留和 
 
 当前 600～700 节点计划须审查 Float 专项费用、固定 Host 目录假设及其它影响扩展
 节点的类型特判。专项样本保留为回归，相关完成门必须包含通用化整改与外部函数库
-验收，不得继续逐个业务节点补存储分支。缺口进入当前[实施计划](../development/blueprint-storage-700-implementation-plan.md)
+验收，不得继续逐个业务节点补存储分支。缺口进入当前[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)
 和阶段记录，不改写旧收据，不以专项完成替代整体交付。
 
 本契约是设计、代码审查和验收的强制依据。当前没有自动检查器能完整证明上述语义

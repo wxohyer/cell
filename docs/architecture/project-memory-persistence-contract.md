@@ -206,7 +206,7 @@ Unknown 先核实原提交，不因缺少成功回执就重复非幂等操作。
 必须将可靠日志落盘纳入该成功承诺的完成条件；仍不需要完整写后回读。
 
 现有差距登记整改，旧收据保留历史范围，不自动认定合规。文档检查不替代实际运行。
-当前[700 节点计划](../development/blueprint-storage-700-implementation-plan.md)沿原会话、
+当前[700 节点计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)沿原会话、
 发布与恢复接口实施，不新增平行作者状态或持久化系统；格式调整另行按阶段冻结，
 遵守[当前格式基线](format-baseline.md)，不恢复旧 reader 或迁移器。
 

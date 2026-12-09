@@ -38,4 +38,4 @@ index是导航投影；初Create与Catalog的created_at可不同，恢复保留�
 
 先共享合同与Provider接口，再Native/Web独立接线及Host薄消费者。测试分Native真实文件、真实Chrome IDB、Host/CLI及必要实际界面；重复恢复、字段/路径篡改、foreign/双目录/缺块、权限与lease必须保原资料。源码、测试、运行和视觉各自登记，不以SourceReady/编译代验收。
 
-实际进展见[实施计划](../development/large-document-authoring-implementation-plan.md)和[阶段记录](../development/large-document-p2-p3-progress.md)。
+实际进展见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)和[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。

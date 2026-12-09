@@ -100,7 +100,7 @@ Spot 的余弦衰减实现单面 Lambert 近似。复用96槽camera ABI，最多
 因此旧五面 light-box 也可表示；超过packed额度显式拒绝，不静默删灯或加入补光。
 没有面积阴影、遮挡采样或间接自发光；主方向光仍使用同一阴影入口。作者灯光的原ID
 tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向、五面灯、方向阴影、失败
-候选和恢复，见[RT2c证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/README.md)。
+候选和恢复，见[RT2c证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/pathtrace-rt2c-2026-10-05/README.md)。
 
 `OrbitCamera` 提供无持久状态的编辑器观察相机：以 f64 观察中心重基，支持旋转、平移、
 滚轮缩放和双轴视野取景。取景保留实际场景包围球中心，因此平移后再旋转不会将仍在
@@ -125,7 +125,7 @@ tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向
 `environment_draw_calls` / `environment_upload_bytes` 单独计账，模型实例、三角形与资源上传计数
 不包含 fullscreen 环境三角形。有限 far 内完成网格渐隐；无限远投影不直接逆投影 z=1。
 相位在 CPU f64 中约减，shader 不把巨大世界原点加回局部坐标。实现与验证见
-[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
+[Scene 视口实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-viewport-implementation.md)。
 
 ### 资源预算
 
@@ -141,7 +141,7 @@ tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向
 
 Scene stats 的上传字段属于最近一次成功 update；View stats 属于最近一次成功 encode。
 提交 draw/实例/三角形计数不是可见数、GPU 完成耗时或帧率保证。
-平台真实结果及当前编辑器接入状态见[实施记录](../../docs/development/three-d-implementation-progress.md)。
+平台真实结果及当前编辑器接入状态见[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/three-d-implementation-progress.md)。
 
 ### HDR 工作室环境光照
 

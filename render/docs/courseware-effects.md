@@ -96,7 +96,7 @@ Z 使用 `clamp(uvw.z * depth - 0.5, 0, depth - 1)` 后显式插值，禁止跨�
 [零贡献参考夹具](../tests/fixtures/volume-zero-work-v1/README.md)。原生 GPU 矩阵不是全部
 作者输入、视角或平台的普遍位等价；实际课件全尺寸存在极少量量化边界差异，定量范围、
 完整冲程对照与当前实机门状态见
-[内燃机性能记录](../../docs/development/engine-runtime-performance-2026-10-21.md)。
+[内燃机性能记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/engine-runtime-performance-2026-10-21.md)。
 
 ## 预算和释放
 
@@ -136,6 +136,6 @@ GPU 回归实际回读线性 HDR，覆盖 sRGB 解码、alpha/additive、目标 
 遮挡、乱序输入稳定排序、重复准备资源复用、旧帧不可变、atlas UV 约束和预算/失败后释放。
 同一异步测试体可在 wasm 浏览器运行，但 native 通过及 wasm 编译不表示浏览器视觉验收通过。
 
-R13当前证据见[分块FX验证](../../docs/development/evidence/render-pipeline/r13-streamed-effects.md)：
+R13当前证据见[分块FX验证](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/render-pipeline/r13-streamed-effects.md)：
 Apple M4/Metal 8项实际GPU回归通过，同测试体wasm编译通过。它们不替代真实Cell项目播放、
 浏览器运行或用户视觉验收，也不构成每帧性能承诺。

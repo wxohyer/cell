@@ -41,7 +41,7 @@ cargo +1.99.0 run --locked --offline -p cell_blueprint_function_wasm --bin cell-
 
 ## 两个不同的验收入口
 
-先按[验证矩阵](../../../../../docs/development/validation-matrix.md)确认 Native/EUI 资源。
+先按[验证矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/validation-matrix.md)确认 Native/EUI 资源。
 所有本机输出与专用构建缓存使用 `/Volumes/App/codex` 下的实际任务目录。
 
 String 用例自行正式创建隔离项目，导入本目录归档、保存精确来源，再正式创建 concat。

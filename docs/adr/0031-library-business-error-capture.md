@@ -2,7 +2,7 @@
 
 - 状态：已采纳；M6A compute Task 切片已实现并通过验收
 - 日期：2026-10-15
-- 依据：用户批准 [M6 实施方案](../development/blueprint-function-library-m6-plan.md)，从 M6A 开始
+- 依据：用户批准 [M6 实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6-plan.md)，从 M6A 开始
 - 关联：[函数库统一设计](../architecture/blueprint-function-library-design.md)、[ADR-0029](0029-editor-input-command-authority.md)、[ADR-0030](0030-memory-first-editor-authoring.md)
 
 ## 背景
@@ -47,4 +47,4 @@ Core 对手写编译程序和 legacy 子图使用同一门，Editor 不保留较
 覆盖默认传播、声明/未声明错误、系统分类、成功与失败循环、多输出、传递数据、
 合流/多入口、手写程序/子图、早晚预算拒绝、暂停/背压/取消/迟到、正式命令/完整 Diff、
 Draft 与历史、保存重开，以及同一真实 guest 的 Native/Web 实际执行。
-ADR 采纳不等于这些门已通过；准确结果见[阶段进展](../development/blueprint-function-library-progress.md)。
+ADR 采纳不等于这些门已通过；准确结果见[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。

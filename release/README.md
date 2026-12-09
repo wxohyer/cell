@@ -83,7 +83,7 @@ raw 字符串预算包含转义，故会保守拒绝超长转义表达。领域 
 物理重编号/非零包起点不变性、来源/变体/许可敏感性、伪造逻辑身份、截断/未知版本/保留位、
 重复 JSON/未知字段、引用/重叠/角色、载荷损坏、解压炸弹、预算租约、取消及错误范围适配。
 容器、领域 codec、制作服务与独立 Cell 各有门禁；产品验证见
-[分阶段记录](../docs/development/cell-player-refactor-plan.md)，不能由容器测试代替。
+[分阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)，不能由容器测试代替。
 
 ```bash
 cargo test --locked -p cell_release

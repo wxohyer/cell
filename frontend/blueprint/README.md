@@ -3,6 +3,11 @@
 `blueprint_editor_frontend`（`frontend/blueprint`）负责蓝图的可视化编辑：画布、节点库、
 属性、声明表单、图组织和调试展示。它将交互转为带身份与版本的意图，由 Host 执行正式命令。
 
+## 节点操作
+
+- `Timeline` 双击打开 Float 曲线面板；以外部时间取样，不自行播放。参见 [Timeline](../../docs/architecture/blueprint-timeline.md)。
+- 支持动态执行输出的 Switch、Sequence 与 MultiGate 可以在节点上添加引脚、右键移除动态引脚，沿用正式属性命令路径；固定引脚不走这条移除路径。
+
 ## 职责、范围与边界
 
 - **负责**：节点/Pin/连线绘制，选择、拖放与缩放，属性和声明的本地草稿，层级投影，以及运行消息、断点和现场的只读展示。
@@ -77,7 +82,7 @@
 - 节点库目录的外观与文档更新分离。节点移动、属性修订、项目历史状态及短暂 Busy／
   能力核对不改变列表颜色、提示条、展开、搜索或滚动位置；只在目录、搜索、主题或
   实际创建能力变化时刷新。完整来源、几何和能力仍立即退役旧拖放，暂态保留的外观
-  不能用于授权。原因及本轮验证见[节点库刷新修复](../../docs/development/blueprint-palette-refresh.md)。
+  不能用于授权。原因及本轮验证见[节点库刷新修复](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-palette-refresh.md)。
 - 画布上的 Print String 节点提供独立的文本行，双击可在原处编辑打印文本。
 - 拖动、连续输入和布局整理只更新 Draft；确认一次命令，取消零命令。
   拖动期间按 Esc 会取消当前指针捕获，以及节点移动或连线草稿。松手落空或目标 Pin 不兼容时，保留原连线和撤销历史。
@@ -187,7 +192,7 @@ Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖�
 ## 验证与详细记录
 
 当前文档工程的普通独立蓝图编辑见[领域接入](../../editor/blueprint/README.md#按文档打开的工程)。
-[节点编辑第一版](../../docs/development/blueprint-node-editing-v1.md)与[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)保留 Reference 阶段的验收范围。前端意图不代表当前会话一定支持该操作。
+[节点编辑第一版](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-node-editing-v1.md)与[连线编辑第二版](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-wire-editing-v2.md)保留 Reference 阶段的验收范围。前端意图不代表当前会话一定支持该操作。
 
 普通独立图的常量与节点参数按原 Inspector schema 编辑，经 `blueprint.property_set`
 进入同一个 Project Command；文字输入仅更新本地缓冲，Enter 或字段失焦确认一次，
@@ -198,14 +203,14 @@ Esc 取消。布尔和下拉选择以一次明确选择确认。忙碌、只读�
 Print String 的持续秒数使用 InputNumber，按 1 秒步进，保留输入的小数精度。
 键入仅更新草稿，Enter 或字段失焦确认；方向键步进和步进器手势各确认一次变更，Esc 取消。
 第四版的精确支持范围、历史／保存冷开及 Native 验收结果见
-[节点属性编辑第四版](../../docs/development/blueprint-node-properties-v4.md)。
+[节点属性编辑第四版](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-node-properties-v4.md)。
 
 ```bash
 cargo test --locked -p blueprint_editor_frontend
 cargo check --locked -p blueprint_editor_frontend --target wasm32-unknown-unknown
 ```
 
-构建前运行[环境与验证检查](../../docs/development/validation-matrix.md)。修改作者能力还需 Host 集成、
+构建前运行[环境与验证检查](../../docs/development/build-and-test.md#验证矩阵)。修改作者能力还需 Host 集成、
 保存重开及 Native/Web 实际交互；测试与历史证据不能代替当前运行验收。
-调试接入见[调试实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)，
-局部投影及来源验证见[大文档 P1 记录](../../docs/development/large-document-p1-progress.md)。
+调试接入见[调试实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)，
+局部投影及来源验证见[大文档 P1 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)。

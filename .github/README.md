@@ -2,7 +2,7 @@
 
 当前跨平台构建和验证入口是 [Rust workflow](workflows/rust.yml)：使用仓库锁定的工具链，
 覆盖结构检查、格式、Clippy、工作区及文档测试、内存作者模式、Windows DB/项目恢复和浏览器存储/会话回归。
-完整口径见[验证入口](../docs/development/validation-matrix.md)。
+完整口径见[验证入口](../docs/development/build-and-test.md#验证矩阵)。
 
 macOS 验证完 LFS 后，会保留同一提交的原始 UI 字体构建输入 7 天，用于复现构建失败。
 下载到本地后仍按仓库 LFS 指针核对原始大小和 SHA-256，不用替代字体改变测试输入。

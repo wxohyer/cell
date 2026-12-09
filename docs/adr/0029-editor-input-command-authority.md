@@ -3,7 +3,7 @@
 - 状态：Accepted；约束立即生效，存量代码按里程碑收敛
 - 日期：2026-09-10
 - 权威契约：[Editor 输入、命令与作品权威](../architecture/editor-interaction-command-contract.md)
-- 现状与后续：[边界收敛记录](../development/editor-boundary-adoption.md)
+- 现状与后续：[边界收敛记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)
 
 ## 背景
 

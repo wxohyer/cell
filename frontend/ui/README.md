@@ -79,7 +79,7 @@ Native 设置 `CELL_INSPECTOR_TRACE=1` 可查看字段读取、控件更新、�
   共享 Slot 解析器负责单位和数值归一化，前端不另写一套布局规则。
 - **层级**：`hierarchy::roots` 按作者子边顺序投影稳定节点；按已知子边数预留空间，
   仍保留缺失边过滤和深度限制。Native/Web 分配对照见
-  [层级分配记录](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
+  [层级分配记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
 - **外观**：显示默认、CSS、字面值、token 或混合来源；重置删除控件覆盖，恢复 CSS/主题。
   `none` 是显式无色，不能与重置互换。完整字体浏览和复杂 CJK 多字重回退尚不在当前能力内。
 - **确认与取消**：Enter/失焦同帧去重；拒绝保留候选及原租约，明确重新确认才建立新请求。
@@ -132,8 +132,8 @@ cargo check --locked -p ui_editor_frontend --target wasm32-unknown-unknown
 边界见[统一契约](../../docs/architecture/editor-interaction-command-contract.md)，
 字段/格式见[作者领域](../../editor/ui/README.md)，
 公式见[MathFormula](../../eui/docs/math-formula-implementation.md)，
-局部同步见[P1 记录](../../docs/development/large-document-p1-progress.md)，
-验证入口见[矩阵](../../docs/development/validation-matrix.md)。
+局部同步见[P1 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)，
+验证入口见[矩阵](../../docs/development/build-and-test.md#验证矩阵)。
 
 ## 运行输入与来源契约
 
@@ -276,7 +276,7 @@ MathFormula 的相应文字；Plot 参数复用注册工厂的纯配置解析。
 物化器的 post-style Visibility 包装，保留内层 Widget ID、CSS 来源、父 Slot 和资源占位器。
 不支持的展示字段走明确的完整预览重建；样式或布局投影失败会退休部分更新的预览，接受状态
 仍由 ProjectSession 保留，前端不补发作者命令。实际 Native/Web 验收由
-[P1 阶段记录](../../docs/development/large-document-p1-progress.md)单列。
+[P1 阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)单列。
 
 嵌入 Blueprint 的受限节点内容修改通过 `UiEmbeddedContentReceipt` 更新独占展示缓存中的
 受影响 NodeData，并携带真实 cursor 和 definition／graph 身份。它不重建整个 LayoutDocument。

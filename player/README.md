@@ -27,7 +27,7 @@ opaque guards，原guard析构返回后才退观察数；不新增budget/ledger�
 
 Host须保留原Stop/failure/failed-start owner直到原child+credits退休，不通过新Run清隔离。
 默认作者查询不初始化运行 UI、GPU 或音频。无窗口和 GUI 共用驱动及输入核验；
-[C6 记录](../docs/development/cell-editor-cli-c6-evidence.md) 区分接口夹具、真实 helper 退出和产品验收。
+[C6 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c6-evidence.md) 区分接口夹具、真实 helper 退出和产品验收。
 一次排空结果不证明 Stop 时已杀掉仍在运行的子进程。
 
 ## 依赖与过渡边界
@@ -152,7 +152,7 @@ Command 对应平台的 Super/Meta 键（macOS Command、Windows 键等），Con
 
 通用函数绘图通过[Plot运行适配](docs/plot-runtime.md)复用现有RunSession及typed Host。
 独立采样协调器只提交有界波次，控件与运行变量/时钟分离，实际阶段验收见
-[Plot实施记录](../docs/development/plot-implementation-progress.md)。
+[Plot实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。
 
 `org.cell.polynomial`为普通Blueprint提供显式系数转换、数值稳定实根/顶点与有界公式/性质文本；
 没有UI、Plot或教案状态。课堂模式、默认值、输入确认、轨迹家族和教学流程保留在普通作者图。
@@ -171,4 +171,4 @@ cargo check --locked -p cell_player --features hosts --target wasm32-unknown-unk
 ```
 
 共享测试覆盖真实 Blueprint 启动、暂停/恢复、停止、版本冲突和候选失败回滚。运行器与编辑器
-还需分别验证真实 Native/浏览器、输入呈现及音频；见[整合记录](../docs/development/cell-player-refactor-plan.md)。
+还需分别验证真实 Native/浏览器、输入呈现及音频；见[整合记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。

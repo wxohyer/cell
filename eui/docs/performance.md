@@ -113,4 +113,4 @@ range、GPU batch、顶点/索引/primitive、提交三角形、mesh 上传字�
 4. 常规渲染 draw call 为 1；
 5. Desktop 与 Web 的实际视觉、浮层、滚动、焦点和动画行为。
 
-基准命令与报告规则见[性能基准测试](../../docs/development/performance-benchmarking.md)。
+基准命令与报告规则见[性能基准测试](../../docs/development/debugging-and-performance.md#性能基准)。

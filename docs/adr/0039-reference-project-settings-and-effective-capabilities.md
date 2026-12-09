@@ -7,7 +7,7 @@
 ## 背景与范围
 
 正式Provider已默认reference格式，旧Command/Adapter存在并不代表新格式可执行。
-逐项矩阵见[能力矩阵](../development/large-document-p3-r4-capability-matrix.md)。保留
+逐项矩阵见[能力矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)。保留
 已有Delta快路径，逐片接新producer、保存和冷恢复，不退回legacy，也不另建作者/历史。
 
 R4A先开放name、author、description、version、raytracing_enabled五个非引用字段，

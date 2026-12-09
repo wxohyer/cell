@@ -1,13 +1,13 @@
 # 字体独立进程基线探针
 
 `font_memory_probe` 通过正式公开 `FontManager`、`FontAtlas`、`Renderer` 入口执行 CPU 字体工作负载。
-它供[字体重构](../../docs/development/font-memory-refactor-plan.md)的 F0 基线与后续同入口 A/B 使用，不替代 GPU 或窗口验收。
+它供[字体重构](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-plan.md)的 F0 基线与后续同入口 A/B 使用，不替代 GPU 或窗口验收。
 固定语料见 [corpora.json](../tests/fixtures/font-memory/corpora.json)。实际执行结果见
-[实施记录](../../docs/development/font-memory-refactor-progress.md)。
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-progress.md)。
 
 ## 构建与执行
 
-先按[验证矩阵](../../docs/development/validation-matrix.md)检查工具链、锁文件与 LFS 字体。
+先按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)检查工具链、锁文件与 LFS 字体。
 所有可控输出放任务目录，以下路径为本轮使用位置：
 
 ```bash

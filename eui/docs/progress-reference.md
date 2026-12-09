@@ -12,8 +12,8 @@
   `value/min/max`，默认 200 × 20，边框 1px；没有形态、状态、分段、渐变或动画。
   源码入口为 [progress_bar.rs](../src/widgets/progress_bar.rs)。
 - **Cell source fact**：公开类型经 [widgets/mod.rs](../src/widgets/mod.rs) 导出；
-  声明式注册与构造分别在 [registry.rs](../src/declarative/builder/registry.rs)、
-  [builtins.rs](../src/declarative/builder/builtins.rs)，仅 `value/min/max/bind`；
+  声明式注册与构造分别在 [registry.rs](https://github.com/wxohyer/cell/blob/45a849660bef4349d104317c4bf649f957a565aa/eui/src/declarative/builder/registry.rs)、
+  [builtins.rs](https://github.com/wxohyer/cell/blob/45a849660bef4349d104317c4bf649f957a565aa/eui/src/declarative/builder/builtins.rs)，仅 `value/min/max/bind`；
   [bindings.rs](../src/declarative/builder/bindings.rs) 通过 `set_value` 静默投影数值。
   原 [Showcase](../../examples/eui/ui_showcase/src/native.rs) 只有静态 68% 示例。
 - **Ant Design reference fact**：实际隐藏 IAB 打开的

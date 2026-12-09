@@ -354,7 +354,7 @@ This guard preserves uncertainty; Hosts must still consume every already handed-
 operation instead of using Drop as cancellation.
 
 This is the C4b Core contract; app integration, tests, runtime evidence and limits
-are tracked separately in [C4b evidence](../../docs/development/cell-editor-cli-c4b-evidence.md).
+are tracked separately in [C4b evidence](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c4b-evidence.md).
 Compilation or source registration alone is not GUI, browser or recovery acceptance.
 
 ## Recovery and read-only reconciliation

@@ -1,7 +1,7 @@
 # Plot 作者绑定与名义协议
 
 当前P3已接入正式作者与发行数据，运行采样协调和Host后台在P4验收。
-实施证据见[阶段记录](../../docs/development/plot-implementation-progress.md)。
+实施证据见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。
 
 `cell_ui::plot::PlotCurveBinding`是版本1的纯作者DTO。它保存稳定系列、目标UiNode、
 当前BehaviorSlot/Definition/Function Export和x/y/valid PortId，以及其余输入到Number变量的映射。

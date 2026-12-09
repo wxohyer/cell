@@ -85,7 +85,7 @@ Depth32Float、LessEqual、clear1、单采样且无 stencil 写入/occlusion que
 编译器确定为根因。原素材、UV和门限不因修复改变。实际像素回归位于
 `frontend/asset_preview/src/material_preview/draft_gpu_tests.rs` 的
 `gpu_original_cutout_mask_retains_visible_opaque_texels`；发布平台和运行结果见
-[基础版收尾验收](../../docs/development/evidence/pathtrace-closeout-2026-10-12/README.md)。
+[基础版收尾验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/pathtrace-closeout-2026-10-12/README.md)。
 
 CPU 合同位于 `scene::material_updates::tests`；实际设备门禁位于
 `tests/streamed_static/material_updates.rs`，通过 `streamed_static_gpu` 登记。Native 精确执行：

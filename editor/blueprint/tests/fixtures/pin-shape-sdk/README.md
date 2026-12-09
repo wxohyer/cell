@@ -36,7 +36,7 @@ include 或重复 harness。归档内部的 `docs/source/cargo.toml` 和构建�
 `/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-pinshape-20261102/main-integration/`，
 实际归档是该目录的 `package/pin-shape-sdk.cellfn`。本阶段自动 Native／SDK、真实浏览器
 及 GUI 文件导入、模式变化、保存与新进程范围由
-[700 节点实施记录](../../../../../docs/development/blueprint-storage-700-progress.md)
+[700 节点实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)
 统一列出，源码或 pack／inspect 本身不代替这些运行收据。
 
 需要重新生成时，在仓库根目录使用锁定的 Rust 1.99.0 和现有依赖，将所有运行生成物写入

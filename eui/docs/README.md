@@ -48,13 +48,13 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 - [BorderBeam 对照](border-beam-reference.md)、[本轮验收](border-beam-acceptance.md)：官方合同、实现适配与独立验证。
 - [数学公式实施与验收](math-formula-implementation.md)：阶段、证据和未验证项。
 - [数学公式视觉优化](math-formula-visual-tuning.md)：参考对照、调整和历次视觉证据。
-- [字体重构验收](../../docs/development/font-memory-refactor-acceptance.md)：仓库级阶段和限制。
-- [仓库验证矩阵](../../docs/development/validation-matrix.md)：LFS 预检和正式命令。
+- [字体重构验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/font-memory-refactor-acceptance.md)：仓库级阶段和限制。
+- [仓库验证矩阵](../../docs/development/build-and-test.md#验证矩阵)：LFS 预检和正式命令。
 
 ## 相邻模块与决策
 
 - [UI Showcase](../../examples/eui/ui_showcase/README.md)、[Widgets 示例](../../examples/eui/widgets/README.md)。
-- [应用组合控件](../../eui_components/README.md)、[平台 Host](../../eui_winit/README.md)、[Control 适配](../../eui_control/README.md)。
+- [应用组合控件](../../eui_components/README.md)、[平台 Host](../../eui_winit/README.md)、[Control 适配](../../eui_winit/src/control.rs)。
 - [Cell Icons](../../icons/README.md)、[图标 ADR-0025](../../docs/adr/0025-icon-resources.md)。
 - [运行时 ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)、
   [输入与作品权威合同](../../docs/architecture/editor-interaction-command-contract.md)。

@@ -6,14 +6,14 @@
 
 对应提案：[图标与二维图形](../architecture/icon-and-graphics-system.md)、
 [三维资源与场景](../architecture/three-d-asset-system.md)、
-[实施方案](../development/icon-and-graphics-implementation-plan.md)。
+[实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/icon-and-graphics-implementation-plan.md)。
 
 ## 1. 已核实的资产和职责现状
 
 - Cargo metadata 确认 workspace 有 `math`，没有名为 Mines 的 crate；用户所指按 math 理解。
 - `eui/assets/icons/*.svg` 有 40 份：元素合计 40 svg、46 path、21 circle、21 rect。
   该口径只统计直接目录中的 SVG，不把设计候选稿或应用图标计入。
-- [资源 README](../../eui/assets/icons/README.md)已有 24×24、currentColor、来源与命名规范，
+- [资源 README](https://github.com/wxohyer/cell/blob/bbe9d6c8dab29c7869f1abbe3824dfdc0d9e7f8d/eui/assets/icons/README.md)已有 24×24、currentColor、来源与命名规范，
   并明确公共注册 API/打包清单尚未实现。不能把问题概括成“完全没有资源管理”。
 - 在 eui/eui_components/eui_project/editor/render/app/arena/examples 的 `.rs/.xml` 文件中，
   字面量 `icon-path=` 出现 46 次/8 文件，`svg-path=` 出现 4 次/3 文件；包括测试与示例，
@@ -30,10 +30,10 @@
 | 内容变化漏置 dirty | icon.rs 138–150 | 当前态 SVG、image=None 时调用 set_image(None) 会改成 Glyph，但不标脏；单一枚举更新 |
 | 绘制错误被忽略 | icon.rs 338 | `let _ = draw_svg_icon` 丢弃失败；统一带资源身份的诊断和 fallback |
 | Tree 父节点没有资源图标槽 | [tree.rs](../../eui/src/widgets/tree.rs) 694–698 | 非叶行把 node.icon 置 None；Chevron 与文件夹图标需分槽 |
-| 图标类型与绘制分裂 | tree.rs 26；[activity_bar.rs](../../eui_components/src/activity_bar.rs) 26 | 各自 Glyph/SVG、无位图；统一 IconRef/绘制服务 |
-| Tab/View 无图标字段 | [tab.rs](../../eui/src/widgets/tab.rs) 53；[view_grid.rs](../../eui_components/src/view_grid.rs) 93 | 增加引用并贯通页签移动/拖拽预览，不能只改 Icon Widget |
-| 声明式只有路径/text | [builtins.rs](../../eui/src/declarative/builder/builtins.rs) 634；[declarative.rs](../../eui_components/src/declarative.rs) 910 | Icon 与 Activity/Sidebar 需要共同的命名解析入口 |
-| 已有命名图片资源 | [registry.rs](../../eui/src/declarative/builder/registry.rs) 113–150 | 一般 Image 继续使用；图标旧入口迁移适配，避免两张图标表 |
+| 图标类型与绘制分裂 | tree.rs 26；[activity_bar.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui_components/src/activity_bar.rs) 26 | 各自 Glyph/SVG、无位图；统一 IconRef/绘制服务 |
+| Tab/View 无图标字段 | [tab.rs](../../eui/src/widgets/tab.rs) 53；[view_grid.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui_components/src/view_grid.rs) 93 | 增加引用并贯通页签移动/拖拽预览，不能只改 Icon Widget |
+| 声明式只有路径/text | [builtins.rs](https://github.com/wxohyer/cell/blob/bbe9d6c8dab29c7869f1abbe3824dfdc0d9e7f8d/eui/src/declarative/builder/builtins.rs) 634；[declarative.rs](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/eui_components/src/declarative.rs) 910 | Icon 与 Activity/Sidebar 需要共同的命名解析入口 |
+| 已有命名图片资源 | [registry.rs](https://github.com/wxohyer/cell/blob/bbe9d6c8dab29c7869f1abbe3824dfdc0d9e7f8d/eui/src/declarative/builder/registry.rs) 113–150 | 一般 Image 继续使用；图标旧入口迁移适配，避免两张图标表 |
 | 无完整装饰/语义 Icon 契约 | icon.rs；[widget_trait.rs](../../eui/src/widgets/widget/widget_trait.rs) 245 | 默认装饰，独立图像可有替代标签，按钮由宿主提供名称 |
 
 以上 Icon/UI 行为来自静态路径分析，未在窗口中逐一操作复现。
@@ -119,7 +119,7 @@ probe 原程序和原输出保存在[证据文本](icon-and-graphics-audit-2026-
 3D 动画问题目前为源码分析，未新增回归或完成 GPU 动画实测。
 
 Blueprint 同样存在前置差距：[NodeKind](../../blueprint/src/graph.rs) 10 为固定枚举，
-[ExecutionContext](../../blueprint/src/execution.rs) 152 没有场景端口，
+[ExecutionContext](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/blueprint/src/execution.rs) 152 没有场景端口，
 [BlueprintNodeRegistry](../../editor/blueprint/src/semantics.rs) 154–181 只是固定模板元数据，
 [Value::Object](../../blueprint/src/value.rs) 70 是字符串。
 蓝图驱动场景需新增通用宿主操作、类型化引用与编译桥接，不能只“注册几个图标/节点”便称完成。

@@ -2,7 +2,7 @@
 
 日期：2026-10-05。状态：**已授权按阶段实施；交互原型已形成，实施状态另记**。
 源码基线：`raytrace` 分支 `e8107a92799405347841bb7e232327ca6aa804fb`；开始审计时工作树干净。
-逐阶段文件范围、依赖、提交边界和验收见[实施计划](../development/path-tracing-implementation-plan-2026-10-05.md)。
+逐阶段文件范围、依赖、提交边界和验收见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-plan-2026-10-05.md)。
 
 ## 1 目标与建议
 

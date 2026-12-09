@@ -452,7 +452,7 @@ UiWidget 或 Animator。作者未配置目标可以保存，Editor 须在编译�
 Self、同名对象或首个对象。
 
 对象解析、完整代次、Owner/slot/source、当前执行scope及授权由Runtime/组合Host拥有，Core
-不读取Widget或Project状态。当前实现与验证状态见[本版计划](../docs/development/blueprint-function-library-m6b2-plan.md)；
+不读取Widget或Project状态。当前实现与验证状态见[本版计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6b2-plan.md)；
 此处API说明不代表App/Native/Web已完成验收。
 
 ## 公开 Number 属性调用

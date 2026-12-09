@@ -2,14 +2,14 @@
 
 > 日期：2026-10-29。状态：已批准 P4-A0 提前启动的读取语义合同；**不是 P4 已实现或验收通过**。
 > 当前源码基线：`cb2e7972`（`codex/large-document-p1`，含蓝图界面 V3）。本次仅同步合同，
-> 未复跑历史验收；当前三条首片均见[阶段进展](../development/large-document-p4-p6-progress.md)。
+> 未复跑历史验收；当前三条首片均见[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)。
 > 本文不定义新 ABI、wire 字段、role 或版本，不增加 writer/容量/配额。
 
 本文将 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)、
 [ADR-0035 单基线](../adr/0035-single-project-format-baseline.md)与
 [ADR-0036 canonical 与精确 Saved](../adr/0036-canonical-author-documents-and-staged-persistence.md)
-落实到读取方。执行顺序和退出条件见[实施计划](../development/large-document-authoring-implementation-plan.md)，
-逐消费者接线见[P4 清单](../development/p4-document-reader-checklist.md)。
+落实到读取方。执行顺序和退出条件见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)，
+逐消费者接线见[P4 清单](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-document-reader-checklist.md)。
 
 ## 1. 权威、表示与已存在入口
 
@@ -65,7 +65,7 @@ R2 已实现冻结 N 的 Saved revision → 唯一 revision.content → canonica
 它不要求 Saved 等于外部 raw，也不要求等于保存期间已继续编辑的当前 M。相同 Image 的重新
 表示、两个真实恢复 checkpoint、跨 Save 的 Undo/Redo/UndoSave/Preserve 与冷开，均不得使
 已选 Saved anchor 漂移。历史 R2 运行范围见
-[阶段记录](../development/large-document-p2-p3-progress.md)，本次不重新认定其运行结果；
+[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)，本次不重新认定其运行结果；
 `SavedOwner`/Image 关联本身不替代精确 revision 的读取与验证。
 
 P4-A0 先冻结 Full/Delta/未来 Chunked 的逻辑 identity、Saved representation anchor 与完整
@@ -166,7 +166,7 @@ P5 删除保护与剩余边见[生存期合同](project-object-liveness-contract
 
 ## 7. A0-2 当前精确 Saved 接口片
 
-[精确Saved Full读作业](../development/p4-exact-saved-read-job.md)已按批准A0范围实现。
+[精确Saved Full读作业](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-exact-saved-read-job.md)已按批准A0范围实现。
 显式Project/Asset/AssetRevision与observed Published PR，源是原Session已知active/retired
 Catalog的唯一immutable content，不自动选择当前Selected或Published；source codec/version
 是当前可信Full验证profile，不伪造历史ImageId或canonical equality。此进程内命名精化

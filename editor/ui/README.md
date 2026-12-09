@@ -17,7 +17,7 @@ JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点
 名称、父子位置、曲线、公开 Slot 与行为附件的索引。确认编辑只替换受影响的记录和索引路径。
 UI 树与 Inspector 通过当前租约读取这些记录，保存、导出、运行冻结和显式完整读取从同一根物化。
 设计、命令范围与独立验收记录见[统一局部作者合同](../../docs/architecture/ui-local-authoring-contract.md)、
-[命令重建计划](../../docs/development/parabola-command-rebuild-plan.md)和[验证记录](../../docs/development/parabola-command-rebuild-validation.md)。
+[命令重建计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/parabola-command-rebuild-plan.md)和[验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/parabola-command-rebuild-validation.md)。
 
 | 操作 | 修改与校验 |
 | --- | --- |
@@ -55,8 +55,8 @@ ProjectSession 管理。未保存的 Accepted 数据可供继续编辑或运行�
 历史均已退役。未发布的通用 JSON patch 实验稿也不进入当前 reader。旧工程保留原文件；
 本轮不迁移、不试写，成品通过命令从空项目重建。这一选择涉及原先已经提交的 1.0 UI 历史，
 不能将使用这些历史的项目视作通过当前冷重开。旧阶段资料供追溯：
-[资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)、
-[完整领域候选计划](../../docs/development/r4d-full-candidate-plan.md)。
+[资源创建与基础编辑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/resource-creation-basic-editing.md)、
+[完整领域候选计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)。
 
 ## 收费与验收边界
 
@@ -75,7 +75,7 @@ Cold Resident 共用 2 GiB。存储层的通用职责见
 
 新建课件已通过 Preserve Save、独立进程冷重开及实际 Native、Web 运行验收。原定
 600／700 控件与各 1000 次 Undo／Redo 的压力验收已取消。实际覆盖范围与课件交付收据见
-[命令重建验证记录](../../docs/development/parabola-command-rebuild-validation.md)。
+[命令重建验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/parabola-command-rebuild-validation.md)。
 
 ## 作者结构与布局
 
@@ -222,8 +222,8 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 
 早期抛物线教案配方曾位于 `editor/ui/examples/parabola_lesson.rs`（历史基线 `cce021c8`，当前已删除），使用正式Project Command生成带普通Pure函数、
 系数事件、受控Plot和通用函数画廊的可编辑作品；生成物目录与实际版本见
-[Plot阶段记录](../../docs/development/plot-implementation-progress.md)。它只在example/dev依赖中
+[Plot阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-implementation-progress.md)。它只在example/dev依赖中
 读取真实builtin合同目录，生产作者模块不依赖或执行Player。
 
 完整课件的通用 Reference 命令重建、独立进程恢复、Native 和浏览器验收按
-[阶段验证记录](../../docs/development/parabola-command-rebuild-validation.md)分别登记。
+[阶段验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/parabola-command-rebuild-validation.md)分别登记。

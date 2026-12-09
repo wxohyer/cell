@@ -62,4 +62,4 @@ reason:Name（interaction或resize）。作者必须选择真实Plot目标；它
 不会把VM错误变成数学缺口或只截断后伪报Ready。独立可信Rust Plot仍保留4096默认采样，
 BlueprintCurveJob的显式SamplingConfig也不被改写；此处是Player消费层的交互质量策略。
 
-具体基线复现、测试和实际候选见[交互与刻度修复记录](../../docs/development/plot-interaction-fix.md)。
+具体基线复现、测试和实际候选见[交互与刻度修复记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/plot-interaction-fix.md)。

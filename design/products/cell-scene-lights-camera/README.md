@@ -10,7 +10,7 @@
 ## 阅读入口
 
 - [Inspector 字段与编辑规则](inspector-spec.md)
-- [分阶段实施方案](../../../docs/development/scene-lights-camera-implementation-plan-2026-10-03.md)
+- [分阶段实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/scene-lights-camera-implementation-plan-2026-10-03.md)
 - [用户提供的 Blender 参考](blender-reference.png)
 
 四类灯光为 Point、Sun、Spot、Area。Sun 是方向光的产品名称，领域名称使用

@@ -3,7 +3,7 @@
 - 状态：已采纳，分阶段实施中
 - 日期：2026-10-18
 - 依据：用户批准[设计方案](../architecture/cell-player-and-release-design.md)与
-  [重构计划](../development/cell-player-refactor-plan.md)，要求总控、专职测试与并行开发，P4 完成时通知
+  [重构计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)，要求总控、专职测试与并行开发，P4 完成时通知
 - 实施起点：`cell_app` / `14fb6ae1`
 
 ## 背景
@@ -42,6 +42,6 @@ P0 冻结 Header80 布局、逻辑内容白名单与读取预算；正式 codec 
 
 ## 验证
 
-验收由[阶段计划](../development/cell-player-refactor-plan.md)约束，实际证据写入
-[实施记录](../development/cell-player-implementation-progress.md)。只有 P4 的独立发布/Native 产品闭环
+验收由[阶段计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)约束，实际证据写入
+[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)。只有 P4 的独立发布/Native 产品闭环
 通过才能报告 P4 完成；ADR 采纳不是实现或平台验收完成。

@@ -30,7 +30,7 @@ Inspector、浮动 Window、RetainerPanel 和 Descriptions 通过独立 Cargo fe
 - 应用级组合控件与展示模型位于 [`eui_components`](../eui_components/README.md)，
   包括 Workbench、ProjectBrowser、Plot 等，不计入本库基础控件总数。
 - [`eui_winit`](../eui_winit/README.md) 负责 Native/Web 窗口、Input、IME、剪贴板、
-  调度和 GPU 适配；[`eui_control`](../eui_control/README.md) 提供 Control 接入。
+  调度和 GPU 适配；[eui_winit 的 Control 适配](../eui_winit/src/control.rs)提供帧策略接入。
 - 接入作品编辑遵守[输入、命令与作品权威契约](../docs/architecture/editor-interaction-command-contract.md)：
   控件 Action / ViewModel 同步不能代替 Project Command，连续编辑先 Draft、确认后一次事务。
 - `StyleSheet::authoring_parse_shape` / `authoring_shape` / `authoring_resolve_shape`
@@ -70,7 +70,7 @@ Rust 与 XML 示例见[图标资源用法](docs/components.md#icon-与图标资�
 
 ## 验证
 
-先按[验证矩阵](../docs/development/validation-matrix.md)检查 LFS 字体实体化，再从仓库根运行：
+先按[验证矩阵](../docs/development/build-and-test.md#验证矩阵)检查 LFS 字体实体化，再从仓库根运行：
 
 ```bash
 cargo test --locked -p eui

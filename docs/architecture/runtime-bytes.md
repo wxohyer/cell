@@ -63,4 +63,4 @@ Bytes 描述只允许 input/output，Inspector 显示只读“仅连线输入”
 Wire/static raw 和 `cell.scalar.v1` 继续拒 Bytes。M3C 通过独立 `new_buffer`、有限 Context、
 buffer raw/Wire 与 `cell.buffer.v1` 开放真实双端 guest 算法；不把原 scalar profile 放宽。
 M3B 的自定义 HostDispatcher 回归只验证 Runtime；M3C SDK/backend 与 M3D App/GUI 分别验收。
-阶段和实际平台证据见[函数库进展](../development/blueprint-function-library-progress.md)。
+阶段和实际平台证据见[函数库进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-progress.md)。

@@ -2,7 +2,7 @@
 
 > 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
 > M2/M2A 已实现标量双宿主及项目闭环；M3A 数值、M3B Runtime 与 M3C buffer 双宿主已实现；Bytes App/GUI 继续 M3D。
-> 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](../development/blueprint-function-library-milestones.md)。
+> 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)。
 
 本契约固定标量函数库的作者声明、静态描述和后续执行适配边界。M0 不修改现有作品格式，
 不把函数库 DTO 接入 BlueprintDefinition 正文，不增加可运行的 LibraryCall。
@@ -121,7 +121,7 @@ LibraryRequirements 另须为 Local UiWidget。普通 compute、B1 Task 和没�
 attachment 解析。该字段不进入普通 AuthorValue、ScalarValue 或业务 Pin 通道。
 
 本段定义结构与字段语义，不代表 B2a 的 SDK / Runtime / Command / GUI 已全部接通或验收。
-当前实施范围及独立出口见 [M6B2 方案](../development/blueprint-function-library-m6b2-plan.md)。
+当前实施范围及独立出口见 [M6B2 方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6b2-plan.md)。
 
 下列语法已由 M1 宏实现，当前用法见[宏说明](../../blueprint_function_macros/README.md)。
 逗号分隔允许末尾逗号，顺序不影响语义；重复字段、

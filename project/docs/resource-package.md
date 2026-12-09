@@ -44,7 +44,7 @@ BudgetExceeded。重复 Root/重叠 Folder/Asset 不重复入队，相同 select
 CAS 物理内容可以按 hash/len 去重，逐资产/版本/role 的 metadata/ACL 核验不去重。
 两种 export 都保留同次当前 Catalog selection/path/name/tags；Saved 仍只选择保存内容，
 不可称为历史目录快照。App `.cellpack` 外部交付与 GUI/CLI 当前待验证范围见
-[C5b 记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。
+[C5b 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-c5b-evidence.md)。
 
 ## 密封计划与未保存作者状态
 

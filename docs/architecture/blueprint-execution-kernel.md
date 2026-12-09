@@ -1,7 +1,7 @@
 # 蓝图执行准备、共享索引与应用调试投影
 
 状态：P6 已实现并完成限定范围的 Native/Web 验收。验证版本、命令和限制见
-[P6 验收记录](../development/blueprint-debugging-p6-acceptance-2026-10-12.md)。
+[P6 验收记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-p6-acceptance-2026-10-12.md)。
 
 ## 执行与作品权威
 

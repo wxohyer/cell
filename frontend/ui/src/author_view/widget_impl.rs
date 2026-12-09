@@ -432,6 +432,7 @@ impl Widget for AuthorView {
                                 r.pop_clip();
                             }
                         }
+                        self.render_distance_measurements(r, &s, g);
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
@@ -473,6 +474,9 @@ impl Widget for AuthorView {
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
+            self.space_pan_held,
+            self.pan_drag.is_some(),
+            self.alt_measure_held,
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),
@@ -495,6 +499,9 @@ impl Widget for AuthorView {
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
+            self.space_pan_held,
+            self.pan_drag.is_some(),
+            self.alt_measure_held,
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),

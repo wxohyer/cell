@@ -162,6 +162,19 @@ pub fn zoom_shortcut(event: &UiEvent) -> Option<ZoomShortcut> {
 }
 
 #[allow(dead_code)]
+pub fn space_key_state(event: &UiEvent) -> Option<bool> {
+    let UiEventKind::KeyState {
+        key: input::UiInputKey::Space,
+        pressed,
+        ..
+    } = &event.kind
+    else {
+        return None;
+    };
+    Some(*pressed)
+}
+
+#[allow(dead_code)]
 pub fn is_focus_out(event: &UiEvent) -> bool {
     matches!(
         event.kind,

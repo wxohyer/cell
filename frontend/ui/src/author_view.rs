@@ -592,6 +592,9 @@ struct AuthorView {
     hovered_resize_handle: Option<ResizeHandle>,
     hovered_align_op: Option<UiAlignOp>,
     hovered_zoom_button: Option<ZoomBarButton>,
+    space_pan_held: bool,
+    pan_drag: Option<Vec2>,
+    alt_measure_held: bool,
     guides: Vec<AlignmentGuide>,
 }
 

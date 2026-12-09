@@ -65,6 +65,9 @@ impl AuthorView {
             self.hovered_resize_handle = None;
             self.hovered_align_op = None;
             self.hovered_zoom_button = None;
+            self.space_pan_held = false;
+            self.pan_drag = None;
+            self.alt_measure_held = false;
             self.context_menu = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
@@ -195,32 +198,55 @@ impl AuthorView {
         if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
             self.marquee = None;
             self.context_menu = None;
+            self.space_pan_held = false;
+            self.pan_drag = None;
+            self.alt_measure_held = false;
             if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
                 s.set_inspector_draft(&[]);
             }
             if !s.inspector.pending_canvas() {
                 self.clear_transient();
             }
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
 
             return;
         }
-        if matches!(self.kind, Kind::Canvas)
-            && s.mode == UiAuthorMode::Design
-            && self.drag.is_none()
-            && let Some(shortcut) = editor_input::zoom_shortcut(event)
-        {
-            self.context_menu = None;
-            self.marquee = None;
-            let button = match shortcut {
-                editor_input::ZoomShortcut::ZoomIn => ZoomBarButton::ZoomIn,
-                editor_input::ZoomShortcut::ZoomOut => ZoomBarButton::ZoomOut,
-                editor_input::ZoomShortcut::FitCanvas => ZoomBarButton::FitCanvas,
-                editor_input::ZoomShortcut::ResetZoom => ZoomBarButton::ResetZoom,
-            };
-            execute_zoom_bar_button(&mut s, button);
-            ctx.stop_propagation();
-            return;
+        if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Design {
+            if let UiEventKind::Modifiers(modifiers) = &event.kind {
+                let next_alt = modifiers.alt && self.drag.is_none() && self.pan_drag.is_none();
+                if self.alt_measure_held != next_alt {
+                    self.alt_measure_held = next_alt;
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
+            }
+            if self.drag.is_none() && let Some(pressed) = editor_input::space_key_state(event) {
+                if self.space_pan_held != pressed {
+                    self.space_pan_held = pressed;
+                    if pressed {
+                        self.alt_measure_held = false;
+                        ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                    } else if self.pan_drag.is_none() {
+                        ctx.set_cursor_icon(eui::CursorIcon::Default);
+                    }
+                }
+                ctx.stop_propagation();
+                return;
+            }
+            if self.drag.is_none() && let Some(shortcut) = editor_input::zoom_shortcut(event) {
+                self.context_menu = None;
+                self.marquee = None;
+                let button = match shortcut {
+                    editor_input::ZoomShortcut::ZoomIn => ZoomBarButton::ZoomIn,
+                    editor_input::ZoomShortcut::ZoomOut => ZoomBarButton::ZoomOut,
+                    editor_input::ZoomShortcut::FitCanvas => ZoomBarButton::FitCanvas,
+                    editor_input::ZoomShortcut::ResetZoom => ZoomBarButton::ResetZoom,
+                };
+                execute_zoom_bar_button(&mut s, button);
+                ctx.stop_propagation();
+                return;
+            }
         }
         if editor_input::is_key_event(event) {
             let key_modifiers = editor_input::key_modifiers(event).unwrap_or_default();
@@ -388,18 +414,35 @@ impl AuthorView {
                 Update if !pointer.pressed => Some(pointer.position),
                 Begin | Cancel | Leave | Update => None,
             };
-            let previous = std::mem::replace(&mut self.layout_hover_point, point);
-            if previous != point
-                && !s.show_layout_bounds
-                && let Some(preview) = &s.preview
-                && let Some(g) = preview.geometry()
-                && self.hovered_layout_container(&s, preview, g, previous)
-                    != self.hovered_layout_container(&s, preview, g, point)
-            {
+            let next_alt = pointer.modifiers.alt
+                && s.mode == UiAuthorMode::Design
+                && self.drag.is_none()
+                && self.pan_drag.is_none()
+                && !self.space_pan_held;
+            if self.alt_measure_held != next_alt {
+                self.alt_measure_held = next_alt;
                 self.local_dirty = true;
                 ctx.request_paint();
             }
-            if self.context_menu.is_some() {
+            let previous = std::mem::replace(&mut self.layout_hover_point, point);
+            if previous != point {
+                if self.alt_measure_held {
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
+                if !s.show_layout_bounds
+                    && let Some(preview) = &s.preview
+                    && let Some(g) = preview.geometry()
+                    && self.hovered_layout_container(&s, preview, g, previous)
+                        != self.hovered_layout_container(&s, preview, g, point)
+                {
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
+            }
+            if self.space_pan_held || self.pan_drag.is_some() {
+                ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+            } else if self.context_menu.is_some() {
                 self.hovered_zoom_button = None;
                 let next_hover = point.and_then(|pos| self.hit_context_menu(pos));
                 let mut pointer_cursor = false;
@@ -457,6 +500,9 @@ impl AuthorView {
         if pointer.phase == editor_input::PointerPhase::Cancel {
             self.marquee = None;
             self.context_menu = None;
+            self.space_pan_held = false;
+            self.pan_drag = None;
+            self.alt_measure_held = false;
             if self.drag.take().is_some() {
                 s.set_inspector_draft(&[]);
             }
@@ -548,6 +594,16 @@ impl AuthorView {
                             return;
                         }
                         if pointer.button != eui::PointerButton::Primary {
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        if self.space_pan_held {
+                            self.marquee = None;
+                            self.context_menu = None;
+                            self.pan_drag = Some(pointer.position);
+                            s.pan_inertia.cancel();
+                            ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                            ctx.capture_pointer();
                             ctx.stop_propagation();
                             return;
                         }
@@ -693,6 +749,14 @@ impl AuthorView {
             ctx.stop_propagation();
         }
         if pointer.phase == editor_input::PointerPhase::Update {
+            if let Some(last) = self.pan_drag.as_mut() {
+                let delta = pointer.position - *last;
+                *last = pointer.position;
+                s.pan += delta;
+                s.pan_inertia.cancel();
+                ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                return;
+            }
             let point = self.point(pointer.position, &s);
             if let Some(marquee) = &mut self.marquee {
                 marquee.current_world = point;
@@ -796,6 +860,15 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::End {
             self.guides.clear();
+            if self.pan_drag.take().is_some() {
+                ctx.set_cursor_icon(if self.space_pan_held {
+                    eui::CursorIcon::Grabbing
+                } else {
+                    eui::CursorIcon::Default
+                });
+                ctx.release_pointer();
+                return;
+            }
             if let Some(marquee) = self.marquee.take() {
                 if marquee.active
                     && let (Some(doc), Some(geometry)) = (

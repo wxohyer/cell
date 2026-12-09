@@ -18,6 +18,146 @@ pub(super) struct AlignmentGuide {
     pub(super) span_end: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DistanceGuide {
+    pub(super) start: Vec2,
+    pub(super) end: Vec2,
+    pub(super) distance: f32,
+    pub(super) extension: Option<(Vec2, Vec2)>,
+}
+
+/// 计算选中控件 `source` 相对参考目标 `target`（父容器或悬停兄弟控件）的间距红线。
+pub(super) fn compute_distance_measurements(source: Rect, target: Rect) -> Vec<DistanceGuide> {
+    const EPS: f32 = 0.5;
+    let mut guides = Vec::new();
+    let contains_source = target.min.x <= source.min.x + EPS
+        && target.max.x >= source.max.x - EPS
+        && target.min.y <= source.min.y + EPS
+        && target.max.y >= source.max.y - EPS;
+    let scx = (source.min.x + source.max.x) * 0.5;
+    let scy = (source.min.y + source.max.y) * 0.5;
+    if contains_source {
+        let left = source.min.x - target.min.x;
+        if left > EPS {
+            guides.push(DistanceGuide {
+                start: Vec2::new(target.min.x, scy),
+                end: Vec2::new(source.min.x, scy),
+                distance: left,
+                extension: None,
+            });
+        }
+        let right = target.max.x - source.max.x;
+        if right > EPS {
+            guides.push(DistanceGuide {
+                start: Vec2::new(source.max.x, scy),
+                end: Vec2::new(target.max.x, scy),
+                distance: right,
+                extension: None,
+            });
+        }
+        let top = source.min.y - target.min.y;
+        if top > EPS {
+            guides.push(DistanceGuide {
+                start: Vec2::new(scx, target.min.y),
+                end: Vec2::new(scx, source.min.y),
+                distance: top,
+                extension: None,
+            });
+        }
+        let bottom = target.max.y - source.max.y;
+        if bottom > EPS {
+            guides.push(DistanceGuide {
+                start: Vec2::new(scx, source.max.y),
+                end: Vec2::new(scx, target.max.y),
+                distance: bottom,
+                extension: None,
+            });
+        }
+        return guides;
+    }
+    // 兄弟/分离控件：水平间距
+    let overlap_y_min = source.min.y.max(target.min.y);
+    let overlap_y_max = source.max.y.min(target.max.y);
+    let has_y_overlap = overlap_y_max >= overlap_y_min;
+    let measure_y = if has_y_overlap {
+        (overlap_y_min + overlap_y_max) * 0.5
+    } else {
+        scy
+    };
+    if source.max.x < target.min.x - EPS {
+        let ext = (!has_y_overlap).then(|| {
+            let ty = if measure_y < target.min.y {
+                target.min.y
+            } else {
+                target.max.y
+            };
+            (Vec2::new(target.min.x, measure_y), Vec2::new(target.min.x, ty))
+        });
+        guides.push(DistanceGuide {
+            start: Vec2::new(source.max.x, measure_y),
+            end: Vec2::new(target.min.x, measure_y),
+            distance: target.min.x - source.max.x,
+            extension: ext,
+        });
+    } else if target.max.x < source.min.x - EPS {
+        let ext = (!has_y_overlap).then(|| {
+            let ty = if measure_y < target.min.y {
+                target.min.y
+            } else {
+                target.max.y
+            };
+            (Vec2::new(target.max.x, measure_y), Vec2::new(target.max.x, ty))
+        });
+        guides.push(DistanceGuide {
+            start: Vec2::new(target.max.x, measure_y),
+            end: Vec2::new(source.min.x, measure_y),
+            distance: source.min.x - target.max.x,
+            extension: ext,
+        });
+    }
+    // 垂直间距
+    let overlap_x_min = source.min.x.max(target.min.x);
+    let overlap_x_max = source.max.x.min(target.max.x);
+    let has_x_overlap = overlap_x_max >= overlap_x_min;
+    let measure_x = if has_x_overlap {
+        (overlap_x_min + overlap_x_max) * 0.5
+    } else {
+        scx
+    };
+    if source.max.y < target.min.y - EPS {
+        let ext = (!has_x_overlap).then(|| {
+            let tx = if measure_x < target.min.x {
+                target.min.x
+            } else {
+                target.max.x
+            };
+            (Vec2::new(measure_x, target.min.y), Vec2::new(tx, target.min.y))
+        });
+        guides.push(DistanceGuide {
+            start: Vec2::new(measure_x, source.max.y),
+            end: Vec2::new(measure_x, target.min.y),
+            distance: target.min.y - source.max.y,
+            extension: ext,
+        });
+    } else if target.max.y < source.min.y - EPS {
+        let ext = (!has_x_overlap).then(|| {
+            let tx = if measure_x < target.min.x {
+                target.min.x
+            } else {
+                target.max.x
+            };
+            (Vec2::new(measure_x, target.max.y), Vec2::new(tx, target.max.y))
+        });
+        guides.push(DistanceGuide {
+            start: Vec2::new(measure_x, target.max.y),
+            end: Vec2::new(measure_x, source.min.y),
+            distance: source.min.y - target.max.y,
+            extension: ext,
+        });
+    }
+    guides
+}
+
 pub(super) fn rects_intersect(a: Rect, b: Rect) -> bool {
     a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
 }
@@ -555,6 +695,9 @@ impl AuthorView {
             hovered_resize_handle: None,
             hovered_align_op: None,
             hovered_zoom_button: None,
+            space_pan_held: false,
+            pan_drag: None,
+            alt_measure_held: false,
             guides: Vec::new(),
             scroll: 0.,
             keyboard_row: 0,
@@ -1335,6 +1478,110 @@ impl AuthorView {
                 Color32::from_rgb(198, 208, 222)
             };
             r.draw_text(text_pos, label, text_color, font_size, None);
+        }
+        r.pop_clip();
+    }
+
+    /// 解析当前 Alt 间距测量模式下的（选中控件包围盒, 目标参考包围盒）。
+    pub(super) fn distance_measure_pair(
+        &self,
+        s: &State,
+        g: &PreviewGeometry,
+    ) -> Option<(Rect, Rect)> {
+        if !self.alt_measure_held
+            || !matches!(self.kind, Kind::Canvas)
+            || s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Design
+            || self.drag.is_some()
+            || self.pan_drag.is_some()
+            || self.context_menu.is_some()
+            || self.marquee.as_ref().is_some_and(|m| m.active)
+            || s.selected_nodes.len() != 1
+        {
+            return None;
+        }
+        let doc = s.document.as_ref()?;
+        let selected = s.selected.filter(|&id| id != doc.root)?;
+        let source = g.nodes.get(&selected).filter(|n| n.visible)?.actual_bounds;
+        let hovered = self
+            .layout_hover_point
+            .filter(|pt| canvas_content_contains(self.bounds, *pt))
+            .and_then(|pt| Self::hit_preview(doc, g, doc.root, self.point(pt, s)))
+            .map(|n| n.node)
+            .filter(|&id| id != selected);
+        let target_id = hovered.or_else(|| doc.parent_of(selected))?;
+        let target = g.nodes.get(&target_id).filter(|n| n.visible)?.actual_bounds;
+        Some((source, target))
+    }
+
+    pub(super) fn render_distance_measurements(
+        &self,
+        r: &mut Renderer,
+        s: &State,
+        g: &PreviewGeometry,
+    ) {
+        let Some((source, target)) = self.distance_measure_pair(s, g) else {
+            return;
+        };
+        let guides = compute_distance_measurements(source, target);
+        if guides.is_empty() {
+            return;
+        }
+        let viewport = self.bounds;
+        let content_clip = Rect::from_min_max(
+            viewport.min + canvas_ruler_offset(s.mode),
+            viewport.max,
+        );
+        let to_screen = |pt: Vec2| viewport.min + s.pan + pt * s.zoom;
+        let line_color = Color32::from_rgb(255, 84, 118);
+        let ext_color = Color32::from_rgb(255, 84, 118).with_alpha(120);
+        r.push_clip(content_clip);
+        // 高亮目标参考轮廓
+        let target_screen = Rect::from_min_max(to_screen(target.min), to_screen(target.max));
+        Self::draw_dashed_rect(r, target_screen, line_color.with_alpha(165));
+        for guide in guides {
+            let s0 = to_screen(guide.start);
+            let s1 = to_screen(guide.end);
+            if let Some((e0, e1)) = guide.extension {
+                Self::draw_dashed_segment(r, to_screen(e0), to_screen(e1), ext_color);
+            }
+            r.draw_polyline_aa(&[s0, s1], StrokeStyle::new(line_color, 1.0));
+            // 两端垂直短刻度（T-cap）
+            let horizontal = (s1.y - s0.y).abs() < (s1.x - s0.x).abs();
+            let cap = if horizontal {
+                Vec2::new(0.0, 3.5)
+            } else {
+                Vec2::new(3.5, 0.0)
+            };
+            r.draw_polyline_aa(&[s0 - cap, s0 + cap], StrokeStyle::new(line_color, 1.0));
+            r.draw_polyline_aa(&[s1 - cap, s1 + cap], StrokeStyle::new(line_color, 1.0));
+            // 中点像素距离胶囊
+            let label = format!("{:.0}", guide.distance.round());
+            let layout = r.layout_text_with_font(
+                &label,
+                10.0,
+                Vec2::ZERO,
+                None,
+                eui::FontId::default(),
+            );
+            let pill_w = layout.bounds.width().max(14.0) + 8.0;
+            let pill_h = 16.0;
+            let mid = (s0 + s1) * 0.5;
+            let pill_min = Vec2::new(
+                (mid.x - pill_w * 0.5).round(),
+                (mid.y - pill_h * 0.5).round(),
+            );
+            let pill = Rect::from_min_max(pill_min, pill_min + Vec2::new(pill_w, pill_h));
+            r.draw_rect(
+                pill,
+                Some(Color32::from_rgb(28, 22, 30).with_alpha(236)),
+                Some(StrokeStyle::new(line_color.with_alpha(220), 1.0)),
+            );
+            let text_pos = Vec2::new(
+                (pill.min.x + (pill.width() - layout.bounds.width()) * 0.5).round(),
+                (pill.min.y + (pill.height() - layout.bounds.height()) * 0.5).round(),
+            );
+            r.draw_text(text_pos, &label, Color32::from_rgb(255, 228, 234), 10.0, None);
         }
         r.pop_clip();
     }

@@ -4016,3 +4016,191 @@ fn design_canvas_zoom_keyboard_shortcuts_zoom_fit_and_reset() {
     send_key(&mut scene, "=", true, false);
     assert!((views.zoom_factor() - 1.0).abs() < 1e-4);
 }
+
+#[test]
+fn design_canvas_space_hand_tool_pans_without_changing_selection() {
+    let (views, mut scene, first) = canvas_fixture();
+    views.set_selection(Some(first));
+    views.drain_actions();
+
+    let size = Vec2::new(600., 400.);
+    scene.update(size, UiInput::default());
+    // 点击画布获取焦点
+    scene.update(size, pointer(Vec2::new(50., 50.), true, false));
+    scene.update(size, pointer(Vec2::new(50., 50.), false, true));
+    views.set_selection(Some(first));
+    views.drain_actions();
+
+    let initial_pan = views.state.borrow().pan;
+
+    // 按住空格键进入抓手平移态
+    let hold = scene.update_with_event(
+        size,
+        UiInput::default(),
+        eui::UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: true,
+            repeat: false,
+            modifiers: eui::UiModifiers::default(),
+        },
+    );
+    assert_eq!(hold.cursor_icon, Some(eui::CursorIcon::Grabbing));
+
+    // 左键拖拽平移画布
+    scene.update(size, pointer(Vec2::new(200., 180.), true, false));
+    scene.update(size, pointer(Vec2::new(260., 210.), false, false));
+    scene.update(size, pointer(Vec2::new(260., 210.), false, true));
+
+    let after_pan = views.state.borrow().pan;
+    assert!((after_pan.x - (initial_pan.x + 60.)).abs() < 1e-3);
+    assert!((after_pan.y - (initial_pan.y + 30.)).abs() < 1e-3);
+    assert_eq!(views.state.borrow().selected, Some(first));
+    assert!(views.drain_actions().is_empty());
+
+    // 松开空格键恢复默认光标
+    let release = scene.update_with_event(
+        size,
+        UiInput::default(),
+        eui::UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: false,
+            repeat: false,
+            modifiers: eui::UiModifiers::default(),
+        },
+    );
+    assert_eq!(release.cursor_icon, Some(eui::CursorIcon::Default));
+}
+
+#[test]
+fn design_canvas_alt_distance_measurements_between_parent_and_siblings() {
+    use ui_editor::layout_document::UiLayoutNode;
+
+    // 1. 纯几何计算：父子包含关系产生四周边距
+    let parent_rect = Rect::from_min_max(Vec2::new(0., 0.), Vec2::new(400., 300.));
+    let child_rect = Rect::from_min_max(Vec2::new(40., 20.), Vec2::new(140., 80.));
+    let margins = compute_distance_measurements(child_rect, parent_rect);
+    assert_eq!(margins.len(), 4);
+    assert!((margins[0].distance - 40.).abs() < 1e-3); // left
+    assert!((margins[1].distance - 260.).abs() < 1e-3); // right
+    assert!((margins[2].distance - 20.).abs() < 1e-3); // top
+    assert!((margins[3].distance - 220.).abs() < 1e-3); // bottom
+
+    // 2. 纯几何计算：无垂直重叠的分离兄弟控件产生水平+垂直间距与延长辅助线
+    let sib_rect = Rect::from_min_max(Vec2::new(200., 120.), Vec2::new(300., 160.));
+    let gaps = compute_distance_measurements(child_rect, sib_rect);
+    assert_eq!(gaps.len(), 2);
+    assert!((gaps[0].distance - 60.).abs() < 1e-3); // horizontal gap: 200 - 140
+    assert!(gaps[0].extension.is_some());
+    assert!((gaps[1].distance - 40.).abs() < 1e-3); // vertical gap: 120 - 80
+    assert!(gaps[1].extension.is_some());
+
+    // 3. 画布交互：选中 first 并按住 Alt 悬停 second / 空白处
+    let (views, mut scene, first) = canvas_fixture();
+    let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let second_node = UiLayoutNode::new("Button");
+    let second = second_node.id;
+    doc.add_node(
+        doc.root,
+        1,
+        second_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 180.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 60.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    views.set_document(Some(Arc::new(doc)), 8);
+    views.set_selection(Some(first));
+    let size = Vec2::new(700., 500.);
+    scene.update(size, UiInput::default());
+
+    // 按住 Alt 悬停在 second 上（screen ≈ 204..304, 84..124）
+    let alt_hover = scene.update(
+        size,
+        UiInput {
+            pointer: Some(eui::PointerState {
+                position: Vec2::new(230., 100.),
+                pressed: false,
+                released: false,
+            }),
+            modifiers: eui::UiModifiers {
+                alt: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    assert_eq!(alt_hover.timings.layout_passes, 0);
+    {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let state = views.state.borrow();
+        let g = state.preview.as_ref().unwrap().geometry().unwrap();
+        let (src, tgt) = view
+            .distance_measure_pair(&state, g)
+            .expect("按住 Alt 悬停兄弟控件时应返回测量对");
+        assert_eq!(src, g.nodes.get(&first).unwrap().actual_bounds);
+        assert_eq!(tgt, g.nodes.get(&second).unwrap().actual_bounds);
+    }
+
+    // 按住 Alt 悬停在选中控件自身上时，回退测量其到父容器的边距
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(eui::PointerState {
+                position: Vec2::new(60., 40.),
+                pressed: false,
+                released: false,
+            }),
+            modifiers: eui::UiModifiers {
+                alt: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let state = views.state.borrow();
+        let g = state.preview.as_ref().unwrap().geometry().unwrap();
+        let root = state.document.as_ref().unwrap().root;
+        let (src, tgt) = view
+            .distance_measure_pair(&state, g)
+            .expect("悬停自身时应回退测量相对父容器的边距");
+        assert_eq!(src, g.nodes.get(&first).unwrap().actual_bounds);
+        assert_eq!(tgt, g.nodes.get(&root).unwrap().actual_bounds);
+    }
+
+    // 松开 Alt 后隐藏测量红线
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(eui::PointerState {
+                position: Vec2::new(230., 100.),
+                pressed: false,
+                released: false,
+            }),
+            modifiers: eui::UiModifiers::default(),
+            ..Default::default()
+        },
+    );
+    {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let state = views.state.borrow();
+        let g = state.preview.as_ref().unwrap().geometry().unwrap();
+        assert!(view.distance_measure_pair(&state, g).is_none());
+    }
+}

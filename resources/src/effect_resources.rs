@@ -21,8 +21,37 @@ pub fn validate<'a>(
     let mut texture_bytes = 0u64;
     let mut unique = BTreeSet::new();
     for r in &effect.resources {
+        match &r.source {
+            EffectResourceSource::Builtin { builtin } => {
+                if r.kind != ResourceKind::Texture || !is_builtin_texture(builtin) {
+                    return Err(invalid("unknown builtin FX texture"));
+                }
+                texture_bytes = texture_bytes
+                    .checked_add(
+                        BUILTIN_TEXTURE_SIZE as u64 * BUILTIN_TEXTURE_SIZE as u64 * 4,
+                    )
+                    .ok_or_else(|| invalid("FX texture budget overflow"))?;
+                for output in effect
+                    .emitters
+                    .iter()
+                    .map(|e| &e.output)
+                    .chain(effect.surfaces.iter().map(|s| &s.output))
+                    .filter(|o| o.texture == r.id)
+                {
+                    if let Some(f) = output.flipbook {
+                        f.validate_dimensions(BUILTIN_TEXTURE_SIZE, BUILTIN_TEXTURE_SIZE)
+                            .map_err(|e| invalid(&e.to_string()))?;
+                    }
+                }
+                continue;
+            }
+            EffectResourceSource::Alias { .. } => {
+                return Err(invalid("unresolved FX resource alias"));
+            }
+            EffectResourceSource::Asset(_) => {}
+        }
         let EffectResourceSource::Asset(reference) = r.source else {
-            return Err(invalid("unresolved FX resource alias"));
+            unreachable!();
         };
         match r.kind {
             ResourceKind::Texture => {

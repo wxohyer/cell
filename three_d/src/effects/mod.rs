@@ -2,6 +2,7 @@
 mod builtin_textures;
 mod evaluate;
 mod fire;
+pub mod history;
 mod json;
 pub mod ops;
 pub use json::validate_json;
@@ -13,6 +14,7 @@ use crate::asset::{AssetRef, LocalId};
 pub use builtin_textures::*;
 pub use evaluate::*;
 pub use fire::*;
+pub use history::{EffectAssetDiff, ParticleDraftHistory, diff_effect_assets};
 use serde::{Deserialize, Serialize};
 pub use volume::*;
 

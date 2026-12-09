@@ -624,4 +624,56 @@ mod tests {
             Some(ParticleTimelineAction::Select(ParticleSelection::Emitter(0)))
         );
     }
+
+    #[test]
+    fn particle_inspector_local_undo_redo_and_diff_summary() {
+        let (mut ui, mut inspector, author, lease) = inspector_fixture();
+        inspector.sync(
+            &mut ui,
+            Some(EffectAuthorFrame {
+                project: author.project,
+                asset: author.asset,
+                project_revision: author.project_revision,
+                lease,
+                author: Some(&author),
+                writable: true,
+                pending: false,
+                unknown: false,
+                error: None,
+            }),
+        );
+        assert!(!inspector.can_undo());
+        assert!(!inspector.can_redo());
+        assert_eq!(inspector.diff_summary().as_deref(), Some("无变更"));
+
+        // Add emitter then add path
+        assert!(inspector.add_emitter(&mut ui));
+        assert!(inspector.add_path(&mut ui));
+        assert!(inspector.can_undo());
+        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert_eq!(inspector.draft().unwrap().paths.len(), 1);
+        assert_eq!(
+            inspector.diff_summary().as_deref(),
+            Some("发射器 +1 · 路径 +1")
+        );
+
+        // Undo path -> back to 0 paths, still dirty
+        assert!(inspector.undo(&mut ui));
+        assert!(inspector.draft().unwrap().paths.is_empty());
+        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert!(inspector.can_redo());
+        assert_eq!(inspector.diff_summary().as_deref(), Some("发射器 +1"));
+
+        // Undo emitter -> back to baseline, no longer dirty
+        assert!(inspector.undo(&mut ui));
+        assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+        assert!(!inspector.has_unconfirmed_draft());
+        assert!(!inspector.can_undo());
+        assert_eq!(inspector.diff_summary().as_deref(), Some("无变更"));
+
+        // Redo emitter -> restored cleanly
+        assert!(inspector.redo(&mut ui));
+        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert!(inspector.has_unconfirmed_draft());
+    }
 }

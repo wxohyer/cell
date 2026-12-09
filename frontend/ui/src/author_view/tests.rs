@@ -3491,3 +3491,199 @@ fn canvas_marquee_selects_intersecting_children_supports_shift_additive_and_pain
     expected_two.sort();
     assert_eq!(views.state.borrow().selected_nodes, expected_two);
 }
+
+#[test]
+fn canvas_multi_selection_align_distribute_and_floating_bar_interaction() {
+    use ui_editor::layout_document::UiLayoutNode;
+
+    let (views, mut scene, first) = canvas_fixture();
+    let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    // first: (0, 0), 100x40
+    // second: (120, 60), 80x40
+    // third: (360, 180), 100x40
+    let second_node = UiLayoutNode::new("Button");
+    let second = second_node.id;
+    doc.add_node(
+        doc.root,
+        1,
+        second_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(80.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 120.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 60.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    let third_node = UiLayoutNode::new("Button");
+    let third = third_node.id;
+    doc.add_node(
+        doc.root,
+        2,
+        third_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 360.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 180.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    views.set_document(Some(Arc::new(doc)), 8);
+    let size = Vec2::new(700., 500.);
+    scene.update(size, Default::default());
+
+    // 1. 单选时对齐不可用，悬浮栏不显示
+    views.set_selection(Some(first));
+    assert!(!views.align_selection(UiAlignOp::Left));
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .alignment_bar_layout(&views.state.borrow())
+            .is_none()
+    );
+
+    // 2. 选中 2 个控件时支持对齐，不支持分布，悬浮栏显示 6 个对齐按钮
+    views.set_selections(Some(first), vec![first, second]);
+    assert!(!views.align_selection(UiAlignOp::DistributeH));
+    {
+        let (_, buttons) = scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .alignment_bar_layout(&views.state.borrow())
+            .unwrap();
+        assert_eq!(buttons.len(), 6);
+    }
+
+    // 3. 选中 3 个控件时支持分布，悬浮栏显示 8 个按钮
+    views.set_selections(Some(first), vec![first, second, third]);
+    let (_, buttons) = scene
+        .root()
+        .as_any()
+        .downcast_ref::<AuthorView>()
+        .unwrap()
+        .alignment_bar_layout(&views.state.borrow())
+        .unwrap();
+    assert_eq!(buttons.len(), 8);
+
+    // 验证水平等距分布：span = 460 - 0 = 460, total_w = 100 + 80 + 100 = 280, gap = 90
+    // 期望 middle(second) x = 100 + 90 = 190
+    assert!(views.align_selection(UiAlignOp::DistributeH));
+    let actions = views.drain_actions();
+    let [UiAuthorAction::SetSlots { edits, revision: 8, generation: Some(_) }] = actions.as_slice() else {
+        panic!("expected single atomic SetSlots: {actions:?}");
+    };
+    let second_edit = edits.iter().find(|(id, _)| *id == second).unwrap().1;
+    assert!(matches!(
+        second_edit,
+        StoredSlot::Anchor {
+            x: StoredAnchorAxis::Point { offset, .. },
+            y: StoredAnchorAxis::Point { offset: 60.0, .. },
+            ..
+        } if (offset - 190.0).abs() < 0.01
+    ));
+
+    // 验证垂直等距分布：span = 220 - 0 = 220, total_h = 120, gap = 50 -> second y = 40 + 50 = 90
+    assert!(views.align_selection(UiAlignOp::DistributeV));
+    let actions = views.drain_actions();
+    let [UiAuthorAction::SetSlots { edits, .. }] = actions.as_slice() else {
+        panic!("expected single atomic SetSlots: {actions:?}");
+    };
+    let second_edit = edits.iter().find(|(id, _)| *id == second).unwrap().1;
+    assert!(matches!(
+        second_edit,
+        StoredSlot::Anchor {
+            x: StoredAnchorAxis::Point { offset: 120.0, .. },
+            y: StoredAnchorAxis::Point { offset, .. },
+            ..
+        } if (offset - 90.0).abs() < 0.01
+    ));
+
+    // 4. 悬停并点击悬浮工具条上的「右对齐」按钮：
+    //    悬停仅触发纯重绘（0 布局失效）与 Pointer 光标；点击不取消多选并产出 SetSlots
+    scene.update(size, Default::default());
+    let right_btn = buttons
+        .iter()
+        .find(|(op, _)| *op == UiAlignOp::Right)
+        .unwrap()
+        .1;
+    let btn_center = (right_btn.min + right_btn.max) * 0.5;
+    let hover_frame = scene.update(
+        size,
+        UiInput {
+            pointer: Some(eui::PointerState {
+                position: btn_center,
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        },
+    );
+    assert_eq!(hover_frame.timings.layout_passes, 0);
+    assert!(hover_frame.mesh_changed);
+    assert_eq!(hover_frame.cursor_icon, Some(eui::CursorIcon::Pointer));
+    assert_eq!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .hovered_align_op,
+        Some(UiAlignOp::Right)
+    );
+
+    scene.update(size, pointer(btn_center, true, false));
+    scene.update(size, pointer(btn_center, false, true));
+    // 多选保持不变
+    assert_eq!(views.state.borrow().selected_nodes.len(), 3);
+    // 右对齐目标 max_x = 460 -> first (w=100) x=360, second (w=80) x=380, third (w=100) x=360
+    let actions = views.drain_actions();
+    let [UiAuthorAction::SetSlots { edits, .. }] = actions.as_slice() else {
+        panic!("expected single atomic SetSlots from floating bar click: {actions:?}");
+    };
+    let first_edit = edits.iter().find(|(id, _)| *id == first).unwrap().1;
+    let second_edit = edits.iter().find(|(id, _)| *id == second).unwrap().1;
+    assert!(matches!(
+        first_edit,
+        StoredSlot::Anchor {
+            x: StoredAnchorAxis::Point { offset, .. },
+            ..
+        } if (offset - 360.0).abs() < 0.01
+    ));
+    assert!(matches!(
+        second_edit,
+        StoredSlot::Anchor {
+            x: StoredAnchorAxis::Point { offset, .. },
+            ..
+        } if (offset - 380.0).abs() < 0.01
+    ));
+}

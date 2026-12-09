@@ -190,6 +190,44 @@ pub enum UiAuthorToolbarAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 多选控件的对齐与等距分布操作，执行后统一产出单笔原子 `UiAuthorAction::SetSlots`。
+pub enum UiAlignOp {
+    Left,
+    CenterH,
+    Right,
+    Top,
+    CenterV,
+    Bottom,
+    DistributeH,
+    DistributeV,
+}
+
+impl UiAlignOp {
+    pub const ALIGN_OPS: [Self; 6] = [
+        Self::Left,
+        Self::CenterH,
+        Self::Right,
+        Self::Top,
+        Self::CenterV,
+        Self::Bottom,
+    ];
+    pub const DISTRIBUTE_OPS: [Self; 2] = [Self::DistributeH, Self::DistributeV];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "左对齐",
+            Self::CenterH => "水平居中",
+            Self::Right => "右对齐",
+            Self::Top => "顶对齐",
+            Self::CenterV => "垂直居中",
+            Self::Bottom => "底对齐",
+            Self::DistributeH => "水平等距分布",
+            Self::DistributeV => "垂直等距分布",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiCanvasSizeMode {
     Fullscreen,
     Fixed { width: u32, height: u32 },
@@ -512,6 +550,7 @@ struct AuthorView {
     local_dirty: bool,
     layout_hover_point: Option<Vec2>,
     hovered_resize_handle: Option<ResizeHandle>,
+    hovered_align_op: Option<UiAlignOp>,
     guides: Vec<AlignmentGuide>,
 }
 

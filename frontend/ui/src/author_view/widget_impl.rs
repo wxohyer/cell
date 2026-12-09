@@ -437,6 +437,7 @@ impl Widget for AuthorView {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
                 }
                 if design_mode {
+                    self.render_alignment_bar(r, &s);
                     self.render_canvas_rulers(r, &s);
                 }
                 if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
@@ -468,6 +469,7 @@ impl Widget for AuthorView {
         let local_before = (
             self.scroll,
             self.hovered_resize_handle,
+            self.hovered_align_op,
             self.guides.clone(),
             self.marquee.clone(),
             self.drag
@@ -487,6 +489,7 @@ impl Widget for AuthorView {
         let local_after = (
             self.scroll,
             self.hovered_resize_handle,
+            self.hovered_align_op,
             self.guides.clone(),
             self.marquee.clone(),
             self.drag

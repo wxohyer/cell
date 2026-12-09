@@ -549,6 +549,7 @@ impl AuthorView {
             local_dirty: true,
             layout_hover_point: None,
             hovered_resize_handle: None,
+            hovered_align_op: None,
             guides: Vec::new(),
             scroll: 0.,
             keyboard_row: 0,
@@ -984,5 +985,250 @@ impl AuthorView {
         self.transient = None;
         self.transient_revision = None;
         self.guides.clear();
+    }
+
+    /// 多选（≥2 个自由定位控件）时在设计画布顶部居中显示的悬浮对齐/分布工具条布局。
+    pub(super) fn alignment_bar_layout(
+        &self,
+        s: &State,
+    ) -> Option<(Rect, Vec<(UiAlignOp, Rect)>)> {
+        if !matches!(self.kind, Kind::Canvas)
+            || s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Design
+            || s.read_only
+            || s.busy
+            || self.drag.is_some()
+            || self.marquee.as_ref().is_some_and(|m| m.active)
+        {
+            return None;
+        }
+        let geometry = s.preview.as_ref().and_then(|p| p.geometry())?;
+        let movable_count = selected_move_roots(s)
+            .into_iter()
+            .filter(|(id, slot)| {
+                matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. })
+                    && geometry.nodes.get(id).is_some_and(|n| n.visible)
+            })
+            .count();
+        if movable_count < 2 {
+            return None;
+        }
+        let show_distribute = movable_count >= 3;
+        let btn_w = 24.0;
+        let btn_h = 22.0;
+        let gap = 2.0;
+        let pad_x = 5.0;
+        let pad_y = 3.0;
+        let sep_w = 7.0;
+        let mut total_w = pad_x * 2.0
+            + (UiAlignOp::ALIGN_OPS.len() as f32) * btn_w
+            + ((UiAlignOp::ALIGN_OPS.len() - 1) as f32) * gap
+            + sep_w;
+        if show_distribute {
+            total_w += sep_w
+                + (UiAlignOp::DISTRIBUTE_OPS.len() as f32) * btn_w
+                + ((UiAlignOp::DISTRIBUTE_OPS.len() - 1) as f32) * gap;
+        }
+        let bar_h = btn_h + pad_y * 2.0;
+        let content_min_x = self.bounds.min.x + CANVAS_RULER_SIZE;
+        let content_w = (self.bounds.max.x - content_min_x).max(0.0);
+        if content_w < total_w + 8.0 || self.bounds.height() < CANVAS_RULER_SIZE + bar_h + 16.0 {
+            return None;
+        }
+        let bar_min = Vec2::new(
+            (content_min_x + (content_w - total_w) * 0.5).round(),
+            (self.bounds.min.y + CANVAS_RULER_SIZE + 8.0).round(),
+        );
+        let bar_rect = Rect::from_min_max(bar_min, bar_min + Vec2::new(total_w, bar_h));
+        let mut buttons = Vec::with_capacity(if show_distribute { 8 } else { 6 });
+        let mut x = bar_min.x + pad_x;
+        let y = bar_min.y + pad_y;
+        for (i, op) in UiAlignOp::ALIGN_OPS.iter().copied().enumerate() {
+            if i == 3 {
+                x += sep_w;
+            } else if i > 0 {
+                x += gap;
+            }
+            buttons.push((
+                op,
+                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + btn_w, y + btn_h)),
+            ));
+            x += btn_w;
+        }
+        if show_distribute {
+            x += sep_w;
+            for (i, op) in UiAlignOp::DISTRIBUTE_OPS.iter().copied().enumerate() {
+                if i > 0 {
+                    x += gap;
+                }
+                buttons.push((
+                    op,
+                    Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + btn_w, y + btn_h)),
+                ));
+                x += btn_w;
+            }
+        }
+        Some((bar_rect, buttons))
+    }
+
+    pub(super) fn hit_alignment_bar(&self, s: &State, screen_point: Vec2) -> Option<UiAlignOp> {
+        let (bar_rect, buttons) = self.alignment_bar_layout(s)?;
+        if screen_point.x < bar_rect.min.x
+            || screen_point.x > bar_rect.max.x
+            || screen_point.y < bar_rect.min.y
+            || screen_point.y > bar_rect.max.y
+        {
+            return None;
+        }
+        buttons.into_iter().find_map(|(op, rect)| {
+            (screen_point.x >= rect.min.x
+                && screen_point.x <= rect.max.x
+                && screen_point.y >= rect.min.y
+                && screen_point.y <= rect.max.y)
+                .then_some(op)
+        })
+    }
+
+    pub(super) fn render_alignment_bar(&self, r: &mut Renderer, s: &State) {
+        let Some((bar_rect, buttons)) = self.alignment_bar_layout(s) else {
+            return;
+        };
+        let content_clip = Rect::from_min_max(
+            self.bounds.min + canvas_ruler_offset(s.mode),
+            self.bounds.max,
+        );
+        r.push_clip(content_clip);
+        r.draw_rect(
+            bar_rect,
+            Some(Color32::from_rgb(28, 33, 42).with_alpha(238)),
+            Some(StrokeStyle::new(
+                Color32::from_rgb(86, 102, 126).with_alpha(190),
+                1.0,
+            )),
+        );
+        let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(160);
+        for &(op, rect) in &buttons {
+            if matches!(op, UiAlignOp::Top | UiAlignOp::DistributeH) {
+                let sep_x = rect.min.x - 4.0;
+                r.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(sep_x, bar_rect.min.y + 6.0),
+                        Vec2::new(sep_x + 1.0, bar_rect.max.y - 6.0),
+                    ),
+                    Some(sep_color),
+                    None,
+                );
+            }
+            let hovered = self.hovered_align_op == Some(op);
+            if hovered {
+                r.draw_rect(
+                    rect,
+                    Some(Color32::from_rgb(86, 157, 255).with_alpha(64)),
+                    Some(StrokeStyle::new(
+                        Color32::from_rgb(86, 157, 255).with_alpha(190),
+                        1.0,
+                    )),
+                );
+            }
+            let icon_color = if hovered {
+                Color32::from_rgb(238, 244, 255)
+            } else {
+                Color32::from_rgb(190, 200, 214)
+            };
+            draw_align_op_glyph(r, op, rect, icon_color);
+        }
+        if let Some(hovered_op) = self.hovered_align_op
+            && let Some((_, btn_rect)) = buttons.iter().find(|(op, _)| *op == hovered_op)
+        {
+            let label = hovered_op.label();
+            let layout = r.layout_text_with_font(
+                label,
+                11.0,
+                Vec2::ZERO,
+                None,
+                eui::FontId::default(),
+            );
+            let tip_w = layout.bounds.width().max(36.0) + 12.0;
+            let tip_h = 20.0;
+            let tip_x = ((btn_rect.min.x + btn_rect.max.x - tip_w) * 0.5).clamp(
+                content_clip.min.x + 4.0,
+                (content_clip.max.x - tip_w - 4.0).max(content_clip.min.x + 4.0),
+            );
+            let tip = Rect::from_min_max(
+                Vec2::new(tip_x, bar_rect.max.y + 4.0),
+                Vec2::new(tip_x + tip_w, bar_rect.max.y + 4.0 + tip_h),
+            );
+            r.draw_rect(
+                tip,
+                Some(Color32::from_rgb(24, 29, 38).with_alpha(240)),
+                Some(StrokeStyle::new(
+                    Color32::from_rgb(86, 157, 255).with_alpha(180),
+                    1.0,
+                )),
+            );
+            r.draw_text(
+                tip.min + Vec2::new(6.0, 4.0),
+                label,
+                Color32::from_rgb(232, 238, 248),
+                11.0,
+                None,
+            );
+        }
+        r.pop_clip();
+    }
+}
+
+fn draw_align_op_glyph(r: &mut Renderer, op: UiAlignOp, rect: Rect, color: Color32) {
+    let cx = ((rect.min.x + rect.max.x) * 0.5).round();
+    let cy = ((rect.min.y + rect.max.y) * 0.5).round();
+    let axis_color = color.with_alpha(190);
+    let mut bar = |x0: f32, y0: f32, w: f32, h: f32, c: Color32| {
+        r.draw_rect(
+            Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x0 + w, y0 + h)),
+            Some(c),
+            None,
+        );
+    };
+    match op {
+        UiAlignOp::Left => {
+            bar(cx - 6.0, cy - 6.0, 1.5, 12.0, axis_color);
+            bar(cx - 3.0, cy - 4.0, 8.0, 3.0, color);
+            bar(cx - 3.0, cy + 1.0, 5.0, 3.0, color);
+        }
+        UiAlignOp::CenterH => {
+            bar(cx - 0.5, cy - 6.0, 1.5, 12.0, axis_color);
+            bar(cx - 5.0, cy - 4.0, 10.0, 3.0, color);
+            bar(cx - 3.0, cy + 1.0, 6.0, 3.0, color);
+        }
+        UiAlignOp::Right => {
+            bar(cx + 4.5, cy - 6.0, 1.5, 12.0, axis_color);
+            bar(cx - 5.0, cy - 4.0, 8.0, 3.0, color);
+            bar(cx - 2.0, cy + 1.0, 5.0, 3.0, color);
+        }
+        UiAlignOp::Top => {
+            bar(cx - 6.0, cy - 6.0, 12.0, 1.5, axis_color);
+            bar(cx - 4.0, cy - 3.0, 3.0, 8.0, color);
+            bar(cx + 1.0, cy - 3.0, 3.0, 5.0, color);
+        }
+        UiAlignOp::CenterV => {
+            bar(cx - 6.0, cy - 0.5, 12.0, 1.5, axis_color);
+            bar(cx - 4.0, cy - 5.0, 3.0, 10.0, color);
+            bar(cx + 1.0, cy - 3.0, 3.0, 6.0, color);
+        }
+        UiAlignOp::Bottom => {
+            bar(cx - 6.0, cy + 4.5, 12.0, 1.5, axis_color);
+            bar(cx - 4.0, cy - 5.0, 3.0, 8.0, color);
+            bar(cx + 1.0, cy - 2.0, 3.0, 5.0, color);
+        }
+        UiAlignOp::DistributeH => {
+            bar(cx - 6.0, cy - 6.0, 1.5, 12.0, axis_color);
+            bar(cx + 4.5, cy - 6.0, 1.5, 12.0, axis_color);
+            bar(cx - 2.0, cy - 4.0, 4.0, 8.0, color);
+        }
+        UiAlignOp::DistributeV => {
+            bar(cx - 6.0, cy - 6.0, 12.0, 1.5, axis_color);
+            bar(cx - 6.0, cy + 4.5, 12.0, 1.5, axis_color);
+            bar(cx - 4.0, cy - 2.0, 8.0, 4.0, color);
+        }
     }
 }

@@ -18,8 +18,8 @@ pub mod inspector_schema;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
 pub mod author_view;
 pub use author_view::{
-    UiAuthorAction, UiAuthorInputActions, UiAuthorSurface, UiAuthorViews, UiBehaviorEvent,
-    UiEventHandlerIntent,
+    UiAlignOp, UiAuthorAction, UiAuthorInputActions, UiAuthorSurface, UiAuthorViews,
+    UiBehaviorEvent, UiEventHandlerIntent,
 };
 mod font_receipt;
 pub use font_receipt::UiFontReceipt;

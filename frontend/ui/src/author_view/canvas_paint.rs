@@ -63,6 +63,7 @@ impl AuthorView {
         if preview_event {
             self.layout_hover_point = None;
             self.hovered_resize_handle = None;
+            self.hovered_align_op = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
@@ -378,17 +379,29 @@ impl AuthorView {
                 ctx.request_paint();
             }
             if self.drag.is_none() {
-                let next_handle = point
-                    .and_then(|pos| self.hit_selected_resize_handle(&s, pos))
-                    .map(|(_, _, _, _, handle)| handle);
+                let next_align = point.and_then(|pos| self.hit_alignment_bar(&s, pos));
+                if self.hovered_align_op != next_align {
+                    self.hovered_align_op = next_align;
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
+                let next_handle = if next_align.is_some() {
+                    None
+                } else {
+                    point
+                        .and_then(|pos| self.hit_selected_resize_handle(&s, pos))
+                        .map(|(_, _, _, _, handle)| handle)
+                };
                 if self.hovered_resize_handle != next_handle {
                     self.hovered_resize_handle = next_handle;
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
-                ctx.set_cursor_icon(
-                    next_handle.map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon),
-                );
+                ctx.set_cursor_icon(if next_align.is_some() {
+                    eui::CursorIcon::Pointer
+                } else {
+                    next_handle.map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon)
+                });
             }
         }
         if pointer.phase == editor_input::PointerPhase::Cancel {
@@ -397,6 +410,7 @@ impl AuthorView {
                 s.set_inspector_draft(&[]);
             }
             self.hovered_resize_handle = None;
+            self.hovered_align_op = None;
             self.clear_transient();
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
@@ -442,6 +456,11 @@ impl AuthorView {
                 }
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
+                        if let Some(op) = self.hit_alignment_bar(&s, pointer.position) {
+                            apply_align_selection(&mut s, op);
+                            ctx.stop_propagation();
+                            return;
+                        }
                         let point = self.point(pointer.position, &s);
                         let no_modifiers = !pointer.modifiers.shift
                             && !pointer.modifiers.control

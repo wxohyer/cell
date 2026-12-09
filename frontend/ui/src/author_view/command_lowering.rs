@@ -52,6 +52,161 @@ pub(super) fn translated_slot(mut slot: StoredSlot, delta: Vec2) -> StoredSlot {
     }
     slot
 }
+
+/// 对当前多选的自由定位控件（Anchor / Canvas）执行对齐或等距分布，
+/// 统一产出单笔原子 `UiAuthorAction::SetSlots`。
+pub(super) fn apply_align_selection(s: &mut State, op: UiAlignOp) -> bool {
+    if s.surface != UiAuthorSurface::Layout
+        || s.mode != UiAuthorMode::Design
+        || s.read_only
+        || s.busy
+    {
+        return false;
+    }
+    let Some(geometry) = s.preview.as_ref().and_then(|p| p.geometry()) else {
+        return false;
+    };
+    if geometry.document_revision != s.revision {
+        return false;
+    }
+    let roots = selected_move_roots(s);
+    let mut items: Vec<(UiNodeId, StoredSlot, Rect)> = roots
+        .into_iter()
+        .filter(|(_, slot)| matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. }))
+        .filter_map(|(id, slot)| {
+            let node = geometry.nodes.get(&id).filter(|n| n.visible)?;
+            Some((id, slot, node.actual_bounds))
+        })
+        .collect();
+    let min_required = match op {
+        UiAlignOp::DistributeH | UiAlignOp::DistributeV => 3,
+        _ => 2,
+    };
+    if items.len() < min_required {
+        return false;
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (_, _, b) in &items {
+        min_x = min_x.min(b.min.x);
+        max_x = max_x.max(b.max.x);
+        min_y = min_y.min(b.min.y);
+        max_y = max_y.max(b.max.y);
+    }
+
+    let mut edits: Vec<(UiNodeId, StoredSlot)> = Vec::with_capacity(items.len());
+    let mut changed = false;
+
+    match op {
+        UiAlignOp::Left
+        | UiAlignOp::CenterH
+        | UiAlignOp::Right
+        | UiAlignOp::Top
+        | UiAlignOp::CenterV
+        | UiAlignOp::Bottom => {
+            let center_x = (min_x + max_x) * 0.5;
+            let center_y = (min_y + max_y) * 0.5;
+            for (id, slot, b) in items {
+                let delta = match op {
+                    UiAlignOp::Left => Vec2::new(min_x - b.min.x, 0.0),
+                    UiAlignOp::CenterH => {
+                        let target_min_x = (center_x - b.width() * 0.5).round();
+                        Vec2::new(target_min_x - b.min.x, 0.0)
+                    }
+                    UiAlignOp::Right => Vec2::new(max_x - b.max.x, 0.0),
+                    UiAlignOp::Top => Vec2::new(0.0, min_y - b.min.y),
+                    UiAlignOp::CenterV => {
+                        let target_min_y = (center_y - b.height() * 0.5).round();
+                        Vec2::new(0.0, target_min_y - b.min.y)
+                    }
+                    UiAlignOp::Bottom => Vec2::new(0.0, max_y - b.max.y),
+                    _ => unreachable!(),
+                };
+                let next = if delta.length_squared() > 1e-6 {
+                    changed = true;
+                    translated_slot(slot, delta)
+                } else {
+                    slot
+                };
+                edits.push((id, next));
+            }
+        }
+        UiAlignOp::DistributeH => {
+            items.sort_by(|a, b| {
+                a.2.min
+                    .x
+                    .total_cmp(&b.2.min.x)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            let total_w: f32 = items.iter().map(|(_, _, b)| b.width()).sum();
+            let span = items.last().unwrap().2.max.x - items.first().unwrap().2.min.x;
+            let gap = (span - total_w) / (items.len() - 1) as f32;
+            let mut cursor = items[0].2.min.x;
+            let last_idx = items.len() - 1;
+            for (index, (id, slot, b)) in items.into_iter().enumerate() {
+                let next = if index == 0 || index == last_idx {
+                    slot
+                } else {
+                    let target_x = cursor.round();
+                    let dx = target_x - b.min.x;
+                    if dx.abs() > 1e-3 {
+                        changed = true;
+                        translated_slot(slot, Vec2::new(dx, 0.0))
+                    } else {
+                        slot
+                    }
+                };
+                cursor += b.width() + gap;
+                edits.push((id, next));
+            }
+        }
+        UiAlignOp::DistributeV => {
+            items.sort_by(|a, b| {
+                a.2.min
+                    .y
+                    .total_cmp(&b.2.min.y)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            let total_h: f32 = items.iter().map(|(_, _, b)| b.height()).sum();
+            let span = items.last().unwrap().2.max.y - items.first().unwrap().2.min.y;
+            let gap = (span - total_h) / (items.len() - 1) as f32;
+            let mut cursor = items[0].2.min.y;
+            let last_idx = items.len() - 1;
+            for (index, (id, slot, b)) in items.into_iter().enumerate() {
+                let next = if index == 0 || index == last_idx {
+                    slot
+                } else {
+                    let target_y = cursor.round();
+                    let dy = target_y - b.min.y;
+                    if dy.abs() > 1e-3 {
+                        changed = true;
+                        translated_slot(slot, Vec2::new(0.0, dy))
+                    } else {
+                        slot
+                    }
+                };
+                cursor += b.height() + gap;
+                edits.push((id, next));
+            }
+        }
+    }
+
+    if !changed || !edits.iter().all(|(_, slot)| slot.to_eui().is_ok()) {
+        return false;
+    }
+    let revision = s.revision;
+    let generation = Some(geometry.generation);
+    s.actions.push(UiAuthorAction::SetSlots {
+        edits,
+        revision,
+        generation,
+    });
+    s.epoch = s.epoch.wrapping_add(1);
+    true
+}
 pub(super) fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
     if state.mode != mode {
         state.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);

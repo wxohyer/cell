@@ -196,6 +196,12 @@ impl UiAuthorViews {
         set_viewport_mode(&mut state, mode)
     }
 
+    /// 对当前多选控件执行对齐或等距分布，产出单笔原子 `UiAuthorAction::SetSlots`。
+    pub fn align_selection(&self, op: UiAlignOp) -> bool {
+        let mut state = self.state.borrow_mut();
+        apply_align_selection(&mut state, op)
+    }
+
     pub fn zoom_factor(&self) -> f32 {
         self.state.borrow().zoom
     }

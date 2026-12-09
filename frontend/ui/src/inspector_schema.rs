@@ -906,6 +906,39 @@ fn build_attribute_definitions() -> Vec<AttributeDefinition> {
             text: false,
         });
     }
+    for (key, label, choices, default, text) in [
+        (
+            "enabled",
+            "启用流光",
+            &[("false", "否"), ("true", "是")][..],
+            "true",
+            false,
+        ),
+        (
+            "hover-only",
+            "仅悬停显示",
+            &[("false", "否"), ("true", "是")][..],
+            "false",
+            false,
+        ),
+        ("count", "流光数量", &[][..], "1", false),
+        ("duration", "循环周期(秒)", &[][..], "6", false),
+        ("size", "流光长度", &[][..], "100", false),
+        ("line-width", "线条宽度", &[][..], "2", false),
+        ("outset", "外扩距离", &[][..], "inherit", false),
+        ("border-radius", "圆角半径", &[][..], "inherit", false),
+        ("color", "流光颜色", &[][..], "", false),
+        ("color-gradient", "流光渐变", &[][..], "", true),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["BorderBeam"],
+            choices,
+            default,
+            text,
+        });
+    }
     definitions
 }
 
@@ -1027,6 +1060,9 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
 }
 
 pub(super) fn is_color_attribute(key: &str) -> bool {
+    if key == "color-gradient" {
+        return false;
+    }
     key.contains("color")
         || matches!(
             key,

@@ -212,7 +212,7 @@ pub(in super::super::super) fn apply_with_allocation(
             if let Some(SemanticValue::Text(value)) = request.arguments.get(&name("ui.name")) {
                 node.name = value.clone();
             }
-            let slot = if replacing {
+            let mut slot = if replacing {
                 StoredSlot::Content {}
             } else if request.arguments.contains_key(&name("ui.slot")) {
                 argument_slot(request)?
@@ -221,6 +221,12 @@ pub(in super::super::super) fn apply_with_allocation(
                     .default_slot(target, &registry)
                     .map_err(adapter_error)?
             };
+            if tag == "BorderBeam"
+                && !replacing
+                && !request.arguments.contains_key(&name("ui.slot"))
+            {
+                apply_default_widget_size(&mut slot, 200.0, 120.0);
+            }
             let index = document.nodes[&target].children.len();
             let content = if registry
                 .descriptor(&tag)
@@ -504,6 +510,26 @@ pub(crate) fn default_widget_text(tag: &str) -> &'static str {
         "Typography" => "段落文本",
         "MathFormula" => "y=ax^2+bx+c",
         _ => "",
+    }
+}
+
+fn apply_default_widget_size(slot: &mut StoredSlot, width_px: f32, height_px: f32) {
+    use crate::layout_document::StoredLength;
+    match slot {
+        StoredSlot::Canvas { width, height, .. } => {
+            *width = StoredLength::Pixels(width_px);
+            *height = StoredLength::Pixels(height_px);
+        }
+        StoredSlot::Anchor { item, .. }
+        | StoredSlot::Overlay { item, .. }
+        | StoredSlot::Linear { item, .. }
+        | StoredSlot::Wrap { item, .. }
+        | StoredSlot::Dock { item, .. }
+        | StoredSlot::Grid { item, .. } => {
+            item.width = StoredLength::Pixels(width_px);
+            item.height = StoredLength::Pixels(height_px);
+        }
+        StoredSlot::Content {} => {}
     }
 }
 pub(super) fn unique_author_name(document: &LayoutDocument, base: &str, reserved: Option<&str>) -> String {

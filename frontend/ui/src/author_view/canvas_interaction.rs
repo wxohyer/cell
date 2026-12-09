@@ -223,6 +223,9 @@ impl ResizeHandle {
     }
 
     pub(super) fn is_visible_for_size(self, screen_bounds: Rect) -> bool {
+        if screen_bounds.width() <= 0.0 && screen_bounds.height() <= 0.0 {
+            return false;
+        }
         match self {
             Self::Top | Self::Bottom => screen_bounds.width() >= 22.0,
             Self::Left | Self::Right => screen_bounds.height() >= 22.0,

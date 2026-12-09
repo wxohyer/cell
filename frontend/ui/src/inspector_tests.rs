@@ -3583,3 +3583,171 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
         Some(WidgetVisibility::Visible)
     );
 }
+
+#[test]
+fn border_beam_create_select_render_and_switch_selection_repro() {
+    use cell_id::IdGeneratorExt;
+    use cell_project::ProjectDomainAdapter;
+    use ui_editor::layout_document::{StoredAnchorAxis, StoredLength};
+
+    let (views, mut ui, mut inspector, original, button_id, owner) = fixture("AnchorPanel");
+    // 将 Button 放到 (260, 20)，避免与默认放在 (0, 0) 的 200x120 BorderBeam 重叠
+    let mut base = (*original).clone();
+    base.nodes.get_mut(&base.root).unwrap().children[0].slot = StoredSlot::Anchor {
+        item: StoredItemLayout {
+            width: StoredLength::Pixels(100.0),
+            height: StoredLength::Pixels(36.0),
+            ..Default::default()
+        },
+        x: StoredAnchorAxis::Point {
+            at: 0.0,
+            offset: 260.0,
+        },
+        y: StoredAnchorAxis::Point {
+            at: 0.0,
+            offset: 20.0,
+        },
+        pivot: [0.0, 0.0],
+    };
+
+    let adapter = ui_editor::UiProjectAdapter::new();
+    let bytes = adapter.encode_layout(&base).unwrap();
+    let request = cell_semantics::SemanticActionRequest {
+        request_id: cell_id::SystemIdGenerator.generate(),
+        target: ui_editor::widget_ref(owner.1, base.root),
+        operation: "ui.widget_create".parse().unwrap(),
+        arguments: BTreeMap::from([(
+            "ui.widget_kind".parse().unwrap(),
+            cell_semantics::SemanticValue::Text("BorderBeam".into()),
+        )]),
+        expected_revision: Some(7),
+        dry_run: false,
+    };
+    let result = adapter
+        .apply_action(owner.1, &bytes, 7, &request)
+        .unwrap();
+    let doc = Arc::new(adapter.decode_layout(&result.bytes).unwrap());
+    let beam_id = doc
+        .nodes
+        .values()
+        .find(|n| n.tag == "BorderBeam")
+        .expect("BorderBeam created")
+        .id;
+    let content_id = doc.nodes[&beam_id].children[0].child;
+
+    // 1. 验证默认尺寸为 200×120 而非 0×0
+    let beam_slot = doc.layout(beam_id).expect("BorderBeam slot");
+    let beam_item = beam_slot.item().expect("Anchor item layout");
+    assert_eq!(beam_item.width, StoredLength::Pixels(200.0));
+    assert_eq!(beam_item.height, StoredLength::Pixels(120.0));
+
+    views.set_document(Some(doc.clone()), 8);
+    let mut canvas = eui::UiScene::from_boxed(views.canvas_widget());
+    let size = Vec2::new(600., 450.);
+    canvas.update(size, Default::default());
+    canvas.render(size);
+
+    // 2. 选中 BorderBeam，验证属性检查器暴露全部 10 个注册属性
+    views.set_selection(Some(beam_id));
+    let sync_res = inspector.sync(&mut ui, &views, Some(owner));
+    assert!(
+        sync_res.is_ok(),
+        "inspector.sync(BorderBeam) failed: {sync_res:?}"
+    );
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    ui.runtime_mut()
+        .scene_mut()
+        .render(Vec2::new(360., 600.));
+    canvas.update(size, Default::default());
+    canvas.render(size);
+
+    let snap = views
+        .inspector_snapshot()
+        .expect("inspector snapshot for BorderBeam");
+    assert_eq!(snap.selected, beam_id);
+    assert!(snap.error.is_none(), "snapshot error: {:?}", snap.error);
+    for attr in [
+        "enabled",
+        "hover-only",
+        "count",
+        "duration",
+        "size",
+        "line-width",
+        "outset",
+        "border-radius",
+        "color",
+        "color-gradient",
+    ] {
+        let field_key = format!("attribute.{attr}");
+        let field = snap
+            .fields
+            .iter()
+            .find(|f| f.key == field_key)
+            .unwrap_or_else(|| panic!("BorderBeam 缺少属性字段 {field_key}"));
+        if attr == "color" {
+            assert_eq!(field.editor, crate::inspector_schema::UiInspectorEditorKind::Color);
+        } else if attr == "color-gradient" {
+            assert_eq!(field.editor, crate::inspector_schema::UiInspectorEditorKind::Text);
+        }
+    }
+
+    // 3. 在画布上点击 Button 应能顺利切换选中到 Button
+    let (_, pan, zoom) = views.preview_canvas_transform();
+    let btn_pos = pan + Vec2::new(300., 36.) * zoom;
+    canvas.update(
+        size,
+        eui::UiInput {
+            pointer: Some(eui::PointerState {
+                position: btn_pos,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..Default::default()
+        },
+    );
+    canvas.update(
+        size,
+        eui::UiInput {
+            pointer: Some(eui::PointerState {
+                position: btn_pos,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        },
+    );
+    let after_click = views.inspector_snapshot().unwrap().selected;
+    assert_eq!(
+        after_click, button_id,
+        "选中 BorderBeam 后点击画布上的 Button 应能切换选中到 Button"
+    );
+
+    // 4. 极小尺寸（1×1 / 2×2）渲染 BorderBeam 不应 panic
+    let mut tiny_doc = (*doc).clone();
+    if let Some(link) = tiny_doc
+        .nodes
+        .get_mut(&tiny_doc.root)
+        .unwrap()
+        .children
+        .iter_mut()
+        .find(|l| l.child == beam_id)
+        && let StoredSlot::Anchor { item, .. } = &mut link.slot
+    {
+        item.width = StoredLength::Pixels(1.0);
+        item.height = StoredLength::Pixels(1.0);
+    }
+    views.set_document(Some(Arc::new(tiny_doc)), 9);
+    views.set_selection(Some(beam_id));
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    canvas.update(size, Default::default());
+    canvas.render(size);
+
+    // 5. 切换选中到 content_id 再切回 beam_id
+    views.set_selection(Some(content_id));
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    views.set_selection(Some(beam_id));
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+}

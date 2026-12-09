@@ -172,8 +172,11 @@ impl RoundedPath {
         path
     }
 
-    /// 在整圈弧长上取模定位；调用方仅对非退化轮廓采样。
+    /// 在整圈弧长上取模定位；退化路径安全返回原点与单位 X 切线，避免越界。
     fn sample(&self, distance: f32) -> (Vec2, Vec2) {
+        if self.segments.is_empty() || !self.length.is_finite() || self.length <= 0.0 {
+            return (Vec2::ZERO, Vec2::new(1.0, 0.0));
+        }
         let mut distance = distance.rem_euclid(self.length);
         for segment in &self.segments {
             if distance <= segment.length() {
@@ -242,6 +245,13 @@ impl BorderBeam {
         if cache.motion_key != Some((rect, self.config.size)) {
             cache.motion = RoundedPath::new(rect, CornerRadii::same(self.config.size));
             cache.motion_key = Some((rect, self.config.size));
+        }
+        if cache.mask.segments.is_empty()
+            || cache.motion.segments.is_empty()
+            || cache.mask.length <= 1.0e-4
+            || cache.motion.length <= 1.0e-4
+        {
+            return;
         }
         let size = self.config.size;
         for beam in 0..self.config.count {

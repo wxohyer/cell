@@ -182,3 +182,51 @@ fn beam_property_batch_preserves_identity_complete_diff_atomic_rejection_and_cod
     assert_eq!(adapter.decode_layout(&bytes).unwrap(), document);
     adapter.validate_commit(&applied.bytes).unwrap();
 }
+
+#[test]
+fn widget_create_border_beam_assigns_non_zero_default_size() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use cell_project::ProjectDomainAdapter;
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    use std::collections::BTreeMap;
+    use ui_editor::{
+        UiProjectAdapter,
+        layout_document::{StoredLength, StoredSlot},
+        widget_ref,
+    };
+    let mut ids = SequenceIdGenerator::new(9_830_000);
+    let asset: db::AssetId = ids.generate();
+    let adapter = UiProjectAdapter::new();
+    let bytes = adapter.create_layout_document(asset).unwrap();
+    let document = adapter.decode_layout(&bytes).unwrap();
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: widget_ref(asset, document.root),
+        operation: "ui.widget_create".parse().unwrap(),
+        arguments: BTreeMap::from([(
+            "ui.widget_kind".parse().unwrap(),
+            SemanticValue::Text("BorderBeam".into()),
+        )]),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let applied = adapter.apply_action(asset, &bytes, 0, &request).unwrap();
+    let created_doc = adapter.decode_layout(&applied.bytes).unwrap();
+    let beam = created_doc
+        .nodes
+        .values()
+        .find(|node| node.tag == "BorderBeam")
+        .expect("BorderBeam created");
+    let slot = created_doc.layout(beam.id).expect("BorderBeam slot");
+    match slot {
+        StoredSlot::Canvas { width, height, .. } => {
+            assert_eq!(*width, StoredLength::Pixels(200.0));
+            assert_eq!(*height, StoredLength::Pixels(120.0));
+        }
+        other => {
+            let item = other.item().expect("item layout");
+            assert_eq!(item.width, StoredLength::Pixels(200.0));
+            assert_eq!(item.height, StoredLength::Pixels(120.0));
+        }
+    }
+}

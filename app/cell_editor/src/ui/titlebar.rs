@@ -428,13 +428,13 @@ impl CellEditor {
                         ToolbarGroup::Canvas,
                     ),
                 ];
-                if !logic && mode == UiAuthorMode::Design {
+                if !logic {
                     let mut bounds = action(
                         PrimaryAction::UiLayoutBounds,
                         "显示布局边界",
                         "cell/widgets/frame",
-                        visible,
-                        toolbar.show_layout_bounds,
+                        visible && mode == UiAuthorMode::Design,
+                        mode == UiAuthorMode::Design && toolbar.show_layout_bounds,
                     );
                     bounds.icon_only = true;
                     bounds.group = ToolbarGroup::Canvas;

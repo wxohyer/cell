@@ -1,13 +1,16 @@
 //! 有界特效作者数据及解析层求值。
+mod builtin_textures;
 mod evaluate;
 mod fire;
 mod json;
+pub mod ops;
 pub use json::validate_json;
 mod validate;
 mod volume;
 mod volume_evaluate;
 mod volume_validate;
 use crate::asset::{AssetRef, LocalId};
+pub use builtin_textures::*;
 pub use evaluate::*;
 pub use fire::*;
 use serde::{Deserialize, Serialize};
@@ -71,6 +74,7 @@ pub enum ResourceKind {
 #[serde(untagged, deny_unknown_fields)]
 pub enum EffectResourceSource {
     Alias { alias: String },
+    Builtin { builtin: String },
     Asset(AssetRef),
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

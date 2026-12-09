@@ -1,19 +1,22 @@
 //! 独立的粒子系统上下文属性编辑器（ParticleInspector），不含实时烟火逻辑。
+use super::curve_preview::{ColorRampWidget, SizeCurveWidget};
 use super::hierarchy::ParticleSelection;
 use crate::effect_author_inspector::{
     EffectApplyRequest, EffectAuthorDecision, EffectAuthorFrame, EffectAuthorVersion,
     EffectSubmissionResult, EffectViewLease,
 };
 use cell_3d::{
-    asset::{AssetData, AssetDocument},
+    asset::{AssetData, AssetDocument, LocalId},
     effects::{
-        BlendMode, Burst, EffectAsset, Flipbook, FlipbookOrder, FlipbookSampling, Motion, PlayMode,
-        ResourceKind, SurfaceGeometry, UvTransform,
+        BlendMode, Burst, CurveKey, EffectAnchor, EffectAsset, EffectOutput, EffectPath,
+        EffectTransform, Emitter, Flipbook, FlipbookOrder, FlipbookSampling, Motion,
+        ParticleSpace, PlayMode, ResourceKind, SurfaceGeometry, UvTransform,
     },
 };
 use eui::{
     DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetId, WidgetRef,
 };
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumField {
@@ -38,7 +41,9 @@ pub(crate) enum NumField {
     AccelY,
     AccelZ,
     PathRadius,
+    SizeKeyU,
     SizeKeyVal,
+    ColorKeyU,
     ColorR,
     ColorG,
     ColorB,
@@ -49,6 +54,19 @@ pub(crate) enum NumField {
     FbCols,
     FbRows,
     FbCount,
+    // Path Bezier segment control points
+    PathP0X,
+    PathP0Y,
+    PathP0Z,
+    PathP1X,
+    PathP1Y,
+    PathP1Z,
+    PathP2X,
+    PathP2Y,
+    PathP2Z,
+    PathP3X,
+    PathP3Y,
+    PathP3Z,
     // Anchor
     AnchorTx,
     AnchorTy,
@@ -119,24 +137,38 @@ pub struct ParticleInspector {
     ballistic_section: WidgetId,
     path_motion_section: WidgetId,
     flipbook_section: WidgetId,
+    path_section: WidgetId,
     anchor_section: WidgetId,
     surface_section: WidgetId,
     volume_section: WidgetId,
     info_section: WidgetId,
     info_label: WidgetId,
-    // Select & checkbox & action widgets
+    // Select & checkbox & structural action widgets
     play_mode: WidgetId,
+    emit_duplicate: WidgetId,
+    emit_delete: WidgetId,
     emit_anchor: WidgetId,
     emit_motion: WidgetId,
     emit_path: WidgetId,
     emit_burst: WidgetId,
     burst_add: WidgetId,
     burst_remove: WidgetId,
+    size_curve_preview: WidgetId,
     emit_size_key: WidgetId,
+    size_key_add: WidgetId,
+    size_key_remove: WidgetId,
+    color_ramp_preview: WidgetId,
     emit_color_key: WidgetId,
+    color_key_add: WidgetId,
+    color_key_remove: WidgetId,
     emit_texture: WidgetId,
     emit_blend: WidgetId,
     emit_flipbook: WidgetId,
+    path_segment: WidgetId,
+    path_seg_add: WidgetId,
+    path_seg_remove: WidgetId,
+    path_delete: WidgetId,
+    anchor_delete: WidgetId,
     surf_blend: WidgetId,
     vol_quality: WidgetId,
     vol_phase: WidgetId,
@@ -152,6 +184,7 @@ pub struct ParticleInspector {
     burst_index: usize,
     size_key_index: usize,
     color_key_index: usize,
+    path_seg_index: usize,
     vol_color_index: usize,
     baseline: Option<Baseline>,
     draft: Option<EffectAsset>,
@@ -210,6 +243,12 @@ impl ParticleInspector {
         let mut emit_box = eui::VBox::new();
         emit_box.set_spacing(6.);
 
+        let mut emit_header_btns = eui::HBox::new();
+        emit_header_btns.set_spacing(6.);
+        let emit_duplicate = emit_header_btns.push(eui::Button::new("复制发射器"));
+        let emit_delete = emit_header_btns.push(eui::Button::new("删除发射器"));
+        emit_box.push(emit_header_btns);
+
         let mut emit_basic = eui::VBox::new();
         emit_basic.set_spacing(5.);
         emit_basic.push(eui::Label::new("绑定锚点"));
@@ -264,14 +303,29 @@ impl ParticleInspector {
         let path_motion_section = push_vis(&mut motion_box, Box::new(path_motion_box), false);
         stretch_rows(&mut motion_box);
 
-        // Curves sub-group
+        // Curves sub-group (with visual previews + keyframe u + add/remove)
         let mut curve_box = eui::VBox::new();
         curve_box.set_spacing(5.);
         curve_box.push(eui::Label::new("尺寸曲线关键帧 (Size Over Life)"));
+        let size_curve_preview = curve_box.push(SizeCurveWidget::new());
         let emit_size_key = curve_box.push(eui::Select::new(vec![]));
+        let mut size_btns = eui::HBox::new();
+        size_btns.set_spacing(6.);
+        let size_key_add = size_btns.push(eui::Button::new("+ 尺寸帧"));
+        let size_key_remove = size_btns.push(eui::Button::new("删除尺寸帧"));
+        curve_box.push(size_btns);
+        add_num(&mut curve_box, fspec(NumField::SizeKeyU, "尺寸帧位置 u (0..1)", 0.001, 0.999, 0.05, false));
         add_num(&mut curve_box, fspec(NumField::SizeKeyVal, "粒子尺寸", 0., 10., 0.02, false));
+
         curve_box.push(eui::Label::new("颜色曲线关键帧 (Color Over Life)"));
+        let color_ramp_preview = curve_box.push(ColorRampWidget::new());
         let emit_color_key = curve_box.push(eui::Select::new(vec![]));
+        let mut color_btns = eui::HBox::new();
+        color_btns.set_spacing(6.);
+        let color_key_add = color_btns.push(eui::Button::new("+ 颜色帧"));
+        let color_key_remove = color_btns.push(eui::Button::new("删除颜色帧"));
+        curve_box.push(color_btns);
+        add_num(&mut curve_box, fspec(NumField::ColorKeyU, "颜色帧位置 u (0..1)", 0.001, 0.999, 0.05, false));
         add_num(&mut curve_box, fspec(NumField::ColorR, "线性颜色 · R", 0., 1., 0.02, false));
         add_num(&mut curve_box, fspec(NumField::ColorG, "线性颜色 · G", 0., 1., 0.02, false));
         add_num(&mut curve_box, fspec(NumField::ColorB, "线性颜色 · B", 0., 1., 0.02, false));
@@ -321,9 +375,36 @@ impl ParticleInspector {
         stretch_rows(&mut emit_box);
         let emitter_section = push_vis(&mut root, Box::new(emit_box), true);
 
-        // 3. Anchor section
+        // 3. Path Bezier section
+        let mut path_box = eui::VBox::new();
+        path_box.set_spacing(5.);
+        let mut path_btns = eui::HBox::new();
+        path_btns.set_spacing(6.);
+        let path_seg_add = path_btns.push(eui::Button::new("+ 追加段"));
+        let path_seg_remove = path_btns.push(eui::Button::new("删除段"));
+        let path_delete = path_btns.push(eui::Button::new("删除路径"));
+        path_box.push(path_btns);
+        path_box.push(eui::Label::new("当前贝塞尔段（编辑 P0/P3 自动保持 C⁰ 连续）"));
+        let path_segment = path_box.push(eui::Select::new(vec![]));
+        add_num(&mut path_box, fspec(NumField::PathP0X, "起点 P0 · X", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP0Y, "起点 P0 · Y", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP0Z, "起点 P0 · Z", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP1X, "控制点 P1 · X", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP1Y, "控制点 P1 · Y", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP1Z, "控制点 P1 · Z", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP2X, "控制点 P2 · X", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP2Y, "控制点 P2 · Y", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP2Z, "控制点 P2 · Z", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP3X, "终点 P3 · X", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP3Y, "终点 P3 · Y", -10000., 10000., 0.05, false));
+        add_num(&mut path_box, fspec(NumField::PathP3Z, "终点 P3 · Z", -10000., 10000., 0.05, false));
+        stretch_rows(&mut path_box);
+        let path_section = push_vis(&mut root, Box::new(path_box), false);
+
+        // 4. Anchor section
         let mut anchor_box = eui::VBox::new();
         anchor_box.set_spacing(5.);
+        let anchor_delete = anchor_box.push(eui::Button::new("删除锚点"));
         add_num(&mut anchor_box, fspec(NumField::AnchorTx, "预览位置 · X", -10000., 10000., 0.05, false));
         add_num(&mut anchor_box, fspec(NumField::AnchorTy, "预览位置 · Y", -10000., 10000., 0.05, false));
         add_num(&mut anchor_box, fspec(NumField::AnchorTz, "预览位置 · Z", -10000., 10000., 0.05, false));
@@ -333,7 +414,7 @@ impl ParticleInspector {
         stretch_rows(&mut anchor_box);
         let anchor_section = push_vis(&mut root, Box::new(anchor_box), false);
 
-        // 4. Surface section
+        // 5. Surface section
         let mut surf_box = eui::VBox::new();
         surf_box.set_spacing(5.);
         add_num(&mut surf_box, fspec(NumField::SurfWinStart, "显示窗口起点 (tick)", 0., 7199., 1., true));
@@ -346,7 +427,7 @@ impl ParticleInspector {
         stretch_rows(&mut surf_box);
         let surface_section = push_vis(&mut root, Box::new(surf_box), false);
 
-        // 5. Volume section
+        // 6. Volume section
         let mut vol_box = eui::VBox::new();
         vol_box.set_spacing(5.);
         vol_box.push(eui::Label::new("采样质量"));
@@ -366,14 +447,14 @@ impl ParticleInspector {
         stretch_rows(&mut vol_box);
         let volume_section = push_vis(&mut root, Box::new(vol_box), false);
 
-        // 6. Info section (Path / Resource summary)
+        // 7. Info section (Resource summary)
         let mut info_box = eui::VBox::new();
         info_box.set_spacing(5.);
-        let info_label = info_box.push(eui::Label::new("选中节点详情"));
+        let info_label = info_box.push(eui::Label::new("选中资源详情"));
         stretch_rows(&mut info_box);
         let info_section = push_vis(&mut root, Box::new(info_box), false);
 
-        // 7. Footer actions
+        // 8. Footer actions
         root.push(eui::Label::new("调整为本地草稿，点击应用后写入项目。"));
         let apply = root.push(eui::Button::new("应用参数"));
         let cancel = root.push(eui::Button::new("取消草稿"));
@@ -394,23 +475,37 @@ impl ParticleInspector {
                 ballistic_section,
                 path_motion_section,
                 flipbook_section,
+                path_section,
                 anchor_section,
                 surface_section,
                 volume_section,
                 info_section,
                 info_label,
                 play_mode,
+                emit_duplicate,
+                emit_delete,
                 emit_anchor,
                 emit_motion,
                 emit_path,
                 emit_burst,
                 burst_add,
                 burst_remove,
+                size_curve_preview,
                 emit_size_key,
+                size_key_add,
+                size_key_remove,
+                color_ramp_preview,
                 emit_color_key,
+                color_key_add,
+                color_key_remove,
                 emit_texture,
                 emit_blend,
                 emit_flipbook,
+                path_segment,
+                path_seg_add,
+                path_seg_remove,
+                path_delete,
+                anchor_delete,
                 surf_blend,
                 vol_quality,
                 vol_phase,
@@ -423,6 +518,7 @@ impl ParticleInspector {
                 burst_index: 0,
                 size_key_index: 0,
                 color_key_index: 0,
+                path_seg_index: 0,
                 vol_color_index: 0,
                 baseline: None,
                 draft: None,
@@ -441,6 +537,10 @@ impl ParticleInspector {
         )
     }
 
+    pub fn is_writable(&self) -> bool {
+        self.writable && !self.pending && !self.submitted && !self.unknown
+    }
+
     pub fn selected(&self) -> &ParticleSelection {
         &self.selected
     }
@@ -455,10 +555,154 @@ impl ParticleInspector {
             self.burst_index = 0;
             self.size_key_index = 0;
             self.color_key_index = 0;
+            self.path_seg_index = 0;
             self.vol_color_index = 0;
             self.retire_inputs(ui);
             self.refresh(ui);
         }
+    }
+
+    pub fn add_emitter(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if !self.is_writable() {
+            return false;
+        }
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        if draft.emitters.len() >= 8 {
+            self.message = Some("发射器数量已达上限（8 个）".into());
+            self.refresh(ui);
+            return false;
+        }
+        let Some(anchor) = draft.anchors.first().map(|a| a.id.clone()) else {
+            self.message = Some("当前粒子资产缺少锚点，无法新建发射器".into());
+            self.refresh(ui);
+            return false;
+        };
+        let Some(texture) = draft
+            .resources
+            .iter()
+            .find(|r| r.kind == ResourceKind::Texture)
+            .map(|r| r.id.clone())
+        else {
+            self.message = Some("当前粒子资产缺少贴图资源，无法新建发射器".into());
+            self.refresh(ui);
+            return false;
+        };
+        let id = next_unique_id("emitter", draft.emitters.iter().map(|e| &e.id));
+        let dur = draft.duration_ticks;
+        let (life_min, life_max, win_end) = if draft.play_mode == PlayMode::Once {
+            let lmax = 60.min((dur / 2).max(1));
+            let lmin = (lmax / 2).max(1);
+            let wend = dur.saturating_sub(lmax).max(1);
+            (lmin, lmax, wend)
+        } else {
+            let lmax = 60.min(dur).max(1);
+            let lmin = (lmax / 2).max(1);
+            (lmin, lmax, dur)
+        };
+        draft.emitters.push(Emitter {
+            id,
+            anchor,
+            transform: EffectTransform::default(),
+            space: ParticleSpace::AnchorLocal,
+            window: [0, win_end],
+            rate_per_second: 40,
+            bursts: Vec::new(),
+            lifetime_ticks: [life_min, life_max],
+            motion: Motion::Ballistic {
+                speed: [1.0, 2.5],
+                cone_degrees: 30.,
+                acceleration: [0., -2.0, 0.],
+            },
+            output: EffectOutput {
+                texture,
+                blend: BlendMode::Additive,
+                intensity: 1.0,
+                uv: None,
+                flipbook: None,
+            },
+            size_over_life: vec![
+                CurveKey { u: 0., value: 0.2 },
+                CurveKey { u: 1., value: 0.05 },
+            ],
+            color_over_life: vec![
+                CurveKey {
+                    u: 0.,
+                    value: [1., 0.9, 0.6, 1.],
+                },
+                CurveKey {
+                    u: 1.,
+                    value: [0.8, 0.3, 0.1, 0.],
+                },
+            ],
+        });
+        let idx = draft.emitters.len() - 1;
+        self.selected = ParticleSelection::Emitter(idx);
+        self.burst_index = 0;
+        self.size_key_index = 0;
+        self.color_key_index = 0;
+        self.retire_inputs(ui);
+        self.mark_dirty();
+        self.refresh(ui);
+        true
+    }
+
+    pub fn add_path(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if !self.is_writable() {
+            return false;
+        }
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        let total_points: usize = draft.paths.iter().map(|p| p.segments.len() * 4).sum();
+        if draft.paths.len() >= 8 || total_points + 4 > 256 {
+            self.message = Some("路径数量或总控制点已达上限（最多 8 条 / 256 点）".into());
+            self.refresh(ui);
+            return false;
+        }
+        let id = next_unique_id("path", draft.paths.iter().map(|p| &p.id));
+        draft.paths.push(EffectPath {
+            id,
+            segments: vec![[
+                [0., 0., 0.],
+                [0.4, 0.8, 0.],
+                [0.8, 1.0, 0.],
+                [1.4, 0.4, 0.],
+            ]],
+        });
+        let idx = draft.paths.len() - 1;
+        self.selected = ParticleSelection::Path(idx);
+        self.path_seg_index = 0;
+        self.retire_inputs(ui);
+        self.mark_dirty();
+        self.refresh(ui);
+        true
+    }
+
+    pub fn add_anchor(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if !self.is_writable() {
+            return false;
+        }
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        if draft.anchors.len() >= 8 {
+            self.message = Some("锚点数量已达上限（8 个）".into());
+            self.refresh(ui);
+            return false;
+        }
+        let id = next_unique_id("anchor", draft.anchors.iter().map(|a| &a.id));
+        draft.anchors.push(EffectAnchor {
+            id,
+            preview_transform: EffectTransform::default(),
+        });
+        let idx = draft.anchors.len() - 1;
+        self.selected = ParticleSelection::Anchor(idx);
+        self.retire_inputs(ui);
+        self.mark_dirty();
+        self.refresh(ui);
+        true
     }
 
     pub fn draft(&self) -> Option<&EffectAsset> {
@@ -497,6 +741,10 @@ impl ParticleInspector {
         if let Some(d) = &self.draft {
             self.selected = self.selected.clamp(d);
         }
+        self.burst_index = 0;
+        self.size_key_index = 0;
+        self.color_key_index = 0;
+        self.path_seg_index = 0;
         self.dirty = false;
         self.message = None;
         self.preview_generation = self.preview_generation.wrapping_add(1);
@@ -573,6 +821,7 @@ impl ParticleInspector {
                         self.burst_index = 0;
                         self.size_key_index = 0;
                         self.color_key_index = 0;
+                        self.path_seg_index = 0;
                         self.vol_color_index = 0;
                         self.dirty = false;
                         self.submitted = false;
@@ -642,17 +891,30 @@ impl ParticleInspector {
         let is_known = num_pos.is_some()
             || [
                 self.play_mode,
+                self.emit_duplicate,
+                self.emit_delete,
                 self.emit_anchor,
                 self.emit_motion,
                 self.emit_path,
                 self.emit_burst,
                 self.burst_add,
                 self.burst_remove,
+                self.size_curve_preview,
                 self.emit_size_key,
+                self.size_key_add,
+                self.size_key_remove,
+                self.color_ramp_preview,
                 self.emit_color_key,
+                self.color_key_add,
+                self.color_key_remove,
                 self.emit_texture,
                 self.emit_blend,
                 self.emit_flipbook,
+                self.path_segment,
+                self.path_seg_add,
+                self.path_seg_remove,
+                self.path_delete,
+                self.anchor_delete,
                 self.surf_blend,
                 self.vol_quality,
                 self.vol_phase,
@@ -679,7 +941,7 @@ impl ParticleInspector {
             self.refresh(ui);
             return Some(EffectAuthorDecision::Updated);
         }
-        if !self.writable || self.pending || self.submitted || self.unknown {
+        if !self.is_writable() {
             return Some(EffectAuthorDecision::Updated);
         }
 
@@ -696,46 +958,7 @@ impl ParticleInspector {
             if action.source == self.apply {
                 return self.handle_apply(ui);
             }
-            if action.source == self.burst_add {
-                if let (ParticleSelection::Emitter(ei), Some(draft)) =
-                    (&self.selected, &mut self.draft)
-                    && let Some(e) = draft.emitters.get_mut(*ei)
-                    && e.bursts.len() < 16
-                {
-                    let next_tick = e
-                        .bursts
-                        .last()
-                        .map_or(e.window[0], |b| (b.tick + 1).min(e.window[1].saturating_sub(1)));
-                    if !e.bursts.iter().any(|b| b.tick == next_tick) && next_tick < e.window[1] {
-                        e.bursts.push(Burst {
-                            tick: next_tick,
-                            count: 24,
-                        });
-                        e.bursts.sort_by_key(|b| b.tick);
-                        self.burst_index = e
-                            .bursts
-                            .iter()
-                            .position(|b| b.tick == next_tick)
-                            .unwrap_or(0);
-                        self.mark_dirty();
-                    }
-                }
-                self.refresh(ui);
-                return Some(EffectAuthorDecision::Updated);
-            }
-            if action.source == self.burst_remove {
-                if let (ParticleSelection::Emitter(ei), Some(draft)) =
-                    (&self.selected, &mut self.draft)
-                    && let Some(e) = draft.emitters.get_mut(*ei)
-                    && self.burst_index < e.bursts.len()
-                {
-                    e.bursts.remove(self.burst_index);
-                    self.burst_index = self.burst_index.min(e.bursts.len().saturating_sub(1));
-                    self.mark_dirty();
-                }
-                self.refresh(ui);
-                return Some(EffectAuthorDecision::Updated);
-            }
+            self.handle_button_action(ui, action.source);
         } else if action.kind == UiActionKind::ValueChanged && action.source == self.emit_flipbook {
             if let (UiActionValue::Bool(enabled), ParticleSelection::Emitter(ei), Some(draft)) =
                 (&action.value, &self.selected, &mut self.draft)
@@ -757,14 +980,254 @@ impl ParticleInspector {
                     self.mark_dirty();
                 }
             }
-            self.refresh(ui);
-            return Some(EffectAuthorDecision::Updated);
         } else if action.kind == UiActionKind::SelectionChanged {
-            self.handle_select_action(ui, action);
+            if action.source == self.size_curve_preview {
+                if let (UiActionValue::Selection { index, .. }, ParticleSelection::Emitter(ei), Some(draft)) =
+                    (&action.value, &self.selected, &self.draft)
+                    && let Some(e) = draft.emitters.get(*ei)
+                    && *index < e.size_over_life.len()
+                {
+                    self.size_key_index = *index;
+                    self.retire_inputs(ui);
+                }
+            } else if action.source == self.color_ramp_preview {
+                if let (UiActionValue::Selection { index, .. }, ParticleSelection::Emitter(ei), Some(draft)) =
+                    (&action.value, &self.selected, &self.draft)
+                    && let Some(e) = draft.emitters.get(*ei)
+                    && *index < e.color_over_life.len()
+                {
+                    self.color_key_index = *index;
+                    self.retire_inputs(ui);
+                }
+            } else {
+                self.handle_select_action(ui, action);
+            }
         }
 
         self.refresh(ui);
         Some(EffectAuthorDecision::Updated)
+    }
+
+    fn handle_button_action(&mut self, ui: &mut DeclarativeUi, source: WidgetId) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        if source == self.emit_duplicate {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(orig) = draft.emitters.get(ei).cloned()
+            {
+                if draft.emitters.len() >= 8 {
+                    self.message = Some("发射器数量已达上限（8 个）".into());
+                    return;
+                }
+                let mut cloned = orig;
+                cloned.id = next_unique_id(
+                    cloned.id.as_str(),
+                    draft.emitters.iter().map(|e| &e.id),
+                );
+                draft.emitters.push(cloned);
+                self.selected = ParticleSelection::Emitter(draft.emitters.len() - 1);
+                self.burst_index = 0;
+                self.size_key_index = 0;
+                self.color_key_index = 0;
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.emit_delete {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && ei < draft.emitters.len()
+            {
+                if draft.emitters.len() == 1
+                    && draft.surfaces.is_empty()
+                    && draft.volumes.is_empty()
+                {
+                    self.message = Some("至少需保留一个解析层（发射器/表面/体积）".into());
+                    return;
+                }
+                draft.emitters.remove(ei);
+                self.selected = self.selected.clamp(draft);
+                self.burst_index = 0;
+                self.size_key_index = 0;
+                self.color_key_index = 0;
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.burst_add {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(e) = draft.emitters.get_mut(ei)
+                && e.bursts.len() < 16
+            {
+                let next_tick = e
+                    .bursts
+                    .last()
+                    .map_or(e.window[0], |b| (b.tick + 1).min(e.window[1].saturating_sub(1)));
+                if !e.bursts.iter().any(|b| b.tick == next_tick) && next_tick < e.window[1] {
+                    e.bursts.push(Burst {
+                        tick: next_tick,
+                        count: 24,
+                    });
+                    e.bursts.sort_by_key(|b| b.tick);
+                    self.burst_index = e
+                        .bursts
+                        .iter()
+                        .position(|b| b.tick == next_tick)
+                        .unwrap_or(0);
+                    self.mark_dirty();
+                }
+            }
+        } else if source == self.burst_remove {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(e) = draft.emitters.get_mut(ei)
+                && self.burst_index < e.bursts.len()
+            {
+                e.bursts.remove(self.burst_index);
+                self.burst_index = self.burst_index.min(e.bursts.len().saturating_sub(1));
+                self.mark_dirty();
+            }
+        } else if source == self.size_key_add {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(e) = draft.emitters.get_mut(ei)
+                && e.size_over_life.len() < 16
+                && e.size_over_life.len() >= 2
+            {
+                let left = self.size_key_index.min(e.size_over_life.len() - 2);
+                let right = left + 1;
+                let u = (e.size_over_life[left].u + e.size_over_life[right].u) * 0.5;
+                if u > e.size_over_life[left].u && u < e.size_over_life[right].u {
+                    let val = (e.size_over_life[left].value + e.size_over_life[right].value) * 0.5;
+                    e.size_over_life.insert(right, CurveKey { u, value: val });
+                    self.size_key_index = right;
+                    self.retire_inputs(ui);
+                    self.mark_dirty();
+                }
+            }
+        } else if source == self.size_key_remove {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(e) = draft.emitters.get_mut(ei)
+            {
+                if self.size_key_index == 0 || self.size_key_index + 1 >= e.size_over_life.len() {
+                    self.message = Some("端点关键帧 (u=0 / u=1) 不可删除".into());
+                    return;
+                }
+                e.size_over_life.remove(self.size_key_index);
+                self.size_key_index = self.size_key_index.saturating_sub(1);
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.color_key_add {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(e) = draft.emitters.get_mut(ei)
+                && e.color_over_life.len() < 16
+                && e.color_over_life.len() >= 2
+            {
+                let left = self.color_key_index.min(e.color_over_life.len() - 2);
+                let right = left + 1;
+                let u = (e.color_over_life[left].u + e.color_over_life[right].u) * 0.5;
+                if u > e.color_over_life[left].u && u < e.color_over_life[right].u {
+                    let a = e.color_over_life[left].value;
+                    let b = e.color_over_life[right].value;
+                    let value = [
+                        (a[0] + b[0]) * 0.5,
+                        (a[1] + b[1]) * 0.5,
+                        (a[2] + b[2]) * 0.5,
+                        (a[3] + b[3]) * 0.5,
+                    ];
+                    e.color_over_life.insert(right, CurveKey { u, value });
+                    self.color_key_index = right;
+                    self.retire_inputs(ui);
+                    self.mark_dirty();
+                }
+            }
+        } else if source == self.color_key_remove {
+            if let ParticleSelection::Emitter(ei) = self.selected
+                && let Some(e) = draft.emitters.get_mut(ei)
+            {
+                if self.color_key_index == 0 || self.color_key_index + 1 >= e.color_over_life.len()
+                {
+                    self.message = Some("端点关键帧 (u=0 / u=1) 不可删除".into());
+                    return;
+                }
+                e.color_over_life.remove(self.color_key_index);
+                self.color_key_index = self.color_key_index.saturating_sub(1);
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.path_seg_add {
+            let total_points: usize = draft.paths.iter().map(|p| p.segments.len() * 4).sum();
+            if let ParticleSelection::Path(pi) = self.selected
+                && let Some(p) = draft.paths.get_mut(pi)
+            {
+                if p.segments.len() >= 16 || total_points + 4 > 256 {
+                    self.message = Some("路径段数或总控制点已达上限（单路径 ≤ 16 段 / 全局 ≤ 256 点）".into());
+                    return;
+                }
+                let start = p.segments.last().map_or([0., 0., 0.], |s| s[3]);
+                p.segments.push([
+                    start,
+                    [start[0] + 0.4, start[1] + 0.6, start[2]],
+                    [start[0] + 0.8, start[1] + 0.6, start[2]],
+                    [start[0] + 1.2, start[1], start[2]],
+                ]);
+                self.path_seg_index = p.segments.len() - 1;
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.path_seg_remove {
+            if let ParticleSelection::Path(pi) = self.selected
+                && let Some(p) = draft.paths.get_mut(pi)
+            {
+                if p.segments.len() <= 1 {
+                    self.message = Some("路径至少需保留 1 段贝塞尔曲线".into());
+                    return;
+                }
+                let idx = self.path_seg_index.min(p.segments.len() - 1);
+                p.segments.remove(idx);
+                if idx > 0 && idx < p.segments.len() {
+                    // 保持 C0 连续
+                    p.segments[idx][0] = p.segments[idx - 1][3];
+                }
+                self.path_seg_index = idx.min(p.segments.len() - 1);
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.path_delete {
+            if let ParticleSelection::Path(pi) = self.selected
+                && let Some(path_id) = draft.paths.get(pi).map(|p| p.id.clone())
+            {
+                let referenced = draft.emitters.iter().any(|e| {
+                    matches!(&e.motion, Motion::Path { path, .. } if path == &path_id)
+                });
+                if referenced {
+                    self.message = Some("该路径仍被发射器引用，请先切换发射器运动类型或绑定其他路径".into());
+                    return;
+                }
+                draft.paths.remove(pi);
+                self.selected = self.selected.clamp(draft);
+                self.path_seg_index = 0;
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        } else if source == self.anchor_delete {
+            if let ParticleSelection::Anchor(ai) = self.selected
+                && let Some(anchor_id) = draft.anchors.get(ai).map(|a| a.id.clone())
+            {
+                if draft.anchors.len() <= 1 {
+                    self.message = Some("粒子资产至少需保留 1 个锚点".into());
+                    return;
+                }
+                let referenced = draft.emitters.iter().any(|e| e.anchor == anchor_id)
+                    || draft.surfaces.iter().any(|s| s.anchor == anchor_id)
+                    || draft.volumes.iter().any(|v| v.anchor == anchor_id);
+                if referenced {
+                    self.message = Some("该锚点仍被发射器/表面/体积层引用，无法删除".into());
+                    return;
+                }
+                draft.anchors.remove(ai);
+                self.selected = self.selected.clamp(draft);
+                self.retire_inputs(ui);
+                self.mark_dirty();
+            }
+        }
     }
 
     fn handle_number_action(
@@ -802,9 +1265,10 @@ impl ParticleInspector {
                 self.message = Some("请输入范围内的有限数值".into());
             } else {
                 let field = spec.field;
-                let changed = self.write_number(field, value);
-                if changed {
-                    self.mark_dirty();
+                match self.write_number(field, value) {
+                    Ok(true) => self.mark_dirty(),
+                    Ok(false) => {}
+                    Err(msg) => self.message = Some(msg),
                 }
             }
         }
@@ -859,7 +1323,7 @@ impl ParticleInspector {
                             };
                             self.mark_dirty();
                         } else {
-                            self.message = Some("当前粒子资产没有路径，无法切换为 Path 运动".into());
+                            self.message = Some("当前粒子资产没有路径，请先点击左侧「+路径」".into());
                         }
                     } else if value == "ballistic" {
                         e.motion = Motion::Ballistic {
@@ -893,6 +1357,11 @@ impl ParticleInspector {
         } else if action.source == self.emit_color_key {
             if let Ok(idx) = value.parse::<usize>() {
                 self.color_key_index = idx;
+                self.retire_inputs(ui);
+            }
+        } else if action.source == self.path_segment {
+            if let Ok(idx) = value.parse::<usize>() {
+                self.path_seg_index = idx;
                 self.retire_inputs(ui);
             }
         } else if action.source == self.emit_texture {
@@ -1043,7 +1512,9 @@ impl ParticleInspector {
             | NumField::AccelY
             | NumField::AccelZ
             | NumField::PathRadius
+            | NumField::SizeKeyU
             | NumField::SizeKeyVal
+            | NumField::ColorKeyU
             | NumField::ColorR
             | NumField::ColorG
             | NumField::ColorB
@@ -1099,7 +1570,25 @@ impl ParticleInspector {
                         Motion::Path { radius, .. } => Some(radius),
                         _ => None,
                     },
+                    NumField::SizeKeyU => {
+                        if self.size_key_index > 0
+                            && self.size_key_index + 1 < e.size_over_life.len()
+                        {
+                            Some(e.size_over_life[self.size_key_index].u)
+                        } else {
+                            None
+                        }
+                    }
                     NumField::SizeKeyVal => e.size_over_life.get(self.size_key_index).map(|k| k.value),
+                    NumField::ColorKeyU => {
+                        if self.color_key_index > 0
+                            && self.color_key_index + 1 < e.color_over_life.len()
+                        {
+                            Some(e.color_over_life[self.color_key_index].u)
+                        } else {
+                            None
+                        }
+                    }
                     NumField::ColorR => e
                         .color_over_life
                         .get(self.color_key_index)
@@ -1124,6 +1613,26 @@ impl ParticleInspector {
                     NumField::FbCount => e.output.flipbook.map(|f| f64::from(f.frame_count)),
                     _ => unreachable!(),
                 }
+            }
+            NumField::PathP0X
+            | NumField::PathP0Y
+            | NumField::PathP0Z
+            | NumField::PathP1X
+            | NumField::PathP1Y
+            | NumField::PathP1Z
+            | NumField::PathP2X
+            | NumField::PathP2Y
+            | NumField::PathP2Z
+            | NumField::PathP3X
+            | NumField::PathP3Y
+            | NumField::PathP3Z => {
+                let ParticleSelection::Path(pi) = self.selected else {
+                    return None;
+                };
+                let p = d.paths.get(pi)?;
+                let seg = p.segments.get(self.path_seg_index)?;
+                let (pt, axis) = path_field_coords(field)?;
+                Some(seg[pt][axis])
             }
             NumField::AnchorTx
             | NumField::AnchorTy
@@ -1200,18 +1709,18 @@ impl ParticleInspector {
         }
     }
 
-    fn write_number(&mut self, field: NumField, value: f64) -> bool {
+    fn write_number(&mut self, field: NumField, value: f64) -> Result<bool, String> {
         let Some(d) = self.draft.as_mut() else {
-            return false;
+            return Ok(false);
         };
         match field {
             NumField::DurationTicks => {
                 d.duration_ticks = value as u32;
-                true
+                Ok(true)
             }
             NumField::Seed => {
                 d.seed = value as u32;
-                true
+                Ok(true)
             }
             NumField::EmitWinStart
             | NumField::EmitWinEnd
@@ -1230,7 +1739,9 @@ impl ParticleInspector {
             | NumField::AccelY
             | NumField::AccelZ
             | NumField::PathRadius
+            | NumField::SizeKeyU
             | NumField::SizeKeyVal
+            | NumField::ColorKeyU
             | NumField::ColorR
             | NumField::ColorG
             | NumField::ColorB
@@ -1242,122 +1753,152 @@ impl ParticleInspector {
             | NumField::FbRows
             | NumField::FbCount => {
                 let ParticleSelection::Emitter(ei) = self.selected else {
-                    return false;
+                    return Ok(false);
                 };
                 let Some(e) = d.emitters.get_mut(ei) else {
-                    return false;
+                    return Ok(false);
                 };
                 match field {
                     NumField::EmitWinStart => {
                         e.window[0] = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitWinEnd => {
                         e.window[1] = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitRate => {
                         e.rate_per_second = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitLifeMin => {
                         e.lifetime_ticks[0] = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitLifeMax => {
                         e.lifetime_ticks[1] = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitTx => {
                         e.transform.translation[0] = value;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitTy => {
                         e.transform.translation[1] = value;
-                        true
+                        Ok(true)
                     }
                     NumField::EmitTz => {
                         e.transform.translation[2] = value;
-                        true
+                        Ok(true)
                     }
                     NumField::BurstTick => {
                         if let Some(b) = e.bursts.get_mut(self.burst_index) {
                             b.tick = value as u32;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::BurstCount => {
                         if let Some(b) = e.bursts.get_mut(self.burst_index) {
                             b.count = value as u32;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::SpeedMin => {
                         if let Motion::Ballistic { speed, .. } = &mut e.motion {
                             speed[0] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::SpeedMax => {
                         if let Motion::Ballistic { speed, .. } = &mut e.motion {
                             speed[1] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::ConeDegrees => {
                         if let Motion::Ballistic { cone_degrees, .. } = &mut e.motion {
                             *cone_degrees = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::AccelX => {
                         if let Motion::Ballistic { acceleration, .. } = &mut e.motion {
                             acceleration[0] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::AccelY => {
                         if let Motion::Ballistic { acceleration, .. } = &mut e.motion {
                             acceleration[1] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::AccelZ => {
                         if let Motion::Ballistic { acceleration, .. } = &mut e.motion {
                             acceleration[2] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::PathRadius => {
                         if let Motion::Path { radius, .. } = &mut e.motion {
                             *radius = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
+                        }
+                    }
+                    NumField::SizeKeyU => {
+                        if self.size_key_index > 0
+                            && self.size_key_index + 1 < e.size_over_life.len()
+                        {
+                            let lo = e.size_over_life[self.size_key_index - 1].u;
+                            let hi = e.size_over_life[self.size_key_index + 1].u;
+                            if value <= lo || value >= hi {
+                                return Err(format!("关键帧位置 u 需严格位于 ({lo:.3}, {hi:.3}) 之间"));
+                            }
+                            e.size_over_life[self.size_key_index].u = value;
+                            Ok(true)
+                        } else {
+                            Ok(false)
                         }
                     }
                     NumField::SizeKeyVal => {
                         if let Some(k) = e.size_over_life.get_mut(self.size_key_index) {
                             k.value = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
+                        }
+                    }
+                    NumField::ColorKeyU => {
+                        if self.color_key_index > 0
+                            && self.color_key_index + 1 < e.color_over_life.len()
+                        {
+                            let lo = e.color_over_life[self.color_key_index - 1].u;
+                            let hi = e.color_over_life[self.color_key_index + 1].u;
+                            if value <= lo || value >= hi {
+                                return Err(format!("关键帧位置 u 需严格位于 ({lo:.3}, {hi:.3}) 之间"));
+                            }
+                            e.color_over_life[self.color_key_index].u = value;
+                            Ok(true)
+                        } else {
+                            Ok(false)
                         }
                     }
                     NumField::ColorR | NumField::ColorG | NumField::ColorB | NumField::ColorA => {
@@ -1369,20 +1910,20 @@ impl ParticleInspector {
                         };
                         if let Some(k) = e.color_over_life.get_mut(self.color_key_index) {
                             k.value[ch] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::OutputIntensity => {
                         e.output.intensity = value;
-                        true
+                        Ok(true)
                     }
                     NumField::UvScrollU | NumField::UvScrollV => {
                         let uv = e.output.uv.get_or_insert_with(UvTransform::default);
                         uv.scroll_per_second[usize::from(matches!(field, NumField::UvScrollV))] =
                             value;
-                        true
+                        Ok(true)
                     }
                     NumField::FbCols | NumField::FbRows | NumField::FbCount => {
                         if let Some(fb) = &mut e.output.flipbook {
@@ -1391,13 +1932,47 @@ impl ParticleInspector {
                                 NumField::FbRows => fb.rows = value as u32,
                                 _ => fb.frame_count = value as u32,
                             }
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     _ => unreachable!(),
                 }
+            }
+            NumField::PathP0X
+            | NumField::PathP0Y
+            | NumField::PathP0Z
+            | NumField::PathP1X
+            | NumField::PathP1Y
+            | NumField::PathP1Z
+            | NumField::PathP2X
+            | NumField::PathP2Y
+            | NumField::PathP2Z
+            | NumField::PathP3X
+            | NumField::PathP3Y
+            | NumField::PathP3Z => {
+                let ParticleSelection::Path(pi) = self.selected else {
+                    return Ok(false);
+                };
+                let Some(p) = d.paths.get_mut(pi) else {
+                    return Ok(false);
+                };
+                let si = self.path_seg_index;
+                if si >= p.segments.len() {
+                    return Ok(false);
+                }
+                let Some((pt, axis)) = path_field_coords(field) else {
+                    return Ok(false);
+                };
+                p.segments[si][pt][axis] = value;
+                // 保持相邻贝塞尔段 C0 连续
+                if pt == 0 && si > 0 {
+                    p.segments[si - 1][3][axis] = value;
+                } else if pt == 3 && si + 1 < p.segments.len() {
+                    p.segments[si + 1][0][axis] = value;
+                }
+                Ok(true)
             }
             NumField::AnchorTx
             | NumField::AnchorTy
@@ -1406,10 +1981,10 @@ impl ParticleInspector {
             | NumField::AnchorSy
             | NumField::AnchorSz => {
                 let ParticleSelection::Anchor(ai) = self.selected else {
-                    return false;
+                    return Ok(false);
                 };
                 let Some(a) = d.anchors.get_mut(ai) else {
-                    return false;
+                    return Ok(false);
                 };
                 match field {
                     NumField::AnchorTx => a.preview_transform.translation[0] = value,
@@ -1420,7 +1995,7 @@ impl ParticleInspector {
                     NumField::AnchorSz => a.preview_transform.scale[2] = value,
                     _ => unreachable!(),
                 }
-                true
+                Ok(true)
             }
             NumField::SurfWinStart
             | NumField::SurfWinEnd
@@ -1428,38 +2003,38 @@ impl ParticleInspector {
             | NumField::SurfQuadW
             | NumField::SurfQuadH => {
                 let ParticleSelection::Surface(si) = self.selected else {
-                    return false;
+                    return Ok(false);
                 };
                 let Some(s) = d.surfaces.get_mut(si) else {
-                    return false;
+                    return Ok(false);
                 };
                 match field {
                     NumField::SurfWinStart => {
                         s.window[0] = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::SurfWinEnd => {
                         s.window[1] = value as u32;
-                        true
+                        Ok(true)
                     }
                     NumField::SurfIntensity => {
                         s.output.intensity = value;
-                        true
+                        Ok(true)
                     }
                     NumField::SurfQuadW => {
                         if let SurfaceGeometry::Quad { size } = &mut s.geometry {
                             size[0] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     NumField::SurfQuadH => {
                         if let SurfaceGeometry::Quad { size } = &mut s.geometry {
                             size[1] = value;
-                            true
+                            Ok(true)
                         } else {
-                            false
+                            Ok(false)
                         }
                     }
                     _ => unreachable!(),
@@ -1476,10 +2051,10 @@ impl ParticleInspector {
             | NumField::VolSoot
             | NumField::VolBillow => {
                 let ParticleSelection::Volume(vi) = self.selected else {
-                    return false;
+                    return Ok(false);
                 };
                 let Some(v) = d.volumes.get_mut(vi) else {
-                    return false;
+                    return Ok(false);
                 };
                 match field {
                     NumField::VolExtinction => v.optics.extinction = value,
@@ -1490,21 +2065,21 @@ impl ParticleInspector {
                         if let Some(k) = v.color_over_phase.get_mut(self.vol_color_index) {
                             k.value[0] = value;
                         } else {
-                            return false;
+                            return Ok(false);
                         }
                     }
                     NumField::VolGreen => {
                         if let Some(k) = v.color_over_phase.get_mut(self.vol_color_index) {
                             k.value[1] = value;
                         } else {
-                            return false;
+                            return Ok(false);
                         }
                     }
                     NumField::VolBlue => {
                         if let Some(k) = v.color_over_phase.get_mut(self.vol_color_index) {
                             k.value[2] = value;
                         } else {
-                            return false;
+                            return Ok(false);
                         }
                     }
                     NumField::VolSmoke => v.optics.smoke_density = value,
@@ -1512,29 +2087,28 @@ impl ParticleInspector {
                     NumField::VolBillow => v.optics.billow = value,
                     _ => unreachable!(),
                 }
-                true
+                Ok(true)
             }
         }
     }
 
     fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
-        let enabled = self.writable && !self.pending && !self.submitted && !self.unknown;
+        let enabled = self.is_writable();
         let opt_gen = self.option_generation;
 
         let is_global = matches!(self.selected, ParticleSelection::Global);
         let is_emitter = matches!(self.selected, ParticleSelection::Emitter(_));
+        let is_path = matches!(self.selected, ParticleSelection::Path(_));
         let is_anchor = matches!(self.selected, ParticleSelection::Anchor(_));
         let is_surface = matches!(self.selected, ParticleSelection::Surface(_));
         let is_volume = matches!(self.selected, ParticleSelection::Volume(_));
-        let is_info = matches!(
-            self.selected,
-            ParticleSelection::Path(_) | ParticleSelection::Resource(_)
-        );
+        let is_info = matches!(self.selected, ParticleSelection::Resource(_));
 
         for (id, visible) in [
             (self.global_section, is_global),
             (self.emitter_section, is_emitter),
+            (self.path_section, is_path),
             (self.anchor_section, is_anchor),
             (self.surface_section, is_surface),
             (self.volume_section, is_volume),
@@ -1597,6 +2171,11 @@ impl ParticleInspector {
             if let ParticleSelection::Emitter(ei) = self.selected
                 && let Some(e) = d.emitters.get(ei)
             {
+                let can_delete_emitter =
+                    !(d.emitters.len() == 1 && d.surfaces.is_empty() && d.volumes.is_empty());
+                set_btn_enabled(scene, self.emit_duplicate, enabled && d.emitters.len() < 8);
+                set_btn_enabled(scene, self.emit_delete, enabled && can_delete_emitter);
+
                 let anchor_opts: Vec<_> = d
                     .anchors
                     .iter()
@@ -1671,12 +2250,21 @@ impl ParticleInspector {
                 set_btn_enabled(scene, self.burst_add, enabled && e.bursts.len() < 16);
                 set_btn_enabled(scene, self.burst_remove, enabled && !e.bursts.is_empty());
 
+                scene.with_widget_mut_preserving_structure(self.size_curve_preview, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<SizeCurveWidget>()
+                        .unwrap()
+                        .set_curve(&e.size_over_life, self.size_key_index);
+                });
                 let size_opts: Vec<_> = e
                     .size_over_life
                     .iter()
                     .enumerate()
                     .map(|(i, k)| {
-                        eui::SelectOption::new(format!("{opt_gen}:{i}"), format!("u = {:.0}%", k.u * 100.))
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:{i}"),
+                            format!("#{} · u={:.0}% ({:.2})", i + 1, k.u * 100., k.value),
+                        )
                     })
                     .collect();
                 set_select(
@@ -1686,13 +2274,30 @@ impl ParticleInspector {
                     Some(&format!("{opt_gen}:{}", self.size_key_index)),
                     enabled,
                 );
+                set_btn_enabled(scene, self.size_key_add, enabled && e.size_over_life.len() < 16);
+                set_btn_enabled(
+                    scene,
+                    self.size_key_remove,
+                    enabled
+                        && self.size_key_index > 0
+                        && self.size_key_index + 1 < e.size_over_life.len(),
+                );
 
+                scene.with_widget_mut_preserving_structure(self.color_ramp_preview, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<ColorRampWidget>()
+                        .unwrap()
+                        .set_ramp(&e.color_over_life, self.color_key_index);
+                });
                 let color_opts: Vec<_> = e
                     .color_over_life
                     .iter()
                     .enumerate()
                     .map(|(i, k)| {
-                        eui::SelectOption::new(format!("{opt_gen}:{i}"), format!("u = {:.0}%", k.u * 100.))
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:{i}"),
+                            format!("#{} · u={:.0}%", i + 1, k.u * 100.),
+                        )
                     })
                     .collect();
                 set_select(
@@ -1701,6 +2306,18 @@ impl ParticleInspector {
                     color_opts,
                     Some(&format!("{opt_gen}:{}", self.color_key_index)),
                     enabled,
+                );
+                set_btn_enabled(
+                    scene,
+                    self.color_key_add,
+                    enabled && e.color_over_life.len() < 16,
+                );
+                set_btn_enabled(
+                    scene,
+                    self.color_key_remove,
+                    enabled
+                        && self.color_key_index > 0
+                        && self.color_key_index + 1 < e.color_over_life.len(),
                 );
 
                 let tex_list: Vec<_> = d
@@ -1744,6 +2361,30 @@ impl ParticleInspector {
                     cb.set_enabled(enabled);
                 });
                 set_vis(scene, self.flipbook_section, fb_on);
+            }
+
+            // Path section
+            if let ParticleSelection::Path(pi) = self.selected
+                && let Some(p) = d.paths.get(pi)
+            {
+                let total_points: usize = d.paths.iter().map(|path| path.segments.len() * 4).sum();
+                let seg_opts: Vec<_> = (0..p.segments.len())
+                    .map(|i| eui::SelectOption::new(format!("{opt_gen}:{i}"), format!("第 {} 段", i + 1)))
+                    .collect();
+                let seg_val = Some(format!("{opt_gen}:{}", self.path_seg_index.min(p.segments.len().saturating_sub(1))));
+                set_select(scene, self.path_segment, seg_opts, seg_val.as_deref(), enabled);
+                set_btn_enabled(
+                    scene,
+                    self.path_seg_add,
+                    enabled && p.segments.len() < 16 && total_points + 4 <= 256,
+                );
+                set_btn_enabled(scene, self.path_seg_remove, enabled && p.segments.len() > 1);
+                set_btn_enabled(scene, self.path_delete, enabled);
+            }
+
+            // Anchor delete button
+            if let ParticleSelection::Anchor(_) = self.selected {
+                set_btn_enabled(scene, self.anchor_delete, enabled && d.anchors.len() > 1);
             }
 
             // Surface select
@@ -1800,21 +2441,8 @@ impl ParticleInspector {
                 );
             }
 
-            // Info summary
-            if let ParticleSelection::Path(pi) = self.selected
-                && let Some(p) = d.paths.get(pi)
-            {
-                set_label(
-                    scene,
-                    self.info_label,
-                    &format!(
-                        "贝塞尔路径：{}\n分段数：{}（共 {} 控制点）\n已通过 C⁰ 连续与非退化切线校验",
-                        p.id.as_str(),
-                        p.segments.len(),
-                        p.segments.len() * 4
-                    ),
-                );
-            } else if let ParticleSelection::Resource(ri) = self.selected
+            // Resource summary
+            if let ParticleSelection::Resource(ri) = self.selected
                 && let Some(r) = d.resources.get(ri)
             {
                 set_label(
@@ -1889,6 +2517,103 @@ impl ParticleInspector {
     pub(crate) fn burst_add_button(&self) -> WidgetId {
         self.burst_add
     }
+
+    #[cfg(test)]
+    pub(crate) fn emit_duplicate_button(&self) -> WidgetId {
+        self.emit_duplicate
+    }
+
+    #[cfg(test)]
+    pub(crate) fn emit_delete_button(&self) -> WidgetId {
+        self.emit_delete
+    }
+
+    #[cfg(test)]
+    pub(crate) fn size_key_add_button(&self) -> WidgetId {
+        self.size_key_add
+    }
+
+    #[cfg(test)]
+    pub(crate) fn size_key_remove_button(&self) -> WidgetId {
+        self.size_key_remove
+    }
+
+    #[cfg(test)]
+    pub(crate) fn color_key_add_button(&self) -> WidgetId {
+        self.color_key_add
+    }
+
+    #[cfg(test)]
+    pub(crate) fn path_seg_add_button(&self) -> WidgetId {
+        self.path_seg_add
+    }
+
+    #[cfg(test)]
+    pub(crate) fn path_delete_button(&self) -> WidgetId {
+        self.path_delete
+    }
+
+    #[cfg(test)]
+    pub(crate) fn anchor_delete_button(&self) -> WidgetId {
+        self.anchor_delete
+    }
+
+    #[cfg(test)]
+    pub(crate) fn emit_motion_select(&self) -> WidgetId {
+        self.emit_motion
+    }
+
+    #[cfg(test)]
+    pub(crate) fn option_generation(&self) -> u64 {
+        self.option_generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn size_curve_preview_widget(&self) -> WidgetId {
+        self.size_curve_preview
+    }
+
+    #[cfg(test)]
+    pub(crate) fn color_ramp_preview_widget(&self) -> WidgetId {
+        self.color_ramp_preview
+    }
+}
+
+fn path_field_coords(field: NumField) -> Option<(usize, usize)> {
+    Some(match field {
+        NumField::PathP0X => (0, 0),
+        NumField::PathP0Y => (0, 1),
+        NumField::PathP0Z => (0, 2),
+        NumField::PathP1X => (1, 0),
+        NumField::PathP1Y => (1, 1),
+        NumField::PathP1Z => (1, 2),
+        NumField::PathP2X => (2, 0),
+        NumField::PathP2Y => (2, 1),
+        NumField::PathP2Z => (2, 2),
+        NumField::PathP3X => (3, 0),
+        NumField::PathP3Y => (3, 1),
+        NumField::PathP3Z => (3, 2),
+        _ => return None,
+    })
+}
+
+fn next_unique_id<'a>(prefix: &str, existing: impl Iterator<Item = &'a LocalId>) -> LocalId {
+    let used: BTreeSet<&str> = existing.map(LocalId::as_str).collect();
+    let base: String = prefix
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(40)
+        .collect();
+    let base = if base.is_empty() { "item" } else { base.as_str() };
+    for n in 1..=999 {
+        let candidate = format!("{base}_{n}");
+        if !used.contains(candidate.as_str())
+            && let Ok(id) = LocalId::new(candidate)
+        {
+            return id;
+        }
+    }
+    LocalId::new("item_fallback".to_owned()).expect("valid fallback LocalId")
 }
 
 fn push_vis(parent: &mut eui::VBox, child: WidgetRef, visible: bool) -> WidgetId {

@@ -8,7 +8,7 @@ use crate::{
     model_data::ModelPreviewData,
     particle_editor::{
         ParticleHierarchyAction, ParticleHierarchyPanel, ParticleInspector,
-        ParticleVisibilityFilter,
+        ParticleTimelineAction, ParticleTimelineWidget, ParticleVisibilityFilter,
     },
     project_port::PreviewProjectPort,
 };
@@ -43,9 +43,11 @@ pub struct EffectDocument {
     error: Option<String>,
     particles: usize,
     feedback: bool,
-    // 独立的粒子编辑器组件（左层级树 + 右上下文属性表单）
+    // 独立的粒子编辑器组件（左层级树 + 右上下文属性表单 + 底部多轨时间轴）
     hierarchy_section: WidgetId,
     particle_inspector_section: WidgetId,
+    particle_timeline_section: WidgetId,
+    particle_timeline: WidgetId,
     hierarchy: ParticleHierarchyPanel,
     visibility: ParticleVisibilityFilter,
     particle_inspector: ParticleInspector,
@@ -171,6 +173,18 @@ impl EffectDocument {
             )
             .expect("fire inspector slot");
 
+        let timeline_widget = ParticleTimelineWidget::new();
+        let particle_timeline = timeline_widget.id();
+        let mut timeline_vis = eui::Visibility::new(eui::WidgetVisibility::Visible);
+        timeline_vis.set_child(Box::new(timeline_widget));
+        let particle_timeline_section = timeline_vis.id();
+
+        let mut bottom_box = eui::VBox::new();
+        bottom_box.set_padding(Vec2::ZERO);
+        bottom_box.set_spacing(0.);
+        bottom_box.push(timeline_vis);
+        bottom_box.push(status);
+
         let mut dock = eui::DockPanel::new();
         dock.set_left(eui::DockItem::new(
             hierarchy_vis,
@@ -178,7 +192,10 @@ impl EffectDocument {
         ));
         dock.set_center(tools);
         dock.set_right(eui::DockItem::new(right_host, eui::DockSize::Pixels(304.)));
-        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(32.)));
+        dock.set_bottom(eui::DockItem::new(
+            bottom_box,
+            eui::DockSize::Pixels(164.),
+        ));
 
         let mut preview = EffectPreview::default();
         preview.guides = true;
@@ -207,6 +224,8 @@ impl EffectDocument {
                 feedback: false,
                 hierarchy_section,
                 particle_inspector_section,
+                particle_timeline_section,
+                particle_timeline,
                 hierarchy,
                 visibility: ParticleVisibilityFilter::default(),
                 particle_inspector,
@@ -337,6 +356,7 @@ impl EffectDocument {
             asset,
             self.particle_inspector.selected(),
             &self.visibility,
+            self.particle_inspector.is_writable(),
         );
     }
 
@@ -447,6 +467,15 @@ impl EffectDocument {
                     ParticleHierarchyAction::ShowAll => {
                         self.visibility = ParticleVisibilityFilter::default();
                     }
+                    ParticleHierarchyAction::AddEmitter => {
+                        self.particle_inspector.add_emitter(ui);
+                    }
+                    ParticleHierarchyAction::AddPath => {
+                        self.particle_inspector.add_path(ui);
+                    }
+                    ParticleHierarchyAction::AddAnchor => {
+                        self.particle_inspector.add_anchor(ui);
+                    }
                     ParticleHierarchyAction::SetQuery(q) => {
                         self.hierarchy.set_query(q);
                     }
@@ -455,6 +484,30 @@ impl EffectDocument {
                 self.refresh_author_preview();
                 self.sample();
                 self.sync_hierarchy(ui);
+                self.update_widgets(ui);
+                return true;
+            }
+            if let Some(t_action) = ParticleTimelineWidget::parse_action(
+                self.particle_timeline,
+                current_asset.as_ref(),
+                action,
+            ) {
+                match t_action {
+                    ParticleTimelineAction::Scrub(phase) => {
+                        if let Some(c) = &mut self.clock {
+                            c.playing = false;
+                            if let Err(e) = c.seek(phase.clamp(0., 1.) * c.duration_seconds()) {
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                    ParticleTimelineAction::Select(sel) => {
+                        self.particle_inspector.set_selected(ui, sel);
+                        self.refresh_author_preview();
+                        self.sync_hierarchy(ui);
+                    }
+                }
+                self.sample();
                 self.update_widgets(ui);
                 return true;
             }
@@ -631,10 +684,11 @@ impl EffectDocument {
         let scene = ui.runtime_mut().scene_mut();
         let fire_active = self.fire_mode || self.preview.fire.is_some();
 
-        // 切换粒子编辑器（三栏）与实时烟火编辑器（独立表单）
+        // 切换粒子编辑器（三栏 + 底部多轨时间轴）与实时烟火编辑器（独立表单）
         for (id, visible) in [
             (self.hierarchy_section, !fire_active),
             (self.particle_inspector_section, !fire_active),
+            (self.particle_timeline_section, !fire_active),
             (self.fire_inspector_section, fire_active),
         ] {
             let vis = if visible {
@@ -711,6 +765,19 @@ impl EffectDocument {
                 .downcast_mut::<eui::Slider>()
                 .unwrap()
                 .set_value((time / duration) as f32)
+        });
+        let timeline_asset = self
+            .particle_inspector
+            .draft()
+            .or_else(|| self.preview.asset());
+        let timeline_phase = if duration > 0. { time / duration } else { 0. };
+        let selected = self.particle_inspector.selected();
+        let visibility = &self.visibility;
+        scene.with_widget_mut_preserving_structure(self.particle_timeline, |w| {
+            w.as_any_mut()
+                .downcast_mut::<ParticleTimelineWidget>()
+                .unwrap()
+                .sync_state(timeline_asset, selected, visibility, timeline_phase);
         });
         scene.with_widget_mut_preserving_structure(self.time, |w| {
             w.as_any_mut()

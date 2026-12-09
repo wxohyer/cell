@@ -3,7 +3,7 @@
 //! 挂接在工作台底部面板（`PanelRegion`）的独立页签中，支持：
 //! - 多轨道管理：浮点（Float）、向量（Vector）、颜色（Color）、事件（Event），支持增删、排序、双击重命名
 //! - 曲线与事件画布：Linear / Cubic / Constant 插值绘制、颜色渐变预览条、关键帧拖拽/插入/删除、时间标尺游标预览
-//! - 视图导航：滚轮缩放时间轴（Shift+滚轮缩放值轴）、中键/右键平移、适应水平/垂直
+//! - 视图导航：双指滑动/中右键平移画布、捏合（Pinch）缩放时间轴、适应水平/垂直
 //! - 与画布和检查器共享同一份作者属性协议（`blueprint.timeline`），兼容纯蓝图、场景、UI 与预制体内嵌蓝图。
 
 use crate::blueprint_actions::{
@@ -1309,7 +1309,7 @@ impl Widget for BlueprintTimelinePanel {
             } else {
                 let sample_summary = format_track_sample(track, s.cursor_time);
                 let hint = format!(
-                    "游标 {:.2}s · {}   (双击曲线区添加关键帧 · 滚轮缩放 · 右/中键平移)",
+                    "游标 {:.2}s · {}   (双击曲线区添加关键帧 · 双指滑动平移 · 捏合缩放)",
                     s.cursor_time, sample_summary
                 );
                 r.draw_text(
@@ -1731,7 +1731,33 @@ impl Widget for BlueprintTimelinePanel {
             }
         }
 
-        // 滚轮缩放画布
+        // 触控板捏合（Pinch）缩放时间轴，保持指针位置对应的时间点锚定
+        if let UiEventKind::Zoom { position, factor } = &event.kind {
+            let outer = self.canvas_outer_rect();
+            if contains(outer, *position) && factor.is_finite() && *factor > 0.0 {
+                let mut s = self.state.borrow_mut();
+                let is_color = s
+                    .definition
+                    .tracks
+                    .get(s.selected_track)
+                    .is_some_and(|t| matches!(t.kind, TimelineTrackKind::Color { .. }));
+                let plot = self.plot_rect(is_color);
+                let anchor = Self::x_to_time(&s, plot, position.x);
+                // factor > 1 为向外捏合（放大，缩小可见时间跨度），factor < 1 为向内捏合（缩小）
+                let span = ((s.time_max - s.time_min) / *factor).clamp(0.1, 100_000.0);
+                let ratio = ((position.x - plot.min.x) / plot.width().max(1.0)) as f64;
+                s.time_min = anchor - ratio * span;
+                s.time_max = s.time_min + span;
+                s.bump();
+                drop(s);
+                self.dirty = true;
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+        }
+
+        // 双指滑动平移画布（与 UI 画布直接操纵方向一致：screen_delta = -wheel.delta）
         if let Some(wheel) = editor_input::wheel(event) {
             let outer = self.canvas_outer_rect();
             if contains(outer, wheel.position) {
@@ -1742,13 +1768,7 @@ impl Widget for BlueprintTimelinePanel {
                     .get(s.selected_track)
                     .is_some_and(|t| matches!(t.kind, TimelineTrackKind::Color { .. }));
                 let plot = self.plot_rect(is_color);
-                let factor = if wheel.delta.y > 0.0 { 0.86 } else { 1.16 };
-                let anchor = Self::x_to_time(&s, plot, wheel.position.x);
-                let span = ((s.time_max - s.time_min) * factor).clamp(0.1, 100_000.0);
-                let ratio = ((wheel.position.x - plot.min.x) / plot.width().max(1.0)) as f64;
-                s.time_min = anchor - ratio * span;
-                s.time_max = s.time_min + span;
-                s.bump();
+                pan_plot(&mut s, plot, -wheel.delta);
                 drop(s);
                 self.dirty = true;
                 ctx.request_paint();
@@ -1928,13 +1948,7 @@ impl Widget for BlueprintTimelinePanel {
                             last: pointer.position,
                         });
                         let mut s = self.state.borrow_mut();
-                        let dt = -(delta.x / plot.width().max(1.0)) as f64 * (s.time_max - s.time_min);
-                        let dv = (delta.y / plot.height().max(1.0)) as f64 * (s.val_max - s.val_min);
-                        s.time_min += dt;
-                        s.time_max += dt;
-                        s.val_min += dv;
-                        s.val_max += dv;
-                        s.bump();
+                        pan_plot(&mut s, plot, delta);
                     }
                     DragMode::ScrubLength {
                         start_x,
@@ -1986,6 +2000,17 @@ impl Widget for BlueprintTimelinePanel {
 
 fn contains(r: Rect, p: Vec2) -> bool {
     p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
+}
+
+/// 按屏幕位移 `screen_delta` 平移时间轴与值轴视口（正位移表示内容向屏幕右/下移动）。
+fn pan_plot(s: &mut TimelinePanelState, plot: Rect, screen_delta: Vec2) {
+    let dt = -(screen_delta.x / plot.width().max(1.0)) as f64 * (s.time_max - s.time_min);
+    let dv = (screen_delta.y / plot.height().max(1.0)) as f64 * (s.val_max - s.val_min);
+    s.time_min += dt;
+    s.time_max += dt;
+    s.val_min += dv;
+    s.val_max += dv;
+    s.bump();
 }
 
 fn stroke(color: Color32, width: f32) -> StrokeStyle {
@@ -2377,5 +2402,100 @@ mod tests {
             assert!(!s.delete_track(0));
         }
         assert!(handle.take_pending_edit().is_none());
+    }
+
+    #[test]
+    fn two_finger_wheel_pans_timeline_canvas_without_changing_span() {
+        let handle = BlueprintTimelineHandle::new();
+        let mut ids = SystemIdGenerator;
+        let node: NodeId = ids.generate();
+        handle.open(test_context(), node, "平移测试".into(), DEFAULT_TIMELINE, false);
+        let mut scene = eui::UiScene::new(handle.widget());
+        let size = Vec2::new(800.0, 320.0);
+        scene.update(size, eui::UiInput::default());
+
+        let (t0_min, t0_max, v0_min, v0_max) = {
+            let s = handle.state.borrow();
+            (s.time_min, s.time_max, s.val_min, s.val_max)
+        };
+        let t_span = t0_max - t0_min;
+        let v_span = v0_max - v0_min;
+
+        // 位于右侧曲线画布内，模拟双指滑动（scroll_delta = (-40, 20) 对应内容向右 40px、向上 20px）
+        let frame = scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: Vec2::new(500.0, 180.0),
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(-40.0, 20.0),
+                ..Default::default()
+            },
+        );
+        assert!(frame.wheel_consumed);
+
+        let s = handle.state.borrow();
+        assert!(s.time_min < t0_min, "向右滑动应使时间窗口左移（内容右移）");
+        assert!(s.val_min < v0_min, "向上滑动应使值窗口下移（内容上移）");
+        assert!(((s.time_max - s.time_min) - t_span).abs() < 1e-9);
+        assert!(((s.val_max - s.val_min) - v_span).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pinch_zoom_scales_time_axis_and_keeps_pointer_anchored() {
+        let handle = BlueprintTimelineHandle::new();
+        let mut ids = SystemIdGenerator;
+        let node: NodeId = ids.generate();
+        handle.open(test_context(), node, "缩放测试".into(), DEFAULT_TIMELINE, false);
+        let mut scene = eui::UiScene::new(handle.widget());
+        let size = Vec2::new(800.0, 320.0);
+        scene.update(size, eui::UiInput::default());
+
+        let pointer = Vec2::new(520.0, 180.0);
+        let plot = scene
+            .root()
+            .as_any()
+            .downcast_ref::<BlueprintTimelinePanel>()
+            .unwrap()
+            .plot_rect(false);
+        let (span_before, anchor_before) = {
+            let s = handle.state.borrow();
+            (
+                s.time_max - s.time_min,
+                BlueprintTimelinePanel::x_to_time(&s, plot, pointer.x),
+            )
+        };
+
+        // 向外捏合（factor = 2.0）应放大时间轴（可见时间跨度减半），且指针处时间不变
+        let frame = scene.update_with_event(
+            size,
+            eui::UiInput::default(),
+            UiEventKind::Zoom {
+                position: pointer,
+                factor: 2.0,
+            },
+        );
+        assert!(frame.wheel_consumed);
+        {
+            let s = handle.state.borrow();
+            let span_after = s.time_max - s.time_min;
+            let anchor_after = BlueprintTimelinePanel::x_to_time(&s, plot, pointer.x);
+            assert!((span_after - span_before * 0.5).abs() < 1e-6);
+            assert!((anchor_after - anchor_before).abs() < 1e-6);
+        }
+
+        // 向内捏合（factor = 0.5）应还原时间跨度
+        scene.update_with_event(
+            size,
+            eui::UiInput::default(),
+            UiEventKind::Zoom {
+                position: pointer,
+                factor: 0.5,
+            },
+        );
+        let s = handle.state.borrow();
+        assert!(((s.time_max - s.time_min) - span_before).abs() < 1e-6);
+        assert!((BlueprintTimelinePanel::x_to_time(&s, plot, pointer.x) - anchor_before).abs() < 1e-6);
     }
 }

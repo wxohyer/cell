@@ -299,7 +299,7 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             if any(surf.emissive > vec3<f32>(0.0)) && (surf.front_face || surf.double_sided) {
                 var emi_w = 1.0;
                 if !is_camera_ray {
-                    let light_pdf = pdf_direct_emissive(hit, ray_dir, surf.emissive, surf.double_sided);
+                    let light_pdf = pdf_direct_emissive(hit, ray_dir);
                     emi_w = mis_power_heuristic(prev_bsdf_pdf, light_pdf);
                 }
                 radiance += clamp_path_contribution(throughput * surf.emissive * emi_w, bounce);
@@ -308,7 +308,10 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             let world_wo = -ray_dir;
 
             // Next-Event Estimation (Direct Light Sampling + MIS).
-            if !surf.matched_ior {
+            // Evaluate continuous lobes even at IOR=1. The BSDF evaluator
+            // already rejects delta transmission and returns zero for a pure
+            // straight-through interface; opaque/partial diffuse remains lit.
+            {
                 let ls = sample_direct_light(hit.pos);
                 if ls.valid && ls.pdf > 0.0 {
                     let bsdf_nee = bsdf_eval_pdf(surf, world_wo, ls.direction);

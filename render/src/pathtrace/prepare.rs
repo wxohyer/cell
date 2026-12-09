@@ -7,7 +7,7 @@ use super::{
     input::*,
     light_tree::{
         BuiltLightAcceleration, EnvironmentCdfData, GpuEmissiveTriangle, build_environment_cdf,
-        build_light_tree, luminance, pack_analytic_lights,
+        MAX_EMISSIVE_TRIANGLES, build_light_tree, luminance, pack_analytic_lights,
     },
     material_input::validate_trace_material,
 };
@@ -1250,10 +1250,10 @@ fn build_instances_and_tlas(
 
         let mat = &materials[*mat_idx];
         let em_lum = luminance(mat.emissive);
-        if !mat.unlit && em_lum > 1e-6 && emissive_tris.len() < 65_536 {
+        if !mat.unlit && em_lum > 1e-6 && emissive_tris.len() < MAX_EMISSIVE_TRIANGLES {
             let m = &meshes[*mesh_idx];
             for (tri_idx, tri) in m.triangles.iter().enumerate() {
-                if emissive_tris.len() >= 65_536 {
+                if emissive_tris.len() >= MAX_EMISSIVE_TRIANGLES {
                     break;
                 }
                 let load_pos = |vi: u32| -> [f32; 3] {
@@ -1290,7 +1290,7 @@ fn build_instances_and_tlas(
                     p0_area: [p0[0], p0[1], p0[2], area],
                     e1_inst: [e1[0], e1[1], e1[2], f32::from_bits(tlas_slot as u32)],
                     e2_tri: [e2[0], e2[1], e2[2], f32::from_bits(tri_idx as u32)],
-                    emission_power: [mat.emissive[0], mat.emissive[1], mat.emissive[2], power],
+                    selection: [0.0, 0.0, 0.0, power],
                 });
             }
         }
@@ -1459,4 +1459,52 @@ pub(crate) fn pack_materials(
     }
 
     (out, flags_summary)
+}
+
+#[cfg(test)]
+mod emitter_registration_tests {
+    use super::*;
+
+    #[test]
+    fn capped_emitter_tree_uses_real_hit_ids_and_normalized_probabilities() {
+        let mut vertices = vec![[0u32; 4]; GPU_VERTEX_VEC4_STRIDE * 3];
+        vertices[GPU_VERTEX_VEC4_STRIDE][0] = 1.0f32.to_bits();
+        vertices[2 * GPU_VERTEX_VEC4_STRIDE][1] = 1.0f32.to_bits();
+        // One degenerate face followed by the full table and one excess face.
+        // A missing ID is therefore possible both inside and beyond the range.
+        let mut triangles = vec![[0, 1, 2, 0]; MAX_EMISSIVE_TRIANGLES + 2];
+        triangles[1] = [0; 4];
+        let mesh = MeshBlasRecord {
+            bvh_nodes: vec![],
+            triangles,
+            vertices,
+            local_min: [0.; 3],
+            local_max: [1., 1., 0.],
+        };
+        let material = TraceMaterial {
+            emissive: [1.; 3],
+            ..Default::default()
+        };
+        let (_, _, _, mut emitted) = build_instances_and_tlas(
+            &[mesh], &[(0, 0)], &[IDENTITY], [0.; 3], &[0], &[(0, 0)], &[material], &|| false,
+        )
+        .unwrap();
+        assert_eq!(emitted.len(), MAX_EMISSIVE_TRIANGLES);
+        emitted.reverse();
+        let (table, nodes, _) = build_light_tree(emitted, &|| false).unwrap();
+        let locate = |id| table.binary_search_by_key(&id, |t| t.e2_tri[3].to_bits());
+        assert!(locate(0).is_ok());
+        assert!(locate(1).is_err());
+        assert!(locate(MAX_EMISSIVE_TRIANGLES as u32).is_ok());
+        assert!(locate(MAX_EMISSIVE_TRIANGLES as u32 + 1).is_err());
+        let mut seen = vec![false; table.len()];
+        for node in &nodes {
+            if node.left_or_leaf & 0x8000_0000 != 0 {
+                let id = (node.left_or_leaf & 0x7fff_ffff) as usize;
+                assert!(!std::mem::replace(&mut seen[id], true));
+                assert_eq!(table[id].selection[0], 1.0 / table.len() as f32);
+            }
+        }
+        assert!(seen.into_iter().all(|v| v));
+    }
 }

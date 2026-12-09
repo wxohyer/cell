@@ -324,7 +324,6 @@ fn sample_emissive_triangle_tree(origin: vec3<f32>, u_sel_in: f32, ruv: vec2<f32
 
     var node_idx = 0u;
     var u_sel = u_sel_in;
-    var pick_prob = 1.0;
 
     for (var depth = 0u; depth < 32u; depth++) {
         let nw0 = bitcast<vec4<f32>>(scene_mat_light[tree_off + node_idx * 2u]);
@@ -351,8 +350,9 @@ fn sample_emissive_triangle_tree(origin: vec3<f32>, u_sel_in: f32, ruv: vec2<f32
             let d = sqrt(d2);
             let dir = to_l / d;
 
-            let inst_idx = bitcast<u32>(ew1.w);
-            let mat_idx = scene_geo[inst_idx * GPU_INST_STRIDE + 9u].w;
+            let inst_idx = scene_mat_light[e_off + 1u].w;
+            let inst_info = scene_geo[inst_idx * GPU_INST_STRIDE + 9u];
+            let mat_idx = inst_info.w;
             let double_sided = (scene_mat_light[mat_idx * GPU_MAT_STRIDE + 7u].w & 1u) != 0u;
 
             var gn = normalize(cross(ew1.xyz, ew2.xyz));
@@ -379,8 +379,21 @@ fn sample_emissive_triangle_tree(origin: vec3<f32>, u_sel_in: f32, ruv: vec2<f32
             ls.valid = true;
             ls.direction = safe_vec / max(safe_d, 1e-6);
             ls.dist = safe_d * (1.0 - 1.0 / 65536.0);
-            ls.radiance = ew3.xyz;
-            ls.pdf = pick_prob * (d2 / max(area * cos_l, 1e-8));
+            let mbase = mat_idx * GPU_MAT_STRIDE;
+            let factor = bitcast<vec4<f32>>(scene_mat_light[mbase + 2u]).xyz;
+            let slot = bitcast<i32>(scene_mat_light[mbase + 11u].w);
+            var uv01 = vec4<f32>(0.0);
+            var uv23 = vec4<f32>(0.0);
+            if slot >= 0 {
+                let tri = scene_geo[inst_info.y + scene_mat_light[e_off + 2u].w];
+                let a = inst_info.z + tri.x * GPU_VERT_STRIDE;
+                let b = inst_info.z + tri.y * GPU_VERT_STRIDE;
+                let c = inst_info.z + tri.z * GPU_VERT_STRIDE;
+                uv01 = triangle_vertex_uv(a, b, c, 1u, vec2<f32>(b1, b2));
+                uv23 = triangle_vertex_uv(a, b, c, 2u, vec2<f32>(b1, b2));
+            }
+            ls.radiance = material_emission(factor, slot, uv01, uv23);
+            ls.pdf = ew3.x * (d2 / max(area * cos_l, 1e-8));
             return ls;
         }
 
@@ -388,51 +401,46 @@ fn sample_emissive_triangle_tree(origin: vec3<f32>, u_sel_in: f32, ruv: vec2<f32
         let right = child + 1u;
         let p_left = bitcast<vec4<f32>>(scene_mat_light[tree_off + left * 2u]).w;
         let p_right = bitcast<vec4<f32>>(scene_mat_light[tree_off + right * 2u]).w;
-        let p_sum = max(p_left + p_right, 1e-12);
-        let prob_l = clamp(p_left / p_sum, 0.0, 1.0);
+        let prob_l = p_left / (p_left + p_right);
 
         if u_sel < prob_l && prob_l > 0.0 {
             node_idx = left;
-            pick_prob *= prob_l;
-            u_sel = u_sel / prob_l;
+            u_sel = min(u_sel / prob_l, 0.99999994);
         } else {
-            let prob_r = max(1.0 - prob_l, 1e-8);
+            let prob_r = 1.0 - prob_l;
+            if prob_r <= 0.0 { return ls; }
             node_idx = right;
-            pick_prob *= prob_r;
             u_sel = clamp((u_sel - prob_l) / prob_r, 0.0, 0.99999994);
         }
     }
     return ls;
 }
 
-fn pdf_emissive_hit(hit: HitRecord, ray_dir: vec3<f32>, mat_emissive: vec3<f32>, double_sided: bool) -> f32 {
-    let total_power = params.light_weights.y;
-    if total_power <= 0.0 {
-        return 0.0;
+fn pdf_emissive_hit(hit: HitRecord, ray_dir: vec3<f32>) -> f32 {
+    // The bounded direct sampler has zero density for excluded emitters. Look
+    // up real membership, not local luminance: textured radiance is not a PDF.
+    var lo = 0u;
+    var hi = params.light_tree_info.x;
+    loop {
+        if lo >= hi { break; }
+        let mid = lo + (hi - lo) / 2u;
+        let off = params.light_offsets.w + mid * 4u;
+        let inst = scene_mat_light[off + 1u].w;
+        let tri = scene_mat_light[off + 2u].w;
+        if inst == hit.inst_idx && tri == hit.tri_idx {
+            let pick = bitcast<f32>(scene_mat_light[off + 3u].x);
+            let area = bitcast<f32>(scene_mat_light[off].w);
+            let cos_l = abs(dot(-ray_dir, hit.geom_normal));
+            if cos_l <= 1e-6 { return 0.0; }
+            return pick * (hit.t * hit.t / max(area * cos_l, 1e-8));
+        }
+        if inst < hit.inst_idx || (inst == hit.inst_idx && tri < hit.tri_idx) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
     }
-    let em_lum = luminance_rgb(mat_emissive);
-    if em_lum <= 1e-6 {
-        return 0.0;
-    }
-    // Compute world-space triangle area for this exact hit.
-    let ibase = hit.inst_idx * GPU_INST_STRIDE;
-    let wr0 = bitcast<vec4<f32>>(scene_geo[ibase + 0u]);
-    let wr1 = bitcast<vec4<f32>>(scene_geo[ibase + 1u]);
-    let wr2 = bitcast<vec4<f32>>(scene_geo[ibase + 2u]);
-    let inst_meta = scene_geo[ibase + 9u];
-    let tri = scene_geo[inst_meta.y + hit.tri_idx];
-    let p0 = transform_point3x4(wr0, wr1, wr2, load_vertex_pos(inst_meta.z, tri.x));
-    let p1 = transform_point3x4(wr0, wr1, wr2, load_vertex_pos(inst_meta.z, tri.y));
-    let p2 = transform_point3x4(wr0, wr1, wr2, load_vertex_pos(inst_meta.z, tri.z));
-    let area = 0.5 * length(cross(p1 - p0, p2 - p0));
-    let cos_l = abs(dot(-ray_dir, hit.geom_normal));
-    if area <= 1e-12 || cos_l <= 1e-6 {
-        return 0.0;
-    }
-    let sided = select(1.0, 2.0, double_sided);
-    let tri_power = area * PI * em_lum * sided;
-    let pick_prob = tri_power / total_power;
-    return pick_prob * ((hit.t * hit.t) / max(area * cos_l, 1e-8));
+    return 0.0;
 }
 
 // --- Unified Mixture Light Sampler (Analytic + Emissive Tree + HDR Environment) ---
@@ -456,12 +464,12 @@ fn pdf_direct_environment(dir: vec3<f32>) -> f32 {
     return probs.z * pdf_environment(dir);
 }
 
-fn pdf_direct_emissive(hit: HitRecord, ray_dir: vec3<f32>, mat_emissive: vec3<f32>, double_sided: bool) -> f32 {
+fn pdf_direct_emissive(hit: HitRecord, ray_dir: vec3<f32>) -> f32 {
     let probs = family_probabilities();
     if probs.y <= 0.0 {
         return 0.0;
     }
-    return probs.y * pdf_emissive_hit(hit, ray_dir, mat_emissive, double_sided);
+    return probs.y * pdf_emissive_hit(hit, ray_dir);
 }
 
 fn pdf_direct_rect_light(rect_pdf: f32) -> f32 {

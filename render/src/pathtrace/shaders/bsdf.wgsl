@@ -84,12 +84,8 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
     let b1 = vert_offset + tri.y * GPU_VERT_STRIDE;
     let b2 = vert_offset + tri.z * GPU_VERT_STRIDE;
 
-    let uv01 = bitcast<vec4<f32>>(scene_geo[b0 + 1u]) * w
-        + bitcast<vec4<f32>>(scene_geo[b1 + 1u]) * hit.bary.x
-        + bitcast<vec4<f32>>(scene_geo[b2 + 1u]) * hit.bary.y;
-    let uv23 = bitcast<vec4<f32>>(scene_geo[b0 + 2u]) * w
-        + bitcast<vec4<f32>>(scene_geo[b1 + 2u]) * hit.bary.x
-        + bitcast<vec4<f32>>(scene_geo[b2 + 2u]) * hit.bary.y;
+    let uv01 = triangle_vertex_uv(b0, b1, b2, 1u, hit.bary);
+    let uv23 = triangle_vertex_uv(b0, b1, b2, 2u, hit.bary);
 
     let c0 = vec4<f32>(unpack2x16float(scene_geo[b0 + 3u].z), unpack2x16float(scene_geo[b0 + 3u].w));
     let c1 = vec4<f32>(unpack2x16float(scene_geo[b1 + 3u].z), unpack2x16float(scene_geo[b1 + 3u].w));
@@ -187,11 +183,7 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
     }
     surf.transmission = select(0.0, clamp(trans, 0.0, 1.0), FEAT_TRANSMISSION);
 
-    var em = m2.xyz;
-    if slots_0_3.w >= 0 {
-        em *= sample_atlas_info(slots_0_3.w, uv01, uv23).rgb;
-    }
-    surf.emissive = max(em, vec3<f32>(0.0));
+    surf.emissive = material_emission(m2.xyz, slots_0_3.w, uv01, uv23);
 
     var spec_w = m3.w;
     var spec_c = m3.xyz;

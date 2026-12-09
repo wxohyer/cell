@@ -185,4 +185,27 @@ pub struct FlowNodeState {
     pub(crate) flag: Option<bool>,
     pub(crate) used: [u64; 4],
     pub(crate) cursor: usize,
+    /// Timeline 当前播放时间（IEEE-754 位表示以保持 Eq）。
+    pub(crate) timeline_time_bits: u64,
+    /// Timeline 是否正在播放。
+    pub(crate) timeline_playing: bool,
+    /// Timeline 播放方向（true=Forward，false=Backward）。
+    pub(crate) timeline_forward: bool,
+    /// Timeline 播放代数，每次 Play/Reverse/Stop 递增以取消旧挂起续体。
+    pub(crate) timeline_generation: u64,
+}
+
+impl FlowNodeState {
+    pub(crate) fn timeline_time(&self) -> f64 {
+        f64::from_bits(self.timeline_time_bits)
+    }
+
+    pub(crate) fn set_timeline_time(&mut self, time: f64) {
+        let normalized = if time == 0.0 || !time.is_finite() {
+            0.0
+        } else {
+            time
+        };
+        self.timeline_time_bits = normalized.to_bits();
+    }
 }

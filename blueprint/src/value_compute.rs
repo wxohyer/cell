@@ -386,12 +386,10 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             }
             Ok(Value::Str(format_text(&template, &replacements)?))
         }
-        NodeKind::Timeline(curve) => machine
-            .read_input(node, "time")?
-            .as_f64()
-            .and_then(|seconds| curve.sample(seconds))
-            .map(Value::Float)
-            .ok_or_else(|| "Timeline requires a finite numeric time".into()),
+        NodeKind::Timeline(_) => Err(format!(
+            "node {} requires execution-pin evaluation",
+            node.id
+        )),
         NodeKind::MathExpression(expr) => {
             let mut inputs = Vec::with_capacity(expr.inputs().len());
             for input in expr.inputs() {

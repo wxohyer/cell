@@ -498,7 +498,7 @@ impl ProgramInvocation {
                 frame.push_eval(evaluation);
                 return Ok(());
             }
-            if self.advance_flow()? {
+            if self.advance_flow(host)? {
                 return Ok(());
             }
             return self.complete_frame();
@@ -554,7 +554,8 @@ impl ProgramInvocation {
         }
         if top.index < top.keys.len() {
             let pin = top.keys[top.index].clone();
-            if top.flow && matches!(top.node.kind, NodeKind::FlowControl(_))
+            if top.flow
+                && matches!(top.node.kind, NodeKind::FlowControl(_) | NodeKind::Timeline(_))
                 && !frame.flow_input.needs_data()
             {
                 top.index = top.keys.len();
@@ -579,6 +580,11 @@ impl ProgramInvocation {
                     && let Some(value) = flow.default_input(&pin)
                 {
                     top.inputs.insert(pin, value);
+                    top.index += 1;
+                    return Ok(());
+                }
+                if matches!(top.node.kind, NodeKind::Timeline(_)) && pin == "new_time" {
+                    top.inputs.insert(pin, Value::Float(0.0));
                     top.index += 1;
                     return Ok(());
                 }

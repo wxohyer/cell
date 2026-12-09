@@ -314,6 +314,9 @@ fn signature_fields<'a>(
         NodeProperty::Text(source) if node.template == NodeTemplate::MathExpression => {
             return math_expression_signature(source);
         }
+        NodeProperty::Text(source) if node.template == NodeTemplate::Timeline => {
+            return timeline_signature(source);
+        }
         NodeProperty::LibraryCall(property) => {
             result.validate_library(property);
             if property.is_unselected() {
@@ -710,6 +713,13 @@ pub fn flow_output_signature(
 pub fn math_expression_signature(source: &str) -> Result<SignatureRecipe<'_>, DefinitionError> {
     let mut recipe = SignatureRecipe::new();
     recipe.extend(SignatureFragment::MathExpression { source });
+    Ok(recipe)
+}
+
+/// 时间轴节点的固定控制引脚与多轨道动态输出签名。
+pub fn timeline_signature(source: &str) -> Result<SignatureRecipe<'_>, DefinitionError> {
+    let mut recipe = SignatureRecipe::new();
+    recipe.extend(SignatureFragment::Timeline { source });
     Ok(recipe)
 }
 

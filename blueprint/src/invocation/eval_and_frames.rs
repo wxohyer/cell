@@ -100,6 +100,9 @@ impl ProgramInvocation {
                 flow_output = self.route_flow(flow, evaluation, host, &mut values)?.to_owned();
                 next = &flow_output;
             }
+            NodeKind::Timeline(def) => {
+                next = self.route_timeline(def, evaluation, host, &mut values)?;
+            }
             NodeKind::BeginPlay => {}
             NodeKind::Branch => {
                 next = if cast(evaluation.inputs["condition"].clone(), ValueType::Bool)?

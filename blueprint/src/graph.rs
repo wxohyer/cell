@@ -176,7 +176,7 @@ pub enum NodeKind {
         arguments: usize,
     },
     Append,
-    Timeline(std::sync::Arc<blueprint_definition::TimelineCurve>),
+    Timeline(std::sync::Arc<blueprint_definition::TimelineDefinition>),
     MathExpression(std::sync::Arc<blueprint_definition::MathExpression>),
     SubGraph {
         graph: Arc<Graph>,
@@ -439,10 +439,21 @@ impl Node {
                 output_types.insert("out".into(), ValueType::Str);
                 vec!["out".into()]
             }
-            NodeKind::Timeline(_) => {
-                input_types.insert("time".into(), ValueType::Float);
-                output_types.insert("out".into(), ValueType::Float);
-                vec!["out".into()]
+            NodeKind::Timeline(def) => {
+                input_types.insert("new_time".into(), ValueType::Float);
+                output_types.insert("direction".into(), ValueType::Name);
+                let mut outs = vec!["direction".to_string()];
+                for track in &def.tracks {
+                    let ty = match &track.kind {
+                        blueprint_definition::TimelineTrackKind::Float { .. } => ValueType::Float,
+                        blueprint_definition::TimelineTrackKind::Vector { .. } => ValueType::Vector,
+                        blueprint_definition::TimelineTrackKind::Color { .. } => ValueType::Color,
+                        blueprint_definition::TimelineTrackKind::Event { .. } => continue,
+                    };
+                    output_types.insert(track.id.clone(), ty);
+                    outs.push(track.id.clone());
+                }
+                outs
             }
             NodeKind::MathExpression(expr) => {
                 for input in expr.inputs() {
@@ -731,6 +742,7 @@ impl NodeKind {
             Self::SetVariable { .. }
                 | Self::ConsoleLog { .. }
                 | Self::PrintString
+                | Self::Timeline(_)
                 | Self::HostCommand { .. }
                 | Self::HostTask { .. }
                 | Self::EmitEvent { .. }
@@ -746,6 +758,7 @@ impl NodeKind {
         matches!(
             self,
             Self::Delay
+                | Self::Timeline(_)
                 | Self::WaitEvent { .. }
                 | Self::HostTask { .. }
                 | Self::CallTask { .. }
@@ -759,7 +772,14 @@ impl NodeKind {
     }
 
     pub(crate) fn has_control_input(&self, pin: &str) -> bool {
-        matches!(self, Self::FlowControl(flow) if flow.has_control_input(pin))
+        match self {
+            Self::FlowControl(flow) => flow.has_control_input(pin),
+            Self::Timeline(_) => matches!(
+                pin,
+                "play" | "play_from_start" | "stop" | "reverse" | "reverse_from_end" | "set_new_time"
+            ),
+            _ => false,
+        }
     }
 
     pub fn has_execution_input(&self) -> bool {
@@ -773,6 +793,7 @@ impl NodeKind {
         matches!(
             self,
             Self::FlowControl(_)
+                | Self::Timeline(_)
                 | Self::Branch
                 | Self::ForEach { .. }
                 | Self::Delay
@@ -799,6 +820,9 @@ impl NodeKind {
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
             Self::FlowControl(flow) => flow.has_output(pin),
+            Self::Timeline(def) => {
+                pin == "update" || pin == "finished" || def.has_event_track(pin)
+            }
             Self::LibraryFunction { call } => {
                 (call.is_write()
                     || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)

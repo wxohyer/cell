@@ -7,6 +7,10 @@ use std::{
     time::Duration,
 };
 
+/// Timeline 步进采样间隔（60 FPS，约 16.67ms）。
+const TIMELINE_STEP_SECS: f64 = 1.0 / 60.0;
+const TIMELINE_EPS: f64 = 1e-9;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FlowInput {
     Main,
@@ -15,6 +19,12 @@ pub(super) enum FlowInput {
     Close,
     Toggle,
     Break,
+    Play,
+    PlayFromStart,
+    Stop,
+    Reverse,
+    ReverseFromEnd,
+    SetNewTime,
 }
 
 impl FlowInput {
@@ -25,12 +35,18 @@ impl FlowInput {
             Some("close") => Self::Close,
             Some("toggle") => Self::Toggle,
             Some("break") => Self::Break,
+            Some("play") => Self::Play,
+            Some("play_from_start") => Self::PlayFromStart,
+            Some("stop") => Self::Stop,
+            Some("reverse") => Self::Reverse,
+            Some("reverse_from_end") => Self::ReverseFromEnd,
+            Some("set_new_time") => Self::SetNewTime,
             _ => Self::Main,
         }
     }
 
     pub(super) fn needs_data(self) -> bool {
-        matches!(self, Self::Main | Self::Toggle)
+        matches!(self, Self::Main | Self::Toggle | Self::SetNewTime)
     }
 }
 
@@ -43,6 +59,25 @@ pub(super) enum Continuation {
         broken: bool,
     },
     While { node: Arc<Node> },
+    /// Timeline 在一次 Update 分支结束后继续触发跨越的事件轨道引脚。
+    TimelineEvents {
+        node: Arc<Node>,
+        pins: Vec<String>,
+        next: usize,
+    },
+    /// Timeline 在当前步 Update 与事件完成后判断是否结束、循环或挂起等待下一步。
+    TimelineWait {
+        node: Arc<Node>,
+        node_idx: usize,
+        generation: u64,
+    },
+    /// Timeline 挂起 Delay 恢复后推进时间并输出新一帧的 Update 与跨越事件。
+    TimelineAdvance {
+        node: Arc<Node>,
+        node_idx: usize,
+        generation: u64,
+        dt: f64,
+    },
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -204,7 +239,100 @@ impl ProgramInvocation {
         Ok(true)
     }
 
-    pub(super) fn advance_flow(&mut self) -> Result<bool, String> {
+    /// 执行 Timeline 节点的控制入口（Play/PlayFromStart/Stop/Reverse/ReverseFromEnd/SetNewTime）。
+    pub(super) fn route_timeline(
+        &mut self,
+        def: &blueprint_definition::TimelineDefinition,
+        eval: &Evaluation,
+        host: &mut dyn Host,
+        values: &mut HostValues,
+    ) -> Result<&'static str, String> {
+        let frame = self.frames.last_mut().ok_or("missing timeline frame")?;
+        if frame.function {
+            return Err("function cannot suspend on Timeline".into());
+        }
+        let input = frame.flow_input;
+        let node = &eval.node;
+        let length = def.effective_length();
+        let state = match host.flow_state(&self.scope, frame.graph_id, &node.id)? {
+            Some(state) => state,
+            None => {
+                if !frame.flow_states.contains_key(&eval.node_idx) {
+                    self.budget.retain(std::mem::size_of::<FlowNodeState>() + 64)?;
+                }
+                frame.flow_states.entry(eval.node_idx).or_default()
+            }
+        };
+        match input {
+            FlowInput::Stop => {
+                state.timeline_playing = false;
+                state.timeline_generation = state.timeline_generation.wrapping_add(1);
+                let t = state.timeline_time().clamp(0.0, length);
+                let forward = state.timeline_forward;
+                sample_timeline_outputs(def, t, forward, values);
+                Ok("")
+            }
+            FlowInput::SetNewTime => {
+                let raw = eval
+                    .inputs
+                    .get("new_time")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                if !raw.is_finite() {
+                    return Err("Timeline New Time requires a finite number".into());
+                }
+                let t = raw.clamp(0.0, length);
+                state.set_timeline_time(t);
+                let forward = state.timeline_forward;
+                sample_timeline_outputs(def, t, forward, values);
+                Ok("update")
+            }
+            FlowInput::Play
+            | FlowInput::Main
+            | FlowInput::PlayFromStart
+            | FlowInput::Reverse
+            | FlowInput::ReverseFromEnd => {
+                let forward = matches!(
+                    input,
+                    FlowInput::Play | FlowInput::Main | FlowInput::PlayFromStart
+                );
+                let t = match input {
+                    FlowInput::PlayFromStart => 0.0,
+                    FlowInput::ReverseFromEnd => length,
+                    _ => state.timeline_time().clamp(0.0, length),
+                };
+                state.set_timeline_time(t);
+                state.timeline_forward = forward;
+                state.timeline_playing = true;
+                state.timeline_generation = state.timeline_generation.wrapping_add(1);
+                let generation = state.timeline_generation;
+                let crossed: Vec<String> = def.crossed_events(t, t, forward, true);
+                sample_timeline_outputs(def, t, forward, values);
+                frame.continue_with(
+                    Continuation::TimelineWait {
+                        node: node.clone(),
+                        node_idx: eval.node_idx,
+                        generation,
+                    },
+                    &self.budget,
+                )?;
+                if !crossed.is_empty() {
+                    frame.continue_with(
+                        Continuation::TimelineEvents {
+                            node: node.clone(),
+                            pins: crossed,
+                            next: 0,
+                        },
+                        &self.budget,
+                    )?;
+                }
+                Ok("update")
+            }
+            _ => Ok(""),
+        }
+    }
+
+    pub(super) fn advance_flow(&mut self, host: &mut dyn Host) -> Result<bool, String> {
         let frame = self.frames.last_mut().ok_or("missing flow frame")?;
         match frame.continuations.pop() {
             Some(Continuation::Sequence { node, next }) => {
@@ -231,6 +359,134 @@ impl ProgramInvocation {
                 frame.next = Some(node.id.clone());
                 frame.flow_input = FlowInput::Main;
             }
+            Some(Continuation::TimelineEvents { node, pins, next }) => {
+                if let Some(pin) = pins.get(next) {
+                    frame.route(&node, pin);
+                    if next + 1 < pins.len() {
+                        frame.continuations.push(Continuation::TimelineEvents {
+                            node,
+                            pins,
+                            next: next + 1,
+                        });
+                    }
+                }
+            }
+            Some(Continuation::TimelineWait { node, node_idx, generation }) => {
+                let NodeKind::Timeline(def) = &node.kind else {
+                    return Err("invalid timeline continuation".into());
+                };
+                let length = def.effective_length();
+                let state = match host.flow_state(&self.scope, frame.graph_id, &node.id)? {
+                    Some(state) => state,
+                    None => frame.flow_states.entry(node_idx).or_default(),
+                };
+                if !state.timeline_playing || state.timeline_generation != generation {
+                    return Ok(true);
+                }
+                let forward = state.timeline_forward;
+                let current = state.timeline_time().clamp(0.0, length);
+                let at_end = if forward {
+                    current >= length - TIMELINE_EPS
+                } else {
+                    current <= TIMELINE_EPS
+                };
+                if at_end {
+                    if def.looping && length > TIMELINE_EPS {
+                        let wrapped = if forward { 0.0 } else { length };
+                        state.set_timeline_time(wrapped);
+                        let step_dt = length.min(TIMELINE_STEP_SECS);
+                        frame.continue_with(
+                            Continuation::TimelineAdvance {
+                                node: node.clone(),
+                                node_idx,
+                                generation,
+                                dt: step_dt,
+                            },
+                            &self.budget,
+                        )?;
+                        let delay = Duration::from_secs_f64(step_dt);
+                        self.suspended_node = Some(node.id.clone());
+                        self.suspended_outputs.clear();
+                        self.state = InvocationState::Suspended(Suspension::Delay(delay));
+                    } else {
+                        state.timeline_playing = false;
+                        frame.route(&node, "finished");
+                    }
+                } else {
+                    let remaining = if forward {
+                        (length - current).max(0.0)
+                    } else {
+                        current.max(0.0)
+                    };
+                    let step_dt = remaining.min(TIMELINE_STEP_SECS);
+                    frame.continue_with(
+                        Continuation::TimelineAdvance {
+                            node: node.clone(),
+                            node_idx,
+                            generation,
+                            dt: step_dt,
+                        },
+                        &self.budget,
+                    )?;
+                    let delay = Duration::from_secs_f64(step_dt);
+                    self.suspended_node = Some(node.id.clone());
+                    self.suspended_outputs.clear();
+                    self.state = InvocationState::Suspended(Suspension::Delay(delay));
+                }
+            }
+            Some(Continuation::TimelineAdvance { node, node_idx, generation, dt }) => {
+                let NodeKind::Timeline(def) = &node.kind else {
+                    return Err("invalid timeline advance continuation".into());
+                };
+                let length = def.effective_length();
+                let state = match host.flow_state(&self.scope, frame.graph_id, &node.id)? {
+                    Some(state) => state,
+                    None => frame.flow_states.entry(node_idx).or_default(),
+                };
+                if !state.timeline_playing || state.timeline_generation != generation {
+                    return Ok(true);
+                }
+                let forward = state.timeline_forward;
+                let prev = state.timeline_time().clamp(0.0, length);
+                let next_time = if forward {
+                    let candidate = (prev + dt).min(length);
+                    if length - candidate <= TIMELINE_EPS { length } else { candidate }
+                } else {
+                    let candidate = (prev - dt).max(0.0);
+                    if candidate <= TIMELINE_EPS { 0.0 } else { candidate }
+                };
+                state.set_timeline_time(next_time);
+                let crossed: Vec<String> = def.crossed_events(prev, next_time, forward, false);
+                let mut values = HostValues::new();
+                sample_timeline_outputs(def, next_time, forward, &mut values);
+                frame.latest_outputs = values.clone();
+                frame.effects.insert(
+                    node.id.clone(),
+                    EffectResult {
+                        ordinal: frame.ordinal,
+                        values,
+                    },
+                );
+                frame.continue_with(
+                    Continuation::TimelineWait {
+                        node: node.clone(),
+                        node_idx,
+                        generation,
+                    },
+                    &self.budget,
+                )?;
+                if !crossed.is_empty() {
+                    frame.continue_with(
+                        Continuation::TimelineEvents {
+                            node: node.clone(),
+                            pins: crossed,
+                            next: 0,
+                        },
+                        &self.budget,
+                    )?;
+                }
+                frame.route(&node, "update");
+            }
             None => {
                 let Some(Reverse(path)) = frame.delayed_paths.pop() else {
                     return Ok(false);
@@ -247,6 +503,44 @@ impl ProgramInvocation {
             }
         }
         Ok(true)
+    }
+}
+
+fn sample_timeline_outputs(
+    def: &blueprint_definition::TimelineDefinition,
+    time: f64,
+    forward: bool,
+    values: &mut HostValues,
+) {
+    values.insert(
+        "direction".into(),
+        Value::Name(if forward { "Forward" } else { "Backward" }.into()),
+    );
+    for track in &def.tracks {
+        match &track.kind {
+            blueprint_definition::TimelineTrackKind::Float { keys } => {
+                let v = blueprint_definition::sample_float_keys(keys, time);
+                values.insert(track.id.clone(), Value::Float(v));
+            }
+            blueprint_definition::TimelineTrackKind::Vector { x, y, z } => {
+                let v = [
+                    blueprint_definition::sample_float_keys(x, time),
+                    blueprint_definition::sample_float_keys(y, time),
+                    blueprint_definition::sample_float_keys(z, time),
+                ];
+                values.insert(track.id.clone(), Value::Vector(v));
+            }
+            blueprint_definition::TimelineTrackKind::Color { r, g, b, a } => {
+                let v = [
+                    blueprint_definition::sample_float_keys(r, time) as f32,
+                    blueprint_definition::sample_float_keys(g, time) as f32,
+                    blueprint_definition::sample_float_keys(b, time) as f32,
+                    blueprint_definition::sample_float_keys(a, time) as f32,
+                ];
+                values.insert(track.id.clone(), Value::Color(v));
+            }
+            blueprint_definition::TimelineTrackKind::Event { .. } => {}
+        }
     }
 }
 

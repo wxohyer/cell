@@ -39,7 +39,11 @@ pub use math_expression::{
     MAX_MATH_EXPRESSION_NODES, MAX_MATH_IDENTIFIER_BYTES, MathExprInput, MathExprType,
     MathExpression, MathValue, math_expression_shape_upper,
 };
-pub use timeline::{DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, TimelineCurve, TimelineKey};
+pub use timeline::{
+    DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS, TimelineCurve, TimelineDefinition,
+    TimelineEventKey, TimelineFloatKey, TimelineInterpMode, TimelineKey, TimelineTrack,
+    TimelineTrackKind, sample_float_keys, timeline_shape_upper,
+};
 pub use function_library::{HostContextObjectKind, HostContextSpec};
 pub use host_input::*;
 pub use host_operation::*;

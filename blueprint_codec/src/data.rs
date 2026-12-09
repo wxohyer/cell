@@ -1167,8 +1167,7 @@ impl Codec for NodeKind {
             },
             NodeKindData::Append => Self::Append,
             NodeKindData::Timeline { curve } => Self::Timeline(Arc::new(
-                def::TimelineCurve::parse(&String::decode(curve, c)?)
-                    .map_err(str::to_owned)?,
+                def::TimelineDefinition::parse(&String::decode(curve, c)?)?,
             )),
             NodeKindData::MathExpression { expression } => Self::MathExpression(Arc::new(
                 def::MathExpression::parse(&String::decode(expression, c)?)?,

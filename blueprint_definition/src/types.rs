@@ -30,6 +30,7 @@ impl NodeTemplate {
                 | Self::FlipFlop
                 | Self::Gate
                 | Self::MultiGate
+                | Self::Timeline
                 | Self::PrintString
                 | Self::EmitEvent
                 | Self::HostCommand
@@ -167,9 +168,32 @@ static FORMAT_TEXT_PINS: [PinDefinition; 10] = [
     PinDefinition::new("arg7", "{7}", PinType::String, PinDirection::Input),
     PinDefinition::new("out", "Result", PinType::String, PinDirection::Output),
 ];
-static TIMELINE_PINS: [PinDefinition; 2] = [
-    PinDefinition::new("time", "Time (s)", PinType::Number, PinDirection::Input),
-    PinDefinition::new("value", "Value", PinType::Number, PinDirection::Output),
+pub(crate) static TIMELINE_FIXED_INPUT_PINS: [PinDefinition; 7] = [
+    PinDefinition::new("play", "Play", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("play_from_start", "Play from Start", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("stop", "Stop", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("reverse", "Reverse", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("reverse_from_end", "Reverse from End", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("set_new_time", "Set New Time", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("new_time", "New Time", PinType::Number, PinDirection::Input),
+];
+pub(crate) static TIMELINE_FIXED_OUTPUT_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("update", "Update", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("finished", "Finished", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("direction", "Direction", PinType::Name, PinDirection::Output),
+];
+static TIMELINE_PINS: [PinDefinition; 11] = [
+    PinDefinition::new("play", "Play", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("play_from_start", "Play from Start", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("stop", "Stop", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("reverse", "Reverse", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("reverse_from_end", "Reverse from End", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("set_new_time", "Set New Time", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("new_time", "New Time", PinType::Number, PinDirection::Input),
+    PinDefinition::new("update", "Update", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("finished", "Finished", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("direction", "Direction", PinType::Name, PinDirection::Output),
+    PinDefinition::new("track_0", "NewTrack_0", PinType::Number, PinDirection::Output),
 ];
 static APPEND_PINS: [PinDefinition; 3] = [
     PinDefinition::new("a", "A", PinType::String, PinDirection::Input),
@@ -412,6 +436,7 @@ impl NodeTemplate {
         matches!(
             self,
             Self::BeginPlay
+                | Self::Timeline
                 | Self::MathExpression
                 | Self::SwitchOnInt
                 | Self::SwitchOnString
@@ -553,7 +578,7 @@ impl NodeTemplate {
             Self::PrintString => "向屏幕和运行日志输出调试字符串",
             Self::Delay => "等待指定秒数后继续执行",
             Self::FormatText => "使用 {0}、{1}… 格式化文本",
-            Self::Timeline => "时间轴曲线：按秒取样；双击节点编辑关键帧",
+            Self::Timeline => "UE 风格时间轴：支持多轨道曲线与事件，双击节点在底部面板打开时间轴编辑器",
             Self::MathExpression => "按数学表达式自动生成输入引脚并求值；双击节点编辑公式",
             Self::Append => "串接两个字符串",
             Self::GetVariable => "读取变量；引用声明与注册的类型签名",
@@ -689,7 +714,7 @@ impl NodeTemplate {
             Self::PrintString => [240.0, 246.0],
             Self::Delay => [210.0, 142.0],
             Self::FormatText => [230.0, 170.0],
-            Self::Timeline => [240.0, 118.0],
+            Self::Timeline => [260.0, 256.0],
             Self::MathExpression => [250.0, 136.0],
             Self::Append => [210.0, 142.0],
             _ => [240.0, 152.0],

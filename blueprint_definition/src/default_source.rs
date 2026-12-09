@@ -342,7 +342,8 @@ impl NodeData {
             (
                 crate::signature::declared_pin_layout_recipe(template, 1, id)
                     .expect("declared default pin layout"),
-                template.has_editable_flow_outputs() || template == NodeTemplate::MathExpression,
+                template.has_editable_flow_outputs()
+                    || matches!(template, NodeTemplate::MathExpression | NodeTemplate::Timeline),
             )
         };
         DefaultNodeSource {

@@ -510,6 +510,9 @@ pub(crate) enum SignatureFragment<'a> {
     MathExpression {
         source: &'a str,
     },
+    Timeline {
+        source: &'a str,
+    },
 }
 impl<'a> From<SignaturePin<'a>> for SignatureFragment<'a> {
     fn from(v: SignaturePin<'a>) -> Self {
@@ -729,6 +732,9 @@ impl<'a> SignatureRecipe<'a> {
                 MathExpression { source } => {
                     shape.add(math_expression_shape_upper(source)?)?;
                 }
+                Timeline { source } => {
+                    shape.add(timeline_shape_upper(source)?)?;
+                }
                 LibraryErrors => {
                     shape.add_pin(PinDirection::Output, 6, "业务失败".len())?;
                     for label in ["错误代码", "错误消息", "错误字段"] {
@@ -900,6 +906,28 @@ impl<'a> SignatureRecipe<'a> {
                         PinDirection::Output,
                         None,
                     ));
+                }
+                Timeline { source } => {
+                    let parsed = crate::TimelineDefinition::parse(source)
+                        .map_err(DefinitionError::InvalidDeclaration)?;
+                    for pin in crate::TIMELINE_FIXED_INPUT_PINS.iter().chain(&crate::TIMELINE_FIXED_OUTPUT_PINS) {
+                        push(recipe_pin(
+                            pin.id.as_ref(),
+                            pin.label.as_ref(),
+                            pin.data_type,
+                            pin.direction,
+                            None,
+                        ));
+                    }
+                    for track in &parsed.tracks {
+                        push(recipe_pin(
+                            track.id.as_str(),
+                            track.name.as_str(),
+                            track.kind.pin_type(),
+                            PinDirection::Output,
+                            None,
+                        ));
+                    }
                 }
                 LibraryErrors => {
                     push(recipe_pin(

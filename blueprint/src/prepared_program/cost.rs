@@ -124,8 +124,26 @@ fn graph_cost(
             )?,
             NodeKind::PublicCall { inputs, .. } => budget
                 .rows::<(String, PortId)>(inputs.len(), inputs.keys().map(String::len).sum())?,
-            NodeKind::Timeline(curve) => {
-                budget.rows::<blueprint_definition::TimelineKey>(curve.keys().len(), 0)?
+            NodeKind::Timeline(def) => {
+                budget.rows::<blueprint_definition::TimelineTrack>(
+                    def.tracks.len(),
+                    def.tracks.iter().map(|t| t.id.len() + t.name.len()).sum(),
+                )?;
+                let total_keys: usize = def
+                    .tracks
+                    .iter()
+                    .map(|t| match &t.kind {
+                        blueprint_definition::TimelineTrackKind::Float { keys } => keys.len(),
+                        blueprint_definition::TimelineTrackKind::Vector { x, y, z } => {
+                            x.len() + y.len() + z.len()
+                        }
+                        blueprint_definition::TimelineTrackKind::Color { r, g, b, a } => {
+                            r.len() + g.len() + b.len() + a.len()
+                        }
+                        blueprint_definition::TimelineTrackKind::Event { keys } => keys.len(),
+                    })
+                    .sum();
+                budget.rows::<blueprint_definition::TimelineFloatKey>(total_keys, 0)?;
             }
             NodeKind::MathExpression(expr) => {
                 budget.rows::<blueprint_definition::MathExprInput>(

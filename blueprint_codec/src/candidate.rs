@@ -165,10 +165,17 @@ pub(crate) fn measure(
                 | NodeKindData::AsyncWait { .. }
                 | NodeKindData::ConsoleLog { .. }
                 | NodeKindData::PrintString
-                | NodeKindData::Timeline { .. }
                 | NodeKindData::MathExpression { .. }
                 | NodeKindData::Append
                 | NodeKindData::Output { .. } => 0,
+                NodeKindData::Timeline { curve } => {
+                    // 保守估算动态轨道引脚数（固定 10 个 + 最多 MAX_TIMELINE_TRACKS 个）。
+                    let tracks = curve.split('|').count().saturating_sub(1);
+                    if tracks > def::MAX_TIMELINE_TRACKS {
+                        return Err("timeline track count exceeds program budget".into());
+                    }
+                    10 + tracks
+                }
             };
             c.known_pins = c
                 .known_pins

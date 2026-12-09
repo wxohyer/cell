@@ -88,7 +88,7 @@ impl NodeData {
         }
         let finite = match &self.property {
             NodeProperty::Text(value) if self.template == NodeTemplate::Timeline => {
-                crate::TimelineCurve::parse(value).is_ok()
+                crate::TimelineDefinition::parse(value).is_ok()
             }
             NodeProperty::Text(value) if self.template == NodeTemplate::MathExpression => {
                 crate::MathExpression::parse(value).is_ok()

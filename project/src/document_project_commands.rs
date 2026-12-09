@@ -684,7 +684,7 @@ impl<S: AsyncStorage> Session<S> {
                 }
                 state.pending = Some(publication);
             } else {
-                state.settled_commands.insert(ticket.command_id);
+                super::session_prepare_and_apply::remember_noop(&mut state, ticket.command_id)?;
             }
         }
         if result.status == ProjectCommandStatus::Applied {

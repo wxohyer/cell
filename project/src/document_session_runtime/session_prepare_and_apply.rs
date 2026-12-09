@@ -470,7 +470,7 @@ impl<S: AsyncStorage> Session<S> {
                 }
                 state.pending = Some(publication);
             } else {
-                state.settled_commands.insert(preview.command_id);
+                remember_noop(&mut state, preview.command_id)?;
             }
             (
                 save,
@@ -630,12 +630,20 @@ pub(super) fn check_command(state: &State, id: ProjectCommandId) -> PortResult<(
             "the original no-op is already settled",
         ));
     }
+    Ok(())
+}
+
+// Charge this bounded, revision-local ledger only for commands that actually
+// need it. A real publication keeps its own durable result and clears the
+// old ledger at flush; it must remain possible even if the no-op ledger is full.
+pub(super) fn remember_noop(state: &mut State, id: ProjectCommandId) -> PortResult<()> {
     if state.settled_commands.len() >= 4096 {
         return Err(port(
             "document command",
             budget("document session command identity budget exceeded"),
         ));
     }
+    state.settled_commands.insert(id);
     Ok(())
 }
 

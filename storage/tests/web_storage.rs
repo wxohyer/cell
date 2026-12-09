@@ -97,6 +97,39 @@ async fn hybrid_backend_keeps_indexeddb_authoritative_and_uses_opfs_for_content(
     );
 }
 
+#[wasm_bindgen_test(async)]
+async fn identity_moves_validate_the_source_without_deleting_it() {
+    async fn check<S: AsyncStorage>(storage: &S) {
+        let ctx = OperationContext::default();
+        for name in ["project://Content/a.bin", "project://.cell/a.bin"] {
+            let file = path(name);
+            assert!(matches!(
+                storage.move_path_async(&file, &file, &ctx).await,
+                Err(StorageError::NotFound(_))
+            ));
+            storage.write_atomic_async(&file, b"safe", &ctx).await.unwrap();
+            let small = OperationContext::default().with_budget(1);
+            assert!(matches!(
+                storage.move_path_async(&file, &file, &small).await,
+                Err(StorageError::BudgetExceeded { .. })
+            ));
+            storage.move_path_async(&file, &file, &ctx).await.unwrap();
+            assert_eq!(storage.read_async(&file, &ctx).await.unwrap(), b"safe");
+        }
+    }
+    check(&WebStorage::open(&database_name()).await.unwrap()).await;
+    let name = database_name();
+    check(&WebHybridStorage::open(&name).await.unwrap()).await;
+    let reopened = WebStorage::open(&name).await.unwrap();
+    assert_eq!(
+        reopened
+            .read_async(&path("project://Content/a.bin"), &OperationContext::default())
+            .await
+            .unwrap(),
+        b"safe"
+    );
+}
+
 fn database_name() -> String {
     format!(
         "cell-storage-test-{}-{}",

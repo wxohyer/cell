@@ -128,6 +128,9 @@ pub struct UiWidgetInspector {
     title: WidgetId,
     type_icon: WidgetId,
     type_icon_visible: WidgetId,
+    search_input: WidgetId,
+    search_visible: WidgetId,
+    search_query: String,
     slot_group: WidgetId,
     padding_group: WidgetId,
     coordinate_group: WidgetId,
@@ -184,6 +187,9 @@ impl UiWidgetInspector {
             title: id("ui-inspector")?,
             type_icon: id("ui-inspector-type-icon")?,
             type_icon_visible: id("ui-inspector-type-icon-visible")?,
+            search_input: id("ui-inspector-search")?,
+            search_visible: id("ui-inspector-search-visible")?,
+            search_query: String::new(),
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
             coordinate_group: id("ui-inspector-coordinate-group")?,
@@ -250,6 +256,7 @@ impl UiWidgetInspector {
             .filter(|field| {
                 !matches!(field.key.as_str(), "slot.section" | "attribute.section")
                     && (self.coordinates_expanded || !is_coordinate(&field.key))
+                    && field_matches_query(field, &self.search_query)
             })
             .map(|field| {
                 Key::new(
@@ -259,14 +266,23 @@ impl UiWidgetInspector {
                     variant(field, targets.len() == 1),
                 )
             })
-            .chain(self.event_order.iter().map(|field| {
-                Key::new(
-                    self.container,
-                    [(project, asset, frame.selected)],
-                    field,
-                    "event-v1",
-                )
-            }))
+            .chain(
+                self.event_order
+                    .iter()
+                    .filter(|field| {
+                        self.events
+                            .get(*field)
+                            .is_some_and(|event| event_matches_query(event, &self.search_query))
+                    })
+                    .map(|field| {
+                        Key::new(
+                            self.container,
+                            [(project, asset, frame.selected)],
+                            field,
+                            "event-v1",
+                        )
+                    }),
+            )
             .collect()
     }
 
@@ -346,6 +362,21 @@ impl UiWidgetInspector {
             self.cancel_formula_draft(ui);
         }
         let coordinates_expanded = expanded(ui, self.coordinate_group, "coordinates");
+        let next_query = ui
+            .runtime()
+            .scene()
+            .with_widget(self.search_input, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .map(|input| input.text().trim().to_lowercase())
+            })
+            .flatten()
+            .unwrap_or_default();
+        let search_changed = next_query != self.search_query;
+        if search_changed {
+            self.search_query = next_query;
+        }
         if refresh_schema {
             self.schema = frame
                 .as_ref()
@@ -364,12 +395,15 @@ impl UiWidgetInspector {
             } else {
                 BTreeMap::new()
             });
+        }
+        if refresh_schema || search_changed {
             let title = frame
                 .as_ref()
                 .and_then(|_| views.inspector_selection_title());
             self.present_sections(ui, title.as_ref(), &mut updates);
         }
-        let structure = refresh_schema || coordinates_expanded != self.coordinates_expanded;
+        let structure =
+            refresh_schema || search_changed || coordinates_expanded != self.coordinates_expanded;
         self.coordinates_expanded = coordinates_expanded;
         let mut affected = match change {
             UiInspectorChange::Fields(fields) => fields,
@@ -475,7 +509,7 @@ impl UiWidgetInspector {
                 }
             }
         }
-        if refresh_schema {
+        if refresh_schema || search_changed {
             let name_input = self
                 .current
                 .iter()
@@ -525,4 +559,27 @@ fn expanded(ui: &DeclarativeUi, group: WidgetId, key: &str) -> bool {
 
 fn is_coordinate(key: &str) -> bool {
     key.starts_with("slot.anchor.")
+}
+
+pub(super) fn field_matches_query(field: &UiInspectorFieldSpec, query: &str) -> bool {
+    query.is_empty()
+        || field.label.to_lowercase().contains(query)
+        || field.key.to_lowercase().contains(query)
+}
+
+pub(super) fn event_label(host_event: &str) -> &str {
+    match host_event {
+        "ui.activate" => "点击 Click",
+        "ui.value_changed" => "值变化 ValueChanged",
+        "ui.submitted" => "提交",
+        "ui.mount" => "界面挂载",
+        "ui.unmount" => "界面移除",
+        event => event,
+    }
+}
+
+pub(super) fn event_matches_query(event: &UiBehaviorEvent, query: &str) -> bool {
+    query.is_empty()
+        || event.host_event.to_lowercase().contains(query)
+        || event_label(&event.host_event).to_lowercase().contains(query)
 }

@@ -85,6 +85,7 @@ impl UiWidgetInspector {
         );
         let icon = selection.and_then(|(_, icon)| icon.as_ref());
         updates.visibility(ui, self.type_icon_visible, "selection", icon.is_some());
+        updates.visibility(ui, self.search_visible, "selection", selection.is_some());
         updates.patch::<eui::Icon>(
             ui,
             self.type_icon,
@@ -92,12 +93,31 @@ impl UiWidgetInspector {
             |widget| widget.icon_ref() != icon,
             |widget| widget.set_ref(icon.cloned()),
         );
+        let query = &self.search_query;
+        let slot_visible = heading.is_some()
+            && (query.is_empty()
+                || self.schema.iter().any(|f| {
+                    f.key != "slot.section"
+                        && !is_coordinate(&f.key)
+                        && (f.key.starts_with("slot.") || f.key.starts_with("anchor."))
+                        && field_matches_query(f, query)
+                }));
+        let padding_visible = self.schema.iter().any(|f| {
+            if query.is_empty() {
+                f.key.starts_with("slot.item.margin.")
+            } else {
+                (f.key == "slot.item.margin" || f.key.starts_with("slot.item.margin."))
+                    && field_matches_query(f, query)
+            }
+        });
         for (id, field, visible) in [
-            (self.slot_visible, "slot.section", heading.is_some()),
+            (self.slot_visible, "slot.section", slot_visible),
             (
                 self.event_visible,
                 "behavior.section",
-                !self.events.is_empty(),
+                self.events
+                    .values()
+                    .any(|event| event_matches_query(event, query)),
             ),
             (
                 self.attribute_visible,
@@ -106,26 +126,24 @@ impl UiWidgetInspector {
                     f.key.starts_with("attribute.")
                         && f.key != "attribute.section"
                         && f.key != crate::inspector_schema::RENDER_SURFACE_FIELD
+                        && field_matches_query(f, query)
                 }),
             ),
             (
                 self.render_visible,
                 "render.section",
-                self.schema
-                    .iter()
-                    .any(|f| f.key == crate::inspector_schema::RENDER_SURFACE_FIELD),
+                self.schema.iter().any(|f| {
+                    f.key == crate::inspector_schema::RENDER_SURFACE_FIELD
+                        && field_matches_query(f, query)
+                }),
             ),
-            (
-                self.padding_visible,
-                "padding.section",
-                self.schema
-                    .iter()
-                    .any(|f| f.key.starts_with("slot.item.margin.")),
-            ),
+            (self.padding_visible, "padding.section", padding_visible),
             (
                 self.coordinate_visible,
                 "coordinates.section",
-                self.schema.iter().any(|f| is_coordinate(&f.key)),
+                self.schema
+                    .iter()
+                    .any(|f| is_coordinate(&f.key) && field_matches_query(f, query)),
             ),
         ] {
             updates.visibility(ui, id, field, visible);
@@ -202,14 +220,7 @@ impl UiWidgetInspector {
             self.event_option_revisions
                 .insert(key.clone(), frame.revision);
         }
-        let label = match event.host_event.as_str() {
-            "ui.activate" => "点击 Click",
-            "ui.value_changed" => "值变化 ValueChanged",
-            "ui.submitted" => "提交",
-            "ui.mount" => "界面挂载",
-            "ui.unmount" => "界面移除",
-            event => event,
-        };
+        let label = event_label(&event.host_event);
         updates.label(ui, label_id, &key.field, label);
         updates.patch::<eui::Dropdown>(
             ui,

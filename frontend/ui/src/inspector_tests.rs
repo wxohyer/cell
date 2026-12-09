@@ -3432,3 +3432,154 @@ fn attribute_group_defaults_expanded_and_coordinates_fold_state_persists_across_
         .unwrap();
     assert!(coord_still_expanded, "切换选中控件后坐标分组应保持原有展开状态");
 }
+
+#[test]
+fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn() {
+    use eui::WidgetVisibility;
+    let (views, mut ui, mut inspector, _, node, owner) = fixture("OverlayPanel");
+    let size = Vec2::new(360., 600.);
+
+    // 1. 选中控件时搜索栏可见；取消选中时收起
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.search_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Visible)
+    );
+    let total_rows = inspector.current.len();
+    assert!(total_rows > 5);
+
+    // 2. 输入搜索词 "background"（按属性 key 过滤）
+    let search_input = inspector.search_input;
+    ui.runtime_mut().scene_mut().request_focus(search_input);
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(search_input, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("background");
+        });
+    assert!(inspector.handle_action(
+        &UiAction::new(search_input, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Text("background".into())),
+        &views,
+        &mut ui,
+    ));
+    assert!(!inspector.has_unconfirmed_draft(ui.runtime().scene()));
+    assert!(views.drain_actions().is_empty());
+
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(
+        !inspector.current.is_empty() && inspector.current.len() < total_rows,
+        "搜索应缩减挂载行数: current={}, total={}",
+        inspector.current.len(),
+        total_rows
+    );
+    assert!(
+        inspector
+            .current
+            .iter()
+            .any(|k| k.field == "attribute.background"),
+        "匹配的属性应保留"
+    );
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.attribute_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Visible)
+    );
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.slot_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Collapsed)
+    );
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.event_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Collapsed)
+    );
+
+    // 3. 搜索后空闲帧 0 布局失效
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    for _ in 0..3 {
+        inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+        let frame = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+    }
+
+    // 4. 输入事件关键词 "click" 应只显示事件分组
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(search_input, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("click");
+        });
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(
+        inspector
+            .current
+            .iter()
+            .any(|k| k.field == "behavior.event:ui.activate")
+    );
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.event_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Visible)
+    );
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.attribute_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Collapsed)
+    );
+
+    // 5. 清空搜索词后恢复所有属性行与分组
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(search_input, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("");
+        });
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(inspector.current.len(), total_rows);
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.slot_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Visible)
+    );
+    assert!(views.drain_actions().is_empty());
+
+    // 6. 取消选中时搜索栏自动隐藏
+    views.set_selection(None);
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.search_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Collapsed)
+    );
+    // 重新选中后恢复可见
+    views.set_selection(Some(node));
+    inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.search_visible, |w| w.visibility()),
+        Some(WidgetVisibility::Visible)
+    );
+}

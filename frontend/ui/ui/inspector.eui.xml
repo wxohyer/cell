@@ -7,6 +7,11 @@
         </Visibility>
         <Label id="ui-inspector" class="inspector-title ui-inspector-title" text="请选择控件" slot-cross-align="center"/>
       </HBox>
+      <Visibility id="ui-inspector-search-visible" state="collapsed" slot-cross-align="stretch">
+        <HBox padding="4 12" spacing="0">
+          <TextInput id="ui-inspector-search" class="inspector-input ui-inspector-search" placeholder="筛选属性…" slot-grow="1"/>
+        </HBox>
+      </Visibility>
       <VBox id="ui-inspector-basic-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
       <Visibility id="ui-inspector-coordinate-visible" state="collapsed" slot-cross-align="stretch">
         <Collapse id="ui-inspector-coordinate-group" class="inspector-group inspector-subgroup" bordered="false" size="medium">

@@ -229,7 +229,14 @@ impl UiWidgetInspector {
         views: &UiAuthorViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
-        if [self.slot_group, self.padding_group, self.coordinate_group].contains(&action.source) {
+        if [
+            self.slot_group,
+            self.padding_group,
+            self.coordinate_group,
+            self.search_input,
+        ]
+        .contains(&action.source)
+        {
             return true;
         }
         let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {

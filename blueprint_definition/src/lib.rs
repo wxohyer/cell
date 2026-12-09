@@ -40,9 +40,10 @@ pub use math_expression::{
     MathExpression, MathValue, math_expression_shape_upper,
 };
 pub use timeline::{
-    DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS, TimelineCurve, TimelineDefinition,
-    TimelineEventKey, TimelineFloatKey, TimelineInterpMode, TimelineKey, TimelineTrack,
-    TimelineTrackKind, sample_float_keys, timeline_shape_upper,
+    DEFAULT_BACK_OVERSHOOT, DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS,
+    TimelineCurve, TimelineDefinition, TimelineEasingType, TimelineEventKey, TimelineFloatKey,
+    TimelineHandleType, TimelineInterpMode, TimelineKey, TimelineTrack, TimelineTrackKind,
+    recalculate_handles, sample_float_keys, timeline_shape_upper,
 };
 pub use function_library::{HostContextObjectKind, HostContextSpec};
 pub use host_input::*;

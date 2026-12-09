@@ -8,9 +8,10 @@ pub mod attachment_working;
 pub mod author_commands;
 pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
 pub use blueprint_definition::{
-    DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS, TimelineCurve, TimelineDefinition,
-    TimelineEventKey, TimelineFloatKey, TimelineInterpMode, TimelineKey, TimelineTrack,
-    TimelineTrackKind, sample_float_keys,
+    DEFAULT_BACK_OVERSHOOT, DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS,
+    TimelineCurve, TimelineDefinition, TimelineEasingType, TimelineEventKey, TimelineFloatKey,
+    TimelineHandleType, TimelineInterpMode, TimelineKey, TimelineTrack, TimelineTrackKind,
+    recalculate_handles, sample_float_keys,
 };
 mod codec_work_observation;
 mod creation_template;

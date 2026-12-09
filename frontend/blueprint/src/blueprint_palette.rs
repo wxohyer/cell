@@ -261,7 +261,7 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
                 Boolean, Integer, Float, String, Text, Name, Color, Vector, Object,
             ],
         ),
-        ("数学", vec![Add, Multiply]),
+        ("数学", vec![Add, Multiply, MathExpression]),
         ("工具", vec![PrintString, Delay, FormatText, Append]),
     ];
     // 保留已有分组及顺序；新模板遵循共享注册表分类，不维护第二份手工白名单。
@@ -386,6 +386,7 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
             (i::FUNCTION, Color32::from_rgb(166, 120, 226))
         }
         NodeTemplate::PublicCall => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
+        NodeTemplate::MathExpression => (i::MATH_EXPRESSION, Color32::from_rgb(74, 174, 42)),
         _ => (
             crate::blueprint_paint::flow_control_icon(template).unwrap_or(i::FUNCTION),
             muted(),

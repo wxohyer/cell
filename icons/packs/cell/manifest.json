@@ -1115,6 +1115,38 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/math-expression",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "math",
+        "math-expression"
+      ],
+      "description": "数学表达式函数符号 f(x)",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/math-expression.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/math-expression.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/delay",
       "category": "editor",
       "tags": [

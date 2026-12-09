@@ -394,10 +394,10 @@ impl BlueprintPaint {
     }
 
     pub(super) fn inline_value_field(node: &BlueprintNode) -> Option<FieldSpec> {
-        let field = if node.template == NodeTemplate::PrintString {
-            Field::PrintText
-        } else {
-            Field::Value
+        let field = match node.template {
+            NodeTemplate::PrintString => Field::PrintText,
+            NodeTemplate::MathExpression => Field::MathExpression,
+            _ => Field::Value,
         };
         inspector_schema::field(node, field)
     }
@@ -1379,6 +1379,7 @@ pub(crate) fn default_header_icon(template: NodeTemplate) -> Option<eui::IconRef
         NodeTemplate::BeginPlay => Some(icons::NODE),
         NodeTemplate::InputEvent => Some(icons::INPUT_KEYBOARD),
         NodeTemplate::Timeline => Some(icons::DELAY),
+        NodeTemplate::MathExpression => Some(icons::MATH_EXPRESSION),
         _ => flow_control_icon(template),
     }
 }
@@ -1416,7 +1417,9 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::Color => Color32::from_rgb(35, 77, 131),
         NodeTemplate::Vector => Color32::from_rgb(117, 85, 32),
         NodeTemplate::Object => Color32::from_rgb(47, 76, 129),
-        NodeTemplate::Add | NodeTemplate::Multiply => Color32::from_rgb(37, 88, 95),
+        NodeTemplate::Add | NodeTemplate::Multiply | NodeTemplate::MathExpression => {
+            Color32::from_rgb(37, 88, 95)
+        }
         NodeTemplate::PrintString => Color32::from_rgb(88, 61, 106),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
         NodeTemplate::Timeline => Color32::from_rgb(133, 76, 30),
@@ -1929,5 +1932,30 @@ mod tests {
                     .all(|index| BlueprintPaint::removable_flow_output_pin(node, index).is_none())
             );
         }
+    }
+
+    #[test]
+    fn math_expression_node_has_header_icon_and_non_overlapping_formula_pill() {
+        let mut document = BlueprintEditor::new();
+        let id = document.add_node(NodeTemplate::MathExpression, Vec2::new(100.0, 120.0));
+        let node = document.node(id).unwrap();
+
+        assert_eq!(
+            default_header_icon(NodeTemplate::MathExpression),
+            Some(cell_icons::builtin::editor::MATH_EXPRESSION)
+        );
+        let field = BlueprintPaint::inline_value_field(node).expect("数学表达式节点应支持内联公式字段");
+        assert_eq!(field.field, Field::MathExpression);
+
+        let pill = BlueprintPaint::value_rect(node, node.position, Vec2::ZERO, 1.0)
+            .expect("数学表达式节点应绘制底部公式预览条");
+        let last_pin_y = (0..node.pin_count())
+            .filter_map(|index| {
+                BlueprintPaint::pin_screen_position(node, node.position, index, Vec2::ZERO, 1.0)
+            })
+            .map(|point| point.y)
+            .fold(0.0_f32, f32::max);
+        assert!(pill.min.y >= last_pin_y + 10.0, "公式预览条不得遮挡任何引脚");
+        assert!(pill.max.y <= node.position.y + node.size.y - 4.0);
     }
 }

@@ -185,9 +185,12 @@ impl View {
                 (origin, scale),
                 state.input_event_icon(node.id),
             );
-            if let Some(pending) =
-                pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
-            {
+            if let Some(pending) = pending.filter(|p| {
+                matches!(
+                    p.lease.field,
+                    Field::Value | Field::PrintText | Field::MathExpression
+                )
+            }) {
                 BlueprintPaint::draw_value_label(
                     renderer,
                     node,

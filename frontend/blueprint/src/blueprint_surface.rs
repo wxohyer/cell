@@ -570,6 +570,7 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
             icons::VARIABLE
         }
         blueprint_editor::NodeTemplate::Boolean => icons::BOOLEAN,
+        blueprint_editor::NodeTemplate::MathExpression => icons::MATH_EXPRESSION,
         _ => crate::blueprint_paint::flow_control_icon(template).unwrap_or(icons::FUNCTION),
     }
 }

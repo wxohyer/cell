@@ -758,7 +758,8 @@ impl WidgetFactoryRegistry {
                     | SlotParentKind::VerticalLinear
                     | SlotParentKind::Grid
                     | SlotParentKind::Wrap
-                    | SlotParentKind::Dock,
+                    | SlotParentKind::Dock
+                    | SlotParentKind::Canvas,
                 ) => Some(build.clone()),
                 _ if descriptor.tag == "Visibility" => {
                     Some(RegisteredFactory::Builtin(|builder, element, _| {
@@ -770,7 +771,7 @@ impl WidgetFactoryRegistry {
                         Ok(Box::new(builder.scroll_fields(element, style)?))
                     }))
                 }
-                _ if matches!(descriptor.tag.as_str(), "SizeBox" | "Canvas") => Some(build.clone()),
+                _ if descriptor.tag == "SizeBox" => Some(build.clone()),
                 _ => None,
             };
         self.registrations.insert(

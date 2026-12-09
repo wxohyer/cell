@@ -121,6 +121,12 @@ fn content_rect(widget: &dyn eui::Widget) -> Option<Rect> {
         .or_else(|| {
             widget
                 .as_any()
+                .downcast_ref::<eui::Canvas>()
+                .map(|p| p.content_rect())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
                 .downcast_ref::<OverlayPanel>()
                 .map(|p| p.content_rect())
         })
@@ -963,6 +969,7 @@ impl LayoutPreview {
 fn same_slot_structure(old: StoredSlot, new: StoredSlot) -> Result<(), LayoutError> {
     let compatible = match (old, new) {
         (StoredSlot::Anchor { .. }, StoredSlot::Anchor { .. })
+        | (StoredSlot::Canvas { .. }, StoredSlot::Canvas { .. })
         | (StoredSlot::Overlay { .. }, StoredSlot::Overlay { .. })
         | (StoredSlot::Linear { .. }, StoredSlot::Linear { .. })
         | (StoredSlot::Wrap { .. }, StoredSlot::Wrap { .. }) => true,
@@ -1014,6 +1021,10 @@ fn set_runtime_slot(
             .as_any_mut()
             .downcast_mut::<AnchorPanel>()
             .map(|p| p.set_slot(child, slot)),
+        EuiSlot::Canvas(slot) => widget
+            .as_any_mut()
+            .downcast_mut::<eui::Canvas>()
+            .map(|p| p.set_slot(child, slot)),
         EuiSlot::Overlay(slot) => widget
             .as_any_mut()
             .downcast_mut::<OverlayPanel>()
@@ -1063,6 +1074,12 @@ fn runtime_layout_error(widget: &dyn eui::Widget) -> Option<LayoutError> {
         .as_any()
         .downcast_ref::<AnchorPanel>()
         .and_then(|p| p.last_layout_error())
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Canvas>()
+                .and_then(|p| p.last_layout_error())
+        })
         .or_else(|| {
             widget
                 .as_any()
@@ -1411,6 +1428,99 @@ mod tests {
             assert_eq!(basis.width(), if tag == "WrapBox" { 580. } else { 120. });
             assert_eq!(node.actual_bounds.width(), basis.width() * 0.5);
         }
+    }
+
+    #[test]
+    fn canvas_preview_positions_multiple_children_and_updates_z_order_live() {
+        use ui_editor::layout_document::{StoredItemLayout, StoredLength};
+        let registry = WidgetFactoryRegistry::new();
+        let budget = LayoutBudget::default();
+        let mut root = UiLayoutNode::new("Canvas");
+        root.attributes.insert("padding".into(), "0".into());
+        let mut doc = LayoutDocument::new("CanvasPreview", root);
+        let first = doc
+            .add_node(
+                doc.root,
+                0,
+                UiLayoutNode::new("Button"),
+                StoredSlot::Canvas {
+                    item: StoredItemLayout {
+                        width: StoredLength::Pixels(120.),
+                        height: StoredLength::Pixels(40.),
+                        ..Default::default()
+                    },
+                    x: 20.,
+                    y: 30.,
+                    z_index: 3,
+                },
+                &registry,
+                budget,
+            )
+            .unwrap();
+        let second = doc
+            .add_node(
+                doc.root,
+                1,
+                UiLayoutNode::new("Button"),
+                StoredSlot::Canvas {
+                    item: StoredItemLayout {
+                        width: StoredLength::Pixels(90.),
+                        height: StoredLength::Pixels(30.),
+                        ..Default::default()
+                    },
+                    x: 40.,
+                    y: 50.,
+                    z_index: 1,
+                },
+                &registry,
+                budget,
+            )
+            .unwrap();
+        let mut preview = LayoutPreview::build(&doc, 1, &registry, budget).unwrap();
+        preview.arrange(Vec2::new(600., 400.)).unwrap();
+        let geometry = preview.geometry().unwrap();
+        assert_eq!(
+            geometry.nodes[&first].actual_bounds,
+            Rect::from_min_max(Vec2::new(20., 30.), Vec2::new(140., 70.))
+        );
+        assert_eq!(
+            geometry.nodes[&second].actual_bounds,
+            Rect::from_min_max(Vec2::new(40., 50.), Vec2::new(130., 80.))
+        );
+        // 通过 apply_layout_slots 原地更新位置、尺寸和层级 Z。
+        let updated = StoredSlot::Canvas {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(150.),
+                height: StoredLength::Pixels(55.),
+                ..Default::default()
+            },
+            x: 80.,
+            y: 90.,
+            z_index: 10,
+        };
+        preview
+            .apply_layout_slots(&[(second, updated)], Vec2::new(600., 400.))
+            .unwrap();
+        let geometry = preview.geometry().unwrap();
+        assert_eq!(
+            geometry.nodes[&second].actual_bounds,
+            Rect::from_min_max(Vec2::new(80., 90.), Vec2::new(230., 145.))
+        );
+        let root_widget = preview.widgets[&doc.root];
+        let first_widget = preview.slot_widgets[&first];
+        let second_widget = preview.slot_widgets[&second];
+        let order = preview
+            .scene
+            .with_widget(root_widget, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Canvas>()
+                    .unwrap()
+                    .children()
+                    .map(|c| c.id())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(order, vec![first_widget, second_widget]);
     }
 }
 

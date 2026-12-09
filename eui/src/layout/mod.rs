@@ -22,7 +22,7 @@ pub mod vbox;
 pub mod visibility;
 pub mod wrap_box;
 
-pub use canvas::{Canvas, CanvasTransform};
+pub use canvas::{Canvas, CanvasSlot, CanvasTransform};
 pub use container::ContainerStyle;
 pub use dock::{DockItem, DockPanel, DockPanelStyle, DockRegion, DockSize};
 pub use grid::{GridChildren, GridChildrenMut, GridPanel};

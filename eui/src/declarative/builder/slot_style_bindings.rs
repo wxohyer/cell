@@ -236,6 +236,7 @@ fn prepare_patch(
         }
         ValidatedSlot::Overlay(slot) => patch!(crate::OverlayPanel, slot),
         ValidatedSlot::Item(slot) => patch!(WrapBox, slot),
+        ValidatedSlot::Canvas(slot) => patch!(Canvas, slot),
         ValidatedSlot::Linear(slot) if parent.as_any().is::<HBox>() => patch!(HBox, slot),
         ValidatedSlot::Linear(slot) => patch!(VBox, slot),
     }

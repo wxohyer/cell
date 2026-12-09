@@ -46,6 +46,7 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         "GridPanel" | "UniformGridPanel" => SlotParentKind::Grid,
         "DockPanel" => SlotParentKind::Dock,
         "WrapBox" => SlotParentKind::Wrap,
+        "Canvas" => SlotParentKind::Canvas,
         _ => SlotParentKind::None,
     };
     let child_topology = match tag {
@@ -82,8 +83,10 @@ const ALL_SLOT_PARENTS: &[SlotParentKind] = &[
     SlotParentKind::Grid,
     SlotParentKind::Dock,
     SlotParentKind::Wrap,
+    SlotParentKind::Canvas,
 ];
 const ANCHOR_PARENTS: &[SlotParentKind] = &[SlotParentKind::Anchor];
+const CANVAS_PARENTS: &[SlotParentKind] = &[SlotParentKind::Canvas];
 const OVERLAY_PARENTS: &[SlotParentKind] = &[
     SlotParentKind::Overlay,
     SlotParentKind::Grid,
@@ -196,6 +199,9 @@ pub(super) static SLOT_FIELDS: &[SlotFieldDescriptor] = &[
         Some("start"),
         LINEAR_PARENTS
     ),
+    slot_field!("slot-x", Pixels, PIXELS, Some("0px"), CANVAS_PARENTS),
+    slot_field!("slot-y", Pixels, PIXELS, Some("0px"), CANVAS_PARENTS),
+    slot_field!("slot-z-index", Integer, UNITLESS, Some("0"), CANVAS_PARENTS),
 ];
 
 /// 组合内置字段、绑定、动作与子节点合同；字段能力仍受对应解析器和适配器约束。

@@ -21,28 +21,34 @@ pub(super) fn selected_move_roots(s: &State) -> Vec<(UiNodeId, StoredSlot)> {
         .map(|id| doc.layout(*id).copied().map(|slot| (*id, slot)))
         .collect::<Option<Vec<_>>>()
         .filter(|edits| {
-            edits
-                .iter()
-                .all(|(_, slot)| matches!(slot, StoredSlot::Anchor { .. }))
-                || s.selected_nodes.len() == 1
+            edits.iter().all(|(_, slot)| {
+                matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. })
+            }) || s.selected_nodes.len() == 1
         })
         .unwrap_or_default()
 }
 pub(super) fn translated_slot(mut slot: StoredSlot, delta: Vec2) -> StoredSlot {
-    if let StoredSlot::Anchor { x, y, .. } = &mut slot {
-        for (axis, distance) in [(x, delta.x), (y, delta.y)] {
-            match axis {
-                StoredAnchorAxis::Point { offset, .. } => *offset += distance,
-                StoredAnchorAxis::Stretch {
-                    start_inset,
-                    end_inset,
-                    ..
-                } => {
-                    *start_inset += distance;
-                    *end_inset -= distance;
+    match &mut slot {
+        StoredSlot::Anchor { x, y, .. } => {
+            for (axis, distance) in [(x, delta.x), (y, delta.y)] {
+                match axis {
+                    StoredAnchorAxis::Point { offset, .. } => *offset += distance,
+                    StoredAnchorAxis::Stretch {
+                        start_inset,
+                        end_inset,
+                        ..
+                    } => {
+                        *start_inset += distance;
+                        *end_inset -= distance;
+                    }
                 }
             }
         }
+        StoredSlot::Canvas { x, y, .. } => {
+            *x += delta.x;
+            *y += delta.y;
+        }
+        _ => {}
     }
     slot
 }
@@ -567,6 +573,7 @@ pub(super) fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
     match slot {
         StoredSlot::Content {} => None,
         StoredSlot::Anchor { item, .. }
+        | StoredSlot::Canvas { item, .. }
         | StoredSlot::Overlay { item, .. }
         | StoredSlot::Linear { item, .. }
         | StoredSlot::Grid { item, .. }

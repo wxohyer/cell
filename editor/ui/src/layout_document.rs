@@ -23,7 +23,7 @@ use eui::declarative::{
     LayoutChildTopology, SlotParentKind, SourceElementKey, StyleSheet, UiElement,
     WidgetChildPolicy, WidgetFactoryRegistry, WidgetLayoutCapability,
 };
-use eui::layout::{AnchorSlot, LayoutError, LinearSlot, OverlaySlot};
+use eui::layout::{AnchorSlot, CanvasSlot, LayoutError, LinearSlot, OverlaySlot};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1026,6 +1026,7 @@ pub fn default_slot(
         SlotParentKind::Dock => Ok(StoredSlot::dock(StoredDockRegion::Center)),
         SlotParentKind::Anchor => Ok(AnchorSlot::default().into_stored()),
         SlotParentKind::Overlay => Ok(OverlaySlot::default().into_stored()),
+        SlotParentKind::Canvas => Ok(CanvasSlot::default().into_stored()),
         SlotParentKind::HorizontalLinear | SlotParentKind::VerticalLinear => {
             Ok(LinearSlot::default().into_stored())
         }

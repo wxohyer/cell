@@ -134,6 +134,12 @@ pub enum StoredSlot {
         grow: f32,
         cross_align: StoredAlign,
     },
+    Canvas {
+        item: StoredItemLayout,
+        x: f32,
+        y: f32,
+        z_index: i32,
+    },
 }
 impl StoredSlot {
     pub fn item(self) -> Option<StoredItemLayout> {
@@ -144,7 +150,8 @@ impl StoredSlot {
             | Self::Linear { item, .. }
             | Self::Grid { item, .. }
             | Self::Wrap { item }
-            | Self::Dock { item, .. } => Some(item),
+            | Self::Dock { item, .. }
+            | Self::Canvas { item, .. } => Some(item),
         }
     }
 }
@@ -222,6 +229,7 @@ impl StoredSlot {
                 x.is_finite() && y.is_finite() && pivot.into_iter().all(f32::is_finite)
             }
             Self::Linear { grow, .. } => grow.is_finite(),
+            Self::Canvas { x, y, .. } => x.is_finite() && y.is_finite(),
             Self::Dock {
                 size,
                 min_size,

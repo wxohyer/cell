@@ -8,7 +8,9 @@ use super::{
     WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor, build_error,
     layout_slots, number, property, validate_child_count,
 };
-use crate::layout::{Align, AnchorAxis, AnchorSlot, LayoutLength, LinearSlot, OverlaySlot};
+use crate::layout::{
+    Align, AnchorAxis, AnchorSlot, CanvasSlot, LayoutLength, LinearSlot, OverlaySlot,
+};
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_NODES: usize = 10_000;
@@ -22,6 +24,7 @@ pub enum ValidatedSlot {
     Overlay(OverlaySlot),
     Linear(LinearSlot),
     Item(crate::ItemLayout),
+    Canvas(CanvasSlot),
 }
 
 /// 纯布局校验得到的节点记录，保留父 Slot 与作者来源，不持有运行控件。
@@ -562,6 +565,13 @@ pub(super) fn validate_incoming_slot(
                 || slot.limits != Default::default();
             (ValidatedSlot::Item(slot), exact)
         }
+        SlotParentKind::Canvas => {
+            let slot = layout_slots::parse_canvas_slot(element)?;
+            let exact = slot.item.size.width != LayoutLength::Auto
+                || slot.item.size.height != LayoutLength::Auto
+                || slot.item.limits != Default::default();
+            (ValidatedSlot::Canvas(slot), exact)
+        }
         SlotParentKind::None | SlotParentKind::Unsupported => {
             return match first_field {
                 Some(field) => Err(build_error(
@@ -592,6 +602,7 @@ fn exact_request_field(slot: ValidatedSlot) -> &'static str {
         ValidatedSlot::Overlay(slot) => slot.item,
         ValidatedSlot::Linear(slot) => slot.item,
         ValidatedSlot::Item(slot) => slot,
+        ValidatedSlot::Canvas(slot) => slot.item,
     };
     if item.size.width != LayoutLength::Auto {
         "slot-width"
@@ -613,7 +624,7 @@ fn exact_request_field(slot: ValidatedSlot) -> &'static str {
             ValidatedSlot::Overlay(_) => "slot-align-y",
             ValidatedSlot::Linear(slot) if slot.grow > 0.0 => "slot-grow",
             ValidatedSlot::Linear(_) => "slot-cross-align",
-            ValidatedSlot::Item(_) => "slot-width",
+            ValidatedSlot::Item(_) | ValidatedSlot::Canvas(_) => "slot-width",
         }
     }
 }
@@ -672,6 +683,10 @@ pub(super) fn validate_container_fields(
         }
         SlotParentKind::Dock => {
             layout_slots::container_padding(element, style)?;
+        }
+        SlotParentKind::Canvas => {
+            layout_slots::nonnegative_vector(element, style, "padding")?;
+            layout_slots::nonnegative_vector(element, style, "content-size")?;
         }
         SlotParentKind::None | SlotParentKind::Unsupported => {}
     }

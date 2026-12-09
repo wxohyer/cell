@@ -187,6 +187,15 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 "slot.overlay.vertical" => 1,
                 _ => 2,
             });
+        } else if matches!(slot, StoredSlot::Canvas { .. }) {
+            slot_fields.sort_by_key(|field| match field.key.as_str() {
+                "slot.canvas.x" => 0,
+                "slot.canvas.y" => 1,
+                "slot.item.width" => 2,
+                "slot.item.height" => 3,
+                "slot.canvas.z_index" => 4,
+                _ => 5,
+            });
         }
         rows.extend(slot_fields);
         rows.extend(
@@ -267,6 +276,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                     key,
                     "布局工具",
                     match slot {
+                        StoredSlot::Canvas { .. } => "画布支持拖动定位、调整尺寸与设置层级 Z",
                         StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
                         StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
                         StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
@@ -1289,5 +1299,64 @@ mod tests {
             "多个值"
         );
         assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"));
+    }
+
+    #[test]
+    fn canvas_child_inspector_projects_position_size_and_z_index_fields() {
+        let mut document = LayoutDocument::new("CanvasInspector", UiLayoutNode::new("Canvas"));
+        let root = document.root;
+        let button = UiLayoutNode::new("Button");
+        let child = button.id;
+        document.nodes.insert(child, button);
+        document
+            .nodes
+            .get_mut(&root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                public_slot: None,
+                child,
+                slot: StoredSlot::Canvas {
+                    item: StoredItemLayout {
+                        width: ui_editor::layout_document::StoredLength::Pixels(160.0),
+                        height: ui_editor::layout_document::StoredLength::Pixels(44.0),
+                        ..Default::default()
+                    },
+                    x: 32.0,
+                    y: 48.0,
+                    z_index: 5,
+                },
+            });
+        let rows = project_inspector_fields(&document, Some(child), &[child], true);
+        let slot_keys: Vec<_> = rows
+            .iter()
+            .filter(|row| row.key.starts_with("slot."))
+            .map(|row| row.key.as_str())
+            .collect();
+        assert_eq!(
+            &slot_keys[..6],
+            &[
+                "slot.section",
+                "slot.canvas.x",
+                "slot.canvas.y",
+                "slot.item.width",
+                "slot.item.height",
+                "slot.canvas.z_index",
+            ]
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.key == "slot.canvas.x")
+                .unwrap()
+                .value,
+            "32"
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.key == "slot.canvas.z_index")
+                .unwrap()
+                .value,
+            "5"
+        );
     }
 }

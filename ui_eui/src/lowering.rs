@@ -563,7 +563,8 @@ pub fn validate_slot_parent(
         | (SlotParentKind::Wrap, EuiSlot::Wrap(_))
         | (SlotParentKind::Dock, EuiSlot::Dock { .. })
         | (SlotParentKind::Anchor, EuiSlot::Anchor(_))
-        | (SlotParentKind::Overlay, EuiSlot::Overlay(_)) => true,
+        | (SlotParentKind::Overlay, EuiSlot::Overlay(_))
+        | (SlotParentKind::Canvas, EuiSlot::Canvas(_)) => true,
         (SlotParentKind::HorizontalLinear, EuiSlot::Linear(value)) => {
             value.grow == 0.0 || value.item.size.width == LayoutLength::Auto
         }
@@ -658,6 +659,7 @@ pub fn validate_public_slots<R>(
             SlotParentKind::Grid => UiSlotLayout::Grid,
             SlotParentKind::Dock => UiSlotLayout::Dock,
             SlotParentKind::Wrap => UiSlotLayout::Wrap,
+            SlotParentKind::Canvas => UiSlotLayout::Canvas,
             SlotParentKind::None => UiSlotLayout::Content,
             SlotParentKind::Unsupported => {
                 return Err(error("public_slots", "unsupported container layout"));

@@ -4,8 +4,8 @@ use cell_ui::{
     StoredLength, StoredSlot,
 };
 use eui::layout::{
-    Align, AnchorAxis, AnchorSlot, DockSize, Insets, ItemLayout, LayoutError, LayoutLength,
-    LayoutSize, LinearSlot, OverlaySlot, SizeLimits,
+    Align, AnchorAxis, AnchorSlot, CanvasSlot, DockSize, Insets, ItemLayout, LayoutError,
+    LayoutLength, LayoutSize, LinearSlot, OverlaySlot, SizeLimits,
 };
 use math::Vec2;
 
@@ -181,6 +181,18 @@ impl EuiLayoutConvert<StoredSlot> for LinearSlot {
         }
     }
 }
+
+impl EuiLayoutConvert<StoredSlot> for CanvasSlot {
+    fn into_layout_value(self) -> StoredSlot {
+        let value = self;
+        StoredSlot::Canvas {
+            item: value.item.into_layout_value(),
+            x: value.x,
+            y: value.y,
+            z_index: value.z_index,
+        }
+    }
+}
 /// Runtime value conversion only; no geometry or persistent state is stored here.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EuiSlot {
@@ -202,6 +214,7 @@ pub enum EuiSlot {
     Anchor(AnchorSlot),
     Overlay(OverlaySlot),
     Linear(LinearSlot),
+    Canvas(CanvasSlot),
 }
 
 /// Conversion adapter; importing it never changes the stored representation.
@@ -229,6 +242,11 @@ impl IntoStoredSlot for OverlaySlot {
     }
 }
 impl IntoStoredSlot for LinearSlot {
+    fn into_stored(self) -> StoredSlot {
+        self.into_layout_value()
+    }
+}
+impl IntoStoredSlot for CanvasSlot {
     fn into_stored(self) -> StoredSlot {
         self.into_layout_value()
     }
@@ -323,6 +341,17 @@ impl EuiSlotExt for StoredSlot {
                 grow,
                 cross_align: cross_align.into_layout_value(),
             }),
+            Self::Canvas {
+                item,
+                x,
+                y,
+                z_index,
+            } => EuiSlot::Canvas(CanvasSlot {
+                item: item.into_layout_value(),
+                x,
+                y,
+                z_index,
+            }),
         };
         match slot {
             EuiSlot::Content => {}
@@ -331,6 +360,7 @@ impl EuiSlotExt for StoredSlot {
             EuiSlot::Anchor(v) => v.validate()?,
             EuiSlot::Overlay(v) => v.validate()?,
             EuiSlot::Linear(v) => v.validate()?,
+            EuiSlot::Canvas(v) => v.validate()?,
         }
         Ok(slot)
     }
@@ -503,6 +533,11 @@ fn visit_slot(slot: StoredSlot, emit: &mut Emit<'_>) {
                 "slot-cross-align",
                 format_args!("{}", align_text(cross_align)),
             );
+        }
+        StoredSlot::Canvas { x, y, z_index, .. } => {
+            emit("slot-x", format_args!("{x}px"));
+            emit("slot-y", format_args!("{y}px"));
+            emit("slot-z-index", format_args!("{z_index}"));
         }
         _ => {}
     }

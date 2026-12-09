@@ -385,10 +385,12 @@ impl AuthorView {
                                 && !pointer.modifiers.control
                                 && !pointer.modifiers.command
                                 && !group.is_empty()
-                                && (group
-                                    .iter()
-                                    .all(|(_, slot)| matches!(slot, StoredSlot::Anchor { .. }))
-                                    || resize)
+                                && (group.iter().all(|(_, slot)| {
+                                    matches!(
+                                        slot,
+                                        StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. }
+                                    )
+                                }) || resize)
                             {
                                 self.drag = Some(Drag {
                                     node,
@@ -469,6 +471,9 @@ impl AuthorView {
                     }
                     shift(x, delta.x);
                     shift(y, delta.y);
+                } else if let StoredSlot::Canvas { x, y, .. } = &mut d.current {
+                    *x += delta.x;
+                    *y += delta.y;
                 }
                 if let Some(doc) = &s.document {
                     let mut draft = (**doc).clone();

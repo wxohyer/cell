@@ -4,12 +4,71 @@ use crate::widgets::widget::WidgetSurface;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
-use crate::layout::{LayoutSupport, MeasureInput};
+use crate::layout::{ItemLayout, LayoutError, LayoutLength, LayoutSupport, MeasureInput};
 use crate::renderer::Renderer;
 use crate::widgets::widget::{
     EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
     UiEventPhase, Widget, WidgetId, WidgetRef,
 };
+
+/// [`Canvas`] 中单个子控件的画布定位与层级配置。
+///
+/// 子控件按 `(x, y)` 定位在画布内容坐标系中，尺寸由 `item`（宽、高、最小/最大尺寸、外边距）决定，
+/// 前后绘制与指针命中顺序由 `z_index` 决定（值越大越靠前，同值保持添加顺序）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CanvasSlot {
+    pub item: ItemLayout,
+    pub x: f32,
+    pub y: f32,
+    pub z_index: i32,
+}
+
+impl CanvasSlot {
+    /// 校验画布定位与尺寸字段是否为合法有限数值。
+    pub fn validate(&self) -> Result<(), LayoutError> {
+        self.item.validate()?;
+        if !self.x.is_finite() {
+            return Err(LayoutError::new("slot-x", "requires a finite number"));
+        }
+        if !self.y.is_finite() {
+            return Err(LayoutError::new("slot-y", "requires a finite number"));
+        }
+        Ok(())
+    }
+
+    /// 在画布内容空间中解析子控件矩形（未应用视图平移和缩放）。
+    pub fn resolve_canvas_rect(
+        &self,
+        basis_size: Vec2,
+        intrinsic: Vec2,
+    ) -> Result<Rect, LayoutError> {
+        self.validate()?;
+        let resolve_axis = |length: LayoutLength, basis: f32, intrinsic: f32| match length {
+            LayoutLength::Auto => intrinsic.max(0.0),
+            LayoutLength::Pixels(value) => value.max(0.0),
+            LayoutLength::Percent(ratio) => (basis * ratio).max(0.0),
+        };
+        let raw_size = Vec2::new(
+            resolve_axis(self.item.size.width, basis_size.x.max(0.0), intrinsic.x),
+            resolve_axis(self.item.size.height, basis_size.y.max(0.0), intrinsic.y),
+        );
+        let size = Vec2::new(
+            raw_size
+                .x
+                .max(self.item.limits.min.x)
+                .min(self.item.limits.max[0].unwrap_or(f32::INFINITY)),
+            raw_size
+                .y
+                .max(self.item.limits.min.y)
+                .min(self.item.limits.max[1].unwrap_or(f32::INFINITY)),
+        );
+        let min = Vec2::new(
+            self.x + self.item.margin.left,
+            self.y + self.item.margin.top,
+        );
+        Ok(Rect::from_min_max(min, min + size))
+    }
+}
 
 /// [`Canvas`] 当前视图配置的快照，负责在内容与屏幕空间之间转换坐标。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,13 +116,22 @@ impl CanvasTransform {
     }
 }
 
-/// 面向大型二维工作区的可滚动、可缩放容器。
+struct CanvasEntry {
+    widget: WidgetRef,
+    slot: CanvasSlot,
+    order: u64,
+    /// 兼容旧 `Canvas::with_content` / `set_content` 的铺满内容模式。
+    fill_content: bool,
+}
+
+/// 面向大型二维工作区的可滚动、可缩放、支持多子节点自由定位与层级的画布容器。
 ///
 /// Canvas 维护虚拟内容尺寸，并在布局和绘制子控件时应用平移加缩放变换；
-/// 调用方可以使用 setter 修改视图，也可以拖动画布空白区域完成平移。
+/// 每个子控件可通过 [`CanvasSlot`] 指定画布坐标 `(x, y)`、尺寸（宽/高）与前后层级 `z_index`。
 pub struct Canvas {
     id: WidgetId,
-    content: Option<WidgetRef>,
+    children: Vec<CanvasEntry>,
+    next_order: u64,
     bounds: Rect,
     viewport: Rect,
     content_rect: Rect,
@@ -79,6 +147,7 @@ pub struct Canvas {
     slot_layout: bool,
     panning: bool,
     last_pointer_position: Vec2,
+    last_layout_error: Option<LayoutError>,
 }
 
 impl Default for Canvas {
@@ -92,7 +161,8 @@ impl Canvas {
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
-            content: None,
+            children: Vec::new(),
+            next_order: 0,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -108,13 +178,14 @@ impl Canvas {
             slot_layout: false,
             panning: false,
             last_pointer_position: Vec2::ZERO,
+            last_layout_error: None,
         }
     }
 
-    /// 创建包含初始子控件的画布。
+    /// 创建包含初始铺满内容子控件的画布（兼容单内容用法）。
     pub fn with_content(content: WidgetRef) -> Self {
         let mut canvas = Self::new();
-        canvas.content = Some(content);
+        canvas.set_content(content);
         canvas
     }
 
@@ -123,29 +194,129 @@ impl Canvas {
         self.id
     }
 
-    /// 只读访问可选正文控件。
+    /// 只读访问首个子控件（兼容单内容用法）。
     pub fn content(&self) -> Option<&WidgetRef> {
-        self.content.as_ref()
+        self.children.first().map(|entry| &entry.widget)
     }
 
-    /// 可变访问可选正文控件。
+    /// 可变访问首个子控件（兼容单内容用法）。
     pub fn content_mut(&mut self) -> Option<&mut WidgetRef> {
-        self.content.as_mut()
+        self.children.first_mut().map(|entry| &mut entry.widget)
     }
 
-    /// 替换正文控件。
+    /// 替换为单个铺满内容子控件（兼容单内容用法）。
     pub fn set_content(&mut self, content: WidgetRef) {
-        self.content = Some(content);
+        self.children.clear();
+        let order = self.next_order;
+        self.next_order = self.next_order.saturating_add(1);
+        self.children.push(CanvasEntry {
+            widget: content,
+            slot: CanvasSlot::default(),
+            order,
+            fill_content: true,
+        });
         self.dirty = true;
         self.relayout_if_possible();
     }
 
-    /// 移除正文控件。
+    /// 清空全部子控件。
     pub fn clear_content(&mut self) {
-        if self.content.take().is_some() {
+        if !self.children.is_empty() {
+            self.children.clear();
             self.dirty = true;
             self.relayout_if_possible();
         }
+    }
+
+    /// 按指定 [`CanvasSlot`] 添加子控件，并按 `(z_index, 添加顺序)` 维护绘制与命中层级。
+    pub fn add_child(&mut self, child: WidgetRef, slot: CanvasSlot) -> Result<(), LayoutError> {
+        slot.validate()?;
+        let child_id = child.id();
+        if self
+            .children
+            .iter()
+            .any(|entry| entry.widget.id() == child_id)
+        {
+            return Err(LayoutError::new("child", "duplicate child widget id"));
+        }
+        let order = self.next_order;
+        self.next_order = self.next_order.saturating_add(1);
+        self.children.push(CanvasEntry {
+            widget: child,
+            slot,
+            order,
+            fill_content: false,
+        });
+        self.sort_children();
+        self.dirty = true;
+        self.relayout_if_possible();
+        Ok(())
+    }
+
+    /// 便捷添加具体类型子控件并返回其 `WidgetId`。
+    pub fn push(
+        &mut self,
+        child: impl Widget + 'static,
+        slot: CanvasSlot,
+    ) -> Result<WidgetId, LayoutError> {
+        let id = child.id();
+        self.add_child(Box::new(child), slot)?;
+        Ok(id)
+    }
+
+    /// 查询指定直接子控件的 [`CanvasSlot`]。
+    pub fn slot(&self, id: WidgetId) -> Option<&CanvasSlot> {
+        self.children
+            .iter()
+            .find(|entry| entry.widget.id() == id)
+            .map(|entry| &entry.slot)
+    }
+
+    /// 原地更新指定直接子控件的 [`CanvasSlot`]，若 `z_index` 变化则立即重排层级顺序。
+    pub fn set_slot(&mut self, id: WidgetId, slot: CanvasSlot) -> Result<bool, LayoutError> {
+        slot.validate()?;
+        let Some(entry) = self.children.iter_mut().find(|entry| entry.widget.id() == id) else {
+            return Ok(false);
+        };
+        if !entry.fill_content && entry.slot == slot {
+            return Ok(true);
+        }
+        let z_changed = entry.slot.z_index != slot.z_index;
+        entry.slot = slot;
+        entry.fill_content = false;
+        if z_changed {
+            self.sort_children();
+        }
+        self.dirty = true;
+        self.relayout_if_possible();
+        Ok(true)
+    }
+
+    /// 移除指定直接子控件。
+    pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
+        let index = self
+            .children
+            .iter()
+            .position(|entry| entry.widget.id() == id)?;
+        let removed = self.children.remove(index).widget;
+        self.dirty = true;
+        self.relayout_if_possible();
+        Some(removed)
+    }
+
+    /// 按当前绘制顺序（从底到顶）遍历所有子控件。
+    pub fn children(&self) -> impl Iterator<Item = &dyn Widget> {
+        self.children.iter().map(|entry| entry.widget.as_ref())
+    }
+
+    /// 最近一次布局过程中的错误信息。
+    pub fn last_layout_error(&self) -> Option<&LayoutError> {
+        self.last_layout_error.as_ref()
+    }
+
+    fn sort_children(&mut self) {
+        self.children
+            .sort_by_key(|entry| (entry.slot.z_index, entry.order));
     }
 
     /// 外部边界与视口间的当前留边。
@@ -333,9 +504,14 @@ impl Canvas {
         )
     }
 
+    fn is_legacy_fill_mode(&self) -> bool {
+        self.children.len() == 1 && self.children[0].fill_content
+    }
+
     fn layout_rect(&mut self, new_bounds: Rect, slot: bool) {
         self.slot_layout = slot;
         self.in_layout = true;
+        self.last_layout_error = None;
 
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
@@ -364,21 +540,85 @@ impl Canvas {
             self.dirty = true;
         }
 
-        let child_preferred = self
-            .content
-            .as_ref()
-            .map(|child| {
+        if self.is_legacy_fill_mode() {
+            let child_preferred = {
+                let child = &self.children[0].widget;
                 if slot {
                     child.measure_with(self.content_measure_input())
                 } else {
                     child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
                 }
-            })
-            .unwrap_or(Vec2::ZERO);
-        let normalized_preferred =
-            Vec2::new(child_preferred.x.max(0.0), child_preferred.y.max(0.0));
-        if (self.auto_content_size - normalized_preferred).length_squared() > f32::EPSILON {
-            self.auto_content_size = normalized_preferred;
+            };
+            let normalized_preferred =
+                Vec2::new(child_preferred.x.max(0.0), child_preferred.y.max(0.0));
+            if (self.auto_content_size - normalized_preferred).length_squared() > f32::EPSILON {
+                self.auto_content_size = normalized_preferred;
+                self.dirty = true;
+            }
+
+            self.clamp_view_origin_in_place();
+
+            let effective_content = self.effective_content_size();
+            let zoom = self.current_zoom();
+            let scaled_size = effective_content * zoom;
+            let content_origin = Vec2::new(
+                self.viewport.min.x - self.view_origin.x * zoom,
+                self.viewport.min.y - self.view_origin.y * zoom,
+            );
+
+            let assigned = Rect::from_min_max(content_origin, content_origin + scaled_size);
+            if slot {
+                self.children[0].widget.arrange_in_slot(assigned);
+            } else {
+                self.children[0].widget.arrange(assigned);
+            }
+            let bounds = self.children[0].widget.bounds();
+            self.content_rect = bounds;
+            let natural_size = bounds.size() / zoom.max(f32::EPSILON);
+            if !slot && (self.auto_content_size - natural_size).length_squared() > f32::EPSILON {
+                self.auto_content_size =
+                    Vec2::new(natural_size.x.max(0.0), natural_size.y.max(0.0));
+                self.dirty = true;
+                if self.explicit_content_size.is_none() {
+                    self.clamp_view_origin_in_place();
+                }
+            }
+            self.in_layout = false;
+            return;
+        }
+
+        // 多子节点自由定位模式：每个子节点在画布坐标系中按 (x, y, width, height) 布局。
+        let basis_size = self
+            .explicit_content_size
+            .unwrap_or_else(|| self.viewport_canvas_size());
+        let mut resolved_rects = Vec::with_capacity(self.children.len());
+        let mut max_extent = Vec2::ZERO;
+        for entry in &self.children {
+            let intrinsic = if slot {
+                entry
+                    .widget
+                    .measure_with(MeasureInput::loose(Vec2::splat(f32::INFINITY)))
+            } else {
+                entry
+                    .widget
+                    .measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+            };
+            let rect = match entry.slot.resolve_canvas_rect(basis_size, intrinsic) {
+                Ok(rect) => rect,
+                Err(error) => {
+                    if self.last_layout_error.is_none() {
+                        self.last_layout_error = Some(error);
+                    }
+                    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+                }
+            };
+            max_extent.x = max_extent.x.max((rect.max.x + entry.slot.item.margin.right).max(0.0));
+            max_extent.y = max_extent.y.max((rect.max.y + entry.slot.item.margin.bottom).max(0.0));
+            resolved_rects.push(rect);
+        }
+
+        if (self.auto_content_size - max_extent).length_squared() > f32::EPSILON {
+            self.auto_content_size = max_extent;
             self.dirty = true;
         }
 
@@ -391,41 +631,16 @@ impl Canvas {
             self.viewport.min.x - self.view_origin.x * zoom,
             self.viewport.min.y - self.view_origin.y * zoom,
         );
+        self.content_rect = Rect::from_min_max(content_origin, content_origin + scaled_size);
 
-        if let Some(content) = &mut self.content {
-            let assigned = Rect::from_min_max(content_origin, content_origin + scaled_size);
-            if slot {
-                content.arrange_in_slot(assigned);
+        for (entry, canvas_rect) in self.children.iter_mut().zip(resolved_rects) {
+            let screen_min = content_origin + canvas_rect.min * zoom;
+            let screen_max = content_origin + canvas_rect.max * zoom;
+            let assigned = Rect::from_min_max(screen_min, screen_max);
+            if slot || entry.widget.layout_support() == LayoutSupport::Slot {
+                entry.widget.arrange_in_slot(assigned);
             } else {
-                content.arrange(assigned);
-            }
-            let bounds = content.bounds();
-            self.content_rect = bounds;
-            let natural_size = bounds.size() / zoom.max(f32::EPSILON);
-            if !slot && (self.auto_content_size - natural_size).length_squared() > f32::EPSILON {
-                self.auto_content_size =
-                    Vec2::new(natural_size.x.max(0.0), natural_size.y.max(0.0));
-                self.dirty = true;
-                if self.explicit_content_size.is_none() {
-                    self.clamp_view_origin_in_place();
-                }
-            }
-        } else {
-            let rect = Rect::from_min_max(
-                content_origin,
-                Vec2::new(
-                    content_origin.x + scaled_size.x,
-                    content_origin.y + scaled_size.y,
-                ),
-            );
-            self.content_rect = rect;
-            if !slot && self.explicit_content_size.is_none() {
-                let natural = scaled_size / zoom.max(f32::EPSILON);
-                if (self.auto_content_size - natural).length_squared() > f32::EPSILON {
-                    self.auto_content_size = Vec2::new(natural.x.max(0.0), natural.y.max(0.0));
-                    self.dirty = true;
-                    self.clamp_view_origin_in_place();
-                }
+                entry.widget.arrange(assigned);
             }
         }
 
@@ -478,11 +693,25 @@ impl Widget for Canvas {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        let child_preferred = self
-            .content
-            .as_ref()
-            .map(|child| child.preferred_size())
-            .unwrap_or(Vec2::new(320.0, 240.0));
+        let child_preferred = if self.is_legacy_fill_mode() {
+            self.children[0].widget.preferred_size()
+        } else if self.children.is_empty() {
+            Vec2::new(320.0, 240.0)
+        } else {
+            let mut extent = Vec2::ZERO;
+            for entry in &self.children {
+                let intrinsic = entry.widget.preferred_size();
+                if let Ok(rect) = entry.slot.resolve_canvas_rect(Vec2::ZERO, intrinsic) {
+                    extent.x = extent.x.max((rect.max.x + entry.slot.item.margin.right).max(0.0));
+                    extent.y = extent.y.max((rect.max.y + entry.slot.item.margin.bottom).max(0.0));
+                }
+            }
+            if extent == Vec2::ZERO {
+                Vec2::new(320.0, 240.0)
+            } else {
+                extent
+            }
+        };
         let explicit = self.explicit_content_size.unwrap_or(child_preferred);
         let width = if explicit.x > 0.0 {
             explicit.x * self.zoom
@@ -506,17 +735,19 @@ impl Widget for Canvas {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if let Some(content) = &self.content {
-            let viewport = self.viewport;
-            let width = viewport.width();
-            let height = viewport.height();
-            if width > 0.0 && height > 0.0 {
-                renderer.push_clip(viewport);
-                renderer.render_widget(content.as_ref());
-                renderer.pop_clip();
-            } else {
-                renderer.render_widget(content.as_ref());
-            }
+        if self.children.is_empty() {
+            return;
+        }
+        let viewport = self.viewport;
+        let clip = viewport.width() > 0.0 && viewport.height() > 0.0;
+        if clip {
+            renderer.push_clip(viewport);
+        }
+        for entry in &self.children {
+            renderer.render_widget(entry.widget.as_ref());
+        }
+        if clip {
+            renderer.pop_clip();
         }
     }
 
@@ -530,20 +761,20 @@ impl Widget for Canvas {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
-        if let Some(content) = &mut self.content {
-            content.mark_clean();
+        for entry in &mut self.children {
+            entry.widget.mark_clean();
         }
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if let Some(child) = &self.content {
-            visitor(child.as_ref());
+        for entry in &self.children {
+            visitor(entry.widget.as_ref());
         }
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if let Some(child) = &mut self.content {
-            visitor(child.as_mut());
+        for entry in &mut self.children {
+            visitor(entry.widget.as_mut());
         }
     }
 
@@ -596,17 +827,33 @@ impl Widget for Canvas {
 }
 
 impl crate::widgets::widget::WidgetSurface for Canvas {
-
     fn measure_with(&self, input: MeasureInput) -> Vec2 {
         if input.validate().is_err() {
             return Vec2::ZERO;
         }
-        let intrinsic = self
-            .content
-            .as_ref()
-            .map_or(Vec2::new(320.0, 240.0), |child| {
-                child.measure_with(self.content_measure_input())
-            });
+        let intrinsic = if self.is_legacy_fill_mode() {
+            self.children[0]
+                .widget
+                .measure_with(self.content_measure_input())
+        } else if self.children.is_empty() {
+            Vec2::new(320.0, 240.0)
+        } else {
+            let mut extent = Vec2::ZERO;
+            for entry in &self.children {
+                let child_intrinsic = entry
+                    .widget
+                    .measure_with(MeasureInput::loose(Vec2::splat(f32::INFINITY)));
+                if let Ok(rect) = entry.slot.resolve_canvas_rect(Vec2::ZERO, child_intrinsic) {
+                    extent.x = extent.x.max((rect.max.x + entry.slot.item.margin.right).max(0.0));
+                    extent.y = extent.y.max((rect.max.y + entry.slot.item.margin.bottom).max(0.0));
+                }
+            }
+            if extent == Vec2::ZERO {
+                Vec2::new(320.0, 240.0)
+            } else {
+                extent
+            }
+        };
         let content = self.explicit_content_size.unwrap_or(intrinsic);
         let desired = content * self.current_zoom() + self.padding * 2.0;
         input.constraints.constrain(Vec2::new(
@@ -630,8 +877,65 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::WidgetSurface;
     use super::*;
+    use crate::widgets::widget::WidgetSurface;
+
+    #[test]
+    fn canvas_positions_multiple_children_with_size_and_z_order() {
+        use crate::Button;
+        use crate::layout::{ItemLayout, LayoutLength, LayoutSize};
+
+        let mut canvas = Canvas::new();
+        canvas.set_padding(Vec2::ZERO);
+        let back = canvas
+            .push(
+                Button::new("Back"),
+                CanvasSlot {
+                    item: ItemLayout {
+                        size: LayoutSize {
+                            width: LayoutLength::Pixels(120.0),
+                            height: LayoutLength::Pixels(40.0),
+                        },
+                        ..ItemLayout::default()
+                    },
+                    x: 20.0,
+                    y: 30.0,
+                    z_index: 5,
+                },
+            )
+            .unwrap();
+        let front = canvas
+            .push(
+                Button::new("Front"),
+                CanvasSlot {
+                    item: ItemLayout {
+                        size: LayoutSize {
+                            width: LayoutLength::Pixels(80.0),
+                            height: LayoutLength::Pixels(32.0),
+                        },
+                        ..ItemLayout::default()
+                    },
+                    x: 50.0,
+                    y: 60.0,
+                    z_index: 1,
+                },
+            )
+            .unwrap();
+        canvas.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(400.0, 300.0)));
+        let order: Vec<_> = canvas.children().map(|w| w.id()).collect();
+        assert_eq!(order, vec![front, back]);
+        let back_bounds = canvas.children().find(|w| w.id() == back).unwrap().bounds();
+        assert_eq!(
+            back_bounds,
+            Rect::from_min_max(Vec2::new(20.0, 30.0), Vec2::new(140.0, 70.0))
+        );
+        // 提升 front 层级到 back 之上后，绘制顺序应立即反转。
+        let mut updated = *canvas.slot(front).unwrap();
+        updated.z_index = 10;
+        canvas.set_slot(front, updated).unwrap();
+        let order_after: Vec<_> = canvas.children().map(|w| w.id()).collect();
+        assert_eq!(order_after, vec![back, front]);
+    }
 
     #[test]
     fn slot_canvas_uses_virtual_content_extent_and_keeps_slot_path_after_zoom_changes() {

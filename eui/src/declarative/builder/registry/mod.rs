@@ -142,6 +142,8 @@ pub enum SlotParentKind {
     Dock,
     /// 换行布局中的公共 ItemLayout 字段。
     Wrap,
+    /// 画布自由定位布局中的位置、尺寸与层级字段。
+    Canvas,
     /// 保留给尚未实现类型化 Slot 路径的容器。
     Unsupported,
 }
@@ -182,6 +184,7 @@ pub enum SlotFieldType {
     AnchorAxis,
     Fraction,
     Weight,
+    Integer,
 }
 
 /// 布局字段允许的单位；逻辑像素、百分比和无单位值分别校验。

@@ -355,6 +355,13 @@ fn attach(
                 .ok_or_else(invalid)?;
             panel.add_child(proxy, slot)?;
         }
+        EuiSlot::Canvas(slot) => {
+            let panel = widget
+                .as_any_mut()
+                .downcast_mut::<eui::Canvas>()
+                .ok_or_else(invalid)?;
+            panel.add_child(proxy, slot)?;
+        }
         EuiSlot::Overlay(slot) => {
             let panel = widget
                 .as_any_mut()

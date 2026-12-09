@@ -33,6 +33,7 @@ pub enum UiSlotLayout {
     Grid,
     Wrap,
     Dock,
+    Canvas,
     Content,
 }
 impl UiSlotLayout {
@@ -45,6 +46,7 @@ impl UiSlotLayout {
                 | (Self::Grid, StoredSlot::Grid { .. })
                 | (Self::Wrap, StoredSlot::Wrap { .. })
                 | (Self::Dock, StoredSlot::Dock { .. })
+                | (Self::Canvas, StoredSlot::Canvas { .. })
                 | (Self::Content, StoredSlot::Content {})
         )
     }

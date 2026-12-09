@@ -3,8 +3,8 @@
 //! 本模块不负责这两条路径。
 
 use crate::layout::{
-    Align, AnchorAxis, AnchorSlot, Insets, ItemLayout, LayoutLength, LayoutSize, LinearSlot,
-    OverlaySlot, SizeLimits,
+    Align, AnchorAxis, AnchorSlot, CanvasSlot, Insets, ItemLayout, LayoutLength, LayoutSize,
+    LinearSlot, OverlaySlot, SizeLimits,
 };
 use math::Vec2;
 
@@ -83,6 +83,20 @@ pub(super) fn parse_linear_slot(element: &UiElement) -> Result<LinearSlot, Decla
 pub(super) fn parse_item_slot(element: &UiElement) -> Result<ItemLayout, DeclarativeError> {
     validate_attributes(element, &[])?;
     parse_item(element)
+}
+
+/// Canvas 拥有画布坐标 (x, y)、前后层级 z-index 与公共尺寸字段。
+pub(super) fn parse_canvas_slot(element: &UiElement) -> Result<CanvasSlot, DeclarativeError> {
+    validate_attributes(element, &["slot-x", "slot-y", "slot-z-index"])?;
+    let slot = CanvasSlot {
+        item: parse_item(element)?,
+        x: optional(element, "slot-x", parse_pixels)?.unwrap_or(0.0),
+        y: optional(element, "slot-y", parse_pixels)?.unwrap_or(0.0),
+        z_index: optional(element, "slot-z-index", parse_i32)?.unwrap_or(0),
+    };
+    slot.validate()
+        .map_err(|error| build_error(element, error.to_string()))?;
+    Ok(slot)
 }
 
 /// 单值或双值保持原纵向/横向约定，四值按 CSS 四边顺序解析。
@@ -272,6 +286,12 @@ fn parse_scalar(element: &UiElement, field: &str, raw: &str) -> Result<f32, Decl
 
 fn parse_pixels(element: &UiElement, field: &str, raw: &str) -> Result<f32, DeclarativeError> {
     parse_scalar(element, field, raw.trim().strip_suffix("px").unwrap_or(raw))
+}
+
+fn parse_i32(element: &UiElement, field: &str, raw: &str) -> Result<i32, DeclarativeError> {
+    raw.trim()
+        .parse::<i32>()
+        .map_err(|_| build_error(element, format!("'{field}' requires a 32-bit integer")))
 }
 
 fn parse_length(

@@ -1009,18 +1009,14 @@ impl Builder<'_> {
         })
     }
 
-    /// 创建局部画布并挂载可选单子树；不要求内容具备特定 XML id。
+    /// 创建局部画布并按 CanvasSlot 挂载多个子控件，支持位置、尺寸与前后层级。
     pub(in crate::declarative::builder) fn build_canvas(
         &mut self,
         element: &UiElement,
         children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<Canvas, DeclarativeError> {
-        let mut canvas = if children.is_empty() {
-            Canvas::new()
-        } else {
-            Canvas::with_content(self.build_element(only_child_in(element, children)?)?)
-        };
+        let mut canvas = Canvas::new();
         canvas.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
         if let Some(size) = optional_vector(element, style, "content-size")? {
             canvas.set_content_size(size);
@@ -1034,6 +1030,20 @@ impl Builder<'_> {
         let min_zoom = number(element, style, "min-zoom")?.unwrap_or(0.25);
         let max_zoom = number(element, style, "max-zoom")?.unwrap_or(4.0);
         canvas.set_zoom_limits(min_zoom, max_zoom);
+        for source_child in children {
+            let child = self.resolve_layout_attributes(source_child)?;
+            let slot = layout_slots::parse_canvas_slot(&child)?;
+            let widget = self.build_element(source_child)?;
+            self.register_slot_style(
+                source_child,
+                canvas.id(),
+                widget.as_ref(),
+                SlotParentKind::Canvas,
+            )?;
+            canvas
+                .add_child(widget, slot)
+                .map_err(|error| build_error(&child, error.to_string()))?;
+        }
         Ok(canvas)
     }
 

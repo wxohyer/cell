@@ -153,6 +153,12 @@ fn slot_field_key_groups(slot: StoredSlot) -> [&'static [&'static str]; 4] {
             &["dock.horizontal", "dock.vertical"],
         ],
         StoredSlot::Wrap { .. } => [ITEM_FIELDS, &[], &[], &[]],
+        StoredSlot::Canvas { .. } => [
+            ITEM_FIELDS,
+            &["canvas.x", "canvas.y", "canvas.z_index"],
+            &[],
+            &[],
+        ],
     }
 }
 
@@ -163,6 +169,7 @@ enum SlotValue {
     OptionalPixels(Option<f32>),
     Float(f32),
     Integer(u16),
+    SignedInt(i32),
     Margin([f32; 4]),
     Alignment(StoredAlign),
     Region(StoredDockRegion),
@@ -178,6 +185,7 @@ impl SlotValue {
             Self::OptionalPixels(value) => value.map_or_else(|| "Auto".into(), |v| v.to_string()),
             Self::Float(value) => value.to_string(),
             Self::Integer(value) => value.to_string(),
+            Self::SignedInt(value) => value.to_string(),
             Self::Margin(value) => format_margin(value),
             Self::Alignment(value) => align_name(value).into(),
             Self::Region(value) => dock_region_name(value).into(),
@@ -193,7 +201,7 @@ impl SlotValue {
             Self::Text(_) => Editor::ReadOnly,
             Self::Length(_) | Self::OptionalPixels(_) => Editor::Length,
             Self::Float(_) => Editor::Float,
-            Self::Integer(_) => Editor::Integer,
+            Self::Integer(_) | Self::SignedInt(_) => Editor::Integer,
             Self::Margin(_) => Editor::Insets,
             Self::Alignment(_) => Editor::Alignment,
             Self::Region(_) => Editor::DockRegion,
@@ -321,6 +329,12 @@ fn slot_field(slot: StoredSlot, key: &str) -> Option<(&'static str, SlotValue)> 
             "dock.vertical" => ("垂直对齐", V::Alignment(vertical)),
             _ => return None,
         },
+        StoredSlot::Canvas { x, y, z_index, .. } => match key {
+            "canvas.x" => ("位置X", V::Float(x)),
+            "canvas.y" => ("位置Y", V::Float(y)),
+            "canvas.z_index" => ("层级 Z", V::SignedInt(z_index)),
+            _ => return None,
+        },
         _ => return None,
     })
 }
@@ -435,7 +449,8 @@ fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
         | StoredSlot::Linear { item, .. }
         | StoredSlot::Grid { item, .. }
         | StoredSlot::Wrap { item }
-        | StoredSlot::Dock { item, .. } => Some(item),
+        | StoredSlot::Dock { item, .. }
+        | StoredSlot::Canvas { item, .. } => Some(item),
     }
 }
 
@@ -592,6 +607,12 @@ pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<
             } => match key {
                 "overlay.horizontal" => *horizontal = align()?,
                 "overlay.vertical" => *vertical = align()?,
+                _ => return None,
+            },
+            StoredSlot::Canvas { x, y, z_index, .. } => match key {
+                "canvas.x" => *x = number()?,
+                "canvas.y" => *y = number()?,
+                "canvas.z_index" => *z_index = value.trim().parse::<i32>().ok()?,
                 _ => return None,
             },
             _ => return None,

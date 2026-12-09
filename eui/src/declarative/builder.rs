@@ -527,6 +527,7 @@ impl Builder<'_> {
         if !matches!(
             element.tag.as_str(),
             "AnchorPanel"
+                | "Canvas"
                 | "OverlayPanel"
                 | "HBox"
                 | "VBox"

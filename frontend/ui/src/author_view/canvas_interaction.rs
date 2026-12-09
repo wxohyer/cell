@@ -265,9 +265,34 @@ impl AuthorView {
         id: UiNodeId,
         point: Vec2,
     ) -> Option<&'geometry PreviewNodeGeometry> {
-        for child in document.nodes.get(&id)?.children.iter().rev() {
-            if let Some(hit) = Self::hit_preview(document, geometry, child.child, point) {
-                return Some(hit);
+        let children = &document.nodes.get(&id)?.children;
+        let has_canvas_z = children
+            .iter()
+            .any(|link| matches!(link.slot, StoredSlot::Canvas { z_index, .. } if z_index != 0));
+        if has_canvas_z {
+            let mut order: Vec<(i32, usize)> = children
+                .iter()
+                .enumerate()
+                .map(|(index, link)| {
+                    let z = match link.slot {
+                        StoredSlot::Canvas { z_index, .. } => z_index,
+                        _ => 0,
+                    };
+                    (z, index)
+                })
+                .collect();
+            order.sort_by(|a, b| b.cmp(a));
+            for (_, index) in order {
+                if let Some(hit) = Self::hit_preview(document, geometry, children[index].child, point)
+                {
+                    return Some(hit);
+                }
+            }
+        } else {
+            for child in children.iter().rev() {
+                if let Some(hit) = Self::hit_preview(document, geometry, child.child, point) {
+                    return Some(hit);
+                }
             }
         }
         geometry

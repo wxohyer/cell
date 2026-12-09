@@ -296,9 +296,16 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_canvas,
-            single_child_properties,
+            &[
+                "padding",
+                "content-size",
+                "view-origin",
+                "zoom",
+                "min-zoom",
+                "max-zoom"
+            ],
             &[],
-            OptionalSingle,
+            Multiple,
             LayoutFields
         );
         builtin!(

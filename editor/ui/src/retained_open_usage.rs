@@ -117,6 +117,12 @@ fn slot_number_fields(slot: StoredSlot) -> Option<u64> {
             vertical: _,
         } => item(value)?.checked_add(2),
         StoredSlot::Wrap { item: value } => item(value),
+        StoredSlot::Canvas {
+            item: value,
+            x: _,
+            y: _,
+            z_index: _,
+        } => item(value)?.checked_add(3),
         StoredSlot::Dock {
             region: _,
             size,

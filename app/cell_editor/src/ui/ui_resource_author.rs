@@ -321,6 +321,12 @@ fn public_slot_layout(
     let vertical = StoredAlign::Stretch;
     let slot = match layout {
         UiSlotLayout::Content => StoredSlot::Content {},
+        UiSlotLayout::Canvas => StoredSlot::Canvas {
+            item,
+            x: 0.,
+            y: 0.,
+            z_index: 0,
+        },
         UiSlotLayout::Wrap => StoredSlot::Wrap { item },
         UiSlotLayout::Overlay => StoredSlot::Overlay {
             item,

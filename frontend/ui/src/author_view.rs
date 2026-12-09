@@ -470,6 +470,30 @@ struct Drag {
     group_current: Vec<(UiNodeId, StoredSlot)>,
     selection: Vec<UiNodeId>,
 }
+#[derive(Clone, Debug, PartialEq)]
+struct MarqueeSelect {
+    start_world: Vec2,
+    current_world: Vec2,
+    additive: bool,
+    initial_selection: Vec<UiNodeId>,
+    active: bool,
+}
+
+impl MarqueeSelect {
+    fn world_rect(&self) -> Rect {
+        Rect::from_min_max(
+            Vec2::new(
+                self.start_world.x.min(self.current_world.x),
+                self.start_world.y.min(self.current_world.y),
+            ),
+            Vec2::new(
+                self.start_world.x.max(self.current_world.x),
+                self.start_world.y.max(self.current_world.y),
+            ),
+        )
+    }
+}
+
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
 struct AuthorView {
     id: WidgetId,
@@ -477,6 +501,7 @@ struct AuthorView {
     kind: Kind,
     state: Rc<RefCell<State>>,
     drag: Option<Drag>,
+    marquee: Option<MarqueeSelect>,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
     keyboard_row: usize,

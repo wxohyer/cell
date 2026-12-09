@@ -3363,3 +3363,131 @@ fn set_canvas_size_mode_switches_presets_directly() {
     assert_eq!(views.state.borrow().viewport, Vec2::new(600., 400.));
     assert!(views.drain_actions().is_empty());
 }
+
+#[test]
+fn canvas_marquee_selects_intersecting_children_supports_shift_additive_and_paint_only() {
+    use ui_editor::layout_document::UiLayoutNode;
+
+    let (views, mut scene, first) = canvas_fixture();
+    let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let second_node = UiLayoutNode::new("Button");
+    let second = second_node.id;
+    doc.add_node(
+        doc.root,
+        1,
+        second_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 160.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 60.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    let third_node = UiLayoutNode::new("Button");
+    let third = third_node.id;
+    doc.add_node(
+        doc.root,
+        2,
+        third_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 400.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 200.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    views.set_document(Some(Arc::new(doc)), 8);
+    let size = Vec2::new(700., 500.);
+    scene.update(size, Default::default());
+    views.drain_actions();
+
+    // pan = (24, 24), zoom = 1.0:
+    // first: world (0..100, 0..40) -> screen (24..124, 24..64)
+    // second: world (160..260, 60..100) -> screen (184..284, 84..124)
+    // third: world (400..500, 200..240) -> screen (424..524, 224..264)
+    // 在空白/根背景 (140, 30) 开始向右下拉框到 (220, 110)，仅覆盖 second；再从 (30, 80) 拉框到 (220, 35) 覆盖 first 和 second
+    let start = Vec2::new(140., 30.);
+    let end = Vec2::new(220., 110.);
+    scene.update(size, pointer(start, true, false));
+    views.drain_actions();
+    let drag_frame = scene.update(size, pointer(end, false, false));
+    assert_eq!(drag_frame.timings.layout_passes, 0);
+    assert!(drag_frame.mesh_changed);
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .marquee
+            .as_ref()
+            .is_some_and(|m| m.active)
+    );
+    scene.update(size, pointer(end, false, true));
+    assert_eq!(views.state.borrow().selected_nodes, vec![second]);
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::SelectMany { nodes, .. }] if nodes == &[second]
+    ));
+
+    // Shift 加选框选：保留 second 并加选 third
+    let shift_start = Vec2::new(380., 180.);
+    let shift_end = Vec2::new(460., 250.);
+    let shift_pointer = |pos: Vec2, down: bool, up: bool| eui::UiInput {
+        pointer: Some(eui::PointerState {
+            position: pos,
+            pressed: !up,
+            released: up,
+        }),
+        pointer_pressed: down,
+        modifiers: eui::UiModifiers {
+            shift: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    scene.update(size, shift_pointer(shift_start, true, false));
+    views.drain_actions();
+    scene.update(size, shift_pointer(shift_end, false, false));
+    scene.update(size, shift_pointer(shift_end, false, true));
+    let mut expected = vec![second, third];
+    expected.sort();
+    assert_eq!(views.state.borrow().selected_nodes, expected);
+
+    // 反向框选（从 second 右下空白处拖向 first 内部）同时覆盖 first 与 second
+    let rev_start = Vec2::new(295., 135.);
+    let rev_end = Vec2::new(60., 45.);
+    scene.update(size, pointer(rev_start, true, false));
+    views.drain_actions();
+    scene.update(size, pointer(rev_end, false, false));
+    scene.update(size, pointer(rev_end, false, true));
+    let mut expected_two = vec![first, second];
+    expected_two.sort();
+    assert_eq!(views.state.borrow().selected_nodes, expected_two);
+}

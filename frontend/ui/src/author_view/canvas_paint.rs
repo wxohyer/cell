@@ -190,6 +190,7 @@ impl AuthorView {
         }
         let cancel = key_action(&s, event, UiAuthorKeyAction::Cancel);
         if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
+            self.marquee = None;
             if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
                 s.set_inspector_draft(&[]);
             }
@@ -342,6 +343,7 @@ impl AuthorView {
                     // 而归一化滚轮增量描述的是滚动方向。
                     s.pan -= wheel.delta;
                     s.pan_inertia.push(-wheel.delta, 1. / 60.);
+                    self.marquee = None;
                     if self.drag.take().is_some() {
                         s.set_inspector_draft(&[]);
                     }
@@ -390,6 +392,7 @@ impl AuthorView {
             }
         }
         if pointer.phase == editor_input::PointerPhase::Cancel {
+            self.marquee = None;
             if self.drag.take().is_some() {
                 s.set_inspector_draft(&[]);
             }
@@ -472,12 +475,28 @@ impl AuthorView {
                             ctx.set_cursor_icon(handle.cursor_icon());
                             ctx.capture_pointer();
                         } else {
+                            let initial_selection = s.selected_nodes.clone();
+                            let root_id = s.document.as_ref().map(|d| d.root);
                             let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
                                 let doc = s.document.as_ref()?;
                                 let n = Self::hit_preview(doc, g, doc.root, point)?;
                                 Some((n.node, n.actual_bounds, g.generation))
                             });
+                            let hit_is_empty_or_root = hit.is_none() || hit.map(|h| h.0) == root_id;
                             Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
+                            if hit_is_empty_or_root
+                                && !pointer.modifiers.control
+                                && !pointer.modifiers.command
+                            {
+                                self.marquee = Some(MarqueeSelect {
+                                    start_world: point,
+                                    current_world: point,
+                                    additive: pointer.modifiers.shift,
+                                    initial_selection,
+                                    active: false,
+                                });
+                                ctx.capture_pointer();
+                            }
                             if let Some((node, bounds, generation)) = hit
                                 && !s.read_only
                                 && !s.busy
@@ -552,7 +571,14 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::Update {
             let point = self.point(pointer.position, &s);
-            if let Some(d) = &mut self.drag {
+            if let Some(marquee) = &mut self.marquee {
+                marquee.current_world = point;
+                if !marquee.active
+                    && (marquee.current_world - marquee.start_world).length() * s.zoom >= 4.0
+                {
+                    marquee.active = true;
+                }
+            } else if let Some(d) = &mut self.drag {
                 let raw_delta = point - d.start;
                 let delta = if d.resize {
                     self.guides.clear();
@@ -647,7 +673,31 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::End {
             self.guides.clear();
-            if let Some(d) = self.drag.take() {
+            if let Some(marquee) = self.marquee.take() {
+                if marquee.active
+                    && let (Some(doc), Some(geometry)) = (
+                        s.document.as_ref(),
+                        s.preview.as_ref().and_then(|p| p.geometry()),
+                    )
+                {
+                    let mut nodes = marquee_intersecting_nodes(doc, geometry, marquee.world_rect());
+                    if marquee.additive {
+                        nodes.extend(marquee.initial_selection);
+                        nodes.sort();
+                        nodes.dedup();
+                    }
+                    let primary = nodes.first().copied();
+                    if s.selected != primary || s.selected_nodes != nodes {
+                        s.author_target_generation = s.author_target_generation.wrapping_add(1);
+                        s.set_inspector_draft(&[]);
+                        s.inspector.structure();
+                    }
+                    s.selected = primary;
+                    s.selected_nodes = nodes.clone();
+                    s.actions.push(UiAuthorAction::SelectMany { primary, nodes });
+                }
+                ctx.release_pointer();
+            } else if let Some(d) = self.drag.take() {
                 if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
                     && d.group_current

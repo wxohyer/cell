@@ -18,6 +18,32 @@ pub(super) struct AlignmentGuide {
     pub(super) span_end: f32,
 }
 
+pub(super) fn rects_intersect(a: Rect, b: Rect) -> bool {
+    a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
+}
+
+pub(super) fn marquee_intersecting_nodes(
+    document: &LayoutDocument,
+    geometry: &PreviewGeometry,
+    marquee_world: Rect,
+) -> Vec<UiNodeId> {
+    let mut hits: Vec<UiNodeId> = document
+        .nodes
+        .keys()
+        .copied()
+        .filter(|&id| id != document.root)
+        .filter(|id| {
+            geometry
+                .nodes
+                .get(id)
+                .is_some_and(|n| n.visible && rects_intersect(n.actual_bounds, marquee_world))
+        })
+        .collect();
+    hits.sort();
+    hits.dedup();
+    hits
+}
+
 pub(super) fn snap_drag_delta(
     state: &State,
     drag: &Drag,
@@ -514,6 +540,7 @@ impl AuthorView {
             kind,
             state: state.clone(),
             drag: None,
+            marquee: None,
             palette_controls: matches!(kind, Kind::Palette)
                 .then(|| UiWidgetPalette::new(state.clone())),
             transient: None,

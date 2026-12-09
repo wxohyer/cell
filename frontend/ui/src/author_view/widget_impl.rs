@@ -244,6 +244,77 @@ impl Widget for AuthorView {
                             viewport.min + canvas_ruler_offset(s.mode),
                             viewport.max,
                         );
+                        if s.selected_nodes.len() > 1 {
+                            let mut union_rect: Option<Rect> = None;
+                            for n in s
+                                .selected_nodes
+                                .iter()
+                                .filter_map(|id| g.nodes.get(id))
+                                .filter(|node| node.visible)
+                            {
+                                union_rect = Some(match union_rect {
+                                    Some(acc) => Rect::from_min_max(
+                                        Vec2::new(
+                                            acc.min.x.min(n.actual_bounds.min.x),
+                                            acc.min.y.min(n.actual_bounds.min.y),
+                                        ),
+                                        Vec2::new(
+                                            acc.max.x.max(n.actual_bounds.max.x),
+                                            acc.max.y.max(n.actual_bounds.max.y),
+                                        ),
+                                    ),
+                                    None => n.actual_bounds,
+                                });
+                            }
+                            if let Some(group_bounds) = union_rect {
+                                r.push_clip(content_clip);
+                                let screen_group = Rect::from_min_max(
+                                    viewport.min + s.pan + group_bounds.min * s.zoom,
+                                    viewport.min + s.pan + group_bounds.max * s.zoom,
+                                );
+                                Self::draw_dashed_rect(
+                                    r,
+                                    screen_group,
+                                    Color32::from_rgb(86, 157, 255).with_alpha(150),
+                                );
+                                r.pop_clip();
+                            }
+                        }
+                        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.active) {
+                            r.push_clip(content_clip);
+                            let world_rect = marquee.world_rect();
+                            if let Some(document) = &s.document {
+                                for id in marquee_intersecting_nodes(document, g, world_rect) {
+                                    if let Some(n) = g.nodes.get(&id).filter(|node| node.visible) {
+                                        let b = Rect::from_min_max(
+                                            viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                            viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                                        );
+                                        r.draw_rect(
+                                            b,
+                                            None,
+                                            Some(StrokeStyle::new(
+                                                Color32::from_rgb(86, 157, 255).with_alpha(180),
+                                                1.0,
+                                            )),
+                                        );
+                                    }
+                                }
+                            }
+                            let screen_rect = Rect::from_min_max(
+                                viewport.min + s.pan + world_rect.min * s.zoom,
+                                viewport.min + s.pan + world_rect.max * s.zoom,
+                            );
+                            r.draw_rect(
+                                screen_rect,
+                                Some(Color32::from_rgb(86, 157, 255).with_alpha(38)),
+                                Some(StrokeStyle::new(
+                                    Color32::from_rgb(86, 157, 255).with_alpha(220),
+                                    1.0,
+                                )),
+                            );
+                            r.pop_clip();
+                        }
                         if !self.guides.is_empty() {
                             r.push_clip(content_clip);
                             let guide_color = Color32::from_rgb(255, 92, 138);
@@ -398,6 +469,7 @@ impl Widget for AuthorView {
             self.scroll,
             self.hovered_resize_handle,
             self.guides.clone(),
+            self.marquee.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
@@ -416,6 +488,7 @@ impl Widget for AuthorView {
             self.scroll,
             self.hovered_resize_handle,
             self.guides.clone(),
+            self.marquee.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),

@@ -19,6 +19,7 @@ pub enum SceneCreateKind {
     BezierCircle,
     NurbsCurve,
     NurbsCircle,
+    Path,
     Point,
     Sun,
     Spot,
@@ -47,11 +48,12 @@ impl SceneCreateKind {
         Self::Torus,
         Self::Grid,
     ];
-    pub const CURVE: [Self; 4] = [
+    pub const CURVE: [Self; 5] = [
         Self::BezierCurve,
         Self::BezierCircle,
         Self::NurbsCurve,
         Self::NurbsCircle,
+        Self::Path,
     ];
     pub const LIGHT: [Self; 4] = [Self::Point, Self::Sun, Self::Spot, Self::Area];
     pub const CAMERA: [Self; 4] = [
@@ -66,7 +68,7 @@ impl SceneCreateKind {
         Self::MusicAudio,
         Self::NarrationAudio,
     ];
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::SpatialAudio,
         Self::AmbientAudio,
         Self::MusicAudio,
@@ -83,6 +85,7 @@ impl SceneCreateKind {
         Self::BezierCircle,
         Self::NurbsCurve,
         Self::NurbsCircle,
+        Self::Path,
         Self::Point,
         Self::Sun,
         Self::Spot,
@@ -138,6 +141,7 @@ impl SceneCreateKind {
             Self::BezierCircle => "贝塞尔圆",
             Self::NurbsCurve => "NURBS 曲线",
             Self::NurbsCircle => "NURBS 圆",
+            Self::Path => "路径 Path",
             Self::Point => "点光源",
             Self::Sun => "太阳光",
             Self::Spot => "聚光灯",
@@ -180,6 +184,7 @@ impl SceneCreateKind {
             Self::BezierCircle => "创建贝塞尔圆",
             Self::NurbsCurve => "创建 NURBS 曲线",
             Self::NurbsCircle => "创建 NURBS 圆",
+            Self::Path => "创建路径",
             Self::Point => "创建点光源",
             Self::Sun => "创建太阳光",
             Self::Spot => "创建聚光灯",
@@ -207,6 +212,7 @@ impl SceneCreateKind {
             Self::BezierCircle => "cell/resources/curve-bezier-circle",
             Self::NurbsCurve => "cell/resources/curve-nurbs",
             Self::NurbsCircle => "cell/resources/curve-nurbs-circle",
+            Self::Path => "cell/resources/curve-nurbs",
             Self::Point => "cell/resources/light-point",
             Self::Sun => "cell/resources/light-sun",
             Self::Spot => "cell/resources/light-spot",

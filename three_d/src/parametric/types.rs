@@ -223,60 +223,162 @@ impl ParametricMesh {
         })
     }
 }
+/// Blender `Curve.flag` 2D/3D 维度模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveDimensions {
+    D2,
+    #[default]
+    D3,
+}
+
+/// Blender `Nurb.type` 样条类型（`CU_POLY` / `CU_BEZIER` / `CU_NURBS`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BezierHandleMode {
-    Free,
-    Aligned,
-    Mirrored,
+pub enum SplineType {
+    Poly,
+    Bezier,
+    Nurbs,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+
+/// Blender `BezTriple.h1` / `h2` 独立手柄类型（`HD_FREE` / `HD_AUTO` / `HD_VECT` / `HD_ALIGN`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandleType {
+    Free,
+    Auto,
+    Vector,
+    #[default]
+    Aligned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandleSide {
     Left,
     Right,
 }
+
+/// Blender `struct BezTriple`：锚点与左右手柄均存局部绝对坐标，左右手柄类型独立。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BezierPoint {
+pub struct BezTriple {
     pub id: CurvePointId,
-    pub position: [f64; 3],
+    /// `vec[1]`：控制点局部坐标。
+    pub co: [f64; 3],
+    /// `vec[0]`：左手柄局部绝对坐标。
     pub handle_left: [f64; 3],
+    /// `vec[2]`：右手柄局部绝对坐标。
     pub handle_right: [f64; 3],
-    pub handle_mode: BezierHandleMode,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub enum BezierShape {
-    Circle {
-        radius: f64,
-    },
-    Free {
-        points: Vec<BezierPoint>,
-        closed: bool,
-    },
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NurbsPoint {
-    pub id: CurvePointId,
-    pub position: [f64; 3],
+    /// `h1`：左手柄类型。
+    pub handle_left_type: HandleType,
+    /// `h2`：右手柄类型。
+    pub handle_right_type: HandleType,
+    /// 控制点倾斜角（弧度，`Ctrl+T` 调整）。
+    pub tilt: f64,
+    /// 控制点半径倍率（默认 `1.0`，`Alt+S` 调整）。
+    pub radius: f64,
+    /// 柔体/目标权重（默认 `1.0`）。
     pub weight: f64,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub enum NurbsShape {
-    Circle {
-        radius: f64,
-    },
-    Free {
-        points: Vec<NurbsPoint>,
-        control_sequence: Vec<CurvePointId>,
-        degree: u32,
-        knots: Vec<f64>,
-        closed: bool,
-    },
+
+impl BezTriple {
+    pub fn new(id: CurvePointId, co: [f64; 3], handle_left: [f64; 3], handle_right: [f64; 3]) -> Self {
+        Self {
+            id,
+            co,
+            handle_left,
+            handle_right,
+            handle_left_type: HandleType::Aligned,
+            handle_right_type: HandleType::Aligned,
+            tilt: 0.0,
+            radius: 1.0,
+            weight: 1.0,
+        }
+    }
 }
+
+/// Blender `struct BPoint`：NURBS / Poly 控制点，`co = [x, y, z, w]`。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BPoint {
+    pub id: CurvePointId,
+    /// `vec[4]`：`[x, y, z, w]`，其中 `w` 为 NURBS 有理权重。
+    pub co: [f64; 4],
+    /// 控制点倾斜角（弧度，`Ctrl+T` 调整）。
+    pub tilt: f64,
+    /// 控制点半径倍率（默认 `1.0`，`Alt+S` 调整）。
+    pub radius: f64,
+    /// 柔体/目标权重（默认 `1.0`）。
+    pub weight: f64,
+}
+
+impl BPoint {
+    pub fn new(id: CurvePointId, xyz: [f64; 3], w: f64) -> Self {
+        Self {
+            id,
+            co: [xyz[0], xyz[1], xyz[2], w],
+            tilt: 0.0,
+            radius: 1.0,
+            weight: 1.0,
+        }
+    }
+
+    pub fn xyz(&self) -> [f64; 3] {
+        [self.co[0], self.co[1], self.co[2]]
+    }
+
+    pub fn set_xyz(&mut self, xyz: [f64; 3]) {
+        self.co[0] = xyz[0];
+        self.co[1] = xyz[1];
+        self.co[2] = xyz[2];
+    }
+}
+
+/// Blender `struct Nurb`：单条样条，可为 Poly、Bezier 或 NURBS。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spline {
+    pub spline_type: SplineType,
+    /// `CU_NURB_CYCLIC`：是否首尾闭合。
+    pub use_cyclic_u: bool,
+    /// `CU_NURB_ENDPOINT`：NURBS 是否钳制贴合首尾端点（Path 默认开启）。
+    pub use_endpoint_u: bool,
+    /// `CU_NURB_BEZIER`：NURBS 类贝塞尔节点向量（精确有理圆默认开启）。
+    pub use_bezier_u: bool,
+    /// NURBS 阶数（`order = degree + 1`，范围 `2..=6`）。
+    pub order_u: u32,
+    /// 每段采样细分（默认 `12`）。
+    pub resolution_u: u32,
+    /// `spline_type == SplineType::Bezier` 时使用。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bezier_points: Vec<BezTriple>,
+    /// `spline_type == SplineType::Nurbs | SplineType::Poly` 时使用。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<BPoint>,
+}
+
+impl Spline {
+    pub fn point_count(&self) -> usize {
+        match self.spline_type {
+            SplineType::Bezier => self.bezier_points.len(),
+            SplineType::Nurbs | SplineType::Poly => self.points.len(),
+        }
+    }
+
+    pub fn point_ids(&self) -> Vec<CurvePointId> {
+        match self.spline_type {
+            SplineType::Bezier => self.bezier_points.iter().map(|p| p.id).collect(),
+            SplineType::Nurbs | SplineType::Poly => self.points.iter().map(|p| p.id).collect(),
+        }
+    }
+
+    pub fn effective_order_u(&self) -> u32 {
+        let count = self.point_count().max(2) as u32;
+        self.order_u.clamp(2, count.min(6))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "output", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CurveOutput {
@@ -298,24 +400,29 @@ impl Default for CurveOutput {
         }
     }
 }
+
+/// Blender `struct Curve`：统一曲线组件，支持多样条（Poly / Bezier / NURBS）、路径动画与管状/线框输出。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BezierCurve {
-    pub generator_version: u32,
-    pub shape: BezierShape,
-    pub samples_per_segment: u32,
+pub struct Curve {
+    pub dimensions: CurveDimensions,
+    /// 默认预览细分（Blender `resolu = 12`）。
+    pub resolution_u: u32,
+    /// 是否启用路径动画（Blender `CU_PATH`，Path 预设默认开启）。
+    pub use_path: bool,
+    /// 路径动画帧数（Blender `pathlen = 100`）。
+    pub path_duration: u32,
+    /// 路径求值时间（Blender `ctime`）。
+    pub eval_time: f64,
+    /// `ListBase nurb`：曲线包含的所有样条。
+    pub splines: Vec<Spline>,
     pub output: CurveOutput,
     pub surface: ParametricSurface,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NurbsCurve {
-    pub generator_version: u32,
-    pub shape: NurbsShape,
-    pub samples_per_segment: u32,
-    pub output: CurveOutput,
-    pub surface: ParametricSurface,
-}
+
+pub type ParametricCurve = Curve;
+
+/// Blender `Shift+A -> Curve` 五种标准预设。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CurvePreset {
@@ -323,193 +430,269 @@ pub enum CurvePreset {
     BezierCircle,
     NurbsCurve,
     NurbsCircle,
+    Path,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "family",
-    content = "parameters",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum ParametricCurve {
-    Bezier(BezierCurve),
-    Nurbs(NurbsCurve),
-}
+
 impl CurvePreset {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::BezierCurve,
         Self::BezierCircle,
         Self::NurbsCurve,
         Self::NurbsCircle,
+        Self::Path,
     ];
-    pub fn default_curve<G: IdGenerator>(self, ids: &mut G) -> ParametricCurve {
+
+    pub fn default_curve<G: IdGenerator>(self, ids: &mut G) -> Curve {
         match self {
-            Self::BezierCurve => ParametricCurve::Bezier(BezierCurve {
-                generator_version: 1,
-                shape: BezierShape::Free {
-                    points: vec![
-                        BezierPoint {
-                            id: ids.generate(),
-                            position: [-1., 0., 0.],
-                            handle_left: [-0.5, 0., -0.75],
-                            handle_right: [0.5, 0., 0.75],
-                            handle_mode: BezierHandleMode::Free,
-                        },
-                        BezierPoint {
-                            id: ids.generate(),
-                            position: [1., 0., 0.],
-                            handle_left: [-0.5, 0., -0.75],
-                            handle_right: [0.5, 0., 0.75],
-                            handle_mode: BezierHandleMode::Free,
-                        },
+            Self::BezierCurve => {
+                // Blender default Bézier curve (mapped to XZ ground plane).
+                let spline = Spline {
+                    spline_type: SplineType::Bezier,
+                    use_cyclic_u: false,
+                    use_endpoint_u: false,
+                    use_bezier_u: false,
+                    order_u: 4,
+                    resolution_u: 12,
+                    bezier_points: vec![
+                        BezTriple::new(
+                            ids.generate(),
+                            [-1.0, 0.0, 0.0],
+                            [-1.5, 0.0, 0.5],
+                            [-0.5, 0.0, -0.5],
+                        ),
+                        BezTriple::new(
+                            ids.generate(),
+                            [1.0, 0.0, 0.0],
+                            [0.0, 0.0, 0.0],
+                            [2.0, 0.0, 0.0],
+                        ),
                     ],
-                    closed: false,
-                },
-                samples_per_segment: 24,
-                output: Default::default(),
-                surface: Default::default(),
-            }),
-            Self::BezierCircle => ParametricCurve::Bezier(BezierCurve {
-                generator_version: 1,
-                shape: BezierShape::Circle { radius: 1. },
-                samples_per_segment: 16,
-                output: Default::default(),
-                surface: Default::default(),
-            }),
-            Self::NurbsCurve => {
-                let points: Vec<_> = [
-                    [-1., 0., 0.],
-                    [-0.5, 0., 0.75],
-                    [0.5, 0., -0.75],
-                    [1., 0., 0.],
-                ]
-                .into_iter()
-                .map(|position| NurbsPoint {
-                    id: ids.generate(),
-                    position,
-                    weight: 1.,
-                })
-                .collect();
-                let control_sequence = points.iter().map(|p| p.id).collect();
-                ParametricCurve::Nurbs(NurbsCurve {
-                    generator_version: 1,
-                    shape: NurbsShape::Free {
-                        points,
-                        control_sequence,
-                        degree: 3,
-                        knots: vec![0., 0., 0., 0., 1., 1., 1., 1.],
-                        closed: false,
-                    },
-                    samples_per_segment: 24,
+                    points: Vec::new(),
+                };
+                Curve {
+                    dimensions: CurveDimensions::D3,
+                    resolution_u: 12,
+                    use_path: false,
+                    path_duration: 100,
+                    eval_time: 0.0,
+                    splines: vec![spline],
                     output: Default::default(),
                     surface: Default::default(),
-                })
+                }
             }
-            Self::NurbsCircle => ParametricCurve::Nurbs(NurbsCurve {
-                generator_version: 1,
-                shape: NurbsShape::Circle { radius: 1. },
-                samples_per_segment: 16,
-                output: Default::default(),
-                surface: Default::default(),
-            }),
+            Self::BezierCircle => {
+                // Blender default Bézier Circle (4 points, cyclic, radius 1).
+                let k = 4.0 * (2.0_f64.sqrt() - 1.0) / 3.0;
+                let anchors = [
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [-1.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0],
+                ];
+                let tangents = [
+                    [0.0, 0.0, k],
+                    [-k, 0.0, 0.0],
+                    [0.0, 0.0, -k],
+                    [k, 0.0, 0.0],
+                ];
+                let bezier_points = anchors
+                    .into_iter()
+                    .zip(tangents)
+                    .map(|(co, t)| {
+                        BezTriple::new(
+                            ids.generate(),
+                            co,
+                            [co[0] - t[0], co[1] - t[1], co[2] - t[2]],
+                            [co[0] + t[0], co[1] + t[1], co[2] + t[2]],
+                        )
+                    })
+                    .collect();
+                Curve {
+                    dimensions: CurveDimensions::D3,
+                    resolution_u: 12,
+                    use_path: false,
+                    path_duration: 100,
+                    eval_time: 0.0,
+                    splines: vec![Spline {
+                        spline_type: SplineType::Bezier,
+                        use_cyclic_u: true,
+                        use_endpoint_u: false,
+                        use_bezier_u: false,
+                        order_u: 4,
+                        resolution_u: 12,
+                        bezier_points,
+                        points: Vec::new(),
+                    }],
+                    output: Default::default(),
+                    surface: Default::default(),
+                }
+            }
+            Self::NurbsCurve => {
+                // Blender default NURBS Curve (4 points, order 4, open).
+                let points = [
+                    [-1.5, 0.0, 0.0],
+                    [-1.0, 0.0, -1.0],
+                    [0.0, 0.0, -1.0],
+                    [0.0, 0.0, 0.0],
+                ]
+                .into_iter()
+                .map(|p| BPoint::new(ids.generate(), p, 1.0))
+                .collect();
+                Curve {
+                    dimensions: CurveDimensions::D3,
+                    resolution_u: 12,
+                    use_path: false,
+                    path_duration: 100,
+                    eval_time: 0.0,
+                    splines: vec![Spline {
+                        spline_type: SplineType::Nurbs,
+                        use_cyclic_u: false,
+                        use_endpoint_u: false,
+                        use_bezier_u: false,
+                        order_u: 4,
+                        resolution_u: 12,
+                        bezier_points: Vec::new(),
+                        points,
+                    }],
+                    output: Default::default(),
+                    surface: Default::default(),
+                }
+            }
+            Self::NurbsCircle => {
+                // Blender NURBS Circle (8 rational control points, cyclic, order 3, bezier knots -> exact circle).
+                let w = std::f64::consts::FRAC_1_SQRT_2;
+                let pts = [
+                    ([1.0, 0.0, 0.0], 1.0),
+                    ([1.0, 0.0, 1.0], w),
+                    ([0.0, 0.0, 1.0], 1.0),
+                    ([-1.0, 0.0, 1.0], w),
+                    ([-1.0, 0.0, 0.0], 1.0),
+                    ([-1.0, 0.0, -1.0], w),
+                    ([0.0, 0.0, -1.0], 1.0),
+                    ([1.0, 0.0, -1.0], w),
+                ]
+                .into_iter()
+                .map(|(p, weight)| BPoint::new(ids.generate(), p, weight))
+                .collect();
+                Curve {
+                    dimensions: CurveDimensions::D3,
+                    resolution_u: 12,
+                    use_path: false,
+                    path_duration: 100,
+                    eval_time: 0.0,
+                    splines: vec![Spline {
+                        spline_type: SplineType::Nurbs,
+                        use_cyclic_u: true,
+                        use_endpoint_u: false,
+                        use_bezier_u: true,
+                        order_u: 3,
+                        resolution_u: 12,
+                        bezier_points: Vec::new(),
+                        points: pts,
+                    }],
+                    output: Default::default(),
+                    surface: Default::default(),
+                }
+            }
+            Self::Path => {
+                // Blender default NURBS Path: 5 collinear points [-2..2], order 5, use_endpoint_u = true, use_path = true.
+                let points = [
+                    [-2.0, 0.0, 0.0],
+                    [-1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                ]
+                .into_iter()
+                .map(|p| BPoint::new(ids.generate(), p, 1.0))
+                .collect();
+                Curve {
+                    dimensions: CurveDimensions::D3,
+                    resolution_u: 12,
+                    use_path: true,
+                    path_duration: 100,
+                    eval_time: 0.0,
+                    splines: vec![Spline {
+                        spline_type: SplineType::Nurbs,
+                        use_cyclic_u: false,
+                        use_endpoint_u: true,
+                        use_bezier_u: false,
+                        order_u: 5,
+                        resolution_u: 12,
+                        bezier_points: Vec::new(),
+                        points,
+                    }],
+                    output: Default::default(),
+                    surface: Default::default(),
+                }
+            }
         }
     }
 }
-impl ParametricCurve {
+
+impl Curve {
     pub fn into_component(self) -> SceneComponentKind {
-        match self {
-            Self::Bezier(v) => SceneComponentKind::BezierCurve(v),
-            Self::Nurbs(v) => SceneComponentKind::NurbsCurve(v),
-        }
+        SceneComponentKind::Curve(self)
     }
+
     pub fn from_component(v: &SceneComponentKind) -> Option<Self> {
-        Some(match v {
-            SceneComponentKind::BezierCurve(v) => Self::Bezier(v.clone()),
-            SceneComponentKind::NurbsCurve(v) => Self::Nurbs(v.clone()),
-            _ => return None,
-        })
+        match v {
+            SceneComponentKind::Curve(curve) => Some(curve.clone()),
+            _ => None,
+        }
     }
+
     pub fn output(&self) -> &CurveOutput {
-        match self {
-            Self::Bezier(v) => &v.output,
-            Self::Nurbs(v) => &v.output,
-        }
+        &self.output
     }
+
     pub fn output_mut(&mut self) -> &mut CurveOutput {
-        match self {
-            Self::Bezier(v) => &mut v.output,
-            Self::Nurbs(v) => &mut v.output,
-        }
+        &mut self.output
     }
+
     pub fn surface(&self) -> &ParametricSurface {
-        match self {
-            Self::Bezier(v) => &v.surface,
-            Self::Nurbs(v) => &v.surface,
-        }
+        &self.surface
     }
+
     pub fn surface_mut(&mut self) -> &mut ParametricSurface {
-        match self {
-            Self::Bezier(v) => &mut v.surface,
-            Self::Nurbs(v) => &mut v.surface,
-        }
+        &mut self.surface
     }
+
     pub fn is_closed(&self) -> bool {
-        match self {
-            Self::Bezier(v) => match &v.shape {
-                BezierShape::Circle { .. } => true,
-                BezierShape::Free { closed, .. } => *closed,
-            },
-            Self::Nurbs(v) => match &v.shape {
-                NurbsShape::Circle { .. } => true,
-                NurbsShape::Free { closed, .. } => *closed,
-            },
-        }
+        self.splines.first().is_some_and(|s| s.use_cyclic_u)
     }
+
     pub fn point_ids(&self) -> Vec<CurvePointId> {
-        match self {
-            Self::Bezier(BezierCurve {
-                shape: BezierShape::Free { points, .. },
-                ..
-            }) => points.iter().map(|p| p.id).collect(),
-            Self::Nurbs(NurbsCurve {
-                shape: NurbsShape::Free { points, .. },
-                ..
-            }) => points.iter().map(|p| p.id).collect(),
-            _ => vec![],
-        }
+        self.splines.iter().flat_map(Spline::point_ids).collect()
     }
+
     pub fn remap_point_ids<G: IdGenerator>(&mut self, ids: &mut G) {
         let remap: BTreeMap<_, _> = self
             .point_ids()
             .into_iter()
             .map(|old| (old, ids.generate::<CurvePointId>()))
             .collect();
-        match self {
-            Self::Bezier(BezierCurve {
-                shape: BezierShape::Free { points, .. },
-                ..
-            }) => {
-                for p in points {
-                    p.id = remap[&p.id]
+        self.remap_point_ids_with(&remap);
+    }
+
+    pub fn remap_point_ids_with(&mut self, remap: &BTreeMap<CurvePointId, CurvePointId>) {
+        for spline in &mut self.splines {
+            match spline.spline_type {
+                SplineType::Bezier => {
+                    for p in &mut spline.bezier_points {
+                        if let Some(&new_id) = remap.get(&p.id) {
+                            p.id = new_id;
+                        }
+                    }
+                }
+                SplineType::Nurbs | SplineType::Poly => {
+                    for p in &mut spline.points {
+                        if let Some(&new_id) = remap.get(&p.id) {
+                            p.id = new_id;
+                        }
+                    }
                 }
             }
-            Self::Nurbs(NurbsCurve {
-                shape:
-                    NurbsShape::Free {
-                        points,
-                        control_sequence,
-                        ..
-                    },
-                ..
-            }) => {
-                for p in points {
-                    p.id = remap[&p.id]
-                }
-                for p in control_sequence {
-                    *p = remap[p]
-                }
-            }
-            _ => {}
         }
     }
 }

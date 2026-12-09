@@ -1,6 +1,6 @@
 //! Application transactions, frozen parameter Drafts, and real input for generated objects.
 use super::*;
-use cell_3d::parametric::{BezierShape, ParametricCurve, ParametricMesh};
+use cell_3d::parametric::{ParametricCurve, ParametricMesh};
 use scene_editor_frontend::scene_create_menu::{SceneCreateKind, SceneCreateMenu};
 
 fn create(app: &mut CellEditor, kind: SceneCreateKind) -> cell_3d::document::SceneComponentId {
@@ -246,7 +246,7 @@ fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models()
         cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
     );
     assert_eq!(snapshot.projection.draws.len(), 8);
-    assert_eq!(snapshot.projection.lines.len(), 4);
+    assert_eq!(snapshot.projection.lines.len(), 5);
     assert!(snapshot.resources.models.is_empty());
     let original = snapshot.scene.clone();
     let scene = snapshot.scene_asset;
@@ -275,7 +275,7 @@ fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models()
     let reopened = f.app.project_controller.scene_snapshot().unwrap();
     assert_eq!(reopened.scene, original);
     assert_eq!(reopened.projection.draws.len(), 8);
-    assert_eq!(reopened.projection.lines.len(), 4);
+    assert_eq!(reopened.projection.lines.len(), 5);
     assert!(
         reopened.resources.models.is_empty(),
         "generated buffers never become Catalog models"
@@ -412,18 +412,6 @@ fn parametric_curve_conversion_and_view_mode_are_distinct_transactions() {
     let mut f = Fixture::new("ParametricCurveMode");
     let component = create(&mut f.app, SceneCreateKind::BezierCircle);
     let before = revision(&f.app);
-    let convert = f
-        .app
-        .scene_ui
-        .component_control_id(component, "scene-geometry-make-editable")
-        .unwrap();
-    queue_frame(
-        &mut f.app,
-        &Default::default(),
-        vec![UiAction::new(convert, UiActionKind::Activated)],
-    );
-    settle(&mut f.app, None);
-    queue_frame(&mut f.app, &Default::default(), vec![]);
     let kind = &f
         .app
         .project_controller
@@ -432,10 +420,13 @@ fn parametric_curve_conversion_and_view_mode_are_distinct_transactions() {
         .scene
         .components[&component]
         .kind;
-    assert!(
-        matches!(kind, SceneComponentKind::BezierCurve(v) if matches!(&v.shape, BezierShape::Free { points, closed:true } if points.len()==4))
-    );
-    assert_eq!(revision(&f.app), before + 1);
+    assert!(matches!(
+        kind,
+        SceneComponentKind::Curve(v)
+            if v.splines.len() == 1
+                && v.splines[0].use_cyclic_u
+                && v.splines[0].bezier_points.len() == 4
+    ));
     f.app
         .editor_documents
         .prepare_gizmo_for_test(&f.app.declarative);
@@ -453,17 +444,12 @@ fn parametric_curve_conversion_and_view_mode_are_distinct_transactions() {
         f.app.editor_documents.scene_curve_control_mode(),
         Some(component)
     );
-    assert_eq!(revision(&f.app), before + 1);
+    assert_eq!(revision(&f.app), before);
     let mut input = UiInputCollector::default();
     input.key_input(UiInputKey::Escape, true, false);
     queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
     assert_eq!(f.app.editor_documents.scene_curve_control_mode(), None);
-    assert_eq!(revision(&f.app), before + 1);
-    undo(&mut f.app);
-    assert!(
-        matches!(&f.app.project_controller.scene_snapshot().unwrap().scene.components[&component].kind,
-        SceneComponentKind::BezierCurve(v) if matches!(v.shape,BezierShape::Circle{radius:1.}))
-    );
+    assert_eq!(revision(&f.app), before);
 }
 
 #[test]

@@ -55,60 +55,378 @@ impl CellEditor {
         }
     }
 
+    pub(super) fn open_scene_create_menu_at(
+        &mut self,
+        position: Option<Vec2>,
+        mode: SceneMenuMode,
+    ) -> bool {
+        self.cancel_scene_create();
+        let Some(ids) = self.editor_documents.active_scene_ids() else {
+            return false;
+        };
+        let Some(snapshot) = self.project_controller.scene_snapshot() else {
+            return false;
+        };
+        if self.project_controller.active_scene_asset() != Some(snapshot.scene_asset)
+            || self.project_controller.has_pending_operation()
+            || !self.project_controller.can_modify_project()
+            || self.preview_error.is_some()
+        {
+            return false;
+        }
+        let Some(bounds) = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.viewport, |widget| widget.bounds())
+        else {
+            return false;
+        };
+        let local_pos = position.unwrap_or_else(|| bounds.size() * 0.5);
+        let Ok(transform) = self
+            .editor_documents
+            .active_scene_creation_transform(&self.declarative, local_pos)
+        else {
+            return false;
+        };
+        let lease = Lease {
+            project: snapshot.project,
+            asset: snapshot.scene_asset,
+            revision: snapshot.project_revision,
+            author_revision: snapshot.author_revision,
+            viewport: ids.viewport,
+            menu: ids.create_menu,
+            bounds,
+            transform,
+        };
+        let opened = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(ids.create_menu, |widget| {
+                let menu = widget
+                    .as_any_mut()
+                    .downcast_mut::<SceneCreateMenu>()
+                    .expect("SceneCreateMenu factory");
+                match mode {
+                    SceneMenuMode::Add => menu.open(bounds.min + local_pos, bounds, true),
+                    SceneMenuMode::CurveContext => {
+                        menu.open_curve_context(bounds.min + local_pos, bounds, true)
+                    }
+                    SceneMenuMode::HandleType => {
+                        menu.open_handle_type_menu(bounds.min + local_pos, bounds, true)
+                    }
+                }
+            })
+            .is_some();
+        self.scene_create_lease = opened.then_some(lease);
+        opened
+    }
+
+    pub(super) fn handle_scene_curve_shortcuts(&mut self, input: &eui::UiInputFrame) {
+        self.editor_documents
+            .set_scene_shift_down(input.modifiers().shift);
+        if !self.project_controller.scene_editor_active()
+            || !self.editor_area_visible()
+            || self.declarative.runtime().scene().overlay_keyboard_owned()
+            || self.application_run_ui.running()
+            || self.preview_error.is_some()
+            || self.project_controller.has_pending_author_operation()
+        {
+            return;
+        }
+        let focused = self.declarative.runtime().scene().focused_widget();
+        let viewport_allowed = focused.is_none()
+            || focused == Some(self.scene_ui.viewport)
+            || focused == Some(self.scene_ui.hierarchy);
+        if !viewport_allowed {
+            return;
+        }
+        let viewport_pointer = self
+            .editor_documents
+            .active_scene_ids()
+            .and_then(|ids| {
+                let bounds = self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.viewport, |w| w.bounds())?;
+                let p = input.pointer_position()?;
+                Some(p - bounds.min)
+            });
+
+        use input::{UiInputCommand, UiInputEventKind, UiInputKey};
+        use scene_editor_frontend::parametric_gizmo::CurveModalOp;
+        use scene_editor_frontend::scene_create_menu::CurveEditOp;
+
+        let mut handled_any = false;
+        for event in input.events() {
+            match &event.kind {
+                UiInputEventKind::Command {
+                    command: UiInputCommand::Cut,
+                    ..
+                } if self.editor_documents.scene_curve_control_mode().is_some()
+                    && !self.editor_documents.scene_curve_modal_active() =>
+                {
+                    if let Some(outcome) = self.editor_documents.apply_scene_curve_edit_op(
+                        CurveEditOp::DissolveVertices,
+                        viewport_pointer,
+                        &mut self.project_controller,
+                    ) {
+                        self.apply_project_outcome(outcome);
+                        handled_any = true;
+                    }
+                }
+                UiInputEventKind::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                } => {
+                    let mods = event.modifiers;
+                    let ctrl = mods.control || mods.command;
+                    match key {
+                        UiInputKey::Tab if !ctrl && !mods.alt && !mods.shift => {
+                            if self.editor_documents.toggle_scene_curve_edit_mode() {
+                                handled_any = true;
+                            }
+                        }
+                        UiInputKey::Enter if self.editor_documents.scene_curve_modal_active() => {
+                            if let Some(outcome) = self
+                                .editor_documents
+                                .confirm_scene_curve_modal(&mut self.project_controller)
+                            {
+                                self.apply_project_outcome(outcome);
+                                handled_any = true;
+                            }
+                        }
+                        UiInputKey::Delete
+                            if self.editor_documents.scene_curve_control_mode().is_some()
+                                && !self.editor_documents.scene_curve_modal_active() =>
+                        {
+                            if let Some(outcome) = self.editor_documents.apply_scene_curve_edit_op(
+                                CurveEditOp::DeleteVertices,
+                                viewport_pointer,
+                                &mut self.project_controller,
+                            ) {
+                                self.apply_project_outcome(outcome);
+                                handled_any = true;
+                            }
+                        }
+                        UiInputKey::Character(ch) => {
+                            let lower = ch.to_ascii_lowercase();
+                            if lower == "a" && mods.shift && !ctrl && !mods.alt {
+                                if self.open_scene_create_menu_at(
+                                    viewport_pointer,
+                                    SceneMenuMode::Add,
+                                ) {
+                                    handled_any = true;
+                                }
+                                continue;
+                            }
+                            if self.editor_documents.scene_curve_control_mode().is_none() {
+                                continue;
+                            }
+                            if self.editor_documents.scene_curve_modal_active() {
+                                let axis = match lower.as_str() {
+                                    "x" => Some(0),
+                                    "y" => Some(1),
+                                    "z" => Some(2),
+                                    _ => None,
+                                };
+                                if let Some(axis) = axis
+                                    && !ctrl
+                                    && !mods.alt
+                                {
+                                    if mods.shift {
+                                        handled_any |= self
+                                            .editor_documents
+                                            .scene_curve_modal_toggle_plane(axis);
+                                    } else {
+                                        handled_any |= self
+                                            .editor_documents
+                                            .scene_curve_modal_toggle_axis(axis);
+                                    }
+                                }
+                                continue;
+                            }
+                            match lower.as_str() {
+                                "g" if !ctrl && !mods.alt && !mods.shift => {
+                                    match self.editor_documents.begin_scene_curve_modal(
+                                        CurveModalOp::Grab,
+                                        viewport_pointer,
+                                    ) {
+                                        Ok(()) => handled_any = true,
+                                        Err(e) => {
+                                            self.apply_project_outcome(crate::scene_ui::status(e))
+                                        }
+                                    }
+                                }
+                                "r" if !ctrl && !mods.alt && !mods.shift => {
+                                    match self.editor_documents.begin_scene_curve_modal(
+                                        CurveModalOp::Rotate,
+                                        viewport_pointer,
+                                    ) {
+                                        Ok(()) => handled_any = true,
+                                        Err(e) => {
+                                            self.apply_project_outcome(crate::scene_ui::status(e))
+                                        }
+                                    }
+                                }
+                                "s" if !ctrl && !mods.shift => {
+                                    let op = if mods.alt {
+                                        CurveModalOp::Radius
+                                    } else {
+                                        CurveModalOp::Scale
+                                    };
+                                    match self
+                                        .editor_documents
+                                        .begin_scene_curve_modal(op, viewport_pointer)
+                                    {
+                                        Ok(()) => handled_any = true,
+                                        Err(e) => {
+                                            self.apply_project_outcome(crate::scene_ui::status(e))
+                                        }
+                                    }
+                                }
+                                "t" if ctrl && !mods.alt && !mods.shift => {
+                                    match self.editor_documents.begin_scene_curve_modal(
+                                        CurveModalOp::Tilt,
+                                        viewport_pointer,
+                                    ) {
+                                        Ok(()) => handled_any = true,
+                                        Err(e) => {
+                                            self.apply_project_outcome(crate::scene_ui::status(e))
+                                        }
+                                    }
+                                }
+                                "t" if mods.alt && !ctrl && !mods.shift => {
+                                    if let Some(outcome) =
+                                        self.editor_documents.apply_scene_curve_edit_op(
+                                            CurveEditOp::ClearTilt,
+                                            viewport_pointer,
+                                            &mut self.project_controller,
+                                        )
+                                    {
+                                        self.apply_project_outcome(outcome);
+                                        handled_any = true;
+                                    }
+                                }
+                                "e" if !ctrl && !mods.alt && !mods.shift => {
+                                    if let Some(outcome) =
+                                        self.editor_documents.apply_scene_curve_edit_op(
+                                            CurveEditOp::Extrude,
+                                            viewport_pointer,
+                                            &mut self.project_controller,
+                                        )
+                                    {
+                                        self.apply_project_outcome(outcome);
+                                        handled_any = true;
+                                    }
+                                }
+                                "d" if mods.shift && !ctrl && !mods.alt => {
+                                    if let Some(outcome) =
+                                        self.editor_documents.apply_scene_curve_edit_op(
+                                            CurveEditOp::Duplicate,
+                                            viewport_pointer,
+                                            &mut self.project_controller,
+                                        )
+                                    {
+                                        self.apply_project_outcome(outcome);
+                                        handled_any = true;
+                                    }
+                                }
+                                "v" if !ctrl && !mods.alt && !mods.shift => {
+                                    if self.open_scene_create_menu_at(
+                                        viewport_pointer,
+                                        SceneMenuMode::HandleType,
+                                    ) {
+                                        handled_any = true;
+                                    }
+                                }
+                                "f" if !ctrl && !mods.alt && !mods.shift => {
+                                    if let Some(outcome) =
+                                        self.editor_documents.apply_scene_curve_edit_op(
+                                            CurveEditOp::MakeSegment,
+                                            viewport_pointer,
+                                            &mut self.project_controller,
+                                        )
+                                    {
+                                        self.apply_project_outcome(outcome);
+                                        handled_any = true;
+                                    }
+                                }
+                                "c" if mods.alt && !ctrl && !mods.shift => {
+                                    if let Some(outcome) =
+                                        self.editor_documents.apply_scene_curve_edit_op(
+                                            CurveEditOp::ToggleCyclic,
+                                            viewport_pointer,
+                                            &mut self.project_controller,
+                                        )
+                                    {
+                                        self.apply_project_outcome(outcome);
+                                        handled_any = true;
+                                    }
+                                }
+                                "x" if !mods.alt && !mods.shift => {
+                                    let op = if ctrl {
+                                        CurveEditOp::DissolveVertices
+                                    } else {
+                                        CurveEditOp::DeleteVertices
+                                    };
+                                    if let Some(outcome) = self
+                                        .editor_documents
+                                        .apply_scene_curve_edit_op(
+                                            op,
+                                            viewport_pointer,
+                                            &mut self.project_controller,
+                                        )
+                                    {
+                                        self.apply_project_outcome(outcome);
+                                        handled_any = true;
+                                    }
+                                }
+                                "a" if mods.alt && !ctrl && !mods.shift => {
+                                    handled_any |= self.editor_documents.scene_curve_deselect_all();
+                                }
+                                "a" if !ctrl && !mods.alt && !mods.shift => {
+                                    handled_any |= self.editor_documents.scene_curve_select_all();
+                                }
+                                "i" if ctrl && !mods.alt && !mods.shift => {
+                                    handled_any |=
+                                        self.editor_documents.scene_curve_invert_selection();
+                                }
+                                "l" if !ctrl && !mods.alt && !mods.shift => {
+                                    handled_any |= self.editor_documents.scene_curve_select_linked();
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        if handled_any {
+            self.refresh_scene_ui();
+        }
+    }
+
     pub(super) fn scene_create_action(&mut self, action: &eui::UiAction) -> bool {
         let ids = self.editor_documents.active_scene_ids();
-        if let Some((ids, position)) = ids.and_then(|ids| {
+        if let Some((_ids, position)) = ids.and_then(|ids| {
             eui_components::ImageViewport::context_position_from_ui(action, ids.viewport)
                 .map(|point| (ids, point))
         }) {
-            self.cancel_scene_create();
-            let Some(snapshot) = self.project_controller.scene_snapshot() else {
-                return true;
-            };
-            if self.project_controller.active_scene_asset() != Some(snapshot.scene_asset)
-                || self.project_controller.has_pending_operation()
-                || !self.project_controller.can_modify_project()
-                || self.preview_error.is_some()
-            {
+            if self.editor_documents.scene_curve_modal_active() {
                 return true;
             }
-            let Some(bounds) = self
-                .declarative
-                .runtime()
-                .scene()
-                .with_widget(ids.viewport, |widget| widget.bounds())
-            else {
-                return true;
+            let mode = if self.editor_documents.scene_curve_control_mode().is_some() {
+                SceneMenuMode::CurveContext
+            } else {
+                SceneMenuMode::Add
             };
-            let Ok(transform) = self
-                .editor_documents
-                .active_scene_creation_transform(&self.declarative, position)
-            else {
-                return true;
-            };
-            let lease = Lease {
-                project: snapshot.project,
-                asset: snapshot.scene_asset,
-                revision: snapshot.project_revision,
-                author_revision: snapshot.author_revision,
-                viewport: ids.viewport,
-                menu: ids.create_menu,
-                bounds,
-                transform,
-            };
-            let opened = self
-                .declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(ids.create_menu, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<SceneCreateMenu>()
-                        .expect("SceneCreateMenu factory")
-                        .open(bounds.min + position, bounds, true);
-                })
-                .is_some();
-            self.scene_create_lease = opened.then_some(lease);
+            self.open_scene_create_menu_at(Some(position), mode);
             return true;
         }
 
@@ -121,13 +439,17 @@ impl CellEditor {
             .scene()
             .with_widget(lease.menu, |widget| {
                 let menu = widget.as_any().downcast_ref::<SceneCreateMenu>()?;
-                Some((menu.kind_for_action(action), menu.is_dismissal(action)))
+                Some((
+                    menu.kind_for_action(action),
+                    menu.curve_op_for_action(action),
+                    menu.is_dismissal(action),
+                ))
             })
             .flatten();
-        let Some((kind, dismissed)) = menu_action else {
+        let Some((kind, curve_op, dismissed)) = menu_action else {
             return false;
         };
-        if !dismissed && kind.is_none() {
+        if !dismissed && kind.is_none() && curve_op.is_none() {
             return false;
         }
         self.scene_create_lease = None;
@@ -141,6 +463,17 @@ impl CellEditor {
                     .expect("SceneCreateMenu factory")
                     .close();
             });
+        if let Some(op) = curve_op {
+            if let Some(outcome) = self.editor_documents.apply_scene_curve_edit_op(
+                op,
+                None,
+                &mut self.project_controller,
+            ) {
+                self.apply_project_outcome(outcome);
+            }
+            self.refresh_scene_ui();
+            return true;
+        }
         let Some(kind) = kind else {
             return true;
         };
@@ -176,6 +509,13 @@ impl CellEditor {
         self.apply_project_outcome(outcome);
         true
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SceneMenuMode {
+    Add,
+    CurveContext,
+    HandleType,
 }
 
 pub(super) fn create_request(
@@ -230,6 +570,7 @@ pub(super) fn create_request(
         SceneCreateKind::BezierCircle => Some(CurvePreset::BezierCircle),
         SceneCreateKind::NurbsCurve => Some(CurvePreset::NurbsCurve),
         SceneCreateKind::NurbsCircle => Some(CurvePreset::NurbsCircle),
+        SceneCreateKind::Path => Some(CurvePreset::Path),
         _ => None,
     };
     if let Some(curve) = curve {

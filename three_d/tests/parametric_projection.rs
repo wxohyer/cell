@@ -28,8 +28,8 @@ fn twelve_presets_project_without_any_model_resource_and_clear_cache_rebuilds() 
     let projection =
         project_static_scene(&scene, &Default::default(), Default::default(), &|| false).unwrap();
     assert_eq!(projection.draws.len(), 8);
-    assert_eq!(projection.lines.len(), 4);
-    assert_eq!(projection.generated.len(), 12);
+    assert_eq!(projection.lines.len(), 5);
+    assert_eq!(projection.generated.len(), 13);
     assert!(
         projection
             .draws
@@ -97,13 +97,12 @@ fn lines_pick_in_screen_pixels_and_circle_closure_is_visible_and_not_synthetic_m
     let mut ids = SequenceIdGenerator::new(99102);
     let mut scene = SceneDocument::new("Line");
     let mut curve = CurvePreset::BezierCurve.default_curve(&mut ids);
-    if let ParametricCurve::Bezier(value) = &mut curve
-        && let BezierShape::Free { points, .. } = &mut value.shape
     {
-        points[0].position = [-0.8, 0., 0.5];
-        points[0].handle_right = [0.4, 0., 0.];
-        points[1].position = [0.8, 0., 0.5];
-        points[1].handle_left = [-0.4, 0., 0.];
+        let points = &mut curve.splines[0].bezier_points;
+        points[0].co = [-0.8, 0., 0.5];
+        points[0].handle_right = [-0.4, 0., 0.5];
+        points[1].co = [0.8, 0., 0.5];
+        points[1].handle_left = [0.4, 0., 0.5];
     }
     let (entity, _) = attach(&mut scene, &mut ids, curve.into_component());
     let projection =

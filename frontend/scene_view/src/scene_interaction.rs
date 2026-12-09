@@ -1,17 +1,38 @@
 //! 每视口尚未发布的变换手势；作者权威仍归 ProjectSession。
 use crate::parametric_gizmo::{
-    ParameterDraft, ParameterDrag, ParameterGeometry, ParameterHandle, ParameterIntent,
+    CurveModalOp, CurveModalSolver, ParameterDraft, ParameterDrag, ParameterGeometry,
+    ParameterHandle, ParameterIntent,
 };
 use crate::scene_gizmo::{Geometry, Handle, Tool, TransformDrag};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind, SceneEntityId, SceneTransform},
+    parametric::{Curve, CurvePointId, HandleType, SplineType},
     projection::DrawIdentity,
 };
 use eui_components::ImageViewportGestureAction;
 use math::{Rect, Vec2, core::Affine3d};
 use render::three_d::{GizmoMesh, StaticCamera};
 use scene_editor::SceneResourceSnapshot;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Blender 曲线编辑模式下的一次性编辑操作。
+pub enum CurveEditOp {
+    Subdivide,
+    SetHandleType(HandleType),
+    SetSplineType(SplineType),
+    ToggleCyclic,
+    SwitchDirection,
+    Extrude,
+    Duplicate,
+    MakeSegment,
+    DeleteVertices,
+    DissolveVertices,
+    ClearTilt,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// 一次 Scene 交互的完整项目、资产、项目修订、作者修订与实体身份。
@@ -56,6 +77,11 @@ struct Drag {
     handle: Handle,
     value: Option<SceneTransform>,
 }
+/// Blender 曲线编辑模式下的模态变换状态（G/R/S/Ctrl+T/Alt+S）。
+struct CurveModalState {
+    solver: CurveModalSolver,
+    candidate: Option<SceneComponentKind>,
+}
 #[derive(Default)]
 /// 单视口 Gizmo/参数交互状态机，保留草稿、提交展示和输入抑制，正式写入归 Host。
 pub struct SceneInteraction {
@@ -68,8 +94,10 @@ pub struct SceneInteraction {
     drag: Option<Drag>,
     parameter_drag: Option<ParameterDrag>,
     parameter_draft: ParameterDraft,
+    curve_modal: Option<CurveModalState>,
     parameter_hover: Option<ParameterHandle>,
-    selected_control_point: Option<cell_3d::parametric::CurvePointId>,
+    selected_control_point: Option<CurvePointId>,
+    selected_control_points: BTreeSet<CurvePointId>,
     curve_control_mode: Option<SceneComponentId>,
     parameter_submitted: Option<(Lease, SceneComponentId, SceneComponentKind)>,
     parameter_commit_pending: bool,
@@ -81,6 +109,8 @@ pub struct SceneInteraction {
     suppressed: bool,
     suppress_activation: bool,
     pressed: bool,
+    shift_down: bool,
+    last_pointer: Option<Vec2>,
     pub transforms: BTreeMap<DrawIdentity, Affine3d>,
     pub mesh: GizmoMesh,
 }
@@ -95,6 +125,12 @@ impl SceneInteraction {
             self.tool = tool;
         }
     }
+    pub fn set_shift_down(&mut self, shift: bool) {
+        self.shift_down = shift;
+    }
+    pub fn last_pointer(&self) -> Option<Vec2> {
+        self.last_pointer
+    }
     pub fn begin_frame(&mut self) {
         self.suppress_activation = false;
     }
@@ -106,12 +142,19 @@ impl SceneInteraction {
     }
     pub fn configure(&mut self, owner: Option<Lease>) {
         if self.owner != owner {
+            let same_entity = self
+                .owner
+                .zip(owner)
+                .is_some_and(|(a, b)| a.project == b.project && a.asset == b.asset && a.entity == b.entity);
             self.cancel();
             self.presented = None;
             self.owner = owner;
             self.unavailable = None;
-            self.selected_control_point = None;
-            self.curve_control_mode = None;
+            if !same_entity {
+                self.selected_control_point = None;
+                self.selected_control_points.clear();
+                self.curve_control_mode = None;
+            }
             self.readonly_curve_view = None;
         }
     }
@@ -140,11 +183,7 @@ impl SceneInteraction {
                     .filter_map(|id| snapshot.scene.components.get(id))
                     .find(|component| {
                         component.entity == entity
-                            && matches!(
-                                &component.kind,
-                                SceneComponentKind::BezierCurve(_)
-                                    | SceneComponentKind::NurbsCurve(_)
-                            )
+                            && matches!(&component.kind, SceneComponentKind::Curve(_))
                     })?;
                 Some((Lease::new(snapshot, entity), component.id, snapshot))
             })
@@ -166,6 +205,7 @@ impl SceneInteraction {
         self.cancel_active();
         self.curve_control_mode = None;
         self.selected_control_point = None;
+        self.selected_control_points.clear();
         self.readonly_curve_view =
             candidate.map(|(lease, component, snapshot)| ReadonlyCurveView {
                 lease,
@@ -186,7 +226,10 @@ impl SceneInteraction {
         self.submitted.is_some() || self.parameter_submitted.is_some()
     }
     pub fn has_active_gesture(&self) -> bool {
-        self.drag.is_some() || self.parameter_drag.is_some()
+        self.drag.is_some() || self.parameter_drag.is_some() || self.curve_modal.is_some()
+    }
+    pub fn curve_modal_active(&self) -> bool {
+        self.curve_modal.is_some()
     }
     pub fn reject_submission(&mut self) {
         if self.has_submission() {
@@ -207,16 +250,21 @@ impl SceneInteraction {
     /// 完整候选组件，与属性面板使用同一临时投影。
     pub fn visual_component_edit(&self) -> Option<(SceneComponentId, SceneComponentKind)> {
         self.owner?;
-        self.presented
+        if let Some((component, _)) = self.presented.as_ref().and_then(|p| p.parameter.as_ref()) {
+            if let Some(modal) = &self.curve_modal {
+                let candidate = modal
+                    .candidate
+                    .clone()
+                    .unwrap_or_else(|| modal.solver.base_curve().clone().into_component());
+                return Some((*component, candidate));
+            }
+            if let Some(candidate) = self.parameter_draft.candidate() {
+                return Some((*component, candidate.clone()));
+            }
+        }
+        self.parameter_submitted
             .as_ref()
-            .and_then(|p| p.parameter.as_ref())
-            .zip(self.parameter_draft.candidate())
-            .map(|((component, _), candidate)| (*component, candidate.clone()))
-            .or_else(|| {
-                self.parameter_submitted
-                    .as_ref()
-                    .map(|(_, component, candidate)| (*component, candidate.clone()))
-            })
+            .map(|(_, component, candidate)| (*component, candidate.clone()))
     }
 
     /// 语义 Confirm 后仅交付一次；调用方提交一次带版本的 Project Command。
@@ -232,13 +280,15 @@ impl SceneInteraction {
         }
     }
 
-    pub fn selected_control_point(&self) -> Option<cell_3d::parametric::CurvePointId> {
+    pub fn selected_control_point(&self) -> Option<CurvePointId> {
         self.selected_control_point
     }
 
-    pub fn selected_curve_control_point(
-        &self,
-    ) -> Option<(SceneComponentId, cell_3d::parametric::CurvePointId)> {
+    pub fn selected_control_points(&self) -> &BTreeSet<CurvePointId> {
+        &self.selected_control_points
+    }
+
+    pub fn selected_curve_control_point(&self) -> Option<(SceneComponentId, CurvePointId)> {
         let component = self
             .parameter_geometry()
             .map(|(component, _)| component)
@@ -248,6 +298,26 @@ impl SceneInteraction {
 
     pub fn curve_control_mode(&self) -> Option<SceneComponentId> {
         self.curve_control_mode
+    }
+
+    /// Tab 快捷切换当前选中曲线的 Object Mode <-> Edit Mode。
+    pub fn toggle_curve_edit_mode(&mut self) -> bool {
+        if let Some(component) = self.curve_control_mode {
+            self.set_curve_control_mode(component, false);
+            return true;
+        }
+        let target = self
+            .presented
+            .as_ref()
+            .and_then(|p| p.parameter.as_ref())
+            .filter(|(_, geometry)| geometry.supports_curve_controls())
+            .map(|(id, _)| *id)
+            .or_else(|| self.readonly_curve_view.as_ref().map(|v| v.component));
+        if let Some(component) = target {
+            self.set_curve_control_mode(component, true);
+            return self.curve_control_mode == Some(component);
+        }
+        false
     }
 
     /// 仅切视图模式，不改组件、作者修订、dirty 或事务。
@@ -278,6 +348,7 @@ impl SceneInteraction {
         self.cancel_active();
         self.curve_control_mode = mode;
         self.selected_control_point = None;
+        self.selected_control_points.clear();
         if let Some((_, geometry)) = self.presented.as_mut().and_then(|p| p.parameter.as_mut()) {
             *geometry = geometry.clone().with_curve_controls(enabled);
         }
@@ -293,6 +364,10 @@ impl SceneInteraction {
     /// 明确的 Escape 意图；指针 Cancel 也可表示悬停离开，不能据此退出模式。
     /// 返回本视图是否消费了 Escape。
     pub fn escape_curve_controls(&mut self) -> bool {
+        if self.curve_modal.is_some() {
+            self.cancel_curve_modal();
+            return true;
+        }
         if self.has_active_gesture() {
             self.cancel_active();
             self.pressed = false;
@@ -306,11 +381,363 @@ impl SceneInteraction {
     }
 
     /// 仅为视图选择；属性面板选择不创建作者事务。
-    pub fn select_curve_control_point(
+    pub fn select_curve_control_point(&mut self, component: SceneComponentId, point: CurvePointId) {
+        if self.point_belongs_to_component(component, point) {
+            self.selected_control_points.clear();
+            self.selected_control_points.insert(point);
+            self.selected_control_point = Some(point);
+        }
+    }
+
+    /// Shift+Click 切换多选控制点。
+    pub fn toggle_select_curve_control_point(
         &mut self,
         component: SceneComponentId,
-        point: cell_3d::parametric::CurvePointId,
+        point: CurvePointId,
     ) {
+        if !self.point_belongs_to_component(component, point) {
+            return;
+        }
+        if !self.selected_control_points.remove(&point) {
+            self.selected_control_points.insert(point);
+            self.selected_control_point = Some(point);
+        } else if self.selected_control_point == Some(point) {
+            self.selected_control_point = self.selected_control_points.iter().next().copied();
+        }
+    }
+
+    /// A：全选当前曲线所有控制点。
+    pub fn select_all_curve_points(&mut self) -> bool {
+        let Some(curve) = self.active_curve() else {
+            return false;
+        };
+        let ids = curve.point_ids();
+        if ids.is_empty() {
+            return false;
+        }
+        self.selected_control_points = ids.iter().copied().collect();
+        if self.selected_control_point.is_none() {
+            self.selected_control_point = ids.first().copied();
+        }
+        true
+    }
+
+    /// Alt+A：取消全选。
+    pub fn deselect_all_curve_points(&mut self) -> bool {
+        if self.curve_control_mode.is_none() {
+            return false;
+        }
+        self.selected_control_points.clear();
+        self.selected_control_point = None;
+        true
+    }
+
+    /// Ctrl+I：反选当前曲线控制点。
+    pub fn invert_curve_point_selection(&mut self) -> bool {
+        let Some(curve) = self.active_curve() else {
+            return false;
+        };
+        let all: BTreeSet<_> = curve.point_ids().into_iter().collect();
+        let next: BTreeSet<_> = all
+            .difference(&self.selected_control_points)
+            .copied()
+            .collect();
+        self.selected_control_points = next;
+        self.selected_control_point = self.selected_control_points.iter().next().copied();
+        true
+    }
+
+    /// L：选中与当前活动点或悬停点相连的整条 Spline。
+    pub fn select_linked_curve_spline(&mut self) -> bool {
+        let Some(curve) = self.active_curve() else {
+            return false;
+        };
+        let seed = self
+            .parameter_hover
+            .and_then(ParameterHandle::point_id)
+            .or(self.selected_control_point);
+        let Some(seed) = seed else {
+            return false;
+        };
+        let linked = curve.linked_spline_points(seed);
+        if linked.is_empty() {
+            return false;
+        }
+        for id in &linked {
+            self.selected_control_points.insert(*id);
+        }
+        self.selected_control_point = Some(seed);
+        true
+    }
+
+    /// 启动 Blender 模态变换（G/R/S/Ctrl+T/Alt+S）。
+    pub fn begin_curve_modal(
+        &mut self,
+        op: CurveModalOp,
+        pointer_pos: Option<Vec2>,
+    ) -> Result<(), String> {
+        if self.owner.is_none() || self.busy || self.has_submission() {
+            return Err("当前无法执行曲线模态编辑".into());
+        }
+        let Some(component) = self.curve_control_mode else {
+            return Err("请先按 Tab 进入曲线编辑模式".into());
+        };
+        let Some(p) = &self.presented else {
+            return Err("曲线视口尚未就绪".into());
+        };
+        let Some((param_id, geometry)) = &p.parameter else {
+            return Err("当前实体没有可编辑曲线".into());
+        };
+        if *param_id != component {
+            return Err("曲线编辑目标已失效".into());
+        }
+        let SceneComponentKind::Curve(curve) = &p.snapshot.scene.components[&component].kind else {
+            return Err("曲线类型不匹配".into());
+        };
+        if self.selected_control_points.is_empty() {
+            return Err("请先选择至少一个控制点".into());
+        }
+        let start = pointer_pos
+            .or(self.last_pointer)
+            .unwrap_or_else(|| p.bounds.size() * 0.5);
+        let solver = geometry.begin_curve_modal(
+            curve.clone(),
+            op,
+            self.selected_control_points.clone(),
+            start,
+        )?;
+        self.cancel_active();
+        self.curve_modal = Some(CurveModalState {
+            solver,
+            candidate: None,
+        });
+        Ok(())
+    }
+
+    /// 模态变换期间按 X/Y/Z 切换轴向锁定。
+    pub fn curve_modal_toggle_axis(&mut self, axis: usize) -> bool {
+        let Some(modal) = &mut self.curve_modal else {
+            return false;
+        };
+        modal.solver.toggle_axis(axis);
+        if let Some(pos) = self.last_pointer
+            && let Ok(candidate) = modal.solver.solve(pos)
+        {
+            modal.candidate = Some(candidate);
+        }
+        true
+    }
+
+    /// 模态变换期间按 Shift+X/Y/Z 切换平面锁定。
+    pub fn curve_modal_toggle_plane(&mut self, excluded_axis: usize) -> bool {
+        let Some(modal) = &mut self.curve_modal else {
+            return false;
+        };
+        modal.solver.toggle_plane(excluded_axis);
+        if let Some(pos) = self.last_pointer
+            && let Ok(candidate) = modal.solver.solve(pos)
+        {
+            modal.candidate = Some(candidate);
+        }
+        true
+    }
+
+    /// 确认当前曲线模态变换（LMB / Enter），生成一次可提交的组件更新。
+    pub fn confirm_curve_modal(&mut self) -> bool {
+        let Some(modal) = self.curve_modal.take() else {
+            return false;
+        };
+        let Some(p) = &self.presented else {
+            return false;
+        };
+        let Some((component, _)) = &p.parameter else {
+            return false;
+        };
+        let original = &p.snapshot.scene.components[component].kind;
+        let final_candidate = modal
+            .candidate
+            .unwrap_or_else(|| modal.solver.base_curve().clone().into_component());
+        if final_candidate != *original {
+            self.parameter_submitted = Some((p.lease, *component, final_candidate));
+            self.parameter_commit_pending = true;
+        }
+        self.cancel_active();
+        true
+    }
+
+    /// 取消当前曲线模态变换（RMB / Esc），恢复原始曲线。
+    pub fn cancel_curve_modal(&mut self) -> bool {
+        if self.curve_modal.is_none() {
+            return false;
+        }
+        self.curve_modal = None;
+        self.pressed = false;
+        true
+    }
+
+    /// 执行 Blender 曲线编辑模式一次性操作（E/Shift+D/V/F/Alt+C/X/Ctrl+X/Alt+T/Subdivide 等）。
+    pub fn apply_curve_edit_op(
+        &mut self,
+        op: CurveEditOp,
+        pointer_pos: Option<Vec2>,
+    ) -> Result<bool, String> {
+        if self.owner.is_none() || self.busy || self.has_submission() {
+            return Err("当前无法执行曲线编辑操作".into());
+        }
+        let Some(component) = self.curve_control_mode else {
+            return Err("请先按 Tab 进入曲线编辑模式".into());
+        };
+        let Some(p) = &self.presented else {
+            return Err("曲线视口尚未就绪".into());
+        };
+        let Some((param_id, geometry)) = &p.parameter else {
+            return Err("当前实体没有可编辑曲线".into());
+        };
+        if *param_id != component {
+            return Err("曲线编辑目标已失效".into());
+        }
+        let SceneComponentKind::Curve(original_curve) = &p.snapshot.scene.components[&component].kind
+        else {
+            return Err("曲线类型不匹配".into());
+        };
+        let lease = p.lease;
+        let geometry = geometry.clone();
+        let mut next = original_curve.clone();
+        let mut ids = cell_id::SystemIdGenerator;
+
+        match op {
+            CurveEditOp::Subdivide => {
+                let added = next
+                    .subdivide(&self.selected_control_points, &mut ids)
+                    .map_err(|e| e.to_string())?;
+                if added.is_empty() {
+                    return Ok(false);
+                }
+                for id in added {
+                    self.selected_control_points.insert(id);
+                }
+            }
+            CurveEditOp::SetHandleType(handle_type) => {
+                next.set_handle_type(&self.selected_control_points, handle_type);
+            }
+            CurveEditOp::SetSplineType(spline_type) => {
+                next.set_spline_type(&self.selected_control_points, spline_type);
+            }
+            CurveEditOp::ToggleCyclic => {
+                next.toggle_cyclic(&self.selected_control_points);
+            }
+            CurveEditOp::SwitchDirection => {
+                next.switch_direction(&self.selected_control_points);
+            }
+            CurveEditOp::Extrude => {
+                let added = next
+                    .extrude(&self.selected_control_points, &mut ids)
+                    .map_err(|e| e.to_string())?;
+                if added.is_empty() {
+                    return Ok(false);
+                }
+                self.selected_control_points = added.iter().copied().collect();
+                self.selected_control_point = added.first().copied();
+                if let Some(pos) = pointer_pos.or(self.last_pointer) {
+                    let solver = geometry.begin_curve_modal(
+                        next.clone(),
+                        CurveModalOp::Grab,
+                        self.selected_control_points.clone(),
+                        pos,
+                    )?;
+                    self.cancel_active();
+                    self.curve_modal = Some(CurveModalState {
+                        solver,
+                        candidate: Some(next.into_component()),
+                    });
+                    return Ok(true);
+                }
+            }
+            CurveEditOp::Duplicate => {
+                let added = next
+                    .duplicate(&self.selected_control_points, &mut ids)
+                    .map_err(|e| e.to_string())?;
+                if added.is_empty() {
+                    return Ok(false);
+                }
+                self.selected_control_points = added.iter().copied().collect();
+                self.selected_control_point = added.first().copied();
+                if let Some(pos) = pointer_pos.or(self.last_pointer) {
+                    let solver = geometry.begin_curve_modal(
+                        next.clone(),
+                        CurveModalOp::Grab,
+                        self.selected_control_points.clone(),
+                        pos,
+                    )?;
+                    self.cancel_active();
+                    self.curve_modal = Some(CurveModalState {
+                        solver,
+                        candidate: Some(next.into_component()),
+                    });
+                    return Ok(true);
+                }
+            }
+            CurveEditOp::MakeSegment => {
+                if !next
+                    .make_segment(&self.selected_control_points)
+                    .map_err(|e| e.to_string())?
+                {
+                    return Ok(false);
+                }
+            }
+            CurveEditOp::DeleteVertices => {
+                next.delete_vertices(&self.selected_control_points)
+                    .map_err(|e| e.to_string())?;
+                self.selected_control_points.clear();
+                self.selected_control_point = None;
+            }
+            CurveEditOp::DissolveVertices => {
+                next.dissolve_vertices(&self.selected_control_points)
+                    .map_err(|e| e.to_string())?;
+                self.selected_control_points.clear();
+                self.selected_control_point = None;
+            }
+            CurveEditOp::ClearTilt => {
+                next.clear_tilt(&self.selected_control_points);
+            }
+        }
+
+        if next == *original_curve {
+            return Ok(false);
+        }
+        self.cancel_active();
+        self.parameter_submitted = Some((lease, component, next.into_component()));
+        self.parameter_commit_pending = true;
+        Ok(true)
+    }
+
+    fn active_curve(&self) -> Option<&Curve> {
+        let component = self.curve_control_mode?;
+        if let Some(p) = &self.presented
+            && let Some(SceneComponentKind::Curve(curve)) =
+                p.snapshot.scene.components.get(&component).map(|c| &c.kind)
+        {
+            return Some(curve);
+        }
+        if let Some(view) = &self.readonly_curve_view
+            && view.component == component
+            && let Some(SceneComponentKind::Curve(curve)) = view
+                .snapshot
+                .scene
+                .components
+                .get(&component)
+                .map(|c| &c.kind)
+        {
+            return Some(curve);
+        }
+        None
+    }
+
+    fn point_belongs_to_component(
+        &self,
+        component: SceneComponentId,
+        point: CurvePointId,
+    ) -> bool {
         let visible_target = self.parameter_geometry().is_some_and(|(id, geometry)| {
             id == component
                 && geometry
@@ -326,9 +753,7 @@ impl SceneInteraction {
                 .iter()
                 .any(|handle| handle.handle.point_id() == Some(point))
         });
-        if visible_target || readonly_target {
-            self.selected_control_point = Some(point);
-        }
+        visible_target || readonly_target
     }
 
     pub fn test_parameter_handle_point(&self, handle: ParameterHandle) -> Option<Vec2> {
@@ -354,6 +779,7 @@ impl SceneInteraction {
         self.presented = None;
         self.curve_control_mode = None;
         self.selected_control_point = None;
+        self.selected_control_points.clear();
         self.readonly_curve_view = None;
     }
     pub fn cancel(&mut self) {
@@ -368,6 +794,7 @@ impl SceneInteraction {
         self.drag = None;
         self.parameter_drag = None;
         self.parameter_draft = ParameterDraft::default();
+        self.curve_modal = None;
         self.parameter_hover = None;
         self.hover = None;
         if self.submitted.is_none() {
@@ -441,6 +868,23 @@ impl SceneInteraction {
                                 )
                             })
                         });
+                    // 清理已不存在的控制点选择。
+                    if let Some((comp_id, _)) = &parameter
+                        && self.curve_control_mode == Some(*comp_id)
+                        && let Some(SceneComponentKind::Curve(curve)) =
+                            snapshot.scene.components.get(comp_id).map(|c| &c.kind)
+                    {
+                        let valid: BTreeSet<_> = curve.point_ids().into_iter().collect();
+                        self.selected_control_points
+                            .retain(|id| valid.contains(id));
+                        if self
+                            .selected_control_point
+                            .is_some_and(|id| !valid.contains(&id))
+                        {
+                            self.selected_control_point =
+                                self.selected_control_points.iter().next().copied();
+                        }
+                    }
                     self.unavailable = None;
                     Some(Presented {
                         lease,
@@ -458,7 +902,10 @@ impl SceneInteraction {
                 }
             };
         }
-        self.mesh = if let Some(p) = &self.presented {
+        // 在曲线编辑模式下隐藏对象 TRS Gizmo，与 Blender 保持一致。
+        self.mesh = if self.curve_control_mode.is_none()
+            && let Some(p) = &self.presented
+        {
             let active = self.drag.as_ref().map(|d| d.handle);
             if let Some(value) = self.visual_transform() {
                 p.geometry.with_transform(value)?.mesh(self.hover, active)
@@ -471,14 +918,23 @@ impl SceneInteraction {
         if let Some((_, geometry)) = self.presented.as_ref().and_then(|p| p.parameter.as_ref()) {
             let candidate = self.visual_component_edit();
             let selected_handle = self.selected_control_point.and_then(|point| {
-                geometry.handles().iter().find(|handle| matches!(handle.handle,
-                    ParameterHandle::BezierAnchor(id) | ParameterHandle::NurbsPoint(id) if id == point))
+                geometry
+                    .handles()
+                    .iter()
+                    .find(|handle| {
+                        matches!(
+                            handle.handle,
+                            ParameterHandle::BezierAnchor(id) | ParameterHandle::NurbsPoint(id)
+                                if id == point
+                        )
+                    })
                     .map(|handle| handle.handle)
             });
-            let parameter_mesh = geometry.mesh(
+            let parameter_mesh = geometry.mesh_with_selection(
                 candidate.as_ref().map(|(_, v)| v),
                 self.parameter_hover,
                 self.parameter_draft.active_handle().or(selected_handle),
+                &self.selected_control_points,
             );
             self.mesh.vertices.extend(parameter_mesh.vertices);
         }
@@ -511,10 +967,26 @@ impl SceneInteraction {
         match geometry {
             Ok(geometry) => {
                 let geometry = geometry.with_curve_controls(true);
-                let selected = self.selected_control_point.and_then(|point| geometry.handles().iter()
-                    .find(|handle| matches!(handle.handle, ParameterHandle::BezierAnchor(id) | ParameterHandle::NurbsPoint(id) if id == point))
-                    .map(|handle| handle.handle));
-                self.mesh = geometry.mesh(None, self.parameter_hover, selected);
+                let selected = self.selected_control_point.and_then(|point| {
+                    geometry
+                        .handles()
+                        .iter()
+                        .find(|handle| {
+                            matches!(
+                                handle.handle,
+                                ParameterHandle::BezierAnchor(id)
+                                    | ParameterHandle::NurbsPoint(id)
+                                    if id == point
+                            )
+                        })
+                        .map(|handle| handle.handle)
+                });
+                self.mesh = geometry.mesh_with_selection(
+                    None,
+                    self.parameter_hover,
+                    selected,
+                    &self.selected_control_points,
+                );
                 view.geometry = Some(geometry);
                 self.unavailable = None;
             }
@@ -527,6 +999,17 @@ impl SceneInteraction {
     }
     pub fn blocks_camera(&self, action: eui_components::ImageViewportAction) -> bool {
         use eui_components::ImageViewportAction::*;
+        if self.curve_modal.is_some() {
+            return matches!(
+                action,
+                PrimaryDrag(_)
+                    | SecondaryDrag(_)
+                    | Activate(_)
+                    | ActivateToggle(_)
+                    | ActivateAdd(_)
+                    | Wheel(_)
+            );
+        }
         match action {
             PrimaryDrag(_) | SecondaryDrag(_) => self.suppressed,
             Activate(_) | ActivateToggle(_) | ActivateAdd(_) => {
@@ -541,16 +1024,22 @@ impl SceneInteraction {
         }
     }
     pub fn hovers_gizmo(&self, point: Vec2) -> bool {
-        self.presented.as_ref().is_some_and(|p| {
-            p.geometry.hit(point).is_some()
-                || p.parameter
+        let trs_hit = self.curve_control_mode.is_none()
+            && self
+                .presented
+                .as_ref()
+                .is_some_and(|p| p.geometry.hit(point).is_some());
+        trs_hit
+            || self.presented.as_ref().is_some_and(|p| {
+                p.parameter
                     .as_ref()
                     .is_some_and(|(_, g)| g.hit(point).is_some())
-        }) || self
-            .readonly_curve_view
-            .as_ref()
-            .and_then(|view| view.geometry.as_ref())
-            .is_some_and(|geometry| geometry.hit(point).is_some())
+            })
+            || self
+                .readonly_curve_view
+                .as_ref()
+                .and_then(|view| view.geometry.as_ref())
+                .is_some_and(|geometry| geometry.hit(point).is_some())
     }
     pub fn hint(&self) -> Option<String> {
         if self.owner.is_none() {
@@ -559,6 +1048,9 @@ impl SceneInteraction {
                     format!("{}\n只读 · 选择查看参数", geometry.feedback(handle))
                 },
             );
+        }
+        if let Some(modal) = &self.curve_modal {
+            return Some(modal.solver.feedback());
         }
         if self.has_submission() {
             return Some("正在提交变换…".into());
@@ -578,7 +1070,7 @@ impl SceneInteraction {
                 if self.parameter_drag.is_some() {
                     "松开提交，Esc 取消"
                 } else {
-                    "拖动编辑参数"
+                    "拖动编辑 · Shift+点击多选 · G/R/S/E/V/F/Alt+C/X"
                 }
             ));
         }
@@ -628,16 +1120,54 @@ impl SceneInteraction {
             }
             return Ok(None);
         }
+        // Blender 模态变换期间：鼠标移动实时预览，左键确认，右键取消。
+        if self.curve_modal.is_some() {
+            match action {
+                Hover(point) | Update { position: point, .. } => {
+                    self.last_pointer = Some(point);
+                    if let Some(modal) = &mut self.curve_modal
+                        && let Ok(candidate) = modal.solver.solve(point)
+                    {
+                        modal.candidate = Some(candidate);
+                    }
+                }
+                Begin { button, position } => {
+                    self.last_pointer = Some(position);
+                    self.suppressed = true;
+                    self.pressed = true;
+                    match button {
+                        eui::PointerButton::Primary => {
+                            self.confirm_curve_modal();
+                        }
+                        eui::PointerButton::Secondary => {
+                            self.cancel_curve_modal();
+                        }
+                    }
+                }
+                End { .. } => {
+                    self.suppress_activation = self.suppressed;
+                    self.pressed = false;
+                }
+                Cancel => {}
+            }
+            return Ok(None);
+        }
         match action {
             Hover(point) => {
+                self.last_pointer = Some(point);
                 self.parameter_hover = self
                     .presented
                     .as_ref()
                     .and_then(|p| p.parameter.as_ref())
                     .and_then(|(_, g)| g.hit(point));
-                self.hover = self.presented.as_ref().and_then(|p| p.geometry.hit(point));
+                self.hover = if self.curve_control_mode.is_none() {
+                    self.presented.as_ref().and_then(|p| p.geometry.hit(point))
+                } else {
+                    None
+                };
             }
             Begin { button, position } => {
+                self.last_pointer = Some(position);
                 self.cancel();
                 self.suppressed = false;
                 self.pressed = true;
@@ -650,15 +1180,31 @@ impl SceneInteraction {
                         // 窄 Input 适配器解释物理映射与命中几何；
                         // 编辑器草稿只接收稳定手柄和局部米制位置。
                         self.suppressed = true;
+                        let point_id = handle.point_id();
+                        if self.shift_down
+                            && let Some(pid) = point_id
+                        {
+                            let comp = *component;
+                            self.toggle_select_curve_control_point(comp, pid);
+                            return Ok(None);
+                        }
                         let solver = geometry.begin(handle, position)?;
                         let original = &p.snapshot.scene.components[component].kind;
                         self.parameter_draft
                             .apply(original, ParameterIntent::Begin(handle))?;
                         self.parameter_drag = Some(solver);
-                        self.selected_control_point = handle.point_id();
+                        if let Some(pid) = point_id {
+                            self.selected_control_points.clear();
+                            self.selected_control_points.insert(pid);
+                            self.selected_control_point = Some(pid);
+                        } else {
+                            self.selected_control_point = None;
+                        }
                         return Ok(None);
                     }
-                    if let Some(handle) = p.geometry.hit(position) {
+                    if self.curve_control_mode.is_none()
+                        && let Some(handle) = p.geometry.hit(position)
+                    {
                         self.suppressed = true;
                         self.drag = Some(Drag {
                             solver: p.geometry.begin(handle, position)?,
@@ -669,9 +1215,11 @@ impl SceneInteraction {
                 }
             }
             Update { position, .. } => {
+                self.last_pointer = Some(position);
                 self.update(position)?;
             }
             End { position, .. } => {
+                self.last_pointer = Some(position);
                 self.suppress_activation = self.suppressed;
                 if let Err(error) = self.update(position) {
                     self.cancel();
@@ -727,11 +1275,13 @@ impl SceneInteraction {
         use ImageViewportGestureAction::*;
         match action {
             Hover(position) => {
+                self.last_pointer = Some(position);
                 self.parameter_hover = self
                     .parameter_geometry()
                     .and_then(|(_, geometry)| geometry.hit(position));
             }
             Begin { button, position } => {
+                self.last_pointer = Some(position);
                 self.pressed = true;
                 self.suppressed = false;
                 if button == eui::PointerButton::Primary
@@ -740,7 +1290,15 @@ impl SceneInteraction {
                         .and_then(|(_, geometry)| geometry.hit(position))
                         .and_then(|handle| handle.point_id())
                 {
-                    self.selected_control_point = Some(point);
+                    if self.shift_down {
+                        if let Some((comp, _)) = self.parameter_geometry() {
+                            self.toggle_select_curve_control_point(comp, point);
+                        }
+                    } else {
+                        self.selected_control_points.clear();
+                        self.selected_control_points.insert(point);
+                        self.selected_control_point = Some(point);
+                    }
                     self.suppressed = true;
                 }
             }
@@ -1035,8 +1593,8 @@ mod tests {
     }
 
     #[test]
-    fn curve_control_mode_close_owner_change_and_author_revision_change_retire_without_commit() {
-        for change in 0..3 {
+    fn curve_control_mode_close_and_owner_change_retire_without_commit() {
+        for change in 0..2 {
             let kind = cell_3d::parametric::CurvePreset::NurbsCurve
                 .default_curve(&mut cell_id::SystemIdGenerator)
                 .into_component();
@@ -1051,16 +1609,51 @@ mod tests {
             assert_eq!(interaction.curve_control_mode(), Some(component));
             match change {
                 0 => interaction.set_curve_control_mode(component, false),
-                1 => interaction.configure(None),
-                _ => interaction.configure(Some(Lease {
-                    author: lease.author + 1,
-                    ..lease
-                })),
+                _ => interaction.configure(None),
             }
             assert!(interaction.curve_control_mode().is_none());
             assert!(interaction.take_parameter_commit().is_none());
             assert!(!interaction.has_submission());
         }
+    }
+
+    #[test]
+    fn blender_curve_edit_ops_and_modal_grab_commit_cleanly() {
+        use eui_components::ImageViewportGestureAction as A;
+        let kind = cell_3d::parametric::CurvePreset::Path
+            .default_curve(&mut cell_id::SystemIdGenerator)
+            .into_component();
+        let (snapshot, entity, component, camera, bounds) = component_fixture(kind);
+        let lease = Lease::new(&snapshot, entity);
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        assert!(interaction.toggle_curve_edit_mode());
+        assert_eq!(interaction.curve_control_mode(), Some(component));
+        assert!(interaction.select_all_curve_points());
+        assert_eq!(interaction.selected_control_points().len(), 5);
+
+        // Modal Grab (G) -> move -> LMB confirm
+        let start = Vec2::new(400., 300.);
+        interaction
+            .begin_curve_modal(CurveModalOp::Grab, Some(start))
+            .unwrap();
+        assert!(interaction.curve_modal_active());
+        interaction
+            .gesture(A::Hover(start + Vec2::new(30., -20.)))
+            .unwrap();
+        assert!(interaction.visual_component_edit().is_some());
+        interaction
+            .gesture(A::Begin {
+                button: eui::PointerButton::Primary,
+                position: start + Vec2::new(30., -20.),
+            })
+            .unwrap();
+        assert!(!interaction.curve_modal_active());
+        let (_, _, committed) = interaction.take_parameter_commit().unwrap();
+        assert_ne!(committed, snapshot.scene.components[&component].kind);
     }
 
     #[test]

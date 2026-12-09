@@ -158,6 +158,7 @@ impl CellEditor {
             .tick_scene_camera_inertia(&self.declarative, delta_seconds);
         let scene_input = crate::editor_input::scene_frame_input(input);
         self.editor_documents.begin_scene_input();
+        self.handle_scene_curve_shortcuts(input);
         if scene_input.primary_pressed
             && self.editor_area_visible()
             && let Some((project, asset)) = input
@@ -388,6 +389,7 @@ impl CellEditor {
         let focused = self.declarative.runtime().scene().focused_widget();
         if self.delete_requested(input)
             && self.author_target().is_none()
+            && self.editor_documents.scene_curve_control_mode().is_none()
             && focused
                 .is_some_and(|id| id == self.scene_ui.hierarchy || id == self.scene_ui.viewport)
         {

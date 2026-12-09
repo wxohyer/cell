@@ -29,8 +29,6 @@ pub enum ParameterIntent {
     SetMainCamera,
     ViewCamera,
     Parametric(crate::inspector_parametric::ParametricIntent),
-    MakeCurveEditable,
-    SetCurveClosed(bool),
     SelectCurveControlPoint(cell_3d::parametric::CurvePointId),
     EditCurveControls(bool),
 }

@@ -316,12 +316,25 @@
         <Visibility id="scene-component-parametric" state="collapsed" slot-cross-align="stretch">
           <VBox padding="0" spacing="0">
             <Label id="scene-geometry-mode" class="inspector-note ce-scene-inspector-note"/>
-            <Visibility id="scene-geometry-make-editable-row" state="collapsed" slot-cross-align="stretch">
-              <HBox padding="12 3" spacing="0">
-                <Button id="scene-geometry-make-editable" text="转为可编辑控制点"/>
-              </HBox>
+            <Visibility id="scene-geometry-dimensions-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-dimensions-label" class="inspector-label" text="维度 Dimensions"/>
+                <Select id="scene-geometry-dimensions" class="inspector-choice">
+                  <Option value="3d" label="3D"/>
+                  <Option value="2d" label="2D"/>
+                </Select>
+              </InspectorRow>
             </Visibility>
-            <Label id="scene-geometry-conversion-note" class="inspector-note ce-scene-inspector-note" text="转换后以控制点编辑；Undo 可恢复半径模板。"/>
+            <Visibility id="scene-geometry-spline-type-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-spline-type-label" class="inspector-label" text="样条类型 Spline"/>
+                <Select id="scene-geometry-spline-type" class="inspector-choice">
+                  <Option value="poly" label="多段线 Poly"/>
+                  <Option value="bezier" label="贝塞尔 Bezier"/>
+                  <Option value="nurbs" label="NURBS"/>
+                </Select>
+              </InspectorRow>
+            </Visibility>
             <Visibility id="scene-geometry-length-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-length-label" class="inspector-label" text="长度 X"/>
@@ -414,8 +427,8 @@
             </Visibility>
             <Visibility id="scene-geometry-samples-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
-                <Label id="scene-geometry-samples-label" class="inspector-label" text="每段采样数"/>
-                <InputNumber id="scene-geometry-samples" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <Label id="scene-geometry-samples-label" class="inspector-label" text="预览分辨率 U"/>
+                <InputNumber id="scene-geometry-samples" class="inspector-number ce-scene-field-number" value="12" step="1" format="#" drag-snap-to-step="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-normal-row" state="collapsed" slot-cross-align="stretch">
@@ -483,91 +496,145 @@
                 <Button id="scene-geometry-edit-controls" text="编辑控制点"/>
               </HBox>
             </Visibility>
+            <Visibility id="scene-geometry-closed-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label class="inspector-label" text="循环闭合 Cyclic U"/>
+                <Checkbox id="scene-geometry-closed" class="inspector-checkbox" text=""/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-endpoint-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label class="inspector-label" text="端点对齐 Endpoint U"/>
+                <Checkbox id="scene-geometry-endpoint" class="inspector-checkbox" text=""/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-bezier-u-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label class="inspector-label" text="贝塞尔节点 Bezier U"/>
+                <Checkbox id="scene-geometry-bezier-u" class="inspector-checkbox" text=""/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-degree-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-degree-label" class="inspector-label" text="阶数 Order U"/>
+                <InputNumber id="scene-geometry-degree" class="inspector-number ce-scene-field-number" value="4" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-use-path-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label class="inspector-label" text="路径动画 Path"/>
+                <Checkbox id="scene-geometry-use-path" class="inspector-checkbox" text=""/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-path-duration-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-path-duration-label" class="inspector-label" text="路径帧数 Frames"/>
+                <InputNumber id="scene-geometry-path-duration" class="inspector-number ce-scene-field-number" value="100" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-eval-time-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-eval-time-label" class="inspector-label" text="评估时间 Eval"/>
+                <InputNumber id="scene-geometry-eval-time" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##"/>
+              </InspectorRow>
+            </Visibility>
             <Visibility id="scene-geometry-point-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-label" class="inspector-label" text="当前控制点"/>
                 <Select id="scene-geometry-point" class="inspector-choice"/>
               </InspectorRow>
             </Visibility>
-            <Visibility id="scene-geometry-degree-row" state="collapsed" slot-cross-align="stretch">
-              <InspectorRow>
-                <Label id="scene-geometry-degree-label" class="inspector-label" text="次数 Degree"/>
-                <InputNumber id="scene-geometry-degree" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </InspectorRow>
-            </Visibility>
-            <Visibility id="scene-geometry-closed-row" state="collapsed" slot-cross-align="stretch">
-              <InspectorRow>
-                <Label class="inspector-label" text="闭合"/>
-                <Checkbox id="scene-geometry-closed" class="inspector-checkbox" text=""/>
-              </InspectorRow>
-            </Visibility>
             <Visibility id="scene-geometry-point-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-x-label" class="inspector-label" text="位置 X"/>
-                <InputNumber id="scene-geometry-point-x" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-point-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-y-label" class="inspector-label" text="位置 Y"/>
-                <InputNumber id="scene-geometry-point-y" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-point-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-z-label" class="inspector-label" text="位置 Z"/>
-                <InputNumber id="scene-geometry-point-z" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-point-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
-            <Visibility id="scene-geometry-handle-mode-row" state="collapsed" slot-cross-align="stretch">
+            <Visibility id="scene-geometry-tilt-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
-                <Label id="scene-geometry-handle-mode-label" class="inspector-label" text="手柄模式"/>
-                <Select id="scene-geometry-handle-mode" class="inspector-choice">
+                <Label id="scene-geometry-tilt-label" class="inspector-label" text="倾斜 Tilt"/>
+                <InputNumber id="scene-geometry-tilt" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##" suffix="°"/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-point-radius-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-point-radius-label" class="inspector-label" text="半径 Radius"/>
+                <InputNumber id="scene-geometry-point-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-handle-left-type-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-handle-left-type-label" class="inspector-label" text="左手柄类型"/>
+                <Select id="scene-geometry-handle-left-type" class="inspector-choice">
+                  <Option value="auto" label="自动 Auto"/>
+                  <Option value="vector" label="矢量 Vector"/>
+                  <Option value="aligned" label="对齐 Aligned"/>
                   <Option value="free" label="自由 Free"/>
-                  <Option value="aligned" label="共线 Aligned"/>
-                  <Option value="mirrored" label="镜像 Mirrored"/>
+                </Select>
+              </InspectorRow>
+            </Visibility>
+            <Visibility id="scene-geometry-handle-right-type-row" state="collapsed" slot-cross-align="stretch">
+              <InspectorRow>
+                <Label id="scene-geometry-handle-right-type-label" class="inspector-label" text="右手柄类型"/>
+                <Select id="scene-geometry-handle-right-type" class="inspector-choice">
+                  <Option value="auto" label="自动 Auto"/>
+                  <Option value="vector" label="矢量 Vector"/>
+                  <Option value="aligned" label="对齐 Aligned"/>
+                  <Option value="free" label="自由 Free"/>
                 </Select>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-left-x-label" class="inspector-label" text="左手柄 X"/>
-                <InputNumber id="scene-geometry-left-x" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-left-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-left-y-label" class="inspector-label" text="左手柄 Y"/>
-                <InputNumber id="scene-geometry-left-y" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-left-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-left-z-label" class="inspector-label" text="左手柄 Z"/>
-                <InputNumber id="scene-geometry-left-z" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-left-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-right-x-label" class="inspector-label" text="右手柄 X"/>
-                <InputNumber id="scene-geometry-right-x" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-right-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-right-y-label" class="inspector-label" text="右手柄 Y"/>
-                <InputNumber id="scene-geometry-right-y" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-right-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-right-z-label" class="inspector-label" text="右手柄 Z"/>
-                <InputNumber id="scene-geometry-right-z" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-right-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-weight-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
-                <Label id="scene-geometry-weight-label" class="inspector-label" text="权重"/>
+                <Label id="scene-geometry-weight-label" class="inspector-label" text="权重 W"/>
                 <InputNumber id="scene-geometry-weight" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
               </InspectorRow>
             </Visibility>

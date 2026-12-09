@@ -1546,10 +1546,9 @@ fn project_static_scene_internal(
                             .lines
                             .iter()
                             .map(|l| match output.generated[&l.geometry].as_ref() {
-                                crate::parametric::GeneratedCurve::Line(line) => line
-                                    .points()
-                                    .len()
-                                    .saturating_sub(usize::from(!line.closed())),
+                                crate::parametric::GeneratedCurve::Line(line) => {
+                                    line.segment_count()
+                                }
                                 _ => 0,
                             })
                             .sum();

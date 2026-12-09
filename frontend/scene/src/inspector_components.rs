@@ -910,16 +910,10 @@ impl ComponentInspectors {
                         Some(ParameterIntent::EditCurveControls(enabled))
                     } else if let Some(point) = view.parametric.point_selection(action) {
                         Some(ParameterIntent::SelectCurveControlPoint(point))
-                    } else if view.parametric.is_make_editable(action) {
-                        Some(ParameterIntent::MakeCurveEditable)
                     } else {
-                        view.parametric.action(action).map(|intent| match intent {
-                            crate::inspector_parametric::ParametricIntent::Toggle(
-                                crate::inspector_parametric::GeometryToggle::Closed,
-                                closed,
-                            ) => ParameterIntent::SetCurveClosed(closed),
-                            _ => ParameterIntent::Parametric(intent),
-                        })
+                        view.parametric
+                            .action(action)
+                            .map(ParameterIntent::Parametric)
                     }
                 })?;
             view.controls = None;

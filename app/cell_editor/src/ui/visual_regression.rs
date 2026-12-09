@@ -525,7 +525,7 @@ fn capture_scene_parametric_inspectors_gpu() {
                 .find(|id| {
                     matches!(
                         snapshot.scene.components[id].kind,
-                        cell_3d::document::SceneComponentKind::BezierCurve(_)
+                        cell_3d::document::SceneComponentKind::Curve(_)
                     )
                 })
                 .unwrap();

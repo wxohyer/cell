@@ -501,7 +501,7 @@ impl SceneDocument {
                                 generated.resident_bytes(),
                                 match &generated {
                                     crate::parametric::GeneratedCurve::Line(line) => {
-                                        line.points().len() - usize::from(!line.closed())
+                                        line.segment_count()
                                     }
                                     crate::parametric::GeneratedCurve::Tube(_) => 0,
                                 },
@@ -694,8 +694,7 @@ pub enum SceneComponentKind {
     ConeMesh(crate::parametric::ConeMesh),
     TorusMesh(crate::parametric::TorusMesh),
     GridMesh(crate::parametric::GridMesh),
-    BezierCurve(crate::parametric::BezierCurve),
-    NurbsCurve(crate::parametric::NurbsCurve),
+    Curve(crate::parametric::Curve),
     MeshRenderer {
         model: AssetId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -132,141 +132,120 @@ pub(crate) fn output(v: &CurveOutput) -> Result<(), ParametricError> {
         ),
     }
 }
-impl ParametricCurve {
+impl Curve {
     pub(crate) fn validate_parameters(&self) -> Result<(), ParametricError> {
-        output(self.output())?;
-        match self {
-            Self::Bezier(v) => {
-                if v.generator_version != 1 {
-                    return Err(ParametricError::Version);
-                }
-                require(
-                    segment(v.samples_per_segment, 1, 256),
-                    "samples_per_segment",
-                )?;
-                match &v.shape {
-                    BezierShape::Circle { radius } => require(dimension(*radius), "radius"),
-                    BezierShape::Free { points, closed } => {
-                        require(
-                            (2..=MAX_CURVE_POINTS).contains(&points.len()),
-                            "bezier point count",
-                        )?;
-                        let ids: std::collections::BTreeSet<_> =
-                            points.iter().map(|p| p.id).collect();
-                        if ids.len() != points.len() {
+        output(&self.output)?;
+        require(segment(self.resolution_u, 1, 256), "resolution_u")?;
+        require(self.path_duration >= 1, "path_duration")?;
+        require(self.eval_time.is_finite(), "eval_time")?;
+        require(!self.splines.is_empty(), "curve splines")?;
+        let mut seen_ids = std::collections::BTreeSet::new();
+        let mut total_points = 0usize;
+        let mut total_segments = 0usize;
+        for spline in &self.splines {
+            require(segment(spline.resolution_u, 1, 256), "spline resolution_u")?;
+            match spline.spline_type {
+                SplineType::Bezier => {
+                    require(spline.points.is_empty(), "bezier spline bpoints")?;
+                    let count = spline.bezier_points.len();
+                    require((2..=MAX_CURVE_POINTS).contains(&count), "bezier point count")?;
+                    total_points += count;
+                    for p in &spline.bezier_points {
+                        if !seen_ids.insert(p.id) {
                             return Err(ParametricError::PointIdentity);
                         }
-                        for p in points {
-                            require(
-                                position(p.position)
-                                    && position(p.handle_left)
-                                    && position(p.handle_right),
-                                "bezier coordinates",
-                            )?;
-                            p.validate_handles()?;
-                        }
-                        if *closed {
-                            require(points.len() >= 3, "closed bezier point count")?;
-                            let distinct: std::collections::BTreeSet<_> = points
-                                .iter()
-                                .map(|p| p.position.map(|v| if v == 0. { 0 } else { v.to_bits() }))
-                                .collect();
-                            require(distinct.len() >= 3, "closed bezier distinct anchors")?;
-                        }
-                        let spans = if *closed {
-                            points.len()
-                        } else {
-                            points.len() - 1
-                        };
                         require(
-                            spans * v.samples_per_segment as usize <= MAX_CURVE_SEGMENTS,
-                            "curve sample budget",
-                        )
+                            position(p.co)
+                                && position(p.handle_left)
+                                && position(p.handle_right)
+                                && p.tilt.is_finite()
+                                && p.radius.is_finite()
+                                && (0.0001..=10_000.0).contains(&p.radius)
+                                && p.weight.is_finite()
+                                && (0.0..=10_000.0).contains(&p.weight),
+                            "bezier point attributes",
+                        )?;
                     }
+                    if spline.use_cyclic_u {
+                        require(count >= 3, "closed bezier point count")?;
+                    }
+                    let spans = if spline.use_cyclic_u { count } else { count - 1 };
+                    total_segments = total_segments
+                        .checked_add(spans * spline.resolution_u as usize)
+                        .ok_or(ParametricError::Budget)?;
                 }
-            }
-            Self::Nurbs(v) => {
-                if v.generator_version != 1 {
-                    return Err(ParametricError::Version);
-                }
-                require(
-                    segment(v.samples_per_segment, 1, 256),
-                    "samples_per_segment",
-                )?;
-                match &v.shape {
-                    NurbsShape::Circle { radius } => require(dimension(*radius), "radius"),
-                    NurbsShape::Free {
-                        points,
-                        control_sequence,
-                        degree,
-                        knots,
-                        closed,
-                    } => {
-                        require(
-                            (2..=MAX_CURVE_POINTS).contains(&points.len()),
-                            "nurbs point count",
-                        )?;
-                        let mut map = std::collections::BTreeMap::new();
-                        for p in points {
-                            if map.insert(p.id, p).is_some() {
-                                return Err(ParametricError::PointIdentity);
-                            }
-                            require(
-                                position(p.position)
-                                    && p.weight.is_finite()
-                                    && (0.0001..=10_000.).contains(&p.weight),
-                                "nurbs coordinates or weight",
-                            )?;
-                        }
-                        require(
-                            control_sequence.len() == points.len() + usize::from(*closed),
-                            "nurbs control sequence",
-                        )?;
-                        let referenced: std::collections::BTreeSet<_> =
-                            control_sequence.iter().copied().collect();
-                        if referenced != map.keys().copied().collect() {
+                SplineType::Poly => {
+                    require(spline.bezier_points.is_empty(), "poly spline bezier points")?;
+                    let count = spline.points.len();
+                    require((2..=MAX_CURVE_POINTS).contains(&count), "poly point count")?;
+                    total_points += count;
+                    for p in &spline.points {
+                        if !seen_ids.insert(p.id) {
                             return Err(ParametricError::PointIdentity);
                         }
-                        if *closed {
-                            require(
-                                control_sequence.first() == control_sequence.last(),
-                                "closed nurbs endpoints",
-                            )?;
-                        }
-                        let inner = &control_sequence[..points.len()];
-                        if inner
-                            .iter()
-                            .copied()
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .len()
-                            != points.len()
-                        {
+                        require(
+                            position(p.xyz())
+                                && p.co[3].is_finite()
+                                && (0.0001..=10_000.0).contains(&p.co[3])
+                                && p.tilt.is_finite()
+                                && p.radius.is_finite()
+                                && (0.0001..=10_000.0).contains(&p.radius)
+                                && p.weight.is_finite()
+                                && (0.0..=10_000.0).contains(&p.weight),
+                            "poly point attributes",
+                        )?;
+                    }
+                    if spline.use_cyclic_u {
+                        require(count >= 3, "closed poly point count")?;
+                    }
+                    let spans = if spline.use_cyclic_u { count } else { count - 1 };
+                    total_segments = total_segments
+                        .checked_add(spans)
+                        .ok_or(ParametricError::Budget)?;
+                }
+                SplineType::Nurbs => {
+                    require(spline.bezier_points.is_empty(), "nurbs spline bezier points")?;
+                    let count = spline.points.len();
+                    require((2..=MAX_CURVE_POINTS).contains(&count), "nurbs point count")?;
+                    require(segment(spline.order_u, 2, 6), "nurbs order_u")?;
+                    total_points += count;
+                    for p in &spline.points {
+                        if !seen_ids.insert(p.id) {
                             return Err(ParametricError::PointIdentity);
                         }
-                        let positions: Vec<_> =
-                            control_sequence.iter().map(|id| map[id].position).collect();
-                        let weights: Vec<_> =
-                            control_sequence.iter().map(|id| map[id].weight).collect();
-                        math::geometry::curve::validate_rational_bspline_f64(
-                            &positions,
-                            &weights,
-                            *degree as usize,
-                            knots,
-                        )
-                        .map_err(|_| ParametricError::Invalid("nurbs knot/degree contract"))?;
-                        let spans = knots.windows(2).filter(|k| k[0] < k[1]).count();
-                        let samples = spans * v.samples_per_segment as usize;
-                        require(samples <= MAX_CURVE_SEGMENTS, "curve sample budget")?;
-                        if (samples as u64 + 1) * (*degree as u64 + 1) * (*degree as u64 + 2) / 2
-                            > MAX_NURBS_WORK
-                        {
-                            return Err(ParametricError::Budget);
-                        }
-                        Ok(())
+                        require(
+                            position(p.xyz())
+                                && p.co[3].is_finite()
+                                && (0.0001..=10_000.0).contains(&p.co[3])
+                                && p.tilt.is_finite()
+                                && p.radius.is_finite()
+                                && (0.0001..=10_000.0).contains(&p.radius)
+                                && p.weight.is_finite()
+                                && (0.0..=10_000.0).contains(&p.weight),
+                            "nurbs point attributes",
+                        )?;
+                    }
+                    if spline.use_cyclic_u {
+                        require(count >= 3, "closed nurbs point count")?;
+                    }
+                    let eval = curve_edit::compute_nurbs_eval_data(spline)?;
+                    let spans = (eval.degree..eval.positions.len())
+                        .filter(|&i| eval.knots[i] < eval.knots[i + 1])
+                        .count();
+                    let samples = spans * spline.resolution_u as usize;
+                    total_segments = total_segments
+                        .checked_add(samples)
+                        .ok_or(ParametricError::Budget)?;
+                    let degree = eval.degree as u64;
+                    if (samples as u64 + 1) * (degree + 1) * (degree + 2) / 2 > MAX_NURBS_WORK {
+                        return Err(ParametricError::Budget);
                     }
                 }
             }
         }
+        require(total_points <= MAX_CURVE_POINTS * 4, "curve total point budget")?;
+        require(total_segments <= MAX_CURVE_SEGMENTS, "curve sample budget")?;
+        Ok(())
     }
     pub fn validate(&self) -> Result<(), ParametricError> {
         generate_curve(self).map(|_| ())

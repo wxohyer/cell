@@ -142,30 +142,13 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.curve_set",
                 component,
-                "Replace complete same-family curve parameters/output; ordinary edits preserve exact control point identities.",
+                "Replace complete Blender Curve component atomically.",
                 vec![p(
                     "scene.curve",
                     Some(Text),
                     true,
-                    "Complete Curve JSON; max 256 KiB; finite local meters, positive weights and validated knots",
+                    "Complete Curve JSON; max 256 KiB; finite local meters, positive weights and validated splines",
                 )],
-            ),
-            op(
-                "scene.curve_closed_set",
-                component,
-                "Change Free curve endpoint closure atomically; NURBS unclosure allocates a fresh end ID preserving geometry.",
-                vec![p(
-                    "scene.closed",
-                    Some(Bool),
-                    true,
-                    "Endpoint closure; Circle templates require explicit make-editable",
-                )],
-            ),
-            op(
-                "scene.curve_make_editable",
-                component,
-                "Convert Circle to Free with fresh stable independent point IDs; preserve sampling, output, material and current shape; one undoable transaction.",
-                vec![],
             ),
             op(
                 "scene.light_create",

@@ -13,10 +13,7 @@ pub(super) struct RenderLine {
 }
 impl RenderLine {
     pub fn segment_count(&self) -> usize {
-        self.line()
-            .points()
-            .len()
-            .saturating_sub(usize::from(!self.line().closed()))
+        self.line().segment_count()
     }
     fn line(&self) -> &GeneratedLine {
         match self.source.as_ref() {
@@ -55,11 +52,7 @@ pub(super) fn collect(projection: &SceneProjection) -> Result<Vec<RenderLine>, S
             return Err(StaticRenderError::Missing("line source identity"));
         }
         segments = segments
-            .checked_add(
-                line.points()
-                    .len()
-                    .saturating_sub(usize::from(!line.closed())),
-            )
+            .checked_add(line.segment_count())
             .ok_or(StaticRenderError::Budget("line segments"))?;
         if segments > 262_144 {
             return Err(StaticRenderError::Budget("line segments"));
@@ -105,17 +98,18 @@ pub(super) fn prepare(
                 1.,
             ],
         };
-        for (a, b) in line
-            .points()
-            .iter()
-            .copied()
-            .zip(line.points().iter().copied().cycle().skip(1))
-            .take(
-                line.points()
-                    .len()
-                    .saturating_sub(usize::from(!line.closed())),
-            )
-        {
+        for polyline in line.polylines() {
+            let count = polyline
+                .points
+                .len()
+                .saturating_sub(usize::from(!polyline.closed));
+            for (a, b) in polyline
+                .points
+                .iter()
+                .copied()
+                .zip(polyline.points.iter().copied().cycle().skip(1))
+                .take(count)
+            {
             let local = [a, b];
             let Some(segment) = cell_3d::picking::project_local_line_segment(
                 cell_3d::picking::PickCamera {
@@ -149,6 +143,7 @@ pub(super) fn prepare(
             let b0 = point(b, -1., segment.depth[1]);
             let b1 = point(b, 1., segment.depth[1]);
             vertices.extend([a0, b0, a1, a1, b0, b1]);
+            }
         }
     }
     Ok(vertices)

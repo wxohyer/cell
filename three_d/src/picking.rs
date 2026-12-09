@@ -1908,70 +1908,73 @@ fn pick_world_lines(
             continue;
         }
         segments = segments
-            .checked_add(
-                line.points()
-                    .len()
-                    .saturating_sub(usize::from(!line.closed())),
-            )
+            .checked_add(line.segment_count())
             .ok_or(PickError::Budget)?;
         if segments > 262_144 {
             return Err(PickError::Budget);
         }
-        for (index, (a, b)) in line
-            .points()
-            .iter()
-            .copied()
-            .zip(line.points().iter().copied().cycle().skip(1))
-            .take(
-                line.points()
-                    .len()
-                    .saturating_sub(usize::from(!line.closed())),
-            )
-            .enumerate()
-        {
-            let local = [a, b];
-            let Some(segment) =
-                project_local_line_segment(request.camera, request.viewport, draw.world, local)
-            else {
-                continue;
-            };
-            let [a, b] = segment.screen;
-            let delta = [b[0] - a[0], b[1] - a[1]];
-            let square = delta[0] * delta[0] + delta[1] * delta[1];
-            if square <= 1e-18 {
-                continue;
+        let mut segment_index = 0usize;
+        for polyline in line.polylines() {
+            let count = polyline
+                .points
+                .len()
+                .saturating_sub(usize::from(!polyline.closed));
+            for (a, b) in polyline
+                .points
+                .iter()
+                .copied()
+                .zip(polyline.points.iter().copied().cycle().skip(1))
+                .take(count)
+            {
+                let index = segment_index;
+                segment_index += 1;
+                let local = [a, b];
+                let Some(segment) =
+                    project_local_line_segment(request.camera, request.viewport, draw.world, local)
+                else {
+                    continue;
+                };
+                let [a, b] = segment.screen;
+                let delta = [b[0] - a[0], b[1] - a[1]];
+                let square = delta[0] * delta[0] + delta[1] * delta[1];
+                if square <= 1e-18 {
+                    continue;
+                }
+                let click = request.screen_point.map(f64::from);
+                let u = (((click[0] - a[0]) * delta[0] + (click[1] - a[1]) * delta[1]) / square)
+                    .clamp(0., 1.);
+                let closest = [a[0] + delta[0] * u, a[1] + delta[1] * u];
+                let radius = (line.width_pixels() * 0.5 + 3.).max(4.);
+                if (click[0] - closest[0]).powi(2) + (click[1] - closest[1]).powi(2)
+                    > radius * radius
+                {
+                    continue;
+                }
+                let denom = (1. - u) * segment.reciprocal_w[0] + u * segment.reciprocal_w[1];
+                let t = ((1. - u) * segment.parameters[0] * segment.reciprocal_w[0]
+                    + u * segment.parameters[1] * segment.reciprocal_w[1])
+                    / denom;
+                let local_position =
+                    std::array::from_fn(|i| local[0][i] * (1. - t) + local[1][i] * t);
+                let world_position = draw.world.transform_point(local_position);
+                let distance = dot(sub(world_position, ray.origin), ray.direction);
+                if distance < 0. || !distance.is_finite() {
+                    continue;
+                }
+                hits.push(PickHit {
+                    draw: draw.id.clone(),
+                    entity: draw.entity,
+                    primitive: GeometrySourceKey::Generated(draw.geometry.clone()),
+                    triangle_index: index as u32,
+                    distance,
+                    world_position,
+                    local_position,
+                    barycentric: [1. - t, t, 0.],
+                    normal: None,
+                    uv: None,
+                    material: None,
+                });
             }
-            let click = request.screen_point.map(f64::from);
-            let u = (((click[0] - a[0]) * delta[0] + (click[1] - a[1]) * delta[1]) / square)
-                .clamp(0., 1.);
-            let closest = [a[0] + delta[0] * u, a[1] + delta[1] * u];
-            let radius = (line.width_pixels() * 0.5 + 3.).max(4.);
-            if (click[0] - closest[0]).powi(2) + (click[1] - closest[1]).powi(2) > radius * radius {
-                continue;
-            }
-            let denom = (1. - u) * segment.reciprocal_w[0] + u * segment.reciprocal_w[1];
-            let t = ((1. - u) * segment.parameters[0] * segment.reciprocal_w[0]
-                + u * segment.parameters[1] * segment.reciprocal_w[1])
-                / denom;
-            let local_position = std::array::from_fn(|i| local[0][i] * (1. - t) + local[1][i] * t);
-            let world_position = draw.world.transform_point(local_position);
-            let distance = dot(sub(world_position, ray.origin), ray.direction);
-            if distance < 0. || !distance.is_finite() {
-                continue;
-            }
-            hits.push(PickHit {
-                draw: draw.id.clone(),
-                entity: draw.entity,
-                primitive: GeometrySourceKey::Generated(draw.geometry.clone()),
-                triangle_index: index as u32,
-                distance,
-                world_position,
-                local_position,
-                barycentric: [1. - t, t, 0.],
-                normal: None,
-                uv: None,
-                material: None,
-            });
         }
     }
     Ok(hits)

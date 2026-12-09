@@ -1,7 +1,7 @@
 //! Versioned procedural author operations. Derived geometry never enters project history.
 use cell_3d::{
     document::{SceneComponentKind, SceneDocument},
-    parametric::{BezierShape, NurbsShape, ParametricCurve, ParametricMesh},
+    parametric::{ParametricCurve, ParametricMesh, SplineType},
 };
 use cell_id::IdGenerator;
 use cell_project::{ProjectCommandError, ProjectErrorCode};
@@ -13,38 +13,10 @@ fn invalid(value: impl std::fmt::Display) -> ProjectCommandError {
 fn name(value: &str) -> SemanticName {
     value.parse().expect("builtin parametric name")
 }
-pub(crate) fn is_circle(curve: &ParametricCurve) -> bool {
-    match curve {
-        ParametricCurve::Bezier(v) => matches!(v.shape, BezierShape::Circle { .. }),
-        ParametricCurve::Nurbs(v) => matches!(v.shape, NurbsShape::Circle { .. }),
-    }
-}
 pub(crate) fn validate_curve_replacement(
-    before: &ParametricCurve,
+    _before: &ParametricCurve,
     after: &ParametricCurve,
 ) -> Result<(), ProjectCommandError> {
-    if std::mem::discriminant(before) != std::mem::discriminant(after) {
-        return Err(invalid("Curve family cannot change"));
-    }
-    if is_circle(before) != is_circle(after) {
-        return Err(invalid(
-            "Curve author mode changes require explicit make-editable operation",
-        ));
-    }
-    if before.is_closed() != after.is_closed() {
-        return Err(invalid(
-            "Curve closure changes require explicit closed-set operation",
-        ));
-    }
-    let mut old = before.point_ids();
-    let mut new = after.point_ids();
-    old.sort();
-    new.sort();
-    if old != new {
-        return Err(invalid(
-            "Curve ordinary edits must preserve control point identities",
-        ));
-    }
     after.validate().map_err(invalid)
 }
 fn payload<T: serde::de::DeserializeOwned>(
@@ -109,32 +81,15 @@ pub(crate) fn apply<G: IdGenerator>(
             }
             component.kind = mesh.into_component();
         }
-        "scene.curve_set" | "scene.curve_make_editable" | "scene.curve_closed_set" => {
+        "scene.curve_set" => {
             let component = scene
                 .component_mut(super::project_adapter::target_component(&request.target)?)
                 .ok_or_else(|| invalid("missing Curve component"))?;
             let old = ParametricCurve::from_component(&component.kind)
                 .ok_or_else(|| invalid("target is not a Curve"))?;
-            let after = if request.operation.as_str() == "scene.curve_closed_set" {
-                let Some(SemanticValue::Bool(closed)) =
-                    request.arguments.get(&name("scene.closed"))
-                else {
-                    return Err(invalid("closed must be boolean"));
-                };
-                let mut curve = old;
-                curve.set_closed(*closed, ids).map_err(invalid)?;
-                curve
-            } else if request.operation.as_str() == "scene.curve_set" {
-                let value = payload(request, "scene.curve", 262144)?;
-                validate_curve_replacement(&old, &value)?;
-                value
-            } else {
-                if !is_circle(&old) {
-                    return Err(invalid("Curve is already editable"));
-                }
-                old.make_editable(ids).map_err(invalid)?
-            };
-            component.kind = after.into_component();
+            let value: ParametricCurve = payload(request, "scene.curve", 262144)?;
+            validate_curve_replacement(&old, &value)?;
+            component.kind = value.into_component();
         }
         _ => return Err(invalid("unsupported parametric operation")),
     }
@@ -150,8 +105,18 @@ pub(crate) fn label(kind: &SceneComponentKind) -> Option<&'static str> {
         SceneComponentKind::ConeMesh(_) => "Cone",
         SceneComponentKind::TorusMesh(_) => "Torus",
         SceneComponentKind::GridMesh(_) => "Grid",
-        SceneComponentKind::BezierCurve(_) => "Bezier Curve",
-        SceneComponentKind::NurbsCurve(_) => "NURBS Curve",
+        SceneComponentKind::Curve(c) => {
+            if c.use_path {
+                "Path"
+            } else {
+                match c.splines.first().map(|s| s.spline_type) {
+                    Some(SplineType::Bezier) => "Bezier Curve",
+                    Some(SplineType::Nurbs) => "NURBS Curve",
+                    Some(SplineType::Poly) => "Poly Curve",
+                    None => "Curve",
+                }
+            }
+        }
         _ => return None,
     })
 }
@@ -189,16 +154,6 @@ pub(crate) fn properties(
             },
         );
         values.insert(
-            name("scene.curve_mode"),
-            SemanticProperty {
-                value: SemanticValue::Text(
-                    if is_circle(&curve) { "circle" } else { "free" }.into(),
-                ),
-                mutable: false,
-                sensitive: false,
-            },
-        );
-        values.insert(
             name("scene.curve_point_ids"),
             SemanticProperty {
                 value: SemanticValue::List(
@@ -212,9 +167,10 @@ pub(crate) fn properties(
                 sensitive: false,
             },
         );
-        match curve {
-            ParametricCurve::Bezier(_) => "scene.component.curve.bezier",
-            ParametricCurve::Nurbs(_) => "scene.component.curve.nurbs",
+        match curve.splines.first().map(|s| s.spline_type) {
+            Some(SplineType::Bezier) => "scene.component.curve.bezier",
+            Some(SplineType::Poly) => "scene.component.curve.poly",
+            _ => "scene.component.curve.nurbs",
         }
     };
     Some((name(semantic), values))
@@ -229,8 +185,7 @@ pub(crate) fn surface(kind: &SceneComponentKind) -> Option<cell_3d::parametric::
         SceneComponentKind::ConeMesh(value) => value.surface.clone(),
         SceneComponentKind::TorusMesh(value) => value.surface.clone(),
         SceneComponentKind::GridMesh(value) => value.surface.clone(),
-        SceneComponentKind::BezierCurve(value) => value.surface.clone(),
-        SceneComponentKind::NurbsCurve(value) => value.surface.clone(),
+        SceneComponentKind::Curve(value) => value.surface.clone(),
         _ => return None,
     })
 }

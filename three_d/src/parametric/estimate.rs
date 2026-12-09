@@ -90,41 +90,42 @@ impl ParametricMesh {
         self.estimate().map(|_| ())
     }
 }
-impl ParametricCurve {
+impl Curve {
     pub fn sampled_segment_count(&self) -> Result<usize, ParametricError> {
         self.validate_parameters()?;
-        let (spans, samples) = match self {
-            Self::Bezier(v) => (
-                match &v.shape {
-                    BezierShape::Circle { .. } => 4,
-                    BezierShape::Free { points, closed } => points.len() - usize::from(!*closed),
-                },
-                v.samples_per_segment as usize,
-            ),
-            Self::Nurbs(v) => (
-                match &v.shape {
-                    NurbsShape::Circle { .. } => 4,
-                    NurbsShape::Free { knots, .. } => {
-                        knots.windows(2).filter(|p| p[0] < p[1]).count()
-                    }
-                },
-                v.samples_per_segment as usize,
-            ),
-        };
-        let count = spans.checked_mul(samples).ok_or(ParametricError::Budget)?;
-        if count > MAX_CURVE_SEGMENTS {
+        let mut total = 0usize;
+        for spline in &self.splines {
+            let count = match spline.spline_type {
+                SplineType::Bezier => {
+                    let spans = spline.bezier_points.len() - usize::from(!spline.use_cyclic_u);
+                    spans.checked_mul(spline.resolution_u as usize)
+                }
+                SplineType::Poly => Some(spline.points.len() - usize::from(!spline.use_cyclic_u)),
+                SplineType::Nurbs => {
+                    let eval = curve_edit::compute_nurbs_eval_data(spline)?;
+                    let spans = (eval.degree..eval.positions.len())
+                        .filter(|&i| eval.knots[i] < eval.knots[i + 1])
+                        .count();
+                    spans.checked_mul(spline.resolution_u as usize)
+                }
+            }
+            .ok_or(ParametricError::Budget)?;
+            total = total.checked_add(count).ok_or(ParametricError::Budget)?;
+        }
+        if total > MAX_CURVE_SEGMENTS {
             return Err(ParametricError::Budget);
         }
-        Ok(count)
+        Ok(total)
     }
     pub fn estimate(&self) -> Result<GeneratedEstimate, ParametricError> {
         let segments = self.sampled_segment_count()?;
+        let open_splines = self.splines.iter().filter(|s| !s.use_cyclic_u).count();
         match self.output() {
             CurveOutput::Line { .. } => Ok(GeneratedEstimate {
-                vertices: segments + usize::from(!self.is_closed()),
+                vertices: segments + open_splines,
                 triangles: 0,
                 line_segments: segments,
-                resident_bytes: (segments as u64 + 1) * 24
+                resident_bytes: (segments as u64 + open_splines as u64) * 24
                     + std::mem::size_of::<GeneratedLine>() as u64,
             }),
             CurveOutput::Tube {
@@ -133,9 +134,9 @@ impl ParametricCurve {
                 ..
             } => {
                 let n = *radial_segments as usize;
-                let caps = 2 * usize::from(!self.is_closed() && *cap_ends);
+                let caps = if *cap_ends { 2 * open_splines } else { 0 };
                 mesh_estimate(
-                    (segments + 1) * (n + 1) + caps * (n + 2),
+                    (segments + self.splines.len()) * (n + 1) + caps * (n + 2),
                     2 * segments * n + caps * n,
                 )
             }

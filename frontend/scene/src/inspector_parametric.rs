@@ -31,9 +31,13 @@ pub enum GeometryField {
     TubeSegments,
     LineWidth,
     Degree,
+    PathDuration,
+    EvalTime,
     PointX,
     PointY,
     PointZ,
+    Tilt,
+    PointRadius,
     LeftX,
     LeftY,
     LeftZ,
@@ -42,7 +46,8 @@ pub enum GeometryField {
     RightZ,
     Weight,
 }
-const FIELDS: [(GeometryField, &str); 32] = [
+
+const FIELDS: [(GeometryField, &str); 36] = [
     (GeometryField::Length, "length"),
     (GeometryField::Width, "width"),
     (GeometryField::Height, "height"),
@@ -65,9 +70,13 @@ const FIELDS: [(GeometryField, &str); 32] = [
     (GeometryField::TubeSegments, "tube-segments"),
     (GeometryField::LineWidth, "line-width"),
     (GeometryField::Degree, "degree"),
+    (GeometryField::PathDuration, "path-duration"),
+    (GeometryField::EvalTime, "eval-time"),
     (GeometryField::PointX, "point-x"),
     (GeometryField::PointY, "point-y"),
     (GeometryField::PointZ, "point-z"),
+    (GeometryField::Tilt, "tilt"),
+    (GeometryField::PointRadius, "point-radius"),
     (GeometryField::LeftX, "left-x"),
     (GeometryField::LeftY, "left-y"),
     (GeometryField::LeftZ, "left-z"),
@@ -76,23 +85,32 @@ const FIELDS: [(GeometryField, &str); 32] = [
     (GeometryField::RightZ, "right-z"),
     (GeometryField::Weight, "weight"),
 ];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GeometryToggle {
     BottomCap,
     TopCap,
     TubeCap,
     Closed,
+    Endpoint,
+    BezierU,
+    UsePath,
     CastShadows,
     ReceiveShadows,
 }
-const TOGGLES: [(GeometryToggle, &str); 6] = [
+
+const TOGGLES: [(GeometryToggle, &str); 9] = [
     (GeometryToggle::BottomCap, "bottom-cap"),
     (GeometryToggle::TopCap, "top-cap"),
     (GeometryToggle::TubeCap, "tube-cap"),
     (GeometryToggle::Closed, "closed"),
+    (GeometryToggle::Endpoint, "endpoint"),
+    (GeometryToggle::BezierU, "bezier-u"),
+    (GeometryToggle::UsePath, "use-path"),
     (GeometryToggle::CastShadows, "cast-shadows"),
     (GeometryToggle::ReceiveShadows, "receive-shadows"),
 ];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ParametricIntent {
     Number {
@@ -100,21 +118,31 @@ pub enum ParametricIntent {
         value: f64,
         point: Option<CurvePointId>,
     },
-    Toggle(GeometryToggle, bool),
+    Toggle {
+        toggle: GeometryToggle,
+        value: bool,
+        point: Option<CurvePointId>,
+    },
     Normal(NormalMode),
     OutputTube(bool),
-    HandleMode {
+    Dimensions(CurveDimensions),
+    SplineType {
+        point: Option<CurvePointId>,
+        spline_type: SplineType,
+    },
+    HandleType {
         point: CurvePointId,
-        mode: BezierHandleMode,
-        primary: HandleSide,
+        side: HandleSide,
+        handle_type: HandleType,
     },
     LineColor([f64; 3]),
 }
-/// 参数几何数值输入及其行容器身份，用于保留字段并按形体显隐。
+
 struct NumberControl {
     id: WidgetId,
     row: WidgetId,
 }
+
 /// 参数化 Mesh/Curve 的保留属性控件，管理尺寸、细分、表面和持久控制点选择显示。
 pub struct ParametricControls {
     root: WidgetId,
@@ -122,14 +150,14 @@ pub struct ParametricControls {
     toggles: Vec<(GeometryToggle, WidgetId, WidgetId)>,
     normal: (WidgetId, WidgetId),
     output: (WidgetId, WidgetId),
+    dimensions: (WidgetId, WidgetId),
+    spline_type: (WidgetId, WidgetId),
     point: (WidgetId, WidgetId),
-    handle: (WidgetId, WidgetId),
+    handle_left_type: (WidgetId, WidgetId),
+    handle_right_type: (WidgetId, WidgetId),
     color: (WidgetId, WidgetId),
-    editable_row: WidgetId,
     edit_controls: (WidgetId, WidgetId),
     controls_mode: bool,
-    editable: WidgetId,
-    note: WidgetId,
     mode: WidgetId,
     stats: WidgetId,
     selected: Option<CurvePointId>,
@@ -140,6 +168,7 @@ pub struct ParametricControls {
     visible_numbers: BTreeSet<GeometryField>,
     editable_enabled: bool,
 }
+
 impl ParametricControls {
     pub fn owns_parameter_edit(&self, source: WidgetId) -> bool {
         self.numbers.values().any(|n| n.id == source) || source == self.color.0
@@ -175,14 +204,14 @@ impl ParametricControls {
                 .collect::<Result<_, DeclarativeError>>()?,
             normal: pair("normal")?,
             output: pair("output")?,
+            dimensions: pair("dimensions")?,
+            spline_type: pair("spline-type")?,
             point: pair("point")?,
-            handle: pair("handle-mode")?,
+            handle_left_type: pair("handle-left-type")?,
+            handle_right_type: pair("handle-right-type")?,
             color: pair("line-color")?,
-            editable_row: named("make-editable-row")?,
             edit_controls: pair("edit-controls")?,
             controls_mode: false,
-            editable: named("make-editable")?,
-            note: named("conversion-note")?,
             mode: named("mode")?,
             stats: named("statistics")?,
             selected: None,
@@ -194,28 +223,35 @@ impl ParametricControls {
             editable_enabled: false,
         })
     }
+
     pub fn set_curve_control_mode(&mut self, enabled: bool) {
         self.controls_mode = enabled;
     }
+
     pub fn curve_control_mode(&self) -> bool {
         self.controls_mode
     }
+
     pub fn edit_controls_action(&self, action: &UiAction) -> Option<bool> {
         (action.source == self.edit_controls.0 && action.kind == UiActionKind::Activated)
             .then_some(!self.controls_mode)
     }
+
     pub fn select_point(&mut self, point: CurvePointId) {
         if self.selected != Some(point) {
             self.selected = Some(point);
             self.selection_dirty = true;
         }
     }
+
     pub fn selected_point(&self) -> Option<CurvePointId> {
         self.selected
     }
+
     pub fn begin_frame(&mut self) {
         self.frame_point = self.selected;
     }
+
     pub fn control_id(&self, name: &str) -> Option<WidgetId> {
         FIELDS
             .iter()
@@ -230,15 +266,18 @@ impl ParametricControls {
             .or(match name {
                 "scene-geometry-normal" => Some(self.normal.0),
                 "scene-geometry-output" => Some(self.output.0),
+                "scene-geometry-dimensions" => Some(self.dimensions.0),
+                "scene-geometry-spline-type" => Some(self.spline_type.0),
                 "scene-geometry-point" => Some(self.point.0),
-                "scene-geometry-handle-mode" => Some(self.handle.0),
+                "scene-geometry-handle-left-type" => Some(self.handle_left_type.0),
+                "scene-geometry-handle-right-type" => Some(self.handle_right_type.0),
                 "scene-geometry-line-color" => Some(self.color.0),
-                "scene-geometry-make-editable" => Some(self.editable),
                 "scene-geometry-edit-controls" => Some(self.edit_controls.0),
                 "scene-geometry-statistics" => Some(self.stats),
                 _ => None,
             })
     }
+
     pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
         for c in self.numbers.values() {
             ui.runtime_mut()
@@ -261,6 +300,7 @@ impl ParametricControls {
                     .set_open(false)
             });
     }
+
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
         self.numbers.values().any(|c| {
             scene
@@ -272,6 +312,7 @@ impl ParametricControls {
                 .unwrap_or(false)
         })
     }
+
     pub fn point_selection(&mut self, action: &UiAction) -> Option<CurvePointId> {
         if action.source == self.point.0
             && action.kind == UiActionKind::SelectionChanged
@@ -286,9 +327,7 @@ impl ParametricControls {
         }
         None
     }
-    pub fn is_make_editable(&self, action: &UiAction) -> bool {
-        action.source == self.editable && action.kind == UiActionKind::Activated
-    }
+
     pub fn action(&mut self, action: &UiAction) -> Option<ParametricIntent> {
         if self.selection_dirty {
             return None;
@@ -302,9 +341,6 @@ impl ParametricControls {
         ) && let UiActionValue::Number(value) = action.value
             && let Some((field, _)) = self.numbers.iter().find(|(_, c)| c.id == action.source)
         {
-            if self.selection_dirty {
-                return None;
-            }
             return Some(ParametricIntent::Number {
                 field: *field,
                 value,
@@ -315,7 +351,11 @@ impl ParametricControls {
             && let UiActionValue::Bool(value) = action.value
             && let Some((field, _, _)) = self.toggles.iter().find(|(_, id, _)| *id == action.source)
         {
-            return Some(ParametricIntent::Toggle(*field, value));
+            return Some(ParametricIntent::Toggle {
+                toggle: *field,
+                value,
+                point: self.frame_point,
+            });
         }
         if action.source == self.color.0
             && matches!(
@@ -355,21 +395,49 @@ impl ParametricControls {
                     _ => None,
                 };
             }
-            if action.source == self.handle.0 {
-                return Some(ParametricIntent::HandleMode {
+            if action.source == self.dimensions.0 {
+                return match key.as_str() {
+                    "2d" => Some(ParametricIntent::Dimensions(CurveDimensions::D2)),
+                    "3d" => Some(ParametricIntent::Dimensions(CurveDimensions::D3)),
+                    _ => None,
+                };
+            }
+            if action.source == self.spline_type.0 {
+                let spline_type = match key.as_str() {
+                    "poly" => SplineType::Poly,
+                    "bezier" => SplineType::Bezier,
+                    "nurbs" => SplineType::Nurbs,
+                    _ => return None,
+                };
+                return Some(ParametricIntent::SplineType {
+                    point: self.frame_point,
+                    spline_type,
+                });
+            }
+            if action.source == self.handle_left_type.0 || action.source == self.handle_right_type.0
+            {
+                let side = if action.source == self.handle_left_type.0 {
+                    HandleSide::Left
+                } else {
+                    HandleSide::Right
+                };
+                let handle_type = match key.as_str() {
+                    "free" => HandleType::Free,
+                    "auto" => HandleType::Auto,
+                    "vector" => HandleType::Vector,
+                    "aligned" => HandleType::Aligned,
+                    _ => return None,
+                };
+                return Some(ParametricIntent::HandleType {
                     point: self.frame_point?,
-                    mode: match key.as_str() {
-                        "free" => BezierHandleMode::Free,
-                        "aligned" => BezierHandleMode::Aligned,
-                        "mirrored" => BezierHandleMode::Mirrored,
-                        _ => return None,
-                    },
-                    primary: HandleSide::Right,
+                    side,
+                    handle_type,
                 });
             }
         }
         None
     }
+
     fn cached_statistics(&mut self, kind: &SceneComponentKind) -> String {
         if let Some((_, text)) = self
             .statistics_cache
@@ -385,6 +453,7 @@ impl ParametricControls {
         self.statistics_cache.push((kind.clone(), text.clone()));
         text
     }
+
     pub fn sync_projection_statistics(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -411,6 +480,7 @@ impl ParametricControls {
                     .set_text(text)
             });
     }
+
     pub fn sync_preview(&mut self, ui: &mut DeclarativeUi, kind: &SceneComponentKind) {
         if !is_parametric(kind) {
             return;
@@ -426,6 +496,7 @@ impl ParametricControls {
                     .set_text(text)
             });
     }
+
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -439,7 +510,7 @@ impl ParametricControls {
         if !is_parametric {
             return;
         }
-        let point_ids = ParametricCurve::from_component(kind)
+        let point_ids = Curve::from_component(kind)
             .map(|c| c.point_ids())
             .unwrap_or_default();
         if !self.selected.is_some_and(|id| point_ids.contains(&id)) {
@@ -522,12 +593,39 @@ impl ParametricControls {
         );
         sync_select(
             ui,
-            self.handle,
-            values.handle.map(|v| match v {
-                BezierHandleMode::Free => "free",
-                BezierHandleMode::Aligned => "aligned",
-                BezierHandleMode::Mirrored => "mirrored",
+            self.dimensions,
+            values.dimensions.map(|v| match v {
+                CurveDimensions::D2 => "2d",
+                CurveDimensions::D3 => "3d",
             }),
+            enabled,
+        );
+        sync_select(
+            ui,
+            self.spline_type,
+            values.spline_type.map(|v| match v {
+                SplineType::Poly => "poly",
+                SplineType::Bezier => "bezier",
+                SplineType::Nurbs => "nurbs",
+            }),
+            enabled,
+        );
+        let handle_key = |v: HandleType| match v {
+            HandleType::Free => "free",
+            HandleType::Auto => "auto",
+            HandleType::Vector => "vector",
+            HandleType::Aligned => "aligned",
+        };
+        sync_select(
+            ui,
+            self.handle_left_type,
+            values.handle_left_type.map(handle_key),
+            enabled,
+        );
+        sync_select(
+            ui,
+            self.handle_right_type,
+            values.handle_right_type.map(handle_key),
             enabled,
         );
         show(ui, self.edit_controls.1, !point_ids.is_empty());
@@ -574,25 +672,6 @@ impl ParametricControls {
                     ));
                 }
             });
-        show(ui, self.editable_row, values.circle);
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.editable, |w| {
-                let b = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                b.set_enabled(enabled);
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.note, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(if values.circle {
-                        "转换后以控制点编辑；Undo 可恢复半径模板。"
-                    } else {
-                        ""
-                    });
-            });
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.mode, |w| {
@@ -615,6 +694,7 @@ impl ParametricControls {
         }
     }
 }
+
 fn show(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
     ui.runtime_mut()
         .scene_mut()
@@ -629,6 +709,7 @@ fn show(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
                 })
         });
 }
+
 fn sync_select(
     ui: &mut DeclarativeUi,
     pair: (WidgetId, WidgetId),
@@ -644,22 +725,37 @@ fn sync_select(
             select.set_value(value);
         });
 }
+
 pub fn is_parametric(kind: &SceneComponentKind) -> bool {
-    ParametricMesh::from_component(kind).is_some()
-        || ParametricCurve::from_component(kind).is_some()
+    ParametricMesh::from_component(kind).is_some() || Curve::from_component(kind).is_some()
 }
+
 #[derive(Default)]
-/// 从当前几何配置提取的只读展示值集合，供数值、开关与模式控件同步。
 struct Values {
     numbers: BTreeMap<GeometryField, f64>,
     toggles: BTreeMap<u8, bool>,
     normal: Option<NormalMode>,
     tube: Option<bool>,
     color: Option<[f64; 3]>,
-    handle: Option<BezierHandleMode>,
-    circle: bool,
+    dimensions: Option<CurveDimensions>,
+    spline_type: Option<SplineType>,
+    handle_left_type: Option<HandleType>,
+    handle_right_type: Option<HandleType>,
     mode: &'static str,
 }
+
+fn active_spline_index(curve: &Curve, selected: Option<CurvePointId>) -> usize {
+    if let Some(id) = selected
+        && let Some(idx) = curve
+            .splines
+            .iter()
+            .position(|s| s.point_ids().contains(&id))
+    {
+        return idx;
+    }
+    0
+}
+
 fn values(kind: &SceneComponentKind, selected: Option<CurvePointId>) -> Values {
     use GeometryField::*;
     let mut v = Values::default();
@@ -744,61 +840,75 @@ fn values(kind: &SceneComponentKind, selected: Option<CurvePointId>) -> Values {
         );
         v.mode = "形状尺寸 · 本地米制 · 单一 surface 材质槽";
     }
-    if let Some(curve) = ParametricCurve::from_component(kind) {
-        match &curve {
-            ParametricCurve::Bezier(c) => {
-                nums!(Samples = c.samples_per_segment);
-                match &c.shape {
-                    BezierShape::Circle { radius } => {
-                        nums!(Radius = *radius);
-                        v.circle = true;
-                        v.mode = "参数化贝塞尔圆 · 四段三次近似";
-                    }
-                    BezierShape::Free { points, closed } => {
-                        v.mode = "自由贝塞尔 · 手柄为锚点相对偏移";
-                        v.toggles.insert(GeometryToggle::Closed as u8, *closed);
-                        if let Some(point) = points.iter().find(|p| Some(p.id) == selected) {
-                            nums!(
-                                PointX = point.position[0],
-                                PointY = point.position[1],
-                                PointZ = point.position[2],
-                                LeftX = point.handle_left[0],
-                                LeftY = point.handle_left[1],
-                                LeftZ = point.handle_left[2],
-                                RightX = point.handle_right[0],
-                                RightY = point.handle_right[1],
-                                RightZ = point.handle_right[2]
-                            );
-                            v.handle = Some(point.handle_mode);
-                        }
+    if let SceneComponentKind::Curve(curve) = kind {
+        v.dimensions = Some(curve.dimensions);
+        nums!(Samples = curve.resolution_u);
+        v.toggles
+            .insert(GeometryToggle::UsePath as u8, curve.use_path);
+        if curve.use_path {
+            nums!(
+                PathDuration = curve.path_duration,
+                EvalTime = curve.eval_time
+            );
+        }
+        if let Some(spline) = curve.splines.get(active_spline_index(curve, selected)) {
+            v.spline_type = Some(spline.spline_type);
+            v.toggles
+                .insert(GeometryToggle::Closed as u8, spline.use_cyclic_u);
+            match spline.spline_type {
+                SplineType::Bezier => {
+                    v.mode = "Blender Bezier · Tab 编辑模式 · G/R/S/E/V/F/Alt+C";
+                    if let Some(point) = spline.bezier_points.iter().find(|p| Some(p.id) == selected)
+                    {
+                        nums!(
+                            PointX = point.co[0],
+                            PointY = point.co[1],
+                            PointZ = point.co[2],
+                            Tilt = point.tilt.to_degrees(),
+                            PointRadius = point.radius,
+                            LeftX = point.handle_left[0],
+                            LeftY = point.handle_left[1],
+                            LeftZ = point.handle_left[2],
+                            RightX = point.handle_right[0],
+                            RightY = point.handle_right[1],
+                            RightZ = point.handle_right[2]
+                        );
+                        v.handle_left_type = Some(point.handle_left_type);
+                        v.handle_right_type = Some(point.handle_right_type);
                     }
                 }
-            }
-            ParametricCurve::Nurbs(c) => {
-                nums!(Samples = c.samples_per_segment);
-                match &c.shape {
-                    NurbsShape::Circle { radius } => {
-                        nums!(Radius = *radius);
-                        v.circle = true;
-                        v.mode = "参数化 NURBS 圆 · 有理二次精确圆";
+                SplineType::Nurbs => {
+                    v.mode = if curve.use_path {
+                        "Blender Path (NURBS) · Tab 编辑模式 · G/R/S/E/F/Alt+C"
+                    } else {
+                        "Blender NURBS · Tab 编辑模式 · G/R/S/E/F/Alt+C"
+                    };
+                    nums!(Degree = spline.order_u);
+                    v.toggles
+                        .insert(GeometryToggle::Endpoint as u8, spline.use_endpoint_u);
+                    v.toggles
+                        .insert(GeometryToggle::BezierU as u8, spline.use_bezier_u);
+                    if let Some(point) = spline.points.iter().find(|p| Some(p.id) == selected) {
+                        nums!(
+                            PointX = point.co[0],
+                            PointY = point.co[1],
+                            PointZ = point.co[2],
+                            Tilt = point.tilt.to_degrees(),
+                            PointRadius = point.radius,
+                            Weight = point.co[3]
+                        );
                     }
-                    NurbsShape::Free {
-                        points,
-                        degree,
-                        closed,
-                        ..
-                    } => {
-                        nums!(Degree = *degree);
-                        v.mode = "自由 NURBS · 次数变化会重建钳制节点";
-                        v.toggles.insert(GeometryToggle::Closed as u8, *closed);
-                        if let Some(point) = points.iter().find(|p| Some(p.id) == selected) {
-                            nums!(
-                                PointX = point.position[0],
-                                PointY = point.position[1],
-                                PointZ = point.position[2],
-                                Weight = point.weight
-                            );
-                        }
+                }
+                SplineType::Poly => {
+                    v.mode = "Blender Poly · Tab 编辑模式 · G/R/S/E/F/Alt+C";
+                    if let Some(point) = spline.points.iter().find(|p| Some(p.id) == selected) {
+                        nums!(
+                            PointX = point.co[0],
+                            PointY = point.co[1],
+                            PointZ = point.co[2],
+                            Tilt = point.tilt.to_degrees(),
+                            PointRadius = point.radius
+                        );
                     }
                 }
             }
@@ -835,6 +945,7 @@ fn values(kind: &SceneComponentKind, selected: Option<CurvePointId>) -> Values {
     }
     v
 }
+
 /// 将设备无关字段意图应用到可丢弃的完整候选。
 /// 调用方保留冻结作者基线；此处不提交命令或分配身份。
 pub fn apply_parametric_intent(
@@ -847,7 +958,7 @@ pub fn apply_parametric_intent(
         *kind = mesh.into_component();
         return Ok(());
     }
-    if let Some(mut curve) = ParametricCurve::from_component(kind) {
+    if let Some(mut curve) = Curve::from_component(kind) {
         apply_curve(&mut curve, intent)?;
         curve.validate_metadata().map_err(|e| e.to_string())?;
         *kind = curve.into_component();
@@ -855,6 +966,7 @@ pub fn apply_parametric_intent(
     }
     Err("此组件没有参数化建模字段".into())
 }
+
 fn integer(value: f64) -> Result<u32, String> {
     if !value.is_finite() || value.fract() != 0. || !(0. ..=u32::MAX as f64).contains(&value) {
         Err("请输入整数段数".into())
@@ -862,6 +974,7 @@ fn integer(value: f64) -> Result<u32, String> {
         Ok(value as u32)
     }
 }
+
 fn apply_mesh(mesh: &mut ParametricMesh, intent: ParametricIntent) -> Result<(), String> {
     use GeometryField::*;
     match intent {
@@ -872,27 +985,31 @@ fn apply_mesh(mesh: &mut ParametricMesh, intent: ParametricIntent) -> Result<(),
             macro_rules! set {($m:ident,$($f:ident=>$p:ident),*$(,)?)=>{match field{$($f=>{$m.$p=value;Ok(())},)*UvU=>{$m.uv_scale[0]=value;Ok(())},UvV=>{$m.uv_scale[1]=value;Ok(())},_=>Err("此形状没有该字段".into())}}}
             macro_rules! segments {($m:ident,$($f:ident=>$p:ident),*; $($d:ident=>$q:ident),*$(,)?)=>{match field{$($f=>{$m.$p=integer(value)?;Ok(())},)*_=>set!($m,$($d=>$q),*)}}}
             match mesh {
-                ParametricMesh::Plane(m) => set!(m,Length=>length,Width=>width),
-                ParametricMesh::Cube(m) => set!(m,Length=>length,Width=>width,Height=>height),
-                ParametricMesh::Circle(m) => segments!(m,RadialSegments=>segments;Radius=>radius),
+                ParametricMesh::Plane(m) => set!(m, Length => length, Width => width),
+                ParametricMesh::Cube(m) => {
+                    set!(m, Length => length, Width => width, Height => height)
+                }
+                ParametricMesh::Circle(m) => {
+                    segments!(m, RadialSegments => segments; Radius => radius)
+                }
                 ParametricMesh::UvSphere(m) => {
-                    segments!(m,LongitudeSegments=>longitude_segments,LatitudeSegments=>latitude_segments;Radius=>radius)
+                    segments!(m, LongitudeSegments => longitude_segments, LatitudeSegments => latitude_segments; Radius => radius)
                 }
                 ParametricMesh::Cylinder(m) => {
-                    segments!(m,RadialSegments=>radial_segments,HeightSegments=>height_segments;Radius=>radius,Height=>height)
+                    segments!(m, RadialSegments => radial_segments, HeightSegments => height_segments; Radius => radius, Height => height)
                 }
                 ParametricMesh::Cone(m) => {
-                    segments!(m,RadialSegments=>radial_segments,HeightSegments=>height_segments;Radius=>bottom_radius,TopRadius=>top_radius,Height=>height)
+                    segments!(m, RadialSegments => radial_segments, HeightSegments => height_segments; Radius => bottom_radius, TopRadius => top_radius, Height => height)
                 }
                 ParametricMesh::Torus(m) => {
-                    segments!(m,MajorSegments=>major_segments,MinorSegments=>minor_segments;MajorRadius=>major_radius,MinorRadius=>minor_radius)
+                    segments!(m, MajorSegments => major_segments, MinorSegments => minor_segments; MajorRadius => major_radius, MinorRadius => minor_radius)
                 }
                 ParametricMesh::Grid(m) => {
-                    segments!(m,XSegments=>x_segments,ZSegments=>z_segments;Length=>length,Width=>width)
+                    segments!(m, XSegments => x_segments, ZSegments => z_segments; Length => length, Width => width)
                 }
             }
         }
-        ParametricIntent::Toggle(toggle, value) => match toggle {
+        ParametricIntent::Toggle { toggle, value, .. } => match toggle {
             GeometryToggle::CastShadows => {
                 mesh.surface_mut().cast_shadows = value;
                 Ok(())
@@ -935,7 +1052,8 @@ fn apply_mesh(mesh: &mut ParametricMesh, intent: ParametricIntent) -> Result<(),
         _ => Err("此字段属于曲线组件".into()),
     }
 }
-fn apply_curve(curve: &mut ParametricCurve, intent: ParametricIntent) -> Result<(), String> {
+
+fn apply_curve(curve: &mut Curve, intent: ParametricIntent) -> Result<(), String> {
     use GeometryField::*;
     match intent {
         ParametricIntent::Number {
@@ -946,27 +1064,22 @@ fn apply_curve(curve: &mut ParametricCurve, intent: ParametricIntent) -> Result<
             if !value.is_finite() {
                 return Err("请输入有限数值".into());
             }
+            let spline_idx = active_spline_index(curve, point);
             match field {
                 Samples => {
                     let n = integer(value)?;
-                    match curve {
-                        ParametricCurve::Bezier(c) => c.samples_per_segment = n,
-                        ParametricCurve::Nurbs(c) => c.samples_per_segment = n,
+                    curve.resolution_u = n;
+                    for s in &mut curve.splines {
+                        s.resolution_u = n;
                     }
                     Ok(())
                 }
-                Radius => {
-                    match curve {
-                        ParametricCurve::Bezier(BezierCurve {
-                            shape: BezierShape::Circle { radius },
-                            ..
-                        })
-                        | ParametricCurve::Nurbs(NurbsCurve {
-                            shape: NurbsShape::Circle { radius },
-                            ..
-                        }) => *radius = value,
-                        _ => return Err("自由曲线没有半径模板".into()),
-                    }
+                PathDuration => {
+                    curve.path_duration = integer(value)?.max(1);
+                    Ok(())
+                }
+                EvalTime => {
+                    curve.eval_time = value;
                     Ok(())
                 }
                 TubeRadius | TubeSegments | LineWidth => match (curve.output_mut(), field) {
@@ -989,87 +1102,145 @@ fn apply_curve(curve: &mut ParametricCurve, intent: ParametricIntent) -> Result<
                     }
                     _ => Err("该字段不属于当前输出模式".into()),
                 },
-                Degree => match curve {
-                    ParametricCurve::Nurbs(c) => {
-                        c.set_degree(integer(value)?).map_err(|e| e.to_string())
+                Degree => {
+                    let order = integer(value)?;
+                    let spline = curve
+                        .splines
+                        .get_mut(spline_idx)
+                        .ok_or("曲线缺少有效样条")?;
+                    if spline.spline_type != SplineType::Nurbs {
+                        return Err("只有 NURBS 样条支持阶数字段".into());
                     }
-                    _ => Err("贝塞尔曲线没有次数字段".into()),
-                },
-                PointX | PointY | PointZ | LeftX | LeftY | LeftZ | RightX | RightY | RightZ
-                | Weight => {
+                    spline.order_u = order;
+                    Ok(())
+                }
+                PointX | PointY | PointZ | Tilt | PointRadius | LeftX | LeftY | LeftZ | RightX
+                | RightY | RightZ | Weight => {
                     let id = point.ok_or("没有选中控制点")?;
                     let axis = match field {
                         PointX | LeftX | RightX => 0,
                         PointY | LeftY | RightY => 1,
                         _ => 2,
                     };
-                    match curve {
-                        ParametricCurve::Bezier(BezierCurve {
-                            shape: BezierShape::Free { points, .. },
-                            ..
-                        }) => {
-                            let p = points
+                    let spline = curve
+                        .splines
+                        .iter_mut()
+                        .find(|s| s.point_ids().contains(&id))
+                        .ok_or("控制点已变化")?;
+                    match spline.spline_type {
+                        SplineType::Bezier => {
+                            let p = spline
+                                .bezier_points
                                 .iter_mut()
                                 .find(|p| p.id == id)
                                 .ok_or("控制点已变化")?;
                             match field {
-                                PointX | PointY | PointZ => p.position[axis] = value,
+                                PointX | PointY | PointZ => {
+                                    let delta = value - p.co[axis];
+                                    let mut d = [0.0; 3];
+                                    d[axis] = delta;
+                                    p.translate(d);
+                                    spline.recalc_handles();
+                                }
+                                Tilt => p.tilt = value.to_radians(),
+                                PointRadius => p.radius = value,
                                 LeftX | LeftY | LeftZ => {
-                                    let mut offset = p.handle_left;
-                                    offset[axis] = value;
-                                    p.set_handle(HandleSide::Left, offset)
+                                    let mut pos = p.handle_left;
+                                    pos[axis] = value;
+                                    p.set_handle(HandleSide::Left, pos)
                                         .map_err(|e| e.to_string())?;
+                                    spline.recalc_handles();
                                 }
                                 RightX | RightY | RightZ => {
-                                    let mut offset = p.handle_right;
-                                    offset[axis] = value;
-                                    p.set_handle(HandleSide::Right, offset)
+                                    let mut pos = p.handle_right;
+                                    pos[axis] = value;
+                                    p.set_handle(HandleSide::Right, pos)
                                         .map_err(|e| e.to_string())?;
+                                    spline.recalc_handles();
                                 }
                                 _ => return Err("贝塞尔控制点没有权重字段".into()),
                             }
                             Ok(())
                         }
-                        ParametricCurve::Nurbs(NurbsCurve {
-                            shape: NurbsShape::Free { points, .. },
-                            ..
-                        }) => {
-                            let p = points
+                        SplineType::Nurbs | SplineType::Poly => {
+                            let p = spline
+                                .points
                                 .iter_mut()
                                 .find(|p| p.id == id)
                                 .ok_or("控制点已变化")?;
                             match field {
-                                PointX | PointY | PointZ => p.position[axis] = value,
-                                Weight => p.weight = value,
-                                _ => return Err("NURBS控制点没有贝塞尔手柄".into()),
+                                PointX | PointY | PointZ => p.co[axis] = value,
+                                Tilt => p.tilt = value.to_radians(),
+                                PointRadius => p.radius = value,
+                                Weight => p.co[3] = value,
+                                _ => return Err("NURBS/Poly 控制点没有贝塞尔手柄".into()),
                             }
                             Ok(())
                         }
-                        _ => Err("参数圆须先转为可编辑控制点".into()),
                     }
                 }
                 _ => Err("此曲线没有该尺寸字段".into()),
             }
         }
-        ParametricIntent::Toggle(toggle, value) => match toggle {
-            GeometryToggle::CastShadows => {
-                curve.surface_mut().cast_shadows = value;
-                Ok(())
-            }
-            GeometryToggle::ReceiveShadows => {
-                curve.surface_mut().receive_shadows = value;
-                Ok(())
-            }
-            GeometryToggle::TubeCap => match curve.output_mut() {
-                CurveOutput::Tube { cap_ends, .. } => {
-                    *cap_ends = value;
+        ParametricIntent::Toggle {
+            toggle,
+            value,
+            point,
+        } => {
+            let spline_idx = active_spline_index(curve, point);
+            match toggle {
+                GeometryToggle::CastShadows => {
+                    curve.surface_mut().cast_shadows = value;
                     Ok(())
                 }
-                _ => Err("线条没有端盖".into()),
-            },
-            GeometryToggle::Closed => Err("闭合变化须由统一曲线命令分配控制点身份".into()),
-            _ => Err("此曲线没有该端盖字段".into()),
-        },
+                GeometryToggle::ReceiveShadows => {
+                    curve.surface_mut().receive_shadows = value;
+                    Ok(())
+                }
+                GeometryToggle::TubeCap => match curve.output_mut() {
+                    CurveOutput::Tube { cap_ends, .. } => {
+                        *cap_ends = value;
+                        Ok(())
+                    }
+                    _ => Err("线条没有端盖".into()),
+                },
+                GeometryToggle::Closed => {
+                    let spline = curve
+                        .splines
+                        .get_mut(spline_idx)
+                        .ok_or("曲线缺少有效样条")?;
+                    if value && spline.point_count() < 3 {
+                        return Err("循环闭合至少需要 3 个控制点".into());
+                    }
+                    spline.use_cyclic_u = value;
+                    if spline.spline_type == SplineType::Bezier {
+                        spline.recalc_handles();
+                    }
+                    Ok(())
+                }
+                GeometryToggle::Endpoint => {
+                    let spline = curve
+                        .splines
+                        .get_mut(spline_idx)
+                        .ok_or("曲线缺少有效样条")?;
+                    spline.use_endpoint_u = value;
+                    Ok(())
+                }
+                GeometryToggle::BezierU => {
+                    let spline = curve
+                        .splines
+                        .get_mut(spline_idx)
+                        .ok_or("曲线缺少有效样条")?;
+                    spline.use_bezier_u = value;
+                    Ok(())
+                }
+                GeometryToggle::UsePath => {
+                    curve.use_path = value;
+                    Ok(())
+                }
+                _ => Err("此曲线没有该开关".into()),
+            }
+        }
         ParametricIntent::OutputTube(tube) => {
             if matches!(curve.output(), CurveOutput::Tube { .. }) != tube {
                 *curve.output_mut() = if tube {
@@ -1084,6 +1255,31 @@ fn apply_curve(curve: &mut ParametricCurve, intent: ParametricIntent) -> Result<
             }
             Ok(())
         }
+        ParametricIntent::Dimensions(dim) => {
+            curve.dimensions = dim;
+            if dim == CurveDimensions::D2 {
+                for s in &mut curve.splines {
+                    for p in &mut s.bezier_points {
+                        p.co[1] = 0.0;
+                        p.handle_left[1] = 0.0;
+                        p.handle_right[1] = 0.0;
+                    }
+                    for p in &mut s.points {
+                        p.co[1] = 0.0;
+                    }
+                }
+            }
+            Ok(())
+        }
+        ParametricIntent::SplineType { point, spline_type } => {
+            let spline_idx = active_spline_index(curve, point);
+            let spline = curve
+                .splines
+                .get_mut(spline_idx)
+                .ok_or("曲线缺少有效样条")?;
+            spline.convert_type(spline_type);
+            Ok(())
+        }
         ParametricIntent::LineColor(value) => match curve.output_mut() {
             CurveOutput::Line { color_linear, .. } => {
                 *color_linear = value;
@@ -1091,25 +1287,35 @@ fn apply_curve(curve: &mut ParametricCurve, intent: ParametricIntent) -> Result<
             }
             _ => Err("管状输出使用surface材质".into()),
         },
-        ParametricIntent::HandleMode {
+        ParametricIntent::HandleType {
             point,
-            mode,
-            primary,
-        } => match curve {
-            ParametricCurve::Bezier(BezierCurve {
-                shape: BezierShape::Free { points, .. },
-                ..
-            }) => points
+            side,
+            handle_type,
+        } => {
+            let spline = curve
+                .splines
+                .iter_mut()
+                .find(|s| s.point_ids().contains(&point))
+                .ok_or("控制点已变化")?;
+            if spline.spline_type != SplineType::Bezier {
+                return Err("只有贝塞尔样条支持手柄类型".into());
+            }
+            let p = spline
+                .bezier_points
                 .iter_mut()
                 .find(|p| p.id == point)
-                .ok_or("控制点已变化")?
-                .set_handle_mode(mode, primary)
-                .map_err(|e| e.to_string()),
-            _ => Err("此曲线没有贝塞尔手柄模式".into()),
-        },
+                .ok_or("控制点已变化")?;
+            match side {
+                HandleSide::Left => p.handle_left_type = handle_type,
+                HandleSide::Right => p.handle_right_type = handle_type,
+            }
+            spline.recalc_handles();
+            Ok(())
+        }
         ParametricIntent::Normal(_) => Err("管状曲线使用光滑法线".into()),
     }
 }
+
 pub fn component_create_kind(
     kind: &SceneComponentKind,
 ) -> Option<editor_ui_shared::scene_create_kind::SceneCreateKind> {
@@ -1123,26 +1329,30 @@ pub fn component_create_kind(
         SceneComponentKind::ConeMesh(_) => K::Cone,
         SceneComponentKind::TorusMesh(_) => K::Torus,
         SceneComponentKind::GridMesh(_) => K::Grid,
-        SceneComponentKind::BezierCurve(c) => {
-            if matches!(c.shape, BezierShape::Circle { .. }) {
-                K::BezierCircle
+        SceneComponentKind::Curve(c) => {
+            if c.use_path {
+                K::Path
             } else {
-                K::BezierCurve
-            }
-        }
-        SceneComponentKind::NurbsCurve(c) => {
-            if matches!(c.shape, NurbsShape::Circle { .. }) {
-                K::NurbsCircle
-            } else {
-                K::NurbsCurve
+                match c.splines.first() {
+                    Some(s) if s.spline_type == SplineType::Bezier && s.use_cyclic_u => {
+                        K::BezierCircle
+                    }
+                    Some(s) if s.spline_type == SplineType::Bezier => K::BezierCurve,
+                    Some(s) if s.spline_type == SplineType::Nurbs && s.use_cyclic_u => {
+                        K::NurbsCircle
+                    }
+                    _ => K::NurbsCurve,
+                }
             }
         }
         _ => return None,
     })
 }
+
 pub fn component_icon(kind: &SceneComponentKind) -> Option<&'static str> {
     component_create_kind(kind).map(|k| k.icon())
 }
+
 pub fn component_name(kind: &SceneComponentKind) -> Option<&'static str> {
     Some(match kind {
         SceneComponentKind::PlaneMesh(_) => "平面（PlaneMesh）",
@@ -1153,16 +1363,28 @@ pub fn component_name(kind: &SceneComponentKind) -> Option<&'static str> {
         SceneComponentKind::ConeMesh(_) => "圆锥（ConeMesh）",
         SceneComponentKind::TorusMesh(_) => "圆环（TorusMesh）",
         SceneComponentKind::GridMesh(_) => "网格（GridMesh）",
-        SceneComponentKind::BezierCurve(_) => "贝塞尔曲线（BezierCurve）",
-        SceneComponentKind::NurbsCurve(_) => "NURBS 曲线（NurbsCurve）",
+        SceneComponentKind::Curve(c) => {
+            if c.use_path {
+                "路径（Curve · Path）"
+            } else {
+                match c.splines.first().map(|s| s.spline_type) {
+                    Some(SplineType::Bezier) => "曲线（Curve · Bezier）",
+                    Some(SplineType::Nurbs) => "曲线（Curve · NURBS）",
+                    Some(SplineType::Poly) => "曲线（Curve · Poly）",
+                    None => "曲线（Curve）",
+                }
+            }
+        }
         _ => return None,
     })
 }
+
 pub fn supports_surface(kind: &SceneComponentKind) -> bool {
     ParametricMesh::from_component(kind).is_some()
-        || ParametricCurve::from_component(kind)
+        || Curve::from_component(kind)
             .is_some_and(|c| matches!(c.output(), CurveOutput::Tube { .. }))
 }
+
 fn statistics(kind: &SceneComponentKind) -> String {
     match component_estimate(kind) {
         Ok(Some(estimate)) if estimate.triangles > 0 => format!(
@@ -1174,6 +1396,7 @@ fn statistics(kind: &SceneComponentKind) -> String {
         Err(error) => format!("几何不可用：{error}"),
     }
 }
+
 fn projection_statistics(
     kind: &SceneComponentKind,
     projection: &cell_3d::projection::SceneProjection,
@@ -1191,9 +1414,7 @@ fn projection_statistics(
         )),
         GeneratedCurve::Line(line) => Some(format!(
             "派生统计 · {} 线段 · 零物理厚度",
-            line.points()
-                .len()
-                .saturating_sub(usize::from(!line.closed()))
+            line.segment_count()
         )),
     }
 }
@@ -1209,7 +1430,7 @@ mod tests {
         }
     }
     #[test]
-    fn all_twelve_presets_project_specific_fields_and_bounded_estimates() {
+    fn all_thirteen_presets_project_specific_fields_and_bounded_estimates() {
         let mut ids = cell_id::SystemIdGenerator;
         for preset in ParametricMeshKind::ALL {
             let kind = preset.default_mesh().into_component();
@@ -1226,7 +1447,7 @@ mod tests {
         }
         for preset in CurvePreset::ALL {
             let kind = preset.default_curve(&mut ids).into_component();
-            let curve = ParametricCurve::from_component(&kind).unwrap();
+            let curve = Curve::from_component(&kind).unwrap();
             let fields = values(&kind, curve.point_ids().first().copied());
             assert_eq!(fields.tube, Some(false));
             assert!(fields.numbers.contains_key(&GeometryField::Samples));
@@ -1260,7 +1481,7 @@ mod tests {
             if matches!(kind, SceneComponentKind::PlaneMesh(_)) {
                 assert!(actual.contains("4 顶点 · 2 三角形"));
             } else {
-                assert!(actual.contains("64 线段"));
+                assert!(actual.contains("线段"));
             }
         }
     }
@@ -1306,17 +1527,17 @@ mod tests {
         assert_ne!(candidate, author);
     }
     #[test]
-    fn point_identity_and_handle_master_side_are_explicit() {
+    fn point_identity_and_independent_handle_types_are_explicit() {
         let mut ids = cell_id::SystemIdGenerator;
-        let mut curve = CurvePreset::BezierCurve.default_curve(&mut ids);
+        let curve = CurvePreset::BezierCurve.default_curve(&mut ids);
         let point = curve.point_ids()[0];
         let mut kind = curve.clone().into_component();
         apply_parametric_intent(
             &mut kind,
-            ParametricIntent::HandleMode {
+            ParametricIntent::HandleType {
                 point,
-                mode: BezierHandleMode::Mirrored,
-                primary: HandleSide::Right,
+                side: HandleSide::Right,
+                handle_type: HandleType::Free,
             },
         )
         .unwrap();
@@ -1329,17 +1550,17 @@ mod tests {
             },
         )
         .unwrap();
-        curve = ParametricCurve::from_component(&kind).unwrap();
-        let ParametricCurve::Bezier(BezierCurve {
-            shape: BezierShape::Free { points, .. },
-            ..
-        }) = curve
-        else {
-            panic!()
-        };
-        assert_eq!(points[0].id, point);
-        assert_eq!(points[0].handle_left[0], -0.8);
-        assert_eq!(points[0].handle_right[0], 0.8);
+        let after = Curve::from_component(&kind).unwrap();
+        assert_eq!(after.splines[0].bezier_points[0].id, point);
+        assert_eq!(
+            after.splines[0].bezier_points[0].handle_right_type,
+            HandleType::Free
+        );
+        assert_eq!(
+            after.splines[0].bezier_points[0].handle_left_type,
+            HandleType::Aligned
+        );
+        assert_eq!(after.splines[0].bezier_points[0].handle_right[0], 0.8);
         let before = kind.clone();
         assert!(
             apply_parametric_intent(
@@ -1355,36 +1576,17 @@ mod tests {
         assert_eq!(kind, before);
     }
     #[test]
-    fn degree_change_preserves_control_points_and_rebuilds_knots_via_domain_solver() {
+    fn order_change_preserves_control_points_in_nurbs_spline() {
         let mut ids = cell_id::SystemIdGenerator;
         let curve = CurvePreset::NurbsCurve.default_curve(&mut ids);
-        let mut kind = curve.clone().into_component();
-        apply_parametric_intent(&mut kind, number(GeometryField::Degree, 2.)).unwrap();
-        let ParametricCurve::Nurbs(before) = curve else {
+        let before_points = curve.splines[0].points.clone();
+        let mut kind = curve.into_component();
+        apply_parametric_intent(&mut kind, number(GeometryField::Degree, 3.)).unwrap();
+        let SceneComponentKind::Curve(after) = kind else {
             panic!()
         };
-        let SceneComponentKind::NurbsCurve(after) = kind else {
-            panic!()
-        };
-        let (
-            NurbsShape::Free {
-                points: before_points,
-                ..
-            },
-            NurbsShape::Free {
-                points: after_points,
-                degree,
-                knots,
-                control_sequence,
-                ..
-            },
-        ) = (before.shape, after.shape)
-        else {
-            panic!()
-        };
-        assert_eq!(before_points, after_points);
-        assert_eq!(degree, 2);
-        assert_eq!(knots.len(), control_sequence.len() + degree as usize + 1);
+        assert_eq!(after.splines[0].points, before_points);
+        assert_eq!(after.splines[0].order_u, 3);
     }
     #[test]
     fn declared_parametric_form_builds_every_stable_parameter_control() {
@@ -1392,14 +1594,11 @@ mod tests {
         let output = TEMPLATE_FOR_TEST
             .with(|t| t.instantiate(&factories, &eui::Theme::dark()))
             .unwrap();
-        // 仅解析的构造检查控件所引用的每个稳定叶节点。
         let controls = ParametricControls::new(output.output()).unwrap();
         assert!(controls.control_id("scene-geometry-weight").is_some());
-        assert!(
-            controls
-                .control_id("scene-geometry-make-editable")
-                .is_some()
-        );
+        assert!(controls.control_id("scene-geometry-tilt").is_some());
+        assert!(controls.control_id("scene-geometry-dimensions").is_some());
+        assert!(controls.control_id("scene-geometry-spline-type").is_some());
     }
 
     #[test]
@@ -1416,7 +1615,6 @@ mod tests {
             .collect::<Vec<_>>();
         for width in [300., 220.] {
             let declared = include_str!("../ui/inspector_component.eui.xml");
-            // 模拟 InspectorPanel 的伸展槽，避免单独的根组件只按自然宽度测量。
             let declared = declared.strip_prefix("<Collapse ").unwrap();
             let component = format!(
                 "<VBox padding=\"0\" spacing=\"0\"><Collapse slot-cross-align=\"stretch\" {declared}</VBox>"
@@ -1433,7 +1631,7 @@ mod tests {
             let mut controls = ParametricControls::new(ui.output()).unwrap();
             for kind in &kinds {
                 controls.sync(&mut ui, kind, true, false);
-                let size = math::Vec2::new(width, 1600.);
+                let size = math::Vec2::new(width, 2000.);
                 ui.runtime_mut().update(size);
                 let expected = values(kind, controls.selected_point());
                 let mut collector = input::UiInputCollector::default();

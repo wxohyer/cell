@@ -4268,18 +4268,17 @@ async fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_dep
     let line_entity = scene.create_entity(&mut ids, None, "Line").unwrap();
     let line_id = ids.generate();
     let mut curve = CurvePreset::BezierCurve.default_curve(&mut ids);
-    if let ParametricCurve::Bezier(value) = &mut curve {
-        value.output = CurveOutput::Line {
-            width_pixels: 6.,
-            color_linear: [1., 0., 0.],
-        };
-        if let BezierShape::Free { points, .. } = &mut value.shape {
-            points[0].position = [-0.9, 0., 0.8];
-            points[0].handle_right = [0.5, 0., 0.];
-            points[1].position = [0.9, 0., 0.8];
-            points[1].handle_left = [-0.5, 0., 0.];
-        }
-    }
+    curve.output = CurveOutput::Line {
+        width_pixels: 6.,
+        color_linear: [1., 0., 0.],
+    };
+    let points = &mut curve.splines[0].bezier_points;
+    points[0].co = [-0.9, 0., 0.8];
+    points[0].handle_left = [-1.4, 0., 0.8];
+    points[0].handle_right = [-0.4, 0., 0.8];
+    points[1].co = [0.9, 0., 0.8];
+    points[1].handle_left = [0.4, 0., 0.8];
+    points[1].handle_right = [1.4, 0., 0.8];
     scene
         .entities
         .get_mut(&line_entity)

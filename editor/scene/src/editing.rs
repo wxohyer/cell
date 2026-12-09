@@ -110,13 +110,6 @@ pub enum SceneEditRequest {
         component: SceneComponentId,
         curve: cell_3d::parametric::ParametricCurve,
     },
-    MakeCurveEditable {
-        component: SceneComponentId,
-    },
-    SetCurveClosed {
-        component: SceneComponentId,
-        closed: bool,
-    },
     CreateLight {
         parent: Option<SceneEntityId>,
         name: String,

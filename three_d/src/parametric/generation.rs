@@ -78,20 +78,36 @@ impl GeneratedMesh {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
+pub struct GeneratedPolyline {
+    pub points: Vec<[f64; 3]>,
+    pub closed: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct GeneratedLine {
-    points: Vec<[f64; 3]>,
-    closed: bool,
+    polylines: Vec<GeneratedPolyline>,
     width_pixels: f64,
     color_linear: [f64; 3],
     bounds: Bounds,
     fingerprint: BlobId,
 }
 impl GeneratedLine {
+    pub fn polylines(&self) -> &[GeneratedPolyline] {
+        &self.polylines
+    }
     pub fn points(&self) -> &[[f64; 3]] {
-        &self.points
+        self.polylines
+            .first()
+            .map(|p| p.points.as_slice())
+            .unwrap_or(&[])
     }
     pub fn closed(&self) -> bool {
-        self.closed
+        self.polylines.first().is_some_and(|p| p.closed)
+    }
+    pub fn segment_count(&self) -> usize {
+        self.polylines
+            .iter()
+            .map(|p| p.points.len().saturating_sub(usize::from(!p.closed)))
+            .sum()
     }
     pub fn width_pixels(&self) -> f64 {
         self.width_pixels
@@ -106,7 +122,14 @@ impl GeneratedLine {
         self.fingerprint
     }
     pub fn resident_bytes(&self) -> u64 {
-        std::mem::size_of::<Self>() as u64 + self.points.capacity() as u64 * 24
+        std::mem::size_of::<Self>() as u64
+            + self
+                .polylines
+                .iter()
+                .map(|p| {
+                    std::mem::size_of::<GeneratedPolyline>() as u64 + p.points.capacity() as u64 * 24
+                })
+                .sum::<u64>()
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -144,33 +167,28 @@ fn fingerprint_mesh(mesh: &ParametricMesh) -> Result<BlobId, ParametricError> {
         &serde_json::to_vec(&("cell-generated-v1", v)).unwrap(),
     ))
 }
-fn fingerprint_curve(curve: &ParametricCurve) -> Result<BlobId, ParametricError> {
+fn fingerprint_curve(curve: &Curve) -> Result<BlobId, ParametricError> {
     let mut v =
         serde_json::to_value(curve).map_err(|_| ParametricError::Invalid("parameter encoding"))?;
-    let p = v["parameters"].as_object_mut().unwrap();
-    p.remove("surface");
-    let shape = p.get_mut("shape").unwrap();
-    if let Some(points) = shape.get_mut("points").and_then(|p| p.as_array_mut()) {
-        let mut ids = std::collections::BTreeMap::new();
-        for (i, p) in points.iter_mut().enumerate() {
-            ids.insert(p["id"].as_str().unwrap().to_string(), i);
-            p.as_object_mut().unwrap().remove("id");
-        }
-        if let Some(sequence) = shape
-            .get_mut("control_sequence")
-            .and_then(|p| p.as_array_mut())
-        {
-            for p in sequence {
-                let index = ids
-                    .get(p.as_str().ok_or(ParametricError::PointIdentity)?)
-                    .ok_or(ParametricError::PointIdentity)?;
-                *p = serde_json::json!(index)
+    let obj = v.as_object_mut().unwrap();
+    obj.remove("surface");
+    if let Some(splines) = obj.get_mut("splines").and_then(|s| s.as_array_mut()) {
+        for spline in splines {
+            if let Some(pts) = spline.get_mut("bezier_points").and_then(|p| p.as_array_mut()) {
+                for p in pts {
+                    p.as_object_mut().unwrap().remove("id");
+                }
+            }
+            if let Some(pts) = spline.get_mut("points").and_then(|p| p.as_array_mut()) {
+                for p in pts {
+                    p.as_object_mut().unwrap().remove("id");
+                }
             }
         }
     }
     canonicalize_zero(&mut v);
     Ok(BlobId::for_bytes(
-        &serde_json::to_vec(&("cell-generated-v1", v)).unwrap(),
+        &serde_json::to_vec(&("cell-generated-curve-v2", v)).unwrap(),
     ))
 }
 pub fn component_fingerprint(
@@ -706,185 +724,196 @@ fn frustum(
     }
     b.finish(normal == NormalMode::Flat, fingerprint)
 }
-pub fn sample_curve(curve: &ParametricCurve) -> Result<Vec<[f64; 3]>, ParametricError> {
-    sample_curve_with_cancel(curve, &|| false)
+
+struct SampledSpline {
+    points: Vec<[f64; 3]>,
+    tilts: Vec<f64>,
+    radii: Vec<f64>,
+    closed: bool,
 }
-pub fn sample_curve_with_cancel(
-    curve: &ParametricCurve,
+
+fn sample_spline(
+    spline: &Spline,
+    dimensions: CurveDimensions,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<[f64; 3]>, ParametricError> {
-    check_cancel(cancelled)?;
-    use math::geometry::curve::{
-        cubic_bezier_f64, rational_bspline_f64_validated, validate_rational_bspline_f64,
-    };
-    curve.validate_metadata()?;
-    let mut points = Vec::with_capacity(curve.sampled_segment_count()? + 1);
-    match curve {
-        ParametricCurve::Bezier(v) => {
-            // Temporary mathematical control values carry no author or vertex identity.
-            let controls: Vec<[[f64; 3]; 4]> = match &v.shape {
-                BezierShape::Free {
-                    points: anchors,
-                    closed,
-                } => {
-                    let count = anchors.len() - usize::from(!*closed);
-                    (0..count)
-                        .map(|i| {
-                            let a = &anchors[i];
-                            let b = &anchors[(i + 1) % anchors.len()];
-                            [
-                                a.position,
-                                add(a.position, a.handle_right),
-                                add(b.position, b.handle_left),
-                                b.position,
-                            ]
-                        })
-                        .collect()
-                }
-                BezierShape::Circle { radius } => {
-                    let r = *radius;
-                    let k = 4. * (2f64.sqrt() - 1.) / 3. * r;
-                    let p = [[r, 0., 0.], [0., 0., r], [-r, 0., 0.], [0., 0., -r]];
-                    let t = [[0., 0., k], [-k, 0., 0.], [0., 0., -k], [k, 0., 0.]];
-                    (0..4)
-                        .map(|i| {
-                            [
-                                p[i],
-                                add(p[i], t[i]),
-                                sub(p[(i + 1) % 4], t[(i + 1) % 4]),
-                                p[(i + 1) % 4],
-                            ]
-                        })
-                        .collect()
-                }
-            };
-            let samples = v.samples_per_segment as usize;
-            for (i, control) in controls.into_iter().enumerate() {
+) -> Result<SampledSpline, ParametricError> {
+    use math::geometry::curve::{cubic_bezier_f64, rational_bspline_f64_validated};
+    let mut points = Vec::new();
+    let mut tilts = Vec::new();
+    let mut radii = Vec::new();
+    match spline.spline_type {
+        SplineType::Poly => {
+            for p in &spline.points {
                 check_cancel(cancelled)?;
-                for j in 0..=samples {
+                let mut xyz = p.xyz();
+                if dimensions == CurveDimensions::D2 {
+                    xyz[1] = 0.0;
+                }
+                points.push(xyz);
+                tilts.push(p.tilt);
+                radii.push(p.radius);
+            }
+        }
+        SplineType::Bezier => {
+            let n = spline.bezier_points.len();
+            let spans = n - usize::from(!spline.use_cyclic_u);
+            let res = spline.resolution_u as usize;
+            for i in 0..spans {
+                check_cancel(cancelled)?;
+                let a = &spline.bezier_points[i];
+                let b = &spline.bezier_points[(i + 1) % n];
+                let control = [a.co, a.handle_right, b.handle_left, b.co];
+                for j in 0..=res {
                     check_cancel(cancelled)?;
                     if i > 0 && j == 0 {
                         continue;
                     }
-                    points.push(
-                        cubic_bezier_f64(control, j as f64 / samples as f64)
-                            .map_err(|_| ParametricError::Degenerate("bezier evaluation"))?,
-                    );
+                    let u = j as f64 / res as f64;
+                    let mut pt = cubic_bezier_f64(control, u)
+                        .map_err(|_| ParametricError::Degenerate("bezier evaluation"))?;
+                    if dimensions == CurveDimensions::D2 {
+                        pt[1] = 0.0;
+                    }
+                    points.push(pt);
+                    tilts.push(a.tilt + (b.tilt - a.tilt) * u);
+                    radii.push(a.radius + (b.radius - a.radius) * u);
                 }
             }
+            if spline.use_cyclic_u {
+                points.pop();
+                tilts.pop();
+                radii.pop();
+            }
         }
-        ParametricCurve::Nurbs(v) => {
-            let (positions, weights, degree, knots) = match &v.shape {
-                NurbsShape::Circle { radius } => {
-                    let r = *radius;
-                    (
-                        vec![
-                            [r, 0., 0.],
-                            [r, 0., r],
-                            [0., 0., r],
-                            [-r, 0., r],
-                            [-r, 0., 0.],
-                            [-r, 0., -r],
-                            [0., 0., -r],
-                            [r, 0., -r],
-                            [r, 0., 0.],
-                        ],
-                        vec![
-                            1.,
-                            std::f64::consts::FRAC_1_SQRT_2,
-                            1.,
-                            std::f64::consts::FRAC_1_SQRT_2,
-                            1.,
-                            std::f64::consts::FRAC_1_SQRT_2,
-                            1.,
-                            std::f64::consts::FRAC_1_SQRT_2,
-                            1.,
-                        ],
-                        2,
-                        vec![0., 0., 0., 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1., 1., 1.],
-                    )
-                }
-                NurbsShape::Free {
-                    points,
-                    control_sequence,
-                    degree,
-                    knots,
-                    ..
-                } => {
-                    let p: std::collections::BTreeMap<_, _> =
-                        points.iter().map(|p| (p.id, p)).collect();
-                    (
-                        control_sequence.iter().map(|id| p[id].position).collect(),
-                        control_sequence.iter().map(|id| p[id].weight).collect(),
-                        *degree as usize,
-                        knots.clone(),
-                    )
-                }
-            };
-            validate_rational_bspline_f64(&positions, &weights, degree, &knots)
-                .map_err(|_| ParametricError::Invalid("nurbs evaluation"))?;
-            for span in degree..positions.len() {
+        SplineType::Nurbs => {
+            let eval = curve_edit::compute_nurbs_eval_data(spline)?;
+            let res = spline.resolution_u as usize;
+            let total_spans = (eval.degree..eval.positions.len())
+                .filter(|&i| eval.knots[i] < eval.knots[i + 1])
+                .count();
+            let mut active_span = 0usize;
+            for span in eval.degree..eval.positions.len() {
                 check_cancel(cancelled)?;
-                let start = knots[span];
-                let end = knots[span + 1];
-                if start == end {
+                let start = eval.knots[span];
+                let end = eval.knots[span + 1];
+                if start >= end {
                     continue;
                 }
-                for j in 0..=v.samples_per_segment {
+                for j in 0..=res {
                     check_cancel(cancelled)?;
                     if !points.is_empty() && j == 0 {
                         continue;
                     }
-                    let t = start + (end - start) * j as f64 / v.samples_per_segment as f64;
-                    points.push(
-                        rational_bspline_f64_validated(&positions, &weights, degree, &knots, t)
-                            .map_err(|_| ParametricError::Degenerate("rational evaluation"))?,
+                    let u = j as f64 / res as f64;
+                    let t = start + (end - start) * u;
+                    let mut pt = rational_bspline_f64_validated(
+                        &eval.positions,
+                        &eval.weights,
+                        eval.degree,
+                        &eval.knots,
+                        t,
+                    )
+                    .map_err(|_| ParametricError::Degenerate("rational evaluation"))?;
+                    if dimensions == CurveDimensions::D2 {
+                        pt[1] = 0.0;
+                    }
+                    let frac = (active_span as f64 + u) / total_spans.max(1) as f64;
+                    let idx_f = frac * (spline.points.len().saturating_sub(1)) as f64;
+                    let i0 = (idx_f.floor() as usize).min(spline.points.len() - 1);
+                    let i1 = (i0 + 1).min(spline.points.len() - 1);
+                    let f = idx_f - i0 as f64;
+                    points.push(pt);
+                    tilts.push(
+                        spline.points[i0].tilt
+                            + (spline.points[i1].tilt - spline.points[i0].tilt) * f,
+                    );
+                    radii.push(
+                        spline.points[i0].radius
+                            + (spline.points[i1].radius - spline.points[i0].radius) * f,
                     );
                 }
+                active_span += 1;
+            }
+            if spline.use_cyclic_u {
+                points.pop();
+                tilts.pop();
+                radii.pop();
             }
         }
     }
-    if curve.is_closed() {
-        points.pop();
-    }
-    if points.len() < 2 || points.len() > MAX_CURVE_SEGMENTS + 1 {
-        return Err(ParametricError::Budget);
+    if points.len() < 2 {
+        return Err(ParametricError::Degenerate("curve too few samples"));
     }
     if points.iter().flatten().any(|v| !v.is_finite()) {
         return Err(ParametricError::Degenerate("curve positions"));
     }
-    Ok(points)
+    Ok(SampledSpline {
+        points,
+        tilts,
+        radii,
+        closed: spline.use_cyclic_u,
+    })
 }
-pub fn generate_curve(curve: &ParametricCurve) -> Result<GeneratedCurve, ParametricError> {
+
+pub fn sample_curve(curve: &Curve) -> Result<Vec<[f64; 3]>, ParametricError> {
+    sample_curve_with_cancel(curve, &|| false)
+}
+pub fn sample_curve_with_cancel(
+    curve: &Curve,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<[f64; 3]>, ParametricError> {
+    check_cancel(cancelled)?;
+    curve.validate_metadata()?;
+    let first = sample_spline(&curve.splines[0], curve.dimensions, cancelled)?;
+    Ok(first.points)
+}
+pub fn generate_curve(curve: &Curve) -> Result<GeneratedCurve, ParametricError> {
     generate_curve_with_cancel(curve, &|| false)
 }
 pub fn generate_curve_with_cancel(
-    curve: &ParametricCurve,
+    curve: &Curve,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<GeneratedCurve, ParametricError> {
-    let points = sample_curve_with_cancel(curve, cancelled)?;
+    check_cancel(cancelled)?;
+    curve.validate_metadata()?;
+    let mut sampled = Vec::with_capacity(curve.splines.len());
+    let mut total_segments = 0usize;
+    for spline in &curve.splines {
+        let s = sample_spline(spline, curve.dimensions, cancelled)?;
+        total_segments += s.points.len().saturating_sub(usize::from(!s.closed));
+        if total_segments > MAX_CURVE_SEGMENTS {
+            return Err(ParametricError::Budget);
+        }
+        sampled.push(s);
+    }
     let fingerprint = fingerprint_curve(curve)?;
-    let closed = curve.is_closed();
-    let bounds = bounds(points.iter().copied())?;
+    let bounds = bounds(sampled.iter().flat_map(|s| s.points.iter().copied()))?;
     match curve.output() {
         CurveOutput::Line {
             width_pixels,
             color_linear,
-        } => Ok(GeneratedCurve::Line(GeneratedLine {
-            points,
-            closed,
-            width_pixels: *width_pixels,
-            color_linear: *color_linear,
-            bounds,
-            fingerprint,
-        })),
+        } => {
+            let polylines = sampled
+                .into_iter()
+                .map(|s| GeneratedPolyline {
+                    points: s.points,
+                    closed: s.closed,
+                })
+                .collect();
+            Ok(GeneratedCurve::Line(GeneratedLine {
+                polylines,
+                width_pixels: *width_pixels,
+                color_linear: *color_linear,
+                bounds,
+                fingerprint,
+            }))
+        }
         CurveOutput::Tube {
             radius,
             radial_segments,
             cap_ends,
-        } => tube(
-            &points,
-            closed,
+        } => tubes(
+            &sampled,
             *radius,
             *radial_segments,
             *cap_ends,
@@ -894,133 +923,154 @@ pub fn generate_curve_with_cancel(
         .map(GeneratedCurve::Tube),
     }
 }
-fn tube(
-    points: &[[f64; 3]],
-    closed: bool,
-    radius: f64,
+fn tubes(
+    splines: &[SampledSpline],
+    base_radius: f64,
     radial_segments: u32,
     cap_ends: bool,
     fingerprint: BlobId,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<GeneratedMesh, ParametricError> {
-    let count = points.len();
     let n = radial_segments as usize;
-    let spans = if closed { count } else { count - 1 };
-    let caps = usize::from(!closed && cap_ends) * 2;
-    let mut b = Builder::new(
-        (count + usize::from(closed)) * (n + 1) + caps * (n + 2),
-        spans * n * 2 + caps * n,
-        [1., 1.],
-        cancelled,
-    )?;
-    let mut tangents = Vec::with_capacity(count);
-    let mut distances = vec![0.; count + usize::from(closed)];
-    for i in 0..count {
-        check_cancel(cancelled)?;
-        let before = if i == 0 {
-            if closed { points[count - 1] } else { points[0] }
-        } else {
-            points[i - 1]
-        };
-        let after = if i == count - 1 {
-            if closed { points[0] } else { points[count - 1] }
-        } else {
-            points[i + 1]
-        };
-        if (i > 0 && dot(sub(points[i], before), sub(points[i], before)) <= 1e-24)
-            || (i < count - 1 && dot(sub(after, points[i]), sub(after, points[i])) <= 1e-24)
-        {
-            return Err(ParametricError::Degenerate("tube repeated samples"));
-        }
-        if i > 0 && i < count - 1 {
-            let a = norm(sub(points[i], before))?;
-            let c = norm(sub(after, points[i]))?;
-            if dot(a, c) < -0.999999 {
-                return Err(ParametricError::Degenerate("tube reversal"));
+    let mut total_verts = 0usize;
+    let mut total_tris = 0usize;
+    for s in splines {
+        let count = s.points.len();
+        let spans = if s.closed { count } else { count - 1 };
+        let caps = usize::from(!s.closed && cap_ends) * 2;
+        total_verts += (count + usize::from(s.closed)) * (n + 1) + caps * (n + 2);
+        total_tris += spans * n * 2 + caps * n;
+    }
+    let mut b = Builder::new(total_verts, total_tris, [1., 1.], cancelled)?;
+    for s in splines {
+        let points = &s.points;
+        let closed = s.closed;
+        let count = points.len();
+        let spans = if closed { count } else { count - 1 };
+        let caps = usize::from(!closed && cap_ends) * 2;
+        let mut tangents = Vec::with_capacity(count);
+        let mut distances = vec![0.; count + usize::from(closed)];
+        for i in 0..count {
+            check_cancel(cancelled)?;
+            let before = if i == 0 {
+                if closed { points[count - 1] } else { points[0] }
+            } else {
+                points[i - 1]
+            };
+            let after = if i == count - 1 {
+                if closed { points[0] } else { points[count - 1] }
+            } else {
+                points[i + 1]
+            };
+            if (i > 0 && dot(sub(points[i], before), sub(points[i], before)) <= 1e-24)
+                || (i < count - 1 && dot(sub(after, points[i]), sub(after, points[i])) <= 1e-24)
+            {
+                return Err(ParametricError::Degenerate("tube repeated samples"));
+            }
+            if i > 0 && i < count - 1 {
+                let a = norm(sub(points[i], before))?;
+                let c = norm(sub(after, points[i]))?;
+                if dot(a, c) < -0.999999 {
+                    return Err(ParametricError::Degenerate("tube reversal"));
+                }
+            }
+            tangents.push(
+                norm(sub(after, before))
+                    .map_err(|_| ParametricError::Degenerate("tube tangent"))?,
+            );
+            if i > 0 {
+                distances[i] = distances[i - 1]
+                    + dot(sub(points[i], points[i - 1]), sub(points[i], points[i - 1])).sqrt();
             }
         }
-        tangents.push(
-            norm(sub(after, before)).map_err(|_| ParametricError::Degenerate("tube tangent"))?,
-        );
-        if i > 0 {
-            distances[i] = distances[i - 1]
-                + dot(sub(points[i], points[i - 1]), sub(points[i], points[i - 1])).sqrt();
+        if closed {
+            distances[count] = distances[count - 1]
+                + dot(
+                    sub(points[0], points[count - 1]),
+                    sub(points[0], points[count - 1]),
+                )
+                .sqrt();
         }
-    }
-    if closed {
-        distances[count] = distances[count - 1]
-            + dot(
-                sub(points[0], points[count - 1]),
-                sub(points[0], points[count - 1]),
-            )
-            .sqrt();
-    }
-    let total = *distances.last().unwrap();
-    if total <= 1e-12 {
-        return Err(ParametricError::Degenerate("tube zero length"));
-    }
-    let first = tangents[0];
-    let axis = if first[1].abs() < 0.9 {
-        [0., 1., 0.]
-    } else {
-        [1., 0., 0.]
-    };
-    let mut normals = vec![norm(cross(first, axis))?];
-    for i in 1..count {
-        check_cancel(cancelled)?;
-        normals.push(transport(normals[i - 1], tangents[i - 1], tangents[i])?)
-    }
-    if closed {
-        let seam = transport(normals[count - 1], tangents[count - 1], first)?;
-        let angle = dot(first, cross(seam, normals[0])).atan2(dot(seam, normals[0]));
+        let total = *distances.last().unwrap();
+        if total <= 1e-12 {
+            return Err(ParametricError::Degenerate("tube zero length"));
+        }
+        let first = tangents[0];
+        let axis = if first[1].abs() < 0.9 {
+            [0., 1., 0.]
+        } else {
+            [1., 0., 0.]
+        };
+        let mut normals = vec![norm(cross(first, axis))?];
         for i in 1..count {
             check_cancel(cancelled)?;
-            normals[i] = rotate(normals[i], tangents[i], angle * distances[i] / total);
+            normals.push(transport(normals[i - 1], tangents[i - 1], tangents[i])?);
         }
-    }
-    for (i, distance) in distances.iter().enumerate().take(spans + 1) {
-        check_cancel(cancelled)?;
-        let q = i % count;
-        let binormal = norm(cross(tangents[q], normals[q]))?;
-        for j in 0..=n {
+        if closed {
+            let seam = transport(normals[count - 1], tangents[count - 1], first)?;
+            let angle = dot(first, cross(seam, normals[0])).atan2(dot(seam, normals[0]));
+            for i in 1..count {
+                check_cancel(cancelled)?;
+                normals[i] = rotate(normals[i], tangents[i], angle * distances[i] / total);
+            }
+        }
+        let base_vertex = b.p.len() as u32;
+        for (i, distance) in distances.iter().enumerate().take(spans + 1) {
             check_cancel(cancelled)?;
-            let a = periodic_angle(j, n);
-            let normal = add(scale(normals[q], a.cos()), scale(binormal, a.sin()));
-            b.vertex(
-                add(points[q], scale(normal, radius)),
-                normal,
-                [j as f64 / n as f64, distance / total],
-            );
-        }
-    }
-    for i in 0..spans {
-        check_cancel(cancelled)?;
-        for j in 0..n {
-            check_cancel(cancelled)?;
-            let a = (i * (n + 1) + j) as u32;
-            let d = a + (n + 1) as u32;
-            b.triangle(a, a + 1, d);
-            b.triangle(a + 1, d + 1, d)
-        }
-    }
-    if caps > 0 {
-        for (i, sign) in [(0, -1.), (count - 1, 1.)] {
-            let center = b.vertex(points[i], scale(tangents[i], sign), [0.5, 0.5]);
-            let start = b.p.len() as u32;
-            let binormal = norm(cross(tangents[i], normals[i]))?;
+            let q = i % count;
+            let tilted_normal = if s.tilts[q].abs() > 1e-12 {
+                rotate(normals[q], tangents[q], s.tilts[q])
+            } else {
+                normals[q]
+            };
+            let binormal = norm(cross(tangents[q], tilted_normal))?;
+            let r = (base_radius * s.radii[q]).max(1e-5);
             for j in 0..=n {
                 check_cancel(cancelled)?;
                 let a = periodic_angle(j, n);
-                let normal = add(scale(normals[i], a.cos()), scale(binormal, a.sin()));
+                let normal = add(scale(tilted_normal, a.cos()), scale(binormal, a.sin()));
                 b.vertex(
-                    add(points[i], scale(normal, radius)),
-                    scale(tangents[i], sign),
-                    [(a.cos() + 1.) / 2., (a.sin() + 1.) / 2.],
+                    add(points[q], scale(normal, r)),
+                    normal,
+                    [j as f64 / n as f64, distance / total],
                 );
             }
+        }
+        for i in 0..spans {
+            check_cancel(cancelled)?;
             for j in 0..n {
                 check_cancel(cancelled)?;
-                b.triangle(center, start + j as u32, start + j as u32 + 1)
+                let a = base_vertex + (i * (n + 1) + j) as u32;
+                let d = a + (n + 1) as u32;
+                b.triangle(a, a + 1, d);
+                b.triangle(a + 1, d + 1, d);
+            }
+        }
+        if caps > 0 {
+            for (i, sign) in [(0, -1.), (count - 1, 1.)] {
+                let center = b.vertex(points[i], scale(tangents[i], sign), [0.5, 0.5]);
+                let start = b.p.len() as u32;
+                let tilted_normal = if s.tilts[i].abs() > 1e-12 {
+                    rotate(normals[i], tangents[i], s.tilts[i])
+                } else {
+                    normals[i]
+                };
+                let binormal = norm(cross(tangents[i], tilted_normal))?;
+                let r = (base_radius * s.radii[i]).max(1e-5);
+                for j in 0..=n {
+                    check_cancel(cancelled)?;
+                    let a = periodic_angle(j, n);
+                    let normal = add(scale(tilted_normal, a.cos()), scale(binormal, a.sin()));
+                    b.vertex(
+                        add(points[i], scale(normal, r)),
+                        scale(tangents[i], sign),
+                        [(a.cos() + 1.) / 2., (a.sin() + 1.) / 2.],
+                    );
+                }
+                for j in 0..n {
+                    check_cancel(cancelled)?;
+                    b.triangle(center, start + j as u32, start + j as u32 + 1);
+                }
             }
         }
     }

@@ -2,10 +2,11 @@
 //! 输入适配器先解析命中与局部位置，再发送编辑器意图。
 use cell_3d::{
     document::SceneComponentKind,
-    parametric::{BezierShape, CurvePointId, HandleSide, NurbsShape},
+    parametric::{Curve, CurvePointId, HandleSide, HandleType, SplineType},
 };
 use math::{Vec2, core::Affine3d};
 use render::three_d::{GizmoMesh, GizmoVertex, StaticCamera};
+use std::collections::BTreeSet;
 
 type V3 = [f64; 3];
 type M4 = [[f64; 4]; 4];
@@ -13,6 +14,8 @@ const MIN_SIZE: f64 = 0.0001;
 const MAX_SIZE: f64 = 100_000.;
 const HIT_RADIUS: f32 = 9.;
 const COLOR: [f32; 4] = [0.94, 0.69, 0.23, 1.];
+const SELECTED_COLOR: [f32; 4] = [1.0, 0.56, 0.14, 1.];
+const ACTIVE_COLOR: [f32; 4] = [1., 0.95, 0.72, 1.];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dimension {
@@ -25,6 +28,7 @@ pub enum Dimension {
     MajorRadius,
     MinorRadius,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterHandle {
     Dimension(Dimension),
@@ -32,6 +36,7 @@ pub enum ParameterHandle {
     BezierTangent(CurvePointId, HandleSide),
     NurbsPoint(CurvePointId),
 }
+
 impl ParameterHandle {
     pub fn point_id(self) -> Option<CurvePointId> {
         match self {
@@ -52,7 +57,74 @@ impl ParameterHandle {
             Self::BezierAnchor(_) => "贝塞尔锚点",
             Self::BezierTangent(_, HandleSide::Left) => "左手柄",
             Self::BezierTangent(_, HandleSide::Right) => "右手柄",
-            Self::NurbsPoint(_) => "NURBS 控制点",
+            Self::NurbsPoint(_) => "控制点",
+        }
+    }
+}
+
+/// Blender 轴向/平面约束（X/Y/Z 或 Shift+X/Y/Z）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AxisConstraint {
+    #[default]
+    None,
+    /// 锁定到单一局部轴（0=X, 1=Y, 2=Z）。
+    Axis(usize),
+    /// 锁定到排除该轴的平面（0=YZ, 1=XZ, 2=XY）。
+    Plane(usize),
+}
+
+impl AxisConstraint {
+    pub fn toggle_axis(self, axis: usize) -> Self {
+        if self == Self::Axis(axis) {
+            Self::None
+        } else {
+            Self::Axis(axis)
+        }
+    }
+    pub fn toggle_plane(self, excluded_axis: usize) -> Self {
+        if self == Self::Plane(excluded_axis) {
+            Self::None
+        } else {
+            Self::Plane(excluded_axis)
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Axis(0) => " [X]",
+            Self::Axis(1) => " [Y]",
+            Self::Axis(2) => " [Z]",
+            Self::Plane(0) => " [YZ]",
+            Self::Plane(1) => " [XZ]",
+            Self::Plane(2) => " [XY]",
+            _ => "",
+        }
+    }
+}
+
+/// Blender 曲线编辑模式下的模态变换操作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurveModalOp {
+    /// G：移动选中控制点。
+    Grab,
+    /// R：绕枢轴旋转选中控制点。
+    Rotate,
+    /// S：绕枢轴缩放选中控制点。
+    Scale,
+    /// Ctrl+T：调整选中控制点倾角（Tilt）。
+    Tilt,
+    /// Alt+S：缩放选中控制点半径（Radius）。
+    Radius,
+}
+
+impl CurveModalOp {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grab => "移动 (G)",
+            Self::Rotate => "旋转 (R)",
+            Self::Scale => "缩放 (S)",
+            Self::Tilt => "倾角 (Ctrl+T)",
+            Self::Radius => "半径缩放 (Alt+S)",
         }
     }
 }
@@ -68,7 +140,7 @@ pub struct LocalHandle {
     factor: f64,
 }
 
-/// 从真实作者组件生成有界手柄；圆模板只提供半径。
+/// 从真实作者组件生成有界手柄。
 pub fn local_handles(kind: &SceneComponentKind) -> Vec<LocalHandle> {
     use Dimension::*;
     let mut result = Vec::new();
@@ -116,68 +188,80 @@ pub fn local_handles(kind: &SceneComponentKind) -> Vec<LocalHandle> {
             dimension(MajorRadius, [v.major_radius, 0., 0.], 0, 1.);
             dimension(MinorRadius, [v.major_radius, v.minor_radius, 0.], 1, 1.);
         }
-        SceneComponentKind::BezierCurve(v) => match &v.shape {
-            BezierShape::Circle { radius } => dimension(Radius, [*radius, 0., 0.], 0, 1.),
-            BezierShape::Free { points, .. } => {
-                for p in points.iter().take(cell_3d::parametric::MAX_CURVE_POINTS) {
-                    for (handle, position) in [
-                        (ParameterHandle::BezierAnchor(p.id), p.position),
-                        (
-                            ParameterHandle::BezierTangent(p.id, HandleSide::Left),
-                            add(p.position, p.handle_left),
-                        ),
-                        (
-                            ParameterHandle::BezierTangent(p.id, HandleSide::Right),
-                            add(p.position, p.handle_right),
-                        ),
-                    ] {
-                        result.push(LocalHandle {
-                            handle,
-                            position,
-                            weight: None,
-                            axis: None,
-                            factor: 1.,
-                        });
+        SceneComponentKind::Curve(curve) => {
+            let mut count = 0usize;
+            for spline in &curve.splines {
+                match spline.spline_type {
+                    SplineType::Bezier => {
+                        for p in &spline.bezier_points {
+                            if count >= cell_3d::parametric::MAX_CURVE_POINTS {
+                                break;
+                            }
+                            count += 1;
+                            for (handle, position) in [
+                                (ParameterHandle::BezierAnchor(p.id), p.co),
+                                (
+                                    ParameterHandle::BezierTangent(p.id, HandleSide::Left),
+                                    p.handle_left,
+                                ),
+                                (
+                                    ParameterHandle::BezierTangent(p.id, HandleSide::Right),
+                                    p.handle_right,
+                                ),
+                            ] {
+                                result.push(LocalHandle {
+                                    handle,
+                                    position,
+                                    weight: None,
+                                    axis: None,
+                                    factor: 1.,
+                                });
+                            }
+                        }
+                    }
+                    SplineType::Nurbs | SplineType::Poly => {
+                        for p in &spline.points {
+                            if count >= cell_3d::parametric::MAX_CURVE_POINTS {
+                                break;
+                            }
+                            count += 1;
+                            result.push(LocalHandle {
+                                handle: ParameterHandle::NurbsPoint(p.id),
+                                position: [p.co[0], p.co[1], p.co[2]],
+                                weight: (spline.spline_type == SplineType::Nurbs)
+                                    .then_some(p.co[3]),
+                                axis: None,
+                                factor: 1.,
+                            });
+                        }
                     }
                 }
             }
-        },
-        SceneComponentKind::NurbsCurve(v) => match &v.shape {
-            NurbsShape::Circle { radius } => dimension(Radius, [*radius, 0., 0.], 0, 1.),
-            NurbsShape::Free { points, .. } => {
-                for p in points.iter().take(cell_3d::parametric::MAX_CURVE_POINTS) {
-                    result.push(LocalHandle {
-                        handle: ParameterHandle::NurbsPoint(p.id),
-                        position: p.position,
-                        weight: Some(p.weight),
-                        axis: None,
-                        factor: 1.,
-                    });
-                }
-            }
-        },
+        }
         _ => {}
     }
     result
 }
 
 fn supports_curve_controls(kind: &SceneComponentKind) -> bool {
-    matches!(
-        kind,
-        SceneComponentKind::BezierCurve(cell_3d::parametric::BezierCurve {
-            shape: BezierShape::Free { .. },
-            ..
-        }) | SceneComponentKind::NurbsCurve(cell_3d::parametric::NurbsCurve {
-            shape: NurbsShape::Free { .. },
-            ..
-        })
-    )
+    matches!(kind, SceneComponentKind::Curve(_))
 }
+
 fn visible_handles(kind: &SceneComponentKind, controls: bool) -> Vec<LocalHandle> {
     local_handles(kind)
         .into_iter()
         .filter(|handle| controls || handle.handle.point_id().is_none())
         .collect()
+}
+
+/// Blender 贝塞尔手柄 4 色规范。
+fn handle_type_color(handle_type: HandleType) -> [f32; 4] {
+    match handle_type {
+        HandleType::Free => [0.75, 0.22, 0.22, 0.9],
+        HandleType::Auto => [0.78, 0.72, 0.24, 0.9],
+        HandleType::Vector => [0.35, 0.72, 0.35, 0.9],
+        HandleType::Aligned => [0.85, 0.42, 0.68, 0.9],
+    }
 }
 
 /// 设备无关编辑，携带稳定目标和以局部米为单位的位置。
@@ -267,36 +351,53 @@ pub fn candidate_at(
             set_dimension(&mut candidate, dimension, value)?;
         }
         ParameterHandle::BezierAnchor(id) | ParameterHandle::BezierTangent(id, _) => {
-            let SceneComponentKind::BezierCurve(curve) = &mut candidate else {
+            let SceneComponentKind::Curve(curve) = &mut candidate else {
                 return Err("曲线类型不匹配".into());
             };
-            let BezierShape::Free { points, .. } = &mut curve.shape else {
-                return Err("圆模板需先转为可编辑控制点".into());
-            };
-            let point = points
-                .iter_mut()
-                .find(|p| p.id == id)
-                .ok_or("控制点身份已失效")?;
-            match handle {
-                ParameterHandle::BezierAnchor(_) => point.position = position,
-                ParameterHandle::BezierTangent(_, side) => point
-                    .set_handle(side, sub(position, point.position))
-                    .map_err(|e| e.to_string())?,
-                _ => unreachable!(),
+            let mut found = false;
+            for spline in &mut curve.splines {
+                if spline.spline_type != SplineType::Bezier {
+                    continue;
+                }
+                if let Some(point) = spline.bezier_points.iter_mut().find(|p| p.id == id) {
+                    match handle {
+                        ParameterHandle::BezierAnchor(_) => {
+                            let delta = sub(position, point.co);
+                            point.translate(delta);
+                        }
+                        ParameterHandle::BezierTangent(_, side) => {
+                            point
+                                .set_handle(side, position)
+                                .map_err(|e| e.to_string())?;
+                        }
+                        _ => unreachable!(),
+                    }
+                    spline.recalc_handles();
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err("控制点身份已失效".into());
             }
         }
         ParameterHandle::NurbsPoint(id) => {
-            let SceneComponentKind::NurbsCurve(curve) = &mut candidate else {
+            let SceneComponentKind::Curve(curve) = &mut candidate else {
                 return Err("曲线类型不匹配".into());
             };
-            let NurbsShape::Free { points, .. } = &mut curve.shape else {
-                return Err("圆模板需先转为可编辑控制点".into());
-            };
-            points
-                .iter_mut()
-                .find(|p| p.id == id)
-                .ok_or("控制点身份已失效")?
-                .position = position;
+            let mut found = false;
+            for spline in &mut curve.splines {
+                if let Some(point) = spline.points.iter_mut().find(|p| p.id == id) {
+                    point.co[0] = position[0];
+                    point.co[1] = position[1];
+                    point.co[2] = position[2];
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err("控制点身份已失效".into());
+            }
         }
     }
     if let SceneComponentKind::TorusMesh(v) = &candidate
@@ -332,17 +433,10 @@ fn dimension_value(kind: &SceneComponentKind, dimension: Dimension) -> Option<f6
         (SceneComponentKind::ConeMesh(v), TopRadius) => v.top_radius,
         (SceneComponentKind::TorusMesh(v), MajorRadius) => v.major_radius,
         (SceneComponentKind::TorusMesh(v), MinorRadius) => v.minor_radius,
-        (SceneComponentKind::BezierCurve(v), Radius) => match v.shape {
-            BezierShape::Circle { radius } => radius,
-            _ => return None,
-        },
-        (SceneComponentKind::NurbsCurve(v), Radius) => match v.shape {
-            NurbsShape::Circle { radius } => radius,
-            _ => return None,
-        },
         _ => return None,
     })
 }
+
 fn set_dimension(
     kind: &mut SceneComponentKind,
     dimension: Dimension,
@@ -366,14 +460,6 @@ fn set_dimension(
         (SceneComponentKind::ConeMesh(v), TopRadius) => v.top_radius = value,
         (SceneComponentKind::TorusMesh(v), MajorRadius) => v.major_radius = value,
         (SceneComponentKind::TorusMesh(v), MinorRadius) => v.minor_radius = value,
-        (SceneComponentKind::BezierCurve(v), Radius) => match &mut v.shape {
-            BezierShape::Circle { radius } => *radius = value,
-            _ => return Err("圆模板参数已失效".into()),
-        },
-        (SceneComponentKind::NurbsCurve(v), Radius) => match &mut v.shape {
-            NurbsShape::Circle { radius } => *radius = value,
-            _ => return Err("圆模板参数已失效".into()),
-        },
         _ => return Err("尺寸不属于当前组件".into()),
     }
     Ok(())
@@ -483,6 +569,34 @@ impl ParameterGeometry {
         drag.start = drag.solve(position)?;
         Ok(drag)
     }
+    /// 启动 Blender 风格的曲线模态变换（G/R/S/Ctrl+T/Alt+S）。
+    pub fn begin_curve_modal(
+        &self,
+        base_curve: Curve,
+        op: CurveModalOp,
+        selected: BTreeSet<CurvePointId>,
+        start_pixel: Vec2,
+    ) -> Result<CurveModalSolver, String> {
+        let pivot_local = base_curve
+            .selection_pivot(&selected)
+            .ok_or("请先选择至少一个控制点")?;
+        let start_world_hit = self.solve_view_plane(pivot_local, start_pixel)?;
+        let pivot_pixel = self
+            .project(pivot_local)
+            .map(|(p, _)| p)
+            .unwrap_or(self.size * 0.5);
+        Ok(CurveModalSolver {
+            geometry: self.clone(),
+            base_curve,
+            op,
+            selected,
+            pivot_local,
+            pivot_pixel,
+            start_pixel,
+            start_world_hit,
+            constraint: AxisConstraint::None,
+        })
+    }
     /// 仅绘制编辑辅助图形；运行 Line/Tube 由领域管线生成。
     pub fn mesh(
         &self,
@@ -490,41 +604,67 @@ impl ParameterGeometry {
         hover: Option<ParameterHandle>,
         active: Option<ParameterHandle>,
     ) -> GizmoMesh {
+        let mut selected = BTreeSet::new();
+        if let Some(id) = active.and_then(ParameterHandle::point_id) {
+            selected.insert(id);
+        }
+        self.mesh_with_selection(candidate, hover, active, &selected)
+    }
+    pub fn mesh_with_selection(
+        &self,
+        candidate: Option<&SceneComponentKind>,
+        hover: Option<ParameterHandle>,
+        active: Option<ParameterHandle>,
+        selected_points: &BTreeSet<CurvePointId>,
+    ) -> GizmoMesh {
         let component = candidate.unwrap_or(&self.original);
         let mut mesh = GizmoMesh::default();
         let handles = visible_handles(component, self.curve_controls);
-        if self.curve_controls {
-            if let SceneComponentKind::BezierCurve(curve) = component
-                && let BezierShape::Free { points, .. } = &curve.shape
-            {
-                for point in points.iter().take(cell_3d::parametric::MAX_CURVE_POINTS) {
-                    for offset in [point.handle_left, point.handle_right] {
-                        self.local_line(
-                            &mut mesh,
-                            point.position,
-                            add(point.position, offset),
-                            [0.50, 0.36, 0.11, 0.6],
-                        );
+        if self.curve_controls
+            && let SceneComponentKind::Curve(curve) = component
+        {
+            for spline in &curve.splines {
+                match spline.spline_type {
+                    SplineType::Bezier => {
+                        for point in spline
+                            .bezier_points
+                            .iter()
+                            .take(cell_3d::parametric::MAX_CURVE_POINTS)
+                        {
+                            self.local_line(
+                                &mut mesh,
+                                point.co,
+                                point.handle_left,
+                                handle_type_color(point.handle_left_type),
+                            );
+                            self.local_line(
+                                &mut mesh,
+                                point.co,
+                                point.handle_right,
+                                handle_type_color(point.handle_right_type),
+                            );
+                        }
                     }
-                }
-            }
-            if let SceneComponentKind::NurbsCurve(curve) = component
-                && let NurbsShape::Free {
-                    points,
-                    control_sequence,
-                    ..
-                } = &curve.shape
-            {
-                for pair in control_sequence
-                    .windows(2)
-                    .take(cell_3d::parametric::MAX_CURVE_POINTS)
-                {
-                    if let Some((a, b)) = points
-                        .iter()
-                        .find(|p| p.id == pair[0])
-                        .zip(points.iter().find(|p| p.id == pair[1]))
-                    {
-                        self.local_line(&mut mesh, a.position, b.position, [0.50, 0.36, 0.11, 0.6]);
+                    SplineType::Nurbs | SplineType::Poly => {
+                        let pts = &spline.points;
+                        for pair in pts.windows(2).take(cell_3d::parametric::MAX_CURVE_POINTS) {
+                            self.local_line(
+                                &mut mesh,
+                                [pair[0].co[0], pair[0].co[1], pair[0].co[2]],
+                                [pair[1].co[0], pair[1].co[1], pair[1].co[2]],
+                                [0.50, 0.36, 0.11, 0.65],
+                            );
+                        }
+                        if spline.use_cyclic_u && pts.len() >= 2 {
+                            let first = pts.first().unwrap();
+                            let last = pts.last().unwrap();
+                            self.local_line(
+                                &mut mesh,
+                                [last.co[0], last.co[1], last.co[2]],
+                                [first.co[0], first.co[1], first.co[2]],
+                                [0.50, 0.36, 0.11, 0.65],
+                            );
+                        }
                     }
                 }
             }
@@ -533,8 +673,14 @@ impl ParameterGeometry {
             let Some((pixel, _)) = self.display_pixel(h, &handles) else {
                 continue;
             };
+            let is_selected = h
+                .handle
+                .point_id()
+                .is_some_and(|id| selected_points.contains(&id));
             let color = if active == Some(h.handle) || hover == Some(h.handle) {
-                [1., 0.91, 0.64, 1.]
+                ACTIVE_COLOR
+            } else if is_selected {
+                SELECTED_COLOR
             } else {
                 COLOR
             };
@@ -558,6 +704,26 @@ impl ParameterGeometry {
             );
         }
         mesh
+    }
+    fn solve_view_plane(&self, pivot_local: V3, pixel: Vec2) -> Result<V3, String> {
+        let origin = self.unproject(pixel, 0.)?;
+        let direction =
+            normalize(sub(self.unproject(pixel, 0.5)?, origin)).ok_or("相机射线退化")?;
+        let pivot = self.relative(pivot_local);
+        let offset = sub(origin, pivot);
+        let normal = normalize(self.camera.forward).ok_or("观察方向退化")?;
+        let denominator = dot(normal, direction);
+        if denominator.abs() < 0.07 {
+            return Err("控制点编辑平面接近平行观察方向".into());
+        }
+        let t = -dot(offset, normal) / denominator;
+        if t < 0. {
+            return Err("控制点编辑平面位于相机后方".into());
+        }
+        let result = add(offset, mul(direction, t));
+        finite(result)
+            .then_some(result)
+            .ok_or("参数拖动求解失败".into())
     }
     fn local_line(&self, mesh: &mut GizmoMesh, a: V3, b: V3, color: [f32; 4]) {
         if let Some((a, b)) = self.project(a).zip(self.project(b)) {
@@ -634,6 +800,128 @@ impl ParameterGeometry {
     }
 }
 
+/// Blender 风格曲线模态变换求解器（G/R/S/Ctrl+T/Alt+S）。
+pub struct CurveModalSolver {
+    geometry: ParameterGeometry,
+    base_curve: Curve,
+    op: CurveModalOp,
+    selected: BTreeSet<CurvePointId>,
+    pivot_local: V3,
+    pivot_pixel: Vec2,
+    start_pixel: Vec2,
+    start_world_hit: V3,
+    constraint: AxisConstraint,
+}
+
+impl CurveModalSolver {
+    pub fn op(&self) -> CurveModalOp {
+        self.op
+    }
+    pub fn constraint(&self) -> AxisConstraint {
+        self.constraint
+    }
+    pub fn base_curve(&self) -> &Curve {
+        &self.base_curve
+    }
+    pub fn toggle_axis(&mut self, axis: usize) {
+        self.constraint = self.constraint.toggle_axis(axis);
+    }
+    pub fn toggle_plane(&mut self, excluded_axis: usize) {
+        self.constraint = self.constraint.toggle_plane(excluded_axis);
+    }
+    pub fn feedback(&self) -> String {
+        format!(
+            "{}{} · 左键/Enter 确认 · 右键/Esc 取消 · X/Y/Z 轴向锁定",
+            self.op.label(),
+            self.constraint.label()
+        )
+    }
+    pub fn solve(&self, pixel: Vec2) -> Result<SceneComponentKind, String> {
+        let mut next = self.base_curve.clone();
+        match self.op {
+            CurveModalOp::Grab => {
+                let hit = self.geometry.solve_view_plane(self.pivot_local, pixel)?;
+                let world_delta = sub(hit, self.start_world_hit);
+                let mut local_delta = self.geometry.inverse_linear.transform_vector(world_delta);
+                match self.constraint {
+                    AxisConstraint::None => {}
+                    AxisConstraint::Axis(a) => {
+                        for i in 0..3 {
+                            if i != a {
+                                local_delta[i] = 0.0;
+                            }
+                        }
+                    }
+                    AxisConstraint::Plane(excluded) => {
+                        local_delta[excluded] = 0.0;
+                    }
+                }
+                next.translate_points(&self.selected, local_delta);
+            }
+            CurveModalOp::Rotate => {
+                let angle = self.screen_angle_delta(pixel);
+                let axis = match self.constraint {
+                    AxisConstraint::Axis(0) => [1.0, 0.0, 0.0],
+                    AxisConstraint::Axis(1) => [0.0, 1.0, 0.0],
+                    AxisConstraint::Axis(2) => [0.0, 0.0, 1.0],
+                    _ => normalize(
+                        self.geometry
+                            .inverse_linear
+                            .transform_vector(self.geometry.camera.forward),
+                    )
+                    .unwrap_or([0.0, 0.0, 1.0]),
+                };
+                next.rotate_points(&self.selected, self.pivot_local, axis, angle);
+            }
+            CurveModalOp::Scale => {
+                let s = self.screen_scale_ratio(pixel);
+                let scale = match self.constraint {
+                    AxisConstraint::None => [s, s, s],
+                    AxisConstraint::Axis(a) => {
+                        let mut v = [1.0; 3];
+                        v[a] = s;
+                        v
+                    }
+                    AxisConstraint::Plane(excluded) => {
+                        let mut v = [s; 3];
+                        v[excluded] = 1.0;
+                        v
+                    }
+                };
+                next.scale_points(&self.selected, self.pivot_local, scale);
+            }
+            CurveModalOp::Tilt => {
+                let angle = self.screen_angle_delta(pixel);
+                next.adjust_tilt(&self.selected, angle);
+            }
+            CurveModalOp::Radius => {
+                let factor = self.screen_scale_ratio(pixel).max(0.01);
+                next.scale_radius(&self.selected, factor);
+            }
+        }
+        Ok(next.into_component())
+    }
+    fn screen_angle_delta(&self, pixel: Vec2) -> f64 {
+        let a = self.start_pixel - self.pivot_pixel;
+        let b = pixel - self.pivot_pixel;
+        let a_angle = f64::from(a.y).atan2(f64::from(a.x));
+        let b_angle = f64::from(b.y).atan2(f64::from(b.x));
+        let mut delta = b_angle - a_angle;
+        while delta > std::f64::consts::PI {
+            delta -= std::f64::consts::TAU;
+        }
+        while delta < -std::f64::consts::PI {
+            delta += std::f64::consts::TAU;
+        }
+        delta
+    }
+    fn screen_scale_ratio(&self, pixel: Vec2) -> f64 {
+        let start_dist = f64::from((self.start_pixel - self.pivot_pixel).length()).max(16.0);
+        let current_dist = f64::from((pixel - self.pivot_pixel).length());
+        (current_dist / start_dist).clamp(0.01, 100.0)
+    }
+}
+
 /// 一次参数手柄拖动的冻结几何、目标和起点，仅求局部候选位置。
 pub struct ParameterDrag {
     geometry: ParameterGeometry,
@@ -675,16 +963,7 @@ impl ParameterDrag {
                 (dot(offset, axis) - cosine * dot(offset, direction)) / sine2,
             )
         } else {
-            let normal = normalize(g.camera.forward).ok_or("观察方向退化")?;
-            let denominator = dot(normal, direction);
-            if denominator.abs() < 0.07 {
-                return Err("控制点编辑平面接近平行观察方向".into());
-            }
-            let t = -dot(offset, normal) / denominator;
-            if t < 0. {
-                return Err("控制点编辑平面位于相机后方".into());
-            }
-            add(offset, mul(direction, t))
+            return g.solve_view_plane(self.target.position, pixel);
         };
         finite(result)
             .then_some(result)
@@ -824,7 +1103,7 @@ fn line(mesh: &mut GizmoMesh, a: Vec2, b: Vec2, color: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cell_3d::parametric::{BezierHandleMode, CurvePreset, ParametricMeshKind};
+    use cell_3d::parametric::{CurvePreset, HandleType, ParametricMeshKind};
     use cell_id::SystemIdGenerator;
     use render::three_d::{OrbitCamera, StandardView};
 
@@ -833,6 +1112,7 @@ mod tests {
         camera.set_standard_view(StandardView::Front);
         camera.camera(size).unwrap()
     }
+
     #[test]
     fn all_eight_meshes_expose_size_handles_and_preserve_non_size_parameters() {
         for kind in ParametricMeshKind::ALL {
@@ -866,6 +1146,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn hundred_updates_only_change_candidate_confirm_yields_once_and_cancel_yields_nothing() {
         let original = ParametricMeshKind::Plane.default_mesh().into_component();
@@ -924,98 +1205,86 @@ mod tests {
                 .is_none()
         );
     }
+
     #[test]
-    fn bezier_anchor_moves_offsets_together_and_mirrored_tangent_uses_domain_solver() {
+    fn bezier_anchor_moves_handles_together_and_aligned_tangent_keeps_collinearity() {
         let mut original = CurvePreset::BezierCurve
             .default_curve(&mut SystemIdGenerator)
             .into_component();
-        let SceneComponentKind::BezierCurve(curve) = &mut original else {
+        let SceneComponentKind::Curve(curve) = &mut original else {
             unreachable!()
         };
-        let BezierShape::Free { points, .. } = &mut curve.shape else {
-            unreachable!()
-        };
-        points[0]
-            .set_handle_mode(BezierHandleMode::Mirrored, HandleSide::Right)
-            .unwrap();
-        let point = points[0].clone();
-        let translated = add(point.position, [0., 1., 0.]);
+        let point = curve.splines[0].bezier_points[0].clone();
+        assert_eq!(point.handle_left_type, HandleType::Aligned);
+        assert_eq!(point.handle_right_type, HandleType::Aligned);
+
+        let translated = add(point.co, [0., 1., 0.]);
         let candidate = candidate_at(
             &original,
             ParameterHandle::BezierAnchor(point.id),
             translated,
         )
         .unwrap();
-        let SceneComponentKind::BezierCurve(curve) = candidate else {
+        let SceneComponentKind::Curve(next) = candidate else {
             unreachable!()
         };
-        let BezierShape::Free { points, .. } = curve.shape else {
-            unreachable!()
-        };
-        assert_eq!(points[0].id, point.id);
-        assert_eq!(points[0].position, translated);
-        assert_eq!(points[0].handle_left, point.handle_left);
-        assert_eq!(points[0].handle_right, point.handle_right);
+        let moved = &next.splines[0].bezier_points[0];
+        assert_eq!(moved.id, point.id);
+        assert_eq!(moved.co, translated);
+        assert!(norm(sub(moved.handle_left, add(point.handle_left, [0., 1., 0.]))) < 1e-12);
+        assert!(norm(sub(moved.handle_right, add(point.handle_right, [0., 1., 0.]))) < 1e-12);
+
+        let new_right = add(point.co, [0., 1., 2.]);
         let candidate = candidate_at(
             &original,
             ParameterHandle::BezierTangent(point.id, HandleSide::Right),
-            add(point.position, [0., 1., 2.]),
+            new_right,
         )
         .unwrap();
-        let SceneComponentKind::BezierCurve(curve) = candidate else {
+        let SceneComponentKind::Curve(next) = candidate else {
             unreachable!()
         };
-        let BezierShape::Free { points, .. } = curve.shape else {
-            unreachable!()
-        };
-        assert_eq!(points[0].handle_right, [0., 1., 2.]);
-        assert_eq!(points[0].handle_left, [0., -1., -2.]);
+        let updated = &next.splines[0].bezier_points[0];
+        assert!(norm(sub(updated.handle_right, new_right)) < 1e-12);
+        let right_dir = normalize(sub(updated.handle_right, updated.co)).unwrap();
+        let left_dir = normalize(sub(updated.handle_left, updated.co)).unwrap();
+        assert!((dot(right_dir, left_dir) + 1.0).abs() < 1e-6);
     }
+
     #[test]
-    fn nurbs_edit_preserves_ids_weights_knots_and_shared_closed_endpoint() {
-        let original = CurvePreset::NurbsCircle
-            .default_curve(&mut SystemIdGenerator)
-            .make_editable(&mut SystemIdGenerator)
-            .unwrap()
-            .into_component();
-        let SceneComponentKind::NurbsCurve(curve) = &original else {
-            unreachable!()
-        };
-        let NurbsShape::Free {
-            points,
-            control_sequence,
-            knots,
-            ..
-        } = &curve.shape
-        else {
-            unreachable!()
-        };
-        let first = points[0].clone();
-        assert_eq!(control_sequence.first(), control_sequence.last());
-        let candidate = candidate_at(
-            &original,
-            ParameterHandle::NurbsPoint(first.id),
-            [1.5, 0.5, 0.],
-        )
-        .unwrap();
-        let SceneComponentKind::NurbsCurve(next) = candidate else {
-            unreachable!()
-        };
-        let NurbsShape::Free {
-            points: next_points,
-            control_sequence: next_sequence,
-            knots: next_knots,
-            ..
-        } = next.shape
-        else {
-            unreachable!()
-        };
-        assert_eq!(next_sequence, *control_sequence);
-        assert_eq!(next_knots, *knots);
-        assert_eq!(next_points[0].id, first.id);
-        assert_eq!(next_points[0].weight, first.weight);
-        assert_eq!(next_points[0].position, [1.5, 0.5, 0.]);
+    fn nurbs_and_path_edits_preserve_ids_weights_and_cyclic_flags() {
+        for preset in [CurvePreset::NurbsCircle, CurvePreset::Path] {
+            let original = preset
+                .default_curve(&mut SystemIdGenerator)
+                .into_component();
+            let SceneComponentKind::Curve(curve) = &original else {
+                unreachable!()
+            };
+            let first = curve.splines[0].points[0].clone();
+            let cyclic = curve.splines[0].use_cyclic_u;
+            let candidate = candidate_at(
+                &original,
+                ParameterHandle::NurbsPoint(first.id),
+                [1.5, 0.5, 0.],
+            )
+            .unwrap();
+            let SceneComponentKind::Curve(next) = candidate else {
+                unreachable!()
+            };
+            assert_eq!(next.splines[0].use_cyclic_u, cyclic);
+            assert_eq!(next.splines[0].points[0].id, first.id);
+            assert_eq!(next.splines[0].points[0].co[3], first.co[3]);
+            assert_eq!(
+                [
+                    next.splines[0].points[0].co[0],
+                    next.splines[0].points[0].co[1],
+                    next.splines[0].points[0].co[2],
+                ],
+                [1.5, 0.5, 0.]
+            );
+        }
     }
+
     #[test]
     fn projected_drag_respects_negative_nonuniform_affine_scale() {
         let original = ParametricMeshKind::Cube.default_mesh().into_component();
@@ -1038,6 +1307,7 @@ mod tests {
                 .is_empty()
         );
     }
+
     #[test]
     fn degenerate_transforms_and_invalid_dimensions_fail_without_replacing_draft() {
         let original = ParametricMeshKind::Torus.default_mesh().into_component();
@@ -1083,20 +1353,19 @@ mod tests {
             .is_err()
         );
     }
+
     #[test]
     fn zero_bezier_tangents_remain_selectable_separately_from_anchor() {
         let mut original = CurvePreset::BezierCurve
             .default_curve(&mut SystemIdGenerator)
             .into_component();
-        let SceneComponentKind::BezierCurve(curve) = &mut original else {
+        let SceneComponentKind::Curve(curve) = &mut original else {
             unreachable!()
         };
-        let BezierShape::Free { points, .. } = &mut curve.shape else {
-            unreachable!()
-        };
-        let id = points[0].id;
-        points[0].handle_left = [0.; 3];
-        points[0].handle_right = [0.; 3];
+        let p0 = &mut curve.splines[0].bezier_points[0];
+        let id = p0.id;
+        p0.handle_left = p0.co;
+        p0.handle_right = p0.co;
         let size = Vec2::new(800., 600.);
         let geometry = ParameterGeometry::new(&original, Affine3d::IDENTITY, camera(size), size)
             .unwrap()
@@ -1128,21 +1397,22 @@ mod tests {
     }
 
     #[test]
-    fn object_mode_hides_free_curve_control_handles_but_preserves_mesh_and_circle_sizes() {
+    fn object_mode_hides_all_five_curve_presets_control_handles_until_edit_mode() {
         let size = Vec2::new(800., 600.);
-        for preset in [CurvePreset::BezierCurve, CurvePreset::NurbsCurve] {
+        for preset in CurvePreset::ALL {
             let original = preset
                 .default_curve(&mut SystemIdGenerator)
                 .into_component();
             let handle = local_handles(&original)[0].handle;
             let object =
                 ParameterGeometry::new(&original, Affine3d::IDENTITY, camera(size), size).unwrap();
+            assert!(object.supports_curve_controls());
             assert!(object.handles().is_empty());
             assert!(object.handle_pixel(handle).is_none());
             assert!(object.mesh(None, None, None).vertices.is_empty());
             let edit = object.clone().with_curve_controls(true);
             let point = edit.handle_pixel(handle).unwrap();
-            assert_eq!(edit.hit(point), Some(handle));
+            assert!(edit.hit(point).is_some());
             assert!(!edit.mesh(None, None, None).vertices.is_empty());
             assert!(edit.with_curve_controls(false).hit(point).is_none());
             assert_eq!(object.original, original);
@@ -1151,19 +1421,31 @@ mod tests {
         let geometry =
             ParameterGeometry::new(&mesh, Affine3d::IDENTITY, camera(size), size).unwrap();
         assert!(!geometry.handles().is_empty());
-        for preset in [CurvePreset::BezierCircle, CurvePreset::NurbsCircle] {
-            let curve = preset
-                .default_curve(&mut SystemIdGenerator)
-                .into_component();
-            let geometry =
-                ParameterGeometry::new(&curve, Affine3d::IDENTITY, camera(size), size).unwrap();
-            assert_eq!(geometry.handles().len(), 1);
-            assert!(!geometry.supports_curve_controls());
-            assert!(
-                geometry
-                    .handle_pixel(ParameterHandle::Dimension(Dimension::Radius))
-                    .is_some()
-            );
-        }
+    }
+
+    #[test]
+    fn curve_modal_grab_with_axis_lock_moves_only_selected_axis() {
+        let curve = CurvePreset::Path.default_curve(&mut SystemIdGenerator);
+        let original = curve.clone().into_component();
+        let p0 = curve.splines[0].points[0].id;
+        let selected: BTreeSet<_> = [p0].into_iter().collect();
+        let size = Vec2::new(800., 600.);
+        let geometry = ParameterGeometry::new(&original, Affine3d::IDENTITY, camera(size), size)
+            .unwrap()
+            .with_curve_controls(true);
+        let start = geometry
+            .handle_pixel(ParameterHandle::NurbsPoint(p0))
+            .unwrap();
+        let mut solver = geometry
+            .begin_curve_modal(curve.clone(), CurveModalOp::Grab, selected, start)
+            .unwrap();
+        solver.toggle_axis(0);
+        let candidate = solver.solve(start + Vec2::new(40., -30.)).unwrap();
+        let SceneComponentKind::Curve(moved) = candidate else {
+            unreachable!()
+        };
+        assert!((moved.splines[0].points[0].co[0] - curve.splines[0].points[0].co[0]).abs() > 0.05);
+        assert!((moved.splines[0].points[0].co[1] - curve.splines[0].points[0].co[1]).abs() < 1e-6);
+        assert!((moved.splines[0].points[0].co[2] - curve.splines[0].points[0].co[2]).abs() < 1e-6);
     }
 }

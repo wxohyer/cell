@@ -516,19 +516,6 @@ impl CellEditor {
                 },
                 "移除组件",
             )),
-            ParameterIntent::MakeCurveEditable => Some((
-                SceneEditRequest::MakeCurveEditable {
-                    component: action.component,
-                },
-                "曲线转为可编辑控制点",
-            )),
-            ParameterIntent::SetCurveClosed(closed) => Some((
-                SceneEditRequest::SetCurveClosed {
-                    component: action.component,
-                    closed,
-                },
-                "修改曲线闭合",
-            )),
             _ => None,
         };
         if let Some((request, label)) = discrete {
@@ -811,9 +798,6 @@ fn apply_intent(kind: &mut SceneComponentKind, intent: ParameterIntent) -> Resul
         },
         ParameterIntent::SetMainCamera => return Err("主相机操作不属于参数草稿".into()),
         ParameterIntent::ViewCamera => return Err("观察相机操作不属于参数草稿".into()),
-        ParameterIntent::MakeCurveEditable | ParameterIntent::SetCurveClosed(_) => {
-            return Err("曲线结构操作不属于参数草稿".into());
-        }
         ParameterIntent::SelectCurveControlPoint(_) => return Err("控制点选择属于视图状态".into()),
         ParameterIntent::EditCurveControls(_) => return Err("控制点编辑模式属于视图状态".into()),
     }

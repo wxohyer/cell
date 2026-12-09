@@ -149,31 +149,7 @@ impl SceneProjectAdapter {
                         )
                     })
                     .collect();
-                match &mut curve {
-                    cell_3d::parametric::ParametricCurve::Bezier(v) => {
-                        if let cell_3d::parametric::BezierShape::Free { points, .. } = &mut v.shape
-                        {
-                            for point in points {
-                                point.id = remap[&point.id];
-                            }
-                        }
-                    }
-                    cell_3d::parametric::ParametricCurve::Nurbs(v) => {
-                        if let cell_3d::parametric::NurbsShape::Free {
-                            points,
-                            control_sequence,
-                            ..
-                        } = &mut v.shape
-                        {
-                            for point in points {
-                                point.id = remap[&point.id];
-                            }
-                            for id in control_sequence {
-                                *id = remap[id];
-                            }
-                        }
-                    }
-                }
+                curve.remap_point_ids_with(&remap);
                 component.kind = curve.into_component();
             }
             match &mut component.kind {
@@ -529,20 +505,8 @@ impl SceneProjectAdapter {
                             "scene.parametric_mesh_set" => {
                                 node.kind.as_str().starts_with("scene.component.mesh.")
                             }
-                            "scene.curve_closed_set" => {
-                                node.kind.as_str().starts_with("scene.component.curve.")
-                                    && node.properties.get(&name("scene.curve_mode")).is_some_and(
-                                        |p| p.value == SemanticValue::Text("free".into()),
-                                    )
-                            }
                             "scene.curve_set" => {
                                 node.kind.as_str().starts_with("scene.component.curve.")
-                            }
-                            "scene.curve_make_editable" => {
-                                node.kind.as_str().starts_with("scene.component.curve.")
-                                    && node.properties.get(&name("scene.curve_mode")).is_some_and(
-                                        |p| p.value == SemanticValue::Text("circle".into()),
-                                    )
                             }
                             "scene.light_create" => true,
                             "scene.area_light_create" | "scene.camera_create" | "scene.controlled_camera_create" => true,

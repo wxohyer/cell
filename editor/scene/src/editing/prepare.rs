@@ -542,36 +542,6 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
                 )]),
             )
         }
-        SceneEditRequest::SetCurveClosed { component, closed } => {
-            let owner = scene
-                .component(component)
-                .ok_or_else(|| error(Code::InvalidTarget, "missing Curve component"))?;
-            let current = cell_3d::parametric::ParametricCurve::from_component(&owner.kind)
-                .ok_or_else(|| error(Code::InvalidTarget, "target is not a Curve"))?;
-            if current.is_closed() == closed {
-                return Ok(None);
-            }
-            (
-                component_ref(target.scene, owner.entity, component),
-                "scene.curve_closed_set",
-                BTreeMap::from([(semantic_name("scene.closed"), SemanticValue::Bool(closed))]),
-            )
-        }
-        SceneEditRequest::MakeCurveEditable { component } => {
-            let owner = scene
-                .component(component)
-                .ok_or_else(|| error(Code::InvalidTarget, "missing Curve component"))?;
-            let current = cell_3d::parametric::ParametricCurve::from_component(&owner.kind)
-                .ok_or_else(|| error(Code::InvalidTarget, "target is not a Curve"))?;
-            if !crate::parametric_editing::is_circle(&current) {
-                return Ok(None);
-            }
-            (
-                component_ref(target.scene, owner.entity, component),
-                "scene.curve_make_editable",
-                BTreeMap::new(),
-            )
-        }
         SceneEditRequest::AddCamera { entity, camera } => {
             require_entity(&scene, entity)?;
             camera

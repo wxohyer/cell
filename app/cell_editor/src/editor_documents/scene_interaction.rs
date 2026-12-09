@@ -245,6 +245,161 @@ impl EditorDocuments {
             preview.orbit.cancel_pan_inertia();
         }
     }
+    pub fn set_scene_shift_down(&mut self, shift: bool) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
+        {
+            preview.interaction.set_shift_down(shift);
+        }
+    }
+    pub fn toggle_scene_curve_edit_mode(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.toggle_curve_edit_mode()
+            })
+    }
+    pub fn scene_curve_modal_active(&self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.surface.scene())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.curve_modal_active()
+            })
+    }
+    pub fn scene_curve_select_all(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.select_all_curve_points()
+            })
+    }
+    pub fn scene_curve_deselect_all(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.deselect_all_curve_points()
+            })
+    }
+    pub fn scene_curve_invert_selection(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.invert_curve_point_selection()
+            })
+    }
+    pub fn scene_curve_select_linked(&mut self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.select_linked_curve_spline()
+            })
+    }
+    pub fn begin_scene_curve_modal(
+        &mut self,
+        op: scene_editor_frontend::parametric_gizmo::CurveModalOp,
+        pointer_pos: Option<Vec2>,
+    ) -> Result<(), String> {
+        let Some(SceneDocumentView { preview, .. }) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+        else {
+            return Err("当前没有活动场景视图".into());
+        };
+        preview.interaction.begin_curve_modal(op, pointer_pos)
+    }
+    pub fn scene_curve_modal_toggle_axis(&mut self, axis: usize) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.curve_modal_toggle_axis(axis)
+            })
+    }
+    pub fn scene_curve_modal_toggle_plane(&mut self, excluded_axis: usize) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())
+            .is_some_and(|SceneDocumentView { preview, .. }| {
+                preview.interaction.curve_modal_toggle_plane(excluded_axis)
+            })
+    }
+    pub fn confirm_scene_curve_modal(
+        &mut self,
+        controller: &mut ProjectController,
+    ) -> Option<ProjectControllerOutcome> {
+        let SceneDocumentView { preview, .. } = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())?;
+        if !preview.interaction.confirm_curve_modal() {
+            return None;
+        }
+        Self::flush_parameter_commit(preview, controller, "编辑曲线控制点")
+    }
+    pub fn apply_scene_curve_edit_op(
+        &mut self,
+        op: scene_editor_frontend::scene_create_menu::CurveEditOp,
+        pointer_pos: Option<Vec2>,
+        controller: &mut ProjectController,
+    ) -> Option<ProjectControllerOutcome> {
+        let SceneDocumentView { preview, .. } = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            .and_then(|record| record.surface.scene_mut())?;
+        match preview.interaction.apply_curve_edit_op(op, pointer_pos) {
+            Ok(true) => Self::flush_parameter_commit(preview, controller, "编辑曲线")
+                .or_else(|| Some(ProjectControllerOutcome::default())),
+            Ok(false) => None,
+            Err(error) => Some(crate::scene_ui::status(error)),
+        }
+    }
+    fn flush_parameter_commit(
+        preview: &mut scene_editor_frontend::scene_preview::ScenePreview,
+        controller: &mut ProjectController,
+        label: &'static str,
+    ) -> Option<ProjectControllerOutcome> {
+        let (lease, component, kind) = preview.interaction.take_parameter_commit()?;
+        if preview.interaction.owner != Some(lease) {
+            preview.interaction.reject_submission();
+            return Some(crate::scene_ui::status("参数手柄目标已变化，修改未提交"));
+        }
+        let request =
+            if let Some(mesh) = cell_3d::parametric::ParametricMesh::from_component(&kind) {
+                scene_editor::SceneEditRequest::SetParametricMesh { component, mesh }
+            } else if let Some(curve) = cell_3d::parametric::ParametricCurve::from_component(&kind)
+            {
+                scene_editor::SceneEditRequest::SetCurve { component, curve }
+            } else {
+                preview.interaction.reject_submission();
+                return Some(crate::scene_ui::status("此组件没有参数手柄"));
+            };
+        let outcome = controller.scene_submit_edit(request, label, false);
+        if outcome.error_code.is_some() || !controller.has_pending_operation() {
+            preview.interaction.reject_submission();
+        }
+        Some(outcome)
+    }
     pub fn select_scene_curve_control_point(
         &mut self,
         selected: Option<(

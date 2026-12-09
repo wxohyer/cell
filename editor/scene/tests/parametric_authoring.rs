@@ -22,7 +22,7 @@ use scene_editor::{
 };
 
 use cell_3d::parametric::{
-    BezierShape, CurvePreset, ParametricCurve, ParametricMesh, ParametricMeshKind,
+    CurvePreset, ParametricCurve, ParametricMesh, ParametricMeshKind, SplineType,
 };
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -217,18 +217,24 @@ fn twelve_presets_command_history_copy_and_saved_reopen() {
             2,
             "generators must not create hidden Model assets"
         );
-        assert_eq!(all.entities.len(), 12);
-        assert_eq!(all.components.len(), 24);
+        assert_eq!(all.entities.len(), 13);
+        assert_eq!(all.components.len(), 26);
         let names: std::collections::BTreeSet<_> =
             all.entities.values().map(|v| v.name.clone()).collect();
-        assert_eq!(names.len(), 12);
-        let bezier=all.components.values().find(|v|matches!(&v.kind,SceneComponentKind::BezierCurve(v) if matches!(v.shape,BezierShape::Circle{..}))).unwrap();
+        assert_eq!(names.len(), 13);
+        let bezier = all
+            .components
+            .values()
+            .find(|v| {
+                matches!(
+                    &v.kind,
+                    SceneComponentKind::Curve(c) if c.splines[0].spline_type == SplineType::Bezier && c.splines[0].use_cyclic_u
+                )
+            })
+            .unwrap();
         let component = bezier.id;
-        f.apply(SceneEditRequest::MakeCurveEditable { component })
-            .await;
-        let free = f.document().await;
         let curve =
-            ParametricCurve::from_component(&free.component(component).unwrap().kind).unwrap();
+            ParametricCurve::from_component(&all.component(component).unwrap().kind).unwrap();
         assert_eq!(curve.point_ids().len(), 4);
         let original_ids = curve.point_ids();
         let cloned = f
@@ -251,11 +257,9 @@ fn twelve_presets_command_history_copy_and_saved_reopen() {
                 .all(|id| !original_ids.contains(id))
         );
         execute(&f.session, ProjectCommand::Undo);
-        assert_eq!(f.document().await, free);
-        execute(&f.session, ProjectCommand::Undo);
         assert_eq!(f.document().await, all);
         execute(&f.session, ProjectCommand::Redo);
-        assert_eq!(f.document().await, free);
+        assert_eq!(f.document().await, copied);
         f.apply(SceneEditRequest::Save {
             message: "parametric persistence".into(),
         })
@@ -367,31 +371,27 @@ fn illegal_type_identity_stale_and_noop_reject_without_transaction() {
                 ParametricCurve::from_component(&scene.component(*id).unwrap().kind).is_some()
             })
             .unwrap();
-        f.apply(SceneEditRequest::MakeCurveEditable { component })
-            .await;
-        let scene = f.document().await;
-        let curve =
+        let mut curve =
             ParametricCurve::from_component(&scene.component(component).unwrap().kind).unwrap();
-        let original = curve.point_ids();
-        assert_eq!(original.len(), 8);
-        f.apply(SceneEditRequest::SetCurveClosed {
+        assert_eq!(curve.point_ids().len(), 8);
+        curve.toggle_cyclic(&Default::default());
+        f.apply(SceneEditRequest::SetCurve {
             component,
-            closed: false,
+            curve: curve.clone(),
         })
         .await;
         let scene = f.document().await;
         let unclosed =
             ParametricCurve::from_component(&scene.component(component).unwrap().kind).unwrap();
-        assert_eq!(unclosed.point_ids().len(), 9);
-        assert!(original.iter().all(|id| unclosed.point_ids().contains(id)));
-        let mut foreign = unclosed;
-        foreign.remap_point_ids(&mut f.ids);
+        assert!(!unclosed.is_closed());
+        let mut invalid_curve = unclosed;
+        invalid_curve.splines[0].points[0].co[3] = 0.0;
         assert!(
             f.prepare_at(
                 f.target(),
                 SceneEditRequest::SetCurve {
                     component,
-                    curve: foreign
+                    curve: invalid_curve
                 },
                 OperationContext::default()
             )
@@ -507,7 +507,7 @@ fn prefab_presets_and_exact_component_owner_use_same_commands() {
         let after: cell_3d::document::PrefabDocument =
             serde_json::from_slice(&author(&f.session, f.prefab).await.document.bytes).unwrap();
         assert_eq!(after.scene.roots, vec![root]);
-        assert_eq!(after.scene.entities.len(), 13);
+        assert_eq!(after.scene.entities.len(), 14);
     });
 }
 #[test]
@@ -634,10 +634,7 @@ fn resource_copy_remaps_closed_curve_alias_and_pinned_surface_in_one_identity_ma
     let new_revision = ids.generate();
     let mut scene = SceneDocument::new("copy curve");
     let entity = scene.create_entity(&mut ids, None, "NURBS circle").unwrap();
-    let mut curve = CurvePreset::NurbsCircle
-        .default_curve(&mut ids)
-        .make_editable(&mut ids)
-        .unwrap();
+    let mut curve = CurvePreset::NurbsCircle.default_curve(&mut ids);
     curve.surface_mut().material = Some(cell_3d::asset::AssetRef {
         asset: material,
         revision: Some(revision),
@@ -692,25 +689,9 @@ fn resource_copy_remaps_closed_curve_alias_and_pinned_surface_in_one_identity_ma
             .all(|id| !original_ids.contains(id))
     );
     assert_eq!(curve.point_ids().len(), 8);
-    let ParametricCurve::Nurbs(curve) = curve else {
-        panic!("family preserved")
-    };
-    let cell_3d::parametric::NurbsShape::Free {
-        points,
-        control_sequence,
-        ..
-    } = curve.shape
-    else {
-        panic!("mode preserved")
-    };
-    assert_eq!(points.len(), 8);
-    assert_eq!(control_sequence.len(), 9);
-    assert_eq!(control_sequence.first(), control_sequence.last());
-    assert!(
-        control_sequence
-            .iter()
-            .all(|id| points.iter().any(|p| p.id == *id))
-    );
+    assert_eq!(curve.splines[0].spline_type, SplineType::Nurbs);
+    assert!(curve.splines[0].use_cyclic_u);
+    assert_eq!(curve.splines[0].points.len(), 8);
 }
 
 #[test]

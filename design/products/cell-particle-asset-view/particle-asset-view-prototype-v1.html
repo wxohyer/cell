@@ -1,0 +1,1948 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cell Editor · 粒子资源编辑浏览器 (AssetView UI 原型 v1)</title>
+<style>
+  :root {
+    --bg-app: #111317;
+    --bg-titlebar: #16191f;
+    --bg-panel: #191c22;
+    --bg-surface: #20242c;
+    --bg-surface-hover: #282d37;
+    --bg-input: #14171c;
+    --bg-selected: rgba(77, 142, 255, 0.18);
+    --border-subtle: #272c35;
+    --border-strong: #353c49;
+    --text-primary: #e6eaf2;
+    --text-secondary: #98a2b3;
+    --text-muted: #667085;
+    --accent: #4d8eff;
+    --accent-hover: #6aa2ff;
+    --accent-dim: rgba(77, 142, 255, 0.14);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --emitter-col: #38bdf8;
+    --path-col: #34d399;
+    --anchor-col: #fbbf24;
+    --surface-col: #c084fc;
+    --volume-col: #fb923c;
+    --resource-col: #94a3b8;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", sans-serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg-app); color: var(--text-primary);
+    font-family: var(--font-sans); font-size: 12px; line-height: 1.4;
+    user-select: none; -webkit-font-smoothing: antialiased;
+  }
+
+  /* Shell Layout */
+  .shell {
+    display: grid;
+    grid-template-rows: 38px 1fr 26px;
+    width: 100vw; height: 100vh;
+  }
+
+  /* Titlebar */
+  .titlebar {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--bg-titlebar); border-bottom: 1px solid var(--border-subtle);
+    padding: 0 12px; gap: 12px;
+  }
+  .titlebar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .traffic { display: flex; gap: 6px; margin-right: 4px; }
+  .traffic span { width: 10px; height: 10px; border-radius: 50%; background: #303642; display: block; }
+  .brand { font-weight: 600; color: var(--text-secondary); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
+  .tabs { display: flex; align-items: center; gap: 2px; height: 38px; }
+  .tab {
+    height: 30px; padding: 0 11px; border-radius: var(--radius-sm);
+    display: flex; align-items: center; gap: 7px; cursor: pointer;
+    color: var(--text-secondary); border: 1px solid transparent;
+    transition: background 0.12s, color 0.12s;
+  }
+  .tab:hover { background: var(--bg-surface); color: var(--text-primary); }
+  .tab.active {
+    background: var(--bg-surface); color: var(--text-primary);
+    border-color: var(--border-subtle);
+  }
+  .tab-badge {
+    font-size: 10px; padding: 1px 5px; border-radius: 3px;
+    background: rgba(56, 189, 248, 0.15); color: var(--emitter-col);
+    font-family: var(--font-mono);
+  }
+  .tab-badge.fire { background: rgba(251, 146, 60, 0.16); color: var(--volume-col); }
+  .dirty-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    display: none;
+  }
+  .tab.dirty .dirty-dot { display: inline-block; }
+
+  .segmented {
+    display: inline-flex; background: var(--bg-input); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md); padding: 2px; gap: 2px;
+  }
+  .seg-btn {
+    padding: 3px 10px; border-radius: 4px; border: none; background: transparent;
+    color: var(--text-secondary); font-size: 11px; cursor: pointer;
+    transition: all 0.12s;
+  }
+  .seg-btn:hover { color: var(--text-primary); }
+  .seg-btn.active { background: var(--bg-surface-hover); color: var(--text-primary); font-weight: 500; }
+
+  .titlebar-right { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    font-size: 11px; color: var(--text-secondary); background: var(--bg-surface);
+    border: 1px solid var(--border-subtle); border-radius: 99px;
+    padding: 2px 9px; display: flex; align-items: center; gap: 6px;
+  }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+
+  /* Workspace 3-Column */
+  .workspace {
+    display: grid;
+    grid-template-columns: 256px 1fr 324px;
+    min-height: 0; overflow: hidden;
+  }
+
+  /* Left Sidebar: effect-hierarchy */
+  .sidebar {
+    background: var(--bg-panel); border-right: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .panel-header {
+    height: 34px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+  }
+  .panel-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); letter-spacing: 0.03em; text-transform: uppercase; }
+  .icon-btn {
+    width: 22px; height: 22px; border-radius: var(--radius-sm);
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    font-size: 12px;
+  }
+  .icon-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+  .icon-btn.active { background: var(--accent-dim); color: var(--accent); border-color: rgba(77, 142, 255, 0.35); }
+  .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  .search-wrap { padding: 8px; border-bottom: 1px solid var(--border-subtle); display: flex; gap: 6px; }
+  .search-input {
+    flex: 1; height: 26px; background: var(--bg-input); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm); padding: 0 8px; color: var(--text-primary);
+    font-size: 11px; outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+
+  .tree { flex: 1; overflow-y: auto; padding: 6px 4px; }
+  .tree-group-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 8px 4px; color: var(--text-muted); font-size: 10px;
+    font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    margin-top: 4px;
+  }
+  .tree-group-header:first-child { margin-top: 0; }
+  .tree-group-right { display: flex; align-items: center; gap: 6px; }
+  .count-chip { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+  .mini-add {
+    border: none; background: transparent; color: var(--text-muted); cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 0 3px; border-radius: 3px;
+  }
+  .mini-add:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+
+  .tree-item {
+    display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 8px;
+    border-radius: var(--radius-sm); cursor: pointer; color: var(--text-secondary);
+    position: relative;
+  }
+  .tree-item:hover { background: var(--bg-surface); color: var(--text-primary); }
+  .tree-item.selected { background: var(--bg-selected); color: var(--text-primary); }
+  .tree-item.hidden-layer { opacity: 0.48; }
+  .node-dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
+  .node-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .node-meta { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+  .eye-btn {
+    border: none; background: transparent; color: var(--text-muted); cursor: pointer;
+    font-size: 11px; padding: 2px 4px; border-radius: 3px; opacity: 0.7;
+  }
+  .tree-item:hover .eye-btn, .tree-item.hidden-layer .eye-btn { opacity: 1; }
+  .eye-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+
+  .sidebar-footer {
+    border-top: 1px solid var(--border-subtle); padding: 8px 10px;
+    font-size: 11px; color: var(--text-muted); display: flex; flex-direction: column; gap: 5px;
+  }
+  .budget-row { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; }
+  .budget-bar { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; }
+  .budget-fill { height: 100%; background: var(--accent); transition: width 0.2s, background 0.2s; }
+  .budget-fill.warn { background: var(--warn); }
+  .budget-fill.err { background: var(--err); }
+
+  /* Center Viewport + Timeline */
+  .center-col {
+    display: grid; grid-template-rows: 1fr 142px;
+    min-height: 0; min-width: 0; background: #0d0f13;
+  }
+  .center-col.fire-mode { grid-template-rows: 1fr 44px; }
+
+  .viewport-wrap { position: relative; overflow: hidden; min-height: 0; }
+  #viewport-canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  #viewport-canvas:active { cursor: grabbing; }
+
+  .vp-overlay-top {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none;
+  }
+  .vp-toolbar {
+    pointer-events: auto; display: flex; align-items: center; gap: 4px;
+    background: rgba(25, 28, 34, 0.86); backdrop-filter: blur(8px);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+    padding: 3px 5px;
+  }
+  .vp-btn {
+    border: none; background: transparent; color: var(--text-secondary);
+    padding: 4px 8px; border-radius: 4px; font-size: 11px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .vp-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+  .vp-btn.active { background: var(--accent-dim); color: var(--accent); }
+  .vp-sep { width: 1px; height: 14px; background: var(--border-subtle); margin: 0 2px; }
+
+  .vp-hud {
+    pointer-events: none;
+    background: rgba(17, 19, 23, 0.72); backdrop-filter: blur(6px);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+    padding: 6px 10px; font-family: var(--font-mono); font-size: 10px;
+    color: var(--text-secondary); display: flex; gap: 12px;
+  }
+  .vp-hud strong { color: var(--text-primary); font-weight: 600; }
+
+  .vp-hint {
+    position: absolute; bottom: 8px; left: 10px; pointer-events: none;
+    font-size: 10px; color: var(--text-muted);
+    background: rgba(17, 19, 23, 0.65); padding: 2px 7px; border-radius: 4px;
+  }
+
+  /* Multi-Track Timeline */
+  .timeline {
+    background: var(--bg-panel); border-top: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .tl-controls {
+    height: 34px; padding: 0 10px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  }
+  .tl-left, .tl-right { display: flex; align-items: center; gap: 6px; }
+  .btn-sm {
+    height: 24px; padding: 0 9px; border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle); background: var(--bg-surface);
+    color: var(--text-primary); font-size: 11px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn-sm:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+  .btn-sm.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  .btn-sm.primary:hover { background: var(--accent-hover); }
+  .btn-sm:disabled { opacity: 0.4; cursor: not-allowed; }
+  .time-readout {
+    font-family: var(--font-mono); font-size: 11px; color: var(--text-primary);
+    background: var(--bg-input); border: 1px solid var(--border-subtle);
+    padding: 2px 8px; border-radius: var(--radius-sm); min-width: 158px; text-align: center;
+  }
+  select.compact {
+    height: 24px; background: var(--bg-input); border: 1px solid var(--border-subtle);
+    color: var(--text-primary); border-radius: var(--radius-sm); padding: 0 6px;
+    font-size: 11px; outline: none;
+  }
+  label.check-inline { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+
+  .tl-tracks-wrap {
+    flex: 1; display: grid; grid-template-columns: 120px 1fr; overflow-y: auto; position: relative;
+  }
+  .tl-labels { border-right: 1px solid var(--border-subtle); background: var(--bg-titlebar); }
+  .tl-label-row {
+    height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--text-secondary); border-bottom: 1px solid rgba(39, 44, 53, 0.5);
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tl-label-row.selected { background: var(--bg-selected); color: var(--text-primary); }
+  .tl-lanes { position: relative; cursor: ew-resize; background: #13161b; }
+  .tl-lane {
+    height: 22px; position: relative; border-bottom: 1px solid rgba(39, 44, 53, 0.5);
+  }
+  .tl-lane.selected { background: rgba(77, 142, 255, 0.06); }
+  .tl-window {
+    position: absolute; top: 4px; height: 14px; border-radius: 3px;
+    opacity: 0.72; pointer-events: none;
+  }
+  .tl-burst {
+    position: absolute; top: 6px; width: 8px; height: 8px;
+    transform: translateX(-4px) rotate(45deg);
+    background: #fde047; border: 1px solid #111317; pointer-events: none;
+  }
+  .tl-playhead {
+    position: absolute; top: 0; bottom: 0; width: 1.5px;
+    background: var(--err); pointer-events: none; z-index: 5;
+  }
+  .tl-playhead::before {
+    content: ""; position: absolute; top: 0; left: -4px;
+    border-left: 5px solid transparent; border-right: 5px solid transparent;
+    border-top: 6px solid var(--err);
+  }
+
+  /* Right Inspector */
+  .inspector {
+    background: var(--bg-panel); border-left: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .draft-banner {
+    padding: 7px 10px; border-bottom: 1px solid var(--border-subtle);
+    font-size: 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--bg-titlebar);
+  }
+  .draft-banner.dirty { background: rgba(77, 142, 255, 0.12); color: #b8d4ff; }
+  .draft-banner.error { background: rgba(248, 113, 113, 0.14); color: #fecaca; }
+  .draft-banner.warn { background: rgba(251, 191, 36, 0.14); color: #fde68a; }
+
+  .inspector-body { flex: 1; overflow-y: auto; padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+
+  .group {
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+    background: var(--bg-surface); overflow: hidden;
+  }
+  .group-head {
+    height: 30px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between;
+    cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .group-head:hover { background: var(--bg-surface-hover); }
+  .group-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--border-subtle); }
+  .group.collapsed .group-body { display: none; }
+
+  .field-row {
+    display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px;
+  }
+  .field-label { font-size: 11px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .field-control { display: flex; align-items: center; gap: 5px; min-width: 0; }
+
+  input[type="number"], input[type="text"], .field-select {
+    width: 100%; height: 24px; background: var(--bg-input);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+    color: var(--text-primary); padding: 0 7px; font-size: 11px; font-family: var(--font-mono);
+    outline: none;
+  }
+  input[type="text"] { font-family: var(--font-sans); }
+  input:focus, .field-select:focus { border-color: var(--accent); }
+  input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .val-chip { font-family: var(--font-mono); font-size: 10px; color: var(--text-secondary); min-width: 34px; text-align: right; }
+
+  .vec3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; width: 100%; }
+  .vec2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; width: 100%; }
+
+  /* Curve & Gradient Widgets */
+  .curve-box {
+    background: var(--bg-input); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm); padding: 6px;
+  }
+  .curve-svg { width: 100%; height: 74px; display: block; cursor: crosshair; }
+  .gradient-bar {
+    height: 18px; border-radius: 3px; border: 1px solid var(--border-strong);
+    position: relative; cursor: pointer; margin-bottom: 6px;
+  }
+  .grad-stop {
+    position: absolute; top: -2px; width: 10px; height: 22px; transform: translateX(-5px);
+    border-radius: 2px; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.6);
+    cursor: pointer;
+  }
+  .grad-stop.active { border-color: var(--accent); transform: translateX(-5px) scale(1.1); }
+
+  .burst-row {
+    display: grid; grid-template-columns: 1fr 1fr 22px; gap: 4px; align-items: center;
+  }
+  .res-card {
+    display: flex; align-items: center; gap: 8px; padding: 6px;
+    background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+  }
+  .res-thumb {
+    width: 34px; height: 34px; border-radius: 4px; flex-shrink: 0;
+    background: radial-gradient(circle, #fff 0%, #38bdf8 45%, transparent 72%), #0f1116;
+    border: 1px solid var(--border-strong);
+  }
+  .res-thumb.smoke {
+    background: radial-gradient(circle, rgba(226,232,240,0.8) 0%, rgba(100,116,139,0.4) 55%, transparent 75%), #0f1116;
+  }
+
+  .inspector-footer {
+    border-top: 1px solid var(--border-subtle); padding: 8px 10px;
+    background: var(--bg-titlebar); display: flex; flex-direction: column; gap: 6px;
+  }
+  .footer-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .footer-secondary { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: var(--text-muted); }
+
+  /* Bottom Status Bar */
+  .statusbar {
+    background: var(--bg-titlebar); border-top: 1px solid var(--border-subtle);
+    padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--text-secondary);
+  }
+  .status-mono { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 38px; left: 50%; transform: translateX(-50%);
+    background: #232833; border: 1px solid var(--border-strong); color: var(--text-primary);
+    padding: 6px 14px; border-radius: var(--radius-md); font-size: 11px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); opacity: 0; pointer-events: none;
+    transition: opacity 0.18s; z-index: 50;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- Titlebar -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="traffic"><span></span><span></span><span></span></div>
+      <span class="brand">Cell · AssetView</span>
+      <div class="tabs">
+        <div class="tab active" id="tab-analytical" onclick="switchDoc('analytical')">
+          <span class="dirty-dot"></span>
+          <span>spark_engine.celleffect</span>
+          <span class="tab-badge">Particle</span>
+        </div>
+        <div class="tab" id="tab-fire" onclick="switchDoc('fire')">
+          <span class="dirty-dot"></span>
+          <span>campfire.celleffect</span>
+          <span class="tab-badge fire">Live Fire</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="segmented" id="mode-seg">
+      <button class="seg-btn active" onclick="setViewMode('shaded', this)">渲染预览</button>
+      <button class="seg-btn" onclick="setViewMode('guides', this)">含辅助线</button>
+      <button class="seg-btn" onclick="setViewMode('white', this)">白底检查</button>
+    </div>
+
+    <div class="titlebar-right">
+      <div class="pill"><span class="dot"></span><span>Host Lease #42 · 可写</span></div>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Workspace -->
+  <main class="workspace">
+    <!-- Left Sidebar: effect-hierarchy -->
+    <aside class="sidebar">
+      <div class="panel-header">
+        <span class="panel-title">Effect Hierarchy</span>
+        <div style="display:flex;gap:3px;">
+          <button class="icon-btn" title="仅显示当前选中层 (Solo)" id="btn-solo" onclick="toggleSolo()">S</button>
+          <button class="icon-btn" title="全部显示" onclick="showAllLayers()">◉</button>
+        </div>
+      </div>
+      <div class="search-wrap">
+        <input class="search-input" id="tree-search" placeholder="筛选发射器、路径、资源…" oninput="renderTree()" />
+      </div>
+      <div class="tree" id="hierarchy-tree"></div>
+      <div class="sidebar-footer">
+        <div class="budget-row">
+          <span>粒子预算 (保守峰值)</span>
+          <span id="budget-text">0 / 4096</span>
+        </div>
+        <div class="budget-bar"><div class="budget-fill" id="budget-fill" style="width:20%"></div></div>
+        <div class="budget-row" style="color:var(--text-muted)">
+          <span id="layer-counts">E:3 · P:1 · S:1 · V:1</span>
+          <span>120 Hz 确定性求值</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center: Viewport + Multi-Track Timeline -->
+    <section class="center-col" id="center-col">
+      <div class="viewport-wrap">
+        <canvas id="viewport-canvas"></canvas>
+        <div class="vp-overlay-top">
+          <div class="vp-toolbar">
+            <button class="vp-btn active" id="btn-ground" onclick="toggleFlag('ground', this)">地面网格</button>
+            <button class="vp-btn active" id="btn-guides" onclick="toggleFlag('guides', this)">发射器/路径 Gizmo</button>
+            <button class="vp-btn" id="btn-anchors" onclick="toggleFlag('anchors', this)">锚点轴</button>
+            <span class="vp-sep"></span>
+            <button class="vp-btn" onclick="resetCamera()">适应视角</button>
+          </div>
+          <div class="vp-hud">
+            <span>活跃粒子 <strong id="hud-particles">0</strong></span>
+            <span>表面 <strong id="hud-surfaces">1</strong></span>
+            <span>体积 <strong id="hud-volumes">1</strong></span>
+            <span>FPS <strong id="hud-fps">60</strong></span>
+          </div>
+        </div>
+        <div class="vp-hint">左键拖动旋转 · 滚轮缩放 · 预览期显隐不修改资产正文</div>
+      </div>
+
+      <!-- Bottom Multi-Track Timeline -->
+      <div class="timeline" id="timeline-panel">
+        <div class="tl-controls">
+          <div class="tl-left">
+            <button class="btn-sm primary" id="btn-play" onclick="togglePlay()">暂停</button>
+            <button class="btn-sm" onclick="stopPlay()">停止</button>
+            <button class="btn-sm" id="btn-prev" onclick="stepFrame(-1)">◀ 帧</button>
+            <button class="btn-sm" id="btn-next" onclick="stepFrame(1)">帧 ▶</button>
+            <div class="time-readout" id="time-readout">帧 0 · 0.000 / 4.00 s</div>
+          </div>
+          <div class="tl-right" id="tl-analytical-right">
+            <label class="check-inline">
+              <input type="checkbox" id="chk-loop" checked onchange="state.looping=this.checked" /> 循环
+            </label>
+            <select class="compact" id="sel-speed" onchange="state.speed=parseFloat(this.value)">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+            </select>
+          </div>
+        </div>
+        <div class="tl-tracks-wrap" id="tl-tracks-wrap">
+          <div class="tl-labels" id="tl-labels"></div>
+          <div class="tl-lanes" id="tl-lanes"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Context-Aware EffectAuthorInspector -->
+    <aside class="inspector">
+      <div class="panel-header">
+        <span class="panel-title" id="inspector-title">Inspector · 发射器</span>
+        <span class="count-chip" id="inspector-id">sparks_core</span>
+      </div>
+      <div class="draft-banner" id="draft-banner">
+        <span id="draft-text">当前作者参数 · 已同步</span>
+        <span class="count-chip" id="draft-rev">rev 14</span>
+      </div>
+      <div class="inspector-body" id="inspector-body"></div>
+      <div class="inspector-footer" id="inspector-footer">
+        <div class="footer-actions">
+          <button class="btn-sm primary" id="btn-apply" disabled onclick="applyDraft()">应用参数 (Apply)</button>
+          <button class="btn-sm" id="btn-cancel" disabled onclick="cancelDraft()">取消草稿</button>
+        </div>
+        <div class="footer-secondary">
+          <span>命令通道：<code>effect.replace_document</code></span>
+          <a href="#" style="color:var(--text-secondary);text-decoration:none;" onclick="simulateUnknown(event)">模拟 Unknown</a>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Status Bar -->
+  <footer class="statusbar">
+    <span id="status-left">spark_engine · 1 体积层 · 0 粒子 / 4096 · 1 表面 · 周期预热</span>
+    <span class="status-mono" id="status-right">EditorKind::Effect · PreviewDocument::Effect · teaching_v1</span>
+  </footer>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ========================
+// Data Model (Aligned with three_d/src/effects/mod.rs)
+// ========================
+function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+const INITIAL_ANALYTICAL = {
+  kind: 'analytical',
+  name: 'spark_engine',
+  profile: 'teaching_v1',
+  tick_rate: 120,
+  duration_ticks: 480, // 4.0s
+  play_mode: 'periodic',
+  seed: 202612,
+  resources: [
+    { id: 'tex_spark', kind: 'texture', ref: 'assets/fx/spark_soft.png', thumb: 'spark' },
+    { id: 'tex_smoke_atlas', kind: 'texture', ref: 'assets/fx/smoke_4x4.png', thumb: 'smoke' },
+  ],
+  anchors: [
+    { id: 'root', translation: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    { id: 'nozzle_tip', translation: [0, 0.35, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+  ],
+  paths: [
+    {
+      id: 'exhaust_curve',
+      segments: [
+        [[0, 0.3, 0], [0.6, 1.1, 0.2], [1.4, 1.7, -0.3], [2.1, 2.2, 0.1]],
+        [[2.1, 2.2, 0.1], [2.5, 2.5, 0.4], [2.8, 2.9, 0.1], [3.0, 3.2, -0.2]],
+      ]
+    }
+  ],
+  emitters: [
+    {
+      id: 'sparks_core',
+      anchor: 'nozzle_tip',
+      translation: [0, 0, 0],
+      window: [0, 420],
+      rate_per_second: 140,
+      bursts: [{ tick: 24, count: 60 }, { tick: 220, count: 45 }],
+      lifetime_ticks: [60, 150],
+      motion: {
+        kind: 'ballistic',
+        speed: [1.8, 3.6],
+        cone_degrees: 32,
+        acceleration: [0, -2.6, 0],
+        path: 'exhaust_curve',
+        radius: 0.18
+      },
+      output: {
+        texture: 'tex_spark',
+        blend: 'additive',
+        intensity: 2.2,
+        uv: { scale: [1, 1], offset: [0, 0], scroll: [0, 0], rotation: 0, address: 'clamp' },
+        flipbook: { enabled: false, columns: 4, rows: 4, first_frame: 0, frame_count: 16, padding: 2, mode: 'lifetime', fps: 24 }
+      },
+      size_over_life: [{ u: 0, v: 0.14 }, { u: 0.35, v: 0.22 }, { u: 0.8, v: 0.09 }, { u: 1, v: 0.01 }],
+      color_over_life: [
+        { u: 0, rgba: [1.0, 0.96, 0.72, 1.0] },
+        { u: 0.45, rgba: [1.0, 0.52, 0.14, 0.9] },
+        { u: 1, rgba: [0.35, 0.08, 0.04, 0.0] }
+      ]
+    },
+    {
+      id: 'trail_stream',
+      anchor: 'root',
+      translation: [0, 0, 0],
+      window: [30, 450],
+      rate_per_second: 65,
+      bursts: [],
+      lifetime_ticks: [90, 140],
+      motion: {
+        kind: 'path',
+        speed: [1.2, 2.0],
+        cone_degrees: 15,
+        acceleration: [0, 0.4, 0],
+        path: 'exhaust_curve',
+        radius: 0.22
+      },
+      output: {
+        texture: 'tex_spark',
+        blend: 'additive',
+        intensity: 1.5,
+        uv: { scale: [1, 1], offset: [0, 0], scroll: [0.2, 0], rotation: 0, address: 'repeat' },
+        flipbook: { enabled: false, columns: 4, rows: 4, first_frame: 0, frame_count: 16, padding: 0, mode: 'lifetime', fps: 24 }
+      },
+      size_over_life: [{ u: 0, v: 0.08 }, { u: 0.5, v: 0.18 }, { u: 1, v: 0.03 }],
+      color_over_life: [
+        { u: 0, rgba: [0.35, 0.85, 1.0, 0.9] },
+        { u: 0.6, rgba: [0.25, 0.55, 1.0, 0.7] },
+        { u: 1, rgba: [0.15, 0.25, 0.8, 0.0] }
+      ]
+    },
+    {
+      id: 'embers_burst',
+      anchor: 'nozzle_tip',
+      translation: [0, 0.1, 0],
+      window: [60, 360],
+      rate_per_second: 24,
+      bursts: [{ tick: 120, count: 90 }],
+      lifetime_ticks: [80, 180],
+      motion: {
+        kind: 'ballistic',
+        speed: [0.8, 2.2],
+        cone_degrees: 65,
+        acceleration: [0.3, 0.9, 0],
+        path: 'exhaust_curve',
+        radius: 0.1
+      },
+      output: {
+        texture: 'tex_smoke_atlas',
+        blend: 'alpha',
+        intensity: 1.0,
+        uv: { scale: [1, 1], offset: [0, 0], scroll: [0, 0], rotation: 0, address: 'clamp' },
+        flipbook: { enabled: true, columns: 4, rows: 4, first_frame: 0, frame_count: 16, padding: 1, mode: 'lifetime', fps: 24 }
+      },
+      size_over_life: [{ u: 0, v: 0.12 }, { u: 0.6, v: 0.42 }, { u: 1, v: 0.65 }],
+      color_over_life: [
+        { u: 0, rgba: [0.85, 0.88, 0.92, 0.35] },
+        { u: 0.5, rgba: [0.55, 0.60, 0.68, 0.22] },
+        { u: 1, rgba: [0.35, 0.38, 0.44, 0.0] }
+      ]
+    }
+  ],
+  surfaces: [
+    { id: 'muzzle_glow', anchor: 'nozzle_tip', window: [0, 380], geometry: 'quad', size: [0.85, 0.85], texture: 'tex_spark', blend: 'additive', intensity: 1.6 }
+  ],
+  volumes: [
+    { id: 'chamber_gas', anchor: 'root', window: [0, 480], ray_steps: 72, extinction: 14.0, density: 1.25, noise_scale: 3.4, flow_frequency: 1.2, smoke_density: 0.65, billow: 0.4, color: [0.85, 0.52, 0.25] }
+  ]
+};
+
+const INITIAL_FIRE = {
+  kind: 'fire',
+  name: 'campfire',
+  profile: 'teaching_v1',
+  tick_rate: 120,
+  duration_ticks: 480,
+  play_mode: 'periodic',
+  seed: 42,
+  fire: {
+    grid_voxel_size: 0.06,
+    grid_max_voxels: 65536,
+    emitter_shape: 'disk',
+    emitter_radius: 0.42,
+    buoyancy: 6.4,
+    flame_brightness: 4.8
+  }
+};
+
+// ========================
+// App State
+// ========================
+const state = {
+  docKind: 'analytical',
+  docs: {
+    analytical: { baseline: clone(INITIAL_ANALYTICAL), draft: clone(INITIAL_ANALYTICAL), rev: 14, closureDirty: false },
+    fire: { baseline: clone(INITIAL_FIRE), draft: clone(INITIAL_FIRE), rev: 3, closureDirty: false }
+  },
+  selected: { type: 'emitter', id: 'sparks_core' },
+  hiddenLayers: new Set(),
+  solo: false,
+  playing: true,
+  looping: true,
+  speed: 1.0,
+  timeTicks: 110,
+  viewMode: 'shaded',
+  ground: true,
+  guides: true,
+  anchors: false,
+  whiteBg: false,
+  unknownPending: false,
+  activeColorStop: 0,
+  orbit: { yaw: 0.65, pitch: 0.34, dist: 5.4, dragging: false, lastX: 0, lastY: 0 },
+  liveParticles: 0
+};
+
+function currentDoc() { return state.docs[state.docKind]; }
+function draft() { return currentDoc().draft; }
+
+function isDirty() {
+  return JSON.stringify(currentDoc().draft) !== JSON.stringify(currentDoc().baseline);
+}
+
+// Conservative particle bound matching three_d/src/effects/validate.rs
+function computeParticleBound(doc) {
+  if (doc.kind === 'fire') return 0;
+  let total = 0;
+  for (const e of doc.emitters) {
+    const rate = Math.ceil((e.rate_per_second * e.lifetime_ticks[1]) / 120);
+    let maxBurst = 0;
+    for (const at of e.bursts) {
+      let sum = 0;
+      for (const b of e.bursts) {
+        const alive = doc.play_mode === 'periodic'
+          ? ((at.tick + doc.duration_ticks - b.tick) % doc.duration_ticks) < e.lifetime_ticks[1]
+          : (b.tick <= at.tick && at.tick - b.tick < e.lifetime_ticks[1]);
+        if (alive) sum += b.count;
+      }
+      if (sum > maxBurst) maxBurst = sum;
+    }
+    total += rate + maxBurst;
+  }
+  return total;
+}
+
+function validateDraft(doc) {
+  if (doc.kind === 'fire') return null;
+  const bound = computeParticleBound(doc);
+  if (bound > 4096) return `粒子峰值预算 (${bound}) 超过上限 4096`;
+  for (const e of doc.emitters) {
+    if (e.window[0] >= e.window[1] || e.window[1] > doc.duration_ticks) {
+      return `发射器 ${e.id} 发射窗口越界 (duration=${doc.duration_ticks})`;
+    }
+    if (e.lifetime_ticks[0] > e.lifetime_ticks[1]) {
+      return `发射器 ${e.id} 最小生命期大于最大生命期`;
+    }
+    if (doc.play_mode === 'once') {
+      if (e.window[1] + e.lifetime_ticks[1] > doc.duration_ticks) {
+        return `Once 模式下发射器 ${e.id} 会截断粒子 (window.end + lifetime > duration)`;
+      }
+      for (const b of e.bursts) {
+        if (b.tick + e.lifetime_ticks[1] > doc.duration_ticks) {
+          return `Once 模式下发射器 ${e.id} 爆发 (tick=${b.tick}) 会截断粒子`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+// ========================
+// Switching & Actions
+// ========================
+function switchDoc(kind) {
+  state.docKind = kind;
+  state.unknownPending = false;
+  document.getElementById('tab-analytical').classList.toggle('active', kind === 'analytical');
+  document.getElementById('tab-fire').classList.toggle('active', kind === 'fire');
+  const center = document.getElementById('center-col');
+  center.classList.toggle('fire-mode', kind === 'fire');
+  document.getElementById('tl-tracks-wrap').style.display = kind === 'fire' ? 'none' : 'grid';
+  document.getElementById('tl-analytical-right').style.display = kind === 'fire' ? 'none' : 'flex';
+  document.getElementById('btn-prev').style.display = kind === 'fire' ? 'none' : 'inline-flex';
+  state.selected = kind === 'fire' ? { type: 'fire', id: 'campfire_solver' } : { type: 'emitter', id: draft().emitters[0]?.id || 'global' };
+  renderAll();
+}
+
+function setViewMode(mode, btn) {
+  state.viewMode = mode;
+  document.querySelectorAll('#mode-seg .seg-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  state.whiteBg = mode === 'white';
+  if (mode === 'guides') {
+    state.guides = true; state.anchors = true;
+    document.getElementById('btn-guides').classList.add('active');
+    document.getElementById('btn-anchors').classList.add('active');
+  }
+}
+
+function toggleFlag(key, btn) {
+  state[key] = !state[key];
+  btn.classList.toggle('active', state[key]);
+}
+
+function resetCamera() {
+  state.orbit.yaw = 0.65; state.orbit.pitch = 0.34; state.orbit.dist = 5.4;
+  toast('轨道相机已适应包围盒');
+}
+
+function togglePlay() {
+  state.playing = !state.playing;
+  document.getElementById('btn-play').textContent = state.playing ? '暂停' : '播放';
+}
+function stopPlay() {
+  state.playing = false; state.timeTicks = 0;
+  document.getElementById('btn-play').textContent = '播放';
+}
+function stepFrame(dir) {
+  state.playing = false;
+  document.getElementById('btn-play').textContent = '播放';
+  const d = draft().duration_ticks;
+  state.timeTicks = (state.timeTicks + dir * 2 + d) % d;
+}
+
+function toggleSolo() {
+  state.solo = !state.solo;
+  document.getElementById('btn-solo').classList.toggle('active', state.solo);
+  renderTree();
+}
+function showAllLayers() {
+  state.hiddenLayers.clear();
+  state.solo = false;
+  document.getElementById('btn-solo').classList.remove('active');
+  renderTree();
+}
+
+function addEmitter() {
+  const doc = draft();
+  if (doc.emitters.length >= 8) { toast('已达单个 Effect 发射器上限 (8)'); return; }
+  const id = `emitter_${doc.emitters.length + 1}`;
+  doc.emitters.push({
+    id, anchor: doc.anchors[0].id, translation: [0, 0.2, 0],
+    window: [0, Math.min(240, doc.duration_ticks)],
+    rate_per_second: 50, bursts: [], lifetime_ticks: [40, 100],
+    motion: { kind: 'ballistic', speed: [1.2, 2.4], cone_degrees: 25, acceleration: [0, -1.8, 0], path: doc.paths[0]?.id || '', radius: 0.15 },
+    output: { texture: doc.resources[0].id, blend: 'additive', intensity: 1.4, uv: { scale: [1, 1], offset: [0, 0], scroll: [0, 0], rotation: 0, address: 'clamp' }, flipbook: { enabled: false, columns: 4, rows: 4, first_frame: 0, frame_count: 16, padding: 0, mode: 'lifetime', fps: 24 } },
+    size_over_life: [{ u: 0, v: 0.1 }, { u: 1, v: 0.02 }],
+    color_over_life: [{ u: 0, rgba: [0.4, 0.85, 1.0, 1.0] }, { u: 1, rgba: [0.1, 0.3, 1.0, 0.0] }]
+  });
+  state.selected = { type: 'emitter', id };
+  renderAll();
+  toast(`已新建发射器 ${id}（草稿）`);
+}
+
+function applyDraft() {
+  const err = validateDraft(draft());
+  if (err) { toast(err); return; }
+  const doc = currentDoc();
+  doc.baseline = clone(doc.draft);
+  doc.rev += 1;
+  doc.closureDirty = false;
+  state.unknownPending = false;
+  renderAll();
+  toast(`已提交 effect.replace_document → rev ${doc.rev}（AcceptedInSession）`);
+}
+
+function cancelDraft() {
+  const doc = currentDoc();
+  doc.draft = clone(doc.baseline);
+  doc.closureDirty = false;
+  state.unknownPending = false;
+  renderAll();
+  toast('已丢弃未提交草稿，恢复当前作者基线');
+}
+
+function simulateUnknown(ev) {
+  ev.preventDefault();
+  state.unknownPending = !state.unknownPending;
+  renderDraftBanner();
+  toast(state.unknownPending ? '已模拟 Unknown 回执：保留原票据，禁止盲重试' : '已核实写入结果');
+}
+
+// ========================
+// Left Hierarchy Tree
+// ========================
+function isLayerVisible(id) {
+  if (state.solo && state.selected.type !== 'global' && state.selected.type !== 'resource') {
+    return state.selected.id === id;
+  }
+  return !state.hiddenLayers.has(id);
+}
+
+function renderTree() {
+  const tree = document.getElementById('hierarchy-tree');
+  const q = document.getElementById('tree-search').value.trim().toLowerCase();
+  const doc = draft();
+  let html = '';
+
+  if (doc.kind === 'fire') {
+    html += groupHtml('实时烟火求解 (Live Fire)', '1', null);
+    html += itemHtml('fire', 'campfire_solver', '稀疏流体求解器', `${doc.fire.emitter_shape} · ${doc.fire.grid_max_voxels / 1024}K`, 'var(--volume-col)', false);
+    tree.innerHTML = html;
+    updateBudgetUI();
+    return;
+  }
+
+  // Global
+  if (!q || doc.name.toLowerCase().includes(q) || 'global'.includes(q)) {
+    html += groupHtml('资产根 (Global)', doc.play_mode, null);
+    html += itemHtml('global', 'global', doc.name, `${(doc.duration_ticks / 120).toFixed(2)}s`, 'var(--accent)', false);
+  }
+
+  // Emitters
+  const emitters = doc.emitters.filter(e => !q || e.id.toLowerCase().includes(q));
+  html += groupHtml('粒子发射器 (Emitters)', `${doc.emitters.length}/8`, 'addEmitter()');
+  for (const e of emitters) {
+    html += itemHtml('emitter', e.id, e.id, e.motion.kind === 'path' ? 'Path' : `${e.rate_per_second}/s`, 'var(--emitter-col)', true);
+  }
+
+  // Paths
+  const paths = doc.paths.filter(p => !q || p.id.toLowerCase().includes(q));
+  html += groupHtml('路径 (Paths)', `${doc.paths.length}/8`, null);
+  for (const p of paths) {
+    html += itemHtml('path', p.id, p.id, `${p.segments.length} 段`, 'var(--path-col)', false);
+  }
+
+  // Anchors
+  const anchors = doc.anchors.filter(a => !q || a.id.toLowerCase().includes(q));
+  html += groupHtml('锚点 (Anchors)', `${doc.anchors.length}/8`, null);
+  for (const a of anchors) {
+    html += itemHtml('anchor', a.id, a.id, `(${a.translation[1].toFixed(2)})`, 'var(--anchor-col)', false);
+  }
+
+  // Surfaces
+  const surfaces = doc.surfaces.filter(s => !q || s.id.toLowerCase().includes(q));
+  html += groupHtml('表面层 (Surfaces)', `${doc.surfaces.length}/4`, null);
+  for (const s of surfaces) {
+    html += itemHtml('surface', s.id, s.id, s.geometry, 'var(--surface-col)', true);
+  }
+
+  // Volumes
+  const volumes = doc.volumes.filter(v => !q || v.id.toLowerCase().includes(q));
+  html += groupHtml('体积层 (Volumes)', `${doc.volumes.length}/2`, null);
+  for (const v of volumes) {
+    html += itemHtml('volume', v.id, v.id, `${v.ray_steps} 步`, 'var(--volume-col)', true);
+  }
+
+  // Resources
+  const res = doc.resources.filter(r => !q || r.id.toLowerCase().includes(q));
+  html += groupHtml('资源槽 (Resources)', `${doc.resources.length}/32`, null);
+  for (const r of res) {
+    html += itemHtml('resource', r.id, r.id, r.kind, 'var(--resource-col)', false);
+  }
+
+  tree.innerHTML = html;
+  updateBudgetUI();
+}
+
+function groupHtml(title, count, addAction) {
+  return `<div class="tree-group-header">
+    <span>${title}</span>
+    <span class="tree-group-right">
+      <span class="count-chip">${count}</span>
+      ${addAction ? `<button class="mini-add" title="新建" onclick="${addAction}">+</button>` : ''}
+    </span>
+  </div>`;
+}
+
+function itemHtml(type, id, label, meta, color, hasEye) {
+  const selected = state.selected.type === type && state.selected.id === id;
+  const hidden = hasEye && !isLayerVisible(id);
+  return `<div class="tree-item ${selected ? 'selected' : ''} ${hidden ? 'hidden-layer' : ''}" onclick="selectNode('${type}','${id}')">
+    <span class="node-dot" style="background:${color}"></span>
+    <span class="node-label">${label}</span>
+    <span class="node-meta">${meta}</span>
+    ${hasEye ? `<button class="eye-btn" title="切换预览可见性" onclick="toggleEye(event,'${id}')">${hidden ? '◌' : '◉'}</button>` : ''}
+  </div>`;
+}
+
+function selectNode(type, id) {
+  state.selected = { type, id };
+  state.activeColorStop = 0;
+  renderAll();
+}
+
+function toggleEye(ev, id) {
+  ev.stopPropagation();
+  if (state.hiddenLayers.has(id)) state.hiddenLayers.delete(id);
+  else state.hiddenLayers.add(id);
+  renderTree();
+}
+
+function updateBudgetUI() {
+  const doc = draft();
+  const bound = computeParticleBound(doc);
+  const pct = Math.min(100, (bound / 4096) * 100);
+  document.getElementById('budget-text').textContent = `${bound} / 4096`;
+  const fill = document.getElementById('budget-fill');
+  fill.style.width = `${pct}%`;
+  fill.className = 'budget-fill' + (bound > 4096 ? ' err' : bound > 3000 ? ' warn' : '');
+  if (doc.kind === 'analytical') {
+    document.getElementById('layer-counts').textContent = `E:${doc.emitters.length} · P:${doc.paths.length} · S:${doc.surfaces.length} · V:${doc.volumes.length}`;
+  } else {
+    document.getElementById('layer-counts').textContent = `体素上限: ${doc.fire.grid_max_voxels}`;
+  }
+}
+
+// ========================
+// Multi-Track Timeline
+// ========================
+function renderTimeline() {
+  const doc = draft();
+  if (doc.kind === 'fire') return;
+  const labels = document.getElementById('tl-labels');
+  const lanes = document.getElementById('tl-lanes');
+  const d = doc.duration_ticks;
+
+  const tracks = [
+    ...doc.emitters.map(e => ({ type: 'emitter', id: e.id, window: e.window, bursts: e.bursts, color: 'var(--emitter-col)' })),
+    ...doc.surfaces.map(s => ({ type: 'surface', id: s.id, window: s.window, bursts: [], color: 'var(--surface-col)' })),
+    ...doc.volumes.map(v => ({ type: 'volume', id: v.id, window: v.window, bursts: [], color: 'var(--volume-col)' })),
+  ];
+
+  labels.innerHTML = tracks.map(t => {
+    const sel = state.selected.type === t.type && state.selected.id === t.id;
+    return `<div class="tl-label-row ${sel ? 'selected' : ''}" onclick="selectNode('${t.type}','${t.id}')">
+      <span class="node-dot" style="background:${t.color}"></span>
+      <span>${t.id}</span>
+    </div>`;
+  }).join('');
+
+  lanes.innerHTML = tracks.map(t => {
+    const sel = state.selected.type === t.type && state.selected.id === t.id;
+    const left = (t.window[0] / d) * 100;
+    const width = Math.max(1, ((t.window[1] - t.window[0]) / d) * 100);
+    const bursts = t.bursts.map(b => `<div class="tl-burst" style="left:${(b.tick / d) * 100}%" title="Burst: tick ${b.tick}, count ${b.count}"></div>`).join('');
+    return `<div class="tl-lane ${sel ? 'selected' : ''}">
+      <div class="tl-window" style="left:${left}%;width:${width}%;background:${t.color}"></div>
+      ${bursts}
+    </div>`;
+  }).join('') + `<div class="tl-playhead" id="tl-playhead" style="left:${(state.timeTicks / d) * 100}%"></div>`;
+}
+
+// Scrubbing
+(function initScrub() {
+  const lanes = document.getElementById('tl-lanes');
+  let scrubbing = false;
+  function update(ev) {
+    const rect = lanes.getBoundingClientRect();
+    const u = Math.max(0, Math.min(0.999, (ev.clientX - rect.left) / rect.width));
+    state.timeTicks = u * draft().duration_ticks;
+    state.playing = false;
+    document.getElementById('btn-play').textContent = '播放';
+    updateTimeReadout();
+  }
+  lanes.addEventListener('mousedown', ev => { scrubbing = true; update(ev); });
+  window.addEventListener('mousemove', ev => { if (scrubbing) update(ev); });
+  window.addEventListener('mouseup', () => { scrubbing = false; });
+})();
+
+function updateTimeReadout() {
+  const doc = draft();
+  if (doc.kind === 'fire') {
+    document.getElementById('time-readout').textContent = '实时烟火 · 60 Hz 固定步';
+    return;
+  }
+  const sec = state.timeTicks / 120;
+  const dur = doc.duration_ticks / 120;
+  const f60 = Math.floor(sec * 60);
+  document.getElementById('time-readout').textContent = `帧 ${f60} · ${sec.toFixed(3)} / ${dur.toFixed(2)} s`;
+  const ph = document.getElementById('tl-playhead');
+  if (ph) ph.style.left = `${(state.timeTicks / doc.duration_ticks) * 100}%`;
+}
+
+// ========================
+// Right Context-Aware Inspector
+// ========================
+function renderDraftBanner() {
+  const doc = currentDoc();
+  const dirty = isDirty();
+  const err = validateDraft(doc.draft);
+  const banner = document.getElementById('draft-banner');
+  const text = document.getElementById('draft-text');
+  document.getElementById('draft-rev').textContent = `rev ${doc.rev}`;
+  document.getElementById(`tab-${state.docKind}`).classList.toggle('dirty', dirty);
+
+  if (state.unknownPending) {
+    banner.className = 'draft-banner warn';
+    text.textContent = '结果尚未确定，保留原命令（点击核实）';
+  } else if (err) {
+    banner.className = 'draft-banner error';
+    text.textContent = err;
+  } else if (doc.closureDirty) {
+    banner.className = 'draft-banner warn';
+    text.textContent = '资源引用已变更，应用后由 Host 重载纹理';
+  } else if (dirty) {
+    banner.className = 'draft-banner dirty';
+    text.textContent = doc.draft.kind === 'fire' ? '横向拖动实时预览，松手自动提交' : '草稿尚未应用（实时预览中）';
+  } else {
+    banner.className = 'draft-banner';
+    text.textContent = doc.draft.kind === 'fire' ? '当前实时烟火参数 · 拖动即生效' : '当前作者参数 · 颜色为线性 RGB';
+  }
+
+  const applyBtn = document.getElementById('btn-apply');
+  const cancelBtn = document.getElementById('btn-cancel');
+  document.getElementById('inspector-footer').style.display = doc.draft.kind === 'fire' ? 'none' : 'flex';
+  applyBtn.disabled = !dirty || !!err || state.unknownPending;
+  cancelBtn.disabled = !dirty || state.unknownPending;
+}
+
+function renderInspector() {
+  renderDraftBanner();
+  const body = document.getElementById('inspector-body');
+  const title = document.getElementById('inspector-title');
+  const idChip = document.getElementById('inspector-id');
+  const doc = draft();
+  const sel = state.selected;
+
+  if (doc.kind === 'fire') {
+    title.textContent = 'Inspector · 实时烟火';
+    idChip.textContent = 'FireDefinition';
+    const f = doc.fire;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>实时烟火参数（松手即提交）</span><span>▾</span></div>
+        <div class="group-body">
+          ${sliderRow('浮力 (Buoyancy)', f.buoyancy, 0, 20, 0.1, v => { f.buoyancy = v; onFireDrag(); }, onFireRelease)}
+          ${sliderRow('火焰亮度', f.flame_brightness, 0, 20, 0.1, v => { f.flame_brightness = v; onFireDrag(); }, onFireRelease)}
+        </div>
+      </div>
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>网格与发射器基线（只读摘要）</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row"><span class="field-label">发射器形状</span><span class="val-chip" style="text-align:left">${f.emitter_shape}</span></div>
+          <div class="field-row"><span class="field-label">发射半径</span><span class="val-chip" style="text-align:left">${f.emitter_radius} m</span></div>
+          <div class="field-row"><span class="field-label">体素尺寸</span><span class="val-chip" style="text-align:left">${f.grid_voxel_size} m</span></div>
+          <div class="field-row"><span class="field-label">体素上限</span><span class="val-chip" style="text-align:left">${f.grid_max_voxels}</span></div>
+        </div>
+      </div>
+    `;
+    bindDynamicHandlers();
+    return;
+  }
+
+  if (sel.type === 'global') {
+    title.textContent = 'Inspector · 全局设置';
+    idChip.textContent = doc.name;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>基本属性与时基</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row"><span class="field-label">资产名称</span><input type="text" value="${doc.name}" onchange="draft().name=this.value;onDraftChanged()" /></div>
+          <div class="field-row">
+            <span class="field-label">播放模式</span>
+            <select class="field-select" onchange="draft().play_mode=this.value;onDraftChanged()">
+              <option value="periodic" ${doc.play_mode==='periodic'?'selected':''}>Periodic（周期无缝循环）</option>
+              <option value="once" ${doc.play_mode==='once'?'selected':''}>Once（有限播放 · 严格防截断）</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">总时长 (ticks)</span>
+            <div class="field-control">
+              <input type="number" min="1" max="7200" step="12" value="${doc.duration_ticks}" onchange="draft().duration_ticks=Math.max(1,parseInt(this.value)||120);onDraftChanged()" />
+              <span class="val-chip">${(doc.duration_ticks/120).toFixed(2)}s</span>
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">随机种子</span>
+            <div class="field-control">
+              <input type="number" min="0" value="${doc.seed}" onchange="draft().seed=parseInt(this.value)||0;onDraftChanged()" />
+              <button class="btn-sm" onclick="draft().seed=Math.floor(Math.random()*999999);onDraftChanged()">🎲</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>预算与 Profile 约束</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row"><span class="field-label">Profile</span><span class="val-chip" style="text-align:left">teaching_v1 (120 Hz)</span></div>
+          <div class="field-row"><span class="field-label">保守粒子峰值</span><span class="val-chip" style="text-align:left">${computeParticleBound(doc)} / 4096</span></div>
+          <div class="field-row"><span class="field-label">锚点 / 路径</span><span class="val-chip" style="text-align:left">${doc.anchors.length}/8 · ${doc.paths.length}/8</span></div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (sel.type === 'emitter') {
+    const e = doc.emitters.find(x => x.id === sel.id);
+    if (!e) return;
+    title.textContent = 'Inspector · 粒子发射器';
+    idChip.textContent = e.id;
+    const stop = e.color_over_life[state.activeColorStop] || e.color_over_life[0];
+
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>基础与发射 (Emission)</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row">
+            <span class="field-label">绑定锚点</span>
+            <select class="field-select" onchange="getSelEmitter().anchor=this.value;onDraftChanged()">
+              ${doc.anchors.map(a => `<option value="${a.id}" ${a.id===e.anchor?'selected':''}>${a.id}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">发射窗口 (tick)</span>
+            <div class="vec2">
+              <input type="number" value="${e.window[0]}" onchange="getSelEmitter().window[0]=parseInt(this.value)||0;onDraftChanged()" />
+              <input type="number" value="${e.window[1]}" onchange="getSelEmitter().window[1]=parseInt(this.value)||1;onDraftChanged()" />
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">速率 (个/秒)</span>
+            <div class="field-control">
+              <input type="range" min="0" max="600" value="${e.rate_per_second}" oninput="getSelEmitter().rate_per_second=parseInt(this.value);this.nextElementSibling.textContent=this.value;onDraftLightUpdate()" />
+              <span class="val-chip">${e.rate_per_second}</span>
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">生命期 (tick)</span>
+            <div class="vec2">
+              <input type="number" min="1" value="${e.lifetime_ticks[0]}" onchange="getSelEmitter().lifetime_ticks[0]=parseInt(this.value)||1;onDraftChanged()" />
+              <input type="number" min="1" value="${e.lifetime_ticks[1]}" onchange="getSelEmitter().lifetime_ticks[1]=parseInt(this.value)||1;onDraftChanged()" />
+            </div>
+          </div>
+          <div class="field-row" style="align-items:start">
+            <span class="field-label" style="padding-top:4px">爆发 (Bursts)</span>
+            <div style="display:flex;flex-direction:column;gap:4px;width:100%">
+              ${e.bursts.map((b, i) => `
+                <div class="burst-row">
+                  <input type="number" value="${b.tick}" title="触发 tick" onchange="getSelEmitter().bursts[${i}].tick=parseInt(this.value)||0;onDraftChanged()" />
+                  <input type="number" value="${b.count}" title="爆发数量" onchange="getSelEmitter().bursts[${i}].count=parseInt(this.value)||1;onDraftChanged()" />
+                  <button class="icon-btn" onclick="getSelEmitter().bursts.splice(${i},1);onDraftChanged()">×</button>
+                </div>
+              `).join('')}
+              <button class="btn-sm" style="justify-content:center" onclick="getSelEmitter().bursts.push({tick:60,count:40});onDraftChanged()">+ 添加爆发 (${e.bursts.length}/16)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>运动模式 (Motion)</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row">
+            <span class="field-label">运动类型</span>
+            <div class="segmented" style="width:100%;display:grid;grid-template-columns:1fr 1fr">
+              <button class="seg-btn ${e.motion.kind==='ballistic'?'active':''}" onclick="getSelEmitter().motion.kind='ballistic';onDraftChanged()">Ballistic</button>
+              <button class="seg-btn ${e.motion.kind==='path'?'active':''}" onclick="getSelEmitter().motion.kind='path';onDraftChanged()">Path 路径</button>
+            </div>
+          </div>
+          ${e.motion.kind === 'ballistic' ? `
+            <div class="field-row">
+              <span class="field-label">初速度 [min,max]</span>
+              <div class="vec2">
+                <input type="number" step="0.1" value="${e.motion.speed[0]}" onchange="getSelEmitter().motion.speed[0]=parseFloat(this.value)||0;onDraftChanged()" />
+                <input type="number" step="0.1" value="${e.motion.speed[1]}" onchange="getSelEmitter().motion.speed[1]=parseFloat(this.value)||0;onDraftChanged()" />
+              </div>
+            </div>
+            <div class="field-row">
+              <span class="field-label">发射锥角 (°)</span>
+              <div class="field-control">
+                <input type="range" min="0" max="180" value="${e.motion.cone_degrees}" oninput="getSelEmitter().motion.cone_degrees=parseFloat(this.value);this.nextElementSibling.textContent=this.value+'°';onDraftLightUpdate()" />
+                <span class="val-chip">${e.motion.cone_degrees}°</span>
+              </div>
+            </div>
+            <div class="field-row">
+              <span class="field-label">加速度 XYZ</span>
+              <div class="vec3">
+                <input type="number" step="0.2" value="${e.motion.acceleration[0]}" onchange="getSelEmitter().motion.acceleration[0]=parseFloat(this.value)||0;onDraftChanged()" />
+                <input type="number" step="0.2" value="${e.motion.acceleration[1]}" onchange="getSelEmitter().motion.acceleration[1]=parseFloat(this.value)||0;onDraftChanged()" />
+                <input type="number" step="0.2" value="${e.motion.acceleration[2]}" onchange="getSelEmitter().motion.acceleration[2]=parseFloat(this.value)||0;onDraftChanged()" />
+              </div>
+            </div>
+          ` : `
+            <div class="field-row">
+              <span class="field-label">绑定路径</span>
+              <select class="field-select" onchange="getSelEmitter().motion.path=this.value;onDraftChanged()">
+                ${doc.paths.map(p => `<option value="${p.id}" ${p.id===e.motion.path?'selected':''}>${p.id}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">径向散布半径</span>
+              <div class="field-control">
+                <input type="range" min="0" max="1" step="0.02" value="${e.motion.radius}" oninput="getSelEmitter().motion.radius=parseFloat(this.value);this.nextElementSibling.textContent=this.value;onDraftLightUpdate()" />
+                <span class="val-chip">${e.motion.radius}</span>
+              </div>
+            </div>
+          `}
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>生命周期曲线 (Size / Color)</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-label" style="margin-bottom:-2px">Size Over Life（点击拖动节点调整大小）</div>
+          <div class="curve-box">${renderSizeCurveSvg(e)}</div>
+          <div class="field-label" style="margin-top:4px;margin-bottom:-2px">Color Over Life（线性 RGBA 渐变）</div>
+          <div class="curve-box">
+            ${renderGradientBar(e)}
+            <div class="field-row" style="margin-top:4px">
+              <span class="field-label">关键帧 u=${stop.u.toFixed(2)}</span>
+              <div class="field-control">
+                <input type="color" value="${rgbToHex(stop.rgba)}" oninput="updateColorStopHex(this.value)" style="width:32px;height:22px;border:none;background:none;cursor:pointer" />
+                <input type="range" min="0" max="1" step="0.05" value="${stop.rgba[3]}" oninput="getSelEmitter().color_over_life[state.activeColorStop].rgba[3]=parseFloat(this.value);this.nextElementSibling.textContent=parseFloat(this.value).toFixed(2);onDraftLightUpdate()" />
+                <span class="val-chip">${stop.rgba[3].toFixed(2)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>渲染输出 (Output · UV · Flipbook)</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row">
+            <span class="field-label">贴图资源</span>
+            <select class="field-select" onchange="getSelEmitter().output.texture=this.value;onDraftChanged()">
+              ${doc.resources.filter(r=>r.kind==='texture').map(r => `<option value="${r.id}" ${r.id===e.output.texture?'selected':''}>${r.id}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">混合模式</span>
+            <div class="segmented" style="width:100%;display:grid;grid-template-columns:1fr 1fr">
+              <button class="seg-btn ${e.output.blend==='additive'?'active':''}" onclick="getSelEmitter().output.blend='additive';onDraftChanged()">Additive</button>
+              <button class="seg-btn ${e.output.blend==='alpha'?'active':''}" onclick="getSelEmitter().output.blend='alpha';onDraftChanged()">Alpha</button>
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">发光强度</span>
+            <div class="field-control">
+              <input type="range" min="0" max="8" step="0.1" value="${e.output.intensity}" oninput="getSelEmitter().output.intensity=parseFloat(this.value);this.nextElementSibling.textContent=parseFloat(this.value).toFixed(1);onDraftLightUpdate()" />
+              <span class="val-chip">${e.output.intensity.toFixed(1)}</span>
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">UV 卷动 (u/s)</span>
+            <div class="vec2">
+              <input type="number" step="0.1" value="${e.output.uv.scroll[0]}" onchange="getSelEmitter().output.uv.scroll[0]=parseFloat(this.value)||0;onDraftChanged()" />
+              <input type="number" step="0.1" value="${e.output.uv.scroll[1]}" onchange="getSelEmitter().output.uv.scroll[1]=parseFloat(this.value)||0;onDraftChanged()" />
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">Flipbook 序列帧</span>
+            <label class="check-inline"><input type="checkbox" ${e.output.flipbook.enabled?'checked':''} onchange="getSelEmitter().output.flipbook.enabled=this.checked;onDraftChanged()" /> 启用 (${e.output.flipbook.columns}×${e.output.flipbook.rows})</label>
+          </div>
+          ${e.output.flipbook.enabled ? `
+            <div class="field-row">
+              <span class="field-label">行列 / 帧数</span>
+              <div class="vec3">
+                <input type="number" min="1" max="32" value="${e.output.flipbook.columns}" onchange="getSelEmitter().output.flipbook.columns=parseInt(this.value)||1;onDraftChanged()" />
+                <input type="number" min="1" max="32" value="${e.output.flipbook.rows}" onchange="getSelEmitter().output.flipbook.rows=parseInt(this.value)||1;onDraftChanged()" />
+                <input type="number" min="1" max="1024" value="${e.output.flipbook.frame_count}" onchange="getSelEmitter().output.flipbook.frame_count=parseInt(this.value)||1;onDraftChanged()" />
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+    bindCurveDrag();
+    return;
+  }
+
+  if (sel.type === 'volume') {
+    const v = doc.volumes.find(x => x.id === sel.id);
+    title.textContent = 'Inspector · 体积层';
+    idChip.textContent = v.id;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>体积光学与采样（复用既有字段）</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row">
+            <span class="field-label">采样质量</span>
+            <select class="field-select" onchange="draft().volumes[0].ray_steps=parseInt(this.value);onDraftChanged()">
+              ${[32,48,72,96,128].map(s=>`<option value="${s}" ${v.ray_steps===s?'selected':''}>${s} 步</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-row"><span class="field-label">消光系数</span><input type="number" step="0.5" value="${v.extinction}" onchange="draft().volumes[0].extinction=parseFloat(this.value)||0;onDraftChanged()" /></div>
+          <div class="field-row"><span class="field-label">体积密度</span><input type="number" step="0.05" value="${v.density}" onchange="draft().volumes[0].density=parseFloat(this.value)||0;onDraftChanged()" /></div>
+          <div class="field-row"><span class="field-label">噪声尺度</span><input type="number" step="0.2" value="${v.noise_scale}" onchange="draft().volumes[0].noise_scale=parseFloat(this.value)||0.1;onDraftChanged()" /></div>
+          <div class="field-row"><span class="field-label">流动频率</span><input type="number" step="0.1" value="${v.flow_frequency}" onchange="draft().volumes[0].flow_frequency=parseFloat(this.value)||0;onDraftChanged()" /></div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (sel.type === 'resource') {
+    const r = doc.resources.find(x => x.id === sel.id);
+    title.textContent = 'Inspector · 资源槽';
+    idChip.textContent = r.id;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>授权资源引用 (AssetRef)</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="res-card">
+            <div class="res-thumb ${r.thumb}"></div>
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:600">${r.id}</div>
+              <div style="font-size:10px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis">${r.ref}</div>
+            </div>
+          </div>
+          <button class="btn-sm" style="justify-content:center" onclick="replaceResourceTexture('${r.id}')">从项目替换贴图…</button>
+          <div style="font-size:10px;color:var(--text-muted)">注意：资源引用闭包变化时，预览不会套用旧纹理，需 Apply 后由 Host 重载授权快照。</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (sel.type === 'path') {
+    const p = doc.paths.find(x => x.id === sel.id);
+    title.textContent = 'Inspector · 贝塞尔路径';
+    idChip.textContent = p.id;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>三次贝塞尔段 (${p.segments.length}/16)</span><span>▾</span></div>
+        <div class="group-body">
+          ${p.segments.map((seg, i) => `
+            <div style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono)">
+              Segment #${i+1}: P0(${seg[0].join(',')}) → P3(${seg[3].join(',')})
+            </div>
+          `).join('')}
+          <div style="font-size:10px;color:var(--text-muted)">已开启 C⁰ 连续性与切线非退化校验（间距 ≤ 1e-7）。</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (sel.type === 'anchor') {
+    const a = doc.anchors.find(x => x.id === sel.id);
+    title.textContent = 'Inspector · 预览锚点';
+    idChip.textContent = a.id;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>Preview Transform</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row">
+            <span class="field-label">位移 XYZ</span>
+            <div class="vec3">
+              <input type="number" step="0.1" value="${a.translation[0]}" onchange="draft().anchors.find(x=>x.id==='${a.id}').translation[0]=parseFloat(this.value)||0;onDraftChanged()" />
+              <input type="number" step="0.1" value="${a.translation[1]}" onchange="draft().anchors.find(x=>x.id==='${a.id}').translation[1]=parseFloat(this.value)||0;onDraftChanged()" />
+              <input type="number" step="0.1" value="${a.translation[2]}" onchange="draft().anchors.find(x=>x.id==='${a.id}').translation[2]=parseFloat(this.value)||0;onDraftChanged()" />
+            </div>
+          </div>
+          <div style="font-size:10px;color:var(--text-muted)">仅用于资源浏览器孤立预览；接入 Scene 后由场景节点世界矩阵驱动。</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (sel.type === 'surface') {
+    const s = doc.surfaces.find(x => x.id === sel.id);
+    title.textContent = 'Inspector · 表面层';
+    idChip.textContent = s.id;
+    body.innerHTML = `
+      <div class="group">
+        <div class="group-head" onclick="toggleGroup(this)"><span>几何与相位输出</span><span>▾</span></div>
+        <div class="group-body">
+          <div class="field-row">
+            <span class="field-label">几何类型</span>
+            <select class="field-select" onchange="draft().surfaces[0].geometry=this.value;onDraftChanged()">
+              <option value="quad" ${s.geometry==='quad'?'selected':''}>Quad</option>
+              <option value="cylinder_shell" ${s.geometry==='cylinder_shell'?'selected':''}>CylinderShell</option>
+              <option value="model_primitive" ${s.geometry==='model_primitive'?'selected':''}>ModelPrimitive</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">尺寸 [W, H]</span>
+            <div class="vec2">
+              <input type="number" step="0.1" value="${s.size[0]}" onchange="draft().surfaces[0].size[0]=parseFloat(this.value)||0.1;onDraftChanged()" />
+              <input type="number" step="0.1" value="${s.size[1]}" onchange="draft().surfaces[0].size[1]=parseFloat(this.value)||0.1;onDraftChanged()" />
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="field-label">发光强度</span>
+            <input type="number" step="0.1" value="${s.intensity}" onchange="draft().surfaces[0].intensity=parseFloat(this.value)||0;onDraftChanged()" />
+          </div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+function getSelEmitter() {
+  return draft().emitters.find(x => x.id === state.selected.id);
+}
+
+function replaceResourceTexture(id) {
+  const r = draft().resources.find(x => x.id === id);
+  r.ref = r.ref.includes('v2') ? 'assets/fx/spark_soft.png' : 'assets/fx/spark_star_v2.png';
+  currentDoc().closureDirty = true;
+  onDraftChanged();
+  toast('已更换贴图引用：预览保持安全隔离，Apply 后重新加载');
+}
+
+function toggleGroup(head) { head.parentElement.classList.toggle('collapsed'); }
+
+let _dynHandlers = [];
+function sliderRow(label, val, min, max, step, onInput, onRelease) {
+  const idx = _dynHandlers.length;
+  _dynHandlers.push({ onInput, onRelease });
+  return `<div class="field-row">
+    <span class="field-label">${label}</span>
+    <div class="field-control">
+      <input type="range" data-dyn="${idx}" min="${min}" max="${max}" step="${step}" value="${val}" />
+      <span class="val-chip">${val.toFixed(2)}</span>
+    </div>
+  </div>`;
+}
+function bindDynamicHandlers() {
+  document.querySelectorAll('input[data-dyn]').forEach(el => {
+    const h = _dynHandlers[parseInt(el.dataset.dyn)];
+    el.addEventListener('input', () => {
+      const v = parseFloat(el.value);
+      el.nextElementSibling.textContent = v.toFixed(2);
+      h.onInput(v);
+    });
+    el.addEventListener('change', () => h.onRelease && h.onRelease());
+  });
+}
+function onFireDrag() { renderDraftBanner(); }
+function onFireRelease() {
+  const doc = currentDoc();
+  doc.baseline = clone(doc.draft);
+  doc.rev += 1;
+  renderDraftBanner();
+  toast(`烟火参数松手已确认 → rev ${doc.rev}`);
+}
+
+function onDraftLightUpdate() {
+  renderDraftBanner();
+  updateBudgetUI();
+  renderTimeline();
+}
+function onDraftChanged() {
+  renderAll();
+}
+
+// Curve & Gradient helpers
+function renderSizeCurveSvg(e) {
+  const W = 260, H = 74, pad = 8;
+  const maxV = Math.max(0.5, ...e.size_over_life.map(k => k.v));
+  const pts = e.size_over_life.map(k => [pad + k.u * (W - pad * 2), H - pad - (k.v / maxV) * (H - pad * 2)]);
+  const poly = pts.map(p => p.join(',')).join(' ');
+  const area = `${pad},${H-pad} ${poly} ${W-pad},${H-pad}`;
+  return `<svg class="curve-svg" id="size-curve-svg" viewBox="0 0 ${W} ${H}">
+    <line x1="${pad}" y1="${H-pad}" x2="${W-pad}" y2="${H-pad}" stroke="#2c313c" stroke-width="1"/>
+    <line x1="${pad}" y1="${H/2}" x2="${W-pad}" y2="${H/2}" stroke="#232730" stroke-dasharray="3,3" stroke-width="1"/>
+    <polygon points="${area}" fill="rgba(56,189,248,0.14)"/>
+    <polyline points="${poly}" fill="none" stroke="#38bdf8" stroke-width="1.8"/>
+    ${pts.map((p, i) => `<circle data-key="${i}" cx="${p[0]}" cy="${p[1]}" r="4.5" fill="#191c22" stroke="#38bdf8" stroke-width="2" style="cursor:ns-resize"/>`).join('')}
+  </svg>`;
+}
+
+function bindCurveDrag() {
+  const svg = document.getElementById('size-curve-svg');
+  if (!svg) return;
+  let activeIdx = -1;
+  svg.addEventListener('mousedown', ev => {
+    if (ev.target.tagName === 'circle') activeIdx = parseInt(ev.target.dataset.key);
+  });
+  window.addEventListener('mousemove', ev => {
+    if (activeIdx < 0) return;
+    const rect = svg.getBoundingClientRect();
+    const yNorm = 1 - Math.max(0, Math.min(1, (ev.clientY - rect.top - 8) / (rect.height - 16)));
+    const e = getSelEmitter();
+    if (!e) return;
+    e.size_over_life[activeIdx].v = parseFloat((yNorm * 0.6).toFixed(2));
+    renderInspector();
+  });
+  window.addEventListener('mouseup', () => { activeIdx = -1; });
+}
+
+function renderGradientBar(e) {
+  const stops = e.color_over_life.map(s => `rgba(${Math.round(s.rgba[0]*255)},${Math.round(s.rgba[1]*255)},${Math.round(s.rgba[2]*255)},${s.rgba[3]}) ${(s.u*100).toFixed(1)}%`).join(', ');
+  return `<div class="gradient-bar" style="background:linear-gradient(90deg, ${stops}), repeating-conic-gradient(#262a33 0% 25%, #1a1d24 0% 50%) 50% / 10px 10px">
+    ${e.color_over_life.map((s, i) => `
+      <div class="grad-stop ${i===state.activeColorStop?'active':''}"
+           style="left:${s.u*100}%;background:rgb(${Math.round(s.rgba[0]*255)},${Math.round(s.rgba[1]*255)},${Math.round(s.rgba[2]*255)})"
+           onclick="state.activeColorStop=${i};renderInspector()"></div>
+    `).join('')}
+  </div>`;
+}
+
+function rgbToHex(rgba) {
+  return '#' + [0,1,2].map(i => Math.round(Math.max(0, Math.min(1, rgba[i])) * 255).toString(16).padStart(2, '0')).join('');
+}
+function updateColorStopHex(hex) {
+  const e = getSelEmitter();
+  const s = e.color_over_life[state.activeColorStop];
+  s.rgba[0] = parseInt(hex.slice(1,3), 16) / 255;
+  s.rgba[1] = parseInt(hex.slice(3,5), 16) / 255;
+  s.rgba[2] = parseInt(hex.slice(5,7), 16) / 255;
+  renderInspector();
+}
+
+// ========================
+// 3D Deterministic Particle Viewport (Canvas)
+// ========================
+const canvas = document.getElementById('viewport-canvas');
+const ctx = canvas.getContext('2d');
+
+function resizeCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = canvas.parentElement.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.floor(r.width * dpr));
+  canvas.height = Math.max(1, Math.floor(r.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+
+canvas.addEventListener('mousedown', ev => {
+  state.orbit.dragging = true; state.orbit.lastX = ev.clientX; state.orbit.lastY = ev.clientY;
+});
+window.addEventListener('mousemove', ev => {
+  if (!state.orbit.dragging) return;
+  const dx = ev.clientX - state.orbit.lastX;
+  const dy = ev.clientY - state.orbit.lastY;
+  state.orbit.lastX = ev.clientX; state.orbit.lastY = ev.clientY;
+  state.orbit.yaw += dx * 0.008;
+  state.orbit.pitch = Math.max(-1.2, Math.min(1.4, state.orbit.pitch + dy * 0.008));
+});
+window.addEventListener('mouseup', () => { state.orbit.dragging = false; });
+canvas.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  state.orbit.dist = Math.max(1.8, Math.min(14, state.orbit.dist + ev.deltaY * 0.004));
+}, { passive: false });
+
+function project(x, y, z, w, h) {
+  const cy = Math.cos(state.orbit.yaw), sy = Math.sin(state.orbit.yaw);
+  const cp = Math.cos(state.orbit.pitch), sp = Math.sin(state.orbit.pitch);
+  const rx = x * cy - z * sy;
+  const rz = x * sy + z * cy;
+  const ty = y - 1.1;
+  const ry = ty * cp - rz * sp;
+  const fz = ty * sp + rz * cp + state.orbit.dist;
+  if (fz <= 0.2) return null;
+  const fov = Math.min(w, h) * 0.92;
+  return { x: w * 0.5 + (rx / fz) * fov, y: h * 0.54 - (ry / fz) * fov, s: fov / fz, z: fz };
+}
+
+// Deterministic hash (FNV-1a + fmix32 style)
+function hashRand(seed, idNum, index, ch) {
+  let h = (2166136261 ^ seed ^ (idNum * 73856093) ^ (index * 19349663) ^ (ch * 83492791)) >>> 0;
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function sampleCurve(keys, u) {
+  for (let i = 0; i < keys.length - 1; i++) {
+    if (u <= keys[i + 1].u) {
+      const t = (u - keys[i].u) / Math.max(1e-6, keys[i + 1].u - keys[i].u);
+      return keys[i].v * (1 - t) + keys[i + 1].v * t;
+    }
+  }
+  return keys[keys.length - 1].v;
+}
+
+function sampleColor(keys, u) {
+  for (let i = 0; i < keys.length - 1; i++) {
+    if (u <= keys[i + 1].u) {
+      const t = (u - keys[i].u) / Math.max(1e-6, keys[i + 1].u - keys[i].u);
+      return [0,1,2,3].map(c => keys[i].rgba[c] * (1 - t) + keys[i + 1].rgba[c] * t);
+    }
+  }
+  return keys[keys.length - 1].rgba;
+}
+
+function evalBezier(seg, t) {
+  const q = 1 - t;
+  return [0,1,2].map(i => q*q*q*seg[0][i] + 3*q*q*t*seg[1][i] + 3*q*t*t*seg[2][i] + t*t*t*seg[3][i]);
+}
+
+function drawLine3D(a, b, color, width, w, h) {
+  const pa = project(a[0], a[1], a[2], w, h);
+  const pb = project(b[0], b[1], b[2], w, h);
+  if (!pa || !pb) return;
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+}
+
+let lastFrameTs = performance.now();
+function frameLoop(now) {
+  const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
+  lastFrameTs = now;
+
+  const doc = draft();
+  if (state.playing && doc.kind === 'analytical') {
+    state.timeTicks += dt * 120 * state.speed;
+    if (state.looping || doc.play_mode === 'periodic') {
+      state.timeTicks = state.timeTicks % doc.duration_ticks;
+    } else if (state.timeTicks >= doc.duration_ticks) {
+      state.timeTicks = doc.duration_ticks - 0.01;
+      state.playing = false;
+      document.getElementById('btn-play').textContent = '播放';
+    }
+    updateTimeReadout();
+  }
+
+  const r = canvas.parentElement.getBoundingClientRect();
+  const w = r.width, h = r.height;
+  ctx.fillStyle = state.whiteBg ? '#e5e7eb' : '#0f1217';
+  ctx.fillRect(0, 0, w, h);
+
+  // Ground Grid
+  if (state.ground) {
+    const gridCol = state.whiteBg ? 'rgba(15,23,42,0.12)' : 'rgba(148,163,184,0.11)';
+    for (let i = -4; i <= 4; i++) {
+      drawLine3D([i * 0.6, 0, -2.4], [i * 0.6, 0, 2.4], i === 0 ? 'rgba(77,142,255,0.28)' : gridCol, 1, w, h);
+      drawLine3D([-2.4, 0, i * 0.6], [2.4, 0, i * 0.6], i === 0 ? 'rgba(248,113,113,0.28)' : gridCol, 1, w, h);
+    }
+  }
+
+  if (doc.kind === 'fire') {
+    renderLiveFire(now * 0.001, doc.fire, w, h);
+  } else {
+    renderAnalyticalEffect(doc, w, h);
+  }
+
+  requestAnimationFrame(frameLoop);
+}
+
+function renderLiveFire(t, fire, w, h) {
+  const count = 130;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < count; i++) {
+    const phase = (t * (0.45 + fire.buoyancy * 0.09) + i * 0.073) % 1;
+    const ang = i * 2.399 + Math.sin(t * 2 + i) * 0.3;
+    const rad = fire.emitter_radius * (1 - phase * 0.72) * Math.sqrt((i % 19) / 19);
+    const x = Math.cos(ang) * rad + Math.sin(t * 3.1 + phase * 6) * 0.08 * phase;
+    const z = Math.sin(ang) * rad;
+    const y = 0.08 + phase * (0.7 + fire.buoyancy * 0.22);
+    const p = project(x, y, z, w, h);
+    if (!p) continue;
+    const size = (0.14 + (1 - phase) * 0.22) * p.s;
+    const alpha = Math.min(1, (1 - phase) * (0.18 + fire.flame_brightness * 0.06));
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, size);
+    g.addColorStop(0, `rgba(255, ${Math.round(230 - phase * 140)}, ${Math.round(120 - phase * 110)}, ${alpha})`);
+    g.addColorStop(0.5, `rgba(255, ${Math.round(120 - phase * 80)}, 20, ${alpha * 0.5})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(p.x, p.y, size, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  document.getElementById('hud-particles').textContent = 'GPU 流体';
+  document.getElementById('hud-surfaces').textContent = '0';
+  document.getElementById('hud-volumes').textContent = '1';
+  document.getElementById('status-left').textContent = `campfire · 实时稀疏烟火求解 · 浮力 ${fire.buoyancy.toFixed(1)} · 亮度 ${fire.flame_brightness.toFixed(1)}`;
+}
+
+function renderAnalyticalEffect(doc, w, h) {
+  const t = state.timeTicks;
+  const d = doc.duration_ticks;
+  let activeCount = 0;
+
+  // Guides: Paths & Cones & Anchors
+  if (state.guides) {
+    for (const p of doc.paths) {
+      for (const seg of p.segments) {
+        let prev = seg[0];
+        for (let k = 1; k <= 16; k++) {
+          const cur = evalBezier(seg, k / 16);
+          drawLine3D(prev, cur, 'rgba(52, 211, 153, 0.72)', 1.6, w, h);
+          prev = cur;
+        }
+      }
+    }
+    for (const e of doc.emitters) {
+      if (!isLayerVisible(e.id) || e.motion.kind !== 'ballistic') continue;
+      const a = doc.anchors.find(x => x.id === e.anchor) || doc.anchors[0];
+      const ox = a.translation[0] + e.translation[0];
+      const oy = a.translation[1] + e.translation[1];
+      const oz = a.translation[2] + e.translation[2];
+      const coneRad = (e.motion.cone_degrees * Math.PI) / 180;
+      const len = 0.75;
+      const r = Math.sin(Math.min(Math.PI / 2, coneRad)) * len;
+      const cy = Math.cos(Math.min(Math.PI / 2, coneRad)) * len;
+      const col = state.selected.id === e.id ? 'rgba(56, 189, 248, 0.85)' : 'rgba(56, 189, 248, 0.25)';
+      for (let k = 0; k < 12; k++) {
+        const a0 = (k / 12) * Math.PI * 2, a1 = ((k + 1) / 12) * Math.PI * 2;
+        drawLine3D([ox + Math.cos(a0) * r, oy + cy, oz + Math.sin(a0) * r], [ox + Math.cos(a1) * r, oy + cy, oz + Math.sin(a1) * r], col, 1, w, h);
+        if (k % 3 === 0) drawLine3D([ox, oy, oz], [ox + Math.cos(a0) * r, oy + cy, oz + Math.sin(a0) * r], col, 1, w, h);
+      }
+    }
+  }
+
+  if (state.anchors) {
+    for (const a of doc.anchors) {
+      const o = a.translation;
+      drawLine3D(o, [o[0] + 0.35, o[1], o[2]], '#f87171', 1.8, w, h);
+      drawLine3D(o, [o[0], o[1] + 0.35, o[2]], '#34d399', 1.8, w, h);
+      drawLine3D(o, [o[0], o[1], o[2] + 0.35], '#60a5fa', 1.8, w, h);
+    }
+  }
+
+  // Volume layer preview
+  for (const v of doc.volumes) {
+    if (!isLayerVisible(v.id)) continue;
+    const p = project(0, 0.85, 0, w, h);
+    if (p) {
+      const rad = 0.75 * p.s;
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+      const a = Math.min(0.45, v.density * 0.16);
+      g.addColorStop(0, `rgba(${Math.round(v.color[0]*255)},${Math.round(v.color[1]*255)},${Math.round(v.color[2]*255)},${a})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Surface layer preview
+  for (const s of doc.surfaces) {
+    if (!isLayerVisible(s.id) || t < s.window[0] || t >= s.window[1]) continue;
+    const a = doc.anchors.find(x => x.id === s.anchor) || doc.anchors[0];
+    const p = project(a.translation[0], a.translation[1], a.translation[2], w, h);
+    if (p) {
+      ctx.globalCompositeOperation = s.blend === 'additive' ? 'lighter' : 'source-over';
+      const rad = s.size[0] * 0.45 * p.s;
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+      g.addColorStop(0, `rgba(255, 220, 140, ${Math.min(0.85, 0.25 * s.intensity)})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  // Emitters
+  doc.emitters.forEach((e, eIdx) => {
+    if (!isLayerVisible(e.id)) return;
+    const a = doc.anchors.find(x => x.id === e.anchor) || doc.anchors[0];
+    const ox = a.translation[0] + e.translation[0];
+    const oy = a.translation[1] + e.translation[1];
+    const oz = a.translation[2] + e.translation[2];
+    const pathObj = doc.paths.find(p => p.id === e.motion.path) || doc.paths[0];
+
+    ctx.globalCompositeOperation = e.output.blend === 'additive' && !state.whiteBg ? 'lighter' : 'source-over';
+
+    const cycles = doc.play_mode === 'periodic' ? [0, 1] : [0];
+    for (const cOff of cycles) {
+      const localT = t + cOff * d;
+      const totalRate = Math.ceil(((e.window[1] - e.window[0]) * e.rate_per_second) / 120);
+      const step = Math.max(1, Math.floor(totalRate / 260)); // keep canvas 60fps smooth
+
+      const spawnParticle = (kind, idx, ageTicks) => {
+        const life = e.lifetime_ticks[0] + hashRand(doc.seed, eIdx + 1, idx, 0) * Math.max(1, e.lifetime_ticks[1] - e.lifetime_ticks[0]);
+        if (ageTicks < 0 || ageTicks >= life) return;
+        const u = ageTicks / life;
+        let lx = 0, ly = 0, lz = 0;
+
+        if (e.motion.kind === 'path' && pathObj) {
+          const segCount = pathObj.segments.length;
+          const pos = u * segCount;
+          const sIdx = Math.min(segCount - 1, Math.floor(pos));
+          const pt = evalBezier(pathObj.segments[sIdx], pos - sIdx);
+          const rr = e.motion.radius * Math.sqrt(hashRand(doc.seed, eIdx + 1, idx, 1));
+          const phi = hashRand(doc.seed, eIdx + 1, idx, 2) * Math.PI * 2;
+          lx = pt[0] + Math.cos(phi) * rr;
+          ly = pt[1] + Math.sin(phi) * rr * 0.6;
+          lz = pt[2] + Math.sin(phi) * rr;
+        } else {
+          const cone = (e.motion.cone_degrees * Math.PI) / 180;
+          const cosT = 1 - hashRand(doc.seed, eIdx + 1, idx, 1) * (1 - Math.cos(cone));
+          const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+          const phi = hashRand(doc.seed, eIdx + 1, idx, 2) * Math.PI * 2;
+          const spd = e.motion.speed[0] + hashRand(doc.seed, eIdx + 1, idx, 3) * (e.motion.speed[1] - e.motion.speed[0]);
+          const sec = ageTicks / 120;
+          const dx = sinT * Math.cos(phi), dy = cosT, dz = sinT * Math.sin(phi);
+          lx = dx * spd * sec + 0.5 * e.motion.acceleration[0] * sec * sec;
+          ly = dy * spd * sec + 0.5 * e.motion.acceleration[1] * sec * sec;
+          lz = dz * spd * sec + 0.5 * e.motion.acceleration[2] * sec * sec;
+        }
+
+        const p = project(ox + lx, oy + ly, oz + lz, w, h);
+        if (!p) return;
+        const sz = Math.max(1.5, sampleCurve(e.size_over_life, u) * p.s * 0.55);
+        const col = sampleColor(e.color_over_life, u);
+        const intensity = Math.min(2.5, e.output.intensity);
+        const rC = Math.min(255, Math.round(col[0] * 255 * (0.6 + intensity * 0.35)));
+        const gC = Math.min(255, Math.round(col[1] * 255 * (0.6 + intensity * 0.35)));
+        const bC = Math.min(255, Math.round(col[2] * 255 * (0.6 + intensity * 0.35)));
+        const al = Math.max(0, Math.min(1, col[3]));
+
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, sz);
+        g.addColorStop(0, `rgba(${rC},${gC},${bC},${al})`);
+        g.addColorStop(1, `rgba(${rC},${gC},${bC},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(p.x, p.y, sz, 0, Math.PI * 2); ctx.fill();
+        activeCount += step;
+      };
+
+      for (let k = 0; k < totalRate; k += step) {
+        const birth = e.window[0] + (k * 120) / Math.max(1, e.rate_per_second);
+        const age = localT - birth;
+        if (age >= 0 && age < e.lifetime_ticks[1]) spawnParticle(0, k, age);
+      }
+
+      e.bursts.forEach((b, bi) => {
+        const age = localT - b.tick;
+        if (age >= 0 && age < e.lifetime_ticks[1]) {
+          for (let k = 0; k < b.count; k++) spawnParticle(1, bi * 500 + k, age);
+        }
+      });
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  });
+
+  state.liveParticles = activeCount;
+  document.getElementById('hud-particles').textContent = activeCount;
+  document.getElementById('hud-surfaces').textContent = doc.surfaces.filter(s => isLayerVisible(s.id)).length;
+  document.getElementById('hud-volumes').textContent = doc.volumes.filter(v => isLayerVisible(v.id)).length;
+  document.getElementById('status-left').textContent = `${doc.name} · ${doc.volumes.length} 体积层 · ${activeCount} 粒子 / ${computeParticleBound(doc)} 峰值 / 4096 · ${doc.surfaces.length} 表面 · ${doc.play_mode==='periodic'?'周期预热':'有限播放'}`;
+}
+
+function renderAll() {
+  renderTree();
+  renderTimeline();
+  renderInspector();
+  updateTimeReadout();
+}
+
+resizeCanvas();
+renderAll();
+requestAnimationFrame(frameLoop);
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 //! 窗口持有的不可变特效资源与采样帧组合。
 use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
+use crate::particle_editor::{ParticleSelection, ParticleVisibilityFilter, build_particle_guides};
 use cell_3d::{asset::*, effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{build_render_resources, program_bounds, resolve};
@@ -27,6 +28,8 @@ pub struct EffectPreview {
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
     sampled: Option<(TimeSample, usize)>,
+    visibility: ParticleVisibilityFilter,
+    selected: ParticleSelection,
     pub(super) fire: Option<FireEffectPreview>,
     #[cfg(test)]
     sample_evaluations: u64,
@@ -57,6 +60,8 @@ impl Default for EffectPreview {
             deferred: false,
             candidate_key: None,
             sampled: None,
+            visibility: ParticleVisibilityFilter::default(),
+            selected: ParticleSelection::Global,
             fire: None,
             #[cfg(test)]
             sample_evaluations: 0,
@@ -81,6 +86,32 @@ impl EffectPreview {
     }
     pub fn surface_count(&self) -> usize {
         self.frame.surfaces.len()
+    }
+    pub fn peak_particle_candidates(&self) -> usize {
+        self.program
+            .as_ref()
+            .and_then(|p| p.asset().max_particle_candidates().ok())
+            .unwrap_or(0)
+    }
+    pub fn asset(&self) -> Option<&EffectAsset> {
+        self.program.as_ref().map(|p| p.asset())
+    }
+    pub fn set_visibility_and_selection(
+        &mut self,
+        visibility: ParticleVisibilityFilter,
+        selected: ParticleSelection,
+    ) {
+        if self.visibility != visibility || self.selected != selected {
+            self.visibility = visibility;
+            self.selected = selected;
+            self.sampled = None;
+            if let Some(program) = &self.program {
+                let (guide_frame, guide_resources) =
+                    build_particle_guides(program.asset(), self.bounds, &self.selected);
+                self.guide_frame = guide_frame;
+                self.guide_resources = guide_resources;
+            }
+        }
     }
     pub fn is_ready(&self) -> bool {
         self.program.is_some() || self.fire.is_some()
@@ -135,7 +166,7 @@ impl EffectPreview {
             &snapshot.prepared,
         )?;
         let bounds = program_bounds(&program, &resources)?;
-        let (guide_frame, guide_resources) = path_guides(asset, bounds);
+        let (guide_frame, guide_resources) = build_particle_guides(asset, bounds, &self.selected);
         let metadata = (
             f64::from(asset.duration_ticks) / 120.,
             asset.play_mode == PlayMode::Periodic,
@@ -194,7 +225,7 @@ impl EffectPreview {
         }
         let program = candidate.compile().map_err(|e| e.to_string())?;
         let bounds = program_bounds(&program, &self.resources)?;
-        let (guide_frame, guide_resources) = path_guides(candidate, bounds);
+        let (guide_frame, guide_resources) = build_particle_guides(candidate, bounds, &self.selected);
         self.program = Some(program);
         self.sampled = None;
         self.bounds = bounds;
@@ -227,9 +258,11 @@ impl EffectPreview {
         {
             self.sample_evaluations += 1;
         }
-        let frame = program
+        let mut frame = program
             .evaluate(time, &EffectInstance::default())
             .map_err(|e| e.to_string())?;
+        self.visibility
+            .filter_frame(&mut frame, &self.selected, program.asset());
         let count = frame.particles.len();
         self.frame = frame;
         self.sampled = Some((time, count));
@@ -441,67 +474,6 @@ impl EffectPreview {
         }
         result
     }
-}
-fn path_guides(
-    asset: &EffectAsset,
-    bounds: Option<WorldBounds>,
-) -> (EffectFrame, EffectRenderResources) {
-    let id = LocalId::new("guide").unwrap();
-    let mut resources = EffectRenderResources::default();
-    resources.textures.insert(
-        id.clone(),
-        Arc::new(DecodedTextureMip {
-            width: 1,
-            height: 1,
-            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255; 4]),
-        }),
-    );
-    let size = bounds
-        .map_or(0.001, |b| {
-            ((0..3).map(|i| (b.max[i] - b.min[i]).powi(2)).sum::<f64>()).sqrt() * 0.003
-        })
-        .max(0.0001);
-    let mut frame = EffectFrame::default();
-    for e in &asset.emitters {
-        if let Motion::Path { path, .. } = &e.motion
-            && let Some(p) = asset.paths.iter().find(|p| p.id == *path)
-        {
-            let anchor = asset.anchors.iter().find(|a| a.id == e.anchor).unwrap();
-            let matrix = matrix_mul(anchor.preview_transform.matrix(), e.transform.matrix());
-            for segment in &p.segments {
-                for k in 0..=8 {
-                    let t = k as f64 / 8.;
-                    let q = 1. - t;
-                    let p = std::array::from_fn(|i| {
-                        q * q * q * segment[0][i]
-                            + 3. * q * q * t * segment[1][i]
-                            + 3. * q * t * t * segment[2][i]
-                            + t * t * t * segment[3][i]
-                    });
-                    frame.particles.push(ParticleDraw {
-                        id: ParticleId {
-                            emitter: id.clone(),
-                            cycle: 0,
-                            kind: 0,
-                            index: frame.particles.len() as u32,
-                        },
-                        position: transform_point(matrix, p),
-                        size,
-                        color: [0.4, 0.9, 0.7, 0.75],
-                        output: EvaluatedOutput {
-                            texture: id.clone(),
-                            blend: BlendMode::Alpha,
-                            intensity: 1.,
-                            uv: Default::default(),
-                            time_seconds: 0.,
-                            frame: None,
-                        },
-                    });
-                }
-            }
-        }
-    }
-    (frame, resources)
 }
 #[cfg(test)]
 #[path = "effect_preview_tests.rs"]

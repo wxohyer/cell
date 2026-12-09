@@ -541,6 +541,7 @@ impl AuthorView {
             state: state.clone(),
             drag: None,
             marquee: None,
+            context_menu: None,
             palette_controls: matches!(kind, Kind::Palette)
                 .then(|| UiWidgetPalette::new(state.clone())),
             transient: None,
@@ -1171,6 +1172,334 @@ impl AuthorView {
                 label,
                 Color32::from_rgb(232, 238, 248),
                 11.0,
+                None,
+            );
+        }
+        r.pop_clip();
+    }
+
+    pub(super) fn open_context_menu(&mut self, s: &State, anchor: Vec2) {
+        if !matches!(self.kind, Kind::Canvas)
+            || s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Design
+        {
+            self.context_menu = None;
+            return;
+        }
+        let doc = s.document.as_ref();
+        let non_root: Vec<UiNodeId> = doc
+            .map(|d| {
+                s.selected_nodes
+                    .iter()
+                    .copied()
+                    .filter(|&id| id != d.root && d.nodes.contains_key(&id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let writable = !s.read_only && !s.busy;
+        let mut items = Vec::new();
+
+        if non_root.len() == 1 {
+            let node = non_root[0];
+            let is_visible = doc
+                .and_then(|d| d.nodes.get(&node))
+                .is_some_and(|n| n.visible);
+            let (can_up, can_down) = doc
+                .and_then(|d| {
+                    let parent = d.parent_of(node)?;
+                    let siblings = &d.nodes.get(&parent)?.children;
+                    let idx = siblings.iter().position(|link| link.child == node)?;
+                    Some((idx > 0, idx + 1 < siblings.len()))
+                })
+                .unwrap_or((false, false));
+
+            items.push(CanvasContextItem {
+                label: "复制节点".into(),
+                action: CanvasContextAction::Clone(node),
+                enabled: writable,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: if is_visible {
+                    "隐藏控件".into()
+                } else {
+                    "显示控件".into()
+                },
+                action: CanvasContextAction::ToggleVisible {
+                    visible: !is_visible,
+                },
+                enabled: writable,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: "上移一层".into(),
+                action: CanvasContextAction::MoveUp(node),
+                enabled: writable && can_up,
+                danger: false,
+                separator_before: true,
+            });
+            items.push(CanvasContextItem {
+                label: "下移一层".into(),
+                action: CanvasContextAction::MoveDown(node),
+                enabled: writable && can_down,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: "置于顶层".into(),
+                action: CanvasContextAction::BringToFront(node),
+                enabled: writable && can_down,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: "置于底层".into(),
+                action: CanvasContextAction::SendToBack(node),
+                enabled: writable && can_up,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: "删除".into(),
+                action: CanvasContextAction::Delete,
+                enabled: writable,
+                danger: true,
+                separator_before: true,
+            });
+        } else if non_root.len() >= 2 {
+            let any_visible = doc.is_some_and(|d| {
+                non_root
+                    .iter()
+                    .any(|id| d.nodes.get(id).is_some_and(|n| n.visible))
+            });
+            items.push(CanvasContextItem {
+                label: if any_visible {
+                    "全部隐藏".into()
+                } else {
+                    "全部显示".into()
+                },
+                action: CanvasContextAction::ToggleVisible {
+                    visible: !any_visible,
+                },
+                enabled: writable,
+                danger: false,
+                separator_before: false,
+            });
+            let movable_count = s
+                .preview
+                .as_ref()
+                .and_then(|p| p.geometry())
+                .map(|geometry| {
+                    selected_move_roots(s)
+                        .into_iter()
+                        .filter(|(id, slot)| {
+                            matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. })
+                                && geometry.nodes.get(id).is_some_and(|n| n.visible)
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            if movable_count >= 2 {
+                for (i, op) in UiAlignOp::ALIGN_OPS.iter().copied().enumerate() {
+                    items.push(CanvasContextItem {
+                        label: op.label().into(),
+                        action: CanvasContextAction::Align(op),
+                        enabled: writable,
+                        danger: false,
+                        separator_before: i == 0,
+                    });
+                }
+                if movable_count >= 3 {
+                    for (i, op) in UiAlignOp::DISTRIBUTE_OPS.iter().copied().enumerate() {
+                        items.push(CanvasContextItem {
+                            label: op.label().into(),
+                            action: CanvasContextAction::Align(op),
+                            enabled: writable,
+                            danger: false,
+                            separator_before: i == 0,
+                        });
+                    }
+                }
+            }
+            items.push(CanvasContextItem {
+                label: format!("删除选中 ({})", non_root.len()),
+                action: CanvasContextAction::Delete,
+                enabled: writable,
+                danger: true,
+                separator_before: true,
+            });
+        } else {
+            items.push(CanvasContextItem {
+                label: "适应画布".into(),
+                action: CanvasContextAction::FitCanvas,
+                enabled: true,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: "重置缩放 100%".into(),
+                action: CanvasContextAction::ResetZoom,
+                enabled: (s.zoom - 1.0).abs() > 0.001,
+                danger: false,
+                separator_before: false,
+            });
+            items.push(CanvasContextItem {
+                label: if s.show_layout_bounds {
+                    "隐藏布局边框".into()
+                } else {
+                    "显示布局边框".into()
+                },
+                action: CanvasContextAction::ToggleLayoutBounds,
+                enabled: true,
+                danger: false,
+                separator_before: true,
+            });
+        }
+
+        self.context_menu = Some(CanvasContextMenu {
+            anchor,
+            items,
+            hovered_index: None,
+        });
+        self.local_dirty = true;
+    }
+
+    pub(super) fn context_menu_layout(&self) -> Option<(Rect, Vec<Rect>)> {
+        let menu = self.context_menu.as_ref()?;
+        if menu.items.is_empty() {
+            return None;
+        }
+        let menu_w = 156.0;
+        let pad_x = 4.0;
+        let pad_y = 4.0;
+        let row_h = 24.0;
+        let sep_h = 7.0;
+        let mut total_h = pad_y * 2.0;
+        for (i, item) in menu.items.iter().enumerate() {
+            if item.separator_before && i > 0 {
+                total_h += sep_h;
+            }
+            total_h += row_h;
+        }
+        let content_min_x = self.bounds.min.x + CANVAS_RULER_SIZE + 4.0;
+        let content_min_y = self.bounds.min.y + CANVAS_RULER_SIZE + 4.0;
+        let max_x = (self.bounds.max.x - menu_w - 4.0).max(content_min_x);
+        let max_y = (self.bounds.max.y - total_h - 4.0).max(content_min_y);
+        let origin = Vec2::new(
+            menu.anchor.x.clamp(content_min_x, max_x).round(),
+            menu.anchor.y.clamp(content_min_y, max_y).round(),
+        );
+        let menu_rect = Rect::from_min_max(origin, origin + Vec2::new(menu_w, total_h));
+        let mut rows = Vec::with_capacity(menu.items.len());
+        let mut y = origin.y + pad_y;
+        for (i, item) in menu.items.iter().enumerate() {
+            if item.separator_before && i > 0 {
+                y += sep_h;
+            }
+            rows.push(Rect::from_min_max(
+                Vec2::new(origin.x + pad_x, y),
+                Vec2::new(origin.x + menu_w - pad_x, y + row_h),
+            ));
+            y += row_h;
+        }
+        Some((menu_rect, rows))
+    }
+
+    pub(super) fn hit_context_menu(&self, screen_point: Vec2) -> Option<usize> {
+        let (menu_rect, rows) = self.context_menu_layout()?;
+        if screen_point.x < menu_rect.min.x
+            || screen_point.x > menu_rect.max.x
+            || screen_point.y < menu_rect.min.y
+            || screen_point.y > menu_rect.max.y
+        {
+            return None;
+        }
+        rows.iter().position(|rect| {
+            screen_point.x >= rect.min.x
+                && screen_point.x <= rect.max.x
+                && screen_point.y >= rect.min.y
+                && screen_point.y <= rect.max.y
+        })
+    }
+
+    pub(super) fn render_context_menu(&self, r: &mut Renderer, s: &State) {
+        let Some(menu) = self.context_menu.as_ref() else {
+            return;
+        };
+        let Some((menu_rect, rows)) = self.context_menu_layout() else {
+            return;
+        };
+        let content_clip = Rect::from_min_max(
+            self.bounds.min + canvas_ruler_offset(s.mode),
+            self.bounds.max,
+        );
+        r.push_clip(content_clip);
+        // 阴影层
+        r.draw_rect(
+            Rect::from_min_max(
+                menu_rect.min + Vec2::new(2.0, 4.0),
+                menu_rect.max + Vec2::new(2.0, 4.0),
+            ),
+            Some(Color32::from_rgb(0, 0, 0).with_alpha(90)),
+            None,
+        );
+        // 菜单面板
+        r.draw_rect(
+            menu_rect,
+            Some(Color32::from_rgb(28, 33, 42).with_alpha(246)),
+            Some(StrokeStyle::new(
+                Color32::from_rgb(86, 102, 126).with_alpha(200),
+                1.0,
+            )),
+        );
+        let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(150);
+        for (i, (item, rect)) in menu.items.iter().zip(rows.iter()).enumerate() {
+            if item.separator_before && i > 0 {
+                let sep_y = rect.min.y - 4.0;
+                r.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(menu_rect.min.x + 8.0, sep_y),
+                        Vec2::new(menu_rect.max.x - 8.0, sep_y + 1.0),
+                    ),
+                    Some(sep_color),
+                    None,
+                );
+            }
+            let hovered = menu.hovered_index == Some(i) && item.enabled;
+            if hovered {
+                let (fill, border) = if item.danger {
+                    (
+                        Color32::from_rgb(220, 76, 92).with_alpha(64),
+                        Color32::from_rgb(235, 96, 110).with_alpha(190),
+                    )
+                } else {
+                    (
+                        Color32::from_rgb(86, 157, 255).with_alpha(64),
+                        Color32::from_rgb(86, 157, 255).with_alpha(190),
+                    )
+                };
+                r.draw_rect(*rect, Some(fill), Some(StrokeStyle::new(border, 1.0)));
+            }
+            let text_color = if !item.enabled {
+                Color32::from_rgb(112, 122, 138)
+            } else if item.danger {
+                if hovered {
+                    Color32::from_rgb(255, 200, 206)
+                } else {
+                    Color32::from_rgb(242, 126, 136)
+                }
+            } else if hovered {
+                Color32::from_rgb(240, 246, 255)
+            } else {
+                Color32::from_rgb(214, 222, 234)
+            };
+            r.draw_text(
+                rect.min + Vec2::new(8.0, 5.0),
+                &item.label,
+                text_color,
+                12.0,
                 None,
             );
         }

@@ -439,6 +439,7 @@ impl Widget for AuthorView {
                 if design_mode {
                     self.render_alignment_bar(r, &s);
                     self.render_canvas_rulers(r, &s);
+                    self.render_context_menu(r, &s);
                 }
                 if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
                     draw_row(r, 2, error, false);
@@ -472,6 +473,7 @@ impl Widget for AuthorView {
             self.hovered_align_op,
             self.guides.clone(),
             self.marquee.clone(),
+            self.context_menu.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
@@ -492,6 +494,7 @@ impl Widget for AuthorView {
             self.hovered_align_op,
             self.guides.clone(),
             self.marquee.clone(),
+            self.context_menu.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),

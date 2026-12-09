@@ -532,6 +532,37 @@ impl MarqueeSelect {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CanvasContextAction {
+    Clone(UiNodeId),
+    ToggleVisible { visible: bool },
+    MoveUp(UiNodeId),
+    MoveDown(UiNodeId),
+    BringToFront(UiNodeId),
+    SendToBack(UiNodeId),
+    Align(UiAlignOp),
+    Delete,
+    FitCanvas,
+    ResetZoom,
+    ToggleLayoutBounds,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CanvasContextItem {
+    pub(super) label: String,
+    pub(super) action: CanvasContextAction,
+    pub(super) enabled: bool,
+    pub(super) danger: bool,
+    pub(super) separator_before: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CanvasContextMenu {
+    pub(super) anchor: Vec2,
+    pub(super) items: Vec<CanvasContextItem>,
+    pub(super) hovered_index: Option<usize>,
+}
+
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
 struct AuthorView {
     id: WidgetId,
@@ -540,6 +571,7 @@ struct AuthorView {
     state: Rc<RefCell<State>>,
     drag: Option<Drag>,
     marquee: Option<MarqueeSelect>,
+    context_menu: Option<CanvasContextMenu>,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
     keyboard_row: usize,

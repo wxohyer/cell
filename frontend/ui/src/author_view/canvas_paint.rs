@@ -64,6 +64,7 @@ impl AuthorView {
             self.layout_hover_point = None;
             self.hovered_resize_handle = None;
             self.hovered_align_op = None;
+            self.context_menu = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
@@ -192,6 +193,7 @@ impl AuthorView {
         let cancel = key_action(&s, event, UiAuthorKeyAction::Cancel);
         if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
             self.marquee = None;
+            self.context_menu = None;
             if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
                 s.set_inspector_draft(&[]);
             }
@@ -345,6 +347,7 @@ impl AuthorView {
                     s.pan -= wheel.delta;
                     s.pan_inertia.push(-wheel.delta, 1. / 60.);
                     self.marquee = None;
+                    self.context_menu = None;
                     if self.drag.take().is_some() {
                         s.set_inspector_draft(&[]);
                     }
@@ -378,7 +381,25 @@ impl AuthorView {
                 self.local_dirty = true;
                 ctx.request_paint();
             }
-            if self.drag.is_none() {
+            if self.context_menu.is_some() {
+                let next_hover = point.and_then(|pos| self.hit_context_menu(pos));
+                let mut pointer_cursor = false;
+                if let Some(menu) = &mut self.context_menu {
+                    if menu.hovered_index != next_hover {
+                        menu.hovered_index = next_hover;
+                        self.local_dirty = true;
+                        ctx.request_paint();
+                    }
+                    pointer_cursor = next_hover
+                        .and_then(|idx| menu.items.get(idx))
+                        .is_some_and(|item| item.enabled);
+                }
+                ctx.set_cursor_icon(if pointer_cursor {
+                    eui::CursorIcon::Pointer
+                } else {
+                    eui::CursorIcon::Default
+                });
+            } else if self.drag.is_none() {
                 let next_align = point.and_then(|pos| self.hit_alignment_bar(&s, pos));
                 if self.hovered_align_op != next_align {
                     self.hovered_align_op = next_align;
@@ -406,6 +427,7 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::Cancel {
             self.marquee = None;
+            self.context_menu = None;
             if self.drag.take().is_some() {
                 s.set_inspector_draft(&[]);
             }
@@ -456,6 +478,49 @@ impl AuthorView {
                 }
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
+                        if pointer.button == eui::PointerButton::Secondary {
+                            self.marquee = None;
+                            if self.drag.take().is_some() {
+                                s.set_inspector_draft(&[]);
+                                self.clear_transient();
+                            }
+                            let point = self.point(pointer.position, &s);
+                            let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
+                                let doc = s.document.as_ref()?;
+                                Self::hit_preview(doc, g, doc.root, point).map(|n| n.node)
+                            });
+                            if let Some(hit_node) = hit
+                                && s.document.as_ref().is_some_and(|d| hit_node != d.root)
+                                && !s.selected_nodes.contains(&hit_node)
+                            {
+                                Self::select(&mut s, Some(hit_node), Default::default());
+                            }
+                            self.open_context_menu(&s, pointer.position);
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        if self.context_menu.is_some() {
+                            if let Some(index) = self.hit_context_menu(pointer.position) {
+                                let chosen = self
+                                    .context_menu
+                                    .as_ref()
+                                    .and_then(|m| m.items.get(index))
+                                    .filter(|item| item.enabled)
+                                    .map(|item| item.action);
+                                self.context_menu = None;
+                                if let Some(action) = chosen {
+                                    execute_canvas_context_action(&mut s, action);
+                                }
+                            } else {
+                                self.context_menu = None;
+                            }
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        if pointer.button != eui::PointerButton::Primary {
+                            ctx.stop_propagation();
+                            return;
+                        }
                         if let Some(op) = self.hit_alignment_bar(&s, pointer.position) {
                             apply_align_selection(&mut s, op);
                             ctx.stop_propagation();

@@ -220,34 +220,7 @@ impl UiAuthorViews {
     /// 将宿主尺寸的根或选定的固定查看框适配到可见区域，不修改作品。
     pub fn fit_canvas(&self) -> bool {
         let mut state = self.state.borrow_mut();
-        // 标尺覆盖设计画布的顶部和左侧；在剩余客户区内适配并居中，
-        // 使用与渲染一致的局部平移。
-        let inset = canvas_ruler_offset(state.mode);
-        let available =
-            Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) - inset;
-        if available.x <= 0.
-            || available.y <= 0.
-            || state.viewport.x <= 0.
-            || state.viewport.y <= 0.
-        {
-            return false;
-        }
-        let margin = if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
-            0.
-        } else {
-            24.
-        };
-        // 尺寸为正但极小的客户区可能容不下常规留边。
-        let zoom = ((available.x - margin * 2.).max(available.x.min(1.)) / state.viewport.x)
-            .min((available.y - margin * 2.).max(available.y.min(1.)) / state.viewport.y)
-            .min(8.);
-        state.zoom = zoom;
-        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
-        state.pan = inset + (available - state.viewport * zoom) * 0.5;
-        state.pan_inertia.cancel();
-        AuthorView::clear_preview_interaction(&mut state);
-        state.epoch = state.epoch.wrapping_add(1);
-        true
+        fit_canvas_state(&mut state)
     }
 
     /// Host 激活动作前重新校验捕获的文档目标。

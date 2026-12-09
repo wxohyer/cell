@@ -216,6 +216,171 @@ pub(super) fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
     }
 }
 
+pub(super) fn fit_canvas_state(state: &mut State) -> bool {
+    let inset = canvas_ruler_offset(state.mode);
+    let available = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) - inset;
+    if available.x <= 0.
+        || available.y <= 0.
+        || state.viewport.x <= 0.
+        || state.viewport.y <= 0.
+    {
+        return false;
+    }
+    let margin = if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+        0.
+    } else {
+        24.
+    };
+    let zoom = ((available.x - margin * 2.).max(available.x.min(1.)) / state.viewport.x)
+        .min((available.y - margin * 2.).max(available.y.min(1.)) / state.viewport.y)
+        .min(8.);
+    state.zoom = zoom;
+    state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+    state.pan = inset + (available - state.viewport * zoom) * 0.5;
+    state.pan_inertia.cancel();
+    AuthorView::clear_preview_interaction(state);
+    state.epoch = state.epoch.wrapping_add(1);
+    true
+}
+
+pub(super) fn execute_canvas_context_action(s: &mut State, action: CanvasContextAction) -> bool {
+    match action {
+        CanvasContextAction::FitCanvas => fit_canvas_state(s),
+        CanvasContextAction::ResetZoom => {
+            set_view_zoom(s, 1.0);
+            true
+        }
+        CanvasContextAction::ToggleLayoutBounds => {
+            s.show_layout_bounds = !s.show_layout_bounds;
+            s.epoch = s.epoch.wrapping_add(1);
+            true
+        }
+        CanvasContextAction::Align(op) => apply_align_selection(s, op),
+        CanvasContextAction::Clone(node) => {
+            if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
+                return false;
+            }
+            let Some(doc) = s.document.as_ref() else {
+                return false;
+            };
+            if node == doc.root || !doc.nodes.contains_key(&node) {
+                return false;
+            }
+            let revision = s.revision;
+            s.actions.push(UiAuthorAction::Clone { node, revision });
+            s.epoch = s.epoch.wrapping_add(1);
+            true
+        }
+        CanvasContextAction::ToggleVisible { visible } => {
+            if s.surface != UiAuthorSurface::Layout
+                || s.read_only
+                || s.busy
+                || s.selected_nodes.is_empty()
+            {
+                return false;
+            }
+            let revision = s.revision;
+            if s.selected_nodes.len() == 1 {
+                let node = s.selected_nodes[0];
+                s.actions.push(UiAuthorAction::SetProperty {
+                    node,
+                    revision,
+                    property: "visible".into(),
+                    value: cell_semantics::SemanticValue::Bool(visible),
+                });
+            } else {
+                let edits = s
+                    .selected_nodes
+                    .iter()
+                    .copied()
+                    .map(|node| ui_editor::author_commands::UiPropertyEdit {
+                        node,
+                        property: "visible".into(),
+                        value: cell_semantics::SemanticValue::Bool(visible),
+                    })
+                    .collect();
+                s.actions
+                    .push(UiAuthorAction::SetProperties { edits, revision });
+            }
+            s.epoch = s.epoch.wrapping_add(1);
+            true
+        }
+        CanvasContextAction::MoveUp(node)
+        | CanvasContextAction::MoveDown(node)
+        | CanvasContextAction::BringToFront(node)
+        | CanvasContextAction::SendToBack(node) => {
+            if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
+                return false;
+            }
+            let Some(doc) = s.document.as_ref() else {
+                return false;
+            };
+            let Some(parent) = doc.parent_of(node) else {
+                return false;
+            };
+            let Some(siblings) = doc.nodes.get(&parent).map(|p| &p.children) else {
+                return false;
+            };
+            let Some(old) = siblings.iter().position(|link| link.child == node) else {
+                return false;
+            };
+            let next_index = match action {
+                CanvasContextAction::MoveUp(_) if old > 0 => Some(old - 1),
+                CanvasContextAction::MoveDown(_) if old + 1 < siblings.len() => Some(old + 1),
+                CanvasContextAction::BringToFront(_) if old + 1 < siblings.len() => {
+                    Some(siblings.len() - 1)
+                }
+                CanvasContextAction::SendToBack(_) if old > 0 => Some(0),
+                _ => None,
+            };
+            let Some(index) = next_index else {
+                return false;
+            };
+            let revision = s.revision;
+            s.actions.push(UiAuthorAction::Reorder {
+                node,
+                index,
+                revision,
+            });
+            s.epoch = s.epoch.wrapping_add(1);
+            true
+        }
+        CanvasContextAction::Delete => {
+            if s.surface != UiAuthorSurface::Layout
+                || s.read_only
+                || s.busy
+                || s.selected_nodes.is_empty()
+            {
+                return false;
+            }
+            let Some(doc) = s.document.as_ref() else {
+                return false;
+            };
+            let nodes: Vec<UiNodeId> = s
+                .selected_nodes
+                .iter()
+                .copied()
+                .filter(|&id| id != doc.root && doc.nodes.contains_key(&id))
+                .collect();
+            if nodes.is_empty() {
+                return false;
+            }
+            let revision = s.revision;
+            if nodes.len() == 1 {
+                s.actions.push(UiAuthorAction::Delete {
+                    node: nodes[0],
+                    revision,
+                });
+            } else {
+                s.actions
+                    .push(UiAuthorAction::DeleteMany { nodes, revision });
+            }
+            s.epoch = s.epoch.wrapping_add(1);
+            true
+        }
+    }
+}
+
 pub(super) fn set_view_zoom(state: &mut State, zoom: f32) {
     state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
     let center = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) * 0.5;

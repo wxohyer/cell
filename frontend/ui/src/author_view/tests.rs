@@ -3687,3 +3687,176 @@ fn canvas_multi_selection_align_distribute_and_floating_bar_interaction() {
         } if (offset - 380.0).abs() < 0.01
     ));
 }
+
+#[test]
+fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
+    use ui_editor::layout_document::UiLayoutNode;
+
+    let (views, mut scene, first) = canvas_fixture();
+    let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let second_node = UiLayoutNode::new("Button");
+    let second = second_node.id;
+    doc.add_node(
+        doc.root,
+        1,
+        second_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 180.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 60.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    views.set_document(Some(Arc::new(doc)), 8);
+    let size = Vec2::new(700., 500.);
+    scene.update(size, Default::default());
+    views.drain_actions();
+
+    let right_click = |pos: Vec2| UiInput {
+        pointer: Some(eui::PointerState {
+            position: pos,
+            pressed: false,
+            released: false,
+        }),
+        secondary_pointer_pressed: true,
+        ..Default::default()
+    };
+
+    // 1. 右键点击未选中的 first (screen 24..124, 24..64)：自动选中 first 并弹出单选菜单
+    let frame = scene.update(size, right_click(Vec2::new(60., 40.)));
+    assert_eq!(frame.timings.layout_passes, 0);
+    assert!(frame.mesh_changed);
+    assert_eq!(views.state.borrow().selected, Some(first));
+    views.drain_actions();
+
+    let clone_pos = {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let menu = view.context_menu.as_ref().unwrap();
+        let (_, rows) = view.context_menu_layout().unwrap();
+        let idx = menu
+            .items
+            .iter()
+            .position(|item| item.action == CanvasContextAction::Clone(first))
+            .unwrap();
+        (rows[idx].min + rows[idx].max) * 0.5
+    };
+    // 悬停菜单项为纯重绘（0 布局失效）并切 Pointer 光标
+    let hover = scene.update(
+        size,
+        UiInput {
+            pointer: Some(eui::PointerState {
+                position: clone_pos,
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        },
+    );
+    assert_eq!(hover.timings.layout_passes, 0);
+    assert_eq!(hover.cursor_icon, Some(eui::CursorIcon::Pointer));
+
+    // 左键点击「复制节点」产出 Clone 动作并关闭菜单
+    scene.update(size, pointer(clone_pos, true, false));
+    scene.update(size, pointer(clone_pos, false, true));
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .context_menu
+            .is_none()
+    );
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::Clone { node, revision: 8 }] if *node == first
+    ));
+
+    // 2. 多选 [first, second] 时右键保留多选并包含「删除选中 (2)」与对齐菜单项
+    views.set_selections(Some(first), vec![first, second]);
+    views.drain_actions();
+    scene.update(size, right_click(Vec2::new(60., 40.)));
+    assert_eq!(views.state.borrow().selected_nodes.len(), 2);
+    let delete_pos = {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let menu = view.context_menu.as_ref().unwrap();
+        let (_, rows) = view.context_menu_layout().unwrap();
+        assert!(
+            menu.items
+                .iter()
+                .any(|item| item.action == CanvasContextAction::Align(UiAlignOp::Left))
+        );
+        let idx = menu
+            .items
+            .iter()
+            .position(|item| item.action == CanvasContextAction::Delete)
+            .unwrap();
+        (rows[idx].min + rows[idx].max) * 0.5
+    };
+    scene.update(size, pointer(delete_pos, true, false));
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::DeleteMany { nodes, revision: 8 }] if nodes.len() == 2
+    ));
+
+    // 3. 无选中时右键空白画布弹出视图菜单，点击「显示布局边框」切换状态且不产作者动作
+    views.set_selection(None);
+    views.drain_actions();
+    scene.update(size, right_click(Vec2::new(500., 350.)));
+    let toggle_pos = {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let menu = view.context_menu.as_ref().unwrap();
+        let (_, rows) = view.context_menu_layout().unwrap();
+        let idx = menu
+            .items
+            .iter()
+            .position(|item| item.action == CanvasContextAction::ToggleLayoutBounds)
+            .unwrap();
+        (rows[idx].min + rows[idx].max) * 0.5
+    };
+    assert!(!views.toolbar_state().show_layout_bounds);
+    scene.update(size, pointer(toggle_pos, true, false));
+    assert!(views.toolbar_state().show_layout_bounds);
+    assert!(views.drain_actions().is_empty());
+
+    // 4. Escape 关闭菜单
+    scene.update(size, right_click(Vec2::new(500., 350.)));
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .context_menu
+            .is_some()
+    );
+    scene.update(
+        size,
+        UiInput {
+            cancel: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .context_menu
+            .is_none()
+    );
+}

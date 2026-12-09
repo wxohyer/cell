@@ -194,23 +194,7 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> bool {
-        let pin = self
-            .hit_pin(document, point, origin, scale)
-            .filter(|&(id, pin)| {
-                let scope = self.state.borrow().group_scope;
-                !crate::organization_view::node_visible(document, scope, id)
-                    || document.nodes.iter().enumerate().any(|(order, node)| {
-                        node.id == id
-                            && !self.pin_is_covered_by_later_node(
-                                document,
-                                order,
-                                node,
-                                self.node_position(node),
-                                pin,
-                                (origin, scale),
-                            )
-                    })
-            });
+        let pin = self.hit_pin(document, point, origin, scale);
         self.pin_hover.target =
             pin.and_then(|(node, index)| Some((node, document.node(node)?.pin_id(index)?)));
         let wire = pin
@@ -515,7 +499,7 @@ impl View {
             return None;
         }
         let scope = self.state.borrow().group_scope;
-        document.nodes.iter().rev().find_map(|node| {
+        document.nodes.iter().enumerate().rev().find_map(|(order, node)| {
             let node_visible = crate::organization_view::node_visible(document, scope, node.id);
             if node_visible {
                 let rect = self.node_rect(node, origin, scale);
@@ -540,7 +524,11 @@ impl View {
                     }
                     let distance =
                         (self.pin_position(node, pin, origin, scale) - point).length_squared();
-                    (distance <= 12_f32.powi(2)).then_some((pin, distance))
+                    (distance <= 12_f32.powi(2)
+                        && (!node_visible || !self.pin_is_covered_by_later_node(
+                            document, order, node, self.node_position(node), pin, (origin, scale),
+                        )))
+                        .then_some((pin, distance))
                 })
                 .min_by(|(_, left), (_, right)| left.total_cmp(right))
                 .map(|(pin, _)| (node.id, pin))
@@ -598,13 +586,16 @@ impl View {
         document
             .nodes
             .iter()
-            .flat_map(|node| {
+            .enumerate()
+            .rev()
+            .flat_map(|(order, node)| {
                 (0..node.pin_count()).filter_map(move |pin| {
                     if node.id == source_node {
                         return None;
                     }
                     let scope = self.state.borrow().group_scope;
-                    if !crate::organization_view::node_visible(document, scope, node.id)
+                    let node_visible = crate::organization_view::node_visible(document, scope, node.id);
+                    if !node_visible
                         && crate::organization_view::projected_pin(
                             document, scope, node.id, pin, origin, scale,
                         )
@@ -615,7 +606,14 @@ impl View {
                     let target = node.pin(pin)?;
                     let position = self.pin_position(node, pin, origin, scale);
                     let distance = position.distance(pointer);
-                    (distance <= WIRE_SNAP_RADIUS).then_some(WireCandidate {
+                    if distance > WIRE_SNAP_RADIUS || !distance.is_finite()
+                        || (node_visible && self.pin_is_covered_by_later_node(
+                            document, order, node, self.node_position(node), pin, (origin, scale),
+                        ))
+                    {
+                        return None;
+                    }
+                    Some(WireCandidate {
                         node: node.id,
                         pin,
                         position,

@@ -275,6 +275,9 @@ impl AsyncStorage for WebHybridStorage {
     ) -> StorageFuture<'a, ()> {
         Box::pin(async move {
             let bytes = self.read_async(source, context).await?;
+            if source == destination {
+                return Ok(());
+            }
             self.write_atomic_async(destination, &bytes, context)
                 .await?;
             self.remove_async(source).await

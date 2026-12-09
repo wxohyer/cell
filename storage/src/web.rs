@@ -532,6 +532,11 @@ impl AsyncStorage for WebStorage {
         context: &'a OperationContext,
     ) -> StorageFuture<'a, ()> {
         Box::pin(async move {
+            if source == destination {
+                // Match Native: validate source existence, cancellation and read budget.
+                self.read_async(source, context).await?;
+                return Ok(());
+            }
             self.copy_async(source, destination, context).await?;
             self.remove_async(source).await
         })

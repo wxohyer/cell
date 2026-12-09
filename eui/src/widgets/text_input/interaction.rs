@@ -818,6 +818,11 @@ impl TextInput {
             }
             crate::ClipboardOperation::Paste => {
                 let text = edit.text.clone()?;
+                // An empty clipboard read (including a non-text platform fallback)
+                // must not act like Delete on the current selection.
+                if text.is_empty() {
+                    return Some(WidgetUpdate::default());
+                }
                 self.update_interaction(EventState {
                     focus: true,
                     text_edit: Some(TextEditState {

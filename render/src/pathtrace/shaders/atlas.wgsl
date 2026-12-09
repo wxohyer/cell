@@ -113,3 +113,19 @@ fn sample_atlas_info(info_idx: i32, uv01: vec4<f32>, uv23: vec4<f32>) -> vec4<f3
 
     return mix(mix(c00, c10, frac_uv.x), mix(c01, c11, frac_uv.x), frac_uv.y);
 }
+
+// Used by surface hits and sampled emitter points. Barycentric xy weights
+// belong to the second and third vertex in both paths.
+fn triangle_vertex_uv(a: u32, b: u32, c: u32, stream: u32, bary: vec2<f32>) -> vec4<f32> {
+    return bitcast<vec4<f32>>(scene_geo[a + stream]) * (1.0 - bary.x - bary.y)
+        + bitcast<vec4<f32>>(scene_geo[b + stream]) * bary.x
+        + bitcast<vec4<f32>>(scene_geo[c + stream]) * bary.y;
+}
+
+fn material_emission(factor: vec3<f32>, slot: i32, uv01: vec4<f32>, uv23: vec4<f32>) -> vec3<f32> {
+    var emitted = factor;
+    if slot >= 0 {
+        emitted *= sample_atlas_info(slot, uv01, uv23).rgb;
+    }
+    return max(emitted, vec3<f32>(0.0));
+}

@@ -446,6 +446,12 @@ impl UiInputCollector {
         self.emit(UiInputEventKind::PointerLeave);
     }
 
+    /// Cancel capture through the normal pointer-leave transaction, not a click.
+    pub(crate) fn cancel_primary_touch(&mut self) {
+        self.pointer_down = false;
+        self.pointer_left();
+    }
+
     pub fn primary_pressed(&mut self) {
         self.pointer_button(UiPointerButton::Primary, true, false);
     }

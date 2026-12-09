@@ -452,7 +452,11 @@ mod tests {
             blueprint_editor::NodeTemplate::Float,
             pin_bounds.min - Vec2::splat(4.0),
         );
-        let view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
+        let mut view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
+        view.bounds = Rect::from_min_max(Vec2::splat(-512.), Vec2::splat(512.));
+        let point = view.pin_position(&lower_node, 0, Vec2::ZERO, 1.);
+        assert_ne!(view.hit_pin(&graph, point, Vec2::ZERO, 1.), Some((lower, 0)));
+        assert!(view.wire_candidate(&graph, upper, 0, point, Vec2::ZERO, 1.).is_none());
         assert!(view.pin_is_covered_by_later_node(
             &graph,
             0,
@@ -463,6 +467,9 @@ mod tests {
         ));
 
         graph.node_mut(upper).unwrap().position = pin_bounds.max + Vec2::splat(40.0);
+        assert_eq!(view.hit_pin(&graph, point, Vec2::ZERO, 1.), Some((lower, 0)));
+        let candidate = view.wire_candidate(&graph, upper, 0, point, Vec2::ZERO, 1.).unwrap();
+        assert_eq!((candidate.node, candidate.pin), (lower, 0));
         assert!(!view.pin_is_covered_by_later_node(
             &graph,
             0,

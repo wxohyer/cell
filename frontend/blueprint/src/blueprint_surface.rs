@@ -45,6 +45,8 @@ use web_time::Instant;
 #[path = "node_inspector_domain.rs"]
 pub(crate) mod node_inspector_domain;
 
+#[path = "blueprint_sequence_advisory.rs"]
+mod sequence_advisory;
 #[path = "blueprint_field_feedback.rs"]
 mod field_feedback;
 use field_feedback::PendingField;
@@ -119,6 +121,7 @@ fn disconnect_icon_rect(point: Vec2) -> Rect {
 /// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。
 #[derive(Default)]
 struct State {
+    sequence_advisory: RefCell<sequence_advisory::CachedAdvisory>,
     debug: DebugProjection,
     debug_menu: Option<DebugMenuLease>,
     debug_canvas: Option<WidgetId>,

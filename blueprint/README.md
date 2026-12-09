@@ -80,6 +80,7 @@ cargo check --locked --offline -p blueprint --target wasm32-unknown-unknown --al
 
 DoN、DoOnce、FlipFlop、Gate 和 MultiGate 的状态属于当前运行实例。循环沿用程序的步数预算和取消机制，CPU 时间片结束后由宿主继续推进。
 同一调用帧内的 Sequence 分支遇到 Delay，后续就绪分支会先执行。WaitEvent、HostTask 和挂起的子任务沿用 Cell 的调用级等待语义，恢复后才继续后续分支。
+如果同一个 Sequence 的前支直接等待某事件、后支才发送该事件，当前调用不能自己唤醒前支。请把发送放在独立事件入口（注册等待之后触发）；提前发送也不会重放。选中 Sequence 时，画布会提示已绑定同一事件的这种直接连线；不会禁止合法的外部发送者，也不推断跨函数或间接控制流。
 
 ### 调用帧、Pin 检查与有界诊断
 

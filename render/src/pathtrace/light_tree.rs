@@ -25,6 +25,8 @@ pub struct GpuAnalyticLight {
     pub v_or_angles: [f32; 4],
 }
 
+pub const MAX_EMISSIVE_TRIANGLES: usize = 65_536;
+
 /// 64 bytes (4 × `vec4<f32>`) per world-space emissive triangle for direct light sampling.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -32,8 +34,9 @@ pub struct GpuEmissiveTriangle {
     pub p0_area: [f32; 4],
     pub e1_inst: [f32; 4],
     pub e2_tri: [f32; 4],
-    /// `xyz`: linear base emission factor, `w`: radiant power (`area * pi * lum`).
-    pub emission_power: [f32; 4],
+    /// x = tree selection probability after construction; w = unnormalized power.
+    /// Actual emitted radiance comes from the material and atlas at the sampled UV.
+    pub selection: [f32; 4],
 }
 
 /// 32 bytes (2 × `vec4<f32>`) per LightTreeBVH node.
@@ -234,15 +237,18 @@ pub fn build_light_tree(
     }
 
     struct Item {
-        tri: GpuEmissiveTriangle,
+        record: u32,
         min: [f32; 3],
         max: [f32; 3],
         centroid: [f32; 3],
         power: f32,
     }
 
+    // Keep the GPU records searchable by hit identity. The spatial tree permutes
+    // only its own lightweight items; its leaves point into this canonical table.
+    tris.sort_unstable_by_key(|tri| (tri.e1_inst[3].to_bits(), tri.e2_tri[3].to_bits()));
     let mut items = Vec::with_capacity(tris.len());
-    for tri in tris.drain(..) {
+    for (record, tri) in tris.iter().enumerate() {
         let p0 = [tri.p0_area[0], tri.p0_area[1], tri.p0_area[2]];
         let p1 = [
             p0[0] + tri.e1_inst[0],
@@ -258,8 +264,8 @@ pub fn build_light_tree(
         let max = std::array::from_fn(|i| p0[i].max(p1[i]).max(p2[i]));
         let centroid = std::array::from_fn(|i| (p0[i] + p1[i] + p2[i]) * (1.0 / 3.0));
         items.push(Item {
-            power: tri.emission_power[3],
-            tri,
+            power: tri.selection[3],
+            record: record as u32,
             min,
             max,
             centroid,
@@ -307,7 +313,7 @@ pub fn build_light_tree(
                 aabb_min: min,
                 power: total_power,
                 aabb_max: max,
-                left_or_leaf: 0x8000_0000u32 | (task.start as u32),
+                left_or_leaf: 0x8000_0000u32 | slice[0].record,
             };
             continue;
         }
@@ -349,8 +355,31 @@ pub fn build_light_tree(
     }
 
     let root_power = nodes[0].power;
-    let ordered_tris = items.into_iter().map(|it| it.tri).collect();
-    Ok((ordered_tris, nodes, root_power))
+    if !root_power.is_finite() || root_power <= 0.0 {
+        return Err("Invalid emissive tree power".into());
+    }
+    // Store the same product of branching probabilities used by GPU traversal.
+    // Texture brightness changes radiance, not the probability of selecting a leaf.
+    let mut todo = vec![(0usize, 1.0f32)];
+    let mut visited = 0usize;
+    while let Some((index, probability)) = todo.pop() {
+        visited += 1;
+        if visited & 255 == 0 && cancelled() {
+            return Err("Light tree build cancelled".into());
+        }
+        let child = nodes[index].left_or_leaf;
+        if child & 0x8000_0000 != 0 {
+            tris[(child & 0x7fff_ffff) as usize].selection[0] = probability;
+        } else {
+            let left = child as usize;
+            let lp = nodes[left].power;
+            let rp = nodes[left + 1].power;
+            let split = lp / (lp + rp);
+            todo.push((left, probability * split));
+            todo.push((left + 1, probability * (1.0 - split)));
+        }
+    }
+    Ok((tris, nodes, root_power))
 }
 
 /// Builds an equirectangular RGBA32F payload and a compact 2D `R32Float` marginal+conditional CDF.

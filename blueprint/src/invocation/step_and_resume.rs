@@ -306,7 +306,7 @@ impl ProgramInvocation {
             frame.effects.insert(
                 node,
                 EffectResult {
-                    ordinal: frame.ordinal,
+                    ordinal: self.deferred_wait_ordinal.take().unwrap_or(frame.ordinal),
                     values: checked,
                 },
             );

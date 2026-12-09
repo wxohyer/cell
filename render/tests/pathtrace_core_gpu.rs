@@ -938,3 +938,105 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         );
     });
 }
+
+#[test]
+fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // Only the front, non-emissive face is visible to the narrow camera;
+        // a black environment and one bounce isolate explicit direct lighting.
+        let mut scene = TraceScene {
+            name: "direct_light_contract".into(),
+            meshes: vec![TraceMesh {
+                name: "receiver".into(),
+                geometry: make_cube_primitive(1.0),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [1.; 4],
+                metallic: 0.,
+                ..Default::default()
+            }],
+            textures: vec![],
+            lights: vec![TraceLight::Directional {
+                direction: [0., 0., -1.],
+                radiance: [1.; 3],
+            }],
+            environment: TraceEnvironment {
+                intensity: 0.,
+                ..Default::default()
+            },
+            default_camera: TraceCamera {
+                position: [0., 0., 3.],
+                target: [0., 0., 0.],
+                up: [0., 1., 0.],
+                fov_y: 10.,
+                ..Default::default()
+            },
+            diagnostics: vec![],
+        };
+        let render_mean = |scene: &TraceScene| -> [f32; 3] {
+            let prepared = Arc::new(prepare(scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(), prepared, camera, 8, 8, 16, TraceAbi::Compact4,
+            )
+            .unwrap();
+            job.settings.max_bounces = 1;
+            job.settings.sampling = RecipeSampling::Sobol4;
+            pump_job_to_completion(&domain, &mut job);
+            let img = job.image.as_ref().unwrap();
+            img.validate_diagnostics().unwrap();
+            std::array::from_fn(|c| {
+                img.pixels.iter().map(|p| p[c]).sum::<f32>() / img.pixels.len() as f32
+            })
+        };
+        scene.materials[0].extensions.ior = 1.;
+        let opaque = render_mean(&scene)[0];
+        scene.materials[0].extensions.transmission.factor = 0.5;
+        let half = render_mean(&scene)[0];
+        scene.materials[0].extensions.transmission.factor = 1.;
+        let pure_delta = render_mean(&scene)[0];
+        assert!(opaque > 0.05 && half > 0.01 && half < opaque, "{opaque} {half}");
+        assert!(pure_delta < 1e-5, "delta interface gained diffuse light: {pure_delta}");
+
+        scene.lights.clear();
+        scene.materials[0].extensions = PbrExtensions::NEUTRAL;
+        scene.meshes.push(TraceMesh {
+            name: "off-camera emitter".into(),
+            geometry: make_cube_primitive(0.35),
+        });
+        scene.instances.push(TraceInstance {
+            mesh: 1,
+            material: 1,
+            world: translation_matrix(1.25, 0., 2.1),
+        });
+        let mut emitter = TraceMaterial {
+            emissive: [8.; 3], // White factor times a purely green texture.
+            double_sided: true,
+            ..Default::default()
+        };
+        emitter.maps[3] = Some(TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: identity_uv(),
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: None,
+            },
+        });
+        scene.materials.push(emitter);
+        scene.textures.push(TraceTexture::Authored {
+            mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![0, 255, 0, 255])],
+        });
+        let [r, g, b] = render_mean(&scene);
+        assert!(g > 0.005 && r < 1e-5 && b < 1e-5, "emitter spill RGB: {r} {g} {b}");
+    });
+}

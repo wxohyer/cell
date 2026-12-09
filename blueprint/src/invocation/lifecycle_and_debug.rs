@@ -98,6 +98,7 @@ impl ProgramInvocation {
             state: InvocationState::Ready,
             host_epoch: None,
             suspended_node: None,
+            deferred_wait_ordinal: None,
             suspended_outputs: BTreeMap::new(),
             suspended_host_outputs: None,
             last_source: None,
@@ -248,7 +249,7 @@ impl ProgramInvocation {
                 frame.id,
                 frame.graph_id,
                 node,
-                frame.ordinal,
+                self.deferred_wait_ordinal.unwrap_or(frame.ordinal),
                 crate::DebugPhase::AfterEffect,
             );
             let debug = self.debug.as_mut().unwrap();

@@ -233,6 +233,7 @@ impl Geometry {
             operation,
             handle,
             value: self.original,
+            local_translation_delta: [0.; 3],
             accumulated_degrees: 0.,
             scale_factor: 1.,
         })

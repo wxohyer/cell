@@ -64,17 +64,17 @@ jobs:
       run: |
         python3 scripts/check_environment.py \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/host-environment.log"
-    - name: Compile native recipe CLI and editor tests
+    - name: Compile editor library tests
       if: ${{ !cancelled() }}
       timeout-minutes: 20
       run: |
         cargo test --locked -p cell_editor --features pathtrace --lib --no-run \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/recipe-cli-check.log"
-    - name: Compile project semantic relation regression
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/editor-lib-check.log"
+    - name: Compile project domain resource transaction regression
       if: ${{ !cancelled() }}
       timeout-minutes: 20
       run: |
-        cargo test --locked -p cell_project --test domain_relations --no-run \
+        cargo test --locked -p cell_project --test domain_resource_transaction --no-run \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/semantic-relations-compile.log"
     - name: Compile blueprint SDK regression
       if: ${{ !cancelled() }}
@@ -82,55 +82,26 @@ jobs:
       run: |
         cargo test --locked -p blueprint_editor --test generic_sdk_reference --no-run \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/blueprint-sdk-compile.log"
-    - name: Check standalone raytrace host
+    - name: Check the native render-recipe CLI
       if: ${{ !cancelled() }}
       timeout-minutes: 20
       run: |
-        cargo check --locked --manifest-path arena/raytrace/Cargo.toml \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/arena-check.log"
-    - name: Test readback failure handling without a GPU
+        cargo check --locked -p cell_editor --features pathtrace --bin cell_render_recipe \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/recipe-cli-check.log"
+    - name: Test pathtrace library cases
       if: ${{ !cancelled() }}
       timeout-minutes: 30
       run: |
         cargo test --locked -p render --features pathtrace-denoise-oidn --lib \
-          pathtrace::prepare::lights::gpu_tests::readback_ \
-          -- --nocapture --test-threads=1 \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/readback-failure.log"
-    - name: Test remaining pathtrace library cases
-      if: ${{ !cancelled() }}
-      timeout-minutes: 15
-      run: |
-        cargo test --locked -p render --features pathtrace-denoise-oidn --lib \
-          --no-fail-fast pathtrace:: \
-          -- --nocapture --test-threads=1 \
-          --skip pathtrace::prepare::lights::gpu_tests::readback_ \
+          --no-fail-fast pathtrace:: -- --nocapture --test-threads=1 \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-lib.log"
-    - name: Test preparation and production jobs
+    - name: Test the unified path tracer on the GPU
       if: ${{ !cancelled() }}
-      timeout-minutes: 20
+      timeout-minutes: 30
       run: |
         cargo test --locked -p render --features pathtrace-denoise-oidn \
-          --test pathtrace_preparation --test pathtrace_image --test pathtrace_oidn \
-          --test pathtrace_job --test pathtrace_sampling_job --test pathtrace_radiometry \
-          --no-fail-fast -- --nocapture --test-threads=1 \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-jobs.log"
-    - name: Test explicit GPU resource lifetimes
-      if: ${{ !cancelled() }}
-      timeout-minutes: 20
-      run: |
-        cargo test --locked -p render --features pathtrace \
-          --test pathtrace_pipeline_cache --test pathtrace_refit \
-          --test pathtrace_cancel_retirement --test pathtrace_fixed_no_wake \
-          --no-fail-fast -- --ignored --nocapture --test-threads=1 \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-lifetimes.log"
-    - name: Test paged snapshots at constrained storage limits
-      if: ${{ !cancelled() }}
-      timeout-minutes: 10
-      run: |
-        cargo test --locked -p render --features pathtrace \
-          --test pathtrace_paged_snapshot \
-          -- --ignored --nocapture --test-threads=1 \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/paged-snapshots.log"
+          --test pathtrace_core_gpu -- --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-core-gpu.log"
     - name: Validate production shaders on the backend
       if: ${{ !cancelled() }}
       timeout-minutes: 10

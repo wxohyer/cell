@@ -24,41 +24,59 @@ async fn validate_selected_folders<S: AsyncStorage>(
     source: DocumentDirectorySource,
     folders: &BTreeSet<AssetPath>,
 ) -> Result<()> {
-    let mut budget = DocumentStorageReadBudget::new(64 << 20, 8192);
-    let rows = reader
-        .directory_entries(
-            source,
-            None,
-            crate::document_storage::DIRECTORY_MAX_ASSETS,
-            &mut budget,
-        )
-        .await?;
-    let mut parents: BTreeSet<_> = folders
-        .iter()
-        .filter_map(|folder| folder.as_str().rsplit_once('/').map(|(parent, _)| parent))
-        .filter(|parent| !folders.iter().any(|folder| folder.as_str() == *parent))
-        .collect();
+    // The format allows 65,536 assets. Use one bounded read window at a
+    // time, not one range allowance shared by every asset in the project.
+    // The strict cursor, enforced total row limit and per-window budgets
+    // also bound total work on malformed or unusually sparse directories.
+    const WINDOW: usize = 128;
     let folder_paths: BTreeSet<_> = folders
         .iter()
         .map(|folder| folder.as_str().to_owned())
         .collect();
-    for row in rows {
-        let bytes = reader
-            .read_record(row.metadata, PAGE_LIMIT, &mut budget)
+    let mut parents: BTreeSet<_> = folder_paths
+        .iter()
+        .filter_map(|path| path.rsplit_once('/').map(|(parent, _)| parent))
+        .filter(|parent| !folder_paths.contains(*parent))
+        .collect();
+    let mut after = None;
+    let mut seen = 0usize;
+    loop {
+        let mut budget = DocumentStorageReadBudget::new(64 << 20, 2048);
+        let rows = reader
+            .directory_entries(source, after, WINDOW, &mut budget)
             .await?;
-        let asset = decode_asset(project, row.asset, &bytes)?;
-        let path = asset.path.as_str();
-        let prefix = format!("{path}/");
-        if folder_paths.contains(path)
-            || folder_paths
-                .range(prefix.clone()..)
-                .next()
-                .is_some_and(|folder| folder.starts_with(&prefix))
-        {
-            return Err(damaged("document directory conflicts with a resource path"));
+        if rows.is_empty() {
+            break;
         }
-        for (offset, _) in path.match_indices('/') {
-            parents.remove(&path[..offset]);
+        seen += rows.len();
+        if seen > crate::document_storage::DIRECTORY_MAX_ASSETS {
+            return Err(damaged("document directory exceeds format asset limit"));
+        }
+        let full = rows.len() == WINDOW;
+        let records: Vec<_> = rows.iter().map(|row| row.metadata).collect();
+        let metadata = reader.read_records(&records, PAGE_LIMIT, &mut budget).await?;
+        for (row, bytes) in rows.into_iter().zip(metadata) {
+            if after.is_some_and(|last| row.asset <= last) {
+                return Err(damaged("document directory asset cursor did not advance"));
+            }
+            after = Some(row.asset);
+            let asset = decode_asset(project, row.asset, &bytes)?;
+            let path = asset.path.as_str();
+            let prefix = format!("{path}/");
+            if folder_paths.contains(path)
+                || folder_paths
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|folder| folder.starts_with(&prefix))
+            {
+                return Err(damaged("document directory conflicts with a resource path"));
+            }
+            for (offset, _) in path.match_indices('/') {
+                parents.remove(&path[..offset]);
+            }
+        }
+        if !full {
+            break;
         }
     }
     if !parents.is_empty() {
@@ -465,4 +483,49 @@ pub(super) fn authorize(
         ));
     }
     Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn folder_scan_reaches_assets_beyond_the_old_global_range_limit() {
+    pollster::block_on(async {
+        let project: ProjectId = SystemIdGenerator.generate();
+        let publisher = ProjectPublisher::new(cell_storage::MemoryStorage::default());
+        let mut segment = DocumentSegment::new(project, SystemIdGenerator.generate(), 0);
+        let mut ids: Vec<AssetId> = (0..8193).map(|_| SystemIdGenerator.generate()).collect();
+        ids.sort_unstable();
+        let now = chrono::Utc::now();
+        let mut entries = Vec::with_capacity(ids.len());
+        for (index, id) in ids.into_iter().enumerate() {
+            let record = AssetRecord {
+                id,
+                kind: AssetKind::Document,
+                path: AssetPath::new(format!("content/asset-{index}")).unwrap(),
+                display_name: format!("item-{index}"),
+                tags: Default::default(),
+                current_revision: None,
+                created_at: now,
+                updated_at: now,
+            };
+            let metadata = segment.append_page(&encode_asset(project, &record).unwrap()).unwrap();
+            // Folder validation never follows resource body references.
+            entries.push(DocumentDirectoryEntry {
+                asset: id,
+                author_revision: 1,
+                saved_revision: None,
+                metadata,
+                root: metadata,
+            });
+        }
+        let root = append_directory(project, entries, &mut segment).unwrap();
+        let context = OperationContext::default();
+        segment.stage(&publisher, &context).await.unwrap();
+        let reader = Reader::new(publisher.storage(), project, &context);
+        let source = DocumentDirectorySource::Author(root);
+        let mut folders = BTreeSet::from([AssetPath::new("content/folder").unwrap()]);
+        validate_selected_folders(&reader, project, source, &folders).await.unwrap();
+        folders.insert(AssetPath::new("content/asset-8192").unwrap());
+        let err = validate_selected_folders(&reader, project, source, &folders).await.unwrap_err();
+        assert_eq!(err.code, ProjectErrorCode::RecoveryRequired);
+    });
 }

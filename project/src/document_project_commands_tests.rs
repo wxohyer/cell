@@ -658,3 +658,39 @@ fn unpublished_project_create_is_discarded_and_ack_retires_original_request() {
         assert!(rows.is_empty());
     });
 }
+
+#[test]
+fn full_noop_ledger_preserves_dedup_but_does_not_block_real_edits() {
+    pollster::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = DesktopProjectStoreProvider::with_user_state_root(dir.path().join("state"));
+        provider.register_domain_adapters(vec![Arc::new(Adapter)]).unwrap();
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_empty_document_project(ProjectCreateRequest {
+                locator: Some(ProjectLocator::DesktopPath(dir.path().join("Noops.cell"))),
+                name: "Noops".into(),
+            })
+            .await
+            .unwrap();
+        let revision = session.current_revision().unwrap();
+        let first: crate::ProjectCommandId = SystemIdGenerator.generate();
+        for index in 0..4096 {
+            let id = if index == 0 { first } else { SystemIdGenerator.generate() };
+            let noop = session.execute_project_command(revision, id, ProjectCommand::SaveAll)
+                .await.unwrap();
+            assert_eq!(noop.status, ProjectCommandStatus::Validated);
+        }
+        let create = create_asset(session.manifest().project_id, "Real.test");
+        let duplicate = session.execute_project_command(revision, first, create.clone()).await;
+        assert!(matches!(duplicate, Err(ref e) if e.code() == ProjectSessionErrorCode::ResultDetailsExpired));
+        let excess = session.execute_project_command(revision, SystemIdGenerator.generate(), ProjectCommand::SaveAll).await;
+        assert!(matches!(excess, Err(ref e) if e.code() == ProjectSessionErrorCode::BudgetExceeded));
+        let edit = session.execute_project_command(revision, SystemIdGenerator.generate(), create)
+            .await.unwrap();
+        assert_eq!(edit.status, ProjectCommandStatus::AcceptedInSession);
+        session.flush_document_recovery().await.unwrap();
+        let saved = session.execute_project_command(edit.revision, SystemIdGenerator.generate(), ProjectCommand::SaveAll)
+            .await.unwrap();
+        assert_eq!(saved.status, ProjectCommandStatus::Applied);
+    });
+}

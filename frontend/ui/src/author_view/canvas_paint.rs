@@ -25,6 +25,14 @@ impl AuthorView {
             self.clear_transient();
             self.local_dirty = true;
         }
+        if self
+            .inline_text_edit
+            .as_ref()
+            .is_some_and(|edit| !Self::valid_inline_edit(&self.state.borrow(), edit))
+        {
+            self.inline_text_edit = None;
+            self.local_dirty = true;
+        }
         if self.needs_frame() {
             let mut s = self.state.borrow_mut();
             let viewport = s.viewport;
@@ -69,6 +77,8 @@ impl AuthorView {
             self.pan_drag = None;
             self.alt_measure_held = false;
             self.context_menu = None;
+            self.inline_text_edit = None;
+            self.last_primary_click = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
@@ -194,6 +204,163 @@ impl AuthorView {
             self.drag = None;
             self.clear_transient();
         }
+        if self
+            .inline_text_edit
+            .as_ref()
+            .is_some_and(|edit| !Self::valid_inline_edit(&s, edit))
+        {
+            self.inline_text_edit = None;
+            self.local_dirty = true;
+        }
+        if matches!(self.kind, Kind::Canvas) && self.inline_text_edit.is_some() {
+            match &event.kind {
+                UiEventKind::Focus(f) if f.kind == UiFocusEventKind::Out => {
+                    self.commit_inline_text_edit(&mut s);
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
+                    ctx.release_pointer();
+                    return;
+                }
+                UiEventKind::Key(k) => {
+                    match k.key {
+                        eui::UiKey::Enter => {
+                            self.commit_inline_text_edit(&mut s);
+                            ctx.set_cursor_icon(eui::CursorIcon::Default);
+                        }
+                        eui::UiKey::Escape => {
+                            self.inline_text_edit = None;
+                            self.local_dirty = true;
+                            ctx.set_cursor_icon(eui::CursorIcon::Default);
+                        }
+                        eui::UiKey::Backspace => {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.backspace();
+                            }
+                        }
+                        eui::UiKey::Delete => {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.delete();
+                            }
+                        }
+                        eui::UiKey::ArrowLeft => {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.move_left();
+                            }
+                        }
+                        eui::UiKey::ArrowRight => {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.move_right();
+                            }
+                        }
+                        eui::UiKey::Home => {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.move_home();
+                            }
+                        }
+                        eui::UiKey::End => {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.move_end();
+                            }
+                        }
+                        _ => {}
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                UiEventKind::KeyState { .. } => {
+                    ctx.stop_propagation();
+                    return;
+                }
+                UiEventKind::Text(t) => {
+                    if let Some(edit) = &mut self.inline_text_edit {
+                        edit.preedit = None;
+                        edit.insert_text(&t.text);
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                UiEventKind::Ime(ime) => {
+                    if let Some(edit) = &mut self.inline_text_edit {
+                        edit.preedit = (!ime.preedit.is_empty()).then(|| ime.preedit.clone());
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                UiEventKind::Command(cmd) => {
+                    if let Some(edit) = &mut self.inline_text_edit {
+                        match cmd.command {
+                            eui::UiCommand::SelectAll => {
+                                edit.select_all = !edit.draft.is_empty();
+                                edit.cursor = edit.draft.len();
+                            }
+                            eui::UiCommand::Paste => {
+                                if let Some(text) = &cmd.text {
+                                    edit.preedit = None;
+                                    edit.insert_text(text);
+                                }
+                            }
+                            eui::UiCommand::Cut => {
+                                if edit.select_all {
+                                    edit.draft.clear();
+                                    edit.cursor = 0;
+                                    edit.select_all = false;
+                                }
+                            }
+                            eui::UiCommand::Copy => {}
+                        }
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+            if let Some(pointer) = editor_input::pointer(event) {
+                let inside = self
+                    .inline_text_edit
+                    .as_ref()
+                    .and_then(|edit| self.inline_edit_screen_rect(&s, edit))
+                    .is_some_and(|rect| {
+                        pointer.position.x >= rect.min.x
+                            && pointer.position.x <= rect.max.x
+                            && pointer.position.y >= rect.min.y
+                            && pointer.position.y <= rect.max.y
+                    });
+                match pointer.phase {
+                    editor_input::PointerPhase::Begin => {
+                        if inside {
+                            if let Some(edit) = &mut self.inline_text_edit {
+                                edit.select_all = false;
+                                edit.cursor = edit.draft.len();
+                            }
+                            ctx.set_cursor_icon(eui::CursorIcon::Text);
+                        } else {
+                            self.commit_inline_text_edit(&mut s);
+                            ctx.set_cursor_icon(eui::CursorIcon::Default);
+                        }
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    editor_input::PointerPhase::Update | editor_input::PointerPhase::Enter => {
+                        ctx.set_cursor_icon(if inside {
+                            eui::CursorIcon::Text
+                        } else {
+                            eui::CursorIcon::Default
+                        });
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    editor_input::PointerPhase::End
+                    | editor_input::PointerPhase::Leave
+                    | editor_input::PointerPhase::Cancel => {
+                        ctx.stop_propagation();
+                        return;
+                    }
+                }
+            }
+            if editor_input::wheel(event).is_some() {
+                ctx.stop_propagation();
+                return;
+            }
+        }
         let cancel = key_action(&s, event, UiAuthorKeyAction::Cancel);
         if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
             self.marquee = None;
@@ -201,6 +368,7 @@ impl AuthorView {
             self.space_pan_held = false;
             self.pan_drag = None;
             self.alt_measure_held = false;
+            self.last_primary_click = None;
             if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
                 s.set_inspector_draft(&[]);
             }
@@ -503,6 +671,7 @@ impl AuthorView {
             self.space_pan_held = false;
             self.pan_drag = None;
             self.alt_measure_held = false;
+            self.last_primary_click = None;
             if self.drag.take().is_some() {
                 s.set_inspector_draft(&[]);
             }
@@ -556,6 +725,7 @@ impl AuthorView {
                     if s.mode == UiAuthorMode::Design {
                         if pointer.button == eui::PointerButton::Secondary {
                             self.marquee = None;
+                            self.last_primary_click = None;
                             if self.drag.take().is_some() {
                                 s.set_inspector_draft(&[]);
                                 self.clear_transient();
@@ -600,6 +770,7 @@ impl AuthorView {
                         if self.space_pan_held {
                             self.marquee = None;
                             self.context_menu = None;
+                            self.last_primary_click = None;
                             self.pan_drag = Some(pointer.position);
                             s.pan_inertia.cancel();
                             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
@@ -630,6 +801,7 @@ impl AuthorView {
                             && let Some((node, bounds, generation, slot, handle)) =
                                 self.hit_selected_resize_handle(&s, pointer.position)
                         {
+                            self.last_primary_click = None;
                             let group = vec![(node, slot)];
                             self.hovered_resize_handle = Some(handle);
                             self.drag = Some(Drag {
@@ -662,7 +834,51 @@ impl AuthorView {
                                 Some((n.node, n.actual_bounds, g.generation))
                             });
                             let hit_is_empty_or_root = hit.is_none() || hit.map(|h| h.0) == root_id;
+                            let double_click_text_node = if no_modifiers
+                                && !pointer.modifiers.alt
+                                && !s.read_only
+                                && !s.busy
+                                && !s.inspector.pending_canvas()
+                                && let Some((node, _, _)) = hit
+                                && Some(node) != root_id
+                                && let Some(doc_node) =
+                                    s.document.as_ref().and_then(|d| d.nodes.get(&node))
+                                && is_inline_text_editable_tag(&doc_node.tag)
+                            {
+                                let now = std::time::Instant::now();
+                                let is_double = self.last_primary_click.is_some_and(
+                                    |(prev_node, prev_pos, prev_time)| {
+                                        prev_node == node
+                                            && (pointer.position - prev_pos).length() <= 6.0
+                                            && now.saturating_duration_since(prev_time)
+                                                <= std::time::Duration::from_millis(400)
+                                    },
+                                );
+                                if is_double {
+                                    self.last_primary_click = None;
+                                    Some((node, doc_node.text.clone()))
+                                } else {
+                                    self.last_primary_click = Some((node, pointer.position, now));
+                                    None
+                                }
+                            } else {
+                                self.last_primary_click = None;
+                                None
+                            };
                             Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
+                            if let Some((node, text)) = double_click_text_node {
+                                self.marquee = None;
+                                self.drag = None;
+                                self.context_menu = None;
+                                self.alt_measure_held = false;
+                                self.inline_text_edit =
+                                    Some(InlineTextEdit::new(node, s.revision, text));
+                                self.local_dirty = true;
+                                ctx.set_cursor_icon(eui::CursorIcon::Text);
+                                ctx.request_focus();
+                                ctx.stop_propagation();
+                                return;
+                            }
                             if hit_is_empty_or_root
                                 && !pointer.modifiers.control
                                 && !pointer.modifiers.command
@@ -764,9 +980,13 @@ impl AuthorView {
                     && (marquee.current_world - marquee.start_world).length() * s.zoom >= 4.0
                 {
                     marquee.active = true;
+                    self.last_primary_click = None;
                 }
             } else if let Some(d) = &mut self.drag {
                 let raw_delta = point - d.start;
+                if raw_delta.length() > 0.0 {
+                    self.last_primary_click = None;
+                }
                 let delta = if d.resize {
                     self.guides.clear();
                     if pointer.modifiers.alt {
@@ -894,6 +1114,9 @@ impl AuthorView {
                 }
                 ctx.release_pointer();
             } else if let Some(d) = self.drag.take() {
+                if d.group != d.group_current {
+                    self.last_primary_click = None;
+                }
                 if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
                     && d.group_current

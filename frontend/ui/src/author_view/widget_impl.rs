@@ -433,6 +433,7 @@ impl Widget for AuthorView {
                             }
                         }
                         self.render_distance_measurements(r, &s, g);
+                        self.render_inline_text_edit(r, &s, g);
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
@@ -480,6 +481,7 @@ impl Widget for AuthorView {
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),
+            self.inline_text_edit.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
@@ -505,6 +507,7 @@ impl Widget for AuthorView {
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),
+            self.inline_text_edit.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),

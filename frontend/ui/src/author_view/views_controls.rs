@@ -113,6 +113,8 @@ impl UiAuthorViews {
                     && matches!(view.kind, Kind::Canvas)
                 {
                     view.drag = None;
+                    view.inline_text_edit = None;
+                    view.last_primary_click = None;
                     view.clear_transient();
                     view.local_dirty = true;
                 }
@@ -613,7 +615,7 @@ impl UiAuthorViews {
                     widget
                         .as_any()
                         .downcast_ref::<AuthorView>()
-                        .is_some_and(|view| view.drag.is_some())
+                        .is_some_and(|view| view.drag.is_some() || view.inline_text_edit.is_some())
                 })
                 .unwrap_or(false)
         })

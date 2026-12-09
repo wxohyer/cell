@@ -571,6 +571,17 @@ pub(super) enum ZoomBarButton {
     FitCanvas,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct InlineTextEdit {
+    pub(super) node: UiNodeId,
+    pub(super) revision: u64,
+    pub(super) original: String,
+    pub(super) draft: String,
+    pub(super) cursor: usize,
+    pub(super) select_all: bool,
+    pub(super) preedit: Option<String>,
+}
+
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
 struct AuthorView {
     id: WidgetId,
@@ -580,6 +591,8 @@ struct AuthorView {
     drag: Option<Drag>,
     marquee: Option<MarqueeSelect>,
     context_menu: Option<CanvasContextMenu>,
+    inline_text_edit: Option<InlineTextEdit>,
+    last_primary_click: Option<(UiNodeId, Vec2, std::time::Instant)>,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
     keyboard_row: usize,

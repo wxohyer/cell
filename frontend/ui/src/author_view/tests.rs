@@ -4204,3 +4204,219 @@ fn design_canvas_alt_distance_measurements_between_parent_and_siblings() {
         assert!(view.distance_measure_pair(&state, g).is_none());
     }
 }
+
+#[test]
+fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_click_cancels_on_escape() {
+    let (views, mut scene, button) = canvas_fixture();
+    {
+        let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        doc.nodes.get_mut(&button).unwrap().text = "确定".into();
+        views.set_document(Some(Arc::new(doc)), 8);
+    }
+    let size = Vec2::new(600., 400.);
+    scene.update(size, UiInput::default());
+    views.drain_actions();
+
+    let center = Vec2::new(60., 44.);
+    let double_click = |scene: &mut eui::UiScene| {
+        scene.update(size, pointer(center, true, false));
+        scene.update(size, pointer(center, false, true));
+        scene.update(size, pointer(center, true, false));
+        scene.update(size, pointer(center, false, true));
+    };
+
+    // 1. 双击 Button 进入内联编辑，全选原文本，输入替换后按 Enter 提交 SetProperty
+    double_click(&mut scene);
+    views.drain_actions();
+    {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let edit = view
+            .inline_text_edit
+            .as_ref()
+            .expect("双击文本控件应进入内联编辑状态");
+        assert_eq!(edit.node, button);
+        assert_eq!(edit.draft, "确定");
+        assert!(edit.select_all);
+    }
+
+    // 输入新文本替换全选内容
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Text(eui::UiTextEvent {
+            text: "提交按钮!".into(),
+        }),
+    );
+    // Backspace 删除感叹号
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::Backspace,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    );
+    // 方向键左移 + 插入文字不应触发画布微调
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::ArrowLeft,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    );
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Text(eui::UiTextEvent {
+            text: "主".into(),
+        }),
+    );
+    // 组合态 IME 预览在按 Enter 提交前不会提前产出作者动作
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Ime(eui::UiImeEvent {
+            preedit: "!".into(),
+            cursor: None,
+        }),
+    );
+    assert!(views.drain_actions().is_empty());
+
+    // Enter 提交
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::Enter,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    );
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .inline_text_edit
+            .is_none()
+    );
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::SetProperty {
+            node,
+            revision: 8,
+            property,
+            value: cell_semantics::SemanticValue::Text(text),
+        }] if *node == button && property == "text" && text == "提交按主!钮"
+    ));
+
+    // 2. 再次双击，修改后按 Escape 取消不产出任何动作
+    double_click(&mut scene);
+    views.drain_actions();
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Text(eui::UiTextEvent {
+            text: "临时修改".into(),
+        }),
+    );
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::Escape,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    );
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .inline_text_edit
+            .is_none()
+    );
+    assert!(views.drain_actions().is_empty());
+
+    // 3. 再次双击，修改后点击画布空白处提交
+    double_click(&mut scene);
+    views.drain_actions();
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Text(eui::UiTextEvent {
+            text: "外点提交".into(),
+        }),
+    );
+    scene.update(size, pointer(Vec2::new(400., 300.), true, false));
+    scene.update(size, pointer(Vec2::new(400., 300.), false, true));
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .inline_text_edit
+            .is_none()
+    );
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::SetProperty {
+            node,
+            revision: 8,
+            property,
+            value: cell_semantics::SemanticValue::Text(text),
+        }] if *node == button && property == "text" && text == "外点提交"
+    ));
+
+    // 4. 再次双击，未修改直接 Enter 不产出多余动作
+    double_click(&mut scene);
+    views.drain_actions();
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key: UiKey::Enter,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    );
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn design_canvas_double_click_ignores_non_text_containers() {
+    let (views, mut scene, container) = canvas_fixture();
+    {
+        let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        doc.nodes.get_mut(&container).unwrap().tag = "HBox".into();
+        views.set_document(Some(Arc::new(doc)), 8);
+    }
+    let size = Vec2::new(600., 400.);
+    scene.update(size, UiInput::default());
+    views.drain_actions();
+
+    let center = Vec2::new(60., 44.);
+    scene.update(size, pointer(center, true, false));
+    scene.update(size, pointer(center, false, true));
+    scene.update(size, pointer(center, true, false));
+    scene.update(size, pointer(center, false, true));
+
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .inline_text_edit
+            .is_none(),
+        "容器控件双击不应进入内联文本编辑"
+    );
+}
+

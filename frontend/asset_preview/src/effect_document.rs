@@ -52,9 +52,9 @@ pub struct ParticleToolbarState {
 pub struct EffectDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
+    tools: WidgetId,
     image: ExternalImageId,
     // 仅实时烟火模式可见的控件
-    fire_toolbar_section: WidgetId,
     fire_inspector_section: WidgetId,
     fire_status_section: WidgetId,
     fire_status: WidgetId,
@@ -115,31 +115,6 @@ impl EffectDocument {
 
         let toolbar = eui_components::EditToolbar::new(Box::new(row));
         let toolbar_id = toolbar.id();
-        let mut fire_toolbar_vis = eui::Visibility::new(WidgetVisibility::Collapsed);
-        fire_toolbar_vis.set_child(Box::new(toolbar));
-        let fire_toolbar_section = fire_toolbar_vis.id();
-
-        let mut viewport_overlay = eui::OverlayPanel::new();
-        viewport_overlay
-            .push(
-                viewport,
-                eui::OverlaySlot {
-                    horizontal: eui::Align::Stretch,
-                    vertical: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("effect viewport slot");
-        viewport_overlay
-            .push(
-                fire_toolbar_vis,
-                eui::OverlaySlot {
-                    horizontal: eui::Align::Start,
-                    vertical: eui::Align::Start,
-                    ..Default::default()
-                },
-            )
-            .expect("fire toolbar overlay slot");
 
         // 实时烟火独立表单（解析型粒子模式下保持 Collapsed 且不占宽度）
         let (fire_form, fire_inspector) = FireInspector::new();
@@ -157,7 +132,7 @@ impl EffectDocument {
         main_row.set_spacing(0.);
         main_row
             .add_child_with_slot(
-                Box::new(viewport_overlay),
+                Box::new(viewport),
                 eui::LinearSlot {
                     grow: 1.,
                     cross_align: eui::Align::Stretch,
@@ -182,37 +157,45 @@ impl EffectDocument {
         status_vis.set_child(Box::new(status));
         let fire_status_section = status_vis.id();
 
-        let mut root = eui::VBox::new();
-        root.set_padding(Vec2::ZERO);
-        root.set_spacing(0.);
-        root.add_child_with_slot(
-            Box::new(main_row),
-            eui::LinearSlot {
-                grow: 1.,
-                cross_align: eui::Align::Stretch,
-                ..Default::default()
-            },
-        )
-        .expect("effect main row slot");
-        root.add_child_with_slot(
-            Box::new(status_vis),
-            eui::LinearSlot {
-                cross_align: eui::Align::Stretch,
-                ..Default::default()
-            },
-        )
-        .expect("fire status slot");
+        let mut content = eui::VBox::new();
+        content.set_padding(Vec2::ZERO);
+        content.set_spacing(0.);
+        content
+            .add_child_with_slot(
+                Box::new(main_row),
+                eui::LinearSlot {
+                    grow: 1.,
+                    cross_align: eui::Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("effect main row slot");
+        content
+            .add_child_with_slot(
+                Box::new(status_vis),
+                eui::LinearSlot {
+                    cross_align: eui::Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("fire status slot");
+
+        let mut tools = eui_components::ViewportTools::new(Box::new(content), Box::new(toolbar))
+            .expect("effect viewport tools");
+        // 解析型粒子模式下隐藏浮动工具栏，确保中央视口零交互 UI 叠加
+        tools.panel_mut().set_visible(false);
+        let tools_id = tools.id();
 
         let mut preview = EffectPreview::default();
         preview.guides = true;
 
         (
-            Box::new(root),
+            Box::new(tools),
             Self {
                 viewport: viewport_id,
                 toolbar: toolbar_id,
+                tools: tools_id,
                 image,
-                fire_toolbar_section,
                 fire_inspector_section,
                 fire_status_section,
                 fire_status,
@@ -395,6 +378,9 @@ impl EffectDocument {
         }
         self.preview
             .set_visibility_and_selection(visibility, selected);
+        if !self.preview.is_ready() {
+            return;
+        }
         if let Some((version, generation, asset)) = candidate {
             if let Err(error) = self.preview.set_author_candidate(version, generation, asset) {
                 self.error = Some(error);
@@ -675,9 +661,13 @@ impl EffectDocument {
     fn update_widgets(&mut self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
         let fire_active = self.fire_mode || self.preview.fire.is_some();
+        scene.with_widget_mut_preserving_structure(self.tools, |w| {
+            if let Some(tools) = w.as_any_mut().downcast_mut::<eui_components::ViewportTools>() {
+                tools.panel_mut().set_visible(fire_active);
+            }
+        });
 
         for (id, visible) in [
-            (self.fire_toolbar_section, fire_active),
             (self.fire_inspector_section, fire_active),
             (self.fire_status_section, fire_active),
         ] {
@@ -828,5 +818,71 @@ impl EffectDocument {
         if self.feedback {
             self.update_widgets(ui);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui::{UiInput, UiScene};
+
+    #[test]
+    fn particle_viewport_fills_root_with_zero_overlay_tools() {
+        let (root, doc) = EffectDocument::new();
+        let tools_id = doc.tools;
+        let mut scene = UiScene::from_boxed(root);
+        let size = Vec2::new(800., 600.);
+        scene.update(size, UiInput::default());
+
+        let viewport_bounds = scene.with_widget(doc.viewport, Widget::bounds).unwrap();
+        assert_eq!(viewport_bounds, Rect::from_min_max(Vec2::ZERO, size));
+        let tool_regions = scene
+            .with_widget(tools_id, |w| {
+                w.as_any()
+                    .downcast_ref::<eui_components::ViewportTools>()
+                    .expect("root is ViewportTools")
+                    .tool_region_bounds()
+            })
+            .unwrap();
+        assert!(
+            tool_regions.is_empty(),
+            "particle mode must not show floating tools over viewport: {tool_regions:?}"
+        );
+    }
+
+    #[test]
+    fn sync_particle_preview_before_source_ready_does_not_poison_error() {
+        let (_root, mut doc) = EffectDocument::new();
+        doc.active = true;
+        let version = EffectAuthorVersion {
+            project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+            asset: AssetId::from_bytes([2; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            author_revision: 1,
+        };
+        let asset = EffectAsset {
+            name: "Test".into(),
+            profile: "teaching_v1".into(),
+            tick_rate: cell_3d::effects::TICK_RATE,
+            seed: 1,
+            play_mode: cell_3d::effects::PlayMode::Periodic,
+            duration_ticks: 240,
+            resources: Vec::new(),
+            anchors: Vec::new(),
+            paths: Vec::new(),
+            emitters: Vec::new(),
+            surfaces: Vec::new(),
+            volumes: Vec::new(),
+            fire: None,
+            metadata: None,
+        };
+        doc.sync_particle_preview(
+            ParticleVisibilityFilter::default(),
+            ParticleSelection::Global,
+            Some((version, 1, &asset)),
+            false,
+        );
+        assert!(doc.error.is_none());
+        assert_eq!(doc.particle_status_summary(), "正在加载…");
     }
 }

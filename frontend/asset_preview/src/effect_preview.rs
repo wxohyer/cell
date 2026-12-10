@@ -284,10 +284,9 @@ impl EffectPreview {
                 .as_ref()
                 .is_some_and(|gpu| gpu.effects.cpu_preparation_pending()),
             budget_deferred: self.deferred
-                || self
-                    .gpu
-                    .as_ref()
-                    .is_some_and(|gpu| gpu.effects.budget_deferred()),
+                || self.gpu.as_ref().is_some_and(|gpu| {
+                    gpu.effects.budget_deferred() || gpu.effects.pending_resources() > 0
+                }),
             ..Default::default()
         }
     }
@@ -406,6 +405,7 @@ impl EffectPreview {
             )
             .map_err(|e| e.to_string())?
         else {
+            self.deferred = true;
             return Ok(());
         };
         let target = match frame.images.get(image) {

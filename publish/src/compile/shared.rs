@@ -209,6 +209,26 @@ pub fn read(
                 None
             }
         }
+        AssetKind::Custom(kind) if kind == "cell.effect" => {
+            let doc = scene_editor::EffectAdapter::new()
+                .decode(&asset.bytes)
+                .map_err(|e| e.to_string())?;
+            let cell_3d::asset::AssetData::Effect(effect) = &doc.data else {
+                return Err("期望 cell.effect 描述文档".into());
+            };
+            let reference = |r: &cell_3d::effects::EffectBehaviorResource| {
+                cell_project::ProjectDomainAssetReference {
+                    asset: r.asset,
+                    pinned_revision: r.revision,
+                    expected_kind: Some(r.kind.clone()),
+                }
+            };
+            effect
+                .attachment
+                .as_ref()
+                .map(|a| resolve_attachment(input, asset, a, LibraryHostKind::Effect, reference))
+                .transpose()?
+        }
         _ => None,
     })
 }

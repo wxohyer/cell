@@ -278,6 +278,9 @@ fn prepare_run_internal(
         AssetKind::Scene => RunEntryKind::Scene,
         AssetKind::Prefab if allow_prefab => RunEntryKind::Prefab,
         AssetKind::Custom(ref name) if name == "ui" => RunEntryKind::Ui,
+        AssetKind::Custom(ref name) if name == "cell.effect" && allow_prefab => {
+            RunEntryKind::Effect
+        }
         _ => return Err("运行入口类型不支持".into()),
     };
     let mut catalog = builtin_catalog.to_vec();
@@ -465,6 +468,51 @@ fn prepare_run_internal(
                                     (kind, component.into_raw())
                                 }
                             })
+                        },
+                    )?;
+                    binding_plans.insert(*key, plan);
+                    Some(program)
+                } else {
+                    None
+                }
+            }
+            AssetKind::Custom(ref name) if name == "cell.effect" => {
+                let document = scene_editor::EffectAdapter::new()
+                    .decode(&asset.bytes)
+                    .map_err(|e| e.to_string())?;
+                let cell_3d::asset::AssetData::Effect(effect) = &document.data else {
+                    return Err("期望 cell.effect 描述文档".into());
+                };
+                if let Some(attachment) = &effect.attachment {
+                    let owner = asset.key.asset.into_raw();
+                    let (program, plan) = shared::compile_attachment(
+                        shared::AttachmentCompileContext {
+                            input: &input,
+                            specs,
+                            library_catalog: &library_catalog,
+                            table: &frozen_types,
+                            cache: &mut code_cache,
+                            trial: trial_entry,
+                        },
+                        asset,
+                        attachment,
+                        blueprint_editor::LibraryHostKind::Effect,
+                        CompileModuleKind::Effect,
+                        |resource| cell_project::ProjectDomainAssetReference {
+                            asset: resource.asset,
+                            pinned_revision: resource.revision,
+                            expected_kind: Some(resource.kind.clone()),
+                        },
+                        |target| {
+                            let kind = match target {
+                                cell_3d::effects::EffectBehaviorTarget::Anchor { .. } => {
+                                    ObjectKind::EffectAnchor
+                                }
+                                cell_3d::effects::EffectBehaviorTarget::Emitter { .. } => {
+                                    ObjectKind::EffectEmitter
+                                }
+                            };
+                            Ok((kind, target.runtime_object_id(owner)))
                         },
                     )?;
                     binding_plans.insert(*key, plan);

@@ -19,6 +19,24 @@ pub enum EffectBehaviorTarget {
     Emitter { id: LocalId },
 }
 
+pub fn effect_anchor_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
+    cell_id::NamespacedIdGenerator::new(owner).derive_raw(format!("effect/anchor/{}", id.as_str()))
+}
+
+pub fn effect_emitter_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
+    cell_id::NamespacedIdGenerator::new(owner)
+        .derive_raw(format!("effect/emitter/{}", id.as_str()))
+}
+
+impl EffectBehaviorTarget {
+    pub fn runtime_object_id(&self, owner: cell_id::CellId) -> cell_id::CellId {
+        match self {
+            Self::Anchor { id } => effect_anchor_object_id(owner, id),
+            Self::Emitter { id } => effect_emitter_object_id(owner, id),
+        }
+    }
+}
+
 pub type EffectBehaviorAttachment =
     blueprint_definition::BehaviorAttachment<EffectBehaviorResource, EffectBehaviorTarget>;
 

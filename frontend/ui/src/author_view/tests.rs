@@ -892,7 +892,7 @@ fn canvas_moving_host_bounds_cancels_old_drag_coordinates() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_some()
     );
     let id = scene.root().id();
@@ -1632,7 +1632,7 @@ fn manual_zoom_cancels_author_drag_candidate_without_submitting_it() {
                 .as_any()
                 .downcast_ref::<AuthorView>()
                 .unwrap()
-                .drag
+                .interaction.drag()
                 .is_some()
         );
         assert!(views.set_zoom_factor(zoom));
@@ -1644,7 +1644,7 @@ fn manual_zoom_cancels_author_drag_candidate_without_submitting_it() {
                 .as_any()
                 .downcast_ref::<AuthorView>()
                 .unwrap()
-                .drag
+                .interaction.drag()
                 .is_none()
         );
         assert!(views.drain_actions().is_empty());
@@ -2047,7 +2047,7 @@ fn viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_some()
     );
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
@@ -2059,7 +2059,7 @@ fn viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_none()
     );
     assert_ne!(views.geometry_generation(), Some(old));
@@ -2785,7 +2785,7 @@ fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_none()
     );
     scene.update(size, pointer(interior + Vec2::new(20., 10.), false, true));
@@ -2800,8 +2800,7 @@ fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
-            .as_ref()
+            .interaction.drag()
             .is_some_and(|drag| drag.resize)
     );
     scene.update(size, pointer(handle + Vec2::new(10., 10.), false, false));
@@ -3209,19 +3208,16 @@ fn canvas_drag_snaps_pixels_locks_axis_with_shift_bypasses_with_alt_and_aligns_g
         let geo = state.preview.as_ref().unwrap().geometry().unwrap();
         let slot = *state.document.as_ref().unwrap().layout(first).unwrap();
         Drag {
-            node: first,
+            base: DragBaseline::new(
+                first,
+                &state,
+                geo.generation,
+                Vec2::ZERO,
+                geo.nodes[&first].actual_bounds,
+            ),
             selection: vec![first],
-            revision: state.revision,
-            generation: geo.generation,
-            start: Vec2::ZERO,
-            bounds: geo.nodes[&first].actual_bounds,
             slot,
             current: slot,
-            view_pan: state.pan,
-            view_bounds: state.canvas_bounds,
-            view_zoom: state.zoom,
-            view_size_mode: state.canvas_size_mode,
-            view_interaction_generation: state.canvas_interaction_generation,
             resize: false,
             resize_handle: None,
             group: vec![(first, slot)],
@@ -3448,8 +3444,7 @@ fn canvas_marquee_selects_intersecting_children_supports_shift_additive_and_pain
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .marquee
-            .as_ref()
+            .interaction.marquee()
             .is_some_and(|m| m.active)
     );
     scene.update(size, pointer(end, false, true));
@@ -3747,7 +3742,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
 
     let clone_pos = {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu().unwrap();
         let (_, rows) = view.context_menu_layout().unwrap();
         let idx = menu
             .items
@@ -3780,7 +3775,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .context_menu
+            .interaction.context_menu()
             .is_none()
     );
     assert!(matches!(
@@ -3795,7 +3790,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
     assert_eq!(views.state.borrow().selected_nodes.len(), 2);
     let delete_pos = {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu().unwrap();
         let (_, rows) = view.context_menu_layout().unwrap();
         assert!(
             menu.items
@@ -3821,7 +3816,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
     scene.update(size, right_click(Vec2::new(500., 350.)));
     let toggle_pos = {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu().unwrap();
         let (_, rows) = view.context_menu_layout().unwrap();
         let idx = menu
             .items
@@ -3843,7 +3838,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .context_menu
+            .interaction.context_menu()
             .is_some()
     );
     scene.update(
@@ -3859,7 +3854,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .context_menu
+            .interaction.context_menu()
             .is_none()
     );
 }
@@ -4234,8 +4229,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
         let edit = view
-            .inline_text_edit
-            .as_ref()
+            .interaction.inline_text_edit()
             .expect("双击文本控件应进入内联编辑状态");
         assert_eq!(edit.node, button);
         assert_eq!(edit.draft, "确定");
@@ -4304,7 +4298,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none()
     );
     assert!(matches!(
@@ -4342,7 +4336,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none()
     );
     assert!(views.drain_actions().is_empty());
@@ -4365,7 +4359,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none()
     );
     assert!(matches!(
@@ -4417,7 +4411,7 @@ fn design_canvas_double_click_ignores_non_text_containers() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none(),
         "容器控件双击不应进入内联文本编辑"
     );
@@ -4503,7 +4497,7 @@ fn design_canvas_vbox_children_drag_to_reorder_vertically() {
     assert!(views.drain_actions().is_empty());
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let drag = view.reorder_drag.as_ref().expect("应处于纵向拖动排序态");
+        let drag = view.interaction.reorder_drag().expect("应处于纵向拖动排序态");
         assert!(drag.active);
         assert!(drag.can_drop);
         assert_eq!(drag.axis, LinearReorderAxis::Vertical);
@@ -4523,7 +4517,7 @@ fn design_canvas_vbox_children_drag_to_reorder_vertically() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .reorder_drag
+            .interaction.reorder_drag()
             .is_none()
     );
     assert!(matches!(
@@ -4574,7 +4568,7 @@ fn design_canvas_hbox_children_drag_to_reorder_horizontally() {
     assert_eq!(drag_frame.timings.layout_passes, 0);
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let drag = view.reorder_drag.as_ref().expect("应处于横向拖动排序态");
+        let drag = view.interaction.reorder_drag().expect("应处于横向拖动排序态");
         assert!(drag.active);
         assert!(drag.can_drop);
         assert_eq!(drag.axis, LinearReorderAxis::Horizontal);
@@ -4640,7 +4634,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
     scene.update(size, pointer(c1, false, false));
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let drag = view.reorder_drag.as_ref().unwrap();
+        let drag = view.interaction.reorder_drag().unwrap();
         assert!(!drag.can_drop);
         assert!(drag.indicator_line.is_none());
     }
@@ -4726,7 +4720,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         nested_scene.update(size, pointer(far_outside, false, false));
         {
             let view = nested_scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-            let drag = view.reorder_drag.as_ref().expect("拖出容器外仍保持拖拽态");
+            let drag = view.interaction.reorder_drag().expect("拖出容器外仍保持拖拽态");
             assert!(drag.active);
             assert!(!drag.can_drop);
             assert!(drag.indicator_line.is_none());
@@ -4745,7 +4739,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         nested_scene.update(size, pointer(Vec2::new(nc0.x, nc2.y + 20.), false, false));
         {
             let view = nested_scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-            let drag = view.reorder_drag.as_ref().unwrap();
+            let drag = view.interaction.reorder_drag().unwrap();
             assert!(drag.can_drop);
             assert!(drag.indicator_line.is_some());
 
@@ -4792,8 +4786,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
-            .as_ref()
+            .interaction.inline_text_edit()
             .is_some_and(|edit| edit.node == children[0])
     );
     scene.update_with_event(
@@ -4816,8 +4809,8 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
     scene.update(size, pointer(right_handle + Vec2::new(30., 0.), false, false));
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert!(view.drag.as_ref().is_some_and(|d| d.resize));
-        assert!(view.reorder_drag.is_none());
+        assert!(view.interaction.drag().is_some_and(|d| d.resize));
+        assert!(view.interaction.reorder_drag().is_none());
     }
     scene.update(size, pointer(right_handle + Vec2::new(30., 0.), false, true));
     assert!(matches!(
@@ -4843,7 +4836,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .reorder_drag
+            .interaction.reorder_drag()
             .is_none()
     );
     single_scene.update(size, pointer(sb0 + Vec2::new(0., 30.), false, true));

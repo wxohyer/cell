@@ -488,8 +488,9 @@ enum Kind {
     Palette,
     Canvas,
 }
-/// 一次画布拖动的基线与候选 Slot；释放前仅用于临时预览，确认后生成一个编辑请求。
-struct Drag {
+/// 拖拽与线性重排共享的基线快照，用于校验拖动期间文档与视口是否保持一致。
+#[derive(Clone, Debug, PartialEq)]
+struct DragBaseline {
     node: UiNodeId,
     revision: u64,
     generation: PreviewGeneration,
@@ -500,6 +501,53 @@ struct Drag {
     view_interaction_generation: u64,
     start: Vec2,
     bounds: Rect,
+}
+
+impl DragBaseline {
+    fn new(
+        node: UiNodeId,
+        s: &State,
+        generation: PreviewGeneration,
+        start: Vec2,
+        bounds: Rect,
+    ) -> Self {
+        Self {
+            node,
+            revision: s.revision,
+            generation,
+            view_pan: s.pan,
+            view_bounds: s.canvas_bounds,
+            view_zoom: s.zoom,
+            view_size_mode: s.canvas_size_mode,
+            view_interaction_generation: s.canvas_interaction_generation,
+            start,
+            bounds,
+        }
+    }
+
+    fn matches_state(&self, s: &State) -> bool {
+        s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Design
+            && !s.read_only
+            && !s.busy
+            && s.revision == self.revision
+            && s.pan == self.view_pan
+            && s.canvas_bounds == self.view_bounds
+            && s.zoom == self.view_zoom
+            && s.canvas_size_mode == self.view_size_mode
+            && s.canvas_interaction_generation == self.view_interaction_generation
+            && s.selected == Some(self.node)
+            && s.preview
+                .as_ref()
+                .and_then(|p| p.geometry())
+                .is_some_and(|g| g.generation == self.generation)
+    }
+}
+
+/// 一次画布拖动的基线与候选 Slot；释放前仅用于临时预览，确认后生成一个编辑请求。
+#[derive(Clone, Debug, PartialEq)]
+struct Drag {
+    base: DragBaseline,
     slot: StoredSlot,
     current: StoredSlot,
     resize: bool,
@@ -590,26 +638,164 @@ pub(super) enum LinearReorderAxis {
 
 /// `VBox` / `HBox` 直接子节点在画布上的拖拽排序草稿；释放前仅绘制预览与插入指示线，确认后产出单笔 `Reorder`。
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct LinearReorderDrag {
-    pub(super) node: UiNodeId,
-    pub(super) parent: UiNodeId,
-    pub(super) axis: LinearReorderAxis,
-    pub(super) original_index: usize,
-    pub(super) target_index: usize,
-    pub(super) revision: u64,
-    pub(super) generation: PreviewGeneration,
-    pub(super) view_pan: Vec2,
-    pub(super) view_bounds: Rect,
-    pub(super) view_zoom: f32,
-    pub(super) view_size_mode: UiCanvasSizeMode,
-    pub(super) view_interaction_generation: u64,
-    pub(super) start: Vec2,
-    pub(super) current: Vec2,
-    pub(super) bounds: Rect,
-    pub(super) parent_bounds: Rect,
-    pub(super) indicator_line: Option<(Vec2, Vec2)>,
-    pub(super) can_drop: bool,
-    pub(super) active: bool,
+struct LinearReorderDrag {
+    base: DragBaseline,
+    parent: UiNodeId,
+    axis: LinearReorderAxis,
+    original_index: usize,
+    target_index: usize,
+    current: Vec2,
+    parent_bounds: Rect,
+    indicator_line: Option<(Vec2, Vec2)>,
+    can_drop: bool,
+    active: bool,
+}
+
+/// 画布的互斥模态交互状态，保证同一时刻最多只有一种活动交互。
+#[derive(Clone, Debug, Default, PartialEq)]
+enum CanvasInteraction {
+    #[default]
+    None,
+    Drag(Drag),
+    ReorderDrag(LinearReorderDrag),
+    Marquee(MarqueeSelect),
+    ContextMenu(CanvasContextMenu),
+    InlineTextEdit(InlineTextEdit),
+    PanDrag(Vec2),
+}
+
+impl CanvasInteraction {
+    fn drag(&self) -> Option<&Drag> {
+        match self {
+            Self::Drag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut Drag> {
+        match self {
+            Self::Drag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn take_drag(&mut self) -> Option<Drag> {
+        if matches!(self, Self::Drag(_)) {
+            match std::mem::take(self) {
+                Self::Drag(d) => Some(d),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn reorder_drag(&self) -> Option<&LinearReorderDrag> {
+        match self {
+            Self::ReorderDrag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn reorder_drag_mut(&mut self) -> Option<&mut LinearReorderDrag> {
+        match self {
+            Self::ReorderDrag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn take_reorder_drag(&mut self) -> Option<LinearReorderDrag> {
+        if matches!(self, Self::ReorderDrag(_)) {
+            match std::mem::take(self) {
+                Self::ReorderDrag(d) => Some(d),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn marquee(&self) -> Option<&MarqueeSelect> {
+        match self {
+            Self::Marquee(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn marquee_mut(&mut self) -> Option<&mut MarqueeSelect> {
+        match self {
+            Self::Marquee(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn take_marquee(&mut self) -> Option<MarqueeSelect> {
+        if matches!(self, Self::Marquee(_)) {
+            match std::mem::take(self) {
+                Self::Marquee(m) => Some(m),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn context_menu(&self) -> Option<&CanvasContextMenu> {
+        match self {
+            Self::ContextMenu(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn context_menu_mut(&mut self) -> Option<&mut CanvasContextMenu> {
+        match self {
+            Self::ContextMenu(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn inline_text_edit(&self) -> Option<&InlineTextEdit> {
+        match self {
+            Self::InlineTextEdit(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    fn inline_text_edit_mut(&mut self) -> Option<&mut InlineTextEdit> {
+        match self {
+            Self::InlineTextEdit(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    fn take_inline_text_edit(&mut self) -> Option<InlineTextEdit> {
+        if matches!(self, Self::InlineTextEdit(_)) {
+            match std::mem::take(self) {
+                Self::InlineTextEdit(e) => Some(e),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn pan_drag(&self) -> Option<Vec2> {
+        match self {
+            Self::PanDrag(p) => Some(*p),
+            _ => None,
+        }
+    }
+
+    fn pan_drag_mut(&mut self) -> Option<&mut Vec2> {
+        match self {
+            Self::PanDrag(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::None;
+    }
 }
 
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
@@ -618,11 +804,7 @@ struct AuthorView {
     bounds: Rect,
     kind: Kind,
     state: Rc<RefCell<State>>,
-    drag: Option<Drag>,
-    reorder_drag: Option<LinearReorderDrag>,
-    marquee: Option<MarqueeSelect>,
-    context_menu: Option<CanvasContextMenu>,
-    inline_text_edit: Option<InlineTextEdit>,
+    interaction: CanvasInteraction,
     last_primary_click: Option<(UiNodeId, Vec2, std::time::Instant)>,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
@@ -637,24 +819,26 @@ struct AuthorView {
     hovered_align_op: Option<UiAlignOp>,
     hovered_zoom_button: Option<ZoomBarButton>,
     space_pan_held: bool,
-    pan_drag: Option<Vec2>,
     alt_measure_held: bool,
     guides: Vec<AlignmentGuide>,
 }
 
-mod canvas_interaction;
-mod canvas_paint;
+mod canvas_events;
+mod canvas_geometry;
+mod canvas_overlays;
 mod command_lowering;
 mod views_controls;
 mod views_sync;
 mod widget_impl;
 
 #[allow(unused_imports)]
-use canvas_interaction::*;
+use canvas_geometry::*;
+#[allow(unused_imports)]
+use canvas_overlays::*;
 #[allow(unused_imports)]
 use command_lowering::*;
 
-pub(crate) use canvas_interaction::author_widget_icon;
+pub(crate) use canvas_geometry::author_widget_icon;
 
 #[cfg(test)]
 mod tests;

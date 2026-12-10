@@ -112,9 +112,7 @@ impl UiAuthorViews {
                     && Rc::ptr_eq(&view.state, &self.state)
                     && matches!(view.kind, Kind::Canvas)
                 {
-                    view.drag = None;
-                    view.reorder_drag = None;
-                    view.inline_text_edit = None;
+                    view.interaction.clear();
                     view.last_primary_click = None;
                     view.clear_transient();
                     view.local_dirty = true;
@@ -606,8 +604,8 @@ impl UiAuthorViews {
                         .is_some_and(|view| {
                             Rc::ptr_eq(&view.state, &self.state)
                                 && matches!(view.kind, Kind::Canvas)
-                                && (view.drag.is_some()
-                                    || view.reorder_drag.as_ref().is_some_and(|d| d.active)
+                                && (view.interaction.drag().is_some()
+                                    || view.interaction.reorder_drag().is_some_and(|d| d.active)
                                     || view.transient.is_some())
                         })
                 })
@@ -631,9 +629,9 @@ impl UiAuthorViews {
                         .as_any()
                         .downcast_ref::<AuthorView>()
                         .is_some_and(|view| {
-                            view.drag.is_some()
-                                || view.reorder_drag.is_some()
-                                || view.inline_text_edit.is_some()
+                            view.interaction.drag().is_some()
+                                || view.interaction.reorder_drag().is_some()
+                                || view.interaction.inline_text_edit().is_some()
                         })
                 })
                 .unwrap_or(false)

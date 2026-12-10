@@ -219,11 +219,9 @@ impl Widget for AuthorView {
                                 draw_container(id);
                             }
                         }
-                        let active_reorder_node = self
-                            .reorder_drag
-                            .as_ref()
+                        let active_reorder_node = self.interaction.reorder_drag()
                             .filter(|d| d.active)
-                            .map(|d| d.node);
+                            .map(|d| d.base.node);
                         for n in s
                             .selected_nodes
                             .iter()
@@ -286,7 +284,7 @@ impl Widget for AuthorView {
                                 r.pop_clip();
                             }
                         }
-                        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.active) {
+                        if let Some(marquee) = self.interaction.marquee().filter(|m| m.active) {
                             r.push_clip(content_clip);
                             let world_rect = marquee.world_rect();
                             if let Some(document) = &s.document {
@@ -355,10 +353,8 @@ impl Widget for AuthorView {
                                 viewport.min + s.pan + n.actual_bounds.min * s.zoom,
                                 viewport.min + s.pan + n.actual_bounds.max * s.zoom,
                             );
-                            if !handles.is_empty() || self.drag.is_some() {
-                                let active_handle = self
-                                    .drag
-                                    .as_ref()
+                            if !handles.is_empty() || self.interaction.drag().is_some() {
+                                let active_handle = self.interaction.drag()
                                     .and_then(|d| d.resize_handle)
                                     .or(self.hovered_resize_handle);
                                 r.push_clip(content_clip);
@@ -379,7 +375,7 @@ impl Widget for AuthorView {
                                     );
                                     r.draw_rect(rect, Some(fill), Some(stroke));
                                 }
-                                if let Some(drag) = self.drag.as_ref() {
+                                if let Some(drag) = self.interaction.drag() {
                                     let label = if drag.resize {
                                         format!(
                                             "{:.0} × {:.0}",
@@ -483,17 +479,10 @@ impl Widget for AuthorView {
             self.hovered_align_op,
             self.hovered_zoom_button,
             self.space_pan_held,
-            self.pan_drag.is_some(),
             self.alt_measure_held,
             self.guides.clone(),
-            self.marquee.clone(),
-            self.context_menu.clone(),
-            self.inline_text_edit.clone(),
-            self.drag
-                .as_ref()
-                .map(|d| (d.node, d.group_current.clone())),
+            self.interaction.clone(),
         );
-        let reorder_before = self.reorder_drag.clone();
         self.process_event(ctx, event);
         let mut s = self.state.borrow_mut();
         let after = (
@@ -510,17 +499,11 @@ impl Widget for AuthorView {
             self.hovered_align_op,
             self.hovered_zoom_button,
             self.space_pan_held,
-            self.pan_drag.is_some(),
             self.alt_measure_held,
             self.guides.clone(),
-            self.marquee.clone(),
-            self.context_menu.clone(),
-            self.inline_text_edit.clone(),
-            self.drag
-                .as_ref()
-                .map(|d| (d.node, d.group_current.clone())),
+            self.interaction.clone(),
         );
-        let local_changed = local_before != local_after || reorder_before != self.reorder_drag;
+        let local_changed = local_before != local_after;
         if before != after {
             s.epoch = s.epoch.wrapping_add(1);
         }

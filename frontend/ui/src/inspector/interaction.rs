@@ -89,15 +89,13 @@ impl UiWidgetInspector {
                     return true;
                 }
                 let baseline = self
-                    .submitted
-                    .get(key)
+                    .row_submitted(key)
                     .and_then(|submission| submission.pending.as_ref())
                     .map(|pending| pending.value.as_str());
                 if let Some(baseline) = baseline {
                     return input.text() != baseline;
                 }
-                self.projected_values
-                    .get(key)
+                self.projected_value(key)
                     .is_some_and(|baseline| input.text() != baseline)
             })
             .unwrap_or(false)
@@ -150,16 +148,15 @@ impl UiWidgetInspector {
         let Some(spec) = views.inspector_field(&key.field) else {
             return false;
         };
-        let pending = self.submitted.get_mut(&key).and_then(|submission| {
+        let pending = self.row_submitted_mut(&key).and_then(|submission| {
             submission.rejected = None;
             submission
                 .pending
                 .as_ref()
                 .map(|pending| pending.value.clone())
         });
-        self.submitted
-            .retain(|_, item| item.pending.is_some() || item.rejected.is_some());
-        self.draft_leases.remove(&key);
+        self.prune_empty_submitted();
+        self.take_draft_lease(&key);
         let value = pending.unwrap_or_else(|| {
             if spec.mixed {
                 String::new()
@@ -178,14 +175,12 @@ impl UiWidgetInspector {
                     input.clear_error();
                     return;
                 }
-                let input = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::TextInput>()
-                    .unwrap();
-                input.set_text_silent(value);
-                // TextInput 自行抑制取消后的这一次失焦提交。
-                input.retire_edit_session(true);
-                input.clear_error();
+                if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
+                    input.set_text_silent(value);
+                    // TextInput 自行抑制取消后的这一次失焦提交。
+                    input.retire_edit_session(true);
+                    input.clear_error();
+                }
             });
         true
     }
@@ -193,11 +188,11 @@ impl UiWidgetInspector {
     pub fn finish_dispatch(&mut self, source: WidgetId, result: UiInspectorDispatchResult) {
         self.finish_color_dispatch(source, &result);
         self.finish_formula_dispatch(source, &result);
-        let Some(key) = self.rows.owner_for_widget(source) else {
+        let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return;
         };
         self.repaint.insert(key.clone());
-        let Some(submission) = self.submitted.get_mut(key) else {
+        let Some(submission) = self.row_submitted_mut(&key) else {
             return;
         };
         match result {
@@ -230,10 +225,10 @@ impl UiWidgetInspector {
         ui: &mut DeclarativeUi,
     ) -> bool {
         if [
-            self.slot_group,
-            self.padding_group,
-            self.coordinate_group,
-            self.search_input,
+            self.chrome.slot_group,
+            self.chrome.padding_group,
+            self.chrome.coordinate_group,
+            self.chrome.search_input,
         ]
         .contains(&action.source)
         {
@@ -245,7 +240,7 @@ impl UiWidgetInspector {
         if !self.current.contains(&key) {
             return false;
         }
-        if is_coordinate(&key.field) && !expanded(ui, self.coordinate_group, "coordinates") {
+        if is_coordinate(&key.field) && !expanded(ui, self.chrome.coordinate_group, "coordinates") {
             return true;
         }
         self.repaint.insert(key.clone());
@@ -300,11 +295,9 @@ impl UiWidgetInspector {
                     .and_then(|row| row.id("ui-row-bind-options"))
                 {
                     ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Visibility>()
-                            .unwrap()
-                            .set_visibility(eui::WidgetVisibility::Visible);
+                        if let Some(vis) = widget.as_any_mut().downcast_mut::<eui::Visibility>() {
+                            vis.set_visibility(eui::WidgetVisibility::Visible);
+                        }
                     });
                 }
                 return true;
@@ -343,14 +336,14 @@ impl UiWidgetInspector {
                         .and_then(|payload| payload.split_once(':'))
                         .filter(|(revision, _)| {
                             revision.parse::<u64>().ok()
-                                == self.event_option_revisions.get(&key).copied()
+                                == self.event_option_revision(&key)
                         })
                         .and_then(|(_, index)| index.parse::<usize>().ok())
                         .and_then(|i| event.candidates.get(i))
                 {
                     let reference = |kind: &str, path: &cell_semantics::SemanticPath| {
                         cell_semantics::SemanticRef::document_path(
-                            cell_semantics::SemanticName::new(kind).unwrap(),
+                            cell_semantics::SemanticName::new(kind).expect("static semantic kind"),
                             asset.into_raw(),
                             path.clone(),
                         )
@@ -412,17 +405,16 @@ impl UiWidgetInspector {
         let action = if key.variant == "number-v1" {
             match (action.kind, &action.value) {
                 (UiActionKind::EditStarted | UiActionKind::ValueChanged, _) => {
-                    if let Some(submission) = self.submitted.get_mut(&key) {
+                    if let Some(submission) = self.row_submitted_mut(&key) {
                         submission.rejected = None;
                     }
                     set_input_error(ui, action.source, None);
-                    self.draft_leases.entry(key.clone()).or_insert_with(|| {
-                        self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot))
-                    });
+                    let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                    self.ensure_draft_lease(&key, || frozen);
                     return true;
                 }
                 (UiActionKind::EditCancelled, _) => {
-                    self.draft_leases.remove(&key);
+                    self.take_draft_lease(&key);
                     return true;
                 }
                 (UiActionKind::EditConfirmed, UiActionValue::Number(value)) => {
@@ -463,8 +455,8 @@ impl UiWidgetInspector {
                 if text.is_some() && ui.runtime().scene().focused_widget() == text {
                     self.cancel_focused_draft(ui, views);
                 }
-                self.submitted.remove(&key);
-                self.draft_leases.remove(&key);
+                self.remove_row_submitted(&key);
+                self.take_draft_lease(&key);
             }
             return true;
         }
@@ -480,12 +472,11 @@ impl UiWidgetInspector {
             (UiActionKind::ValueChanged, UiActionValue::Text(_))
                 if matches!(key.variant.as_str(), "text-v1" | "color-v1") =>
             {
-                if let Some(submission) = self.submitted.get_mut(&key) {
+                if let Some(submission) = self.row_submitted_mut(&key) {
                     submission.rejected = None;
                 }
-                self.draft_leases.entry(key.clone()).or_insert_with(|| {
-                    self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot))
-                });
+                let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                self.ensure_draft_lease(&key, || frozen);
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     set_input_error(ui, id, None);
                 }
@@ -517,22 +508,20 @@ impl UiWidgetInspector {
             if key.variant == "text-v1"
                 && spec.mixed
                 && value.is_empty()
-                && !self.draft_leases.contains_key(&key)
-                && !self.submitted.contains_key(&key)
+                && !self.has_draft_lease(&key)
+                && self.row_submitted(&key).is_none()
             {
                 return true;
             }
             if self.batch_submissions.get(&action.source) == Some(&value)
-                || self
-                    .submitted
-                    .get(&key)
+                || self.row_submitted(&key)
                     .and_then(|item| item.pending.as_ref())
                     .is_some_and(|pending| pending.value == value)
             {
                 return true;
             }
             self.batch_submissions.insert(action.source, value.clone());
-            let touched = self.draft_leases.contains_key(&key);
+            let touched = self.has_draft_lease(&key);
             let unchanged = if spec.attribute.as_ref().is_some_and(|attribute| {
                 !touched
                     && (spec.mixed
@@ -563,16 +552,14 @@ impl UiWidgetInspector {
                 matches_field_value(&spec, &value) || value.trim() == spec.value.trim()
             };
             if unchanged
-                && self
-                    .submitted
-                    .get(&key)
+                && self.row_submitted(&key)
                     .is_none_or(|item| item.pending.is_none())
             {
-                self.draft_leases.remove(&key);
-                self.submitted.remove(&key);
+                self.take_draft_lease(&key);
+                self.remove_row_submitted(&key);
                 return true;
             }
-            if self.submitted.len() >= MAX_SUBMISSION_FIELDS && !self.submitted.contains_key(&key) {
+            if self.submitted_count() >= MAX_SUBMISSION_FIELDS && self.row_submitted(&key).is_none() {
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     set_input_error(ui, id, Some("待处理字段数量超过预算；此字段尚未接受"));
                     ui.runtime_mut().scene_mut().request_focus(id);
@@ -581,15 +568,14 @@ impl UiWidgetInspector {
             }
         }
         let frozen = if action.kind == UiActionKind::Submitted {
-            self.draft_leases
-                .remove(&key)
+            self.take_draft_lease(&key)
                 .unwrap_or_else(|| self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot)))
         } else {
             lease(&snapshot)
         };
         match views.submit_inspector_field(frozen.clone(), &spec.key, &value) {
             Ok(true) if action.kind == UiActionKind::Submitted => {
-                let submission = self.submitted.entry(key.clone()).or_default();
+                let submission = self.row_submitted_or_default(&key);
                 submission.rejected = None;
                 submission.pending = Some(PendingField {
                     revision: frozen.revision,
@@ -615,7 +601,7 @@ impl UiWidgetInspector {
                 } else {
                     "字段格式或目标无效；原值未变，请重新确认".to_owned()
                 };
-                self.submitted.entry(key.clone()).or_default().rejected =
+                self.row_submitted_or_default(&key).rejected =
                     Some((value.clone(), error.clone()));
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     set_input_error(ui, id, Some(&error));

@@ -107,30 +107,14 @@ impl InspectorDomain for Fields {
     }
 }
 
-/// 保留属性控件及本地草稿。已接受值和编辑准入通过 `UiAuthorViews` 获取。
-pub struct UiWidgetInspector {
+/// 检查器静态框架控件句柄，初始化时一次性绑定。
+struct InspectorChromeIds {
     container: WidgetId,
-    rows: InspectorRowGroups,
-    controller: InspectorController<Fields>,
-    source: Option<UiInspectorCursor>,
-    frame: Option<UiInspectorFrame>,
-    owner: Option<Document>,
-    schema: Vec<UiInspectorFieldSpec>,
-    events: Rc<BTreeMap<String, UiBehaviorEvent>>,
-    event_order: Vec<String>,
-    values: BTreeMap<Key, InspectorValue>,
-    current: Vec<Key>,
-    repaint: BTreeSet<Key>,
-    focused: Option<WidgetId>,
-    theme: Option<eui::Theme>,
-    editable: bool,
-    event_context_available: bool,
     title: WidgetId,
     type_icon: WidgetId,
     type_icon_visible: WidgetId,
     search_input: WidgetId,
     search_visible: WidgetId,
-    search_query: String,
     slot_group: WidgetId,
     padding_group: WidgetId,
     coordinate_group: WidgetId,
@@ -140,17 +124,66 @@ pub struct UiWidgetInspector {
     render_visible: WidgetId,
     event_visible: WidgetId,
     coordinate_visible: WidgetId,
+}
+
+impl InspectorChromeIds {
+    fn new(id: &impl Fn(&str) -> Result<WidgetId, DeclarativeError>) -> Result<Self, DeclarativeError> {
+        Ok(Self {
+            container: id("ui-inspector-basic-rows")?,
+            title: id("ui-inspector")?,
+            type_icon: id("ui-inspector-type-icon")?,
+            type_icon_visible: id("ui-inspector-type-icon-visible")?,
+            search_input: id("ui-inspector-search")?,
+            search_visible: id("ui-inspector-search-visible")?,
+            slot_group: id("ui-slot-group")?,
+            padding_group: id("ui-padding-group")?,
+            coordinate_group: id("ui-inspector-coordinate-group")?,
+            slot_visible: id("ui-slot-visible")?,
+            padding_visible: id("ui-padding-visible")?,
+            attribute_visible: id("ui-attribute-visible")?,
+            render_visible: id("ui-render-visible")?,
+            event_visible: id("ui-event-visible")?,
+            coordinate_visible: id("ui-inspector-coordinate-visible")?,
+        })
+    }
+}
+
+/// 单行按 `Key` 归档的投影与编辑状态，统一随行挂载生命周期清理。
+#[derive(Default)]
+struct RowRecord {
+    value: Option<InspectorValue>,
+    draft_lease: Option<UiInspectorLease>,
+    projected_value: Option<String>,
+    placeholder: Option<&'static str>,
+    submitted: Option<FieldSubmission>,
+    event_option_revision: Option<u64>,
+}
+
+/// 保留属性控件及本地草稿。已接受值和编辑准入通过 `UiAuthorViews` 获取。
+pub struct UiWidgetInspector {
+    chrome: InspectorChromeIds,
+    rows: InspectorRowGroups,
+    controller: InspectorController<Fields>,
+    source: Option<UiInspectorCursor>,
+    frame: Option<UiInspectorFrame>,
+    owner: Option<Document>,
+    schema: Vec<UiInspectorFieldSpec>,
+    events: Rc<BTreeMap<String, UiBehaviorEvent>>,
+    event_order: Vec<String>,
+    row_state: BTreeMap<Key, RowRecord>,
+    current: Vec<Key>,
+    repaint: BTreeSet<Key>,
+    focused: Option<WidgetId>,
+    theme: Option<eui::Theme>,
+    editable: bool,
+    event_context_available: bool,
+    search_query: String,
     coordinates_expanded: bool,
     color_draft: Option<color::ColorDraft>,
     formula_draft: Option<formula::FormulaDraft>,
-    draft_leases: BTreeMap<Key, UiInspectorLease>,
-    projected_values: BTreeMap<Key, String>,
-    placeholders: BTreeMap<Key, &'static str>,
-    submitted: BTreeMap<Key, FieldSubmission>,
     batch_submissions: BTreeMap<WidgetId, String>,
     batch_lease: Option<UiInspectorLease>,
     author_project_revision: Option<cell_project::ProjectRevision>,
-    event_option_revisions: BTreeMap<Key, u64>,
     event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
     batch_event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
     trace: bool,
@@ -168,7 +201,7 @@ impl UiWidgetInspector {
             })
         };
         Ok(Self {
-            container: id("ui-inspector-basic-rows")?,
+            chrome: InspectorChromeIds::new(&id)?,
             rows: InspectorRowGroups::new(id)?,
             controller: InspectorController::default(),
             source: None,
@@ -177,39 +210,20 @@ impl UiWidgetInspector {
             schema: Vec::new(),
             events: Rc::default(),
             event_order: Vec::new(),
-            values: BTreeMap::new(),
+            row_state: BTreeMap::new(),
             current: Vec::new(),
             repaint: BTreeSet::new(),
             focused: None,
             theme: None,
             editable: false,
             event_context_available: false,
-            title: id("ui-inspector")?,
-            type_icon: id("ui-inspector-type-icon")?,
-            type_icon_visible: id("ui-inspector-type-icon-visible")?,
-            search_input: id("ui-inspector-search")?,
-            search_visible: id("ui-inspector-search-visible")?,
             search_query: String::new(),
-            slot_group: id("ui-slot-group")?,
-            padding_group: id("ui-padding-group")?,
-            coordinate_group: id("ui-inspector-coordinate-group")?,
-            slot_visible: id("ui-slot-visible")?,
-            padding_visible: id("ui-padding-visible")?,
-            attribute_visible: id("ui-attribute-visible")?,
-            render_visible: id("ui-render-visible")?,
-            event_visible: id("ui-event-visible")?,
-            coordinate_visible: id("ui-inspector-coordinate-visible")?,
             coordinates_expanded: false,
             color_draft: None,
             formula_draft: None,
-            draft_leases: BTreeMap::new(),
-            projected_values: BTreeMap::new(),
-            placeholders: BTreeMap::new(),
-            submitted: BTreeMap::new(),
             batch_submissions: BTreeMap::new(),
             batch_lease: None,
             author_project_revision: None,
-            event_option_revisions: BTreeMap::new(),
             event_leases: BTreeMap::new(),
             batch_event_leases: BTreeMap::new(),
             trace: cfg!(test)
@@ -220,6 +234,113 @@ impl UiWidgetInspector {
             #[cfg(test)]
             last_work: Updates::default(),
         })
+    }
+
+    fn row_submitted(&self, key: &Key) -> Option<&FieldSubmission> {
+        self.row_state.get(key).and_then(|r| r.submitted.as_ref())
+    }
+
+    fn row_submitted_mut(&mut self, key: &Key) -> Option<&mut FieldSubmission> {
+        self.row_state
+            .get_mut(key)
+            .and_then(|r| r.submitted.as_mut())
+    }
+
+    fn row_submitted_or_default(&mut self, key: &Key) -> &mut FieldSubmission {
+        self.row_state
+            .entry(key.clone())
+            .or_default()
+            .submitted
+            .get_or_insert_with(FieldSubmission::default)
+    }
+
+    fn remove_row_submitted(&mut self, key: &Key) {
+        if let Some(record) = self.row_state.get_mut(key) {
+            record.submitted = None;
+        }
+    }
+
+    fn prune_empty_submitted(&mut self) {
+        for record in self.row_state.values_mut() {
+            if record
+                .submitted
+                .as_ref()
+                .is_some_and(|item| item.pending.is_none() && item.rejected.is_none())
+            {
+                record.submitted = None;
+            }
+        }
+    }
+
+    fn submitted_count(&self) -> usize {
+        self.row_state
+            .values()
+            .filter(|r| r.submitted.is_some())
+            .count()
+    }
+
+    fn has_draft_lease(&self, key: &Key) -> bool {
+        self.row_state
+            .get(key)
+            .is_some_and(|r| r.draft_lease.is_some())
+    }
+
+    fn take_draft_lease(&mut self, key: &Key) -> Option<UiInspectorLease> {
+        self.row_state
+            .get_mut(key)
+            .and_then(|r| r.draft_lease.take())
+    }
+
+    fn set_draft_lease(&mut self, key: &Key, lease: UiInspectorLease) {
+        self.row_state.entry(key.clone()).or_default().draft_lease = Some(lease);
+    }
+
+    fn ensure_draft_lease(
+        &mut self,
+        key: &Key,
+        make: impl FnOnce() -> UiInspectorLease,
+    ) {
+        self.row_state
+            .entry(key.clone())
+            .or_default()
+            .draft_lease
+            .get_or_insert_with(make);
+    }
+
+    fn projected_value(&self, key: &Key) -> Option<&str> {
+        self.row_state
+            .get(key)
+            .and_then(|r| r.projected_value.as_deref())
+    }
+
+    fn set_projected_value(&mut self, key: &Key, value: String) {
+        self.row_state
+            .entry(key.clone())
+            .or_default()
+            .projected_value = Some(value);
+    }
+
+    fn replace_placeholder(
+        &mut self,
+        key: &Key,
+        placeholder: &'static str,
+    ) -> Option<&'static str> {
+        self.row_state
+            .entry(key.clone())
+            .or_default()
+            .placeholder
+            .replace(placeholder)
+    }
+
+    fn event_option_revision(&self, key: &Key) -> Option<u64> {
+        self.row_state.get(key).and_then(|r| r.event_option_revision)
+    }
+
+    fn set_event_option_revision(&mut self, key: &Key, revision: u64) {
+        self.row_state
+            .entry(key.clone())
+            .or_default()
+            .event_option_revision = Some(revision);
     }
 
     pub fn work(&self) -> UiInspectorWork {
@@ -260,7 +381,7 @@ impl UiWidgetInspector {
             })
             .map(|field| {
                 Key::new(
-                    self.container,
+                    self.chrome.container,
                     targets.iter().map(|node| (project, asset, *node)),
                     &field.key,
                     variant(field, targets.len() == 1),
@@ -276,7 +397,7 @@ impl UiWidgetInspector {
                     })
                     .map(|field| {
                         Key::new(
-                            self.container,
+                            self.chrome.container,
                             [(project, asset, frame.selected)],
                             field,
                             "event-v1",
@@ -317,13 +438,7 @@ impl UiWidgetInspector {
                 })
                 .collect::<Vec<_>>(),
         );
-        self.values.retain(|key, _| active.contains(key));
-        self.draft_leases.retain(|key, _| active.contains(key));
-        self.projected_values.retain(|key, _| active.contains(key));
-        self.placeholders.retain(|key, _| active.contains(key));
-        self.submitted.retain(|key, _| active.contains(key));
-        self.event_option_revisions
-            .retain(|key, _| active.contains(key));
+        self.row_state.retain(|key, _| active.contains(key));
         self.event_leases
             .retain(|id, _| self.rows.owner_for_widget(*id).is_some());
         self.current = desired;
@@ -361,11 +476,11 @@ impl UiWidgetInspector {
             self.cancel_color_draft(ui);
             self.cancel_formula_draft(ui);
         }
-        let coordinates_expanded = expanded(ui, self.coordinate_group, "coordinates");
+        let coordinates_expanded = expanded(ui, self.chrome.coordinate_group, "coordinates");
         let next_query = ui
             .runtime()
             .scene()
-            .with_widget(self.search_input, |widget| {
+            .with_widget(self.chrome.search_input, |widget| {
                 widget
                     .as_any()
                     .downcast_ref::<eui::TextInput>()
@@ -429,7 +544,7 @@ impl UiWidgetInspector {
                     InspectorChange::Fields(&affected)
                 },
                 |key, state| {
-                    self.values.insert(key.clone(), state.value.clone());
+                    self.row_state.entry(key.clone()).or_default().value = Some(state.value.clone());
                     paint.insert(key.clone());
                 },
             );
@@ -487,9 +602,13 @@ impl UiWidgetInspector {
         if context_changed {
             // 作者修订或分派状态可结束 Pending，只重绘等待回执的行。
             paint.extend(
-                self.submitted
-                    .iter()
-                    .filter_map(|(key, item)| item.pending.is_some().then(|| key.clone())),
+                self.row_state.iter().filter_map(|(key, record)| {
+                    record
+                        .submitted
+                        .as_ref()
+                        .is_some_and(|item| item.pending.is_some())
+                        .then(|| key.clone())
+                }),
             );
         }
         self.frame = frame;
@@ -497,7 +616,7 @@ impl UiWidgetInspector {
         self.source = cursor;
         if let Some(frame) = self.frame.clone() {
             for key in paint {
-                if let Some(value) = self.values.get(&key).cloned() {
+                if let Some(value) = self.row_state.get(&key).and_then(|r| r.value.clone()) {
                     match value {
                         InspectorValue::Field(spec) => {
                             self.present_field(ui, &key, &spec, &frame, &mut updates)

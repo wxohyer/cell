@@ -75,8 +75,7 @@ impl UiWidgetInspector {
     /// 只恢复可丢弃的控件候选；不撤销或补发任何项目请求。
     fn restore_color_picker(&mut self, ui: &mut DeclarativeUi, key: &Key, close: bool) {
         let value = self
-            .projected_values
-            .get(key)
+            .projected_value(key)
             .and_then(|source| literal_color(source, &ui.theme()));
         if let Some(id) = self.color_id(key, "ui-row-color") {
             ui.runtime_mut()
@@ -199,7 +198,7 @@ impl UiWidgetInspector {
             }
         }
         if let Some(draft) = draft {
-            self.draft_leases.remove(&draft.key);
+            self.take_draft_lease(&draft.key);
         }
         // Pending/Rejected 属于原字段回执，不因关闭弹层而丢失。
         handled
@@ -217,7 +216,7 @@ impl UiWidgetInspector {
                 .is_none_or(|snapshot| !snapshot.editable && !snapshot.busy);
         if invalid {
             self.restore_color_picker(ui, &draft.key, true);
-            self.draft_leases.remove(&draft.key);
+            self.take_draft_lease(&draft.key);
             return;
         }
         let snapshot = snapshot.unwrap();
@@ -225,19 +224,15 @@ impl UiWidgetInspector {
             // 接受后的新版本成为下一次明确手势的基线；不关闭同目标的原生弹层。
             // 外部修改也会退休当前候选，但绝不按新版本重发旧请求。
             self.restore_color_picker(ui, &draft.key, false);
-            self.draft_leases.remove(&draft.key);
+            self.take_draft_lease(&draft.key);
             return;
         }
         let mut draft = draft;
         if draft.dispatching
-            && self
-                .submitted
-                .get(&draft.key)
+            && self.row_submitted(&draft.key)
                 .is_none_or(|field| field.pending.is_none())
         {
-            if let Some((_, error)) = self
-                .submitted
-                .get(&draft.key)
+            if let Some((_, error)) = self.row_submitted(&draft.key)
                 .and_then(|field| field.rejected.as_ref())
             {
                 draft.editor.error = Some(error.clone());
@@ -247,8 +242,7 @@ impl UiWidgetInspector {
             }
         }
         if let Some((_, error)) = self
-            .submitted
-            .get(&draft.key)
+            .row_submitted(&draft.key)
             .and_then(|field| field.rejected.as_ref())
         {
             draft.editor.error = Some(error.clone());
@@ -263,9 +257,7 @@ impl UiWidgetInspector {
         key: &Key,
         updates: &mut Updates,
     ) {
-        if self
-            .submitted
-            .get(key)
+        if self.row_submitted(key)
             .is_some_and(|field| field.rejected.is_some())
             && let Some(id) = self.color_id(key, "ui-color-source-editor")
         {
@@ -350,7 +342,7 @@ impl UiWidgetInspector {
             {
                 // 源码编辑是新的明确输入；旧颜色拒绝候选不覆盖其缓冲或租约。
                 self.color_draft = None;
-                self.draft_leases.remove(key);
+                self.take_draft_lease(key);
             }
             return ColorAction::Unhandled;
         }
@@ -365,7 +357,7 @@ impl UiWidgetInspector {
                     .is_some_and(|draft| draft.key == *key)
                 {
                     let draft = self.color_draft.take().unwrap();
-                    self.draft_leases.remove(key);
+                    self.take_draft_lease(key);
                     if !draft.dispatching {
                         self.restore_color_picker(ui, key, action.kind == UiActionKind::Closed);
                     }
@@ -385,10 +377,10 @@ impl UiWidgetInspector {
                     && old.key != *key
                 {
                     self.restore_color_picker(ui, &old.key, true);
-                    self.draft_leases.remove(&old.key);
+                    self.take_draft_lease(&old.key);
                 }
                 let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(snapshot));
-                self.draft_leases.insert(key.clone(), frozen.clone());
+                self.set_draft_lease(key, frozen.clone());
                 self.color_draft = Some(ColorDraft {
                     key: key.clone(),
                     lease: frozen,
@@ -409,7 +401,7 @@ impl UiWidgetInspector {
         // 此时也必须能表达“全部设为 none”，而不是等待不会产生的值差异。
         if action.kind == UiActionKind::Cleared && self.color_draft.is_none() && snapshot.editable {
             let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(snapshot));
-            self.draft_leases.insert(key.clone(), frozen.clone());
+            self.set_draft_lease(key, frozen.clone());
             self.color_draft = Some(ColorDraft {
                 key: key.clone(),
                 lease: frozen,
@@ -452,10 +444,10 @@ impl UiWidgetInspector {
             return ColorAction::Handled;
         }
         if !draft.editor.modified || !draft.editor.valid {
-            self.draft_leases.remove(key);
+            self.take_draft_lease(key);
             return ColorAction::Handled;
         }
-        self.draft_leases.insert(key.clone(), draft.lease.clone());
+        self.set_draft_lease(key, draft.lease.clone());
         let forwarded = UiAction::new(action.source, UiActionKind::Submitted)
             .with_value(UiActionValue::Text(draft.editor.candidate.clone()));
         draft.dispatching = true;

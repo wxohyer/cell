@@ -176,7 +176,7 @@ fn continuous_confirmations_keep_busy_candidate_and_require_explicit_new_confirm
     views.set_document(Some(Arc::new(after_name)), 9);
     views.set_selection(Some(node));
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
     assert_eq!(text(&ui, content), ("欢迎登录".into(), None));
 }
 
@@ -208,11 +208,11 @@ fn newer_busy_candidate_on_same_field_does_not_overwrite_already_sent_confirmati
         .find(|key| key.field == "widget.text")
         .unwrap();
     assert_eq!(
-        rows.submitted[key].pending.as_ref().unwrap().value,
+        rows.row_submitted(key).unwrap().pending.as_ref().unwrap().value,
         "First accepted candidate"
     );
     assert_eq!(
-        rows.submitted[key].rejected.as_ref().unwrap().0,
+        rows.row_submitted(key).unwrap().rejected.as_ref().unwrap().0,
         "Second unaccepted candidate"
     );
     assert_eq!(views.drain_actions().len(), 1);
@@ -257,7 +257,7 @@ fn queued_old_row_never_adopts_a_new_selection_before_reconciliation() {
         )
     );
     assert!(views.drain_actions().is_empty());
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn slot_receipt_compares_normalized_candidate_instead_of_display_spelling() {
     views.set_document(Some(Arc::new(next)), 8);
     views.set_selection(Some(node));
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
     assert_eq!(text(&ui, input), ("4".into(), None));
     assert!(matches_field_value(
         &UiInspectorFieldSpec {
@@ -401,7 +401,7 @@ fn cancelling_rejected_field_restores_author_value_and_suppresses_cancelled_blur
     );
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
     assert_eq!(text(&ui, input), (original.nodes[&node].text.clone(), None));
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
     assert!(views.drain_actions().is_empty());
     // 这一次取消引起的失焦被抑制后，恢复模板的正常策略。
     ui.runtime_mut().scene_mut().request_focus(input);
@@ -439,7 +439,7 @@ fn cancel_does_not_drop_a_dispatched_pending_confirmation_or_its_late_result() {
         .iter()
         .find(|key| key.field == "widget.text")
         .unwrap();
-    assert!(rows.submitted[key].pending.is_some());
+    assert!(rows.row_submitted(key).unwrap().pending.is_some());
     assert_eq!(
         views.drain_actions().len(),
         1,
@@ -451,7 +451,7 @@ fn cancel_does_not_drop_a_dispatched_pending_confirmation_or_its_late_result() {
     views.set_selection(Some(node));
     views.set_busy(false);
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
     assert_eq!(text(&ui, input), ("Dispatched candidate".into(), None));
     assert!(
         views.drain_actions().is_empty(),
@@ -554,7 +554,7 @@ fn dispatch_failure_keeps_text_through_unfocus_and_later_revision_refresh() {
     assert!(views.drain_actions().is_empty());
     views.set_selection(None);
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
     assert!(
         !rows.handle_action(
             &UiAction::new(input, UiActionKind::Submitted)
@@ -865,7 +865,7 @@ fn mixed_slot_values_commit_as_one_atomic_batch_and_invalid_text_is_rejected() {
         .update(size, Default::default());
     assert_eq!(ui.runtime().scene().focused_widget(), Some(next));
     assert_eq!(text(&ui, input), (String::new(), None));
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
     assert!(views.drain_actions().is_empty());
 
     // 用户键入后主动删空：同样的空串这次是候选值，必须进入宽度校验。
@@ -1038,7 +1038,7 @@ fn unchanged_margin_submission_does_not_start_another_command() {
         &mut ui,
     );
     assert!(views.drain_actions().is_empty());
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
 }
 
 #[test]
@@ -1088,7 +1088,7 @@ fn pending_margin_text_waits_for_author_receipt_despite_an_existing_warning() {
         Some("4".into())
     );
     assert!(
-        !rows.submitted.is_empty(),
+        rows.submitted_count() != 0,
         "progress is not a completion receipt"
     );
     views.set_busy(false);
@@ -1111,7 +1111,7 @@ fn pending_margin_text_waits_for_author_receipt_despite_an_existing_warning() {
             .to_owned()),
         Some("4".into())
     );
-    assert!(rows.submitted.is_empty());
+    assert!(rows.submitted_count() == 0);
 }
 
 #[test]
@@ -1134,7 +1134,7 @@ fn margin_fields_align_with_the_slot_width_row() {
     let arrow_origin = ui
         .runtime()
         .scene()
-        .with_widget(rows.padding_group, |widget| {
+        .with_widget(rows.chrome.padding_group, |widget| {
             let group = widget.as_any().downcast_ref::<eui::Collapse>().unwrap();
             assert!(!group.item("padding").unwrap().is_expanded());
             group.bounds().min.x + group.style().header_padding.x
@@ -1145,7 +1145,7 @@ fn margin_fields_align_with_the_slot_width_row() {
 
     ui.runtime_mut()
         .scene_mut()
-        .with_widget_mut(rows.padding_group, |widget| {
+        .with_widget_mut(rows.chrome.padding_group, |widget| {
             widget
                 .as_any_mut()
                 .downcast_mut::<eui::Collapse>()
@@ -1199,7 +1199,7 @@ fn margin_header_edits_while_folded_without_toggling_and_uses_one_slot_intent() 
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(rows.padding_group, |widget| widget
+            .with_widget(rows.chrome.padding_group, |widget| widget
                 .as_any()
                 .downcast_ref::<eui::Collapse>()
                 .unwrap()
@@ -1323,7 +1323,7 @@ fn folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document() {
     let input = control(&mut rows, "slot.item.margin.left", "ui-row-text");
     ui.runtime_mut()
         .scene_mut()
-        .with_widget_mut(rows.padding_group, |widget| {
+        .with_widget_mut(rows.chrome.padding_group, |widget| {
             widget
                 .as_any_mut()
                 .downcast_mut::<eui::Collapse>()
@@ -1332,7 +1332,7 @@ fn folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document() {
         });
     ui.runtime_mut()
         .scene_mut()
-        .with_widget_mut(rows.slot_group, |widget| {
+        .with_widget_mut(rows.chrome.slot_group, |widget| {
             widget
                 .as_any_mut()
                 .downcast_mut::<eui::Collapse>()
@@ -1349,7 +1349,7 @@ fn folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document() {
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(rows.slot_group, |widget| widget
+            .with_widget(rows.chrome.slot_group, |widget| widget
                 .as_any()
                 .downcast_ref::<eui::Collapse>()
                 .unwrap()
@@ -1361,7 +1361,7 @@ fn folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document() {
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(rows.padding_group, |widget| widget
+            .with_widget(rows.chrome.padding_group, |widget| widget
                 .as_any()
                 .downcast_ref::<eui::Collapse>()
                 .unwrap()
@@ -1376,7 +1376,7 @@ fn folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document() {
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(rows.slot_visible, |widget| widget.visibility()),
+            .with_widget(rows.chrome.slot_visible, |widget| widget.visibility()),
         Some(WidgetVisibility::Collapsed)
     );
 }
@@ -1807,8 +1807,9 @@ fn run_draft_query_counts_edit_or_ime_but_not_focus_or_pending() {
     assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
     assert_eq!(ui.runtime().scene().focused_widget(), Some(input));
     assert!(
-        rows.submitted
+        rows.row_state
             .values()
+            .filter_map(|r| r.submitted.as_ref())
             .any(|submission| submission.pending.is_some())
     );
 }
@@ -2281,7 +2282,7 @@ fn inspector_color_clear_is_none_and_new_revision_retires_unconfirmed_candidate(
         matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("none".into()))
     );
     rows.cancel_color_draft(&mut ui);
-    rows.submitted.clear();
+    for r in rows.row_state.values_mut() { r.submitted = None; }
     inspector_color_change(&mut rows, &views, &mut ui, rgba);
     views.set_document(Some(document), 8);
     views.set_selection(Some(node));
@@ -2884,7 +2885,7 @@ fn projection_cache_refreshes_mixed_choice_author_changes_and_undo() {
 #[test]
 fn inspector_heading_shows_the_selected_widget_type() {
     let (views, mut ui, mut rows, original, first, owner) = fixture("OverlayPanel");
-    let title = rows.title;
+    let title = rows.chrome.title;
     let heading = |ui: &DeclarativeUi| {
         ui.runtime()
             .scene()
@@ -2898,7 +2899,7 @@ fn inspector_heading_shows_the_selected_widget_type() {
             })
             .unwrap()
     };
-    let icon_id = rows.type_icon;
+    let icon_id = rows.chrome.type_icon;
     let icon = |ui: &DeclarativeUi| {
         ui.runtime()
             .scene()
@@ -3217,7 +3218,7 @@ fn coordinate_group_projects_only_the_changed_axis_from_real_canvas_drafts() {
     canvas.update(size, pointer(moved, false, true));
     assert!(views.drain_actions().is_empty());
 
-    let coordinate_group = inspector.coordinate_group;
+    let coordinate_group = inspector.chrome.coordinate_group;
     let group_bounds = ui
         .runtime()
         .scene()
@@ -3396,7 +3397,7 @@ fn attribute_group_defaults_expanded_and_coordinates_fold_state_persists_across_
     views.set_selection(Some(first));
     inspector.sync(&mut ui, &views, Some(owner)).unwrap();
 
-    let coord_group = inspector.coordinate_group;
+    let coord_group = inspector.chrome.coordinate_group;
     ui.runtime_mut()
         .scene_mut()
         .with_widget_mut(coord_group, |w| {
@@ -3443,14 +3444,14 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.search_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.search_visible, |w| w.visibility()),
         Some(WidgetVisibility::Visible)
     );
     let total_rows = inspector.current.len();
     assert!(total_rows > 5);
 
     // 2. 输入搜索词 "background"（按属性 key 过滤）
-    let search_input = inspector.search_input;
+    let search_input = inspector.chrome.search_input;
     ui.runtime_mut().scene_mut().request_focus(search_input);
     ui.runtime_mut()
         .scene_mut()
@@ -3486,19 +3487,19 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.attribute_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.attribute_visible, |w| w.visibility()),
         Some(WidgetVisibility::Visible)
     );
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.slot_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.slot_visible, |w| w.visibility()),
         Some(WidgetVisibility::Collapsed)
     );
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.event_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.event_visible, |w| w.visibility()),
         Some(WidgetVisibility::Collapsed)
     );
 
@@ -3535,13 +3536,13 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.event_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.event_visible, |w| w.visibility()),
         Some(WidgetVisibility::Visible)
     );
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.attribute_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.attribute_visible, |w| w.visibility()),
         Some(WidgetVisibility::Collapsed)
     );
 
@@ -3559,7 +3560,7 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.slot_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.slot_visible, |w| w.visibility()),
         Some(WidgetVisibility::Visible)
     );
     assert!(views.drain_actions().is_empty());
@@ -3570,7 +3571,7 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.search_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.search_visible, |w| w.visibility()),
         Some(WidgetVisibility::Collapsed)
     );
     // 重新选中后恢复可见
@@ -3579,7 +3580,7 @@ fn inspector_search_filters_fields_and_events_dynamically_with_zero_idle_churn()
     assert_eq!(
         ui.runtime()
             .scene()
-            .with_widget(inspector.search_visible, |w| w.visibility()),
+            .with_widget(inspector.chrome.search_visible, |w| w.visibility()),
         Some(WidgetVisibility::Visible)
     );
 }

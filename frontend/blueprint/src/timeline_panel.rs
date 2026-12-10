@@ -86,6 +86,7 @@ struct ContextMenuState {
     click_value: f64,
     submenu: ContextSubmenu,
     hovered_main: Option<usize>,
+    hovered_item: Option<MenuAction>,
 }
 
 #[derive(Clone, Debug)]
@@ -356,6 +357,9 @@ impl TimelinePanelState {
             return;
         }
         let encoded = self.definition.encode();
+        if encoded == self.last_synced_text {
+            return;
+        }
         self.last_synced_text = encoded.clone();
         self.pending_edit = Some(BlueprintEditAction {
             context,
@@ -477,8 +481,7 @@ impl TimelinePanelState {
         let t = ((time.max(0.0)) * 1000.0).round() / 1000.0;
         match &mut track.kind {
             TimelineTrackKind::Event { keys } => {
-                if keys.len() >= MAX_TIMELINE_KEYS
-                    || keys.iter().any(|k| (k.time - t).abs() < 1e-4)
+                if keys.len() >= MAX_TIMELINE_KEYS || keys.iter().any(|k| (k.time - t).abs() < 1e-4)
                 {
                     return false;
                 }
@@ -492,13 +495,16 @@ impl TimelinePanelState {
             }
             _ => {
                 let is_color = matches!(track.kind, TimelineTrackKind::Color { .. });
-                let v = if is_color { value.clamp(0.0, 1.0) } else { value };
+                let v = if is_color {
+                    value.clamp(0.0, 1.0)
+                } else {
+                    value
+                };
                 let v = (v * 1000.0).round() / 1000.0;
                 let Some(keys) = float_keys_mut(&mut track.kind, self.selected_channel) else {
                     return false;
                 };
-                if keys.len() >= MAX_TIMELINE_KEYS
-                    || keys.iter().any(|k| (k.time - t).abs() < 1e-4)
+                if keys.len() >= MAX_TIMELINE_KEYS || keys.iter().any(|k| (k.time - t).abs() < 1e-4)
                 {
                     return false;
                 }
@@ -769,7 +775,7 @@ impl TimelinePanelState {
                 } else {
                     1_000_000.0
                 };
-                let t = (time.clamp(min_t, max_t) * 1000.0).round() / 1000.0;
+                let t = bounded_key_time(time, min_t, max_t, keys[key_index].time);
                 keys[key_index].time = t;
             }
             _ => {
@@ -790,8 +796,12 @@ impl TimelinePanelState {
                 } else {
                     1_000_000.0
                 };
-                let t = (time.clamp(min_t, max_t) * 1000.0).round() / 1000.0;
-                let v = if is_color { value.clamp(0.0, 1.0) } else { value };
+                let t = bounded_key_time(time, min_t, max_t, keys[key_index].time);
+                let v = if is_color {
+                    value.clamp(0.0, 1.0)
+                } else {
+                    value
+                };
                 let v = (v * 1000.0).round() / 1000.0;
                 keys[key_index].translate_to(t, v);
                 recalculate_handles(keys);
@@ -1032,6 +1042,7 @@ pub struct BlueprintTimelinePanel {
     dirty: bool,
     drag: Option<DragMode>,
     drag_dirty: bool,
+    drag_source: Option<(BlueprintEditContext, NodeId)>,
     hits: RefCell<Vec<HitRect>>,
     menu_hits: RefCell<Vec<MenuHitRect>>,
     menu_rects: RefCell<Vec<Rect>>,
@@ -1059,6 +1070,7 @@ impl BlueprintTimelinePanel {
             dirty: true,
             drag: None,
             drag_dirty: false,
+            drag_source: None,
             hits: RefCell::new(Vec::new()),
             menu_hits: RefCell::new(Vec::new()),
             menu_rects: RefCell::new(Vec::new()),
@@ -1116,7 +1128,12 @@ impl BlueprintTimelinePanel {
 
     fn plot_rect(&self, has_color_bar: bool) -> Rect {
         let outer = self.canvas_outer_rect();
-        let top_pad = RULER_H + if has_color_bar { COLOR_BAR_H + 4.0 } else { 4.0 };
+        let top_pad = RULER_H
+            + if has_color_bar {
+                COLOR_BAR_H + 4.0
+            } else {
+                4.0
+            };
         Rect::from_min_max(
             Vec2::new(outer.min.x + 42.0, (outer.min.y + top_pad).min(outer.max.y)),
             Vec2::new(
@@ -1215,7 +1232,10 @@ impl BlueprintTimelinePanel {
             let y = self.track_row_top_y(index);
             let rect = Rect::from_min_max(
                 Vec2::new(list.min.x + 38.0, y + 3.0),
-                Vec2::new((list.max.x - 56.0).max(list.min.x + 76.0), y + TRACK_ROW_H - 3.0),
+                Vec2::new(
+                    (list.max.x - 56.0).max(list.min.x + 76.0),
+                    y + TRACK_ROW_H - 3.0,
+                ),
             );
             self.rename_input.style_mut().min_size = rect.size();
             self.rename_input.layout(rect.min, rect.size());
@@ -1244,6 +1264,7 @@ impl BlueprintTimelinePanel {
             click_value,
             submenu,
             hovered_main: None,
+            hovered_item: None,
         });
         self.dirty = true;
     }
@@ -1265,12 +1286,36 @@ impl BlueprintTimelinePanel {
         (plot.min + plot.max) * 0.5
     }
 
+    fn finish_drag(&mut self, confirmed: bool) -> bool {
+        if self.drag.take().is_none() {
+            return false;
+        }
+        if self.drag_dirty {
+            let mut state = self.state.borrow_mut();
+            if confirmed && state.context.zip(state.node) == self.drag_source && !state.read_only {
+                state.commit();
+            } else {
+                // 取消只恢复当前来源的权威值，已提交的修改仍由原路径交付。
+                if let Ok(definition) = TimelineDefinition::parse(&state.last_synced_text) {
+                    state.definition = definition;
+                    state.clamp_selection();
+                    state.bump();
+                }
+            }
+        }
+        self.drag_dirty = false;
+        self.drag_source = None;
+        self.dirty = true;
+        true
+    }
+
     fn execute_menu_action(&mut self, action: MenuAction, ctx: &mut EventContext<'_>) {
         let menu_snapshot = self.context_menu;
         match action {
             MenuAction::OpenSubmenu(sub) => {
                 if let Some(m) = &mut self.context_menu {
                     m.submenu = sub;
+                    m.hovered_item = None;
                 }
                 self.dirty = true;
                 ctx.request_paint();
@@ -1280,17 +1325,13 @@ impl BlueprintTimelinePanel {
                 self.state.borrow_mut().copy_selected_key();
             }
             MenuAction::PasteKey => {
-                let t = menu_snapshot.map_or_else(
-                    || self.state.borrow().cursor_time,
-                    |m| m.click_time,
-                );
+                let t =
+                    menu_snapshot.map_or_else(|| self.state.borrow().cursor_time, |m| m.click_time);
                 self.state.borrow_mut().paste_key_at(t, false);
             }
             MenuAction::PasteKeyFlipped => {
-                let t = menu_snapshot.map_or_else(
-                    || self.state.borrow().cursor_time,
-                    |m| m.click_time,
-                );
+                let t =
+                    menu_snapshot.map_or_else(|| self.state.borrow().cursor_time, |m| m.click_time);
                 self.state.borrow_mut().paste_key_at(t, true);
             }
             MenuAction::SetHandleType(ht) => {
@@ -1304,7 +1345,9 @@ impl BlueprintTimelinePanel {
             }
             MenuAction::InsertKeyAtClick => {
                 if let Some(m) = menu_snapshot {
-                    self.state.borrow_mut().insert_key(m.click_time, m.click_value);
+                    self.state
+                        .borrow_mut()
+                        .insert_key(m.click_time, m.click_value);
                 }
             }
             MenuAction::DuplicateKey => {
@@ -1488,7 +1531,10 @@ impl BlueprintTimelinePanel {
 
         // 阴影与面板背景
         r.draw_rounded_rect(
-            Rect::from_min_max(main_rect.min + Vec2::new(2.0, 3.0), main_rect.max + Vec2::new(2.0, 3.0)),
+            Rect::from_min_max(
+                main_rect.min + Vec2::new(2.0, 3.0),
+                main_rect.max + Vec2::new(2.0, 3.0),
+            ),
             6.0,
             Some(Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
             None,
@@ -1538,12 +1584,7 @@ impl BlueprintTimelinePanel {
             );
             let hovered = menu.hovered_main == Some(idx) || active_sub;
             if hovered && enabled {
-                r.draw_rounded_rect(
-                    row_rect,
-                    4.0,
-                    Some(Color32::from_rgb(64, 96, 146)),
-                    None,
-                );
+                r.draw_rounded_rect(row_rect, 4.0, Some(Color32::from_rgb(64, 96, 146)), None);
             }
             let fg = if !enabled {
                 Color32::from_rgb(104, 110, 122)
@@ -1724,7 +1765,8 @@ impl BlueprintTimelinePanel {
             ContextSubmenu::HandleType => {
                 let sub_w = 168.0;
                 let sub_h = TimelineHandleType::ALL.len() as f32 * MENU_ITEM_H + 8.0;
-                let sub_rect = place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
+                let sub_rect =
+                    place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
                 mrects.push(sub_rect);
                 draw_menu_panel_bg(r, sub_rect);
                 let cur_ht = sel_key.map(|k| k.handle_right_type);
@@ -1734,32 +1776,19 @@ impl BlueprintTimelinePanel {
                         Vec2::new(sub_rect.min.x + 4.0, ry),
                         Vec2::new(sub_rect.max.x - 4.0, ry + MENU_ITEM_H),
                     );
-                    let active = cur_ht == Some(ht);
-                    if active {
-                        r.draw_rounded_rect(
-                            item_r,
-                            4.0,
-                            Some(Color32::from_rgb(56, 86, 132)),
-                            None,
-                        );
-                    }
-                    // 手柄颜色圆点指示
-                    let dot_c = handle_type_color(ht);
-                    r.draw_rounded_rect(
-                        Rect::from_min_max(
-                            Vec2::new(item_r.min.x + 7.0, item_r.min.y + 8.0),
-                            Vec2::new(item_r.min.x + 15.0, item_r.min.y + 16.0),
-                        ),
-                        4.0,
-                        Some(dot_c),
-                        None,
+                    draw_curve_menu_row(
+                        r,
+                        item_r,
+                        menu.hovered_item == Some(MenuAction::SetHandleType(ht)),
+                        cur_ht == Some(ht),
                     );
+                    draw_handle_menu_icon(r, item_r, ht);
                     r.draw_text(
-                        Vec2::new(item_r.min.x + 21.0, item_r.min.y + 5.0),
+                        Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                         &format!("{} ({})", ht.label(), ht.english_label()),
                         Color32::from_rgb(230, 234, 244),
                         11.0,
-                        Some(item_r.width() - 24.0),
+                        Some(item_r.width() - 30.0),
                     );
                     mhits.push(MenuHitRect {
                         rect: item_r,
@@ -1771,11 +1800,12 @@ impl BlueprintTimelinePanel {
             }
             ContextSubmenu::Interpolation => {
                 // Blender 三栏插值菜单：Interpolation | Easing (by strength) | Dynamic Effects
-                let col_w = 122.0;
+                let col_w = 140.0;
                 let sub_w = col_w * 3.0 + 16.0;
                 let max_rows = TimelineInterpMode::EASING_GROUP.len();
                 let sub_h = MENU_HEADER_H + max_rows as f32 * MENU_ITEM_H + 10.0;
-                let sub_rect = place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
+                let sub_rect =
+                    place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
                 mrects.push(sub_rect);
                 draw_menu_panel_bg(r, sub_rect);
                 let cur_mode = sel_key.map(|k| k.interp);
@@ -1806,25 +1836,19 @@ impl BlueprintTimelinePanel {
                             Vec2::new(cx, ry),
                             Vec2::new(cx + col_w - 2.0, ry + MENU_ITEM_H),
                         );
-                        let active = cur_mode == Some(mode);
-                        if active {
-                            r.draw_rounded_rect(
-                                item_r,
-                                4.0,
-                                Some(Color32::from_rgb(56, 86, 132)),
-                                None,
-                            );
-                        }
+                        draw_curve_menu_row(
+                            r,
+                            item_r,
+                            menu.hovered_item == Some(MenuAction::SetInterpMode(mode)),
+                            cur_mode == Some(mode),
+                        );
+                        draw_curve_menu_icon(r, item_r, mode, TimelineEasingType::EaseIn);
                         r.draw_text(
-                            Vec2::new(item_r.min.x + 8.0, item_r.min.y + 5.0),
+                            Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                             &format!("{} {}", mode.label(), mode.english_label()),
-                            if active {
-                                Color32::from_rgb(246, 250, 255)
-                            } else {
-                                Color32::from_rgb(224, 228, 238)
-                            },
+                            Color32::from_rgb(230, 234, 244),
                             11.0,
-                            Some(item_r.width() - 10.0),
+                            Some(item_r.width() - 30.0),
                         );
                         mhits.push(MenuHitRect {
                             rect: item_r,
@@ -1838,7 +1862,8 @@ impl BlueprintTimelinePanel {
             ContextSubmenu::EasingType => {
                 let sub_w = 186.0;
                 let sub_h = TimelineEasingType::ALL.len() as f32 * MENU_ITEM_H + 8.0;
-                let sub_rect = place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
+                let sub_rect =
+                    place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
                 mrects.push(sub_rect);
                 draw_menu_panel_bg(r, sub_rect);
                 let cur_easing = sel_key.map(|k| k.easing);
@@ -1848,21 +1873,19 @@ impl BlueprintTimelinePanel {
                         Vec2::new(sub_rect.min.x + 4.0, ry),
                         Vec2::new(sub_rect.max.x - 4.0, ry + MENU_ITEM_H),
                     );
-                    let active = cur_easing == Some(easing);
-                    if active {
-                        r.draw_rounded_rect(
-                            item_r,
-                            4.0,
-                            Some(Color32::from_rgb(56, 86, 132)),
-                            None,
-                        );
-                    }
+                    draw_curve_menu_row(
+                        r,
+                        item_r,
+                        menu.hovered_item == Some(MenuAction::SetEasingType(easing)),
+                        cur_easing == Some(easing),
+                    );
+                    draw_curve_menu_icon(r, item_r, TimelineInterpMode::Quad, easing);
                     r.draw_text(
-                        Vec2::new(item_r.min.x + 10.0, item_r.min.y + 5.0),
+                        Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                         &format!("{} ({})", easing.label(), easing.english_label()),
                         Color32::from_rgb(230, 234, 244),
                         11.0,
-                        Some(item_r.width() - 12.0),
+                        Some(item_r.width() - 30.0),
                     );
                     mhits.push(MenuHitRect {
                         rect: item_r,
@@ -1979,10 +2002,26 @@ impl Widget for BlueprintTimelinePanel {
 
         if !s.read_only {
             for (label, accent, action) in [
-                ("+ 浮点", Color32::from_rgb(76, 186, 114), ToolbarAction::AddFloat),
-                ("+ 向量", Color32::from_rgb(228, 160, 62), ToolbarAction::AddVector),
-                ("+ 颜色", Color32::from_rgb(206, 108, 198), ToolbarAction::AddColor),
-                ("+ 事件", Color32::from_rgb(224, 88, 88), ToolbarAction::AddEvent),
+                (
+                    "+ 浮点",
+                    Color32::from_rgb(76, 186, 114),
+                    ToolbarAction::AddFloat,
+                ),
+                (
+                    "+ 向量",
+                    Color32::from_rgb(228, 160, 62),
+                    ToolbarAction::AddVector,
+                ),
+                (
+                    "+ 颜色",
+                    Color32::from_rgb(206, 108, 198),
+                    ToolbarAction::AddColor,
+                ),
+                (
+                    "+ 事件",
+                    Color32::from_rgb(224, 88, 88),
+                    ToolbarAction::AddEvent,
+                ),
             ] {
                 let w = 50.0;
                 let rect = Rect::from_min_max(Vec2::new(x, cy), Vec2::new(x + w, cy + btn_h));
@@ -2011,7 +2050,13 @@ impl Widget for BlueprintTimelinePanel {
             x += 20.0;
         }
         let len_rect = Rect::from_min_max(Vec2::new(x, cy), Vec2::new(x + 48.0, cy + btn_h));
-        draw_chip_button(r, len_rect, &format!("{:.2}s", s.definition.length), false, None);
+        draw_chip_button(
+            r,
+            len_rect,
+            &format!("{:.2}s", s.definition.length),
+            false,
+            None,
+        );
         if !s.read_only {
             hits.push(HitRect {
                 rect: len_rect,
@@ -2030,10 +2075,30 @@ impl Widget for BlueprintTimelinePanel {
         }
 
         for (label, active, action, w) in [
-            ("末帧", s.definition.use_last_keyframe, ToolbarAction::ToggleUseLastKey, 38.0),
-            ("自动", s.definition.auto_play, ToolbarAction::ToggleAutoPlay, 38.0),
-            ("循环", s.definition.looping, ToolbarAction::ToggleLooping, 38.0),
-            ("忽略膨胀", s.definition.ignore_time_dilation, ToolbarAction::ToggleIgnoreDilation, 58.0),
+            (
+                "末帧",
+                s.definition.use_last_keyframe,
+                ToolbarAction::ToggleUseLastKey,
+                38.0,
+            ),
+            (
+                "自动",
+                s.definition.auto_play,
+                ToolbarAction::ToggleAutoPlay,
+                38.0,
+            ),
+            (
+                "循环",
+                s.definition.looping,
+                ToolbarAction::ToggleLooping,
+                38.0,
+            ),
+            (
+                "忽略膨胀",
+                s.definition.ignore_time_dilation,
+                ToolbarAction::ToggleIgnoreDilation,
+                58.0,
+            ),
         ] {
             if x + w + 120.0 > tb.max.x {
                 break;
@@ -2086,10 +2151,14 @@ impl Widget for BlueprintTimelinePanel {
         let mut sx = sb.min.x + 10.0;
         let scy = sb.min.y + 4.0;
         if let Some(track) = s.definition.tracks.get(s.selected_track) {
-            if let Some(sel) = s.selected_key.filter(|sel| sel.track_index == s.selected_track) {
+            if let Some(sel) = s
+                .selected_key
+                .filter(|sel| sel.track_index == s.selected_track)
+            {
                 // 显示当前通道标签
                 if let Some((ch_name, ch_col)) = channel_meta(&track.kind, sel.channel) {
-                    let tag_r = Rect::from_min_max(Vec2::new(sx, scy), Vec2::new(sx + 22.0, scy + 20.0));
+                    let tag_r =
+                        Rect::from_min_max(Vec2::new(sx, scy), Vec2::new(sx + 22.0, scy + 20.0));
                     r.draw_rounded_rect(tag_r, 3.0, Some(ch_col), None);
                     r.draw_text(
                         Vec2::new(tag_r.min.x + 6.0, tag_r.min.y + 3.0),
@@ -2335,9 +2404,27 @@ impl Widget for BlueprintTimelinePanel {
                     Vec2::new(dn_r.min.x - 16.0, row.min.y + 4.0),
                     Vec2::new(dn_r.min.x - 1.0, row.max.y - 4.0),
                 );
-                r.draw_text(up_r.min + Vec2::new(2.5, 2.0), "↑", Color32::from_rgb(154, 162, 178), 10.5, None);
-                r.draw_text(dn_r.min + Vec2::new(2.5, 2.0), "↓", Color32::from_rgb(154, 162, 178), 10.5, None);
-                r.draw_text(del_r.min + Vec2::new(2.5, 1.5), "×", Color32::from_rgb(218, 108, 108), 11.5, None);
+                r.draw_text(
+                    up_r.min + Vec2::new(2.5, 2.0),
+                    "↑",
+                    Color32::from_rgb(154, 162, 178),
+                    10.5,
+                    None,
+                );
+                r.draw_text(
+                    dn_r.min + Vec2::new(2.5, 2.0),
+                    "↓",
+                    Color32::from_rgb(154, 162, 178),
+                    10.5,
+                    None,
+                );
+                r.draw_text(
+                    del_r.min + Vec2::new(2.5, 1.5),
+                    "×",
+                    Color32::from_rgb(218, 108, 108),
+                    11.5,
+                    None,
+                );
                 hits.push(HitRect {
                     rect: up_r,
                     action: ToolbarAction::MoveTrackUp(i),
@@ -2442,10 +2529,7 @@ impl Widget for BlueprintTimelinePanel {
                         action: ToolbarAction::ToggleChannelVisible(i, ch),
                     });
                     hits.push(HitRect {
-                        rect: Rect::from_min_max(
-                            ch_row.min,
-                            Vec2::new(eye_r.min.x, ch_row.max.y),
-                        ),
+                        rect: Rect::from_min_max(ch_row.min, Vec2::new(eye_r.min.x, ch_row.max.y)),
                         action: ToolbarAction::SelectTrackChannel(i, ch),
                     });
                     y += CHANNEL_ROW_H;
@@ -2458,10 +2542,8 @@ impl Widget for BlueprintTimelinePanel {
         let outer = self.canvas_outer_rect();
         if outer.width() > 48.0 && outer.height() > 36.0 {
             let track = s.definition.tracks.get(s.selected_track);
-            let is_color =
-                track.is_some_and(|t| matches!(t.kind, TimelineTrackKind::Color { .. }));
-            let is_event =
-                track.is_some_and(|t| matches!(t.kind, TimelineTrackKind::Event { .. }));
+            let is_color = track.is_some_and(|t| matches!(t.kind, TimelineTrackKind::Color { .. }));
+            let is_event = track.is_some_and(|t| matches!(t.kind, TimelineTrackKind::Event { .. }));
             let ruler = self.ruler_rect();
             let plot = self.plot_rect(is_color);
 
@@ -2609,7 +2691,16 @@ impl Widget for BlueprintTimelinePanel {
                     TimelineTrackKind::Float { keys } => {
                         draw_curve(r, &s, plot, keys, Color32::from_rgb(142, 228, 78), 2.2);
                         draw_bezier_handles(r, &s, plot, keys, s.selected_track, 0, s.selected_key);
-                        draw_float_keys(r, &s, plot, keys, s.selected_track, 0, s.selected_key, true);
+                        draw_float_keys(
+                            r,
+                            &s,
+                            plot,
+                            keys,
+                            s.selected_track,
+                            0,
+                            s.selected_key,
+                            true,
+                        );
                     }
                     TimelineTrackKind::Vector { x, y, z } => {
                         let curves = [
@@ -2620,16 +2711,43 @@ impl Widget for BlueprintTimelinePanel {
                         // 先画非激活可见曲线，再画激活曲线保证前景清晰
                         for (ch, keys, col) in curves {
                             if ch != s.selected_channel && s.is_channel_visible(track, ch) {
-                                let dim = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 125);
+                                let dim =
+                                    Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 125);
                                 draw_curve(r, &s, plot, keys, dim, 1.2);
-                                draw_float_keys(r, &s, plot, keys, s.selected_track, ch, s.selected_key, false);
+                                draw_float_keys(
+                                    r,
+                                    &s,
+                                    plot,
+                                    keys,
+                                    s.selected_track,
+                                    ch,
+                                    s.selected_key,
+                                    false,
+                                );
                             }
                         }
                         for (ch, keys, col) in curves {
                             if ch == s.selected_channel && s.is_channel_visible(track, ch) {
                                 draw_curve(r, &s, plot, keys, col, 2.3);
-                                draw_bezier_handles(r, &s, plot, keys, s.selected_track, ch, s.selected_key);
-                                draw_float_keys(r, &s, plot, keys, s.selected_track, ch, s.selected_key, true);
+                                draw_bezier_handles(
+                                    r,
+                                    &s,
+                                    plot,
+                                    keys,
+                                    s.selected_track,
+                                    ch,
+                                    s.selected_key,
+                                );
+                                draw_float_keys(
+                                    r,
+                                    &s,
+                                    plot,
+                                    keys,
+                                    s.selected_track,
+                                    ch,
+                                    s.selected_key,
+                                    true,
+                                );
                             }
                         }
                     }
@@ -2642,16 +2760,43 @@ impl Widget for BlueprintTimelinePanel {
                         ];
                         for (ch, keys, col) in curves {
                             if ch != s.selected_channel && s.is_channel_visible(track, ch) {
-                                let dim = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 125);
+                                let dim =
+                                    Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 125);
                                 draw_curve(r, &s, plot, keys, dim, 1.2);
-                                draw_float_keys(r, &s, plot, keys, s.selected_track, ch, s.selected_key, false);
+                                draw_float_keys(
+                                    r,
+                                    &s,
+                                    plot,
+                                    keys,
+                                    s.selected_track,
+                                    ch,
+                                    s.selected_key,
+                                    false,
+                                );
                             }
                         }
                         for (ch, keys, col) in curves {
                             if ch == s.selected_channel && s.is_channel_visible(track, ch) {
                                 draw_curve(r, &s, plot, keys, col, 2.3);
-                                draw_bezier_handles(r, &s, plot, keys, s.selected_track, ch, s.selected_key);
-                                draw_float_keys(r, &s, plot, keys, s.selected_track, ch, s.selected_key, true);
+                                draw_bezier_handles(
+                                    r,
+                                    &s,
+                                    plot,
+                                    keys,
+                                    s.selected_track,
+                                    ch,
+                                    s.selected_key,
+                                );
+                                draw_float_keys(
+                                    r,
+                                    &s,
+                                    plot,
+                                    keys,
+                                    s.selected_track,
+                                    ch,
+                                    s.selected_key,
+                                    true,
+                                );
                             }
                         }
                     }
@@ -2804,6 +2949,13 @@ impl Widget for BlueprintTimelinePanel {
         // 键盘功能键：Escape / Delete / Backspace
         if let UiEventKind::Key(k) = &event.kind {
             if k.key == UiKey::Escape {
+                if self.finish_drag(false) {
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+
                 if self.context_menu.take().is_some() {
                     self.dirty = true;
                     ctx.request_paint();
@@ -2956,35 +3108,39 @@ impl Widget for BlueprintTimelinePanel {
         if self.context_menu.is_some() {
             match pointer.phase {
                 editor_input::PointerPhase::Update => {
-                    let hovered = self
+                    let hit = self
                         .menu_hits
                         .borrow()
                         .iter()
                         .rev()
-                        .find(|h| contains(h.rect, pointer.position))
-                        .map(|h| (h.main_row_index, h.is_submenu_trigger));
-                    if let Some((row_idx, sub_trigger)) = hovered {
-                        let mut changed = false;
-                        if let Some(m) = &mut self.context_menu {
-                            if let Some(idx) = row_idx {
-                                if m.hovered_main != Some(idx) {
-                                    m.hovered_main = Some(idx);
-                                    changed = true;
-                                }
-                                let next_sub = sub_trigger.unwrap_or(ContextSubmenu::None);
-                                if m.submenu != next_sub {
-                                    m.submenu = next_sub;
-                                    changed = true;
-                                }
-                            }
+                        .find(|hit| contains(hit.rect, pointer.position))
+                        .map(|hit| (hit.main_row_index, hit.is_submenu_trigger, hit.action));
+                    if let Some(menu) = &mut self.context_menu {
+                        let previous = (menu.hovered_main, menu.hovered_item, menu.submenu);
+                        menu.hovered_item =
+                            hit.and_then(|(row, _, action)| row.is_none().then_some(action));
+                        if let Some((Some(row), submenu, _)) = hit {
+                            menu.hovered_main = Some(row);
+                            menu.submenu = submenu.unwrap_or(ContextSubmenu::None);
+                        } else if menu.submenu == ContextSubmenu::None {
+                            menu.hovered_main = None;
                         }
-                        if changed {
+                        if previous != (menu.hovered_main, menu.hovered_item, menu.submenu) {
                             self.dirty = true;
                             ctx.request_paint();
                         }
-                        ctx.stop_propagation();
-                        return;
                     }
+                    ctx.stop_propagation();
+                    return;
+                }
+                editor_input::PointerPhase::Leave => {
+                    if let Some(menu) = &mut self.context_menu {
+                        menu.hovered_item = None;
+                        menu.hovered_main = None;
+                    }
+                    self.dirty = true;
+                    ctx.request_paint();
+                    return;
                 }
                 editor_input::PointerPhase::Begin => {
                     let hit_menu = self
@@ -2994,7 +3150,9 @@ impl Widget for BlueprintTimelinePanel {
                         .rev()
                         .find(|h| contains(h.rect, pointer.position))
                         .map(|h| h.action);
-                    if let Some(action) = hit_menu {
+                    if let Some(action) = hit_menu
+                        && pointer.button == eui::PointerButton::Primary
+                    {
                         self.execute_menu_action(action, ctx);
                         ctx.request_focus();
                         ctx.stop_propagation();
@@ -3040,12 +3198,16 @@ impl Widget for BlueprintTimelinePanel {
                         .map(|h| h.action);
                     if let Some(action) = hit_action {
                         if action == ToolbarAction::LengthScrub {
-                            let start_length = self.state.borrow().definition.length;
+                            let state = self.state.borrow();
+                            let start_length = state.definition.length;
+                            let source = state.context.zip(state.node);
+                            drop(state);
                             self.drag = Some(DragMode::ScrubLength {
                                 start_x: pointer.position.x,
                                 start_length,
                             });
                             self.drag_dirty = false;
+                            self.drag_source = source;
                             ctx.capture_pointer();
                             ctx.request_focus();
                             ctx.stop_propagation();
@@ -3118,6 +3280,7 @@ impl Widget for BlueprintTimelinePanel {
                     if let Some((sel, is_right)) = hit_handle {
                         let s = self.state.borrow();
                         if !s.read_only {
+                            let source = s.context.zip(s.node);
                             drop(s);
                             self.drag = Some(DragMode::Handle {
                                 track_index: sel.track_index,
@@ -3126,6 +3289,7 @@ impl Widget for BlueprintTimelinePanel {
                                 is_right,
                             });
                             self.drag_dirty = false;
+                            self.drag_source = source;
                             ctx.capture_pointer();
                             ctx.request_focus();
                             ctx.request_paint();
@@ -3152,6 +3316,7 @@ impl Widget for BlueprintTimelinePanel {
                                 key_index: sel.key_index,
                             });
                             self.drag_dirty = false;
+                            self.drag_source = s.context.zip(s.node);
                             ctx.capture_pointer();
                         }
                         self.dirty = true;
@@ -3193,6 +3358,16 @@ impl Widget for BlueprintTimelinePanel {
                 }
             }
             editor_input::PointerPhase::Update => {
+                if self.drag_source.is_some() && {
+                    let state = self.state.borrow();
+                    state.read_only || state.context.zip(state.node) != self.drag_source
+                } {
+                    self.finish_drag(false);
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
                 let Some(mode) = self.drag else {
                     return;
                 };
@@ -3258,20 +3433,8 @@ impl Widget for BlueprintTimelinePanel {
             editor_input::PointerPhase::End
             | editor_input::PointerPhase::Cancel
             | editor_input::PointerPhase::Leave => {
-                if let Some(mode) = self.drag.take() {
-                    if self.drag_dirty
-                        && matches!(
-                            mode,
-                            DragMode::Key { .. }
-                                | DragMode::Handle { .. }
-                                | DragMode::ScrubLength { .. }
-                        )
-                    {
-                        self.state.borrow_mut().commit();
-                    }
-                    self.drag_dirty = false;
+                if self.finish_drag(pointer.phase == editor_input::PointerPhase::End) {
                     ctx.release_pointer();
-                    self.dirty = true;
                     ctx.request_paint();
                     ctx.stop_propagation();
                 }
@@ -3286,6 +3449,17 @@ impl Widget for BlueprintTimelinePanel {
             layout_support: eui::layout::LayoutSupport::Slot,
             ..eui::WidgetPolicy::DEFAULT
         }
+    }
+}
+
+// 密集关键帧可能没有合法的毫秒网格点，此时保留原时间，仍可编辑值。
+fn bounded_key_time(time: f64, minimum: f64, maximum: f64, original: f64) -> f64 {
+    let low = (minimum * 1000.0).ceil();
+    let high = (maximum * 1000.0).floor();
+    if low > high || !time.is_finite() {
+        original
+    } else {
+        (time * 1000.0).round().clamp(low, high) / 1000.0
     }
 }
 
@@ -3307,7 +3481,10 @@ fn place_submenu_rect(bounds: Rect, main: Rect, trigger_y: f32, w: f32, h: f32) 
 
 fn draw_menu_panel_bg(r: &mut Renderer, rect: Rect) {
     r.draw_rounded_rect(
-        Rect::from_min_max(rect.min + Vec2::new(2.0, 3.0), rect.max + Vec2::new(2.0, 3.0)),
+        Rect::from_min_max(
+            rect.min + Vec2::new(2.0, 3.0),
+            rect.max + Vec2::new(2.0, 3.0),
+        ),
         6.0,
         Some(Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
         None,
@@ -3318,6 +3495,67 @@ fn draw_menu_panel_bg(r: &mut Renderer, rect: Rect) {
         Some(Color32::from_rgb(32, 34, 39)),
         Some(stroke(Color32::from_rgb(66, 70, 82), 1.0)),
     );
+}
+
+/// 悬停和当前关键帧设置分别显示，便于对照即将选择的类型。
+fn draw_curve_menu_row(r: &mut Renderer, row: Rect, hovered: bool, selected: bool) {
+    if hovered || selected {
+        let color = if hovered {
+            Color32::from_rgb(60, 105, 161)
+        } else {
+            Color32::from_rgb(48, 70, 103)
+        };
+        r.draw_rounded_rect(row, 4.0, Some(color), None);
+    }
+}
+
+/// 图标直接展示 Cell 实际使用的插值或缓动曲线。
+fn draw_curve_menu_icon(
+    r: &mut Renderer,
+    row: Rect,
+    interp: TimelineInterpMode,
+    easing: TimelineEasingType,
+) {
+    let mut first = TimelineFloatKey::with_interp(0.0, 0.0, interp);
+    first.easing = easing;
+    let keys = [first, TimelineFloatKey::linear(1.0, 1.0)];
+    let base = row.min + Vec2::new(7.0, 17.0);
+    let mut previous = base;
+    for step in 1..=16 {
+        let t = f64::from(step) / 16.0;
+        let y = sample_float_keys(&keys, t).clamp(-0.25, 1.25) as f32;
+        let point = base + Vec2::new(14.0 * t as f32, -10.0 * y);
+        draw_line(
+            r,
+            previous,
+            point,
+            stroke(Color32::from_rgb(154, 203, 248), 1.15),
+        );
+        previous = point;
+    }
+}
+
+/// 标出关键帧及两侧控制点，区分对齐、折线和自动手柄。
+fn draw_handle_menu_icon(r: &mut Renderer, row: Rect, kind: TimelineHandleType) {
+    let center = row.min + Vec2::new(14.0, 12.0);
+    let (left, right) = match kind {
+        TimelineHandleType::Free => (Vec2::new(-7., 4.), Vec2::new(7., 2.)),
+        TimelineHandleType::Aligned => (Vec2::new(-7., 5.), Vec2::new(7., -5.)),
+        TimelineHandleType::Vector => (Vec2::new(-7., 5.), Vec2::new(7., 5.)),
+        TimelineHandleType::Auto => (Vec2::new(-6., 3.), Vec2::new(6., -3.)),
+        TimelineHandleType::AutoClamped => (Vec2::new(-7., 0.), Vec2::new(7., 0.)),
+    };
+    let color = handle_type_color(kind);
+    draw_line(r, center + left, center, stroke(color, 1.0));
+    draw_line(r, center, center + right, stroke(color, 1.0));
+    for point in [center + left, center, center + right] {
+        r.draw_rounded_rect(
+            Rect::from_min_max(point - Vec2::splat(1.5), point + Vec2::splat(1.5)),
+            1.0,
+            Some(color),
+            None,
+        );
+    }
 }
 
 fn handle_type_color(ht: TimelineHandleType) -> Color32 {
@@ -3576,7 +3814,12 @@ fn draw_bezier_handles(
             } else {
                 Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 105)
             };
-            draw_line(r, center, hp, stroke(line_col, if is_sel { 1.6 } else { 1.0 }));
+            draw_line(
+                r,
+                center,
+                hp,
+                stroke(line_col, if is_sel { 1.6 } else { 1.0 }),
+            );
             let rad = if is_sel { 4.2 } else { 3.0 };
             let cap_rect = Rect::from_min_max(hp - Vec2::splat(rad), hp + Vec2::splat(rad));
             r.draw_rounded_rect(
@@ -3868,7 +4111,13 @@ mod tests {
         let handle = BlueprintTimelineHandle::new();
         let mut ids = SystemIdGenerator;
         let node: NodeId = ids.generate();
-        handle.open(test_context(), node, "向量轨".into(), DEFAULT_TIMELINE, false);
+        handle.open(
+            test_context(),
+            node,
+            "向量轨".into(),
+            DEFAULT_TIMELINE,
+            false,
+        );
 
         {
             let mut s = handle.state.borrow_mut();
@@ -3903,7 +4152,13 @@ mod tests {
         let handle = BlueprintTimelineHandle::new();
         let mut ids = SystemIdGenerator;
         let node: NodeId = ids.generate();
-        handle.open(test_context(), node, "右键菜单".into(), DEFAULT_TIMELINE, false);
+        handle.open(
+            test_context(),
+            node,
+            "右键菜单".into(),
+            DEFAULT_TIMELINE,
+            false,
+        );
         let mut scene = eui::UiScene::new(handle.widget());
         let size = Vec2::new(860.0, 360.0);
         scene.update(size, eui::UiInput::default());
@@ -3935,20 +4190,105 @@ mod tests {
             }),
         );
 
-        let panel = scene
-            .root()
-            .as_any()
-            .downcast_ref::<BlueprintTimelinePanel>()
-            .unwrap();
-        assert!(panel.context_menu.is_some(), "右键点击关键帧应打开上下文菜单");
         assert_eq!(
             handle.state.borrow().selected_key,
             Some(KeySelection {
                 track_index: 0,
                 channel: 0,
-                key_index: 0,
+                key_index: 0
             })
         );
+        let center = |scene: &eui::UiScene, action| {
+            let panel = scene
+                .root()
+                .as_any()
+                .downcast_ref::<BlueprintTimelinePanel>()
+                .unwrap();
+            let hits = panel.menu_hits.borrow();
+            let row = hits.iter().find(|hit| hit.action == action).unwrap();
+            (row.rect.min + row.rect.max) * 0.5
+        };
+        let send = |scene: &mut eui::UiScene, kind, button, position| {
+            scene.update_with_event(
+                size,
+                eui::UiInput::default(),
+                UiEventKind::Pointer(eui::PointerEvent {
+                    kind,
+                    button,
+                    position,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }),
+            );
+        };
+        use eui::{PointerButton, PointerEventKind};
+        let trigger = center(
+            &scene,
+            MenuAction::OpenSubmenu(ContextSubmenu::Interpolation),
+        );
+        send(
+            &mut scene,
+            PointerEventKind::Move,
+            PointerButton::Primary,
+            trigger,
+        );
+        let choice = MenuAction::SetInterpMode(TimelineInterpMode::Bounce);
+        let row = center(&scene, choice);
+        send(
+            &mut scene,
+            PointerEventKind::Move,
+            PointerButton::Primary,
+            row,
+        );
+        let panel = scene
+            .root()
+            .as_any()
+            .downcast_ref::<BlueprintTimelinePanel>()
+            .unwrap();
+        assert_eq!(panel.context_menu.unwrap().hovered_item, Some(choice));
+        assert!(handle.take_pending_edit().is_none());
+        send(
+            &mut scene,
+            PointerEventKind::Down,
+            PointerButton::Secondary,
+            row,
+        );
+        assert!(handle.take_pending_edit().is_none());
+        send(
+            &mut scene,
+            PointerEventKind::Down,
+            PointerButton::Primary,
+            row,
+        );
+        assert_eq!(
+            handle.state.borrow().selected_float_key().unwrap().interp,
+            TimelineInterpMode::Bounce
+        );
+        assert!(handle.take_pending_edit().is_some());
+        assert!(handle.take_pending_edit().is_none());
+    }
+
+    #[test]
+    fn canceled_timeline_drag_restores_definition_without_an_edit() {
+        let handle = BlueprintTimelineHandle::new();
+        let context = test_context();
+        let node = SystemIdGenerator.generate();
+        handle.open(context, node, "取消拖动".into(), DEFAULT_TIMELINE, false);
+        let mut panel = handle.widget();
+        let original = handle.state.borrow().definition.length;
+        panel.drag = Some(DragMode::ScrubLength { start_x: 0., start_length: original });
+        panel.drag_source = Some((context, node));
+        panel.drag_dirty = true;
+        handle.state.borrow_mut().definition.length = original + 2.;
+        assert!(panel.finish_drag(false));
+        assert_eq!(handle.state.borrow().definition.length, original);
+        assert!(handle.take_pending_edit().is_none());
+    }
+
+    #[test]
+    fn dense_key_time_retains_the_original_when_there_is_no_valid_slot() {
+        assert_eq!(bounded_key_time(0.008, 0.005, 0.003, 0.004), 0.004);
+        assert_eq!(bounded_key_time(0.0094, 0.0042, 0.0094, 0.006), 0.009);
     }
 
     #[test]
@@ -3973,7 +4313,13 @@ mod tests {
         let handle = BlueprintTimelineHandle::new();
         let mut ids = SystemIdGenerator;
         let node: NodeId = ids.generate();
-        handle.open(test_context(), node, "平移测试".into(), DEFAULT_TIMELINE, false);
+        handle.open(
+            test_context(),
+            node,
+            "平移测试".into(),
+            DEFAULT_TIMELINE,
+            false,
+        );
         let mut scene = eui::UiScene::new(handle.widget());
         let size = Vec2::new(800.0, 320.0);
         scene.update(size, eui::UiInput::default());
@@ -4010,7 +4356,13 @@ mod tests {
         let handle = BlueprintTimelineHandle::new();
         let mut ids = SystemIdGenerator;
         let node: NodeId = ids.generate();
-        handle.open(test_context(), node, "缩放测试".into(), DEFAULT_TIMELINE, false);
+        handle.open(
+            test_context(),
+            node,
+            "缩放测试".into(),
+            DEFAULT_TIMELINE,
+            false,
+        );
         let mut scene = eui::UiScene::new(handle.widget());
         let size = Vec2::new(800.0, 320.0);
         scene.update(size, eui::UiInput::default());

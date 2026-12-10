@@ -63,6 +63,9 @@ fn object_kind_label(kind: blueprint::ObjectKind) -> &'static str {
         Component => "component",
         Animator => "animator",
         AudioSource => "audio_source",
+        EffectInstance => "effect_instance",
+        EffectAnchor => "effect_anchor",
+        EffectEmitter => "effect_emitter",
     }
 }
 /// The callback is the existing opening budget. Both declaration and inventory

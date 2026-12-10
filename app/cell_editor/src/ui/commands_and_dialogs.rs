@@ -306,6 +306,7 @@ impl CellEditor {
                 | CellEditorCommandExecution::NeedsHdrTextureSelection
                 | CellEditorCommandExecution::NeedsAudioSelection
                 | CellEditorCommandExecution::NeedsGaussianSelection
+                | CellEditorCommandExecution::NeedsEffectSelection
                 | CellEditorCommandExecution::NeedsGlbSelection
         ) {
             match self
@@ -326,6 +327,11 @@ impl CellEditor {
                         CellEditorCommandExecution::NeedsGaussianSelection
                     ) {
                         self.gaussian_picker.pick(project, destination);
+                    } else if matches!(
+                        execution,
+                        CellEditorCommandExecution::NeedsEffectSelection
+                    ) {
+                        self.effect_picker.pick(project, destination);
                     } else if matches!(
                         execution,
                         CellEditorCommandExecution::NeedsHdrTextureSelection
@@ -583,6 +589,7 @@ impl CellEditor {
             && !(command == CellEditorCommand::ImportFunctionPackage
                 && self.function_package_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
+            && !(command == CellEditorCommand::ImportEffect && self.effect_picker.is_pending())
             && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
             && !(self.text_editor_focused()
                 && matches!(
@@ -642,6 +649,10 @@ impl CellEditor {
                 ProjectBrowserAssetTemplate::RenderRecipe,
                 crate::project_controller::ProjectAssetTemplate::RenderRecipe,
             ),
+            (
+                ProjectBrowserAssetTemplate::ParticleSystem,
+                crate::project_controller::ProjectAssetTemplate::ParticleSystem,
+            ),
         ]
         .into_iter()
         .map(|(browser, template)| {
@@ -699,6 +710,9 @@ impl CellEditor {
                     }
                     CellEditorCommand::NewRenderRecipe => {
                         Some(crate::project_controller::ProjectAssetTemplate::RenderRecipe)
+                    }
+                    CellEditorCommand::NewParticleSystem => {
+                        Some(crate::project_controller::ProjectAssetTemplate::ParticleSystem)
                     }
                     _ => None,
                 };

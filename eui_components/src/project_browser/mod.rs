@@ -122,6 +122,7 @@ impl ProjectBrowser {
         let context_create = Uuid::new_v4();
         let context_create_items = std::array::from_fn(|_| Uuid::new_v4());
         let context_import_3d = context_menu.add_item(ContextMenuItem::new("导入 3D 资源…"));
+        let context_import_effect = context_menu.add_item(ContextMenuItem::new("导入特效…"));
         let context_import_package = context_menu.add_item(ContextMenuItem::new("导入资源包…"));
         let context_export_package = context_menu.add_item(ContextMenuItem::new("导出资源包…"));
         let context_reveal = Uuid::new_v4();
@@ -147,6 +148,7 @@ impl ProjectBrowser {
                 create_folder: Uuid::new_v4(),
                 create_items: context_create_items,
                 import_3d: context_import_3d,
+                import_effect: context_import_effect,
                 import_package: context_import_package,
                 export_package: context_export_package,
                 reveal: context_reveal,

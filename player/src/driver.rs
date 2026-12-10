@@ -106,11 +106,15 @@ pub(crate) fn advance_session(
             host.pump(session)
                 .map_err(|e| (AdvanceStage::Installation, e))?;
             if options.presentation && session.observe().state == RunState::Running {
-                let changed = host
+                let scene_changed = host
                     .scene_host
                     .advance(session, delta.as_secs_f64())
                     .map_err(|e| (AdvanceStage::Scene, e.to_string()))?;
-                if changed {
+                let effect_changed = host
+                    .effect_host
+                    .advance(session, delta.as_secs_f64())
+                    .map_err(|e| (AdvanceStage::Scene, e))?;
+                if scene_changed || effect_changed {
                     session
                         .notify_library_query_changed()
                         .map_err(|e| (AdvanceStage::QueryInvalidation, e.to_string()))?;
@@ -217,6 +221,7 @@ mod tests {
                 resources: raw.resources,
                 library_types: vec![],
                 scenes: BTreeMap::new(),
+                effects: BTreeMap::new(),
                 ui_documents: BTreeMap::new(),
                 constructor_overrides: BTreeMap::new(),
                 resource_retention: Vec::new(),

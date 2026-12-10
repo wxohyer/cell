@@ -7,6 +7,7 @@ use crate::{
     },
     prepared::PlayerRunAsset as FrozenRunAsset,
     prepared::{PreparedPlayerInput as PreparedRunInput, RunEntryKind},
+    runtime_effect_host::RuntimeEffectHost,
     runtime_scene_host::{RuntimeSceneHost, TaskKind},
     ui::host::{RuntimeUiHost, RuntimeUiPlan},
 };
@@ -135,6 +136,7 @@ pub struct ApplicationRuntimeHost {
     pub scene_preview: bool,
     ui: RuntimeUiHost,
     pub scene_host: RuntimeSceneHost,
+    pub effect_host: RuntimeEffectHost,
     owners: BTreeMap<OwnerHandle, (OwnerKind, Option<OwnerHandle>)>,
     messages: std::collections::VecDeque<RuntimeOutput>,
     message_bytes: usize,
@@ -178,6 +180,7 @@ impl ApplicationRuntimeHost {
             diagnostics: Default::default(),
             object_access: library_object_access::ObjectLibraryAccess::for_input(&input),
             builtin_advance: Default::default(),
+            effect_host: RuntimeEffectHost::new(input.clone()),
             input,
             world_mounts: Vec::new(),
             scene_preview: false,
@@ -295,6 +298,7 @@ impl ApplicationRuntimeHost {
                 .scene_host
                 .owner_asset(owner)
                 .map_err(|e| e.to_string())?,
+            OwnerKind::Effect => self.effect_host.owner_asset(owner)?,
             OwnerKind::Application if self.input.entry == RunEntryKind::Blueprint => {
                 self.input.frozen.root
             }
@@ -334,6 +338,7 @@ impl ApplicationRuntimeHost {
         self.sync_number.synchronize_gate(state);
         self.ui.synchronize_gate(state)?;
         self.scene_host.synchronize_gate(state);
+        self.effect_host.synchronize_gate(state);
         Ok(())
     }
     /// UI's candidate builder emits the same owner metadata as the dispatcher.
@@ -667,9 +672,12 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
         owner: OwnerHandle,
         asset: &FrozenRunAsset,
     ) -> Result<Vec<LocalSource>, String> {
-        match asset.kind {
+        match &asset.kind {
             db::AssetKind::Scene | db::AssetKind::Prefab => {
                 self.scene_host.prepare_asset(owner, asset)
+            }
+            db::AssetKind::Custom(name) if name == "cell.effect" => {
+                self.effect_host.prepare_asset(owner, asset)
             }
             _ => self.ui.prepare_asset(owner, asset),
         }
@@ -680,9 +688,12 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
         asset: &FrozenRunAsset,
         site: BindingOwner,
     ) -> Result<Vec<OwnerLocalSource>, String> {
-        match asset.kind {
+        match &asset.kind {
             db::AssetKind::Scene | db::AssetKind::Prefab => {
                 self.scene_host.prepare_binding_asset(owner, asset, site)
+            }
+            db::AssetKind::Custom(name) if name == "cell.effect" => {
+                self.effect_host.prepare_binding_asset(owner, asset, site)
             }
             _ => self.ui.prepare_binding_asset(owner, asset, site),
         }
@@ -692,14 +703,12 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
         owner: OwnerHandle,
         objects: &[(OwnerLocalSource, RuntimeObjectHandle)],
     ) -> Result<(), String> {
-        if self
-            .owners
-            .get(&owner)
-            .is_some_and(|(kind, _)| matches!(kind, OwnerKind::Scene | OwnerKind::Prefab))
-        {
-            self.scene_host.bind_binding_objects(owner, objects)
-        } else {
-            self.ui.bind_binding_objects(owner, objects)
+        match self.owners.get(&owner).map(|(kind, _)| *kind) {
+            Some(OwnerKind::Scene | OwnerKind::Prefab) => {
+                self.scene_host.bind_binding_objects(owner, objects)
+            }
+            Some(OwnerKind::Effect) => self.effect_host.bind_binding_objects(owner, objects),
+            _ => self.ui.bind_binding_objects(owner, objects),
         }
     }
     fn declare_ui_slots(
@@ -730,14 +739,12 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
         owner: OwnerHandle,
         objects: &[(LocalSource, RuntimeObjectHandle)],
     ) -> Result<(), String> {
-        if self
-            .owners
-            .get(&owner)
-            .is_some_and(|(kind, _)| matches!(kind, OwnerKind::Scene | OwnerKind::Prefab))
-        {
-            self.scene_host.bind_objects(owner, objects)
-        } else {
-            self.ui.bind_objects(owner, objects)
+        match self.owners.get(&owner).map(|(kind, _)| *kind) {
+            Some(OwnerKind::Scene | OwnerKind::Prefab) => {
+                self.scene_host.bind_objects(owner, objects)
+            }
+            Some(OwnerKind::Effect) => self.effect_host.bind_objects(owner, objects),
+            _ => self.ui.bind_objects(owner, objects),
         }
     }
     fn bind_instance(
@@ -749,14 +756,12 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
             record.instance = instance;
             return Ok(());
         }
-        if self
-            .owners
-            .get(&owner)
-            .is_some_and(|(kind, _)| matches!(kind, OwnerKind::Scene | OwnerKind::Prefab))
-        {
-            self.scene_host.bind_instance(owner, instance)
-        } else {
-            self.ui.bind_instance(owner, instance)
+        match self.owners.get(&owner).map(|(kind, _)| *kind) {
+            Some(OwnerKind::Scene | OwnerKind::Prefab) => {
+                self.scene_host.bind_instance(owner, instance)
+            }
+            Some(OwnerKind::Effect) => self.effect_host.bind_instance(owner, instance),
+            _ => self.ui.bind_instance(owner, instance),
         }
     }
     fn prepare_runtime_children(
@@ -1148,6 +1153,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
             self.ui
                 .operation_spec(operation)
                 .or_else(|| self.scene_host.operation_spec(operation))
+                .or_else(|| self.effect_host.operation_spec(operation))
         })
     }
     fn prepare_owner(
@@ -1163,6 +1169,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         self.object_access.bind_run(owner.run)?;
         self.ui.prepare_owner(owner, kind, parent)?;
         self.scene_host.prepare_owner(owner, kind, parent)?;
+        self.effect_host.prepare_owner(owner, kind, parent)?;
         self.owners.insert(owner, (kind, parent));
         Ok(())
     }
@@ -1170,6 +1177,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         match self.owners.get(&owner).ok_or("运行 Owner 未准备")?.0 {
             OwnerKind::Blueprint => Ok(()),
             OwnerKind::Scene | OwnerKind::Prefab => self.scene_host.mount_owner(owner),
+            OwnerKind::Effect => self.effect_host.mount_owner(owner),
             _ => self.ui.mount_owner(owner),
         }
     }
@@ -1182,6 +1190,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
         self.scene_host.retire_owner(owner);
+        self.effect_host.retire_owner(owner);
         self.owners.remove(&owner);
     }
     fn query(
@@ -1212,6 +1221,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
         if self.ui.operation_spec(operation).is_some() {
             self.ui.command(scope, call, operation, arguments)
+        } else if self.effect_host.operation_spec(operation).is_some() {
+            self.effect_host.command(scope, call, operation, arguments)
         } else {
             self.scene_host.command(scope, call, operation, arguments)
         }

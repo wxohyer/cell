@@ -192,6 +192,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
                 RunEntryKind::Ui => "ui.mount",
                 RunEntryKind::Scene => "scene.ready",
                 RunEntryKind::Prefab => "prefab.ready",
+                RunEntryKind::Effect => "effect.ready",
             }
             .into(),
         ),
@@ -211,6 +212,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
             RunEntryKind::Ui => "ui.mount",
             RunEntryKind::Scene => "scene.ready",
             RunEntryKind::Prefab => "prefab.ready",
+            RunEntryKind::Effect => "effect.ready",
         }
         .into(),
     });
@@ -302,6 +304,22 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
                 },
             ));
             (AssetKind::Prefab, adapter.encode(&doc).unwrap())
+        }
+        RunEntryKind::Effect => {
+            let adapter = scene_editor::EffectAdapter::new();
+            let mut effect = cell_3d::effects::ops::ParticlePreset::Fountain.build("Test FX");
+            effect.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+                ids.generate(),
+                EmbeddedBehavior {
+                    definition,
+                    slot: BehaviorSlot::default(),
+                },
+            ));
+            let doc = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(effect));
+            (
+                AssetKind::Custom("cell.effect".into()),
+                adapter.encode(&doc).unwrap(),
+            )
         }
     };
     let key = FrozenAssetKey {

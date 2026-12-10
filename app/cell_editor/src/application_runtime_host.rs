@@ -57,7 +57,7 @@ impl ApplicationRuntimeHost {
             .map(|output| {
                 let origin = match output.host_kind {
                     OwnerKind::Ui => OutputOrigin::Ui,
-                    OwnerKind::Scene | OwnerKind::Prefab => OutputOrigin::Scene,
+                    OwnerKind::Scene | OwnerKind::Prefab | OwnerKind::Effect => OutputOrigin::Scene,
                     OwnerKind::Blueprint | OwnerKind::Application => OutputOrigin::Blueprint,
                 };
                 let key = self.input.frozen.assets.iter().find(|(key, _)| {

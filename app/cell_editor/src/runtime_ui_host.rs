@@ -127,6 +127,7 @@ pub(crate) fn unavailable_context(input: &Arc<PreparedRunInput>) -> PreparedPlay
         resources: Vec::new(),
         library_types: Vec::new(),
         scenes: BTreeMap::new(),
+        effects: BTreeMap::new(),
         ui_documents: BTreeMap::new(),
         constructor_overrides: BTreeMap::new(),
         resource_retention: Vec::new(),

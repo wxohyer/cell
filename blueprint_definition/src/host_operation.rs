@@ -56,6 +56,13 @@ pub enum HostOperation {
     AudioSetPitch,
     AudioFade,
     AudioIsPlaying,
+    EffectPlay,
+    EffectPause,
+    EffectStop,
+    EffectRestart,
+    EffectSetAnchorTransform,
+    EffectSetEmitterEnabled,
+    EffectSetEmitterRate,
     RuntimeLog,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -89,7 +96,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 61] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -143,6 +150,13 @@ impl HostOperation {
         Self::AudioSetPitch,
         Self::AudioFade,
         Self::AudioIsPlaying,
+        Self::EffectPlay,
+        Self::EffectPause,
+        Self::EffectStop,
+        Self::EffectRestart,
+        Self::EffectSetAnchorTransform,
+        Self::EffectSetEmitterEnabled,
+        Self::EffectSetEmitterRate,
         Self::RuntimeLog,
     ];
     pub const fn is_plot(self) -> bool {
@@ -216,6 +230,13 @@ impl HostOperation {
             Self::AudioSetPitch => "audio.set_pitch",
             Self::AudioFade => "audio.fade",
             Self::AudioIsPlaying => "audio.is_playing",
+            Self::EffectPlay => "effect.play",
+            Self::EffectPause => "effect.pause",
+            Self::EffectStop => "effect.stop",
+            Self::EffectRestart => "effect.restart",
+            Self::EffectSetAnchorTransform => "effect.set_anchor_transform",
+            Self::EffectSetEmitterEnabled => "effect.set_emitter_enabled",
+            Self::EffectSetEmitterRate => "effect.set_emitter_rate",
             Self::RuntimeLog => "runtime.log",
         }
     }

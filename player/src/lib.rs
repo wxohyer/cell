@@ -22,6 +22,8 @@ pub mod plot_sampling;
 #[cfg(feature = "hosts")]
 pub mod prepared;
 #[cfg(feature = "hosts")]
+pub mod runtime_effect_host;
+#[cfg(feature = "hosts")]
 pub mod runtime_scene_host;
 #[cfg(feature = "scene")]
 pub mod scene;

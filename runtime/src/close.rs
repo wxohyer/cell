@@ -72,6 +72,7 @@ impl RunSession {
                 OwnerKind::Ui => "ui.unmount",
                 OwnerKind::Scene => "scene.closed",
                 OwnerKind::Prefab => "prefab.closed",
+                OwnerKind::Effect => "effect.closed",
                 OwnerKind::Application => continue,
             };
             self.cleanup_owner = Some(*handle);

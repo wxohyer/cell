@@ -280,6 +280,7 @@ impl<S: RangeSource> LoadedPackage<S> {
         let mut binding_plans = BTreeMap::new();
         let mut resources = Vec::new();
         let mut ui_documents = BTreeMap::new();
+        let mut effects = BTreeMap::new();
         for (key, resource) in &self.resources {
             context.check(0).map_err(|e| e.to_string())?;
             let source = resource.source;
@@ -348,6 +349,16 @@ impl<S: RangeSource> LoadedPackage<S> {
                     .is_some()
                 {
                     return Err("准备UI身份重复".into());
+                }
+            }
+            if resource.record.kind == "cell.effect" {
+                let document = cell_3d::asset::AssetDocument::decode(&resource.descriptor)
+                    .map_err(|e| format!("特效运行描述损坏：{e}"))?;
+                let cell_3d::asset::AssetData::Effect(effect) = document.data else {
+                    return Err("特效资源内容类型不匹配".into());
+                };
+                if effects.insert(runtime_key, Arc::new(effect)).is_some() {
+                    return Err("准备特效身份重复".into());
                 }
             }
         }
@@ -548,6 +559,7 @@ impl<S: RangeSource> LoadedPackage<S> {
             resources,
             library_types: vec![],
             scenes,
+            effects,
             ui_documents,
             constructor_overrides,
             #[cfg(all(unix, not(target_arch = "wasm32")))]

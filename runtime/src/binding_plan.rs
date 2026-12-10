@@ -137,6 +137,7 @@ impl RunSession {
             ResourceKind::Ui => OwnerKind::Ui,
             ResourceKind::Scene => OwnerKind::Scene,
             ResourceKind::Prefab => OwnerKind::Prefab,
+            ResourceKind::Effect => OwnerKind::Effect,
             ResourceKind::Blueprint => OwnerKind::Blueprint,
             _ => {
                 return Err(RuntimeError::new(

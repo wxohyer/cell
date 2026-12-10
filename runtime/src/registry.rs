@@ -10,6 +10,7 @@ pub enum OwnerKind {
     Ui,
     Scene,
     Prefab,
+    Effect,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnerState {

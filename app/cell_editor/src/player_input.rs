@@ -46,6 +46,10 @@ pub fn prepare_metadata(input: &Arc<PreparedRunInput>) -> Result<PreparedPlayerI
             && input.trial_graph.is_some()
         {
             RuntimeEntryPolicy::StandalonePrefab
+        } else if input.entry == crate::run_compile::RunEntryKind::Effect
+            && input.trial_graph.is_some()
+        {
+            RuntimeEntryPolicy::StandaloneEffect
         } else {
             RuntimeEntryPolicy::ProjectMain
         },
@@ -57,6 +61,7 @@ pub fn prepare_metadata(input: &Arc<PreparedRunInput>) -> Result<PreparedPlayerI
         resources: input.resources.clone(),
         library_types: crate::frozen_library_types::candidates(input)?,
         scenes: BTreeMap::new(),
+        effects: BTreeMap::new(),
         ui_documents: BTreeMap::new(),
         constructor_overrides: BTreeMap::new(),
         resource_retention: Vec::new(),
@@ -136,6 +141,40 @@ pub fn prepare(
             }
         }
         runtime.ui_documents.insert(*key, Arc::new(document));
+    }
+    for (key, asset) in &input.frozen.assets {
+        if !matches!(&asset.kind, db::AssetKind::Custom(name) if name == "cell.effect") {
+            continue;
+        }
+        let document = scene_editor::EffectAdapter::new()
+            .decode(&asset.bytes)
+            .map_err(|e| e.to_string())?;
+        let cell_3d::asset::AssetData::Effect(effect) = document.data else {
+            return Err("期望 cell.effect 描述文档".into());
+        };
+        let behavior = effect
+            .attachment
+            .as_ref()
+            .map(|attachment| {
+                let code = match &attachment.source {
+                    blueprint_editor::BehaviorSource::Inline { .. } => {
+                        crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned)
+                    }
+                    blueprint_editor::BehaviorSource::Shared { resource, .. } => {
+                        crate::run_compile::frozen_reference(
+                            &input.frozen,
+                            resource.asset,
+                            resource.revision,
+                        )
+                    }
+                }?;
+                Ok::<_, String>((attachment.slot_id, attachment.definition_id(), code))
+            })
+            .transpose()?;
+        validate_behavior_link(input, *key, behavior)?;
+        let mut runtime_effect = effect;
+        runtime_effect.attachment = None;
+        runtime.effects.insert(*key, Arc::new(runtime_effect));
     }
     for (key, prepared) in &input.scenes {
         validate_author_scene(input, prepared)?;

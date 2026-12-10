@@ -10,6 +10,8 @@ pub enum RunEntryKind {
     Scene,
     /// Standalone Prefab is a trial entry, not a project main.
     Prefab,
+    /// Standalone Effect is a trial entry, not a project main.
+    Effect,
 }
 
 /// An immutable view over a fully prepared runtime closure. Implementations must

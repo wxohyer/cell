@@ -39,6 +39,7 @@ pub struct PreparedSceneRuntimeInput {
 pub enum RuntimeEntryPolicy {
     ProjectMain,
     StandalonePrefab,
+    StandaloneEffect,
 }
 
 pub struct PreparedPlayerInput {
@@ -56,6 +57,7 @@ pub struct PreparedPlayerInput {
     pub resources: Vec<FrozenResourceRef>,
     pub library_types: Vec<cell_runtime::LibraryTypeClosureCandidate>,
     pub scenes: BTreeMap<RuntimeAssetKey, Arc<PreparedSceneRuntimeInput>>,
+    pub effects: BTreeMap<RuntimeAssetKey, Arc<cell_3d::effects::EffectAsset>>,
     pub ui_documents: BTreeMap<
         RuntimeAssetKey,
         Arc<crate::ui::prepared_scene::PreparedUiDocument<FrozenResourceRef>>,
@@ -160,6 +162,7 @@ impl RuntimeInput for PreparedPlayerInput {
             RuntimeEntryKind::Ui => crate::RunEntryKind::Ui,
             RuntimeEntryKind::Scene => crate::RunEntryKind::Scene,
             RuntimeEntryKind::Prefab => crate::RunEntryKind::Prefab,
+            RuntimeEntryKind::Effect => crate::RunEntryKind::Effect,
         }
     }
     fn root_key(&self) -> Self::Key {

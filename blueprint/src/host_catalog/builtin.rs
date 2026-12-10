@@ -82,6 +82,27 @@ fn operation_view(
             Some(ObjectKind::AudioSource),
         )
     };
+    let effect_instance = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectInstance),
+        )
+    };
+    let effect_anchor = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectAnchor),
+        )
+    };
+    let effect_emitter = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectEmitter),
+        )
+    };
     let resource = || param("resource", Existing(&ValueType::Resource), None);
     // This array lives on the stack throughout the visitor call.
     let plot_ports = [
@@ -346,6 +367,30 @@ fn operation_view(
         AudioIsPlaying => (
             &[audio_source()],
             &[param("value", Existing(&ValueType::Bool), None)],
+        ),
+        EffectPlay | EffectPause | EffectStop | EffectRestart => (&[effect_instance()], &[]),
+        EffectSetAnchorTransform => (
+            &[
+                effect_anchor(),
+                param("translation", Existing(&ValueType::Vector), None),
+                param("rotation_euler_degrees", Existing(&ValueType::Vector), None),
+                param("scale", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterEnabled => (
+            &[
+                effect_emitter(),
+                param("value", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterRate => (
+            &[
+                effect_emitter(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
         ),
         RuntimeLog => (&[param("value", Existing(&ValueType::Any), None)], &[]),
     };

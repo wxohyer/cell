@@ -24,6 +24,7 @@ impl cell_player::RuntimeInput for PreparedRunInput {
             RunEntryKind::Ui => cell_player::RunEntryKind::Ui,
             RunEntryKind::Scene => cell_player::RunEntryKind::Scene,
             RunEntryKind::Prefab => cell_player::RunEntryKind::Prefab,
+            RunEntryKind::Effect => cell_player::RunEntryKind::Effect,
         }
     }
     fn root_key(&self) -> Self::Key {

@@ -136,6 +136,7 @@ fn mounted_static_prefab_is_visible_before_first_tick_and_zero_time_preserves_pr
         resources: vec![root_ref, prefab_ref],
         library_types: Vec::new(),
         scenes: BTreeMap::from([(root, prepared.clone())]),
+        effects: BTreeMap::new(),
         ui_documents: BTreeMap::new(),
         constructor_overrides: BTreeMap::new(),
         #[cfg(all(unix, not(target_arch = "wasm32")))]

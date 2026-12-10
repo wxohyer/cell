@@ -61,6 +61,7 @@ pub(super) fn fixture() -> (RuntimeUiHost, ApplicationRun<PreparedRunInput>, UiN
         resources: vec![source],
         library_types: vec![],
         scenes: BTreeMap::new(),
+        effects: BTreeMap::new(),
         ui_documents: BTreeMap::from([(key, Arc::new(document))]),
         constructor_overrides: BTreeMap::new(),
         #[cfg(all(unix, not(target_arch = "wasm32")))]

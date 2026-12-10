@@ -279,6 +279,9 @@ impl<I: RuntimeInput> ApplicationRun<I> {
                 RunEntryKind::Prefab => session
                     .create_owner(OwnerKind::Prefab, Some(application))
                     .map_err(|e| e.to_string())?,
+                RunEntryKind::Effect => session
+                    .create_owner(OwnerKind::Effect, Some(application))
+                    .map_err(|e| e.to_string())?,
             };
             let root_instance = prepare_runtime_instance(
                 input.as_ref(),

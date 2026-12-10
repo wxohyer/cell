@@ -139,12 +139,12 @@
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
-                <Label class="ce-muted" bind="editor.properties-empty"/>
+                <Typography class="ce-muted" variant="paragraph" slot-cross-align="stretch" bind="editor.properties-empty"/>
               </VBox></Frame></Tab>
               <Tab key="audio-asset" title="声音属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-muted" text="声音资源"/>
                 <Label bind="editor.audio-name"/>
-                <Label class="ce-muted" bind="editor.audio-details"/>
+                <Typography class="ce-muted" variant="paragraph" slot-cross-align="stretch" bind="editor.audio-details"/>
                 <Button id="audio-asset-audition" text="播放预览" enabled="false" icon-ref="cell/actions/play"/>
               </VBox></Frame></Tab>
               <!-- editor-inspector-templates -->

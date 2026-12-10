@@ -691,14 +691,7 @@ impl Widget for TitlebarToolbar {
     }
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(
-            (self.row_width(false)
-                + 160.
-                + if self.model.status.is_empty() {
-                    0.
-                } else {
-                    76.
-                })
-            .min(720.),
+            (self.row_width(false) + 160. + status_slot_width(&self.model.status)).min(720.),
             28.,
         )
     }
@@ -1002,11 +995,13 @@ impl eui::WidgetSurface for TitlebarToolbar {
         } else {
             desired
         };
-        self.status_width = if !self.model.status.is_empty() && width >= action_width + 180. {
-            76.
-        } else {
-            0.
-        };
+        let desired_status = status_slot_width(&self.model.status);
+        self.status_width =
+            if desired_status > 0. && width >= action_width + desired_status + 104. {
+                desired_status
+            } else {
+                0.
+            };
         self.name_width = (width - action_width - self.status_width - 12.).clamp(0., 160.);
         let mut x = bounds.min.x + self.name_width + if self.name_width > 0. { 12. } else { 0. };
         self.separators.clear();
@@ -1114,6 +1109,16 @@ fn fit_measured_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f3
         }
     }
     format!("{}…", &text[..boundaries[low]])
+}
+fn status_slot_width(status: &str) -> f32 {
+    if status.is_empty() {
+        return 0.;
+    }
+    let text_width: f32 = status
+        .chars()
+        .map(|c| if c.is_ascii() { 7. } else { 12. })
+        .sum();
+    (text_width + 16.).clamp(76., 116.)
 }
 fn shorten(text: &str, width: f32) -> String {
     let advance = |c: char| if c.is_ascii() { 7. } else { 12. };

@@ -50,11 +50,9 @@ impl UiWidgetInspector {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::MathFormula>()
-                        .unwrap()
-                        .set_text(source);
+                    if let Some(formula) = widget.as_any_mut().downcast_mut::<eui::MathFormula>() {
+                        formula.set_text(source);
+                    }
                 });
         }
     }
@@ -82,11 +80,9 @@ impl UiWidgetInspector {
                 ui.runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Label>()
-                            .unwrap()
-                            .set_text(message);
+                        if let Some(label) = widget.as_any_mut().downcast_mut::<eui::Label>() {
+                            label.set_text(message);
+                        }
                     });
             }
         }
@@ -103,11 +99,9 @@ impl UiWidgetInspector {
                 ui.runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Button>()
-                            .unwrap()
-                            .set_enabled(enabled);
+                        if let Some(button) = widget.as_any_mut().downcast_mut::<eui::Button>() {
+                            button.set_enabled(enabled);
+                        }
                     });
             }
         }
@@ -122,11 +116,9 @@ impl UiWidgetInspector {
                 ui.runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::TextInput>()
-                            .unwrap()
-                            .set_read_only(draft.dispatching);
+                        if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
+                            input.set_read_only(draft.dispatching);
+                        }
                     });
             }
         }
@@ -164,22 +156,18 @@ impl UiWidgetInspector {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::TextInput>()
-                        .unwrap();
-                    input.retire_edit_session(true);
-                    input.set_text_silent(&draft.baseline);
-                    input.clear_error();
+                    if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
+                        input.retire_edit_session(true);
+                        input.set_text_silent(&draft.baseline);
+                        input.clear_error();
+                    }
                 });
         }
         if let Some(id) = self.formula_id(&draft.key, "ui-formula-modal") {
             ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Modal>()
-                    .unwrap()
-                    .set_visible(false);
+                if let Some(modal) = widget.as_any_mut().downcast_mut::<eui::Modal>() {
+                    modal.set_visible(false);
+                }
             });
         }
         self.take_draft_lease(&draft.key);
@@ -292,12 +280,10 @@ impl UiWidgetInspector {
                     ui.runtime_mut()
                         .scene_mut()
                         .with_widget_mut_preserving_structure(id, |widget| {
-                            let input = widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TextInput>()
-                                .unwrap();
-                            input.set_text_silent(&spec.value);
-                            input.clear_error();
+                            if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
+                                input.set_text_silent(&spec.value);
+                                input.clear_error();
+                            }
                         });
                 }
                 self.update_formula_preview(ui, key, &spec.value);
@@ -313,21 +299,17 @@ impl UiWidgetInspector {
                     ui.runtime_mut()
                         .scene_mut()
                         .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::MathFormula>()
-                                .unwrap()
-                                .set_math_style(math_style);
+                            if let Some(formula) = widget.as_any_mut().downcast_mut::<eui::MathFormula>() {
+                                formula.set_math_style(math_style);
+                            }
                         });
                 }
                 self.sync_formula_feedback(ui, &draft);
                 if let Some(id) = self.formula_id(key, "ui-formula-modal") {
                     ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Modal>()
-                            .unwrap()
-                            .set_visible(true);
+                        if let Some(modal) = widget.as_any_mut().downcast_mut::<eui::Modal>() {
+                            modal.set_visible(true);
+                        }
                     });
                 }
                 self.formula_draft = Some(draft);

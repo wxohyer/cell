@@ -1,5 +1,4 @@
 use super::*;
-#[allow(unused_imports)]
 use crate::layout_document::{EuiSlotExt, IntoStoredSlot};
 
 fn content_document(tag: &str) -> (LayoutDocument, UiNodeId) {

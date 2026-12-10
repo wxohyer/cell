@@ -1,5 +1,4 @@
 use super::*;
-#[allow(unused_imports)]
 use crate::layout_document::IntoStoredSlot;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 

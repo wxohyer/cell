@@ -296,8 +296,12 @@ fn tree_birth_and_behavior_create_reopen_with_their_original_identities() {
     let project = ids.generate();
     let session = ids.generate();
     let adapter = crate::project_adapter::prepared_test_adapter();
-    let bytes = adapter.create_document(asset).unwrap();
-    let root = adapter.decode_layout(&bytes).unwrap().root;
+    let mut doc = adapter
+        .decode_layout(&adapter.create_document(asset).unwrap())
+        .unwrap();
+    doc.attachment = None;
+    let root = doc.root;
+    let bytes = adapter.encode_layout(&doc).unwrap();
     let kind = db::AssetKind::Custom("ui".into());
     let mut pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
     let mut author = adapter.open_document_pages(asset, &kind, &pages).unwrap();

@@ -153,7 +153,7 @@ impl Widget for AuthorView {
                 }
             }
             Kind::Palette => {
-                for (i, tag) in s.palette.iter().enumerate() {
+                for (i, tag) in s.resources.palette.iter().enumerate() {
                     draw_row(r, i, tag, self.keyboard_row == i);
                 }
             }
@@ -592,6 +592,7 @@ impl eui::BoundedSemanticsWidget for AuthorView {
                 })
                 .collect(),
             Kind::Palette => s
+                .resources
                 .palette
                 .iter()
                 .enumerate()

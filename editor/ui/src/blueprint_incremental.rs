@@ -1,24 +1,24 @@
 //! UI component schema and observation at explicit embedded-body boundaries.
 pub use blueprint_definition::{BehaviorSource, DefinitionId, GraphId, NodeData};
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 thread_local! { static HOST_CODECS:std::cell::Cell<(usize,usize)>=const { std::cell::Cell::new((0,0)) }; }
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 pub(crate) fn reset_host_codecs_for_test() {
     HOST_CODECS.with(|value| value.set((0, 0)));
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 pub(crate) fn host_codecs_for_test() -> (usize, usize) {
     HOST_CODECS.with(std::cell::Cell::get)
 }
 pub(crate) fn count_cold() {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     HOST_CODECS.with(|c| {
         let (d, e) = c.get();
         c.set((d + 1, e));
     });
 }
 pub(crate) fn count_encode() {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     HOST_CODECS.with(|c| {
         let (d, e) = c.get();
         c.set((d, e + 1));
@@ -29,7 +29,6 @@ pub const UI_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.ui.embedded-blueprint-worki
 
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 mod plot_fixture {
-    use super::*;
     use blueprint_editor::GraphTarget;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use cell_project::ProjectDomainAdapter;
@@ -126,7 +125,7 @@ mod old_scope_oracle {
     use blueprint_definition::{AuthorValue, BlueprintDefinition, NodeProperty, PinType};
     use blueprint_editor::GraphTarget;
     use cell_project::{ProjectCommandError, ProjectErrorCode};
-    use cell_semantics::{SemanticActionRequest, SemanticRef};
+    use cell_semantics::SemanticRef;
     use db::AssetId;
     use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
@@ -144,7 +143,6 @@ mod old_scope_oracle {
         variables: BTreeMap<SemanticRef, (PinType, bool)>,
         interfaces: BTreeSet<SemanticRef>,
         public_ui_imports: BTreeSet<blueprint_editor::ImportId>,
-        numeric_literals: BTreeMap<SemanticRef, blueprint_definition::NodeTemplate>,
     }
     impl Guard {
         fn new(asset: AssetId, definition: &BlueprintDefinition) -> Self {
@@ -157,7 +155,6 @@ mod old_scope_oracle {
                 variables: BTreeMap::new(),
                 interfaces: BTreeSet::new(),
                 public_ui_imports: BTreeSet::new(),
-                numeric_literals: BTreeMap::new(),
             };
             for graph in &definition.graphs {
                 let target = GraphTarget::Definition {
@@ -174,21 +171,6 @@ mod old_scope_oracle {
                         target,
                         node.id,
                     ));
-                    if matches!(
-                        (node.template, &node.property),
-                        (
-                            blueprint_definition::NodeTemplate::Float,
-                            NodeProperty::Float(_)
-                        ) | (
-                            blueprint_definition::NodeTemplate::Integer,
-                            NodeProperty::Integer(_)
-                        )
-                    ) {
-                        guard.numeric_literals.insert(
-                            blueprint_editor::node_semantic_ref(asset.into_raw(), target, node.id),
-                            node.template,
-                        );
-                    }
                 }
             }
             for variable in &definition.variables {
@@ -221,14 +203,6 @@ mod old_scope_oracle {
             guard.targets.extend(guard.interfaces.iter().cloned());
             guard
         }
-        fn location(&self, definitions: &[BlueprintDefinition]) -> Result<(), ProjectCommandError> {
-            if definitions.len() != 1 || definitions[0].id != self.definition {
-                return Err(invalid(
-                    "embedded inline attachment path/definition changed",
-                ));
-            }
-            Ok(())
-        }
         fn target(
             &self,
             definition: DefinitionId,
@@ -254,100 +228,6 @@ mod old_scope_oracle {
                 ));
             }
             Ok(())
-        }
-        fn action(
-            &self,
-            definition: DefinitionId,
-            request: &SemanticActionRequest,
-        ) -> Result<(), ProjectCommandError> {
-            self.target(definition, &request.target)?;
-            if blueprint_editor::function_library::is_context_request(request) {
-                let value = request
-                    .arguments
-                    .get("blueprint.property_value")
-                    .ok_or_else(|| invalid("library context value missing"))?;
-                self.context(blueprint_editor::function_library::parse_context_target(
-                    value,
-                )?)?;
-            }
-            Ok(())
-        }
-        /// P1-only: titles are presentation metadata; fixed numeric literal
-        /// templates retain their exact pins/type/purity and all Plot ABI inputs.
-        fn supports_plot_scalar(&self, request: &SemanticActionRequest) -> bool {
-            if request.operation.as_str() != "blueprint.property_set"
-                || !self.nodes.contains(&request.target)
-            {
-                return false;
-            }
-            match request.arguments.get("blueprint.property_name") {
-                Some(cell_semantics::SemanticValue::Text(property))
-                    if property == "blueprint.title" =>
-                {
-                    true
-                }
-                Some(cell_semantics::SemanticValue::Text(property))
-                    if property == "blueprint.value" =>
-                {
-                    self.numeric_literals.contains_key(&request.target)
-                }
-                _ => false,
-            }
-        }
-        fn plot_scalar_delta(&self, delta: &Value) -> Result<(), ProjectCommandError> {
-            let target: SemanticRef = serde_json::from_value(
-                delta
-                    .get("target")
-                    .cloned()
-                    .ok_or_else(|| invalid("Plot scalar target missing"))?,
-            )
-            .map_err(invalid)?;
-            let edit = delta
-                .get("edit")
-                .ok_or_else(|| invalid("Plot scalar edit missing"))?;
-            match edit.get("field").and_then(Value::as_str) {
-                Some("Title")
-                    if edit.get("before").is_some_and(Value::is_string)
-                        && edit.get("after").is_some_and(Value::is_string) =>
-                {
-                    Ok(())
-                }
-                Some("Property") => {
-                    let before: NodeProperty = serde_json::from_value(
-                        edit.get("before")
-                            .cloned()
-                            .ok_or_else(|| invalid("Plot scalar before missing"))?,
-                    )
-                    .map_err(invalid)?;
-                    let after: NodeProperty = serde_json::from_value(
-                        edit.get("after")
-                            .cloned()
-                            .ok_or_else(|| invalid("Plot scalar after missing"))?,
-                    )
-                    .map_err(invalid)?;
-                    if matches!(
-                        (self.numeric_literals.get(&target), before, after),
-                        (
-                            Some(blueprint_definition::NodeTemplate::Float),
-                            NodeProperty::Float(_),
-                            NodeProperty::Float(_)
-                        ) | (
-                            Some(blueprint_definition::NodeTemplate::Integer),
-                            NodeProperty::Integer(_),
-                            NodeProperty::Integer(_)
-                        )
-                    ) {
-                        Ok(())
-                    } else {
-                        Err(invalid(
-                            "Plot scalar must retain its frozen Float/Integer template and type",
-                        ))
-                    }
-                }
-                _ => Err(invalid(
-                    "Plot scalar cannot change enabled state, declarations, libraries, references or structure",
-                )),
-            }
         }
         fn delta(
             &self,

@@ -8,13 +8,6 @@ use std::io;
 mod current_open;
 #[path = "property_scope.rs"]
 mod property_scope;
-#[cfg(test)]
-pub(super) fn property_cache_opening_fee(
-    nodes: u64,
-    body: u64,
-) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-    property_scope::opening_upper(nodes, body)
-}
 #[path = "source_shape_allocation.rs"]
 mod source_shape_allocation;
 use blueprint_definition::author_collections::PersistentAuthorMap;

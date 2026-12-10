@@ -33,6 +33,7 @@ fn fixture(count: usize) -> Fixture {
     let mut doc = adapter
         .decode_layout(&adapter.create_document(asset).unwrap())
         .unwrap();
+    doc.attachment = None;
     let slot = cell_ui_eui::with_author_registry(|reg| doc.default_slot(doc.root, reg)).unwrap();
     let root = doc.root;
     for i in 1..count {

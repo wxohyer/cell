@@ -94,7 +94,7 @@ impl UiWidgetPalette {
         style.arrow_color = muted();
         style.header_hover_background = Color32::from_rgb(36, 42, 52);
         let mut collapse = Collapse::with_style(style);
-        let tags = self.state.borrow().palette.clone();
+        let tags = self.state.borrow().resources.palette.clone();
         for (name, tags) in groups(&tags) {
             let rows: Vec<_> = tags
                 .into_iter()
@@ -130,14 +130,13 @@ impl UiWidgetPalette {
         if query == self.query {
             return false;
         }
-        if self.query.is_empty() {
-            self.expanded = self
+        if self.query.is_empty()
+            && let Some(collapse) = self
                 .scroll
                 .content()
-                .unwrap()
-                .as_any()
-                .downcast_ref::<Collapse>()
-                .unwrap()
+                .and_then(|w| w.as_any().downcast_ref::<Collapse>())
+        {
+            self.expanded = collapse
                 .active_keys()
                 .iter()
                 .map(|key| key.to_string())
@@ -974,7 +973,7 @@ mod tests {
     #[test]
     fn collapse_groups_keep_all_registry_tags_and_reflow_cards() {
         let views = fixture();
-        let tags = views.state.borrow().palette.clone();
+        let tags = views.state.borrow().resources.palette.clone();
         let groups = groups(&tags);
         assert_eq!(
             groups.iter().map(|g| g.0).collect::<Vec<_>>(),

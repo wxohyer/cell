@@ -1,5 +1,4 @@
 use super::*;
-#[allow(unused_imports)]
 use crate::layout_document::IntoStoredSlot;
 
 fn fixture(tag: &str) -> (LayoutDocument, UiNodeId) {

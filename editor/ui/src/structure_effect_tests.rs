@@ -29,19 +29,12 @@ fn fixture() -> (
     Arc<dyn ProjectDomainWorkingState>,
     UiNodeId,
 ) {
-    let adapter = UiProjectAdapter::new();
+    let adapter = crate::project_adapter::prepared_test_adapter();
     let asset = SequenceIdGenerator::new(8_100_000).generate();
     let bytes = adapter.create_document(asset).unwrap();
     let root = adapter.decode_layout(&bytes).unwrap().root;
-    (
-        adapter,
-        asset,
-        UiProjectAdapter::new()
-            .open_working_state(asset, &bytes)
-            .unwrap()
-            .unwrap(),
-        root,
-    )
+    let state = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+    (adapter, asset, state, root)
 }
 fn context(asset: AssetId, revision: u64) -> cell_project::ProjectDomainPrepareContext {
     cell_project::ProjectDomainPrepareContext::new(
@@ -71,7 +64,7 @@ fn apply(
     revision: u64,
     request: &SemanticActionRequest,
 ) -> (Arc<dyn ProjectDomainWorkingState>, ProjectDomainDeltaResult) {
-    let adapter = UiProjectAdapter::new();
+    let adapter = crate::project_adapter::prepared_test_adapter();
     let prepared = prepare(state, asset, revision, request);
     let full = blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
         asset,

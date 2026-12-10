@@ -63,15 +63,6 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
     );
     let doc = adapter.decode_layout(&body.encode()).unwrap();
     let plot = doc.nodes.values().find(|n| n.tag == "Plot").unwrap().id;
-    let (body, _) = command(
-        &body,
-        asset,
-        1,
-        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        "behavior.ensure",
-        vec![],
-    );
-    let doc = adapter.decode_layout(&body.encode()).unwrap();
     let definition = doc
         .attachment
         .as_ref()
@@ -94,7 +85,7 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
     let (body, _) = command(
         &body,
         asset,
-        2,
+        1,
         blueprint_editor::behavior::definition_ref(asset.into_raw(), definition),
         "behavior.function_create",
         vec![
@@ -153,7 +144,7 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
     let (body, _) = command(
         &body,
         asset,
-        3,
+        2,
         blueprint_editor::pin_semantic_ref(asset.into_raw(), target, entry.id, entry.pins[a]),
         "blueprint.pin_connect",
         vec![(
@@ -194,7 +185,7 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
     let (body, prepared) = command(
         &body,
         asset,
-        4,
+        3,
         crate::widget_ref(asset, plot),
         "ui.plot_curve_create",
         vec![("ui.curve", SemanticValue::Object(value.clone()))],
@@ -209,7 +200,7 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
     let (empty, _) = command(
         &body,
         asset,
-        5,
+        4,
         crate::widget_ref(asset, plot),
         "ui.plot_curve_remove",
         vec![("ui.series", SemanticValue::Text(id.to_string()))],
@@ -224,7 +215,7 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
     let (recreated, _) = command(
         &empty,
         asset,
-        6,
+        5,
         crate::widget_ref(asset, plot),
         "ui.plot_curve_create",
         vec![("ui.curve", SemanticValue::Object(value))],

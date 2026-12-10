@@ -3,7 +3,7 @@ use super::*;
 #[path = "test_allocation_meter.rs"]
 pub(crate) mod allocation_meter;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiContentContainer, UiLayoutNode};
-use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator, TypedCellId};
+use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator};
 
 #[test]
 fn empty_import_blob_begin_is_allocation_free() {
@@ -1426,6 +1426,7 @@ fn wide_typed_inline_and_public_slots_do_not_receive_builtin_root_credit() {
 #[test]
 fn streaming_builtin_qualification_matches_metadata_for_current_wire_and_rejects_wide_edges() {
     let (adapter, asset, mut base, nonce) = fixture();
+    base.attachment = None;
     let registry = cell_ui_eui::author_registry();
     let mut child = UiLayoutNode::new_with_id("Label", local_id(nonce, "ui/widget/node"));
     child.name = "eligibility_label".into();
@@ -1532,6 +1533,7 @@ fn streaming_builtin_qualification_matches_metadata_for_current_wire_and_rejects
 fn typed_a_covers_post_class_batch_and_new_container_css_projection() {
     use crate::author_commands::{UiAuthorCommandPlan, UiPropertyEdit};
     let (adapter, asset, mut document, nonce) = fixture();
+    document.attachment = None;
     let registry = cell_ui_eui::author_registry();
     document.stylesheet = ".hot { color: #ffffff; }".into();
     let mut frame = UiLayoutNode::new_with_id("Frame", local_id(nonce, "ui/widget/node"));

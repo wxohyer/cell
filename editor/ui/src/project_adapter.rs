@@ -52,13 +52,13 @@ pub struct UiProjectAdapter {
     seed_open: std::sync::Arc<std::sync::OnceLock<crate::owning_working::SeedOpening>>,
     ready_environment: std::sync::OnceLock<std::sync::Arc<retained_open_proof::RuleKey>>,
     font_cache: font_edit_cache::FontEditCache,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     transition_reuse_for_test: Option<bool>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     frozen_save_reuse_for_test: Option<bool>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     checkpoint_save_reuse_for_test: Option<bool>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     saved_image_reuse_for_test: Option<bool>,
     #[cfg(test)]
     body_limit_for_test: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
@@ -224,22 +224,22 @@ impl UiProjectAdapter {
         self.body_limit_for_test = Some(limit);
         self
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     pub(crate) fn with_checkpoint_save_reuse_for_test(mut self, reuse: bool) -> Self {
         self.checkpoint_save_reuse_for_test = Some(reuse);
         self
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     pub(crate) fn with_saved_image_reuse_for_test(mut self, reuse: bool) -> Self {
         self.saved_image_reuse_for_test = Some(reuse);
         self
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     pub(crate) fn with_frozen_save_reuse_for_test(mut self, reuse: bool) -> Self {
         self.frozen_save_reuse_for_test = Some(reuse);
         self
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
     pub(crate) fn with_transition_reuse_for_test(mut self, reuse: bool) -> Self {
         self.transition_reuse_for_test = Some(reuse);
         self
@@ -636,7 +636,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         // Core also requires this exact payload's selective transition contract.
         // Only current local authoring records opt in at the root; legacy UI
         // property/structure families cannot borrow this verification proof.
-        #[cfg(test)]
+        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
         if let Some(reuse) = self.transition_reuse_for_test {
             return reuse;
         }
@@ -659,21 +659,21 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         crate::owning_working::authoring_effect::forward_cause::verify(cause)
     }
     fn supports_same_job_checkpoint_save_reuse(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
         if let Some(reuse) = self.checkpoint_save_reuse_for_test {
             return reuse;
         }
         self.cold_ready_rules_epoch().is_some()
     }
     fn supports_same_job_frozen_save_reuse(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
         if let Some(reuse) = self.frozen_save_reuse_for_test {
             return reuse;
         }
         self.cold_ready_rules_epoch().is_some()
     }
     fn supports_same_job_saved_image_reuse(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
         if let Some(reuse) = self.saved_image_reuse_for_test {
             return reuse;
         }
@@ -964,7 +964,17 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             return Ok(None);
         };
         root.current_query_page(
-            self, project, asset, revision, query, offset, limit, projection, budget,
+            crate::owning_working::current_query::CurrentQueryPageRequest {
+                adapter: self,
+                project,
+                asset,
+                revision,
+                query,
+                offset,
+                limit,
+                projection,
+            },
+            budget,
         )
     }
 

@@ -1,7 +1,7 @@
 //! Bounded derived parse cache for a single-field edit; bytes remain the Project authority.
 //! Immutable binary pages copy only the edited Label and its O(log N) index path.
 use super::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 use std::{

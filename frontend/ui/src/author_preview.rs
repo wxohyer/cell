@@ -2,8 +2,9 @@
 #[cfg(test)]
 #[path = "p1_preview_qa_tests.rs"]
 mod p1_independent_qa;
-#[allow(unused_imports)]
-use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
+use ui_editor::layout_document::EuiSlotExt;
+#[cfg(test)]
+use ui_editor::layout_document::IntoStoredSlot;
 pub mod automation;
 use automation::PreviewInput;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -34,9 +35,7 @@ impl PreviewGeneration {
 /// 单个作者节点的实际布局投影，供命中、选框和布局工具读取。
 #[derive(Clone, Debug)]
 pub struct PreviewNodeGeometry {
-    #[allow(dead_code)]
     pub node: UiNodeId,
-    #[allow(dead_code)]
     pub widget: WidgetId,
     pub actual_bounds: Rect,
     /// 祖先裁剪范围，与 `actual_bounds` 使用相同的预览坐标系。
@@ -44,7 +43,6 @@ pub struct PreviewNodeGeometry {
     /// 仅在容器提供权威内容矩形时可用。
     pub parent_content_rect: Option<Rect>,
     /// 使用精确 Slot 的控件以父容器分配的矩形作为边界。
-    #[allow(dead_code)]
     pub allocated_rect: Option<Rect>,
     pub visible: bool,
 }
@@ -161,7 +159,6 @@ pub struct PreviewGeometry {
 /// 持有预览中的运行控件；作品事务与设计模式输入拦截由宿主负责。
 pub struct LayoutPreview {
     scene: UiScene,
-    #[allow(dead_code)]
     output: BuildOutput,
     stylesheet: StyleSheet,
     widgets: BTreeMap<UiNodeId, WidgetId>,
@@ -179,7 +176,6 @@ pub struct LayoutPreview {
     scratch_display_contexts: Vec<DisplayContext>,
 }
 impl LayoutPreview {
-    #[allow(dead_code)]
     pub fn build(
         document: &LayoutDocument,
         revision: u64,
@@ -596,7 +592,6 @@ impl LayoutPreview {
     }
 
     /// 构建失败时保留上一次已接受的场景与几何信息。
-    #[allow(dead_code)]
     pub fn rebuild(
         &mut self,
         document: &LayoutDocument,
@@ -746,7 +741,6 @@ impl LayoutPreview {
     pub fn scene(&self) -> &UiScene {
         &self.scene
     }
-    #[allow(dead_code)]
     pub fn build_output(&self) -> &BuildOutput {
         &self.output
     }
@@ -948,7 +942,6 @@ impl LayoutPreview {
     pub fn geometry(&self) -> Option<&PreviewGeometry> {
         self.geometry.as_ref()
     }
-    #[allow(dead_code)]
     pub fn node_geometry(
         &self,
         generation: PreviewGeneration,

@@ -289,12 +289,6 @@ fn tree_retirement_with_curve_and_binding_repays_both_directions() {
         state = state.transition(&prepared.delta, false).unwrap();
         adapter.decode_layout(&state.encode()).unwrap()
     };
-    let doc = issue(
-        0,
-        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        "behavior.ensure",
-        vec![],
-    );
     let definition = doc
         .attachment
         .as_ref()
@@ -312,7 +306,7 @@ fn tree_retirement_with_curve_and_binding_repays_both_directions() {
         ]))
     };
     let mut doc = issue(
-        1,
+        0,
         blueprint_editor::behavior::definition_ref(asset.into_raw(), definition),
         "behavior.function_create",
         vec![

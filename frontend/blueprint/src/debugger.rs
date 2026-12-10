@@ -1,6 +1,7 @@
 //! 保留式私有调试面板；所有运行租约归 Host 管理。
 pub use crate::debugger_inspection::{DebugInspectionModel, DebugValueRow};
 use crate::debugger_inspection::{bounded_text, grouped_value_nodes, valid_selection};
+pub use crate::variable_inspection::redacted_value;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     Button, DeclarativeUi, Label, Select, SelectOption, Theme, TreeNode, TreeView, UiAction,
@@ -490,26 +491,6 @@ fn sync_value_tree(tree: &mut TreeView, mut roots: Vec<TreeNode>) {
     }
     if retain_state(&mut roots, tree.roots()) {
         tree.set_roots(roots);
-    }
-}
-/// Debug 格式化不得泄露文本、名义类型值或任意对象载荷。
-pub fn redacted_value(value: Option<&blueprint::Value>) -> String {
-    use blueprint::Value::*;
-    match value {
-        Some(Int(v)) => v.to_string(),
-        Some(Float(v)) => v.to_string(),
-        Some(Bool(v)) => v.to_string(),
-        Some(None) => "空".into(),
-        Some(Color(v)) => format!("RGBA {v:?}"),
-        Some(Vector(v)) => format!("向量 {v:?}"),
-        Some(Str(_) | Text(_) | Name(_) | Object(_)) => "[文本已隐藏]".into(),
-        Some(Array(_)) => "[数组]".into(),
-        Some(Struct(_)) => "[结构体]".into(),
-        Some(Enum(_)) => "[枚举]".into(),
-        Some(Handle(_)) => "[运行句柄]".into(),
-        Some(Resource(_)) => "[冻结资源]".into(),
-        Some(Bytes(_)) => "[字节数据已隐藏]".into(),
-        Option::None => "[未提供]".into(),
     }
 }
 #[cfg(test)]

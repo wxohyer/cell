@@ -77,6 +77,16 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 
 ## 源码与验证
 
+变量查看器可以在独立窗口验收。示例使用真实的 `RunSession` 执行内存蓝图，在嵌套函数内命中
+断点。窗口提供切换帧、步过、继续和重新启动另一个实例的入口。变量值通过运行时只读查询，
+成员通过同一暂停租约分页。
+
+```sh
+cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example variable_inspector
+```
+
+[独立变量查看器示例](examples/variable_inspector.rs)
+
 | 入口 | 职责 |
 | --- | --- |
 | [应用入口](src/lib.rs)、[Workbench](src/ui.rs)、[文档标签](src/editor_documents.rs) | Host、工作台、文档投影与平台适配组合。 |

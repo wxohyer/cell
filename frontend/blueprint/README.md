@@ -29,6 +29,7 @@
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
 | [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
+| [`variable_inspection`](src/variable_inspection.rs) | `BlueprintVariableInspection` | 向独立变量查看器提供已授权调用帧、实例成员、Pin 与故障快照的展示投影 |
 | [`blueprint_debug`](src/blueprint_debug.rs) | `BlueprintDebugContext`、`BlueprintDebugRequest`、`BlueprintBreakpointMarker` | 精确冻结源码上的断点意图及标记，不进入作者历史 |
 | [`blueprint_messages`](src/blueprint_messages.rs) | `BlueprintMessages` | 将 Host 已授权的运行输出投影为消息 |
 | [`geometry_receipt`](src/geometry_receipt.rs)、[`content_receipt`](src/content_receipt.rs) | `BlueprintGeometryReceipt`、`BlueprintContentReceipt` | 校验来源连续性后更新局部展示；失败回退重新投影，不重发已接受命令 |

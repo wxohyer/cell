@@ -4445,4 +4445,143 @@ mod tests {
             (BlueprintTimelinePanel::x_to_time(&s, plot, pointer.x) - anchor_before).abs() < 1e-6
         );
     }
+
+    #[test]
+    fn transient_read_only_preserves_viewport_selection_and_sync_reports_changes() {
+        let handle = BlueprintTimelineHandle::new();
+        let ctx = test_context();
+        let node: NodeId = SystemIdGenerator.generate();
+        handle.open(ctx, node, "门曲线".into(), DEFAULT_TIMELINE, false);
+
+        let (encoded, time_min, time_max, sel_key) = {
+            let mut s = handle.state.borrow_mut();
+            assert!(s.add_track('V'));
+            s.select_track_channel(1, 1);
+            assert!(s.insert_key(2.0, 0.75));
+            s.time_min = 0.5;
+            s.time_max = 3.5;
+            (
+                s.last_synced_text.clone(),
+                s.time_min,
+                s.time_max,
+                s.selected_key,
+            )
+        };
+        assert!(handle.take_pending_edit().is_some());
+
+        // 瞬态切换只读：返回 true，重复调用幂等返回 false，并保留目标/视口/选中态
+        assert!(handle.set_read_only(true));
+        assert!(!handle.set_read_only(true));
+        assert_eq!(handle.target(), Some((ctx.view_key(), node)));
+        {
+            let mut s = handle.state.borrow_mut();
+            assert!(s.read_only);
+            assert!(!s.add_track('F'));
+            assert!(!s.insert_key(3.0, 1.0));
+            assert_eq!(s.selected_track, 1);
+            assert_eq!(s.selected_channel, 1);
+            assert_eq!(s.selected_key, sel_key);
+            assert_eq!(s.time_min, time_min);
+            assert_eq!(s.time_max, time_max);
+        }
+        assert!(handle.take_pending_edit().is_none());
+
+        // 权威快照恢复后 sync 解锁只读且仅在状态变化时返回 true
+        assert!(handle.sync(ctx, node, "门曲线".into(), &encoded, false));
+        assert!(!handle.sync(ctx, node, "门曲线".into(), &encoded, false));
+        {
+            let mut s = handle.state.borrow_mut();
+            assert!(!s.read_only);
+            assert_eq!(s.selected_track, 1);
+            assert_eq!(s.selected_channel, 1);
+            assert_eq!(s.selected_key, sel_key);
+            assert_eq!(s.time_min, time_min);
+            assert_eq!(s.time_max, time_max);
+            assert!(s.insert_key(3.0, 1.0));
+        }
+        assert!(handle.take_pending_edit().is_some());
+    }
+
+    #[test]
+    fn delete_and_backspace_without_selected_key_still_stop_propagation() {
+        struct BubbleSpy {
+            id: WidgetId,
+            bounds: Rect,
+            child: BlueprintTimelinePanel,
+            bubbled_keys: Rc<RefCell<Vec<UiKey>>>,
+        }
+
+        impl Widget for BubbleSpy {
+            fn id(&self) -> WidgetId {
+                self.id
+            }
+            fn bounds(&self) -> Rect {
+                self.bounds
+            }
+            fn preferred_size(&self) -> Vec2 {
+                self.child.preferred_size()
+            }
+            fn layout(&mut self, origin: Vec2, size: Vec2) {
+                self.bounds = Rect::from_min_max(origin, origin + size);
+                self.child.layout(origin, size);
+            }
+            fn render(&self, r: &mut Renderer) {
+                self.child.render(r);
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+            fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+                visitor(&self.child);
+            }
+            fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+                visitor(&mut self.child);
+            }
+            fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+                if ctx.phase() == UiEventPhase::Bubble
+                    && let UiEventKind::Key(k) = &event.kind
+                {
+                    self.bubbled_keys.borrow_mut().push(k.key);
+                }
+            }
+        }
+
+        let handle = BlueprintTimelineHandle::new();
+        let node: NodeId = SystemIdGenerator.generate();
+        handle.open(test_context(), node, "删除拦截".into(), DEFAULT_TIMELINE, false);
+        assert!(handle.state.borrow().selected_key.is_none());
+
+        let bubbled = Rc::new(RefCell::new(Vec::new()));
+        let child = handle.widget();
+        let child_id = child.id();
+        let mut scene = eui::UiScene::new(BubbleSpy {
+            id: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            child,
+            bubbled_keys: bubbled.clone(),
+        });
+        let size = Vec2::new(800.0, 320.0);
+        scene.update(size, eui::UiInput::default());
+        scene.request_focus(child_id);
+        scene.update(size, eui::UiInput::default());
+
+        for key in [UiKey::Delete, UiKey::Backspace] {
+            scene.update_with_event(
+                size,
+                eui::UiInput::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    modifiers: Default::default(),
+                    repeat: false,
+                }),
+            );
+        }
+        assert!(
+            bubbled.borrow().is_empty(),
+            "未选中关键帧时 Delete/Backspace 也不应冒泡到蓝图画布误删 Timeline 节点"
+        );
+    }
 }

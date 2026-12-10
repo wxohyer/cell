@@ -1,5 +1,9 @@
 //! Effect author operations use the same Project candidate, permission and history boundary.
+use crate::effect_behavior::{
+    self, EffectBehaviorHost, effect_anchor_ref, effect_emitter_ref,
+};
 use cell_3d::asset::{AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES};
+use cell_3d::effects::{EffectAsset, EffectBehaviorResource, EffectResourceSource};
 use cell_project::*;
 use cell_semantics::*;
 use db::{AssetId, AssetKind};
@@ -80,16 +84,29 @@ fn default_particle_effect_document() -> AssetDocument {
                 CurveKey { u: 1.0, value: 0.02 },
             ],
             color_over_life: vec![
-                CurveKey { u: 0.0, value: [1.0, 0.85, 0.45, 0.0] },
-                CurveKey { u: 0.2, value: [1.0, 0.72, 0.30, 0.95] },
-                CurveKey { u: 0.75, value: [0.95, 0.40, 0.18, 0.55] },
-                CurveKey { u: 1.0, value: [0.55, 0.25, 0.15, 0.0] },
+                CurveKey {
+                    u: 0.0,
+                    value: [1.0, 0.85, 0.45, 0.0],
+                },
+                CurveKey {
+                    u: 0.2,
+                    value: [1.0, 0.72, 0.30, 0.95],
+                },
+                CurveKey {
+                    u: 0.75,
+                    value: [0.95, 0.40, 0.18, 0.55],
+                },
+                CurveKey {
+                    u: 1.0,
+                    value: [0.55, 0.25, 0.15, 0.0],
+                },
             ],
         }],
         surfaces: Vec::new(),
         volumes: Vec::new(),
         fire: None,
         metadata: None,
+        attachment: None,
     }))
 }
 
@@ -156,7 +173,7 @@ impl ProjectDomainWorkingState for EffectWorking {
 }
 
 fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReference> {
-    document
+    let mut references: Vec<_> = document
         .references()
         .into_iter()
         .map(|(reference, kind)| ProjectDomainAssetReference {
@@ -164,23 +181,47 @@ fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReferenc
             pinned_revision: reference.revision,
             expected_kind: Some(kind),
         })
+        .collect();
+    if let AssetData::Effect(effect) = &document.data {
+        references.extend(effect_behavior::attachment_references(effect));
+    }
+    references
+}
+
+fn effect_visual_references(
+    effect: &EffectAsset,
+) -> Vec<(cell_3d::asset::AssetRef, AssetKind)> {
+    effect
+        .resources
+        .iter()
+        .filter_map(|resource| match &resource.source {
+            EffectResourceSource::Asset(reference) => {
+                let kind = match resource.kind {
+                    cell_3d::effects::ResourceKind::Texture => AssetKind::Texture,
+                    cell_3d::effects::ResourceKind::Model => AssetKind::Model,
+                };
+                Some((reference.clone(), kind))
+            }
+            _ => None,
+        })
         .collect()
 }
 
 impl EffectAdapter {
-    fn current_snapshot_base(
+    fn snapshot_with_source(
         &self,
         asset: AssetId,
-        bytes: &[u8],
+        document: &AssetDocument,
         revision: u64,
+        resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let document = self.decode(bytes)?;
         let AssetData::Effect(effect) = &document.data else {
             unreachable!()
         };
         let mut snapshot = SemanticSnapshot::new(self.domain(), revision);
+        let root_ref = effect_root_ref(asset);
         snapshot.nodes.push(SemanticNode {
-            reference: effect_root_ref(asset),
+            reference: root_ref.clone(),
             kind: n("effect.document"),
             label: effect.name.clone(),
             description: Some("Deterministic teaching effect".into()),
@@ -203,15 +244,144 @@ impl EffectAdapter {
                 .operation_schema()?
                 .operations
                 .into_iter()
+                .filter(|o| o.target_kinds.contains(&n("effect.document")))
                 .map(|o| o.action)
                 .collect(),
             origin: None,
         });
+
+        for anchor in &effect.anchors {
+            let reference = effect_anchor_ref(asset, &anchor.id);
+            snapshot.nodes.push(SemanticNode {
+                reference: reference.clone(),
+                kind: n("effect.anchor"),
+                label: anchor.id.as_str().into(),
+                description: None,
+                state: SemanticState {
+                    enabled: true,
+                    ..Default::default()
+                },
+                properties: BTreeMap::from([(
+                    n("effect.anchor.id"),
+                    SemanticProperty {
+                        value: SemanticValue::Text(anchor.id.as_str().into()),
+                        mutable: false,
+                        sensitive: false,
+                    },
+                )]),
+                relations: vec![SemanticRelation {
+                    kind: n("semantic.contained_by"),
+                    source: reference,
+                    target: root_ref.clone(),
+                    label: None,
+                }],
+                affordances: Vec::new(),
+                origin: None,
+            });
+        }
+
+        for emitter in &effect.emitters {
+            let reference = effect_emitter_ref(asset, &emitter.id);
+            snapshot.nodes.push(SemanticNode {
+                reference: reference.clone(),
+                kind: n("effect.emitter"),
+                label: emitter.id.as_str().into(),
+                description: None,
+                state: SemanticState {
+                    enabled: true,
+                    ..Default::default()
+                },
+                properties: BTreeMap::from([
+                    (
+                        n("effect.emitter.id"),
+                        SemanticProperty {
+                            value: SemanticValue::Text(emitter.id.as_str().into()),
+                            mutable: false,
+                            sensitive: false,
+                        },
+                    ),
+                    (
+                        n("effect.emitter.anchor"),
+                        SemanticProperty {
+                            value: SemanticValue::Text(emitter.anchor.as_str().into()),
+                            mutable: false,
+                            sensitive: false,
+                        },
+                    ),
+                ]),
+                relations: vec![SemanticRelation {
+                    kind: n("semantic.contained_by"),
+                    source: reference,
+                    target: root_ref.clone(),
+                    label: None,
+                }],
+                affordances: Vec::new(),
+                origin: None,
+            });
+        }
+
+        let host = EffectBehaviorHost {
+            asset: Some(asset),
+            effect,
+        };
+        let mut behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
+            asset.into_raw(),
+            revision,
+            effect.attachment.as_ref(),
+            resolved,
+            &host,
+        )?;
+        if let Some(owner) = behavior
+            .nodes
+            .iter_mut()
+            .find(|node| node.reference.kind.as_str() == "behavior.owner")
+        {
+            owner.properties.insert(
+                n("behavior.host_events"),
+                SemanticProperty {
+                    value: host.event_catalog(),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            owner.properties.insert(
+                n("behavior.local_target_events"),
+                SemanticProperty {
+                    value: SemanticValue::List(Vec::new()),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            for action in &mut owner.affordances {
+                if action.operation.as_str() == "behavior.event_handler_ensure"
+                    && let Some(parameter) = action
+                        .parameters
+                        .iter_mut()
+                        .find(|parameter| parameter.name.as_str() == "behavior.host_event")
+                {
+                    parameter.schema.allowed = host
+                        .owner_events()
+                        .iter()
+                        .map(|value| SemanticValue::Text((*value).into()))
+                        .collect();
+                }
+            }
+            owner.relations.push(SemanticRelation {
+                kind: n("semantic.contained_by"),
+                source: owner.reference.clone(),
+                target: root_ref,
+                label: None,
+            });
+        }
+        snapshot.nodes.extend(behavior.nodes);
+        snapshot.canonicalize();
         Ok(snapshot)
     }
+
     pub fn new() -> Self {
         Self
     }
+
     pub fn decode(&self, bytes: &[u8]) -> Result<AssetDocument, ProjectCommandError> {
         let document = AssetDocument::decode(bytes).map_err(invalid)?;
         let AssetData::Effect(effect) = &document.data else {
@@ -220,7 +390,60 @@ impl EffectAdapter {
         effect.validate_committed().map_err(invalid)?;
         Ok(document)
     }
+
+    fn duplicate_with_identity_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: Option<&ProjectDomainDescriptors>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &mut document.data else {
+            unreachable!()
+        };
+        let resolved = sources
+            .map(|sources| effect_behavior::resolved_source(effect, sources))
+            .transpose()?
+            .flatten();
+        let attachment = effect
+            .attachment
+            .take()
+            .map(|attachment| {
+                effect_behavior::remap_with_definition(
+                    &attachment,
+                    destination,
+                    identities,
+                    resolved.as_ref().map(|r| &r.definition),
+                    |resource| {
+                        let identity = identities.remap(ImportAssetIdentity {
+                            asset: resource.asset,
+                            revision: resource.revision,
+                        })?;
+                        Ok(EffectBehaviorResource {
+                            asset: identity.asset,
+                            revision: identity.revision,
+                            kind: resource.kind.clone(),
+                        })
+                    },
+                )
+            })
+            .transpose()?;
+        let base_bytes = document.encode().map_err(invalid)?;
+        let copied_bytes = crate::ThreeDResourceAdapter::new()
+            .duplicate_document_with_identities(source, destination, &base_bytes, identities)?;
+        let mut copied = self.decode(&copied_bytes)?;
+        let AssetData::Effect(copied_effect) = &mut copied.data else {
+            unreachable!()
+        };
+        copied_effect.attachment = attachment;
+        let out = copied.encode().map_err(invalid)?;
+        self.validate_document(&out)?;
+        Ok(out)
+    }
 }
+
 impl ProjectDomainAdapter for EffectAdapter {
     fn supports_document_project_creation(&self) -> bool {
         true
@@ -301,14 +524,147 @@ impl ProjectDomainAdapter for EffectAdapter {
         })
     }
 
+    fn prepare_document_page_changes(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &Arc<dyn ProjectDomainWorkingState>,
+        pages: &ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &ProjectDomainPrepareContext,
+    ) -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
+        let prepare = || {
+            let change = self.prepare_document_page_edit(asset, revision, source, pages, request)?;
+            let mut splices = Vec::new();
+            if let Some((start, group)) = change.replacement {
+                splices.push(ProjectDocumentPageSplice {
+                    start,
+                    remove: 1,
+                    insert: vec![group],
+                });
+            }
+            Ok(ProjectDocumentPageChanges {
+                candidate: change.candidate,
+                result: change.result,
+                splices,
+            })
+        };
+        let operation = request.operation.as_str();
+        if operation.starts_with("behavior.") || operation.starts_with("blueprint.") {
+            blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+                asset, revision, request, context, prepare,
+            )
+        } else {
+            prepare()
+        }
+    }
+
+    fn query_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        effect_behavior::validate_resolved(asset, effect, descriptors)
+    }
+
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        let current = self.query_source_requirements(asset, bytes, descriptors)?;
+        let requested =
+            blueprint_editor::attachment_authoring::requested_attachment_source_requirements(
+                request,
+                descriptors,
+                &EffectBehaviorHost {
+                    asset: Some(asset),
+                    effect,
+                },
+                effect_behavior::project_reference,
+            )?;
+        Ok(blueprint_editor::public_interface::merge_relation_checks([
+            current, requested,
+        ]))
+    }
+
+    fn query_snapshot_with_sources(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        let source = effect_behavior::resolved_source(effect, descriptors)?;
+        let resolved = effect_behavior::borrowed_source(source.as_ref());
+        let mut snapshot = self.snapshot_with_source(asset, &document, revision, resolved)?;
+        effect_behavior::enrich_query(&mut snapshot, project, asset, effect, source.as_ref());
+        Ok(snapshot)
+    }
+
     fn query_snapshot_with_project(
         &self,
-        _project: db::ProjectId,
+        project: db::ProjectId,
         asset: AssetId,
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        self.current_snapshot_base(asset, bytes, revision)
+        self.query_snapshot_with_sources(project, asset, bytes, revision, &Default::default())
+    }
+
+    fn prepare_extraction(
+        &self,
+        context: &ProjectDomainExtractionContext,
+        input: ProjectDomainExtractionInput<'_>,
+        _descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainExtraction, ProjectCommandError> {
+        let mut document = self.decode(input.current)?;
+        let before =
+            self.snapshot_with_source(context.owner, &document, context.expected_owner_revision, None)?;
+        let library = {
+            let AssetData::Effect(effect) = &mut document.data else {
+                unreachable!()
+            };
+            effect_behavior::extract(context, input.request, effect)?
+        };
+        let after = self.snapshot_with_source(
+            context.owner,
+            &document,
+            context
+                .expected_owner_revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("revision exhausted"))?,
+            Some(
+                blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition {
+                    document: context.new_asset.into_raw(),
+                    definition: &library.definition,
+                },
+            ),
+        )?;
+        crate::attachment::extraction_result(
+            context,
+            input,
+            document.encode().map_err(invalid)?,
+            &library,
+            &before,
+            &after,
+        )
     }
 
     fn domain(&self) -> SemanticName {
@@ -319,36 +675,53 @@ impl ProjectDomainAdapter for EffectAdapter {
     }
 
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
+        let mut operations = vec![domain_operation(
+            "effect.replace_document",
+            &["effect.document"],
+            "Replace the complete strictly validated Effect descriptor in one author transaction.",
+            vec![domain_parameter(
+                "effect.document",
+                Some(SemanticValueKind::Text),
+                true,
+                "Canonical cell.effect JSON; bindings must reference authorized project resources",
+            )],
+        )];
+        let attached = blueprint_editor::attachment_authoring::attachment_operation_schema();
+        for operation in attached.operations {
+            if let Some(existing) = operations
+                .iter_mut()
+                .find(|entry| entry.action.operation == operation.action.operation)
+            {
+                existing.target_kinds.extend(operation.target_kinds);
+            } else {
+                operations.push(operation);
+            }
+        }
         Ok(ProjectDomainSchema {
             schema_version: SEMANTIC_SCHEMA_VERSION,
             domain: self.domain(),
-            operations: vec![domain_operation(
-                "effect.replace_document",
-                &["effect.document"],
-                "Replace the complete strictly validated Effect descriptor in one author transaction.",
-                vec![domain_parameter(
-                    "effect.document",
-                    Some(SemanticValueKind::Text),
-                    true,
-                    "Canonical cell.effect JSON; bindings must reference authorized project resources",
-                )],
-            )],
+            operations,
         })
     }
+
     fn validates_relations(&self) -> bool {
         true
     }
+
     fn validate_relations(
         &self,
-        _asset: AssetId,
+        asset: AssetId,
         bytes: &[u8],
         descriptors: &ProjectDomainDescriptors,
     ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
         let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
         let mut missing = vec![];
         let mut textures = BTreeMap::new();
         let mut models = BTreeMap::new();
-        for (reference, kind) in document.references() {
+        for (reference, kind) in effect_visual_references(effect) {
             if let Some(d) = descriptors.get(reference.asset, reference.revision) {
                 if d.kind != kind {
                     return Err(invalid("Effect dependency kind mismatch"));
@@ -370,35 +743,45 @@ impl ProjectDomainAdapter for EffectAdapter {
                 });
             }
         }
-        if !missing.is_empty() {
-            return Ok(ProjectDomainRelationCheck::Require(missing));
-        }
-        let AssetData::Effect(effect) = document.data else {
-            unreachable!()
-        };
-        crate::effect_resources::validate(
-            &effect,
-            |r| textures.get(&(r.asset, r.revision)),
-            |r| models.get(&(r.asset, r.revision)),
-            |r| {
-                descriptors
-                    .get(r.asset, r.revision)
-                    .map(|d| cell_3d::projection::ResourceVersion {
-                        asset: d.asset,
-                        revision: d.revision,
+        let visual_check = if !missing.is_empty() {
+            ProjectDomainRelationCheck::Require(missing)
+        } else {
+            crate::effect_resources::validate(
+                effect,
+                |r| textures.get(&(r.asset, r.revision)),
+                |r| models.get(&(r.asset, r.revision)),
+                |r| {
+                    descriptors.get(r.asset, r.revision).map(|d| {
+                        cell_3d::projection::ResourceVersion {
+                            asset: d.asset,
+                            revision: d.revision,
+                        }
                     })
-            },
-        )?;
-        Ok(ProjectDomainRelationCheck::Complete)
+                },
+            )?;
+            ProjectDomainRelationCheck::Complete
+        };
+        let attachment_check = effect_behavior::validate_resolved(asset, effect, descriptors)?;
+        Ok(blueprint_editor::public_interface::merge_relation_checks([
+            visual_check,
+            attachment_check,
+        ]))
     }
+
     fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         let bytes = default_particle_effect_document().encode().map_err(invalid)?;
         self.validate_document(&bytes)?;
         Ok(bytes)
     }
+
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
-        self.decode(bytes).map(|_| ())
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        effect_behavior::validate_host(None, effect)
     }
+
     fn prepare_import_document(
         &self,
         bytes: &[u8],
@@ -428,6 +811,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         self.validate_document(&bytes)?;
         Ok(bytes)
     }
+
     fn referenced_assets(
         &self,
         bytes: &[u8],
@@ -442,15 +826,18 @@ impl ProjectDomainAdapter for EffectAdapter {
         bytes: &[u8],
         identities: &cell_project::ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.validate_document(bytes)?;
-        let bytes = crate::ThreeDResourceAdapter::new().duplicate_document_with_identities(
-            source,
-            destination,
-            bytes,
-            identities,
-        )?;
-        self.validate_document(&bytes)?;
-        Ok(bytes)
+        self.duplicate_with_identity_sources(source, destination, bytes, identities, None)
+    }
+
+    fn duplicate_document_with_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.duplicate_with_identity_sources(source, destination, bytes, identities, Some(sources))
     }
 
     fn prepare_package_document_with_identities(
@@ -460,11 +847,44 @@ impl ProjectDomainAdapter for EffectAdapter {
         context: &ImportDocumentContext<'_>,
         identities: &cell_project::ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.validate_document(bytes)?;
-        let bytes = crate::ThreeDResourceAdapter::new()
-            .prepare_package_document_with_identities(source, bytes, context, identities)?;
-        self.validate_document(&bytes)?;
-        Ok(bytes)
+        if !context.blobs.is_empty() {
+            return Err(invalid("Effect packages do not contain opaque data blocks"));
+        }
+        if self
+            .referenced_assets(bytes)?
+            .iter()
+            .any(|reference| !identities.assets.contains_key(&reference.asset))
+        {
+            return Err(invalid("resource package is missing a referenced asset"));
+        }
+        self.duplicate_document_with_identities(source, context.identity.asset, bytes, identities)
+    }
+
+    fn prepare_package_document_with_sources(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid("Effect packages do not contain opaque data blocks"));
+        }
+        if self
+            .referenced_assets(bytes)?
+            .iter()
+            .any(|reference| !identities.assets.contains_key(&reference.asset))
+        {
+            return Err(invalid("resource package is missing a referenced asset"));
+        }
+        self.duplicate_document_with_sources(
+            source,
+            context.identity.asset,
+            bytes,
+            identities,
+            sources,
+        )
     }
 
     fn apply_action(
@@ -474,7 +894,81 @@ impl ProjectDomainAdapter for EffectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action_with_sources(asset, bytes, revision, request, &Default::default())
+    }
+
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         validate_domain_request(&self.operation_schema()?, request)?;
+        let before_doc = self.decode(bytes)?;
+        let before_source = {
+            let AssetData::Effect(effect) = &before_doc.data else {
+                unreachable!()
+            };
+            effect_behavior::resolved_source(effect, descriptors)?
+        };
+        let before_snapshot = self.snapshot_with_source(
+            asset,
+            &before_doc,
+            revision,
+            effect_behavior::borrowed_source(before_source.as_ref()),
+        )?;
+
+        if request.operation.as_str().starts_with("behavior.")
+            || request.operation.as_str().starts_with("blueprint.")
+        {
+            let mut after_doc = before_doc;
+            {
+                let AssetData::Effect(effect) = &mut after_doc.data else {
+                    unreachable!()
+                };
+                let host = EffectBehaviorHost {
+                    asset: Some(asset),
+                    effect,
+                };
+                let applied =
+                    blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
+                        asset.into_raw(),
+                        revision,
+                        effect.attachment.as_ref(),
+                        request,
+                        descriptors,
+                        &host,
+                        effect_behavior::project_reference,
+                    )?;
+                effect.attachment = applied.attachment;
+                effect.validate_committed().map_err(invalid)?;
+                effect_behavior::validate_host(Some(asset), effect)?;
+            }
+            let after_bytes = after_doc.encode().map_err(invalid)?;
+            let next_source = {
+                let AssetData::Effect(effect) = &after_doc.data else {
+                    unreachable!()
+                };
+                effect_behavior::resolved_source(effect, descriptors)?
+            };
+            let after_snapshot = self.snapshot_with_source(
+                asset,
+                &after_doc,
+                revision
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("revision exhausted"))?,
+                effect_behavior::borrowed_source(next_source.as_ref()),
+            )?;
+            return Ok(ProjectDomainApplyResult {
+                bytes: after_bytes,
+                diff: diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?,
+                reverse_diff: diff_complete_snapshots(&after_snapshot, &before_snapshot)
+                    .map_err(invalid)?,
+            });
+        }
+
         if request.target != effect_root_ref(asset) {
             return Err(invalid("Effect target identity mismatch"));
         }
@@ -491,19 +985,29 @@ impl ProjectDomainAdapter for EffectAdapter {
         else {
             return Err(invalid("missing Effect document"));
         };
-        let after_bytes = self
-            .decode(candidate.as_bytes())?
-            .encode()
-            .map_err(invalid)?;
-        if self.decode(bytes)?.encode().map_err(invalid)? == after_bytes {
+        let after_doc = self.decode(candidate.as_bytes())?;
+        let after_bytes = after_doc.encode().map_err(invalid)?;
+        if before_doc.encode().map_err(invalid)? == after_bytes {
             return Err(invalid("Effect definition unchanged"));
         }
-        let before = self.current_snapshot_base(asset, bytes, revision)?;
-        let after = self.current_snapshot_base(asset, &after_bytes, revision + 1)?;
+        let AssetData::Effect(after_effect) = &after_doc.data else {
+            unreachable!()
+        };
+        effect_behavior::validate_host(Some(asset), after_effect)?;
+        let next_source = effect_behavior::resolved_source(after_effect, descriptors)?;
+        let after_snapshot = self.snapshot_with_source(
+            asset,
+            &after_doc,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("revision exhausted"))?,
+            effect_behavior::borrowed_source(next_source.as_ref()),
+        )?;
         Ok(ProjectDomainApplyResult {
             bytes: after_bytes,
-            diff: diff_complete_snapshots(&before, &after).map_err(invalid)?,
-            reverse_diff: diff_complete_snapshots(&after, &before).map_err(invalid)?,
+            diff: diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?,
+            reverse_diff: diff_complete_snapshots(&after_snapshot, &before_snapshot)
+                .map_err(invalid)?,
         })
     }
 }
@@ -522,7 +1026,7 @@ pub fn effect_import_candidate(
     };
     let mut bindings = BTreeMap::new();
     for resource in &effect.resources {
-        if let cell_3d::effects::EffectResourceSource::Alias { alias } = &resource.source {
+        if let EffectResourceSource::Alias { alias } = &resource.source {
             let target = aliases
                 .get(alias)
                 .ok_or_else(|| invalid(format!("missing authorized Effect alias {alias}")))?;
@@ -544,7 +1048,7 @@ pub fn effect_import_candidate(
 #[cfg(test)]
 mod author_tests {
     use super::*;
-    use cell_id::IdGeneratorExt;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     #[test]
     fn effect_unchanged_definition_is_no_op_and_changed_definition_has_complete_reverse_diff() {
@@ -558,11 +1062,10 @@ mod author_tests {
             panic!()
         };
         for resource in &mut effect.resources {
-            resource.source =
-                cell_3d::effects::EffectResourceSource::Asset(cell_3d::asset::AssetRef {
-                    asset: ids.generate(),
-                    revision: Some(ids.generate()),
-                });
+            resource.source = EffectResourceSource::Asset(cell_3d::asset::AssetRef {
+                asset: ids.generate(),
+                revision: Some(ids.generate()),
+            });
         }
         let bytes = document.encode().unwrap();
         let mut request = |bytes: Vec<u8>| SemanticActionRequest {
@@ -592,5 +1095,79 @@ mod author_tests {
         assert_ne!(changed.bytes, bytes);
         assert!(!changed.diff.changes.is_empty());
         assert!(!changed.reverse_diff.changes.is_empty());
+    }
+
+    #[test]
+    fn effect_starts_without_attachment_and_supports_lazy_create_and_local_binding() {
+        let mut ids = SequenceIdGenerator::new(882100);
+        let project = ids.generate();
+        let asset: AssetId = ids.generate();
+        let adapter = EffectAdapter::new();
+
+        let bytes = adapter.create_document(asset).unwrap();
+        let doc = adapter.decode(&bytes).unwrap();
+        let AssetData::Effect(effect) = &doc.data else {
+            panic!()
+        };
+        assert!(effect.attachment.is_none());
+
+        let snapshot = adapter
+            .query_snapshot_with_project(project, asset, &bytes, 0)
+            .unwrap();
+        let owner = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference.kind.as_str() == "behavior.owner")
+            .expect("behavior.owner node");
+        assert!(snapshot.nodes.iter().any(|n| n.kind.as_str() == "effect.anchor"));
+        assert!(snapshot.nodes.iter().any(|n| n.kind.as_str() == "effect.emitter"));
+
+        // Lazily create inline behavior attachment.
+        let create_req = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: owner.reference.clone(),
+            operation: n("behavior.create"),
+            expected_revision: Some(0),
+            dry_run: false,
+            arguments: BTreeMap::new(),
+        };
+        let created = adapter.apply_action(asset, &bytes, 0, &create_req).unwrap();
+        let created_doc = adapter.decode(&created.bytes).unwrap();
+        let AssetData::Effect(created_effect) = &created_doc.data else {
+            panic!()
+        };
+        let attachment = created_effect
+            .attachment
+            .as_ref()
+            .expect("lazy inline attachment created");
+        assert!(attachment.inline_definition().is_some());
+
+        // Ensure effect.ready event handler.
+        let event_req = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: owner.reference.clone(),
+            operation: n("behavior.event_handler_ensure"),
+            expected_revision: Some(1),
+            dry_run: false,
+            arguments: BTreeMap::from([(
+                n("behavior.host_event"),
+                SemanticValue::Text("effect.ready".into()),
+            )]),
+        };
+        let with_event = adapter
+            .apply_action(asset, &created.bytes, 1, &event_req)
+            .unwrap();
+        let with_event_doc = adapter.decode(&with_event.bytes).unwrap();
+        let AssetData::Effect(with_event_effect) = &with_event_doc.data else {
+            panic!()
+        };
+        let def = with_event_effect
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
+        assert_eq!(def.events.len(), 1);
+        assert_eq!(def.events[0].event_name, "effect.ready");
     }
 }

@@ -119,6 +119,7 @@ pub enum CompileModuleKind {
     Ui,
     Scene,
     Prefab,
+    Effect,
     Utility,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1628,6 +1629,7 @@ fn stage3_register_entries_and_public_interfaces(
             CompileModuleKind::Ui => "ui.mount",
             CompileModuleKind::Scene => "scene.ready",
             CompileModuleKind::Prefab => "prefab.ready",
+            CompileModuleKind::Effect => "effect.ready",
             CompileModuleKind::Utility => "",
         };
         if handler.host_event == startup && handler.target.is_none() {

@@ -54,6 +54,7 @@ fn asset() -> EffectAsset {
         surfaces: vec![],
         fire: None,
         metadata: None,
+        attachment: None,
         volumes: vec![ProceduralGasVolume {
             id: id("gas"),
             anchor: id("frame"),

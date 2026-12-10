@@ -1141,6 +1141,9 @@ pub fn host_operation_inventory(
                                         blueprint::ObjectKind::Component => "component",
                                         blueprint::ObjectKind::Animator => "animator",
                                         blueprint::ObjectKind::AudioSource => "audio_source",
+                                        blueprint::ObjectKind::EffectInstance => "effect_instance",
+                                        blueprint::ObjectKind::EffectAnchor => "effect_anchor",
+                                        blueprint::ObjectKind::EffectEmitter => "effect_emitter",
                                     };
                                     fields.insert(
                                         name("blueprint.object_kind"),

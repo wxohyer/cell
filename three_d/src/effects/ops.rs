@@ -572,6 +572,7 @@ impl ParticlePreset {
                 volumes: vec![],
                 fire: None,
                 metadata: None,
+                attachment: None,
             },
             Self::SparksBurst => EffectAsset {
                 name,
@@ -625,6 +626,7 @@ impl ParticlePreset {
                 volumes: vec![],
                 fire: None,
                 metadata: None,
+                attachment: None,
             },
             Self::MagicOrbit => {
                 let path_id = LocalId::new("helix_path").unwrap();
@@ -680,6 +682,7 @@ impl ParticlePreset {
                     volumes: vec![],
                     fire: None,
                     metadata: None,
+                    attachment: None,
                 }
             }
             Self::RisingSmoke => EffectAsset {
@@ -729,6 +732,7 @@ impl ParticlePreset {
                 volumes: vec![],
                 fire: None,
                 metadata: None,
+                attachment: None,
             },
             Self::Snowfall => EffectAsset {
                 name,
@@ -785,6 +789,7 @@ impl ParticlePreset {
                 volumes: vec![],
                 fire: None,
                 metadata: None,
+                attachment: None,
             },
             Self::ShockwaveRing => EffectAsset {
                 name,
@@ -867,6 +872,7 @@ impl ParticlePreset {
                 volumes: vec![],
                 fire: None,
                 metadata: None,
+                attachment: None,
             },
         }
     }

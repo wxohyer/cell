@@ -13,4 +13,5 @@ pub enum RuntimeEntryKind {
     Ui,
     Scene,
     Prefab,
+    Effect,
 }

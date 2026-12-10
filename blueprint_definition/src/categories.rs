@@ -12,6 +12,9 @@ pub enum ObjectKind {
     Component,
     Animator,
     AudioSource,
+    EffectInstance,
+    EffectAnchor,
+    EffectEmitter,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]

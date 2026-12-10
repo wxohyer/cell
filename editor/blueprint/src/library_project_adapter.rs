@@ -117,6 +117,7 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
             ][..],
             LibraryHostKind::Scene => &["scene.ready", "scene.closed", "audio.ended"][..],
             LibraryHostKind::Prefab => &["prefab.ready", "prefab.closed", "audio.ended"][..],
+            LibraryHostKind::Effect => &["effect.ready", "effect.closed", "effect.completed"][..],
         };
         if !allowed.contains(&event) {
             return Err(error("unknown library host capability"));

@@ -258,6 +258,7 @@ impl EffectAsset {
                 return Err(AssetError::Budget);
             }
         }
+        self.validate_behavior()?;
         Ok(())
     }
     fn anchor(&self, id: &LocalId) -> AssetResult<()> {

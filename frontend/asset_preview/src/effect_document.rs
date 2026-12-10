@@ -1136,6 +1136,7 @@ mod tests {
             volumes: Vec::new(),
             fire: None,
             metadata: None,
+            attachment: None,
         };
         doc.sync_particle_preview(
             ParticleVisibilityFilter::default(),

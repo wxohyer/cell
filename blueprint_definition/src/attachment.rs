@@ -83,6 +83,7 @@ pub enum LibraryHostKind {
     Ui,
     Scene,
     Prefab,
+    Effect,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,6 +150,12 @@ impl<R> LibraryRequirements<R> {
                                 | ObjectKind::Component
                                 | ObjectKind::Animator
                                 | ObjectKind::AudioSource
+                        ),
+                        LibraryHostKind::Effect => matches!(
+                            object_kind,
+                            ObjectKind::EffectInstance
+                                | ObjectKind::EffectAnchor
+                                | ObjectKind::EffectEmitter
                         ),
                     };
                     if !valid {
@@ -392,6 +399,7 @@ impl<R> BlueprintLibraryDocument<R> {
                 ][..],
                 LibraryHostKind::Scene => &["scene.ready", "scene.closed", "audio.ended"][..],
                 LibraryHostKind::Prefab => &["prefab.ready", "prefab.closed", "audio.ended"][..],
+                LibraryHostKind::Effect => &["effect.ready", "effect.closed", "effect.completed"][..],
             };
             if !allowed.contains(&handler.host_event.as_str()) {
                 return Err(DefinitionError::InvalidDeclaration(

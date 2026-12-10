@@ -1,10 +1,12 @@
 //! 有界特效作者数据及解析层求值。
+pub mod behavior;
 mod builtin_textures;
 mod evaluate;
 mod fire;
 pub mod history;
 mod json;
 pub mod ops;
+pub use behavior::*;
 pub use json::validate_json;
 mod validate;
 mod volume;
@@ -52,6 +54,12 @@ pub struct EffectAsset {
         skip_serializing_if = "Option::is_none"
     )]
     pub metadata: Option<EffectMetadata>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub attachment: Option<EffectBehaviorAttachment>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -225,20 +225,45 @@ impl AssetDocument {
                 .collect(),
             AssetData::Texture(_) => Vec::new(),
             AssetData::Animation(_) => Vec::new(),
-            AssetData::Effect(v) => v
-                .resources
-                .iter()
-                .filter_map(|r| match r.source {
-                    crate::effects::EffectResourceSource::Asset(reference) => Some((
-                        reference,
-                        match r.kind {
-                            crate::effects::ResourceKind::Texture => AssetKind::Texture,
-                            crate::effects::ResourceKind::Model => AssetKind::Model,
-                        },
-                    )),
-                    _ => None,
-                })
-                .collect(),
+            AssetData::Effect(v) => {
+                let mut refs: Vec<(AssetRef, AssetKind)> = v
+                    .resources
+                    .iter()
+                    .filter_map(|r| match r.source {
+                        crate::effects::EffectResourceSource::Asset(reference) => Some((
+                            reference,
+                            match r.kind {
+                                crate::effects::ResourceKind::Texture => AssetKind::Texture,
+                                crate::effects::ResourceKind::Model => AssetKind::Model,
+                            },
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                if let Some(attachment) = &v.attachment {
+                    for resource in attachment.slot.resources.values() {
+                        refs.push((
+                            AssetRef {
+                                asset: resource.asset,
+                                revision: resource.revision,
+                            },
+                            resource.kind.clone(),
+                        ));
+                    }
+                    if let blueprint_definition::BehaviorSource::Shared { resource, .. } =
+                        &attachment.source
+                    {
+                        refs.push((
+                            AssetRef {
+                                asset: resource.asset,
+                                revision: resource.revision,
+                            },
+                            resource.kind.clone(),
+                        ));
+                    }
+                }
+                refs
+            }
         }
     }
     /// Slots are stable local IDs in the material slots or texture bindings, never array offsets.
@@ -324,6 +349,10 @@ impl AssetDocument {
             }
             frozen.bind(&slot, reference)?;
         }
+        // Author behavior attachment is compiled into a separate runtime program/binding chunk.
+        if let AssetData::Effect(effect) = &mut frozen.data {
+            effect.attachment = None;
+        }
         Ok(frozen)
     }
 
@@ -374,9 +403,38 @@ impl AssetDocument {
                         return Err(AssetError::Invalid("pinned copy requires revision mapping"));
                     }
                 }
+                if let Some(attachment) = &v.attachment {
+                    for resource in attachment.slot.resources.values() {
+                        if resource.revision.is_some() && assets.contains_key(&resource.asset) {
+                            return Err(AssetError::Invalid(
+                                "pinned copy requires revision mapping",
+                            ));
+                        }
+                    }
+                    if let blueprint_definition::BehaviorSource::Shared { resource, .. } =
+                        &attachment.source
+                        && resource.revision.is_some()
+                        && assets.contains_key(&resource.asset)
+                    {
+                        return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                    }
+                }
                 for r in &mut v.resources {
                     if let crate::effects::EffectResourceSource::Asset(reference) = &mut r.source {
                         remap(reference)?;
+                    }
+                }
+                if let Some(attachment) = &mut v.attachment {
+                    for resource in attachment.slot.resources.values_mut() {
+                        if let Some(destination) = assets.get(&resource.asset) {
+                            resource.asset = *destination;
+                        }
+                    }
+                    if let blueprint_definition::BehaviorSource::Shared { resource, .. } =
+                        &mut attachment.source
+                        && let Some(destination) = assets.get(&resource.asset)
+                    {
+                        resource.asset = *destination;
                     }
                 }
             }

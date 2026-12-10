@@ -4528,6 +4528,12 @@ mod tests {
             fn render(&self, r: &mut Renderer) {
                 self.child.render(r);
             }
+            fn invalidation(&self) -> eui::WidgetInvalidation {
+                self.child.invalidation()
+            }
+            fn mark_clean(&mut self) {
+                self.child.mark_clean();
+            }
             fn as_any(&self) -> &dyn std::any::Any {
                 self
             }
@@ -4575,7 +4581,7 @@ mod tests {
                 UiEventKind::Key(eui::UiKeyEvent {
                     key,
                     modifiers: Default::default(),
-                    repeat: false,
+                    repeat_count: 0,
                 }),
             );
         }

@@ -57,7 +57,17 @@ impl WidgetFactoryRegistry {
         }
 
         let flow_properties = &["padding", "spacing", "row", "column", "size"];
-        let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
+        let size_box_properties = &[
+            "padding",
+            "width",
+            "height",
+            "min-width",
+            "min-height",
+            "max-width",
+            "max-height",
+        ];
+        let frame_properties = &["padding", "outer-margin", "frame-role", "clip-content"];
+        let badge_properties = &["count", "status", "text"];
         #[cfg(feature = "border-beam")]
         branch!(
             "BorderBeam",
@@ -239,7 +249,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_size_box,
-            single_child_properties,
+            size_box_properties,
             &[],
             OptionalSingle,
             LayoutFields
@@ -249,7 +259,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_frame,
-            single_child_properties,
+            frame_properties,
             &[],
             Single,
             LayoutFields
@@ -259,7 +269,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_frame,
-            single_child_properties,
+            frame_properties,
             &[],
             Single,
             LayoutFields
@@ -267,7 +277,7 @@ impl WidgetFactoryRegistry {
         #[cfg(feature = "retainer")]
         for tag in ["Retainer", "RetainerPanel"] {
             self.add_builtin(
-                builtin_descriptor(tag, None, single_child_properties, &[], Single),
+                builtin_descriptor(tag, None, &["clip-content"], &[], Single),
                 None,
                 RegisteredFactory::Builtin(|builder, element, _| {
                     Ok(Box::new(builder.build_retainer(element)?))
@@ -417,7 +427,7 @@ impl WidgetFactoryRegistry {
             Some(Value),
             Some(badge_binding()),
             build_badge,
-            single_child_properties,
+            badge_properties,
             &[],
             OptionalSingle
         );
@@ -426,7 +436,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_badge_ribbon,
-            single_child_properties,
+            badge_properties,
             &[],
             Single
         );

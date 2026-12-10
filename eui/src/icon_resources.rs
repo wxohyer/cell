@@ -79,68 +79,75 @@ impl IconRequestCollector {
             self.requests.push(request);
         }
     }
-    pub(crate) fn collect(root: &dyn Widget, viewport: Rect, dpr: f32) -> Self {
-        fn walk(
-            widget: &dyn Widget,
-            viewport: Rect,
-            translation: Vec2,
-            c: &mut IconRequestCollector,
-        ) {
-            if !widget.visibility().is_visible() {
-                return;
-            }
-            let inherited = c.clip;
-            let descriptor = widget.overlay_descriptor();
-            // 与 Scene 按视口排列 Modal/Drawer/Message 的规则一致。
-            // 其他 Portal 和拖动预览保留祖先平移。
-            let fixed = descriptor.is_some_and(|d| {
-                matches!(
-                    d.kind,
-                    OverlayKind::Modal
-                        | OverlayKind::Drawer
-                        | OverlayKind::CustomModal
-                        | OverlayKind::Message
-                        | OverlayKind::CustomMessage
-                )
-            });
-            let translation = if fixed { Vec2::ZERO } else { translation };
-            if descriptor.is_some() {
-                c.clip = Rect::from_min_max(viewport.min - translation, viewport.max - translation);
-            }
-            widget.collect_icon_requests(c);
-            // 非 Portal 拥有者仍在基础树中绘制普通子节点；
-            // 脱离正文的预览不得清除这些子节点继承的裁剪。
-            let own_clip = if fixed || descriptor.is_some_and(|d| d.portal) {
-                c.clip
-            } else {
-                inherited
-            };
-            let child_clip = widget
-                .hit_test_children_clip()
-                .map(|r| intersect(own_clip, r))
-                .unwrap_or(own_clip);
-            // 滚动和 Drawer 动画平移输出网格时，保留子节点边界仍处于源坐标。
-            // 将裁剪反向移回该空间，与 Renderer::render_translated_clipped 保持一致。
-            let children_translation = widget.children_translation();
-            let child_clip = Rect::from_min_max(
-                child_clip.min - children_translation,
-                child_clip.max - children_translation,
-            );
-            widget.visit_children(&mut |child| {
-                let child_translation =
-                    if child.layout_participation() == LayoutParticipation::Overlay {
-                        c.clip = own_clip;
-                        translation
-                    } else {
-                        c.clip = child_clip;
-                        translation + children_translation
-                    };
-                walk(child, viewport, child_translation, c);
-            });
-            c.clip = inherited;
+    /// 在内嵌独立 UiScene（如 UI 编辑画布或运行区域）的源坐标系中收集整棵子树的图标请求。
+    pub fn collect_subtree(&mut self, root: &dyn Widget, viewport: Rect) {
+        let saved_clip = self.clip;
+        self.clip = viewport;
+        Self::walk(root, viewport, Vec2::ZERO, self);
+        self.clip = saved_clip;
+    }
+    fn walk(
+        widget: &dyn Widget,
+        viewport: Rect,
+        translation: Vec2,
+        c: &mut IconRequestCollector,
+    ) {
+        if !widget.visibility().is_visible() {
+            return;
         }
+        let inherited = c.clip;
+        let descriptor = widget.overlay_descriptor();
+        // 与 Scene 按视口排列 Modal/Drawer/Message 的规则一致。
+        // 其他 Portal 和拖动预览保留祖先平移。
+        let fixed = descriptor.is_some_and(|d| {
+            matches!(
+                d.kind,
+                OverlayKind::Modal
+                    | OverlayKind::Drawer
+                    | OverlayKind::CustomModal
+                    | OverlayKind::Message
+                    | OverlayKind::CustomMessage
+            )
+        });
+        let translation = if fixed { Vec2::ZERO } else { translation };
+        if descriptor.is_some() {
+            c.clip = Rect::from_min_max(viewport.min - translation, viewport.max - translation);
+        }
+        widget.collect_icon_requests(c);
+        // 非 Portal 拥有者仍在基础树中绘制普通子节点；
+        // 脱离正文的预览不得清除这些子节点继承的裁剪。
+        let own_clip = if fixed || descriptor.is_some_and(|d| d.portal) {
+            c.clip
+        } else {
+            inherited
+        };
+        let child_clip = widget
+            .hit_test_children_clip()
+            .map(|r| intersect(own_clip, r))
+            .unwrap_or(own_clip);
+        // 滚动和 Drawer 动画平移输出网格时，保留子节点边界仍处于源坐标。
+        // 将裁剪反向移回该空间，与 Renderer::render_translated_clipped 保持一致。
+        let children_translation = widget.children_translation();
+        let child_clip = Rect::from_min_max(
+            child_clip.min - children_translation,
+            child_clip.max - children_translation,
+        );
+        widget.visit_children(&mut |child| {
+            let child_translation =
+                if child.layout_participation() == LayoutParticipation::Overlay {
+                    c.clip = own_clip;
+                    translation
+                } else {
+                    c.clip = child_clip;
+                    translation + children_translation
+                };
+            Self::walk(child, viewport, child_translation, c);
+        });
+        c.clip = inherited;
+    }
+    pub(crate) fn collect(root: &dyn Widget, viewport: Rect, dpr: f32) -> Self {
         let mut c = Self::new(viewport, dpr);
-        walk(root, viewport, Vec2::ZERO, &mut c);
+        Self::walk(root, viewport, Vec2::ZERO, &mut c);
         c
     }
 }

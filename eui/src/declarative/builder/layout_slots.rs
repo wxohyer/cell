@@ -253,6 +253,10 @@ fn reject_legacy_size(
     legacy: &str,
     field: &str,
 ) -> Result<(), DeclarativeError> {
+    // `<SizeBox>` owns `width`/`height` as intrinsic box-constraint attributes rather than legacy parent-slot fields.
+    if element.tag == "SizeBox" {
+        return Ok(());
+    }
     if element.attribute(legacy).is_some() {
         return Err(build_error(
             element,
@@ -541,6 +545,16 @@ mod tests {
         assert!(parse_anchor_slot(&element(r#"width="80" slot-x="stretch(0, 1, 0, 0)""#)).is_err());
         assert!(parse_overlay_slot(&element(r#"width="80" slot-align-x="stretch""#)).is_err());
         assert!(parse_overlay_slot(&element(r#"width="80" slot-height="20px""#)).is_ok());
+
+        let size_box = UiDocument::parse(
+            r#"<SizeBox width="132" height="36" slot-width="auto" slot-height="auto"/>"#,
+        )
+        .unwrap()
+        .root;
+        assert!(parse_linear_slot(&size_box).is_ok());
+        assert!(parse_overlay_slot(&size_box).is_ok());
+        assert!(parse_anchor_slot(&size_box).is_ok());
+        assert!(parse_canvas_slot(&size_box).is_ok());
     }
 
     #[test]

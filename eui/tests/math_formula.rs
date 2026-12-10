@@ -210,3 +210,26 @@ fn explicit_formula_font_override_rebuilds_geometry_and_theme_keeps_it() {
         assert_eq!(formula.status(), MathFormulaStatus::Ready);
     }
 }
+
+#[test]
+fn integral_sum_prod_and_extended_symbols_render_with_default_math_font() {
+    let mut atlas = FontAtlas::with_manager(FontManager::new());
+    for source in [
+        r"\int_0^\infty e^{-x^2}\,dx=\frac{\sqrt{\pi}}{2}",
+        r"\sum_{i=1}^n i=\frac{n(n+1)}{2}",
+        r"\prod_{k=1}^n k=n!",
+        r"\partial f+\nabla g\approx\alpha+\delta+\epsilon+\lambda+\mu+\sigma+\phi+\psi+\omega+\Pi+\Sigma+\Omega",
+        r"a\mp b\equiv c\in S\notin T\to u\leftrightarrow v",
+    ] {
+        let mut formula = MathFormula::new(source);
+        formula.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(1000.0, 300.0)));
+        let mesh = draw(&formula, &mut atlas);
+        assert!(
+            formula.diagnostic().is_none(),
+            "{source}: {:?}",
+            formula.diagnostic()
+        );
+        assert_eq!(formula.status(), MathFormulaStatus::Ready, "{source}");
+        assert!(!mesh.glyphs.is_empty(), "{source}");
+    }
+}

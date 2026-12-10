@@ -1051,6 +1051,9 @@ impl SceneInteraction {
                 .vertices
                 .extend(modal.solver.overlay_mesh(self.last_pointer).vertices);
         }
+        if let Some(modal) = &self.object_modal {
+            modal.draw_constraint(&mut self.mesh, bounds.size());
+        }
         Ok(())
     }
     fn prepare_readonly_curve(

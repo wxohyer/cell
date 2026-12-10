@@ -123,6 +123,51 @@ impl CellEditor {
         opened
     }
 
+    pub(super) fn focus_scene_viewport_for_transform(&mut self, input: &eui::UiInputFrame) {
+        if !self.project_controller.scene_editor_active()
+            || !self.editor_area_visible()
+            || self.application_run_ui.running()
+            || self.project_controller.scene_selected_entity().is_none()
+        {
+            return;
+        }
+        let scene = self.declarative.runtime().scene();
+        if scene.overlay_keyboard_owned()
+            || scene.focused_widget().is_some_and(|id| id != self.scene_ui.hierarchy)
+        {
+            return;
+        }
+        let Some(ids) = self.editor_documents.active_scene_ids() else {
+            return;
+        };
+        let Some(pointer) = input.pointer_position() else {
+            return;
+        };
+        let in_viewport = scene.with_widget(ids.viewport, |widget| {
+            let bounds = widget.bounds();
+            pointer.x >= bounds.min.x && pointer.x < bounds.max.x
+                && pointer.y >= bounds.min.y && pointer.y < bounds.max.y
+        }).unwrap_or(false);
+        if !in_viewport || scene.overlay_manager().topmost_blocking(pointer).is_some()
+        {
+            return;
+        }
+        // 从层级选中后，光标回到视口即可启动变换，属性输入框仍保留键盘焦点。
+        let starts_transform = input.events().iter().any(|event| {
+            let modifiers = event.modifiers;
+            !modifiers.control && !modifiers.command && !modifiers.alt && !modifiers.shift
+                && matches!(&event.kind,
+                    input::UiInputEventKind::Key {
+                        key: input::UiInputKey::Character(key),
+                        pressed: true,
+                        repeat: false,
+                    } if matches!(key.as_str(), "g" | "r" | "s"))
+        });
+        if starts_transform {
+            self.declarative.runtime_mut().scene_mut().request_focus(ids.viewport);
+        }
+    }
+
     pub(super) fn handle_scene_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
         self.editor_documents
             .set_scene_shift_down(input.modifiers().shift);

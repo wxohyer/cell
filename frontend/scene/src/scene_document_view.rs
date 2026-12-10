@@ -240,11 +240,12 @@ pub fn sync_scene_document_view(
     ui.runtime_mut()
         .scene_mut()
         .with_widget_mut_preserving_structure(ids.transform_tools, |widget| {
+            // 选择工具只修改视口状态。作者变换仍由选中对象的租约控制。
             widget
                 .as_any_mut()
                 .downcast_mut::<scene_tools::SceneToolStrip>()
                 .unwrap()
-                .set_transform_state(!frame.busy && owner.is_some(), preview.interaction.tool());
+                .set_transform_state(frame.active, preview.interaction.tool());
         });
 }
 

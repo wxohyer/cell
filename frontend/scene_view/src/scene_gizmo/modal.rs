@@ -149,6 +149,39 @@ impl ModalTransform {
         self.value.as_ref().copied().map_err(String::as_str)
     }
 
+    /// 约束期间在对象枢轴处画出轴线，使用当前的全局或局部方向。
+    pub(crate) fn draw_constraint(&self, mesh: &mut GizmoMesh, size: Vec2) {
+        let draw = |mesh: &mut GizmoMesh, axis: Axis, local| {
+            let direction = self.axis(axis, local);
+            let step = mul(direction, self.world_per_pixel * 32.);
+            let projected = self
+                .projection
+                .project(add(self.pivot, step))
+                .or_else(|| self.projection.project(sub(self.pivot, step)));
+            let Some((end, _)) = projected else { return };
+            let delta = end - self.pixel;
+            let length = delta.length();
+            if !length.is_finite() || length < 1e-3 {
+                return;
+            }
+            let span = (delta / length) * (size.length() + (self.pixel - size * 0.5).length());
+            let index = axis.index();
+            let color = handle_color(index, Handle::Axis(index), None, None, 0.9);
+            line(mesh, self.pixel - span, self.pixel + span, 1.5, color);
+        };
+        match self.lock {
+            Lock::Free => {}
+            Lock::Axis { axis, local } => draw(mesh, axis, local),
+            Lock::Plane { axis, local } => {
+                for in_plane in [Axis::X, Axis::Y, Axis::Z] {
+                    if in_plane != axis {
+                        draw(mesh, in_plane, local);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn feedback(&self) -> String {
         let operation = match self.kind {
             Kind::Move => "平移",
@@ -346,6 +379,74 @@ impl ModalTransform {
 mod tests {
     use super::*;
     use render::three_d::OrbitCamera;
+
+    #[test]
+    fn constraint_lines_follow_the_active_axes() {
+        let size = Vec2::new(800., 600.);
+        let mut orbit = OrbitCamera::default();
+        orbit.set_standard_view(render::three_d::StandardView::Front);
+        let camera = orbit.camera(size).unwrap();
+        let mut modal = ModalTransform::new(
+            Kind::Move,
+            SceneTransform::default(),
+            Affine3d::IDENTITY,
+            camera,
+            size,
+            size * 0.5,
+        )
+        .unwrap();
+        let mut mesh = GizmoMesh::default();
+        modal.draw_constraint(&mut mesh, size);
+        assert!(mesh.vertices.is_empty());
+        modal.constrain(Axis::X, false);
+        modal.draw_constraint(&mut mesh, size);
+        let one_axis = mesh.vertices.len();
+        assert!(one_axis > 0);
+        mesh.vertices.clear();
+        modal.constrain(Axis::Z, true);
+        modal.draw_constraint(&mut mesh, size);
+        assert_eq!(mesh.vertices.len(), 2 * one_axis);
+    }
+
+    #[test]
+    fn rotated_object_guides_follow_local_axes_and_both_axes_of_each_plane() {
+        let size = Vec2::new(800., 600.);
+        let camera = OrbitCamera::default().camera(size).unwrap();
+        let original = SceneTransform {
+            rotation: normalize_quaternion([0.2, 0.3, 0.4, 1.]).unwrap(),
+            ..Default::default()
+        };
+        for axis in [Axis::X, Axis::Y, Axis::Z] {
+            let mut modal = ModalTransform::new(
+                Kind::Move,
+                original,
+                Affine3d::IDENTITY,
+                camera,
+                size,
+                size * 0.5,
+            )
+            .unwrap();
+            let mut global = GizmoMesh::default();
+            modal.constrain(axis, false);
+            modal.draw_constraint(&mut global, size);
+            let mut local = GizmoMesh::default();
+            modal.constrain(axis, false);
+            modal.draw_constraint(&mut local, size);
+            assert!(!global.vertices.is_empty());
+            assert_eq!(global.vertices.len(), local.vertices.len());
+            assert_eq!(global.vertices[0].color, local.vertices[0].color);
+            assert_ne!(global.vertices[0].position, local.vertices[0].position);
+
+            let mut plane = GizmoMesh::default();
+            modal.constrain(axis, true);
+            modal.draw_constraint(&mut plane, size);
+            assert_eq!(plane.vertices.len(), 2 * global.vertices.len());
+            assert_ne!(
+                plane.vertices[0].color,
+                plane.vertices[global.vertices.len()].color
+            );
+        }
+    }
 
     #[test]
     fn numeric_locks_preserve_author_space_and_invalid_input_cannot_confirm() {

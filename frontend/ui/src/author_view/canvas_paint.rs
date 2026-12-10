@@ -26,6 +26,14 @@ impl AuthorView {
             self.local_dirty = true;
         }
         if self
+            .reorder_drag
+            .as_ref()
+            .is_some_and(|drag| !Self::valid_reorder_drag(&self.state.borrow(), drag))
+        {
+            self.reorder_drag = None;
+            self.local_dirty = true;
+        }
+        if self
             .inline_text_edit
             .as_ref()
             .is_some_and(|edit| !Self::valid_inline_edit(&self.state.borrow(), edit))
@@ -75,6 +83,7 @@ impl AuthorView {
             self.hovered_zoom_button = None;
             self.space_pan_held = false;
             self.pan_drag = None;
+            self.reorder_drag = None;
             self.alt_measure_held = false;
             self.context_menu = None;
             self.inline_text_edit = None;
@@ -203,6 +212,14 @@ impl AuthorView {
             s.set_inspector_draft(&[]);
             self.drag = None;
             self.clear_transient();
+        }
+        if self
+            .reorder_drag
+            .as_ref()
+            .is_some_and(|d| !Self::valid_reorder_drag(&s, d))
+        {
+            self.reorder_drag = None;
+            self.local_dirty = true;
         }
         if self
             .inline_text_edit
@@ -367,6 +384,7 @@ impl AuthorView {
             self.context_menu = None;
             self.space_pan_held = false;
             self.pan_drag = None;
+            self.reorder_drag = None;
             self.alt_measure_held = false;
             self.last_primary_click = None;
             if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
@@ -382,14 +400,20 @@ impl AuthorView {
         }
         if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Design {
             if let UiEventKind::Modifiers(modifiers) = &event.kind {
-                let next_alt = modifiers.alt && self.drag.is_none() && self.pan_drag.is_none();
+                let next_alt = modifiers.alt
+                    && self.drag.is_none()
+                    && self.reorder_drag.is_none()
+                    && self.pan_drag.is_none();
                 if self.alt_measure_held != next_alt {
                     self.alt_measure_held = next_alt;
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
             }
-            if self.drag.is_none() && let Some(pressed) = editor_input::space_key_state(event) {
+            if self.drag.is_none()
+                && self.reorder_drag.is_none()
+                && let Some(pressed) = editor_input::space_key_state(event)
+            {
                 if self.space_pan_held != pressed {
                     self.space_pan_held = pressed;
                     if pressed {
@@ -402,7 +426,10 @@ impl AuthorView {
                 ctx.stop_propagation();
                 return;
             }
-            if self.drag.is_none() && let Some(shortcut) = editor_input::zoom_shortcut(event) {
+            if self.drag.is_none()
+                && self.reorder_drag.is_none()
+                && let Some(shortcut) = editor_input::zoom_shortcut(event)
+            {
                 self.context_menu = None;
                 self.marquee = None;
                 let button = match shortcut {
@@ -485,6 +512,7 @@ impl AuthorView {
                 && !s.read_only
                 && !s.busy
                 && self.drag.is_none()
+                && self.reorder_drag.is_none()
                 && !key_modifiers.control
                 && !key_modifiers.command
                 && !key_modifiers.alt
@@ -560,6 +588,7 @@ impl AuthorView {
                     s.pan_inertia.push(-wheel.delta, 1. / 60.);
                     self.marquee = None;
                     self.context_menu = None;
+                    self.reorder_drag = None;
                     if self.drag.take().is_some() {
                         s.set_inspector_draft(&[]);
                     }
@@ -585,6 +614,7 @@ impl AuthorView {
             let next_alt = pointer.modifiers.alt
                 && s.mode == UiAuthorMode::Design
                 && self.drag.is_none()
+                && self.reorder_drag.is_none()
                 && self.pan_drag.is_none()
                 && !self.space_pan_held;
             if self.alt_measure_held != next_alt {
@@ -629,7 +659,7 @@ impl AuthorView {
                 } else {
                     eui::CursorIcon::Default
                 });
-            } else if self.drag.is_none() {
+            } else if self.drag.is_none() && self.reorder_drag.is_none() {
                 let next_align = point.and_then(|pos| self.hit_alignment_bar(&s, pos));
                 if self.hovered_align_op != next_align {
                     self.hovered_align_op = next_align;
@@ -670,6 +700,7 @@ impl AuthorView {
             self.context_menu = None;
             self.space_pan_held = false;
             self.pan_drag = None;
+            self.reorder_drag = None;
             self.alt_measure_held = false;
             self.last_primary_click = None;
             if self.drag.take().is_some() {
@@ -725,6 +756,7 @@ impl AuthorView {
                     if s.mode == UiAuthorMode::Design {
                         if pointer.button == eui::PointerButton::Secondary {
                             self.marquee = None;
+                            self.reorder_drag = None;
                             self.last_primary_click = None;
                             if self.drag.take().is_some() {
                                 s.set_inspector_draft(&[]);
@@ -770,6 +802,7 @@ impl AuthorView {
                         if self.space_pan_held {
                             self.marquee = None;
                             self.context_menu = None;
+                            self.reorder_drag = None;
                             self.last_primary_click = None;
                             self.pan_drag = Some(pointer.position);
                             s.pan_inertia.cancel();
@@ -869,6 +902,7 @@ impl AuthorView {
                             if let Some((node, text)) = double_click_text_node {
                                 self.marquee = None;
                                 self.drag = None;
+                                self.reorder_drag = None;
                                 self.context_menu = None;
                                 self.alt_measure_held = false;
                                 self.inline_text_edit =
@@ -937,6 +971,49 @@ impl AuthorView {
                                         eui::CursorIcon::Grabbing,
                                         ResizeHandle::cursor_icon,
                                     ));
+                                    ctx.capture_pointer();
+                                } else if no_modifiers
+                                    && s.selected_nodes.len() == 1
+                                    && !resize
+                                    && let Some(doc) = s.document.as_ref()
+                                    && let Some(parent) = doc.parent_of(node)
+                                    && let Some(axis) = Self::linear_reorder_axis(&s, parent)
+                                    && let Some(parent_node) = doc.nodes.get(&parent)
+                                    && parent_node.children.len() >= 2
+                                    && let Some(original_index) = parent_node
+                                        .children
+                                        .iter()
+                                        .position(|link| link.child == node)
+                                {
+                                    let parent_bounds = s
+                                        .preview
+                                        .as_ref()
+                                        .and_then(|p| p.geometry())
+                                        .and_then(|g| g.nodes.get(&parent))
+                                        .map(|n| n.actual_bounds)
+                                        .unwrap_or(bounds);
+                                    self.reorder_drag = Some(LinearReorderDrag {
+                                        node,
+                                        parent,
+                                        axis,
+                                        original_index,
+                                        target_index: original_index,
+                                        revision: s.revision,
+                                        generation,
+                                        view_pan: s.pan,
+                                        view_bounds: s.canvas_bounds,
+                                        view_zoom: s.zoom,
+                                        view_size_mode: s.canvas_size_mode,
+                                        view_interaction_generation: s
+                                            .canvas_interaction_generation,
+                                        start: point,
+                                        current: point,
+                                        bounds,
+                                        parent_bounds,
+                                        indicator_line: None,
+                                        can_drop: false,
+                                        active: false,
+                                    });
                                     ctx.capture_pointer();
                                 }
                             }
@@ -1076,6 +1153,27 @@ impl AuthorView {
                         s.set_inspector_draft(&[]);
                     }
                 }
+            } else if let Some(d) = &mut self.reorder_drag {
+                d.current = point;
+                if !d.active && (point - d.start).length() * s.zoom >= 4.0 {
+                    d.active = true;
+                    self.last_primary_click = None;
+                }
+                if d.active {
+                    if let (Some(doc), Some(geometry)) = (
+                        s.document.as_ref(),
+                        s.preview.as_ref().and_then(|p| p.geometry()),
+                    ) && let Some((target_index, indicator_line, can_drop)) =
+                        Self::compute_linear_reorder_target(
+                            doc, geometry, d.parent, d.node, d.axis, d.original_index, point,
+                        )
+                    {
+                        d.target_index = target_index;
+                        d.indicator_line = indicator_line;
+                        d.can_drop = can_drop;
+                    }
+                    ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                }
             }
         }
         if pointer.phase == editor_input::PointerPhase::End {
@@ -1141,6 +1239,29 @@ impl AuthorView {
                     }
                 } else {
                     s.set_inspector_draft(&[]);
+                }
+                self.hovered_resize_handle = self
+                    .hit_selected_resize_handle(&s, pointer.position)
+                    .map(|(_, _, _, _, handle)| handle);
+                ctx.set_cursor_icon(
+                    self.hovered_resize_handle
+                        .map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon),
+                );
+                ctx.release_pointer();
+            } else if let Some(d) = self.reorder_drag.take() {
+                if d.active {
+                    self.last_primary_click = None;
+                }
+                if d.active
+                    && d.can_drop
+                    && Self::valid_reorder_drag(&s, &d)
+                    && d.target_index != d.original_index
+                {
+                    s.actions.push(UiAuthorAction::Reorder {
+                        node: d.node,
+                        index: d.target_index,
+                        revision: d.revision,
+                    });
                 }
                 self.hovered_resize_handle = self
                     .hit_selected_resize_handle(&s, pointer.position)

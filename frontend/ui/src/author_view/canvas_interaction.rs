@@ -529,6 +529,16 @@ pub(super) fn canvas_ruler_value(value: f32) -> String {
     }
 }
 
+pub(super) fn format_zoom_percentage(factor: f32) -> String {
+    let percentage = if factor.is_finite() {
+        factor * 100.0
+    } else {
+        100.0
+    };
+    let text = format!("{percentage:.1}");
+    format!("{}%", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
 pub(super) fn draw_canvas_ruler_label(r: &mut Renderer, origin: Vec2, value: f32, color: Color32, width: f32) {
     let text = canvas_ruler_value(value);
     let layout = r.layout_text_with_font(&text, 9.0, Vec2::ZERO, None, eui::FontId::default());
@@ -683,6 +693,7 @@ impl AuthorView {
             kind,
             state: state.clone(),
             drag: None,
+            reorder_drag: None,
             marquee: None,
             context_menu: None,
             inline_text_edit: None,
@@ -1131,6 +1142,290 @@ impl AuthorView {
                 .and_then(|p| p.geometry())
                 .is_some_and(|g| g.generation == d.generation)
     }
+    pub(super) fn valid_reorder_drag(s: &State, d: &LinearReorderDrag) -> bool {
+        s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Design
+            && !s.read_only
+            && !s.busy
+            && s.revision == d.revision
+            && s.pan == d.view_pan
+            && s.canvas_bounds == d.view_bounds
+            && s.zoom == d.view_zoom
+            && s.canvas_size_mode == d.view_size_mode
+            && s.canvas_interaction_generation == d.view_interaction_generation
+            && s.selected == Some(d.node)
+            && s.selected_nodes == [d.node]
+            && s.document.as_ref().is_some_and(|doc| {
+                doc.parent_of(d.node) == Some(d.parent)
+                    && doc.nodes.get(&d.parent).is_some_and(|p| {
+                        p.children
+                            .get(d.original_index)
+                            .is_some_and(|link| link.child == d.node)
+                    })
+            })
+            && s.preview
+                .as_ref()
+                .and_then(|p| p.geometry())
+                .is_some_and(|g| g.generation == d.generation)
+    }
+    pub(super) fn linear_reorder_axis(
+        s: &State,
+        parent: UiNodeId,
+    ) -> Option<LinearReorderAxis> {
+        let parent_node = s.document.as_ref()?.nodes.get(&parent)?;
+        match s
+            .registry
+            .layout_descriptor(&parent_node.tag)
+            .map(|d| d.child_slot)?
+        {
+            eui::SlotParentKind::VerticalLinear => Some(LinearReorderAxis::Vertical),
+            eui::SlotParentKind::HorizontalLinear => Some(LinearReorderAxis::Horizontal),
+            _ => None,
+        }
+    }
+    pub(super) fn compute_linear_reorder_target(
+        doc: &LayoutDocument,
+        geometry: &PreviewGeometry,
+        parent: UiNodeId,
+        node: UiNodeId,
+        axis: LinearReorderAxis,
+        original_index: usize,
+        cursor_world: Vec2,
+    ) -> Option<(usize, Option<(Vec2, Vec2)>, bool)> {
+        let children = &doc.nodes.get(&parent)?.children;
+        if children.len() < 2 {
+            return None;
+        }
+        let parent_rect = geometry
+            .nodes
+            .get(&parent)
+            .filter(|n| n.visible)
+            .map(|n| n.actual_bounds)
+            .or_else(|| {
+                let mut acc: Option<Rect> = None;
+                for link in children {
+                    if let Some(b) = geometry
+                        .nodes
+                        .get(&link.child)
+                        .filter(|n| n.visible)
+                        .map(|n| n.actual_bounds)
+                    {
+                        acc = Some(match acc {
+                            Some(r) => Rect::from_min_max(
+                                Vec2::new(r.min.x.min(b.min.x), r.min.y.min(b.min.y)),
+                                Vec2::new(r.max.x.max(b.max.x), r.max.y.max(b.max.y)),
+                            ),
+                            None => b,
+                        });
+                    }
+                }
+                acc
+            })?;
+        const DROP_ZONE_MARGIN: f32 = 28.0;
+        let drop_zone = Rect::from_min_max(
+            parent_rect.min - Vec2::splat(DROP_ZONE_MARGIN),
+            parent_rect.max + Vec2::splat(DROP_ZONE_MARGIN),
+        );
+        let in_drop_zone = cursor_world.x >= drop_zone.min.x
+            && cursor_world.x <= drop_zone.max.x
+            && cursor_world.y >= drop_zone.min.y
+            && cursor_world.y <= drop_zone.max.y;
+        if !in_drop_zone {
+            return Some((original_index, None, false));
+        }
+        let mut visible_others: Vec<(usize, Rect)> = Vec::new();
+        let mut other_idx = 0usize;
+        for link in children {
+            if link.child == node {
+                continue;
+            }
+            if let Some(n) = geometry.nodes.get(&link.child).filter(|n| n.visible) {
+                visible_others.push((other_idx, n.actual_bounds));
+            }
+            other_idx += 1;
+        }
+        let cursor = match axis {
+            LinearReorderAxis::Vertical => cursor_world.y,
+            LinearReorderAxis::Horizontal => cursor_world.x,
+        };
+        let main_mid = |r: Rect| match axis {
+            LinearReorderAxis::Vertical => (r.min.y + r.max.y) * 0.5,
+            LinearReorderAxis::Horizontal => (r.min.x + r.max.x) * 0.5,
+        };
+        let target_index = visible_others
+            .iter()
+            .find(|(_, rect)| main_mid(*rect) > cursor)
+            .map(|(idx, _)| *idx)
+            .unwrap_or(children.len() - 1);
+        let can_drop = target_index != original_index;
+        if !can_drop {
+            return Some((target_index, None, false));
+        }
+        let before_rect = visible_others
+            .iter()
+            .rev()
+            .find(|(idx, _)| *idx < target_index)
+            .map(|(_, r)| *r);
+        let after_rect = visible_others
+            .iter()
+            .find(|(idx, _)| *idx >= target_index)
+            .map(|(_, r)| *r);
+        let line_pos = match (before_rect, after_rect) {
+            (Some(b), Some(a)) => match axis {
+                LinearReorderAxis::Vertical => Some((b.max.y + a.min.y) * 0.5),
+                LinearReorderAxis::Horizontal => Some((b.max.x + a.min.x) * 0.5),
+            },
+            (None, Some(a)) => match axis {
+                LinearReorderAxis::Vertical => Some((a.min.y - 2.0).max(parent_rect.min.y)),
+                LinearReorderAxis::Horizontal => Some((a.min.x - 2.0).max(parent_rect.min.x)),
+            },
+            (Some(b), None) => match axis {
+                LinearReorderAxis::Vertical => Some((b.max.y + 2.0).min(parent_rect.max.y)),
+                LinearReorderAxis::Horizontal => Some((b.max.x + 2.0).min(parent_rect.max.x)),
+            },
+            (None, None) => None,
+        };
+        let indicator_line = line_pos.map(|pos| match axis {
+            LinearReorderAxis::Vertical => {
+                let inset = if parent_rect.width() > 8.0 { 2.0 } else { 0.0 };
+                (
+                    Vec2::new(parent_rect.min.x + inset, pos),
+                    Vec2::new(parent_rect.max.x - inset, pos),
+                )
+            }
+            LinearReorderAxis::Horizontal => {
+                let inset = if parent_rect.height() > 8.0 { 2.0 } else { 0.0 };
+                (
+                    Vec2::new(pos, parent_rect.min.y + inset),
+                    Vec2::new(pos, parent_rect.max.y - inset),
+                )
+            }
+        });
+        Some((target_index, indicator_line, true))
+    }
+    pub(super) fn render_linear_reorder_overlay(
+        &self,
+        r: &mut Renderer,
+        s: &State,
+        p: &LayoutPreview,
+        g: &PreviewGeometry,
+    ) {
+        let Some(drag) = self.reorder_drag.as_ref().filter(|d| d.active) else {
+            return;
+        };
+        let viewport = self.bounds;
+        let content_clip = Rect::from_min_max(
+            viewport.min + canvas_ruler_offset(s.mode),
+            viewport.max,
+        );
+        let to_screen = |pt: Vec2| viewport.min + s.pan + pt * s.zoom;
+        let accent = Color32::from_rgb(86, 157, 255);
+        r.push_clip(content_clip);
+
+        // 1. 原位置遮罩与虚线占位框：可落入新位置时虚框消失，否则保留虚框占位
+        let orig_screen = Rect::from_min_max(to_screen(drag.bounds.min), to_screen(drag.bounds.max));
+        if !drag.can_drop {
+            r.draw_rect(
+                orig_screen,
+                Some(Color32::from_rgb(28, 30, 35).with_alpha(235)),
+                None,
+            );
+            Self::draw_dashed_rect(r, orig_screen, accent.with_alpha(195));
+        } else {
+            r.draw_rect(
+                orig_screen,
+                Some(Color32::from_rgb(28, 30, 35).with_alpha(180)),
+                None,
+            );
+        }
+
+        // 2. 跟随鼠标自由移动的控件视觉副本
+        let world_delta = drag.current - drag.start;
+        let floating_world = Rect::from_min_max(
+            drag.bounds.min + world_delta,
+            drag.bounds.max + world_delta,
+        );
+        let floating_screen =
+            Rect::from_min_max(to_screen(floating_world.min), to_screen(floating_world.max));
+        r.draw_rect(
+            Rect::from_min_max(
+                floating_screen.min + Vec2::new(3.0, 5.0),
+                floating_screen.max + Vec2::new(3.0, 5.0),
+            ),
+            Some(Color32::from_rgb(0, 0, 0).with_alpha(88)),
+            None,
+        );
+        if let Some(node_geo) = g.nodes.get(&drag.node) {
+            let _ = r.render_scaled_translated_clipped(
+                content_clip,
+                viewport.min + s.pan + world_delta * s.zoom,
+                s.zoom,
+                |r| {
+                    let _ = p.scene().with_widget(node_geo.widget, |w| r.render_widget(w));
+                },
+            );
+        }
+        r.draw_rect(
+            floating_screen,
+            None,
+            Some(StrokeStyle::new(accent.with_alpha(230), 1.5)),
+        );
+
+        // 3. 处于有效新位置时绘制高亮插入指示线与位置提示胶囊
+        if drag.can_drop
+            && let Some((line_start, line_end)) = drag.indicator_line
+        {
+            let s0 = to_screen(line_start);
+            let s1 = to_screen(line_end);
+            r.draw_polyline_aa(&[s0, s1], StrokeStyle::new(accent, 2.5));
+            let cap_half = Vec2::splat(3.0);
+            r.draw_rect(
+                Rect::from_min_max(s0 - cap_half, s0 + cap_half),
+                Some(accent),
+                None,
+            );
+            r.draw_rect(
+                Rect::from_min_max(s1 - cap_half, s1 + cap_half),
+                Some(accent),
+                None,
+            );
+            let label = format!("#{} → #{}", drag.original_index + 1, drag.target_index + 1);
+            let layout = r.layout_text_with_font(
+                &label,
+                11.0,
+                Vec2::ZERO,
+                None,
+                eui::FontId::default(),
+            );
+            let pill_w = layout.bounds.width().max(44.0) + 12.0;
+            let pill_h = 20.0;
+            let mut pill_min = Vec2::new(
+                (floating_screen.min.x + floating_screen.max.x - pill_w) * 0.5,
+                floating_screen.max.y + 8.0,
+            );
+            if pill_min.y + pill_h > content_clip.max.y - 4.0 {
+                pill_min.y = (floating_screen.min.y - pill_h - 8.0).max(content_clip.min.y + 4.0);
+            }
+            pill_min.x = pill_min.x.clamp(
+                content_clip.min.x + 4.0,
+                (content_clip.max.x - pill_w - 4.0).max(content_clip.min.x + 4.0),
+            );
+            let pill = Rect::from_min_max(pill_min, pill_min + Vec2::new(pill_w, pill_h));
+            r.draw_rect(
+                pill,
+                Some(Color32::from_rgb(24, 29, 38).with_alpha(238)),
+                Some(StrokeStyle::new(accent.with_alpha(220), 1.0)),
+            );
+            r.draw_text(
+                pill.min + Vec2::new(6.0, 4.0),
+                &label,
+                Color32::from_rgb(235, 240, 248),
+                11.0,
+                None,
+            );
+        }
+        r.pop_clip();
+    }
     pub(super) fn clear_transient(&mut self) {
         self.transient = None;
         self.transient_revision = None;
@@ -1148,6 +1443,7 @@ impl AuthorView {
             || s.read_only
             || s.busy
             || self.drag.is_some()
+            || self.reorder_drag.is_some()
             || self.marquee.as_ref().is_some_and(|m| m.active)
         {
             return None;
@@ -1345,7 +1641,7 @@ impl AuthorView {
         let gap = 2.0;
         let sep_w = 7.0;
         let minus_w = 24.0;
-        let pct_w = 46.0;
+        let pct_w = 50.0;
         let plus_w = 24.0;
         let fit_w = 36.0;
         let total_w = pad_x * 2.0 + minus_w + gap + pct_w + gap + plus_w + sep_w + fit_w;
@@ -1429,7 +1725,7 @@ impl AuthorView {
             )),
         );
         let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(160);
-        let pct_label = format!("{}%", (s.zoom * 100.0).round() as i32);
+        let pct_label = format_zoom_percentage(s.zoom);
         for (button, rect) in buttons {
             if button == ZoomBarButton::FitCanvas {
                 let sep_x = rect.min.x - 4.0;
@@ -1495,6 +1791,7 @@ impl AuthorView {
             || s.surface != UiAuthorSurface::Layout
             || s.mode != UiAuthorMode::Design
             || self.drag.is_some()
+            || self.reorder_drag.is_some()
             || self.pan_drag.is_some()
             || self.context_menu.is_some()
             || self.marquee.as_ref().is_some_and(|m| m.active)

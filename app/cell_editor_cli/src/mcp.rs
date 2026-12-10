@@ -746,6 +746,7 @@ impl McpBackend for LocalProjectMcpBackend {
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError> {
+        let arguments = cell_editor_host::automation::mcp::normalize_mcp_json_keys(arguments);
         let obj = arguments.as_object().ok_or_else(|| {
             McpToolCallError::new("invalid_request", "tool arguments must be a JSON object")
         })?;

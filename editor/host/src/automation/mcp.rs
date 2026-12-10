@@ -330,9 +330,35 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         None => error,
     })
 }
+/// Some LLM MCP tool-call bridges wrap JSON object keys containing dots (e.g. `ui.name`)
+/// in literal double quotes (`"\"ui.name\""`). Strip matching outer double quotes on object
+/// keys recursively when the unquoted key is non-empty and contains a dot.
+pub fn normalize_mcp_json_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut normalized = serde_json::Map::with_capacity(map.len());
+            for (key, val) in map {
+                let clean_key = key
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .filter(|s| !s.is_empty() && s.contains('.'))
+                    .map(str::to_owned)
+                    .unwrap_or(key);
+                normalized.insert(clean_key, normalize_mcp_json_keys(val));
+            }
+            Value::Object(normalized)
+        }
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(normalize_mcp_json_keys).collect())
+        }
+        other => other,
+    }
+}
+
 /// Convert one declared MCP/CLI tool name and JSON arguments object into a typed `Request`.
 /// Shared by both MCP stdio (`call_inner`) and `cell_editor_bridge` CLI so routing never drifts.
 pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
+    let args = normalize_mcp_json_keys(args);
     if !args.is_object() {
         return Err(BridgeError::new(
             "invalid_request",
@@ -911,6 +937,24 @@ mod tests {
     #[test]
     fn over_budget_stdio_rejected() {
         assert!(bounded_line(&mut &vec![b'a'; MAX_MESSAGE_BYTES + 1][..]).is_err());
+    }
+
+    #[test]
+    fn normalize_mcp_json_keys_strips_outer_quotes_on_dotted_keys() {
+        let input = json!({
+            "arguments": {
+                "\"ui.name\"": {"kind": "text", "value": "login_card"},
+                "\"ui.widget_kind\"": {"kind": "text", "value": "BorderBeam"},
+                "plain": [{"\"ui.slot\"": {"kind": "object", "value": {"\"ui.kind\"": {"kind": "text", "value": "overlay"}}}}]
+            }
+        });
+        let normalized = normalize_mcp_json_keys(input);
+        assert_eq!(normalized["arguments"]["ui.name"]["value"], "login_card");
+        assert_eq!(normalized["arguments"]["ui.widget_kind"]["value"], "BorderBeam");
+        assert_eq!(
+            normalized["arguments"]["plain"][0]["ui.slot"]["value"]["ui.kind"]["value"],
+            "overlay"
+        );
     }
 }
 

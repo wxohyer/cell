@@ -261,3 +261,61 @@ fn cusp_between_path_lut_samples_is_rejected() {
     a.paths[0].segments[0] = [[0., 0., 0.], [1., 0., 0.], [-1., 0., 0.], [0., 0., 0.]];
     assert!(a.compile().is_err());
 }
+
+#[test]
+fn sample_particle_effects_validate_and_evaluate() {
+    let samples: &[(&str, &[u8], f64)] = &[
+        (
+            "01_fountain",
+            include_bytes!("../../../examples/particles/01_fountain.celleffect"),
+            120.0,
+        ),
+        (
+            "02_sparks_burst",
+            include_bytes!("../../../examples/particles/02_sparks_burst.celleffect"),
+            100.0,
+        ),
+        (
+            "03_magic_orbit",
+            include_bytes!("../../../examples/particles/03_magic_orbit.celleffect"),
+            120.0,
+        ),
+        (
+            "04_rising_smoke",
+            include_bytes!("../../../examples/particles/04_rising_smoke.celleffect"),
+            180.0,
+        ),
+        (
+            "05_snowfall",
+            include_bytes!("../../../examples/particles/05_snowfall.celleffect"),
+            180.0,
+        ),
+        (
+            "06_fireworks",
+            include_bytes!("../../../examples/particles/06_fireworks.celleffect"),
+            120.0,
+        ),
+    ];
+    for (name, bytes, tick) in samples {
+        let doc = AssetDocument::decode(bytes)
+            .unwrap_or_else(|e| panic!("sample {name} failed decode: {e:?}"));
+        let AssetData::Effect(effect) = doc.data else {
+            panic!("sample {name} is not an Effect");
+        };
+        assert!(
+            effect.fire.is_none(),
+            "sample {name} must not set live fire config"
+        );
+        effect
+            .validate_committed()
+            .unwrap_or_else(|e| panic!("sample {name} failed validate_committed: {e:?}"));
+        let program = effect
+            .compile()
+            .unwrap_or_else(|e| panic!("sample {name} failed compile: {e:?}"));
+        let frame = sample(&program, *tick);
+        assert!(
+            !frame.particles.is_empty(),
+            "sample {name} produced 0 particles at tick {tick}"
+        );
+    }
+}

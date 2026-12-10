@@ -1,19 +1,10 @@
 //! Workbench adapter over the selected document's real Project authority.
 //! Directory metadata and Saved raw-role inventories are disposable read projections.
 use super::*;
-use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
-    AuthorizedAssetEntry, ProjectAuthorDocument, ProjectAuthorDocumentRequest,
-    ProjectCommandResult, ProjectDocumentBaseline, ProjectDocumentBytes, ProjectDocumentList,
-    ProjectDocumentProjectHandle, ProjectDocumentSessionPort, ProjectDocumentSnapshot,
-    ProjectDocumentSource, ProjectDomainAdapter, ProjectDomainProjectedView,
-    ProjectDomainProjection, ProjectDomainQuery, ProjectDomainView, ProjectEditCursor,
-    ProjectEntrypointQuery, ProjectEntrypointView, ProjectHistoryState, ProjectPreparedCommand,
-    ProjectRevision, ProjectSessionAdapterPort, ProjectSessionCommandPort,
-    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort,
+    ProjectDocumentBaseline, ProjectDocumentBytes, ProjectDocumentSessionPort,
+    ProjectDocumentSnapshot, ProjectDocumentSource, ProjectEditCursor, ProjectHistoryState,
 };
-use db::{AssetPath, AssetRecord, ProjectManifest, ResourceCatalog};
-use std::{path::PathBuf, sync::Mutex};
 use ui_editor::layout_document::LayoutDocument;
 
 pub(super) struct PendingDocumentHistory {
@@ -326,11 +317,8 @@ pub(super) fn scene_projection(
 }
 
 pub(super) use cell_editor_host::document_port::{
-    DirectoryBasis, DirectoryCache, DirectoryPage, DirectoryRecords, SelectedDocumentPort,
-    directory_basis, preview_directory, read_directory_page,
-};
-pub(crate) use cell_editor_host::document_port::{
-    mount_headless_document_port, mount_selected_document_port,
+    DirectoryBasis, DirectoryCache, DirectoryPage, SelectedDocumentPort, directory_basis,
+    read_directory_page,
 };
 
 pub(super) fn into_open_event(

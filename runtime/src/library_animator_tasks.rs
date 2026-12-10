@@ -2,7 +2,6 @@
 //! short borrowed object proof from the current registry/plan at a safe point.
 use crate::*;
 use blueprint::*;
-use blueprint_definition::function_library::{HostContextObjectKind, HostContextSpec};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -42,7 +41,6 @@ impl AnimatorTasks {
             .retain(|_, v| !ids.contains(&v.scope.owner.owner));
     }
 }
-pub(crate) struct AnimatorTaskCapture(Identity);
 /// No constructor, Clone, serde, handles or writable identity fields.
 pub struct LibraryAnimatorTaskPermit {
     ticket: HostTaskHandle,
@@ -63,14 +61,6 @@ fn protocol(message: &'static str) -> LibraryCallError {
         message,
     )
 }
-fn allowed(binding: &CompiledLibraryCall) -> bool {
-    let _ = (
-        binding,
-        HostContextObjectKind::Animator,
-        HostContextSpec::UiPublicPropertyNumber,
-    );
-    false
-}
 fn same_plan(a: &InstanceBindingPlan, b: &InstanceBindingPlan) -> bool {
     a.binding_owner == b.binding_owner
         && a.endpoint_source == b.endpoint_source
@@ -81,75 +71,6 @@ fn same_plan(a: &InstanceBindingPlan, b: &InstanceBindingPlan) -> bool {
         && a.imports == b.imports
 }
 impl RunSession {
-    pub(crate) fn prepare_animator_task_capture(
-        &mut self,
-        scope: &InvocationScope,
-        call: &EffectCallId,
-        binding: &CompiledLibraryCall,
-    ) -> Result<AnimatorTaskCapture, LibraryCallError> {
-        if !allowed(binding)
-            || call.node.len() > 1024
-            || self.library_animator_tasks.records.len() >= self.limits.tasks
-        {
-            return Err(protocol("Animator Task metadata/capacity differs"));
-        }
-        // Validate short proof before allocating. Reserve copied plan+metadata before
-        // Clone; only identities survive the callback, never a borrowed object view.
-        let context = self.library_object_context(scope, call, binding)?;
-        let binding_id = context.binding_id();
-        let object = context.object();
-        let source = context.source();
-        let instance = self
-            .instance(scope.instance)
-            .map_err(|_| protocol("Animator instance retired"))?;
-        let copy_bytes = instance
-            .plan_bytes
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(1024 + call.node.len()))
-            .ok_or_else(|| crate::library_object_context::context_budget())?;
-        let credit = Arc::new(
-            self.reserve_bytes_copy(scope.owner, copy_bytes)
-                .map_err(|_| crate::library_object_context::context_budget())?,
-        );
-        let instance = self
-            .instance(scope.instance)
-            .map_err(|_| protocol("Animator instance retired"))?;
-        let plan = instance
-            .binding_plan
-            .as_ref()
-            .ok_or_else(|| protocol("Animator plan absent"))?
-            .clone();
-        Ok(AnimatorTaskCapture(Identity {
-            scope: *scope,
-            call: Arc::new(call.clone()),
-            binding: binding as *const _ as usize,
-            program: instance.program.clone(),
-            plan,
-            binding_id,
-            object,
-            source,
-            issued: false,
-            attempted: false,
-            succeeded: false,
-            credit,
-        }))
-    }
-    pub(crate) fn capture_animator_task(
-        &mut self,
-        ticket: HostTaskHandle,
-        capture: AnimatorTaskCapture,
-    ) -> Result<(), LibraryCallError> {
-        if ticket.instance != capture.0.scope.instance
-            || self.scheduler.host_tickets.contains_key(&ticket)
-            || self.library_animator_tasks.records.contains_key(&ticket)
-        {
-            return Err(protocol("Animator Task reused/foreign ticket"));
-        }
-        self.library_animator_tasks
-            .records
-            .insert(ticket, capture.0);
-        Ok(())
-    }
     fn animator_task_identity(
         &self,
         ticket: HostTaskHandle,

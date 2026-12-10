@@ -2,7 +2,7 @@
 
 use eui_components::{ViewportDirection, ViewportIntent, ViewportNavigationAction};
 use math::Vec2;
-use render::three_d::{CameraProjection, OrbitCamera, StandardView, StaticRenderError};
+use render::three_d::{OrbitCamera, StandardView, StaticRenderError};
 
 const ORBIT_RADIANS_PER_PIXEL: f32 = 0.008;
 
@@ -65,6 +65,7 @@ pub fn apply_navigation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use render::three_d::CameraProjection;
 
     #[test]
     fn standard_views_share_zoom_direction_and_preserve_projection_when_flipped() {

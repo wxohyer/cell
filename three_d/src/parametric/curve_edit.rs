@@ -55,12 +55,10 @@ fn rotate_around_axis(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
 }
 
 /// Blender `BKE_nurb_knot_calc_u`: deterministically computes expanded control points,
-/// weights, tilts, radii, degree, and knot vector from a NURBS spline's flags.
+/// weights, degree, and knot vector from a NURBS spline's flags.
 pub struct NurbsEvalData {
     pub positions: Vec<[f64; 3]>,
     pub weights: Vec<f64>,
-    pub tilts: Vec<f64>,
-    pub radii: Vec<f64>,
     pub degree: usize,
     pub knots: Vec<f64>,
 }
@@ -75,8 +73,6 @@ pub fn compute_nurbs_eval_data(spline: &Spline) -> Result<NurbsEvalData, Paramet
 
     let mut positions = Vec::new();
     let mut weights = Vec::new();
-    let mut tilts = Vec::new();
-    let mut radii = Vec::new();
     let knots: Vec<f64>;
 
     if spline.use_cyclic_u {
@@ -85,14 +81,10 @@ pub fn compute_nurbs_eval_data(spline: &Spline) -> Result<NurbsEvalData, Paramet
             for p in &spline.points {
                 positions.push(p.xyz());
                 weights.push(p.co[3]);
-                tilts.push(p.tilt);
-                radii.push(p.radius);
             }
             let first = &spline.points[0];
             positions.push(first.xyz());
             weights.push(first.co[3]);
-            tilts.push(first.tilt);
-            radii.push(first.radius);
             let arcs = n / 2;
             let mut k = Vec::with_capacity(positions.len() + degree + 1);
             k.extend([0.0, 0.0, 0.0]);
@@ -109,14 +101,10 @@ pub fn compute_nurbs_eval_data(spline: &Spline) -> Result<NurbsEvalData, Paramet
             for p in &spline.points {
                 positions.push(p.xyz());
                 weights.push(p.co[3]);
-                tilts.push(p.tilt);
-                radii.push(p.radius);
             }
             for p in spline.points.iter().take(degree) {
                 positions.push(p.xyz());
                 weights.push(p.co[3]);
-                tilts.push(p.tilt);
-                radii.push(p.radius);
             }
             let knot_count = positions.len() + degree + 1;
             knots = (0..knot_count).map(|i| i as f64).collect();
@@ -125,8 +113,6 @@ pub fn compute_nurbs_eval_data(spline: &Spline) -> Result<NurbsEvalData, Paramet
         for p in &spline.points {
             positions.push(p.xyz());
             weights.push(p.co[3]);
-            tilts.push(p.tilt);
-            radii.push(p.radius);
         }
         if spline.use_bezier_u && (n - 1).is_multiple_of(degree) {
             // Piecewise Bézier clamped knots.
@@ -159,8 +145,6 @@ pub fn compute_nurbs_eval_data(spline: &Spline) -> Result<NurbsEvalData, Paramet
     Ok(NurbsEvalData {
         positions,
         weights,
-        tilts,
-        radii,
         degree,
         knots,
     })

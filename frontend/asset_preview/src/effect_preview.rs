@@ -3,7 +3,9 @@ use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
 use crate::particle_editor::{
     ParticleSelection, ParticleTransformTarget, ParticleVisibilityFilter, build_particle_guides,
 };
-use cell_3d::{asset::*, effects::*, projection::WorldBounds, runtime::TimeSample};
+#[cfg(test)]
+use cell_3d::asset::*;
+use cell_3d::{effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{build_render_resources, program_bounds, resolve};
 use eui_winit::UiGpuFrame;

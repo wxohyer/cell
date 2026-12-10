@@ -51,7 +51,6 @@ pub use cell_editor_host::headless;
 pub mod headless_runtime;
 mod library_diagnostics;
 pub mod material_draft_input;
-pub(crate) use cell_editor_host::native_file_delivery;
 mod output_service;
 mod player_function_helper;
 mod player_input;

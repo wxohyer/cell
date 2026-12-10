@@ -112,6 +112,7 @@ impl RunBudget {
         self.inner.retained.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
     pub fn remaining_bytes_processing(&self) -> usize {
         self.inner.logical.load(Ordering::Relaxed)
     }
@@ -128,6 +129,7 @@ impl RunBudget {
     pub fn cancel(&self) {
         self.inner.cancelled.store(true, Ordering::Relaxed);
     }
+    #[cfg(test)]
     pub fn remaining_sync_initialization(&self) -> usize {
         self.inner.initialization.load(Ordering::Relaxed)
     }

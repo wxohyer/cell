@@ -252,13 +252,6 @@ impl BoundCapture {
     ) -> ProjectPerformanceSpan {
         self.0.span(stage, command)
     }
-    pub fn point(
-        &self,
-        stage: Stage,
-        command: Option<cell_project::ProjectCommandId>,
-    ) -> ProjectPerformanceSpan {
-        self.0.point(stage, command)
-    }
 }
 
 /// Replaces the GUI observation session. Existing author work is never cancelled.

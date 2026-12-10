@@ -1,12 +1,14 @@
 //! 独立粒子资源编辑浏览器模块（归类在 `asset_preview` / AssetView 体系中）。
 //! 与实时烟火编辑器（`fire_editor`）完全解耦，专注解析型粒子发射器、路径、锚点、表面与体积层。
 
+pub mod curve_panel;
 pub mod curve_preview;
 pub mod guides;
 pub mod hierarchy;
 pub mod inspector;
 pub mod timeline;
 
+pub use curve_panel::{ParticleCurveAction, ParticleCurvePanel};
 pub use curve_preview::{ColorRampWidget, SizeCurveWidget};
 pub use guides::build_particle_guides;
 pub use hierarchy::{
@@ -198,10 +200,8 @@ mod tests {
         );
 
         // Apply emits one command with updated emitter fields
-        let apply_btn = inspector.apply_button();
-        let Some(EffectAuthorDecision::Apply(req)) =
-            inspector.action(&mut ui, &UiAction::new(apply_btn, UiActionKind::Activated))
-        else {
+        assert!(inspector.can_apply());
+        let Some(EffectAuthorDecision::Apply(req)) = inspector.apply(&mut ui) else {
             panic!("expected Apply decision");
         };
         assert_eq!(req.definition.emitters[0].rate_per_second, 180);
@@ -241,8 +241,8 @@ mod tests {
             &UiAction::new(rate_id, UiActionKind::EditConfirmed)
                 .with_value(UiActionValue::Number(240.)),
         );
-        let cancel_btn = inspector.cancel_button();
-        inspector.action(&mut ui, &UiAction::new(cancel_btn, UiActionKind::Activated));
+        assert!(inspector.can_cancel());
+        assert!(inspector.cancel(&mut ui));
         assert_eq!(
             inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
             80
@@ -463,6 +463,17 @@ mod tests {
     #[test]
     fn curve_keyframes_add_edit_u_and_endpoint_protection() {
         let (mut ui, mut inspector, author, lease) = inspector_fixture();
+        let (curve_root, mut curve_panel) = ParticleCurvePanel::new();
+        let mount = ui.output().id("mount").unwrap();
+        ui.runtime_mut().scene_mut().with_widget_mut(mount, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::DockPanel>()
+                .unwrap()
+                .set_bottom(eui::DockItem::with_widget(
+                    curve_root,
+                    eui::DockSize::Pixels(220.),
+                ));
+        });
         inspector.sync(
             &mut ui,
             Some(EffectAuthorFrame {
@@ -477,36 +488,62 @@ mod tests {
                 error: None,
             }),
         );
+        let sync_curves = |ui: &mut DeclarativeUi, inspector: &ParticleInspector, curve_panel: &mut ParticleCurvePanel| {
+            curve_panel.sync(
+                ui.runtime_mut().scene_mut(),
+                inspector.draft(),
+                inspector.selected(),
+                inspector.size_key_index(),
+                inspector.color_key_index(),
+                inspector.is_writable(),
+            );
+        };
+        sync_curves(&mut ui, &inspector, &mut curve_panel);
 
         // Endpoint u=0 cannot be removed
-        let size_rm = inspector.size_key_remove_button();
-        inspector.action(&mut ui, &UiAction::new(size_rm, UiActionKind::Activated));
+        let size_rm = curve_panel.size_key_remove_button();
+        if let Some(act) = curve_panel.action(&UiAction::new(size_rm, UiActionKind::Activated)) {
+            inspector.apply_curve_action(&mut ui, act);
+        }
         assert_eq!(inspector.draft().unwrap().emitters[0].size_over_life.len(), 2);
 
         // Add an interior size keyframe at u=0.5, move it to u=0.35, then remove it
-        let size_add = inspector.size_key_add_button();
-        inspector.action(&mut ui, &UiAction::new(size_add, UiActionKind::Activated));
+        let size_add = curve_panel.size_key_add_button();
+        let act = curve_panel
+            .action(&UiAction::new(size_add, UiActionKind::Activated))
+            .unwrap();
+        inspector.apply_curve_action(&mut ui, act);
+        sync_curves(&mut ui, &inspector, &mut curve_panel);
         assert_eq!(inspector.draft().unwrap().emitters[0].size_over_life.len(), 3);
-        let size_u = inspector.number_widget(NumField::SizeKeyU);
-        inspector.action(&mut ui, &UiAction::new(size_u, UiActionKind::EditStarted));
-        inspector.action(
-            &mut ui,
-            &UiAction::new(size_u, UiActionKind::EditConfirmed)
-                .with_value(UiActionValue::Number(0.35)),
-        );
+
+        let size_u = curve_panel.size_key_u_widget();
+        curve_panel.action(&UiAction::new(size_u, UiActionKind::EditStarted));
+        let act = curve_panel
+            .action(
+                &UiAction::new(size_u, UiActionKind::EditConfirmed)
+                    .with_value(UiActionValue::Number(0.35)),
+            )
+            .unwrap();
+        inspector.apply_curve_action(&mut ui, act);
         assert!(
             (inspector.draft().unwrap().emitters[0].size_over_life[1].u - 0.35).abs() < 1e-9
         );
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
 
         // Add an interior color keyframe too
-        let color_add = inspector.color_key_add_button();
-        inspector.action(&mut ui, &UiAction::new(color_add, UiActionKind::Activated));
+        let color_add = curve_panel.color_key_add_button();
+        let act = curve_panel
+            .action(&UiAction::new(color_add, UiActionKind::Activated))
+            .unwrap();
+        inspector.apply_curve_action(&mut ui, act);
         assert_eq!(inspector.draft().unwrap().emitters[0].color_over_life.len(), 3);
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
 
         // Remove the interior size keyframe
-        inspector.action(&mut ui, &UiAction::new(size_rm, UiActionKind::Activated));
+        let act = curve_panel
+            .action(&UiAction::new(size_rm, UiActionKind::Activated))
+            .unwrap();
+        inspector.apply_curve_action(&mut ui, act);
         assert_eq!(inspector.draft().unwrap().emitters[0].size_over_life.len(), 2);
     }
 
@@ -546,6 +583,17 @@ mod tests {
     #[test]
     fn curve_preview_widgets_sync_and_select_keyframes() {
         let (mut ui, mut inspector, author, lease) = inspector_fixture();
+        let (curve_root, mut curve_panel) = ParticleCurvePanel::new();
+        let mount = ui.output().id("mount").unwrap();
+        ui.runtime_mut().scene_mut().with_widget_mut(mount, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::DockPanel>()
+                .unwrap()
+                .set_bottom(eui::DockItem::with_widget(
+                    curve_root,
+                    eui::DockSize::Pixels(220.),
+                ));
+        });
         inspector.sync(
             &mut ui,
             Some(EffectAuthorFrame {
@@ -560,15 +608,33 @@ mod tests {
                 error: None,
             }),
         );
+        curve_panel.sync(
+            ui.runtime_mut().scene_mut(),
+            inspector.draft(),
+            inspector.selected(),
+            inspector.size_key_index(),
+            inspector.color_key_index(),
+            inspector.is_writable(),
+        );
 
         // Click keyframe 1 (u=1.0, value=0.05) in SizeCurveWidget
-        let size_curve_id = inspector.size_curve_preview_widget();
-        inspector.action(
-            &mut ui,
-            &UiAction::new(size_curve_id, UiActionKind::SelectionChanged)
-                .with_value(UiActionValue::Selection { index: 1, key: None }),
+        let size_curve_id = curve_panel.size_curve_preview_widget();
+        let act = curve_panel
+            .action(
+                &UiAction::new(size_curve_id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Selection { index: 1, key: None }),
+            )
+            .unwrap();
+        inspector.apply_curve_action(&mut ui, act);
+        curve_panel.sync(
+            ui.runtime_mut().scene_mut(),
+            inspector.draft(),
+            inspector.selected(),
+            inspector.size_key_index(),
+            inspector.color_key_index(),
+            inspector.is_writable(),
         );
-        let size_val_id = inspector.number_widget(NumField::SizeKeyVal);
+        let size_val_id = curve_panel.size_key_val_widget();
         let size_val = ui
             .runtime()
             .scene()
@@ -579,13 +645,23 @@ mod tests {
         assert!((size_val - 0.05).abs() < 1e-6);
 
         // Click keyframe 1 (u=1.0, rgba=[0.5, 0.1, 0.0, 0.0]) in ColorRampWidget
-        let color_ramp_id = inspector.color_ramp_preview_widget();
-        inspector.action(
-            &mut ui,
-            &UiAction::new(color_ramp_id, UiActionKind::SelectionChanged)
-                .with_value(UiActionValue::Selection { index: 1, key: None }),
+        let color_ramp_id = curve_panel.color_ramp_preview_widget();
+        let act = curve_panel
+            .action(
+                &UiAction::new(color_ramp_id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Selection { index: 1, key: None }),
+            )
+            .unwrap();
+        inspector.apply_curve_action(&mut ui, act);
+        curve_panel.sync(
+            ui.runtime_mut().scene_mut(),
+            inspector.draft(),
+            inspector.selected(),
+            inspector.size_key_index(),
+            inspector.color_key_index(),
+            inspector.is_writable(),
         );
-        let color_r_id = inspector.number_widget(NumField::ColorR);
+        let color_r_id = curve_panel.color_r_widget();
         let color_r = ui
             .runtime()
             .scene()

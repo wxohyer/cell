@@ -73,6 +73,19 @@ pub(crate) enum PrimaryAction {
     SceneRun,
     ScenePause,
     SceneStop,
+    ParticlePlayPause,
+    ParticleStop,
+    ParticlePrevFrame,
+    ParticleNextFrame,
+    ParticleLoop,
+    ParticleApply,
+    ParticleUndo,
+    ParticleRedo,
+    ParticleCancelDraft,
+    ParticleGuides,
+    ParticleGround,
+    ParticleWhiteBg,
+    ParticleFitView,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

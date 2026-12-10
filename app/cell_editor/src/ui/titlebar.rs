@@ -606,6 +606,154 @@ impl CellEditor {
                     actions,
                 )
             }
+            EditorKind::Effect => {
+                let effect = self.editor_documents.active_effect()?;
+                if !effect.is_particle_mode() {
+                    return None;
+                }
+                let tb = effect.particle_toolbar_state();
+                let (can_apply, can_undo, can_redo, can_cancel, diff_summary) =
+                    self.particle_workbench.titlebar_inspector_state();
+                let item = |kind, label: &str, icon, enabled, selected, icon_only, group| {
+                    let mut a = action(kind, label, icon, enabled, selected);
+                    a.icon_only = icon_only;
+                    a.group = group;
+                    a
+                };
+                let mut status = effect.particle_status_summary();
+                if let Some(diff) = diff_summary
+                    && diff != "无变更"
+                {
+                    status = format!("{status} · {diff}");
+                }
+                (
+                    "cell/resources/mesh-box",
+                    status,
+                    vec![
+                        item(
+                            PrimaryAction::ParticlePlayPause,
+                            if tb.playing { "暂停" } else { "播放" },
+                            if tb.playing {
+                                "cell/actions/pause"
+                            } else {
+                                "cell/actions/play"
+                            },
+                            visible && tb.ready,
+                            tb.playing,
+                            false,
+                            ToolbarGroup::Runtime,
+                        ),
+                        item(
+                            PrimaryAction::ParticleStop,
+                            "停止重置",
+                            "cell/actions/stop",
+                            visible && tb.ready,
+                            false,
+                            true,
+                            ToolbarGroup::Runtime,
+                        ),
+                        item(
+                            PrimaryAction::ParticlePrevFrame,
+                            "前一帧",
+                            "cell/navigation/back",
+                            visible && tb.ready,
+                            false,
+                            true,
+                            ToolbarGroup::Runtime,
+                        ),
+                        item(
+                            PrimaryAction::ParticleNextFrame,
+                            "后一帧",
+                            "cell/actions/step-over",
+                            visible && tb.ready,
+                            false,
+                            true,
+                            ToolbarGroup::Runtime,
+                        ),
+                        item(
+                            PrimaryAction::ParticleLoop,
+                            "循环播放",
+                            "cell/navigation/refresh",
+                            visible && tb.ready,
+                            tb.looping,
+                            true,
+                            ToolbarGroup::Runtime,
+                        ),
+                        item(
+                            PrimaryAction::ParticleApply,
+                            "应用参数",
+                            "cell/actions/save",
+                            visible && can_apply,
+                            false,
+                            false,
+                            ToolbarGroup::History,
+                        ),
+                        item(
+                            PrimaryAction::ParticleUndo,
+                            "撤销草稿",
+                            "cell/actions/undo",
+                            visible && can_undo,
+                            false,
+                            true,
+                            ToolbarGroup::History,
+                        ),
+                        item(
+                            PrimaryAction::ParticleRedo,
+                            "重做草稿",
+                            "cell/actions/redo",
+                            visible && can_redo,
+                            false,
+                            true,
+                            ToolbarGroup::History,
+                        ),
+                        item(
+                            PrimaryAction::ParticleCancelDraft,
+                            "取消草稿",
+                            "cell/actions/close",
+                            visible && can_cancel,
+                            false,
+                            true,
+                            ToolbarGroup::History,
+                        ),
+                        item(
+                            PrimaryAction::ParticleGuides,
+                            "辅助线",
+                            "cell/widgets/frame",
+                            visible,
+                            tb.guides,
+                            true,
+                            ToolbarGroup::View,
+                        ),
+                        item(
+                            PrimaryAction::ParticleGround,
+                            "地面网格",
+                            "cell/editor/design",
+                            visible,
+                            tb.ground,
+                            true,
+                            ToolbarGroup::View,
+                        ),
+                        item(
+                            PrimaryAction::ParticleWhiteBg,
+                            "浅色背景",
+                            "cell/editor/preview",
+                            visible,
+                            tb.white_background,
+                            true,
+                            ToolbarGroup::View,
+                        ),
+                        item(
+                            PrimaryAction::ParticleFitView,
+                            "重置视角",
+                            "cell/navigation/fit-view",
+                            visible,
+                            false,
+                            true,
+                            ToolbarGroup::View,
+                        ),
+                    ],
+                )
+            }
             _ => return None,
         };
         let graph_name =
@@ -1098,6 +1246,19 @@ impl CellEditor {
                 self.stop_application_run();
                 Ok(())
             }
+            PrimaryAction::ParticlePlayPause
+            | PrimaryAction::ParticleStop
+            | PrimaryAction::ParticlePrevFrame
+            | PrimaryAction::ParticleNextFrame
+            | PrimaryAction::ParticleLoop
+            | PrimaryAction::ParticleApply
+            | PrimaryAction::ParticleUndo
+            | PrimaryAction::ParticleRedo
+            | PrimaryAction::ParticleCancelDraft
+            | PrimaryAction::ParticleGuides
+            | PrimaryAction::ParticleGround
+            | PrimaryAction::ParticleWhiteBg
+            | PrimaryAction::ParticleFitView => self.handle_particle_titlebar_action(command),
         };
         if let Err(error) = result {
             if matches!(

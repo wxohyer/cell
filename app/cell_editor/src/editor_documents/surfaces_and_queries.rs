@@ -133,11 +133,20 @@ impl EditorDocuments {
     )> {
         let active = self.active.as_ref()?;
         let record = self.records.get(active)?;
-        let kind = match record.surface {
+        let kind = match &record.surface {
             Surface::Scene(_) => record.kind,
             Surface::Ui(_) => EditorKind::Ui,
             Surface::Blueprint(_) => EditorKind::Blueprint,
             Surface::Preview(_) if record.spatial.is_some() => EditorKind::Prefab,
+            Surface::Preview(document)
+                if matches!(
+                    document.as_ref(),
+                    asset_preview::document::PreviewDocument::Effect(effect)
+                        if effect.is_particle_mode()
+                ) =>
+            {
+                EditorKind::Effect
+            }
             _ => return None,
         };
         let (group, grid_view) = ui
@@ -309,6 +318,31 @@ impl EditorDocuments {
         };
         match document.as_mut() {
             asset_preview::document::PreviewDocument::Model(model) => Some(model),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn active_effect(
+        &self,
+    ) -> Option<&asset_preview::effect_document::EffectDocument> {
+        let Surface::Preview(document) = &self.records.get(self.active.as_ref()?)?.surface else {
+            return None;
+        };
+        match document.as_ref() {
+            asset_preview::document::PreviewDocument::Effect(effect) => Some(effect),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn active_effect_mut(
+        &mut self,
+    ) -> Option<&mut asset_preview::effect_document::EffectDocument> {
+        let Surface::Preview(document) = &mut self.records.get_mut(self.active.as_ref()?)?.surface
+        else {
+            return None;
+        };
+        match document.as_mut() {
+            asset_preview::document::PreviewDocument::Effect(effect) => Some(effect),
             _ => None,
         }
     }

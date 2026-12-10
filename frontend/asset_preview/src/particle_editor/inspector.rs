@@ -1,5 +1,5 @@
 //! 独立的粒子系统上下文属性编辑器（ParticleInspector），不含实时烟火逻辑。
-use super::curve_preview::{ColorRampWidget, SizeCurveWidget};
+use super::curve_panel::ParticleCurveAction;
 use super::hierarchy::ParticleSelection;
 use crate::effect_author_inspector::{
     EffectApplyRequest, EffectAuthorDecision, EffectAuthorFrame, EffectAuthorVersion,
@@ -39,13 +39,6 @@ pub(crate) enum NumField {
     AccelY,
     AccelZ,
     PathRadius,
-    SizeKeyU,
-    SizeKeyVal,
-    ColorKeyU,
-    ColorR,
-    ColorG,
-    ColorB,
-    ColorA,
     OutputIntensity,
     UvScrollU,
     UvScrollV,
@@ -151,14 +144,6 @@ pub struct ParticleInspector {
     emit_burst: WidgetId,
     burst_add: WidgetId,
     burst_remove: WidgetId,
-    size_curve_preview: WidgetId,
-    emit_size_key: WidgetId,
-    size_key_add: WidgetId,
-    size_key_remove: WidgetId,
-    color_ramp_preview: WidgetId,
-    emit_color_key: WidgetId,
-    color_key_add: WidgetId,
-    color_key_remove: WidgetId,
     emit_texture: WidgetId,
     emit_blend: WidgetId,
     emit_flipbook: WidgetId,
@@ -172,9 +157,8 @@ pub struct ParticleInspector {
     vol_phase: WidgetId,
     // Numeric inputs
     numbers: Vec<(FieldSpec, WidgetId)>,
-    // Footer actions
-    apply: WidgetId,
-    cancel: WidgetId,
+    // Recovery actions (only visible on source error / unknown write state)
+    recovery_section: WidgetId,
     retry: WidgetId,
     verify: WidgetId,
     // State
@@ -302,36 +286,7 @@ impl ParticleInspector {
         let path_motion_section = push_vis(&mut motion_box, Box::new(path_motion_box), false);
         stretch_rows(&mut motion_box);
 
-        // Curves sub-group (with visual previews + keyframe u + add/remove)
-        let mut curve_box = eui::VBox::new();
-        curve_box.set_spacing(5.);
-        curve_box.push(eui::Label::new("尺寸曲线关键帧 (Size Over Life)"));
-        let size_curve_preview = curve_box.push(SizeCurveWidget::new());
-        let emit_size_key = curve_box.push(eui::Select::new(vec![]));
-        let mut size_btns = eui::HBox::new();
-        size_btns.set_spacing(6.);
-        let size_key_add = size_btns.push(eui::Button::new("+ 尺寸帧"));
-        let size_key_remove = size_btns.push(eui::Button::new("删除尺寸帧"));
-        curve_box.push(size_btns);
-        add_num(&mut curve_box, fspec(NumField::SizeKeyU, "尺寸帧位置 u (0..1)", 0.001, 0.999, 0.05, false));
-        add_num(&mut curve_box, fspec(NumField::SizeKeyVal, "粒子尺寸", 0., 10., 0.02, false));
-
-        curve_box.push(eui::Label::new("颜色曲线关键帧 (Color Over Life)"));
-        let color_ramp_preview = curve_box.push(ColorRampWidget::new());
-        let emit_color_key = curve_box.push(eui::Select::new(vec![]));
-        let mut color_btns = eui::HBox::new();
-        color_btns.set_spacing(6.);
-        let color_key_add = color_btns.push(eui::Button::new("+ 颜色帧"));
-        let color_key_remove = color_btns.push(eui::Button::new("删除颜色帧"));
-        curve_box.push(color_btns);
-        add_num(&mut curve_box, fspec(NumField::ColorKeyU, "颜色帧位置 u (0..1)", 0.001, 0.999, 0.05, false));
-        add_num(&mut curve_box, fspec(NumField::ColorR, "线性颜色 · R", 0., 1., 0.02, false));
-        add_num(&mut curve_box, fspec(NumField::ColorG, "线性颜色 · G", 0., 1., 0.02, false));
-        add_num(&mut curve_box, fspec(NumField::ColorB, "线性颜色 · B", 0., 1., 0.02, false));
-        add_num(&mut curve_box, fspec(NumField::ColorA, "透明度 · A", 0., 1., 0.02, false));
-        stretch_rows(&mut curve_box);
-
-        // Output sub-group
+        // Output sub-group (curves moved to dedicated bottom 「粒子曲线」 tab)
         let mut output_box = eui::VBox::new();
         output_box.set_spacing(5.);
         output_box.push(eui::Label::new("贴图资源"));
@@ -358,9 +313,6 @@ impl ParticleInspector {
             .expect("unique section");
         emit_collapse
             .add_item(eui::CollapseItem::new("emit_motion", "运动模式 (Motion)", motion_box))
-            .expect("unique section");
-        emit_collapse
-            .add_item(eui::CollapseItem::new("emit_curves", "生命周期曲线", curve_box))
             .expect("unique section");
         emit_collapse
             .add_item(eui::CollapseItem::new("emit_bursts", "爆发 (Bursts)", burst_box))
@@ -453,12 +405,13 @@ impl ParticleInspector {
         stretch_rows(&mut info_box);
         let info_section = push_vis(&mut root, Box::new(info_box), false);
 
-        // 8. Footer actions
-        root.push(eui::Label::new("调整为本地草稿，点击应用后写入项目。"));
-        let apply = root.push(eui::Button::new("应用参数"));
-        let cancel = root.push(eui::Button::new("取消草稿"));
-        let retry = root.push(eui::Button::new("重读作者参数"));
-        let verify = root.push(eui::Button::new("核实写入结果"));
+        // 8. Recovery actions (apply/cancel live in top titlebar)
+        let mut recovery_box = eui::VBox::new();
+        recovery_box.set_spacing(5.);
+        let retry = recovery_box.push(eui::Button::new("重读作者参数"));
+        let verify = recovery_box.push(eui::Button::new("核实写入结果"));
+        stretch_rows(&mut recovery_box);
+        let recovery_section = push_vis(&mut root, Box::new(recovery_box), false);
         stretch_rows(&mut root);
 
         let mut scroll = eui::widgets::ScrollView::with_content(Box::new(root));
@@ -489,14 +442,6 @@ impl ParticleInspector {
                 emit_burst,
                 burst_add,
                 burst_remove,
-                size_curve_preview,
-                emit_size_key,
-                size_key_add,
-                size_key_remove,
-                color_ramp_preview,
-                emit_color_key,
-                color_key_add,
-                color_key_remove,
                 emit_texture,
                 emit_blend,
                 emit_flipbook,
@@ -509,8 +454,7 @@ impl ParticleInspector {
                 vol_quality,
                 vol_phase,
                 numbers,
-                apply,
-                cancel,
+                recovery_section,
                 retry,
                 verify,
                 selected: ParticleSelection::Global,
@@ -539,6 +483,148 @@ impl ParticleInspector {
 
     pub fn is_writable(&self) -> bool {
         self.writable && !self.pending && !self.submitted && !self.unknown
+    }
+
+    pub fn can_apply(&self) -> bool {
+        self.is_writable()
+            && self.dirty
+            && self.draft.as_ref().is_some_and(|d| d.validate().is_ok())
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        self.is_writable() && self.dirty
+    }
+
+    pub fn apply(&mut self, ui: &mut DeclarativeUi) -> Option<EffectAuthorDecision> {
+        if !self.is_writable() {
+            return None;
+        }
+        self.handle_apply(ui)
+    }
+
+    pub fn cancel(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if !self.is_writable() || !self.dirty {
+            return false;
+        }
+        self.cancel_draft(ui);
+        self.refresh(ui);
+        true
+    }
+
+    pub fn size_key_index(&self) -> usize {
+        self.size_key_index
+    }
+
+    pub fn color_key_index(&self) -> usize {
+        self.color_key_index
+    }
+
+    pub fn apply_curve_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        action: ParticleCurveAction,
+    ) -> bool {
+        if !self.is_writable() {
+            return false;
+        }
+        let ParticleSelection::Emitter(ei) = self.selected else {
+            return false;
+        };
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        let Some(e) = draft.emitters.get_mut(ei) else {
+            return false;
+        };
+        let mut mutated = false;
+        match action {
+            ParticleCurveAction::SelectSizeKey(idx) => {
+                if idx < e.size_over_life.len() {
+                    self.size_key_index = idx;
+                    self.retire_inputs(ui);
+                }
+            }
+            ParticleCurveAction::AddSizeKey => {
+                match ops::insert_size_keyframe(e, self.size_key_index) {
+                    Ok(idx) => {
+                        self.size_key_index = idx;
+                        mutated = true;
+                    }
+                    Err(msg) => self.message = Some(msg),
+                }
+            }
+            ParticleCurveAction::RemoveSizeKey => {
+                match ops::remove_size_keyframe(e, self.size_key_index) {
+                    Ok(idx) => {
+                        self.size_key_index = idx;
+                        mutated = true;
+                    }
+                    Err(msg) => self.message = Some(msg),
+                }
+            }
+            ParticleCurveAction::SetSizeKeyU(u) => {
+                if self.size_key_index > 0 && self.size_key_index + 1 < e.size_over_life.len() {
+                    match ops::move_size_keyframe_u(e, self.size_key_index, u) {
+                        Ok(()) => mutated = true,
+                        Err(msg) => self.message = Some(msg),
+                    }
+                }
+            }
+            ParticleCurveAction::SetSizeKeyVal(val) => {
+                if (0.0..=10.0).contains(&val)
+                    && let Some(k) = e.size_over_life.get_mut(self.size_key_index)
+                {
+                    k.value = val;
+                    mutated = true;
+                }
+            }
+            ParticleCurveAction::SelectColorKey(idx) => {
+                if idx < e.color_over_life.len() {
+                    self.color_key_index = idx;
+                    self.retire_inputs(ui);
+                }
+            }
+            ParticleCurveAction::AddColorKey => {
+                match ops::insert_color_keyframe(e, self.color_key_index) {
+                    Ok(idx) => {
+                        self.color_key_index = idx;
+                        mutated = true;
+                    }
+                    Err(msg) => self.message = Some(msg),
+                }
+            }
+            ParticleCurveAction::RemoveColorKey => {
+                match ops::remove_color_keyframe(e, self.color_key_index) {
+                    Ok(idx) => {
+                        self.color_key_index = idx;
+                        mutated = true;
+                    }
+                    Err(msg) => self.message = Some(msg),
+                }
+            }
+            ParticleCurveAction::SetColorKeyU(u) => {
+                if self.color_key_index > 0 && self.color_key_index + 1 < e.color_over_life.len() {
+                    match ops::move_color_keyframe_u(e, self.color_key_index, u) {
+                        Ok(()) => mutated = true,
+                        Err(msg) => self.message = Some(msg),
+                    }
+                }
+            }
+            ParticleCurveAction::SetColorChannel(ch, val) => {
+                if ch < 4
+                    && (0.0..=1.0).contains(&val)
+                    && let Some(k) = e.color_over_life.get_mut(self.color_key_index)
+                {
+                    k.value[ch] = val;
+                    mutated = true;
+                }
+            }
+        }
+        if mutated {
+            self.mark_dirty();
+        }
+        self.refresh(ui);
+        mutated
     }
 
     pub fn selected(&self) -> &ParticleSelection {
@@ -896,14 +982,6 @@ impl ParticleInspector {
                 self.emit_burst,
                 self.burst_add,
                 self.burst_remove,
-                self.size_curve_preview,
-                self.emit_size_key,
-                self.size_key_add,
-                self.size_key_remove,
-                self.color_ramp_preview,
-                self.emit_color_key,
-                self.color_key_add,
-                self.color_key_remove,
                 self.emit_texture,
                 self.emit_blend,
                 self.emit_flipbook,
@@ -915,8 +993,6 @@ impl ParticleInspector {
                 self.surf_blend,
                 self.vol_quality,
                 self.vol_phase,
-                self.apply,
-                self.cancel,
                 self.retry,
                 self.verify,
             ]
@@ -947,14 +1023,6 @@ impl ParticleInspector {
         }
 
         if action.kind == UiActionKind::Activated {
-            if action.source == self.cancel {
-                self.cancel_draft(ui);
-                self.refresh(ui);
-                return Some(EffectAuthorDecision::Updated);
-            }
-            if action.source == self.apply {
-                return self.handle_apply(ui);
-            }
             self.handle_button_action(ui, action.source);
         } else if action.kind == UiActionKind::ValueChanged && action.source == self.emit_flipbook {
             if let (UiActionValue::Bool(enabled), ParticleSelection::Emitter(ei), Some(draft)) =
@@ -978,27 +1046,7 @@ impl ParticleInspector {
                 }
             }
         } else if action.kind == UiActionKind::SelectionChanged {
-            if action.source == self.size_curve_preview {
-                if let (UiActionValue::Selection { index, .. }, ParticleSelection::Emitter(ei), Some(draft)) =
-                    (&action.value, &self.selected, &self.draft)
-                    && let Some(e) = draft.emitters.get(*ei)
-                    && *index < e.size_over_life.len()
-                {
-                    self.size_key_index = *index;
-                    self.retire_inputs(ui);
-                }
-            } else if action.source == self.color_ramp_preview {
-                if let (UiActionValue::Selection { index, .. }, ParticleSelection::Emitter(ei), Some(draft)) =
-                    (&action.value, &self.selected, &self.draft)
-                    && let Some(e) = draft.emitters.get(*ei)
-                    && *index < e.color_over_life.len()
-                {
-                    self.color_key_index = *index;
-                    self.retire_inputs(ui);
-                }
-            } else {
-                self.handle_select_action(ui, action);
-            }
+            self.handle_select_action(ui, action);
         }
 
         self.refresh(ui);
@@ -1056,58 +1104,6 @@ impl ParticleInspector {
             {
                 self.burst_index = next_idx;
                 self.mark_dirty();
-            }
-        } else if source == self.size_key_add {
-            if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = draft.emitters.get_mut(ei)
-            {
-                match ops::insert_size_keyframe(e, self.size_key_index) {
-                    Ok(idx) => {
-                        self.size_key_index = idx;
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
-            }
-        } else if source == self.size_key_remove {
-            if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = draft.emitters.get_mut(ei)
-            {
-                match ops::remove_size_keyframe(e, self.size_key_index) {
-                    Ok(idx) => {
-                        self.size_key_index = idx;
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
-            }
-        } else if source == self.color_key_add {
-            if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = draft.emitters.get_mut(ei)
-            {
-                match ops::insert_color_keyframe(e, self.color_key_index) {
-                    Ok(idx) => {
-                        self.color_key_index = idx;
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
-            }
-        } else if source == self.color_key_remove {
-            if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = draft.emitters.get_mut(ei)
-            {
-                match ops::remove_color_keyframe(e, self.color_key_index) {
-                    Ok(idx) => {
-                        self.color_key_index = idx;
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
             }
         } else if source == self.path_seg_add {
             if let ParticleSelection::Path(pi) = self.selected {
@@ -1276,16 +1272,6 @@ impl ParticleInspector {
                 self.burst_index = idx;
                 self.retire_inputs(ui);
             }
-        } else if action.source == self.emit_size_key {
-            if let Ok(idx) = value.parse::<usize>() {
-                self.size_key_index = idx;
-                self.retire_inputs(ui);
-            }
-        } else if action.source == self.emit_color_key {
-            if let Ok(idx) = value.parse::<usize>() {
-                self.color_key_index = idx;
-                self.retire_inputs(ui);
-            }
         } else if action.source == self.path_segment {
             if let Ok(idx) = value.parse::<usize>() {
                 self.path_seg_index = idx;
@@ -1442,13 +1428,6 @@ impl ParticleInspector {
             | NumField::AccelY
             | NumField::AccelZ
             | NumField::PathRadius
-            | NumField::SizeKeyU
-            | NumField::SizeKeyVal
-            | NumField::ColorKeyU
-            | NumField::ColorR
-            | NumField::ColorG
-            | NumField::ColorB
-            | NumField::ColorA
             | NumField::OutputIntensity
             | NumField::UvScrollU
             | NumField::UvScrollV
@@ -1500,41 +1479,6 @@ impl ParticleInspector {
                         Motion::Path { radius, .. } => Some(radius),
                         _ => None,
                     },
-                    NumField::SizeKeyU => {
-                        if self.size_key_index > 0
-                            && self.size_key_index + 1 < e.size_over_life.len()
-                        {
-                            Some(e.size_over_life[self.size_key_index].u)
-                        } else {
-                            None
-                        }
-                    }
-                    NumField::SizeKeyVal => e.size_over_life.get(self.size_key_index).map(|k| k.value),
-                    NumField::ColorKeyU => {
-                        if self.color_key_index > 0
-                            && self.color_key_index + 1 < e.color_over_life.len()
-                        {
-                            Some(e.color_over_life[self.color_key_index].u)
-                        } else {
-                            None
-                        }
-                    }
-                    NumField::ColorR => e
-                        .color_over_life
-                        .get(self.color_key_index)
-                        .map(|k| k.value[0]),
-                    NumField::ColorG => e
-                        .color_over_life
-                        .get(self.color_key_index)
-                        .map(|k| k.value[1]),
-                    NumField::ColorB => e
-                        .color_over_life
-                        .get(self.color_key_index)
-                        .map(|k| k.value[2]),
-                    NumField::ColorA => e
-                        .color_over_life
-                        .get(self.color_key_index)
-                        .map(|k| k.value[3]),
                     NumField::OutputIntensity => Some(e.output.intensity),
                     NumField::UvScrollU => Some(e.output.uv.unwrap_or_default().scroll_per_second[0]),
                     NumField::UvScrollV => Some(e.output.uv.unwrap_or_default().scroll_per_second[1]),
@@ -1669,13 +1613,6 @@ impl ParticleInspector {
             | NumField::AccelY
             | NumField::AccelZ
             | NumField::PathRadius
-            | NumField::SizeKeyU
-            | NumField::SizeKeyVal
-            | NumField::ColorKeyU
-            | NumField::ColorR
-            | NumField::ColorG
-            | NumField::ColorB
-            | NumField::ColorA
             | NumField::OutputIntensity
             | NumField::UvScrollU
             | NumField::UvScrollV
@@ -1788,48 +1725,6 @@ impl ParticleInspector {
                     NumField::PathRadius => {
                         if let Motion::Path { radius, .. } = &mut e.motion {
                             *radius = value;
-                            Ok(true)
-                        } else {
-                            Ok(false)
-                        }
-                    }
-                    NumField::SizeKeyU => {
-                        if self.size_key_index > 0
-                            && self.size_key_index + 1 < e.size_over_life.len()
-                        {
-                            ops::move_size_keyframe_u(e, self.size_key_index, value)?;
-                            Ok(true)
-                        } else {
-                            Ok(false)
-                        }
-                    }
-                    NumField::SizeKeyVal => {
-                        if let Some(k) = e.size_over_life.get_mut(self.size_key_index) {
-                            k.value = value;
-                            Ok(true)
-                        } else {
-                            Ok(false)
-                        }
-                    }
-                    NumField::ColorKeyU => {
-                        if self.color_key_index > 0
-                            && self.color_key_index + 1 < e.color_over_life.len()
-                        {
-                            ops::move_color_keyframe_u(e, self.color_key_index, value)?;
-                            Ok(true)
-                        } else {
-                            Ok(false)
-                        }
-                    }
-                    NumField::ColorR | NumField::ColorG | NumField::ColorB | NumField::ColorA => {
-                        let ch = match field {
-                            NumField::ColorR => 0,
-                            NumField::ColorG => 1,
-                            NumField::ColorB => 2,
-                            _ => 3,
-                        };
-                        if let Some(k) = e.color_over_life.get_mut(self.color_key_index) {
-                            k.value[ch] = value;
                             Ok(true)
                         } else {
                             Ok(false)
@@ -2157,76 +2052,6 @@ impl ParticleInspector {
                 set_btn_enabled(scene, self.burst_add, enabled && e.bursts.len() < 16);
                 set_btn_enabled(scene, self.burst_remove, enabled && !e.bursts.is_empty());
 
-                scene.with_widget_mut_preserving_structure(self.size_curve_preview, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<SizeCurveWidget>()
-                        .unwrap()
-                        .set_curve(&e.size_over_life, self.size_key_index);
-                });
-                let size_opts: Vec<_> = e
-                    .size_over_life
-                    .iter()
-                    .enumerate()
-                    .map(|(i, k)| {
-                        eui::SelectOption::new(
-                            format!("{opt_gen}:{i}"),
-                            format!("#{} · u={:.0}% ({:.2})", i + 1, k.u * 100., k.value),
-                        )
-                    })
-                    .collect();
-                set_select(
-                    scene,
-                    self.emit_size_key,
-                    size_opts,
-                    Some(&format!("{opt_gen}:{}", self.size_key_index)),
-                    enabled,
-                );
-                set_btn_enabled(scene, self.size_key_add, enabled && e.size_over_life.len() < 16);
-                set_btn_enabled(
-                    scene,
-                    self.size_key_remove,
-                    enabled
-                        && self.size_key_index > 0
-                        && self.size_key_index + 1 < e.size_over_life.len(),
-                );
-
-                scene.with_widget_mut_preserving_structure(self.color_ramp_preview, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<ColorRampWidget>()
-                        .unwrap()
-                        .set_ramp(&e.color_over_life, self.color_key_index);
-                });
-                let color_opts: Vec<_> = e
-                    .color_over_life
-                    .iter()
-                    .enumerate()
-                    .map(|(i, k)| {
-                        eui::SelectOption::new(
-                            format!("{opt_gen}:{i}"),
-                            format!("#{} · u={:.0}%", i + 1, k.u * 100.),
-                        )
-                    })
-                    .collect();
-                set_select(
-                    scene,
-                    self.emit_color_key,
-                    color_opts,
-                    Some(&format!("{opt_gen}:{}", self.color_key_index)),
-                    enabled,
-                );
-                set_btn_enabled(
-                    scene,
-                    self.color_key_add,
-                    enabled && e.color_over_life.len() < 16,
-                );
-                set_btn_enabled(
-                    scene,
-                    self.color_key_remove,
-                    enabled
-                        && self.color_key_index > 0
-                        && self.color_key_index + 1 < e.color_over_life.len(),
-                );
-
                 let tex_list: Vec<_> = d
                     .resources
                     .iter()
@@ -2377,12 +2202,11 @@ impl ParticleInspector {
             .as_ref()
             .and_then(|d| d.validate().err())
             .map(|e| e.to_string());
-        set_btn_enabled(
+        set_vis(
             scene,
-            self.apply,
-            enabled && self.dirty && validation_err.is_none(),
+            self.recovery_section,
+            self.source_error.is_some() || self.unknown,
         );
-        set_btn_enabled(scene, self.cancel, enabled && self.dirty);
         set_btn_enabled(scene, self.retry, !self.pending && !self.unknown);
         set_btn_enabled(scene, self.verify, !self.pending && self.unknown);
 
@@ -2411,16 +2235,6 @@ impl ParticleInspector {
     }
 
     #[cfg(test)]
-    pub(crate) fn apply_button(&self) -> WidgetId {
-        self.apply
-    }
-
-    #[cfg(test)]
-    pub(crate) fn cancel_button(&self) -> WidgetId {
-        self.cancel
-    }
-
-    #[cfg(test)]
     pub(crate) fn burst_add_button(&self) -> WidgetId {
         self.burst_add
     }
@@ -2433,21 +2247,6 @@ impl ParticleInspector {
     #[cfg(test)]
     pub(crate) fn emit_delete_button(&self) -> WidgetId {
         self.emit_delete
-    }
-
-    #[cfg(test)]
-    pub(crate) fn size_key_add_button(&self) -> WidgetId {
-        self.size_key_add
-    }
-
-    #[cfg(test)]
-    pub(crate) fn size_key_remove_button(&self) -> WidgetId {
-        self.size_key_remove
-    }
-
-    #[cfg(test)]
-    pub(crate) fn color_key_add_button(&self) -> WidgetId {
-        self.color_key_add
     }
 
     #[cfg(test)]
@@ -2473,16 +2272,6 @@ impl ParticleInspector {
     #[cfg(test)]
     pub(crate) fn option_generation(&self) -> u64 {
         self.option_generation
-    }
-
-    #[cfg(test)]
-    pub(crate) fn size_curve_preview_widget(&self) -> WidgetId {
-        self.size_curve_preview
-    }
-
-    #[cfg(test)]
-    pub(crate) fn color_ramp_preview_widget(&self) -> WidgetId {
-        self.color_ramp_preview
     }
 }
 

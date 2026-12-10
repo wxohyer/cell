@@ -4,7 +4,7 @@
 //! caller can install or undo the same edit without reconstructing a full document
 //! diff. It intentionally does not replace document validation or project publication.
 
-#[allow(unused_imports)]
+#[cfg(test)]
 use crate::layout_document::IntoStoredSlot;
 use eui::layout::LayoutError;
 

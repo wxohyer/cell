@@ -4,9 +4,7 @@
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 use blueprint_definition::{BlueprintDefinition, DefinitionId, NodeProperty, NodeTemplate};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_project::{
-    ProjectCommandError, ProjectDocumentBytes, ProjectDomainAdapter, ProjectDomainWorkingState,
-};
+use cell_project::{ProjectCommandError, ProjectDocumentBytes, ProjectDomainAdapter};
 use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
 use std::{collections::BTreeMap, sync::Arc};
 use ui_editor::UiProjectAdapter;

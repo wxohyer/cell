@@ -161,8 +161,6 @@ use blueprint_definition::author_collections::{
 enum UiNodeImage {
     Baseline,
     Current(Arc<UiLayoutNode>),
-    // Reserved for the explicit structural inverse/retirement path in P2.2.
-    #[allow(dead_code)]
     Retired,
 }
 #[derive(Clone)]
@@ -1687,8 +1685,6 @@ mod p2_collections_tests;
 #[cfg(test)]
 mod enabled_diff_tests {
     use super::*;
-    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-    use cell_semantics::{SemanticChange, diff_complete_snapshots};
     #[test]
     fn property_visibility_is_a_complete_canonical_record_change() {
         use cell_id::{IdGeneratorExt, SequenceIdGenerator};

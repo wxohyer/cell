@@ -1,5 +1,4 @@
 use super::*;
-#[allow(unused_imports)]
 use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 use blueprint_definition::*;

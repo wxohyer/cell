@@ -3,7 +3,7 @@ use super::*;
 #[path = "test_allocation_meter.rs"]
 pub(crate) mod allocation_meter;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiContentContainer, UiLayoutNode};
-use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator, TypedCellId};
+use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator};
 
 #[test]
 fn empty_import_blob_begin_is_allocation_free() {

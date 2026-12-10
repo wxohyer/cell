@@ -1,7 +1,5 @@
 use super::*;
 use crate::behavior::{UiBehaviorResource, UiBehaviorTarget};
-#[allow(unused_imports)]
-use crate::layout_document::IntoStoredSlot;
 use blueprint_definition::{BehaviorAttachment, BehaviorSource, DefinitionLimits};
 use db::AssetKind;
 

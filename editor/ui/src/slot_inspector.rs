@@ -1,6 +1,5 @@
 //! Stable, UI-neutral field descriptions for the selected parent's stored Slot.
 //! A root has no incoming Slot; callers only project a real child edge.
-#[allow(unused_imports)]
 use crate::layout_document::EuiSlotExt;
 use crate::layout_document::{
     StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,

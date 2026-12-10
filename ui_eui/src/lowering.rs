@@ -613,10 +613,15 @@ pub fn layout_bypass(key: &str) -> bool {
         )
 }
 fn control_size_field(tag: &str, key: &str) -> bool {
-    matches!(
+    (matches!(
         tag,
         "TextInput" | "TimePicker" | "Switch" | "ProgressBar" | "BorderBeam"
-    ) && key == "size"
+    ) && key == "size")
+        || (tag == "SizeBox"
+            && matches!(
+                key,
+                "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height"
+            ))
 }
 
 /// 控件档位与 BorderBeam 渐变方块边长由所属解析器消费，不作为外部布局尺寸剥离。

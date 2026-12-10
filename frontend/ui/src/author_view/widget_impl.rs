@@ -219,9 +219,15 @@ impl Widget for AuthorView {
                                 draw_container(id);
                             }
                         }
+                        let active_reorder_node = self
+                            .reorder_drag
+                            .as_ref()
+                            .filter(|d| d.active)
+                            .map(|d| d.node);
                         for n in s
                             .selected_nodes
                             .iter()
+                            .filter(|id| Some(**id) != active_reorder_node)
                             .filter_map(|id| g.nodes.get(id))
                             .filter(|node| node.visible)
                         {
@@ -432,6 +438,9 @@ impl Widget for AuthorView {
                                 r.pop_clip();
                             }
                         }
+                        self.render_linear_reorder_overlay(r, &s, p, g);
+                        self.render_distance_measurements(r, &s, g);
+                        self.render_inline_text_edit(r, &s, g);
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
@@ -473,13 +482,18 @@ impl Widget for AuthorView {
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
+            self.space_pan_held,
+            self.pan_drag.is_some(),
+            self.alt_measure_held,
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),
+            self.inline_text_edit.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
         );
+        let reorder_before = self.reorder_drag.clone();
         self.process_event(ctx, event);
         let mut s = self.state.borrow_mut();
         let after = (
@@ -495,23 +509,25 @@ impl Widget for AuthorView {
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
+            self.space_pan_held,
+            self.pan_drag.is_some(),
+            self.alt_measure_held,
             self.guides.clone(),
             self.marquee.clone(),
             self.context_menu.clone(),
+            self.inline_text_edit.clone(),
             self.drag
                 .as_ref()
                 .map(|d| (d.node, d.group_current.clone())),
         );
+        let local_changed = local_before != local_after || reorder_before != self.reorder_drag;
         if before != after {
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if local_before != local_after {
+        if local_changed {
             self.local_dirty = true;
         }
-        if before != after
-            || local_before != local_after
-            || self.painted_epochs != s.paint_epochs(self.kind)
-        {
+        if before != after || local_changed || self.painted_epochs != s.paint_epochs(self.kind) {
             ctx.request_paint();
         }
     }
@@ -739,6 +755,41 @@ impl eui::WidgetSurface for AuthorView {
             let bounds = self.row_icon_bounds(index);
             if bounds.max.y > self.bounds.min.y + 36. && bounds.min.y < self.bounds.max.y {
                 collector.request(icon, bounds);
+            }
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            let displayed = self
+                .transient
+                .as_ref()
+                .filter(|_| self.transient_revision == Some(state.revision))
+                .or(state.preview.as_ref());
+            if let Some(preview) = displayed
+                && state.zoom.is_finite()
+                && state.zoom > 0.0
+            {
+                let inherited = collector.clip();
+                let min = Vec2::new(
+                    inherited.min.x.max(self.bounds.min.x),
+                    inherited.min.y.max(self.bounds.min.y),
+                );
+                let max = Vec2::new(
+                    inherited.max.x.min(self.bounds.max.x).max(min.x),
+                    inherited.max.y.min(self.bounds.max.y).max(min.y),
+                );
+                let delta = self.bounds.min + state.pan;
+                let source_clip = Rect::from_min_max(
+                    (min - delta) / state.zoom,
+                    (max - delta) / state.zoom,
+                );
+                if source_clip.min.x.is_finite()
+                    && source_clip.min.y.is_finite()
+                    && source_clip.max.x.is_finite()
+                    && source_clip.max.y.is_finite()
+                    && source_clip.width() > 0.0
+                    && source_clip.height() > 0.0
+                {
+                    collector.collect_subtree(preview.scene().root(), source_clip);
+                }
             }
         }
     }

@@ -198,7 +198,33 @@ fn jsonrpc_err(id: Value, code: i64, message: impl Into<String>) -> Value {
 
 fn tool_result_value(result: Result<Value, McpToolCallError>) -> Value {
     match result {
-        Ok(value) => {
+        Ok(mut value) => {
+            if let Some(obj) = value.as_object_mut() {
+                let is_image = obj
+                    .get("mime_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|mime| mime.starts_with("image/"));
+                if is_image && obj.get("data_base64").and_then(Value::as_str).is_some() {
+                    let mime_type = obj
+                        .get("mime_type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("image/png")
+                        .to_owned();
+                    let data = obj
+                        .remove("data_base64")
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    let text = serde_json::to_string(&value).unwrap_or_else(|_| "{}".into());
+                    return json!({
+                        "content": [
+                            { "type": "image", "data": data, "mimeType": mime_type },
+                            { "type": "text", "text": text }
+                        ],
+                        "structuredContent": value,
+                        "isError": false
+                    });
+                }
+            }
             let text = serde_json::to_string(&value).unwrap_or_else(|_| "{}".into());
             json!({
                 "content": [{ "type": "text", "text": text }],
@@ -432,5 +458,25 @@ mod tests {
             "unsupported"
         );
         assert_eq!(lines[6]["result"], json!({}));
+    }
+
+    #[test]
+    fn tool_result_value_emits_mcp_image_content_block() {
+        let payload = json!({
+            "width": 100,
+            "height": 50,
+            "mime_type": "image/png",
+            "data_base64": "iVBORw0KGgo="
+        });
+        let result = tool_result_value(Ok(payload));
+        assert_eq!(result["isError"], false);
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["mimeType"], "image/png");
+        assert_eq!(content[0]["data"], "iVBORw0KGgo=");
+        assert_eq!(content[1]["type"], "text");
+        assert!(result["structuredContent"].get("data_base64").is_none());
+        assert_eq!(result["structuredContent"]["width"], 100);
     }
 }

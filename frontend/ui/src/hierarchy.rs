@@ -1,6 +1,7 @@
 //! 将 UI 作者布局树只读投影到共用层级控件。
 use cell_icons::IconRef;
 use eui::{TreeNode, TreeNodeIcon};
+use math::Color32;
 #[allow(unused_imports)]
 use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::{UiNodeId, layout_document::LayoutDocument};
@@ -14,29 +15,61 @@ pub fn roots(document: &LayoutDocument) -> Vec<TreeNode> {
             icon
         }
     }
-    fn build(document: &LayoutDocument, id: UiNodeId, depth: usize) -> Option<TreeNode> {
+    fn build(
+        document: &LayoutDocument,
+        id: UiNodeId,
+        depth: usize,
+        parent_hidden: bool,
+    ) -> Option<TreeNode> {
         if depth > 128 {
             return None;
         }
         let node = document.nodes.get(&id)?;
-        let mut projected = TreeNode::new(if node.name.is_empty() {
+        let label = if node.name.is_empty() {
             &node.tag
         } else {
             &node.name
-        })
-        .with_key(id.to_string())
-        .with_secondary(&node.tag)
-        .with_icon(TreeNodeIcon::reference(icon(&node.tag)));
+        };
+        let own_hidden = !node.visible;
+        let effective_hidden = parent_hidden || own_hidden;
+        let mut projected = TreeNode::new(label)
+            .with_key(id.to_string())
+            .with_secondary(&node.tag)
+            .with_icon(TreeNodeIcon::reference(icon(&node.tag)));
+        if id != document.root || own_hidden {
+            projected = projected.with_row_action(
+                IconRef::from_static(if effective_hidden {
+                    "cell/actions/hidden"
+                } else {
+                    "cell/actions/visibility"
+                }),
+                format!(
+                    "{} {}",
+                    if parent_hidden {
+                        "父节点已隐藏"
+                    } else if own_hidden {
+                        "显示"
+                    } else {
+                        "隐藏"
+                    },
+                    label
+                ),
+                !parent_hidden,
+            );
+        }
+        if effective_hidden {
+            projected.icon_color = Some(Color32::from_rgb(118, 132, 147));
+        }
         let mut children = Vec::with_capacity(node.children.len());
         for link in &node.children {
-            if let Some(child) = build(document, link.child, depth + 1) {
+            if let Some(child) = build(document, link.child, depth + 1, effective_hidden) {
                 children.push(child);
             }
         }
         projected.children = children;
         Some(projected)
     }
-    build(document, document.root, 0).into_iter().collect()
+    build(document, document.root, 0, false).into_iter().collect()
 }
 
 #[cfg(test)]
@@ -159,5 +192,47 @@ mod tests {
             );
         }
         assert_eq!(icon("UnknownWidget"), "cell/resources/component");
+    }
+
+    #[test]
+    fn visibility_row_action_and_dimmed_icon_track_node_and_parent_state() {
+        let registry = WidgetFactoryRegistry::new();
+        let mut document = LayoutDocument::new("UI", UiLayoutNode::new("AnchorPanel"));
+        let panel = document
+            .add_node(
+                document.root,
+                0,
+                UiLayoutNode::new("AnchorPanel"),
+                AnchorSlot::default().into_stored(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+        let _child = document
+            .add_node(
+                panel,
+                0,
+                UiLayoutNode::new("Button"),
+                AnchorSlot::default().into_stored(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+        let visible_roots = roots(&document);
+        assert!(visible_roots[0].icon_color.is_none());
+        assert!(visible_roots[0].children[0].icon_color.is_none());
+        assert!(visible_roots[0].children[0].children[0].icon_color.is_none());
+        assert!(!visible_roots[0].same_row_action(&visible_roots[0].children[0]));
+
+        document.nodes.get_mut(&panel).unwrap().visible = false;
+        let hidden_roots = roots(&document);
+        assert!(hidden_roots[0].icon_color.is_none());
+        assert!(hidden_roots[0].children[0].icon_color.is_some());
+        assert!(hidden_roots[0].children[0].children[0].icon_color.is_some());
+        assert!(!visible_roots[0].children[0].same_row_action(&hidden_roots[0].children[0]));
+        assert!(
+            !visible_roots[0].children[0].children[0]
+                .same_row_action(&hidden_roots[0].children[0].children[0])
+        );
     }
 }

@@ -1038,9 +1038,13 @@ impl eui::BoundedSemanticsWidget for ApplicationRunSurface {
 impl eui::WidgetSurface for ApplicationRunSurface {
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
         if let Some(live) = self.shared.borrow().as_ref() {
-            for owner in live.regions.keys() {
+            if !live.surface_visible {
+                return;
+            }
+            for (owner, rect) in &live.regions {
                 if let Ok(scene) = live.host.scene(*owner) {
-                    scene.root().collect_icon_requests(collector);
+                    let source_clip = Rect::from_min_max(Vec2::ZERO, rect.size());
+                    collector.collect_subtree(scene.root(), source_clip);
                 }
             }
         }

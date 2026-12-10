@@ -677,6 +677,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let output = Some(output);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut pending_screenshot = None;
         if let Some(output) = &output {
             let retained_enabled = self
                 .retained_layer_override
@@ -700,19 +702,35 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 .create_view(&wgpu::TextureViewDescriptor::default());
             self.renderer
                 .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(req) = self.app.take_screenshot_request() {
+                pending_screenshot =
+                    self.encode_screenshot_capture(req, &mut encoder, physical_size);
+            }
         }
         // Web surface acquisition can fail after producers encoded real work.
         // Submit the admitted offscreen commands even without a drawable, then
         // install their usual retirement signals below. Dropping that encoder
         // would mark valid Pathtrace batches abandoned on a transient surface loss.
         let before_submit = timestamp();
-        if let Err(error) = context
+        if let Err(error) = self
+            .bootstrap
+            .context
             .device_resources()
             .submit_tracked(encoder.finish(), pins)
         {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(pending) = pending_screenshot {
+                (pending.req.on_complete)(Err(format!("GPU frame submission deferred: {error}")));
+            }
             self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(pending) = pending_screenshot {
+            self.arm_screenshot_readback(pending);
+        }
+        let context = &self.bootstrap.context;
         self.renderer.finish_retained_layer_frame(true);
         self.surface_cache
             .mark_submitted(&mut self.renderer, context);
@@ -815,4 +833,243 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.app.observe_host_frame(stats);
         Ok(stats)
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn encode_screenshot_capture(
+        &mut self,
+        req: crate::app::HostScreenshotRequest,
+        encoder: &mut wgpu::CommandEncoder,
+        physical_size: (u32, u32),
+    ) -> Option<PendingScreenshotCapture> {
+        let (width, height) = physical_size;
+        if width == 0 || height == 0 {
+            (req.on_complete)(Err("window physical size is zero".to_owned()));
+            return None;
+        }
+        let context = &self.bootstrap.context;
+        let format = self.bootstrap.config.format;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let capture_tex = context.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("eui.host.screenshot.texture"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let capture_view = capture_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.renderer
+            .encode_to_view_with_grid(encoder, &capture_view, self.clear_color, None);
+        let unpadded_bytes_per_row = width.saturating_mul(4);
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
+        let buffer_size = u64::from(padded_bytes_per_row) * u64::from(height);
+        let staging = Arc::new(context.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("eui.host.screenshot.staging"),
+            size: buffer_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        }));
+        encoder.copy_texture_to_buffer(
+            capture_tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            extent,
+        );
+        Some(PendingScreenshotCapture {
+            req,
+            staging,
+            width,
+            height,
+            padded_bytes_per_row,
+            format,
+            scale_factor: self.window.scale_factor() as f32,
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn arm_screenshot_readback(&mut self, pending: PendingScreenshotCapture) {
+        let PendingScreenshotCapture {
+            req,
+            staging,
+            width,
+            height,
+            padded_bytes_per_row,
+            format,
+            scale_factor,
+        } = pending;
+        let signal = render::core::frame_resources::GpuReadbackSignal::new();
+        let window = Arc::downgrade(&self.window);
+        signal.on_complete(move || {
+            if let Some(window) = window.upgrade() {
+                window.request_redraw();
+            }
+        });
+        self.submitted_readbacks.push(Arc::downgrade(&signal));
+        self.readback_was_pending = true;
+        let staging_for_map = staging.clone();
+        let signal_for_map = signal.clone();
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |res| {
+                let outcome = match res {
+                    Ok(()) => match staging_for_map.slice(..).get_mapped_range() {
+                        Ok(mapped) => {
+                            let row_bytes = (width as usize) * 4;
+                            let stride = padded_bytes_per_row as usize;
+                            let mut rgba8 = Vec::with_capacity(row_bytes * (height as usize));
+                            let swap_rb = matches!(
+                                format,
+                                wgpu::TextureFormat::Bgra8Unorm
+                                    | wgpu::TextureFormat::Bgra8UnormSrgb
+                            );
+                            for y in 0..(height as usize) {
+                                let row = &mapped[y * stride..y * stride + row_bytes];
+                                if swap_rb {
+                                    for px in row.chunks_exact(4) {
+                                        rgba8.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                                    }
+                                } else {
+                                    rgba8.extend_from_slice(row);
+                                }
+                            }
+                            drop(mapped);
+                            staging_for_map.unmap();
+                            Ok(crate::app::HostScreenshotPixels {
+                                width,
+                                height,
+                                scale_factor,
+                                rgba8,
+                            })
+                        }
+                        Err(err) => {
+                            staging_for_map.unmap();
+                            Err(format!("failed to read mapped screenshot buffer: {err}"))
+                        }
+                    },
+                    Err(err) => Err(format!("GPU screenshot readback failed: {err}")),
+                };
+                (req.on_complete)(outcome);
+                signal_for_map.complete();
+            });
+    }
+
+    /// Renders a one-shot screenshot directly into an offscreen texture without acquiring
+    /// a swapchain drawable. Used when the window is occluded or paused so automation
+    /// screenshots never time out waiting for OS-driven redraws.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn render_screenshot_offscreen(&mut self) {
+        let Some(req) = self.app.take_screenshot_request() else {
+            return;
+        };
+        if !self.has_uploaded_mesh {
+            self.advance_frame();
+        }
+        if !self.ui_font_preparation.can_render() {
+            (req.on_complete)(Err("UI font preparation unavailable".to_owned()));
+            return;
+        }
+        if let Err(error) =
+            host_ui_frame_admission(self.has_uploaded_mesh, self.renderer.resource_error())
+        {
+            (req.on_complete)(Err(format!("UI frame not ready for screenshot: {error}")));
+            return;
+        }
+        if let Err(error) = self
+            .viewport_preparation
+            .prepare(&self.bootstrap.context, &mut self.renderer)
+        {
+            (req.on_complete)(Err(format!("viewport preparation deferred: {error}")));
+            return;
+        }
+        let physical_size = (self.physical_size.width, self.physical_size.height);
+        let mut resource_budget = FrameResourceBudget::new(self.app.gpu_frame_resource_limits());
+        let context = &self.bootstrap.context;
+        if let Err(error) = host_surface_frame_admission(context.device_resources().budget()) {
+            (req.on_complete)(Err(format!("GPU frame admission deferred: {error}")));
+            return;
+        }
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("eui.host.screenshot.offscreen.encoder"),
+                });
+        let mut pins = match context.device_resources().new_frame() {
+            Ok(pins) => pins,
+            Err(error) => {
+                (req.on_complete)(Err(format!("GPU frame pin failed: {error}")));
+                return;
+            }
+        };
+        self.app.encode_gpu_frame(&mut UiGpuFrame {
+            context,
+            encoder: &mut encoder,
+            pins: &mut pins,
+            images: self.renderer.external_images_mut(),
+            resources: &mut resource_budget,
+            logical_size: self.logical_size,
+            physical_size,
+            scale_factor: self.window.scale_factor() as f32,
+        });
+        if let Err(error) = self.renderer.pin_frame(&mut pins) {
+            (req.on_complete)(Err(format!("UI renderer pin failed: {error}")));
+            return;
+        }
+        let retained_enabled = self
+            .retained_layer_override
+            .unwrap_or_else(|| self.app.ui_retained_layer_enabled());
+        self.renderer.set_retained_layer_enabled(retained_enabled);
+        if let Err(error) = self.renderer.prepare_retained_layer(
+            context,
+            &mut encoder,
+            &mut pins,
+            physical_size,
+            self.clear_color,
+        ) {
+            log::debug!(
+                target: "cell_ui_surface",
+                "offscreen screenshot retained UI layer deferred to direct paint: {error}"
+            );
+        }
+        let Some(pending) = self.encode_screenshot_capture(req, &mut encoder, physical_size) else {
+            return;
+        };
+        let context = &self.bootstrap.context;
+        if let Err(error) = context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+        {
+            self.renderer.finish_retained_layer_frame(false);
+            (pending.req.on_complete)(Err(format!(
+                "offscreen screenshot GPU submission failed: {error}"
+            )));
+            return;
+        }
+        self.renderer.finish_retained_layer_frame(true);
+        self.arm_screenshot_readback(pending);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PendingScreenshotCapture {
+    req: crate::app::HostScreenshotRequest,
+    staging: Arc<wgpu::Buffer>,
+    width: u32,
+    height: u32,
+    padded_bytes_per_row: u32,
+    format: wgpu::TextureFormat,
+    scale_factor: f32,
 }

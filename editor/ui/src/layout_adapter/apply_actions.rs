@@ -225,7 +225,7 @@ pub(in super::super::super) fn apply_with_allocation(
                 && !replacing
                 && !request.arguments.contains_key(&name("ui.slot"))
             {
-                apply_default_widget_size(&mut slot, 200.0, 120.0);
+                apply_default_widget_size(&mut slot, 200.0, 100.0);
             }
             let index = document.nodes[&target].children.len();
             let content = if registry

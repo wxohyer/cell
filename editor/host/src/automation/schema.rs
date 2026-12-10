@@ -159,11 +159,15 @@ pub fn project_asset_lifecycle_authoring_profile() -> Value {
 /// The same strict view-intent shape is published through capabilities and MCP.
 pub fn view_intent() -> Value {
     let asset = typed_id::<db::AssetId>();
+    let ui_node = typed_id::<ui_editor::UiNodeId>();
     json!({"oneOf":[
         variant("intent", "activate_document", json!({"asset":asset}), &["asset"]),
         variant("intent", "set_mode", json!({"asset":asset,"mode":{"enum":["design","preview","logic"]}}), &["asset","mode"]),
         variant("intent", "fit", json!({"asset":asset}), &["asset"]),
-        variant("intent", "set_zoom", json!({"asset":asset,"factor":{"type":"number","minimum":0.1,"maximum":8}}), &["asset","factor"])
+        variant("intent", "set_zoom", json!({"asset":asset,"factor":{"type":"number","minimum":0.1,"maximum":8}}), &["asset","factor"]),
+        variant("intent", "select_widgets", json!({"asset":asset,"nodes":{"type":"array","items":ui_node,"maxItems":256}}), &["asset","nodes"]),
+        variant("intent", "set_layout_bounds", json!({"asset":asset,"enabled":{"type":"boolean"}}), &["asset","enabled"]),
+        variant("intent", "set_canvas_size", json!({"asset":asset,"width":{"type":["integer","null"],"minimum":64,"maximum":16384},"height":{"type":["integer","null"],"minimum":64,"maximum":16384}}), &["asset","width","height"])
     ]})
 }
 fn defs() -> Map<String, Value> {

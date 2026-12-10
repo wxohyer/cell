@@ -339,7 +339,7 @@ impl EuiApplication for CellEditor {
             return true;
         }
         #[cfg(all(unix, not(target_arch = "wasm32")))]
-        if self.automation_editor_ui.needs_frame() {
+        if self.automation_editor_ui.needs_frame() || self.automation_screenshot.needs_frame() {
             return true;
         }
         if self.package_picker.is_pending()
@@ -492,6 +492,12 @@ impl EuiApplication for CellEditor {
         } else {
             self.author_views.complete_clipboard(completion);
         }
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    fn take_screenshot_request(&mut self) -> Option<eui_winit::HostScreenshotRequest> {
+        self.automation_screenshot
+            .take_host_request(self.automation_wake.clone())
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {

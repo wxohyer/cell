@@ -571,6 +571,47 @@ pub(super) enum ZoomBarButton {
     FitCanvas,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct InlineTextEdit {
+    pub(super) node: UiNodeId,
+    pub(super) revision: u64,
+    pub(super) original: String,
+    pub(super) draft: String,
+    pub(super) cursor: usize,
+    pub(super) select_all: bool,
+    pub(super) preedit: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinearReorderAxis {
+    Vertical,
+    Horizontal,
+}
+
+/// `VBox` / `HBox` 直接子节点在画布上的拖拽排序草稿；释放前仅绘制预览与插入指示线，确认后产出单笔 `Reorder`。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LinearReorderDrag {
+    pub(super) node: UiNodeId,
+    pub(super) parent: UiNodeId,
+    pub(super) axis: LinearReorderAxis,
+    pub(super) original_index: usize,
+    pub(super) target_index: usize,
+    pub(super) revision: u64,
+    pub(super) generation: PreviewGeneration,
+    pub(super) view_pan: Vec2,
+    pub(super) view_bounds: Rect,
+    pub(super) view_zoom: f32,
+    pub(super) view_size_mode: UiCanvasSizeMode,
+    pub(super) view_interaction_generation: u64,
+    pub(super) start: Vec2,
+    pub(super) current: Vec2,
+    pub(super) bounds: Rect,
+    pub(super) parent_bounds: Rect,
+    pub(super) indicator_line: Option<(Vec2, Vec2)>,
+    pub(super) can_drop: bool,
+    pub(super) active: bool,
+}
+
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
 struct AuthorView {
     id: WidgetId,
@@ -578,8 +619,11 @@ struct AuthorView {
     kind: Kind,
     state: Rc<RefCell<State>>,
     drag: Option<Drag>,
+    reorder_drag: Option<LinearReorderDrag>,
     marquee: Option<MarqueeSelect>,
     context_menu: Option<CanvasContextMenu>,
+    inline_text_edit: Option<InlineTextEdit>,
+    last_primary_click: Option<(UiNodeId, Vec2, std::time::Instant)>,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
     keyboard_row: usize,
@@ -592,6 +636,9 @@ struct AuthorView {
     hovered_resize_handle: Option<ResizeHandle>,
     hovered_align_op: Option<UiAlignOp>,
     hovered_zoom_button: Option<ZoomBarButton>,
+    space_pan_held: bool,
+    pan_drag: Option<Vec2>,
+    alt_measure_held: bool,
     guides: Vec<AlignmentGuide>,
 }
 

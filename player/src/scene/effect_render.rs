@@ -36,6 +36,20 @@ pub fn build_render_resources<'a>(
     let mut decoded = BTreeMap::<ResourceVersion, Arc<DecodedTextureMip>>::new();
     let mut texture_bytes = 0u64;
     for resource in &asset.resources {
+        if let EffectResourceSource::Builtin { builtin } = &resource.source {
+            if resource.kind == ResourceKind::Texture {
+                let value = Arc::new(
+                    decode_builtin_texture(builtin)
+                        .ok_or_else(|| format!("未知内置特效贴图：{builtin}"))?,
+                );
+                if value.bytes().len() as u64 > 64 * 1024 * 1024 - texture_bytes {
+                    return Err("特效贴图超过CPU工作集预算".into());
+                }
+                texture_bytes += value.bytes().len() as u64;
+                result.textures.insert(resource.id.clone(), value);
+            }
+            continue;
+        }
         let EffectResourceSource::Asset(reference) = &resource.source else {
             return Err("未解析的特效资源别名".into());
         };

@@ -93,6 +93,7 @@ pub fn authorize_delegation(
             | "preview.perform"
             | "model.preview.observe"
             | "model.preview.control"
+            | "editor.screenshot"
     ) {
         return requirements.is_empty();
     }

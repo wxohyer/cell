@@ -55,9 +55,12 @@ impl EffectAsset {
     pub fn validate_committed(&self) -> AssetResult<()> {
         self.validate()?;
         require(
-            self.resources
-                .iter()
-                .all(|r| matches!(r.source, EffectResourceSource::Asset(_))),
+            self.resources.iter().all(|r| {
+                matches!(
+                    r.source,
+                    EffectResourceSource::Asset(_) | EffectResourceSource::Builtin { .. }
+                )
+            }),
             "unresolved effect resource alias",
         )
     }
@@ -90,11 +93,20 @@ impl EffectAsset {
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
         for r in &self.resources {
-            if let EffectResourceSource::Alias { alias } = &r.source {
-                require(
-                    crate::asset::text_valid(alias, 128),
-                    "effect resource alias",
-                )?;
+            match &r.source {
+                EffectResourceSource::Alias { alias } => {
+                    require(
+                        crate::asset::text_valid(alias, 128),
+                        "effect resource alias",
+                    )?;
+                }
+                EffectResourceSource::Builtin { builtin } => {
+                    require(
+                        r.kind == ResourceKind::Texture && is_builtin_texture(builtin),
+                        "effect builtin resource",
+                    )?;
+                }
+                EffectResourceSource::Asset(_) => {}
             }
         }
         for a in &self.anchors {

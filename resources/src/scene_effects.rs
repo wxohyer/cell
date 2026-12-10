@@ -159,6 +159,12 @@ impl SceneEffectView<'_> {
                 if resource.kind != cell_3d::effects::ResourceKind::Texture {
                     continue;
                 }
+                if matches!(
+                    resource.source,
+                    cell_3d::effects::EffectResourceSource::Builtin { .. }
+                ) {
+                    continue;
+                }
                 let cell_3d::effects::EffectResourceSource::Asset(r) = resource.source else {
                     return Err(invalid("Effect alias unresolved"));
                 };

@@ -34,8 +34,9 @@ pub(crate) fn validate_property_value(
         "name" | "text" => matches!(value, SemanticValue::Text(_)),
         "visible" => matches!(value, SemanticValue::Bool(_)),
         key if key.starts_with("attribute.") => {
-            // The tag-aware Adapter validates size presets and registered on-color;
-            // this transport-level planner must not mistake them for geometry/events.
+            // The tag-aware Adapter validates SizeBox dimensions, size presets, and
+            // registered on-color; this transport-level planner must not mistake them
+            // for generic geometry/events.
             let key = &key[10..];
             !key.is_empty()
                 && key.len() <= 128
@@ -67,12 +68,6 @@ pub(crate) fn validate_property_value(
                         | "y"
                         | "position"
                         | "bounds"
-                        | "width"
-                        | "height"
-                        | "min-width"
-                        | "min-height"
-                        | "max-width"
-                        | "max-height"
                         | "margin"
                         | "left"
                         | "right"

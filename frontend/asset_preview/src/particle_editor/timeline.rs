@@ -1,0 +1,430 @@
+//! 粒子编辑器底部多轨时间轴控件（显示各发射器/表面/体积时间窗、Burst 菱形标记与实时播放头）。
+use super::hierarchy::{ParticleSelection, ParticleVisibilityFilter};
+use cell_3d::effects::EffectAsset;
+use eui::{
+    EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, Theme, UiAction,
+    UiActionKind, UiActionValue, UiEvent, UiEventKind, UiSelectionKey, Widget, WidgetId,
+    WidgetInvalidation,
+};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+const LABEL_COL_WIDTH: f32 = 112.;
+const RULER_HEIGHT: f32 = 20.;
+const TRACK_HEIGHT: f32 = 22.;
+const MAX_VISIBLE_TRACKS: usize = 5;
+
+#[derive(Clone, Debug, PartialEq)]
+enum TrackKind {
+    Emitter,
+    Surface,
+    Volume,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct TimelineTrack {
+    key: String,
+    label: String,
+    kind: TrackKind,
+    window: [u32; 2],
+    bursts: Vec<u32>,
+    visible: bool,
+    selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParticleTimelineAction {
+    Scrub(f64),
+    Select(ParticleSelection),
+}
+
+/// 粒子多轨时间轴控件：点击轨道区拖拽时间轴，点击左侧轨道名选中对应节点。
+pub struct ParticleTimelineWidget {
+    id: WidgetId,
+    bounds: Rect,
+    duration_ticks: u32,
+    phase: f64,
+    tracks: Vec<TimelineTrack>,
+    scrubbing: bool,
+    dirty: bool,
+}
+
+impl ParticleTimelineWidget {
+    pub fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            duration_ticks: 120,
+            phase: 0.,
+            tracks: Vec::new(),
+            scrubbing: false,
+            dirty: true,
+        }
+    }
+
+    pub fn sync_state(
+        &mut self,
+        asset: Option<&EffectAsset>,
+        selected: &ParticleSelection,
+        visibility: &ParticleVisibilityFilter,
+        phase: f64,
+    ) {
+        let clamped_phase = phase.clamp(0., 1.);
+        let (duration_ticks, tracks) = match asset {
+            Some(a) => {
+                let mut rows = Vec::new();
+                for (i, e) in a.emitters.iter().enumerate() {
+                    rows.push(TimelineTrack {
+                        key: format!("emitter:{}", e.id.as_str()),
+                        label: e.id.as_str().to_owned(),
+                        kind: TrackKind::Emitter,
+                        window: e.window,
+                        bursts: e.bursts.iter().map(|b| b.tick).collect(),
+                        visible: visibility.is_emitter_visible(&e.id, selected, a),
+                        selected: *selected == ParticleSelection::Emitter(i),
+                    });
+                }
+                for (i, s) in a.surfaces.iter().enumerate() {
+                    rows.push(TimelineTrack {
+                        key: format!("surface:{}", s.id.as_str()),
+                        label: s.id.as_str().to_owned(),
+                        kind: TrackKind::Surface,
+                        window: s.window,
+                        bursts: Vec::new(),
+                        visible: visibility.is_surface_visible(&s.id, selected, a),
+                        selected: *selected == ParticleSelection::Surface(i),
+                    });
+                }
+                for (i, v) in a.volumes.iter().enumerate() {
+                    rows.push(TimelineTrack {
+                        key: format!("volume:{}", v.id.as_str()),
+                        label: v.id.as_str().to_owned(),
+                        kind: TrackKind::Volume,
+                        window: [0, a.duration_ticks],
+                        bursts: Vec::new(),
+                        visible: visibility.is_volume_visible(&v.id, selected, a),
+                        selected: *selected == ParticleSelection::Volume(i),
+                    });
+                }
+                (a.duration_ticks.max(1), rows)
+            }
+            None => (120, Vec::new()),
+        };
+
+        if self.duration_ticks != duration_ticks
+            || (self.phase - clamped_phase).abs() > 1e-4
+            || self.tracks != tracks
+        {
+            self.duration_ticks = duration_ticks;
+            self.phase = clamped_phase;
+            self.tracks = tracks;
+            self.dirty = true;
+        }
+    }
+
+    pub fn parse_action(
+        widget_id: WidgetId,
+        asset: Option<&EffectAsset>,
+        action: &UiAction,
+    ) -> Option<ParticleTimelineAction> {
+        if action.source != widget_id {
+            return None;
+        }
+        match (&action.kind, &action.value) {
+            (UiActionKind::ValueChanged, UiActionValue::Number(phase)) if phase.is_finite() => {
+                Some(ParticleTimelineAction::Scrub(phase.clamp(0., 1.)))
+            }
+            (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(key)),
+                    ..
+                },
+            ) => asset
+                .and_then(|a| ParticleSelection::from_key(key, a))
+                .map(ParticleTimelineAction::Select),
+            _ => None,
+        }
+    }
+
+    fn track_area(&self) -> Rect {
+        Rect::from_min_max(
+            Vec2::new(self.bounds.min.x + LABEL_COL_WIDTH, self.bounds.min.y),
+            self.bounds.max - Vec2::new(8., 0.),
+        )
+    }
+
+    fn emit_scrub(&self, ctx: &mut EventContext<'_>, x: f32) {
+        let area = self.track_area();
+        if area.width() <= 1. {
+            return;
+        }
+        let ratio = ((x - area.min.x) / area.width()).clamp(0., 1.) as f64;
+        ctx.emit_action_value(UiActionKind::ValueChanged, UiActionValue::Number(ratio));
+    }
+}
+
+impl Default for ParticleTimelineWidget {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for ParticleTimelineWidget {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(400., 132.)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        match pointer.kind {
+            PointerEventKind::Down if pointer.button == PointerButton::Primary => {
+                if !rect_contains(self.bounds, pointer.position) {
+                    return;
+                }
+                let local_x = pointer.position.x - self.bounds.min.x;
+                let local_y = pointer.position.y - self.bounds.min.y;
+                if local_x < LABEL_COL_WIDTH && local_y >= RULER_HEIGHT {
+                    let row = ((local_y - RULER_HEIGHT) / TRACK_HEIGHT).floor() as usize;
+                    if let Some(track) = self.tracks.get(row) {
+                        ctx.emit_action_value(
+                            UiActionKind::SelectionChanged,
+                            UiActionValue::Selection {
+                                index: row,
+                                key: Some(UiSelectionKey::Text(track.key.clone())),
+                            },
+                        );
+                    }
+                } else if local_x >= LABEL_COL_WIDTH {
+                    self.scrubbing = true;
+                    self.emit_scrub(ctx, pointer.position.x);
+                }
+            }
+            PointerEventKind::Move if self.scrubbing && pointer.pressed => {
+                self.emit_scrub(ctx, pointer.position.x);
+            }
+            PointerEventKind::Up | PointerEventKind::Cancel => {
+                self.scrubbing = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        if self.bounds.width() <= LABEL_COL_WIDTH + 16. || self.bounds.height() <= RULER_HEIGHT {
+            return;
+        }
+        // Background
+        renderer.draw_rect(
+            self.bounds,
+            Some(Color32::from_rgb(16, 20, 26)),
+            Some(StrokeStyle::new(Color32::from_rgb(38, 46, 58), 1.)),
+        );
+        let area = self.track_area();
+        // Left label column divider
+        renderer.draw_polyline(
+            &[
+                Vec2::new(area.min.x, self.bounds.min.y),
+                Vec2::new(area.min.x, self.bounds.max.y),
+            ],
+            StrokeStyle::new(Color32::from_rgb(42, 50, 62), 1.),
+            false,
+        );
+        // Ruler background
+        let ruler_rect = Rect::from_min_max(
+            self.bounds.min,
+            Vec2::new(self.bounds.max.x, self.bounds.min.y + RULER_HEIGHT),
+        );
+        renderer.draw_rect(ruler_rect, Some(Color32::from_rgb(22, 27, 35)), None);
+        renderer.draw_text(
+            self.bounds.min + Vec2::new(8., 4.),
+            "轨道 / 时间轴",
+            Color32::from_rgb(148, 163, 184),
+            10.,
+            None,
+        );
+
+        let dur_sec = f64::from(self.duration_ticks) / 120.;
+        let tick_steps = 4usize;
+        for i in 0..=tick_steps {
+            let frac = i as f32 / tick_steps as f32;
+            let x = area.min.x + area.width() * frac;
+            renderer.draw_polyline(
+                &[
+                    Vec2::new(x, self.bounds.min.y + RULER_HEIGHT - 5.),
+                    Vec2::new(x, self.bounds.max.y),
+                ],
+                StrokeStyle::new(Color32::from_rgba_unmultiplied(148, 163, 184, 34), 1.),
+                false,
+            );
+            let label = format!("{:.2}s", dur_sec * f64::from(frac));
+            let text_x = if i == tick_steps { x - 28. } else { x + 3. };
+            renderer.draw_text(
+                Vec2::new(text_x, self.bounds.min.y + 4.),
+                &label,
+                Color32::from_rgb(148, 163, 184),
+                9.5,
+                None,
+            );
+        }
+
+        // Tracks
+        let visible_rows = (((self.bounds.height() - RULER_HEIGHT) / TRACK_HEIGHT).floor() as usize)
+            .min(MAX_VISIBLE_TRACKS)
+            .min(self.tracks.len());
+        let dur_f = f32::from(self.duration_ticks.min(u16::MAX as u32) as u16).max(1.);
+        for (row, track) in self.tracks.iter().take(visible_rows).enumerate() {
+            let y0 = self.bounds.min.y + RULER_HEIGHT + row as f32 * TRACK_HEIGHT;
+            let row_rect = Rect::from_min_max(
+                Vec2::new(self.bounds.min.x, y0),
+                Vec2::new(self.bounds.max.x, y0 + TRACK_HEIGHT),
+            );
+            if track.selected {
+                renderer.draw_rect(
+                    row_rect,
+                    Some(Color32::from_rgba_unmultiplied(56, 189, 248, 28)),
+                    None,
+                );
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(self.bounds.min.x, y0 + 2.),
+                        Vec2::new(self.bounds.min.x + 3., y0 + TRACK_HEIGHT - 2.),
+                    ),
+                    Some(Color32::from_rgb(56, 189, 248)),
+                    None,
+                );
+            }
+            let text_color = if !track.visible {
+                Color32::from_rgb(100, 116, 139)
+            } else if track.selected {
+                Color32::from_rgb(241, 245, 249)
+            } else {
+                Color32::from_rgb(203, 213, 225)
+            };
+            renderer.draw_text(
+                Vec2::new(self.bounds.min.x + 8., y0 + 5.),
+                &truncate_label(&track.label, 13),
+                text_color,
+                10.5,
+                None,
+            );
+
+            // Window bar
+            let start_frac = (track.window[0] as f32 / dur_f).clamp(0., 1.);
+            let end_frac = (track.window[1] as f32 / dur_f).clamp(start_frac, 1.);
+            let bar_x0 = area.min.x + start_frac * area.width();
+            let bar_x1 = (area.min.x + end_frac * area.width()).max(bar_x0 + 4.);
+            let bar_rect = Rect::from_min_max(
+                Vec2::new(bar_x0, y0 + 5.),
+                Vec2::new(bar_x1, y0 + TRACK_HEIGHT - 5.),
+            );
+            let alpha = if track.visible { 190 } else { 55 };
+            let bar_color = match track.kind {
+                TrackKind::Emitter => Color32::from_rgba_unmultiplied(56, 189, 248, alpha),
+                TrackKind::Surface => Color32::from_rgba_unmultiplied(192, 132, 252, alpha),
+                TrackKind::Volume => Color32::from_rgba_unmultiplied(251, 146, 60, alpha),
+            };
+            renderer.draw_rounded_rect(
+                bar_rect,
+                CornerRadii::same(3.),
+                Some(bar_color),
+                track
+                    .selected
+                    .then(|| StrokeStyle::new(Color32::from_rgb(224, 242, 254), 1.)),
+            );
+
+            // Burst diamond markers
+            let cy = y0 + TRACK_HEIGHT * 0.5;
+            for &tick in &track.bursts {
+                let bx = area.min.x + (tick as f32 / dur_f).clamp(0., 1.) * area.width();
+                let d = 4.2_f32;
+                renderer.draw_polygon_aa(
+                    &[
+                        Vec2::new(bx, cy - d),
+                        Vec2::new(bx + d, cy),
+                        Vec2::new(bx, cy + d),
+                        Vec2::new(bx - d, cy),
+                    ],
+                    Some(Color32::from_rgb(251, 191, 36)),
+                    Some(StrokeStyle::new(Color32::from_rgb(15, 23, 42), 1.)),
+                );
+            }
+        }
+
+        // Playhead line + handle
+        let px = area.min.x + (self.phase as f32).clamp(0., 1.) * area.width();
+        renderer.draw_polyline(
+            &[
+                Vec2::new(px, self.bounds.min.y + 4.),
+                Vec2::new(px, self.bounds.max.y),
+            ],
+            StrokeStyle::new(Color32::from_rgb(248, 113, 113), 1.5),
+            false,
+        );
+        renderer.draw_polygon_aa(
+            &[
+                Vec2::new(px - 5., self.bounds.min.y + 2.),
+                Vec2::new(px + 5., self.bounds.min.y + 2.),
+                Vec2::new(px, self.bounds.min.y + 10.),
+            ],
+            Some(Color32::from_rgb(248, 113, 113)),
+            None,
+        );
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    fn apply_theme(&mut self, _theme: &Theme) {
+        self.dirty = true;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn rect_contains(rect: Rect, p: Vec2) -> bool {
+    p.x >= rect.min.x && p.x <= rect.max.x && p.y >= rect.min.y && p.y <= rect.max.y
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}

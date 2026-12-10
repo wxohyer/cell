@@ -38,7 +38,7 @@ pub use app::{
     WindowChromeHitTest, WindowSpec, WindowTitleBarStyle,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use app::NativeHostWindow;
+pub use app::{HostScreenshotPixels, HostScreenshotRequest, NativeHostWindow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_loop::{run_app, run_multi_window_app};
 pub use platform::{

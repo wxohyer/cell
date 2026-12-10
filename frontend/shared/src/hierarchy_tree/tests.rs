@@ -1430,3 +1430,224 @@ fn ui_control_reference_menu_has_keyboard_equivalent_and_retires_target_changes(
         );
     }
 }
+
+#[test]
+fn ui_hierarchy_search_filters_by_name_and_tag_preserving_ancestors_and_restoring_expansion() {
+    let views = HierarchyViews::new();
+    let context = context();
+    let mut root = TreeNode::new("RootPanel")
+        .with_key("root")
+        .with_secondary("AnchorPanel");
+    let mut header = TreeNode::new("HeaderBar")
+        .with_key("header")
+        .with_secondary("HBox");
+    header.add_child(
+        TreeNode::new("SubmitBtn")
+            .with_key("submit")
+            .with_secondary("Button"),
+    );
+    let mut footer = TreeNode::new("FooterBar")
+        .with_key("footer")
+        .with_secondary("HBox");
+    footer.add_child(
+        TreeNode::new("StatusText")
+            .with_key("status")
+            .with_secondary("Label"),
+    );
+    root.add_child(header);
+    root.add_child(footer);
+
+    let mut widget = Hierarchy::new(HierarchyKind::Ui, views.shared.clone());
+    widget.sync(Some(context), &[root], None, true, Default::default());
+    let mut scene = eui::UiScene::new(widget);
+    let size = Vec2::new(240., 320.);
+    scene.update(size, Default::default());
+
+    // 先折叠 header，验证搜索命中时自动展开祖先，清空后恢复原折叠状态
+    let tree_id = views.tree_id(HierarchyKind::Ui).unwrap();
+    scene.with_widget_mut_preserving_structure(tree_id, |w| {
+        let tree = w.as_any_mut().downcast_mut::<TreeView>().unwrap();
+        let header_id = node_by_key(tree.roots(), "header").unwrap().id;
+        tree.set_node_expanded(header_id, false);
+    });
+    scene.update(size, Default::default());
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .tree()
+            .row_bounds_for_key("submit")
+            .is_none()
+    );
+
+    let search_id = scene
+        .root()
+        .as_any()
+        .downcast_ref::<Hierarchy>()
+        .unwrap()
+        .search_input
+        .id();
+    scene.request_focus(search_id);
+    scene.update(size, Default::default());
+
+    // 1. 按名称关键字过滤（大小写不敏感）
+    let frame = scene.update(
+        size,
+        eui::UiInput {
+            text_edit: Some(eui::TextEditState {
+                insert: Some("submit".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    for action in &frame.actions {
+        views.handle_action(action, &scene);
+    }
+    scene.update(size, Default::default());
+    {
+        let h = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(h.tree().row_bounds_for_key("root").is_some());
+        assert!(h.tree().row_bounds_for_key("header").is_some());
+        assert!(h.tree().row_bounds_for_key("submit").is_some());
+        assert!(h.tree().row_bounds_for_key("footer").is_none());
+        assert!(h.tree().row_bounds_for_key("status").is_none());
+    }
+
+    // 2. 按 secondary tag（Label）过滤
+    for edit in [
+        eui::TextEditState {
+            select_all: true,
+            ..Default::default()
+        },
+        eui::TextEditState {
+            insert: Some("label".into()),
+            ..Default::default()
+        },
+    ] {
+        let frame = scene.update(
+            size,
+            eui::UiInput {
+                text_edit: Some(edit),
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            views.handle_action(action, &scene);
+        }
+    }
+    scene.update(size, Default::default());
+    {
+        let h = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(h.tree().row_bounds_for_key("footer").is_some());
+        assert!(h.tree().row_bounds_for_key("status").is_some());
+        assert!(h.tree().row_bounds_for_key("header").is_none());
+    }
+
+    // 3. 清空搜索词后恢复原折叠状态（header 仍为折叠）
+    for edit in [
+        eui::TextEditState {
+            select_all: true,
+            ..Default::default()
+        },
+        eui::TextEditState {
+            backspace: 1,
+            ..Default::default()
+        },
+    ] {
+        let frame = scene.update(
+            size,
+            eui::UiInput {
+                text_edit: Some(edit),
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            views.handle_action(action, &scene);
+        }
+    }
+    scene.update(size, Default::default());
+    {
+        let h = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(h.tree().row_bounds_for_key("header").is_some());
+        assert!(h.tree().row_bounds_for_key("footer").is_some());
+        assert!(
+            h.tree().row_bounds_for_key("submit").is_none(),
+            "清空搜索词后应恢复搜索前折叠状态"
+        );
+    }
+    assert!(views.take_actions().is_empty());
+}
+
+#[test]
+fn ui_hierarchy_row_action_emits_toggle_visibility_without_changing_selection() {
+    let views = HierarchyViews::new();
+    let context = context();
+    let mut root = TreeNode::new("RootPanel").with_key("root");
+    root.add_child(
+        TreeNode::new("ButtonA")
+            .with_key("btn-a")
+            .with_row_action(
+                eui::IconRef::from_static("cell/actions/visibility"),
+                "隐藏 ButtonA".into(),
+                true,
+            ),
+    );
+    root.add_child(
+        TreeNode::new("ButtonB")
+            .with_key("btn-b")
+            .with_row_action(
+                eui::IconRef::from_static("cell/actions/visibility"),
+                "隐藏 ButtonB".into(),
+                true,
+            ),
+    );
+    let mut widget = Hierarchy::new(HierarchyKind::Ui, views.shared.clone());
+    widget.sync(Some(context), &[root], Some("btn-a"), true, Default::default());
+    let mut scene = eui::UiScene::new(widget);
+    let size = Vec2::new(240., 280.);
+    scene.update(size, Default::default());
+
+    let row_b = scene
+        .root()
+        .as_any()
+        .downcast_ref::<Hierarchy>()
+        .unwrap()
+        .tree()
+        .row_bounds_for_key("btn-b")
+        .unwrap();
+    let eye_pos = Vec2::new(row_b.max.x - 10., (row_b.min.y + row_b.max.y) * 0.5);
+    pointer(&views, &mut scene, eye_pos, true, false);
+    pointer(&views, &mut scene, eye_pos, false, true);
+
+    let actions = views.take_actions();
+    assert!(
+        actions.iter().any(|action| matches!(
+            action,
+            HierarchyAction::ToggleVisibility {
+                kind: HierarchyKind::Ui,
+                context: c,
+                key,
+            } if *c == context && key == "btn-b"
+        )),
+        "点击行尾眼睛图标应发出 ToggleVisibility 动作，实际: {actions:?}"
+    );
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, HierarchyAction::SelectMany { .. })),
+        "点击行尾眼睛图标不应改变当前选中节点"
+    );
+    assert_eq!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .tree()
+            .primary_key(),
+        Some("btn-a")
+    );
+}

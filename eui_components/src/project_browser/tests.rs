@@ -31,14 +31,15 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         .iter()
         .find(|item| item.id == browser.context.create)
         .unwrap();
-    assert_eq!(create.children.len(), 6);
+    assert_eq!(create.children.len(), 7);
     assert!(create.children.iter().all(|item| item.icon.is_some()));
-    assert_eq!(create.children[5].label, "创建目录");
+    assert_eq!(create.children[6].label, "创建目录");
     assert_eq!(
         create.children.iter().filter(|item| item.enabled).count(),
         2
     );
     assert!(create.children[4].label.starts_with("创建渲染配方"));
+    assert!(create.children[5].label.starts_with("创建粒子系统"));
     let menu = browser.context.menu.id();
     let action = |id| {
         UiAction::new(menu, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
@@ -1293,6 +1294,55 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
         browser.actions_from_ui(&export).is_empty(),
         "consumed menu cannot export twice"
     );
+}
+
+#[test]
+fn effect_menu_import_resolves_parent_and_rejects_read_only() {
+    let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+    browser.set_model(model()).unwrap();
+    let entry = |key: &str| ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: key.into(),
+    };
+    let menu_action = |browser: &ProjectBrowser, id| {
+        UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(id)),
+            },
+        )
+    };
+    for (key, destination) in [
+        ("robot", "assets"),
+        ("materials", "materials"),
+        ("root", "root"),
+    ] {
+        browser.open_context_menu(entry(key), Vec2::ZERO);
+        let import = menu_action(&browser, browser.context.import_effect);
+        assert_eq!(
+            browser.actions_from_ui(&import),
+            vec![ProjectBrowserAction::ImportEffect {
+                destination: entry(destination),
+            }]
+        );
+    }
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    browser.set_model(read_only).unwrap();
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    assert!(
+        !browser
+            .context
+            .menu
+            .items()
+            .iter()
+            .find(|item| item.id == browser.context.import_effect)
+            .unwrap()
+            .enabled
+    );
+    let import = menu_action(&browser, browser.context.import_effect);
+    assert!(browser.actions_from_ui(&import).is_empty());
 }
 
 #[test]

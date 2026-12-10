@@ -67,9 +67,38 @@ pub(super) fn same_roots(a: &[TreeNode], b: &[TreeNode]) -> bool {
                 && a.badge == b.badge
                 && a.tooltip == b.tooltip
                 && a.enabled == b.enabled
+                && a.icon_color == b.icon_color
+                && a.same_row_action(b)
                 && same_icon(&a.icon, &b.icon)
                 && same_roots(&a.children, &b.children)
         })
+}
+pub(super) fn filter_tree_nodes(nodes: &[TreeNode], query: &str) -> Vec<TreeNode> {
+    fn walk(nodes: &[TreeNode], needle: &str) -> Vec<TreeNode> {
+        let mut out = Vec::new();
+        for node in nodes {
+            let self_match = node.label.to_lowercase().contains(needle)
+                || node
+                    .secondary
+                    .as_deref()
+                    .is_some_and(|s| s.to_lowercase().contains(needle));
+            let children = walk(&node.children, needle);
+            if self_match || !children.is_empty() {
+                let mut kept = node.clone();
+                kept.children = children;
+                if !kept.children.is_empty() {
+                    kept.expanded = true;
+                }
+                out.push(kept);
+            }
+        }
+        out
+    }
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return nodes.to_vec();
+    }
+    walk(nodes, &needle)
 }
 pub(super) fn stable_ids(roots: &mut [TreeNode], ids: &mut BTreeMap<String, WidgetId>) {
     for n in roots {
@@ -98,6 +127,10 @@ pub(super) struct Hierarchy {
     pub(super) id: WidgetId,
     pub(super) kind: HierarchyKind,
     pub(super) scroll: ScrollView,
+    pub(super) search_input: TextInput,
+    pub(super) search_query: String,
+    pub(super) raw_roots: Vec<TreeNode>,
+    pub(super) pre_filter_state: Option<eui::TreeViewState>,
     pub(super) bounds: Rect,
     pub(super) context: Option<HierarchyContext>,
     pub(super) event_context: Option<HierarchyContext>,
@@ -137,6 +170,15 @@ pub(super) fn rename_style(theme: &eui::Theme, tree_style: &TreeViewStyle) -> eu
     }
 }
 
+pub(super) fn search_style(theme: &eui::Theme) -> eui::TextInputStyle {
+    eui::TextInputStyle {
+        font_size: 12.,
+        min_size: Vec2::new(0., 26.),
+        padding: Vec2::new(6., 4.),
+        ..eui::TextInputStyle::from_theme(theme)
+    }
+}
+
 impl Hierarchy {
     pub(super) fn new(kind: HierarchyKind, shared: Rc<RefCell<Shared>>) -> Self {
         let theme = eui::Theme::default();
@@ -161,10 +203,18 @@ impl Hierarchy {
         style.shadow = None;
         // 滚动条使用行外的右侧留白，行背景保持对称。
         style.scrollbar.overlay = true;
+        let mut search_input = TextInput::with_style(search_style(&theme));
+        search_input.set_placeholder("搜索节点…");
+        search_input.set_prefix_icon(Some(eui::IconRef::from_static("cell/navigation/search")));
+        search_input.set_enabled(kind == HierarchyKind::Ui);
         Self {
             id,
             kind,
             scroll,
+            search_input,
+            search_query: String::new(),
+            raw_roots: Vec::new(),
+            pre_filter_state: None,
             bounds: zero(),
             context: None,
             event_context: None,
@@ -197,6 +247,46 @@ impl Hierarchy {
             rename_focus_pending: false,
             dirty: true,
         }
+    }
+    pub(super) fn has_search_bar(&self) -> bool {
+        self.kind == HierarchyKind::Ui
+    }
+    pub(super) fn is_filtered(&self) -> bool {
+        !self.search_query.trim().is_empty()
+    }
+    pub(super) fn apply_search_filter(&mut self, query: String) -> bool {
+        if self.search_query == query {
+            return false;
+        }
+        let was_filtered = self.is_filtered();
+        let selected_keys = self.tree().selected_keys();
+        let primary_key = self.tree().primary_key().map(str::to_owned);
+        self.search_query = query;
+        let now_filtered = self.is_filtered();
+        if !was_filtered && now_filtered {
+            self.pre_filter_state = Some(self.tree().state());
+        }
+        let displayed = filter_tree_nodes(&self.raw_roots, &self.search_query);
+        self.tree_mut().set_roots(displayed);
+        if was_filtered && !now_filtered {
+            if let Some(saved) = self.pre_filter_state.take() {
+                self.tree_mut().restore_state(&saved);
+            }
+        }
+        self.tree_mut()
+            .set_selected_keys(&selected_keys, primary_key.as_deref());
+        self.scroll.set_scroll_offset(Vec2::ZERO);
+        self.scroll.invalidate_content_layout();
+        self.cancel_rename();
+        self.dirty = true;
+        true
+    }
+    pub(super) fn sync_search_from_input(&mut self) -> bool {
+        if !self.has_search_bar() {
+            return false;
+        }
+        let text = self.search_input.text().to_owned();
+        self.apply_search_filter(text)
     }
     pub(super) fn tree(&self) -> &TreeView {
         self.scroll
@@ -282,26 +372,40 @@ impl Hierarchy {
         if self.context != context {
             self.duplicate_disabled_reasons.clear();
         }
-        let changed = !same_document || !same_roots(self.tree().roots(), roots);
+        let changed = !same_document || !same_roots(&self.raw_roots, roots);
         if changed {
             self.cancel();
             let mut state = self.tree().state();
             if self.kind == HierarchyKind::Ui
                 && same_document
                 && let Some(key) = primary
-                && node_by_key(self.tree().roots(), key).is_none()
+                && node_by_key(&self.raw_roots, key).is_none()
             {
                 collect_ancestor_keys(roots, key, &mut state.expanded_keys);
+                if let Some(saved) = &mut self.pre_filter_state {
+                    collect_ancestor_keys(roots, key, &mut saved.expanded_keys);
+                }
             }
             if !same_document {
                 self.ids.clear();
                 self.scroll.set_scroll_offset(Vec2::ZERO);
+                self.search_query.clear();
+                self.pre_filter_state = None;
+                self.search_input.set_text_silent("");
+                self.search_input.retire_edit_session(true);
             }
-            let mut roots = roots.to_vec();
-            stable_ids(&mut roots, &mut self.ids);
-            self.tree_mut().set_roots(roots);
-            if same_document {
-                self.tree_mut().restore_state(&state);
+            let mut next_raw = roots.to_vec();
+            stable_ids(&mut next_raw, &mut self.ids);
+            self.raw_roots = next_raw;
+            if self.is_filtered() {
+                let displayed = filter_tree_nodes(&self.raw_roots, &self.search_query);
+                self.tree_mut().set_roots(displayed);
+            } else {
+                let roots = self.raw_roots.clone();
+                self.tree_mut().set_roots(roots);
+                if same_document {
+                    self.tree_mut().restore_state(&state);
+                }
             }
             self.scroll.invalidate_content_layout();
             self.dirty = true;
@@ -529,6 +633,7 @@ impl Hierarchy {
         if pointer.button != eui::PointerButton::Primary
             || ctx.target() == self.context_menu.id()
             || ctx.target() == self.rename_input.id()
+            || (self.has_search_bar() && ctx.target() == self.search_input.id())
             || matches!(pointer.phase, PointerPhase::Enter | PointerPhase::Leave)
         {
             return;
@@ -579,6 +684,7 @@ impl Hierarchy {
                     return;
                 }
                 if let Some(context) = self.context
+                    && !self.is_filtered()
                     && (self.writable || self.kind == HierarchyKind::Blueprint)
                     && contains(self.scroll.viewport_rect(), point)
                     && let Some(key) = self

@@ -110,7 +110,7 @@ impl ConnectedMcpBackend {
 fn is_gui_only_tool(name: &str) -> bool {
     matches!(
         name,
-        "editor.view_intent" | "preview.observe" | "preview.perform"
+        "editor.view_intent" | "editor.screenshot" | "preview.observe" | "preview.perform"
     ) || name.starts_with("editor.ui.")
         || name.starts_with("model.preview.")
 }
@@ -159,10 +159,14 @@ fn tool_allowed_by_capabilities(name: &str, instance: &Instance, caps: &Value) -
         .pointer("/effective_authoring/availability")
         .and_then(Value::as_str)
         == Some("no_project")
-        && caps
+        && (caps
             .get("write_granted")
             .and_then(Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || caps
+                .pointer("/operation_grants/project.create")
+                .and_then(Value::as_bool)
+                .unwrap_or(false));
     if matches!(
         name,
         "command.prepare"
@@ -279,6 +283,42 @@ impl McpBackend for ConnectedMcpBackend {
                     }
                 };
                 wait_operation(&instance, operation, timeout_ms)
+            }
+            "editor.screenshot" => {
+                let request = tool_request(name, arguments).map_err(bridge_to_mcp_error)?;
+                let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
+                let pending = automation::request(&instance, request).map_err(bridge_to_mcp_error)?;
+                let Some(operation) = pending["operation"].as_str() else {
+                    return Ok(pending);
+                };
+                let waited = wait_operation(&instance, operation, 15_000).map_err(bridge_to_mcp_error)?;
+                let state = &waited["receipt"]["state"];
+                if state == "completed" {
+                    let payload = waited["receipt"]["result"].clone();
+                    let _ = automation::request(
+                        &instance,
+                        Request::OperationAck {
+                            operation: operation.to_owned(),
+                        },
+                    );
+                    return Ok(payload);
+                }
+                if state == "failed" {
+                    let _ = automation::request(
+                        &instance,
+                        Request::OperationAck {
+                            operation: operation.to_owned(),
+                        },
+                    );
+                    let err: BridgeError =
+                        serde_json::from_value(waited["receipt"]["error"].clone())
+                            .unwrap_or_else(|_| BridgeError::new("internal", "screenshot failed"));
+                    return Err(bridge_to_mcp_error(err));
+                }
+                Err(BridgeError::new(
+                    "timeout",
+                    format!("screenshot did not complete within 15s (state={state})"),
+                ))
             }
             _ => {
                 let request = tool_request(name, arguments).map_err(bridge_to_mcp_error)?;
@@ -706,6 +746,7 @@ impl McpBackend for LocalProjectMcpBackend {
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError> {
+        let arguments = cell_editor_host::automation::mcp::normalize_mcp_json_keys(arguments);
         let obj = arguments.as_object().ok_or_else(|| {
             McpToolCallError::new("invalid_request", "tool arguments must be a JSON object")
         })?;

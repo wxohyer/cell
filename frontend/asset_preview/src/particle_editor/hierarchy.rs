@@ -1,7 +1,7 @@
 //! 粒子资源编辑器的左侧结构浏览器（Hierarchy）与预览期显隐过滤。
 use cell_3d::{
     asset::LocalId,
-    effects::{EffectAsset, EffectFrame, MAX_PARTICLES, Motion},
+    effects::{EffectAsset, EffectFrame, MAX_PARTICLES, Motion, ResourceKind},
 };
 use eui::widgets::ScrollView;
 use eui::{
@@ -195,6 +195,9 @@ pub enum ParticleHierarchyAction {
     ToggleVisibility(String),
     ToggleSolo,
     ShowAll,
+    AddEmitter,
+    AddPath,
+    AddAnchor,
     SetQuery(String),
     Handled,
 }
@@ -212,6 +215,8 @@ struct HierarchySnapshotKey {
     query: String,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
+    writable: bool,
+    has_texture: bool,
 }
 
 /// 粒子编辑器左侧结构树面板。
@@ -220,9 +225,21 @@ pub struct ParticleHierarchyPanel {
     search: WidgetId,
     solo: WidgetId,
     show_all: WidgetId,
+    add_emitter: WidgetId,
+    add_path: WidgetId,
+    add_anchor: WidgetId,
     footer: WidgetId,
     query: String,
     last_key: Option<HierarchySnapshotKey>,
+}
+
+fn compact_toolbar_button(label: &str) -> eui::Button {
+    let mut btn = eui::Button::new(label);
+    let style = btn.style_mut();
+    style.font_size = 11.;
+    style.padding = Vec2::new(6., 2.);
+    style.min_size = Vec2::new(0., 22.);
+    btn
 }
 
 impl ParticleHierarchyPanel {
@@ -242,24 +259,64 @@ impl ParticleHierarchyPanel {
         let mut search = TextInput::new();
         search.set_placeholder("筛选发射器、路径、资源…");
         search.style_mut().font_size = 12.;
-        search.style_mut().min_size = Vec2::new(100., 26.);
+        search.style_mut().min_size = Vec2::new(0., 24.);
         search.set_prefix_icon(Some(IconRef::from_static("cell/navigation/search")));
         let search_id = search.id();
 
-        let solo_btn = eui::Button::new("Solo");
+        let solo_btn = compact_toolbar_button("Solo");
         let solo_id = solo_btn.id();
-        let all_btn = eui::Button::new("全显");
+        let all_btn = compact_toolbar_button("全显");
         let show_all_id = all_btn.id();
+        let add_emitter_btn = compact_toolbar_button("+发射器");
+        let add_emitter_id = add_emitter_btn.id();
+        let add_path_btn = compact_toolbar_button("+路径");
+        let add_path_id = add_path_btn.id();
+        let add_anchor_btn = compact_toolbar_button("+锚点");
+        let add_anchor_id = add_anchor_btn.id();
+
+        let mut toolbar = eui::HBox::new();
+        toolbar.set_padding(Vec2::ZERO);
+        toolbar.set_spacing(4.);
+        for btn in [
+            solo_btn,
+            all_btn,
+            add_emitter_btn,
+            add_path_btn,
+            add_anchor_btn,
+        ] {
+            toolbar
+                .add_child_with_slot(
+                    Box::new(btn),
+                    eui::LinearSlot {
+                        grow: 1.,
+                        cross_align: Align::Stretch,
+                        ..Default::default()
+                    },
+                )
+                .expect("particle hierarchy toolbar button");
+        }
 
         let mut header_bar = eui::VBox::new();
         header_bar.set_spacing(4.);
         header_bar.set_padding(Vec2::new(6., 6.));
-        header_bar.push(search);
-        let mut actions = eui::HBox::new();
-        actions.set_spacing(4.);
-        actions.push(solo_btn);
-        actions.push(all_btn);
-        header_bar.push(actions);
+        header_bar
+            .add_child_with_slot(
+                Box::new(search),
+                eui::LinearSlot {
+                    cross_align: Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("particle hierarchy search row");
+        header_bar
+            .add_child_with_slot(
+                Box::new(toolbar),
+                eui::LinearSlot {
+                    cross_align: Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("particle hierarchy toolbar row");
 
         let mut footer = Label::new("粒子预算：0 / 4096");
         let footer_style = footer.style_mut();
@@ -277,7 +334,7 @@ impl ParticleHierarchyPanel {
             .expect("zero particle hierarchy insets");
         dock.set_item_with_slot(
             DockRegion::Top,
-            DockItem::with_widget(Box::new(header_bar), DockSize::Pixels(68.)).min_size(0.),
+            DockItem::with_widget(Box::new(header_bar), DockSize::Pixels(64.)).min_size(0.),
             OverlaySlot {
                 horizontal: Align::Stretch,
                 vertical: Align::Stretch,
@@ -287,7 +344,7 @@ impl ParticleHierarchyPanel {
         .expect("particle hierarchy header");
         dock.set_item_with_slot(
             DockRegion::Bottom,
-            DockItem::with_widget(Box::new(footer), DockSize::Pixels(24.)).min_size(0.),
+            DockItem::with_widget(Box::new(footer), DockSize::Pixels(22.)).min_size(0.),
             OverlaySlot {
                 horizontal: Align::Stretch,
                 vertical: Align::Stretch,
@@ -295,8 +352,8 @@ impl ParticleHierarchyPanel {
                     margin: Insets {
                         left: 8.,
                         right: 8.,
-                        top: 4.,
-                        bottom: 4.,
+                        top: 3.,
+                        bottom: 3.,
                     },
                     ..Default::default()
                 },
@@ -312,6 +369,9 @@ impl ParticleHierarchyPanel {
                 search: search_id,
                 solo: solo_id,
                 show_all: show_all_id,
+                add_emitter: add_emitter_id,
+                add_path: add_path_id,
+                add_anchor: add_anchor_id,
                 footer: footer_id,
                 query: String::new(),
                 last_key: None,
@@ -333,6 +393,7 @@ impl ParticleHierarchyPanel {
         asset: Option<&EffectAsset>,
         selected: &ParticleSelection,
         visibility: &ParticleVisibilityFilter,
+        writable: bool,
     ) {
         let Some(asset) = asset else {
             if self.last_key.is_some() {
@@ -346,12 +407,23 @@ impl ParticleHierarchyPanel {
                         label.set_text("正在读取粒子结构…");
                     }
                 });
+                for id in [self.add_emitter, self.add_path, self.add_anchor] {
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
+                            btn.set_enabled(false);
+                        }
+                    });
+                }
                 self.last_key = None;
             }
             return;
         };
 
         let peak = asset.max_particle_candidates().unwrap_or(0);
+        let has_texture = asset
+            .resources
+            .iter()
+            .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
             emitters: asset.emitters.iter().map(|e| e.id.as_str().to_owned()).collect(),
@@ -364,6 +436,8 @@ impl ParticleHierarchyPanel {
             query: self.query.clone(),
             visibility: visibility.clone(),
             selected: selected.clone(),
+            writable,
+            has_texture,
         };
         if self.last_key.as_ref() == Some(&key) {
             return;
@@ -382,6 +456,24 @@ impl ParticleHierarchyPanel {
                 btn.set_label(if visibility.solo { "Solo ✓" } else { "Solo" });
             }
         });
+        let total_path_points: usize = asset.paths.iter().map(|p| p.segments.len() * 4).sum();
+        for (id, enabled) in [
+            (
+                self.add_emitter,
+                writable && asset.emitters.len() < 8 && !asset.anchors.is_empty() && has_texture,
+            ),
+            (
+                self.add_path,
+                writable && asset.paths.len() < 8 && total_path_points + 4 <= 256,
+            ),
+            (self.add_anchor, writable && asset.anchors.len() < 8),
+        ] {
+            scene.with_widget_mut_preserving_structure(id, |w| {
+                if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
+                    btn.set_enabled(enabled);
+                }
+            });
+        }
         let footer_text = format!(
             "峰值 {peak}/{MAX_PARTICLES} · E:{} P:{} S:{} V:{}",
             asset.emitters.len(),
@@ -412,6 +504,15 @@ impl ParticleHierarchyPanel {
             }
             if action.source == self.show_all {
                 return Some(ParticleHierarchyAction::ShowAll);
+            }
+            if action.source == self.add_emitter {
+                return Some(ParticleHierarchyAction::AddEmitter);
+            }
+            if action.source == self.add_path {
+                return Some(ParticleHierarchyAction::AddPath);
+            }
+            if action.source == self.add_anchor {
+                return Some(ParticleHierarchyAction::AddAnchor);
             }
         }
         if action.source != self.tree {
@@ -682,4 +783,83 @@ fn group_node(
     group.expanded = true;
     group.children = children;
     group
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use eui::UiInput;
+
+    #[test]
+    fn hierarchy_panel_lays_out_search_toolbar_and_tree_without_overlap() {
+        let (root, panel) = ParticleHierarchyPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        for width in [220., 300.] {
+            let size = Vec2::new(width, 500.);
+            scene.update(size, UiInput::default());
+
+            let search = scene.with_widget(panel.search, Widget::bounds).unwrap();
+            let buttons: Vec<_> = [
+                panel.solo,
+                panel.show_all,
+                panel.add_emitter,
+                panel.add_path,
+                panel.add_anchor,
+            ]
+            .into_iter()
+            .map(|id| scene.with_widget(id, Widget::bounds).unwrap())
+            .collect();
+            let tree = scene.with_widget(panel.tree, Widget::bounds).unwrap();
+            let footer = scene.with_widget(panel.footer, Widget::bounds).unwrap();
+
+            assert!(search.width() > 100. && search.height() >= 20.);
+            for (i, btn) in buttons.iter().enumerate() {
+                assert!(
+                    btn.min.y >= search.max.y,
+                    "button {i} overlaps search bar: {btn:?} vs {search:?}"
+                );
+                assert!(
+                    (btn.min.y - buttons[0].min.y).abs() < 0.5,
+                    "button {i} not on same toolbar row: {btn:?} vs {:?}",
+                    buttons[0]
+                );
+                assert!(btn.width() > 0. && btn.height() >= 18.);
+                if i > 0 {
+                    assert!(
+                        btn.min.x >= buttons[i - 1].max.x - 0.5,
+                        "button {i} overlaps previous button: {btn:?} vs {:?}",
+                        buttons[i - 1]
+                    );
+                }
+            }
+            let toolbar_bottom = buttons
+                .iter()
+                .map(|b| b.max.y)
+                .fold(0.0_f32, f32::max);
+            let mut scroll_bounds = None;
+            scene.root().visit_all_children(&mut |w| {
+                if w.as_any().is::<ScrollView>() {
+                    scroll_bounds = Some(w.bounds());
+                }
+            });
+            let scroll = scroll_bounds.expect("hierarchy scroll view");
+            assert!(
+                scroll.min.y >= toolbar_bottom,
+                "scroll overlaps toolbar: {scroll:?} vs toolbar_bottom={toolbar_bottom}"
+            );
+            assert!(
+                scroll.max.y <= footer.min.y + 0.5,
+                "scroll overlaps footer: {scroll:?} vs {footer:?}"
+            );
+            assert!(
+                scroll.height() > 350.,
+                "scroll/tree area should fill remaining space, got height={}",
+                scroll.height()
+            );
+            assert!(
+                tree.min.y >= toolbar_bottom,
+                "tree overlaps toolbar: {tree:?} vs toolbar_bottom={toolbar_bottom}"
+            );
+        }
+    }
 }

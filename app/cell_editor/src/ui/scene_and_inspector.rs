@@ -259,6 +259,7 @@ impl CellEditor {
         self.sync_hierarchy_trees();
         self.sync_model_hierarchy();
         self.sync_model_controls();
+        self.sync_particle_workbench();
         self.sync_graph_directory();
         self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();

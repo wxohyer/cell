@@ -148,11 +148,7 @@ impl TypographyStyle {
             TypographyTone::Warning => theme.palette.warning,
             TypographyTone::Danger => theme.palette.danger,
         };
-        let (margin_top, margin_bottom) = if matches!(variant, TypographyVariant::Title(_)) {
-            (token.font_size * 1.2, token.font_size * 0.5)
-        } else {
-            (0.0, 0.0)
-        };
+        let (margin_top, margin_bottom) = (0.0, 0.0);
         Self {
             color,
             font_size: token.font_size,

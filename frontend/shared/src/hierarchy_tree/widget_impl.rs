@@ -24,11 +24,17 @@ impl Widget for Hierarchy {
         self.arrange_in_slot(Rect::from_min_max(p, p + size));
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        if self.has_search_bar() {
+            v(&self.search_input);
+        }
         v(&self.scroll);
         v(&self.context_menu);
         v(&self.rename_input);
     }
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.has_search_bar() {
+            v(&mut self.search_input);
+        }
         v(&mut self.scroll);
         v(&mut self.context_menu);
         v(&mut self.rename_input);
@@ -49,8 +55,12 @@ impl Widget for Hierarchy {
             *self.tree_mut().style_mut() = tree_style;
         }
         *self.rename_input.style_mut() = rename_style(theme, &tree_style);
+        *self.search_input.style_mut() = search_style(theme);
     }
     fn render(&self, r: &mut Renderer) {
+        if self.has_search_bar() {
+            r.render_widget(&self.search_input);
+        }
         self.scroll.render(r);
         if let Some(target) = &self.target {
             r.push_clip(self.scroll.viewport_rect());
@@ -87,15 +97,35 @@ impl Widget for Hierarchy {
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if matches!(&event.kind, eui::UiEventKind::Frame { .. }) {
-            // ScrollView 的实际偏移可在本帧输入后改变，名称编辑器需要随同更新。
-            if self.rename_slot_changed() {
+            // ScrollView 的实际偏移可在本帧输入后改变，名称编辑器与搜索过滤需要随同更新。
+            if self.sync_search_from_input() || self.rename_slot_changed() {
                 ctx.request_layout();
+                ctx.request_paint();
             }
             return;
         }
         if self.rename_focus_pending {
             self.rename_focus_pending = false;
             ctx.request_focus_for(self.rename_input.id());
+        }
+        if ctx.phase() == UiEventPhase::Capture
+            && self.has_search_bar()
+            && ctx.target() == self.search_input.id()
+            && matches!(
+                &event.kind,
+                eui::UiEventKind::Key(eui::UiKeyEvent {
+                    key: eui::UiKey::Escape,
+                    ..
+                })
+            )
+            && !self.search_query.is_empty()
+        {
+            self.search_input.set_text_silent("");
+            self.apply_search_filter(String::new());
+            ctx.request_layout();
+            ctx.request_paint();
+            ctx.stop_propagation();
+            return;
         }
         if ctx.phase() == UiEventPhase::Capture
             && let Some(pointer) = editor_input::pointer(event)
@@ -134,6 +164,10 @@ impl Widget for Hierarchy {
             ctx.request_paint();
         }
         if ctx.phase() == UiEventPhase::Bubble {
+            if self.sync_search_from_input() {
+                ctx.request_layout();
+                ctx.request_paint();
+            }
             return;
         }
         self.event_context = self.context;
@@ -173,7 +207,21 @@ impl eui::WidgetSurface for Hierarchy {
             self.cancel();
             self.bounds = r;
         }
-        self.scroll.arrange_in_slot(r);
+        if self.has_search_bar() {
+            let search_top = (r.min.y + 6.).min(r.max.y);
+            let search_bottom = (r.min.y + 32.).min(r.max.y);
+            let search_left = (r.min.x + 8.).min(r.max.x);
+            let search_right = (r.max.x - 8.).max(search_left);
+            self.search_input.arrange_in_slot(Rect::from_min_max(
+                Vec2::new(search_left, search_top),
+                Vec2::new(search_right, search_bottom),
+            ));
+            let scroll_top = (r.min.y + 36.).min(r.max.y);
+            self.scroll
+                .arrange_in_slot(Rect::from_min_max(Vec2::new(r.min.x, scroll_top), r.max));
+        } else {
+            self.scroll.arrange_in_slot(r);
+        }
         self.layout_rename_input();
         self.layout_context_menu();
         self.dirty = true;

@@ -155,6 +155,8 @@ mod material_overlay;
 mod material_overlay_tests;
 #[path = "ui/model_controls.rs"]
 mod model_controls;
+#[path = "ui/particle_workbench.rs"]
+mod particle_workbench;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/model_hierarchy_tests.rs"]
 mod model_hierarchy_tests;
@@ -223,6 +225,9 @@ use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[path = "ui/automation_editor_ui.rs"]
 mod automation_editor_ui;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[path = "ui/automation_screenshot.rs"]
+mod automation_screenshot;
 #[path = "ui/automation_host.rs"]
 mod automation_host;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
@@ -341,6 +346,8 @@ pub struct CellEditor {
     mcp_allow_write: bool,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation_editor_ui: automation_editor_ui::EditorUiHost,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    automation_screenshot: automation_screenshot::AutomationScreenshotState,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     recipe_inspector: asset_preview::render_recipe_inspector::RenderRecipeInspector,
@@ -351,6 +358,7 @@ pub struct CellEditor {
     inspector_host: inspector_host::InspectorHost,
     model_hierarchy: asset_preview::model_hierarchy::ModelHierarchyPanel,
     model_controls: model_controls::ModelControlsDock,
+    particle_workbench: particle_workbench::ParticleWorkbenchDock,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,

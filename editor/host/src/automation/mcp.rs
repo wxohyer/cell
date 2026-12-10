@@ -233,6 +233,11 @@ pub fn tools() -> Value {
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
+    for (name, description, input, readonly) in super::screenshot_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     tools
         .as_array_mut()
         .unwrap()
@@ -325,9 +330,35 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         None => error,
     })
 }
+/// Some LLM MCP tool-call bridges wrap JSON object keys containing dots (e.g. `ui.name`)
+/// in literal double quotes (`"\"ui.name\""`). Strip matching outer double quotes on object
+/// keys recursively when the unquoted key is non-empty and contains a dot.
+pub fn normalize_mcp_json_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut normalized = serde_json::Map::with_capacity(map.len());
+            for (key, val) in map {
+                let clean_key = key
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .filter(|s| !s.is_empty() && s.contains('.'))
+                    .map(str::to_owned)
+                    .unwrap_or(key);
+                normalized.insert(clean_key, normalize_mcp_json_keys(val));
+            }
+            Value::Object(normalized)
+        }
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(normalize_mcp_json_keys).collect())
+        }
+        other => other,
+    }
+}
+
 /// Convert one declared MCP/CLI tool name and JSON arguments object into a typed `Request`.
 /// Shared by both MCP stdio (`call_inner`) and `cell_editor_bridge` CLI so routing never drifts.
 pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
+    let args = normalize_mcp_json_keys(args);
     if !args.is_object() {
         return Err(BridgeError::new(
             "invalid_request",
@@ -361,6 +392,9 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
     }
     if name.starts_with("model.preview.") {
         return super::model_preview_protocol::tool_request(name, args);
+    }
+    if name == "editor.screenshot" {
+        return super::screenshot_protocol::tool_request(name, args);
     }
     let method = match name {
         "editor.state" => "state",
@@ -425,6 +459,39 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         );
     }
     let typed = tool_request(name, args)?;
+    if name == "editor.screenshot" {
+        let pending = request(&instance, typed)?;
+        let Some(operation) = pending["operation"].as_str() else {
+            return Ok(pending);
+        };
+        let waited = wait_operation(&instance, operation, 15000)?;
+        let state = &waited["receipt"]["state"];
+        if state == "completed" {
+            let result = waited["receipt"]["result"].clone();
+            let _ = request(
+                &instance,
+                Request::OperationAck {
+                    operation: operation.to_owned(),
+                },
+            );
+            return Ok(result);
+        }
+        if state == "failed" {
+            let _ = request(
+                &instance,
+                Request::OperationAck {
+                    operation: operation.to_owned(),
+                },
+            );
+            let error: BridgeError = serde_json::from_value(waited["receipt"]["error"].clone())
+                .unwrap_or_else(|_| BridgeError::new("internal", "screenshot failed"));
+            return Err(error);
+        }
+        return Err(BridgeError::new(
+            "timeout",
+            format!("screenshot did not complete within 15s (state={state})"),
+        ));
+    }
     request(&instance, typed)
 }
 fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, BridgeError> {
@@ -525,6 +592,22 @@ pub fn run(
                             &mut selected,
                         );
                         Ok(match result {
+                            Ok(mut value) if name == "editor.screenshot" => {
+                                let base64 = value
+                                    .as_object_mut()
+                                    .and_then(|obj| obj.remove("data_base64"))
+                                    .and_then(|v| v.as_str().map(str::to_owned));
+                                let mut content = Vec::new();
+                                if let Some(data) = base64 {
+                                    content.push(json!({
+                                        "type": "image",
+                                        "data": data,
+                                        "mimeType": "image/png"
+                                    }));
+                                }
+                                content.push(json!({"type":"text","text":value.to_string()}));
+                                json!({"content":content,"structuredContent":value,"isError":false})
+                            }
                             Ok(value) => {
                                 json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
                             }
@@ -854,6 +937,24 @@ mod tests {
     #[test]
     fn over_budget_stdio_rejected() {
         assert!(bounded_line(&mut &vec![b'a'; MAX_MESSAGE_BYTES + 1][..]).is_err());
+    }
+
+    #[test]
+    fn normalize_mcp_json_keys_strips_outer_quotes_on_dotted_keys() {
+        let input = json!({
+            "arguments": {
+                "\"ui.name\"": {"kind": "text", "value": "login_card"},
+                "\"ui.widget_kind\"": {"kind": "text", "value": "BorderBeam"},
+                "plain": [{"\"ui.slot\"": {"kind": "object", "value": {"\"ui.kind\"": {"kind": "text", "value": "overlay"}}}}]
+            }
+        });
+        let normalized = normalize_mcp_json_keys(input);
+        assert_eq!(normalized["arguments"]["ui.name"]["value"], "login_card");
+        assert_eq!(normalized["arguments"]["ui.widget_kind"]["value"], "BorderBeam");
+        assert_eq!(
+            normalized["arguments"]["plain"][0]["ui.slot"]["value"]["ui.kind"]["value"],
+            "overlay"
+        );
     }
 }
 

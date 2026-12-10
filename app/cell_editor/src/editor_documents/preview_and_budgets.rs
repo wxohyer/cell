@@ -249,18 +249,20 @@ impl EditorDocuments {
     }
 
     pub fn tick_preview_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) -> bool {
-        let mut model_playback_changed = false;
+        let mut playback_changed = false;
         for record in self.records.values_mut() {
             if record.spatial_logic_active() {
                 continue;
             }
             if let Surface::Preview(document) = &mut record.surface {
-                model_playback_changed |= matches!(document.as_ref(), PreviewDocument::Model(model)
-                    if model.is_playing() && model.control_state().tab == ControlTab::Animation);
+                playback_changed |= matches!(document.as_ref(), PreviewDocument::Model(model)
+                    if model.is_playing() && model.control_state().tab == ControlTab::Animation)
+                    || matches!(document.as_ref(), PreviewDocument::Effect(effect)
+                        if effect.is_playing());
                 document.tick(ui, dt);
             }
         }
-        model_playback_changed
+        playback_changed
     }
 
     #[cfg(test)]

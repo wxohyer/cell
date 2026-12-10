@@ -30,6 +30,8 @@ pub use runtime_protocol::{
     RuntimeUiAction, RuntimeUiScalar,
 };
 pub mod schema;
+pub mod screenshot_protocol;
+pub use screenshot_protocol::{ScreenshotRegion, ScreenshotRequest};
 pub mod transport;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use engine::{

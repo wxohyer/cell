@@ -3591,7 +3591,7 @@ fn border_beam_create_select_render_and_switch_selection_repro() {
     use ui_editor::layout_document::{StoredAnchorAxis, StoredLength};
 
     let (views, mut ui, mut inspector, original, button_id, owner) = fixture("AnchorPanel");
-    // 将 Button 放到 (260, 20)，避免与默认放在 (0, 0) 的 200x120 BorderBeam 重叠
+    // 将 Button 放到 (260, 20)，避免与默认放在 (0, 0) 的 200x100 BorderBeam 重叠
     let mut base = (*original).clone();
     base.nodes.get_mut(&base.root).unwrap().children[0].slot = StoredSlot::Anchor {
         item: StoredItemLayout {
@@ -3635,11 +3635,11 @@ fn border_beam_create_select_render_and_switch_selection_repro() {
         .id;
     let content_id = doc.nodes[&beam_id].children[0].child;
 
-    // 1. 验证默认尺寸为 200×120 而非 0×0
+    // 1. 验证默认尺寸为 200×100 而非 0×0
     let beam_slot = doc.layout(beam_id).expect("BorderBeam slot");
     let beam_item = beam_slot.item().expect("Anchor item layout");
     assert_eq!(beam_item.width, StoredLength::Pixels(200.0));
-    assert_eq!(beam_item.height, StoredLength::Pixels(120.0));
+    assert_eq!(beam_item.height, StoredLength::Pixels(100.0));
 
     views.set_document(Some(doc.clone()), 8);
     let mut canvas = eui::UiScene::from_boxed(views.canvas_widget());
@@ -3750,4 +3750,121 @@ fn border_beam_create_select_render_and_switch_selection_repro() {
     inspector.sync(&mut ui, &views, Some(owner)).unwrap();
     views.set_selection(Some(beam_id));
     inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+}
+
+#[test]
+fn border_beam_preview_mode_frames_semantics_and_render_do_not_crash() {
+    use cell_id::IdGeneratorExt;
+    use cell_project::ProjectDomainAdapter;
+
+    for parent_tag in ["AnchorPanel", "OverlayPanel"] {
+        let (views, mut ui, mut inspector, original, _button_id, owner) = fixture(parent_tag);
+        let adapter = ui_editor::UiProjectAdapter::new();
+        let bytes = adapter.encode_layout(&original).unwrap();
+        let request = cell_semantics::SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: ui_editor::widget_ref(owner.1, original.root),
+            operation: "ui.widget_create".parse().unwrap(),
+            arguments: BTreeMap::from([(
+                "ui.widget_kind".parse().unwrap(),
+                cell_semantics::SemanticValue::Text("BorderBeam".into()),
+            )]),
+            expected_revision: Some(7),
+            dry_run: false,
+        };
+        let result = adapter
+            .apply_action(owner.1, &bytes, 7, &request)
+            .unwrap();
+        let doc = adapter.decode_layout(&result.bytes).unwrap();
+        let beam_id = doc
+            .nodes
+            .values()
+            .find(|n| n.tag == "BorderBeam")
+            .unwrap()
+            .id;
+
+        // 测试默认、hover-only、gradient、render-surface="cached" 四种配置
+        for (variant, attrs) in [
+            ("default", vec![]),
+            ("hover_only", vec![("hover-only", "true")]),
+            (
+                "gradient",
+                vec![("color-gradient", "#ff0000, #00ff00, #0000ff")],
+            ),
+            ("cached_surface", vec![("render-surface", "cached")]),
+        ] {
+            let mut variant_doc = doc.clone();
+            for (k, v) in attrs {
+                variant_doc
+                    .nodes
+                    .get_mut(&beam_id)
+                    .unwrap()
+                    .attributes
+                    .insert(k.into(), v.into());
+            }
+            let doc_arc = Arc::new(variant_doc);
+            let mut canvas = eui::UiScene::from_boxed(views.canvas_widget());
+            views.set_resources(canvas.font_atlas(), canvas.image_atlas());
+            views.set_document(Some(doc_arc), 8);
+            views.set_selection(Some(beam_id));
+
+            let size = Vec2::new(800., 600.);
+            canvas.update(size, Default::default());
+            canvas.render(size);
+            inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+
+            // 切换到预览模式（与点击顶部标题栏“布局预览”按钮一致）
+            views.activate_titlebar_mode(crate::author_view::UiAuthorMode::Preview);
+            views.invalidate_changed_views(&mut canvas);
+            inspector.sync(&mut ui, &views, Some(owner)).unwrap();
+
+            let (bounds, pan, zoom) = views.preview_canvas_transform();
+            let beam_center = bounds.min + pan + Vec2::new(60., 40.) * zoom;
+
+            for i in 0..8 {
+                let pointer = match i {
+                    1 => Some(eui::PointerState {
+                        position: beam_center,
+                        pressed: false,
+                        released: false,
+                    }),
+                    2 => Some(eui::PointerState {
+                        position: beam_center,
+                        pressed: true,
+                        released: false,
+                    }),
+                    3 => Some(eui::PointerState {
+                        position: beam_center,
+                        pressed: false,
+                        released: true,
+                    }),
+                    _ => None,
+                };
+                let frame = canvas.update(
+                    size,
+                    eui::UiInput {
+                        delta_seconds: 1.0 / 60.0,
+                        window_focused: Some(true),
+                        pointer,
+                        pointer_pressed: i == 2,
+                        ..Default::default()
+                    },
+                );
+                let _ = canvas.semantics_tree();
+                let _ = views.observe_preview_automation();
+                let mesh = canvas.render(size);
+                assert!(
+                    !mesh.vertices.is_empty() || !mesh.primitives.is_empty(),
+                    "parent={parent_tag} variant={variant} frame={i} produced empty mesh"
+                );
+                let _ = frame;
+            }
+
+            // 切回设计模式再切回预览模式
+            views.activate_titlebar_mode(crate::author_view::UiAuthorMode::Design);
+            views.invalidate_changed_views(&mut canvas);
+            canvas.update(size, Default::default());
+            canvas.render(size);
+        }
+    }
 }

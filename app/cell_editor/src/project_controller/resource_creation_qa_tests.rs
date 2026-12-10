@@ -847,7 +847,7 @@ fn resource_creation_qa_empty_project_capabilities_are_readonly_typed_and_capaci
     complete(&mut controller, initial);
     creation_capabilities_ready(&mut controller, true);
     for n in 1..16 {
-        let template = ProjectAssetTemplate::ALL[n % 5];
+        let template = ProjectAssetTemplate::ALL[n % ProjectAssetTemplate::ALL.len()];
         let initial = controller.create_asset(None, template);
         complete(&mut controller, initial);
     }

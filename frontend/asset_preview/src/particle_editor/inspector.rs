@@ -13,8 +13,10 @@ use cell_3d::{
     },
 };
 use eui::{
-    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetId, WidgetRef,
+    Align, DeclarativeUi, LayoutSupport, LinearSlot, UiAction, UiActionKind, UiActionValue,
+    UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
+use math::{Color32, CornerRadii, Vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumField {
@@ -86,24 +88,15 @@ pub(crate) enum NumField {
 
 struct FieldSpec {
     field: NumField,
-    label: &'static str,
     min: f64,
     max: f64,
     step: f64,
     integer: bool,
 }
 
-const fn fspec(
-    field: NumField,
-    label: &'static str,
-    min: f64,
-    max: f64,
-    step: f64,
-    integer: bool,
-) -> FieldSpec {
+const fn fspec(field: NumField, min: f64, max: f64, step: f64, integer: bool) -> FieldSpec {
     FieldSpec {
         field,
-        label,
         min,
         max,
         step,
@@ -186,236 +179,395 @@ pub struct ParticleInspector {
 
 impl ParticleInspector {
     pub fn new() -> (WidgetRef, Self) {
-        let mut root = eui::VBox::new();
-        root.set_padding(math::Vec2::splat(10.));
-        root.set_spacing(7.);
+        let mut root = inspector_vbox();
 
-        let status = root.push(eui::Label::new("正在读取粒子作者状态…"));
-        let section_title = root.push(eui::Label::new("粒子属性"));
+        // Header bar (matches UI Inspector `.inspector-title` + `.inspector-note`)
+        let mut header_row = eui::HBox::new();
+        header_row.set_padding(Vec2::new(12., 10.));
+        header_row.set_spacing(6.);
+        let section_title = header_row.push(inspector_title_label("粒子属性"));
+        push_stretch(&mut root, Box::new(header_row));
+
+        let mut status_row = eui::HBox::new();
+        status_row.set_padding(Vec2::new(12., 2.));
+        status_row.set_spacing(0.);
+        let status = status_row.push(inspector_note_label("正在读取粒子作者状态…"));
+        push_stretch(&mut root, Box::new(status_row));
 
         let mut numbers = Vec::new();
-        let mut add_num = |parent: &mut eui::VBox, spec: FieldSpec| {
-            parent.push(eui::Label::new(spec.label));
-            let mut input = eui::InputNumber::new();
-            input.set_bounds(Some(spec.min), Some(spec.max));
-            input.set_step(spec.step);
-            input.set_format(if spec.integer { "#" } else { "#.###" });
-            input.set_drag_to_adjust(true);
-            let id = parent.push(input);
-            numbers.push((spec, id));
-            id
-        };
 
         // 1. Global section
-        let mut global_box = eui::VBox::new();
-        global_box.set_spacing(6.);
-        global_box.push(eui::Label::new("播放模式"));
-        let play_mode = global_box.push(eui::Select::new(vec![]));
-        add_num(
-            &mut global_box,
-            fspec(NumField::DurationTicks, "总时长 (ticks · 120Hz)", 1., 7200., 12., true),
+        let mut global_body = inspector_vbox();
+        let play_mode = add_select_row(&mut global_body, "播放模式");
+        add_num_row(
+            &mut global_body,
+            &mut numbers,
+            "总时长",
+            fspec(NumField::DurationTicks, 1., 7200., 12., true),
+            Some("tick"),
         );
-        add_num(
-            &mut global_box,
-            fspec(NumField::Seed, "随机种子", 0., u32::MAX as f64, 1., true),
+        add_num_row(
+            &mut global_body,
+            &mut numbers,
+            "随机种子",
+            fspec(NumField::Seed, 0., u32::MAX as f64, 1., true),
+            None,
         );
-        stretch_rows(&mut global_box);
-        let global_section = push_vis(&mut root, Box::new(global_box), false);
+        let mut global_collapse = inspector_collapse();
+        global_collapse
+            .add_item(eui::CollapseItem::new("global_basic", "全局参数", global_body))
+            .expect("unique section");
+        let _ = global_collapse.set_expanded("global_basic", true);
+        let global_section = push_vis(&mut root, Box::new(global_collapse), false);
 
         // 2. Emitter section
-        let mut emit_box = eui::VBox::new();
-        emit_box.set_spacing(6.);
+        let mut emit_box = inspector_vbox();
+        let [emit_duplicate, emit_delete] = add_action_row(&mut emit_box, ["复制发射器", "删除发射器"]);
 
-        let mut emit_header_btns = eui::HBox::new();
-        emit_header_btns.set_spacing(6.);
-        let emit_duplicate = emit_header_btns.push(eui::Button::new("复制发射器"));
-        let emit_delete = emit_header_btns.push(eui::Button::new("删除发射器"));
-        emit_box.push(emit_header_btns);
-
-        let mut emit_basic = eui::VBox::new();
-        emit_basic.set_spacing(5.);
-        emit_basic.push(eui::Label::new("绑定锚点"));
-        let emit_anchor = emit_basic.push(eui::Select::new(vec![]));
-        add_num(&mut emit_basic, fspec(NumField::EmitWinStart, "发射窗口起点 (tick)", 0., 7199., 1., true));
-        add_num(&mut emit_basic, fspec(NumField::EmitWinEnd, "发射窗口终点 (tick)", 1., 7200., 1., true));
-        add_num(&mut emit_basic, fspec(NumField::EmitRate, "发射速率 (个/秒)", 0., 4096., 5., true));
-        add_num(&mut emit_basic, fspec(NumField::EmitLifeMin, "最短生命期 (tick)", 1., 3600., 1., true));
-        add_num(&mut emit_basic, fspec(NumField::EmitLifeMax, "最长生命期 (tick)", 1., 3600., 1., true));
-        add_num(&mut emit_basic, fspec(NumField::EmitTx, "局部偏移 · X", -10000., 10000., 0.05, false));
-        add_num(&mut emit_basic, fspec(NumField::EmitTy, "局部偏移 · Y", -10000., 10000., 0.05, false));
-        add_num(&mut emit_basic, fspec(NumField::EmitTz, "局部偏移 · Z", -10000., 10000., 0.05, false));
-        stretch_rows(&mut emit_basic);
-
-        // Bursts sub-group
-        let mut burst_box = eui::VBox::new();
-        burst_box.set_spacing(5.);
-        burst_box.push(eui::Label::new("当前爆发项"));
-        let emit_burst = burst_box.push(eui::Select::new(vec![]));
-        add_num(&mut burst_box, fspec(NumField::BurstTick, "触发时刻 (tick)", 0., 7199., 1., true));
-        add_num(&mut burst_box, fspec(NumField::BurstCount, "爆发粒子数", 1., 4096., 5., true));
-        let mut burst_btns = eui::HBox::new();
-        burst_btns.set_spacing(6.);
-        let burst_add = burst_btns.push(eui::Button::new("+ 添加爆发"));
-        let burst_remove = burst_btns.push(eui::Button::new("删除爆发"));
-        burst_box.push(burst_btns);
-        stretch_rows(&mut burst_box);
+        let mut emit_basic = inspector_vbox();
+        let emit_anchor = add_select_row(&mut emit_basic, "绑定锚点");
+        add_pair_row(
+            &mut emit_basic,
+            &mut numbers,
+            "发射窗口",
+            ("起", fspec(NumField::EmitWinStart, 0., 7199., 1., true)),
+            ("止", fspec(NumField::EmitWinEnd, 1., 7200., 1., true)),
+        );
+        add_num_row(
+            &mut emit_basic,
+            &mut numbers,
+            "发射速率",
+            fspec(NumField::EmitRate, 0., 4096., 5., true),
+            Some("/s"),
+        );
+        add_pair_row(
+            &mut emit_basic,
+            &mut numbers,
+            "生命期",
+            ("小", fspec(NumField::EmitLifeMin, 1., 3600., 1., true)),
+            ("大", fspec(NumField::EmitLifeMax, 1., 3600., 1., true)),
+        );
+        add_xyz_row(
+            &mut emit_basic,
+            &mut numbers,
+            "局部偏移",
+            fspec(NumField::EmitTx, -10000., 10000., 0.05, false),
+            fspec(NumField::EmitTy, -10000., 10000., 0.05, false),
+            fspec(NumField::EmitTz, -10000., 10000., 0.05, false),
+        );
 
         // Motion sub-group
-        let mut motion_box = eui::VBox::new();
-        motion_box.set_spacing(5.);
-        motion_box.push(eui::Label::new("运动类型"));
-        let emit_motion = motion_box.push(eui::Select::new(vec![]));
+        let mut motion_box = inspector_vbox();
+        let emit_motion = add_select_row(&mut motion_box, "运动类型");
 
-        let mut ballistic_box = eui::VBox::new();
-        ballistic_box.set_spacing(5.);
-        add_num(&mut ballistic_box, fspec(NumField::SpeedMin, "初速度下限", 0., 100., 0.1, false));
-        add_num(&mut ballistic_box, fspec(NumField::SpeedMax, "初速度上限", 0., 100., 0.1, false));
-        add_num(&mut ballistic_box, fspec(NumField::ConeDegrees, "发射锥角 (°)", 0., 180., 1., false));
-        add_num(&mut ballistic_box, fspec(NumField::AccelX, "加速度 · X", -100., 100., 0.1, false));
-        add_num(&mut ballistic_box, fspec(NumField::AccelY, "加速度 · Y", -100., 100., 0.1, false));
-        add_num(&mut ballistic_box, fspec(NumField::AccelZ, "加速度 · Z", -100., 100., 0.1, false));
-        stretch_rows(&mut ballistic_box);
+        let mut ballistic_box = inspector_vbox();
+        add_pair_row(
+            &mut ballistic_box,
+            &mut numbers,
+            "初速度",
+            ("小", fspec(NumField::SpeedMin, 0., 100., 0.1, false)),
+            ("大", fspec(NumField::SpeedMax, 0., 100., 0.1, false)),
+        );
+        add_num_row(
+            &mut ballistic_box,
+            &mut numbers,
+            "发射锥角",
+            fspec(NumField::ConeDegrees, 0., 180., 1., false),
+            Some("°"),
+        );
+        add_xyz_row(
+            &mut ballistic_box,
+            &mut numbers,
+            "加速度",
+            fspec(NumField::AccelX, -100., 100., 0.1, false),
+            fspec(NumField::AccelY, -100., 100., 0.1, false),
+            fspec(NumField::AccelZ, -100., 100., 0.1, false),
+        );
         let ballistic_section = push_vis(&mut motion_box, Box::new(ballistic_box), true);
 
-        let mut path_motion_box = eui::VBox::new();
-        path_motion_box.set_spacing(5.);
-        path_motion_box.push(eui::Label::new("绑定路径"));
-        let emit_path = path_motion_box.push(eui::Select::new(vec![]));
-        add_num(&mut path_motion_box, fspec(NumField::PathRadius, "径向散布半径", 0., 1., 0.01, false));
-        stretch_rows(&mut path_motion_box);
+        let mut path_motion_box = inspector_vbox();
+        let emit_path = add_select_row(&mut path_motion_box, "绑定路径");
+        add_num_row(
+            &mut path_motion_box,
+            &mut numbers,
+            "散布半径",
+            fspec(NumField::PathRadius, 0., 1., 0.01, false),
+            None,
+        );
         let path_motion_section = push_vis(&mut motion_box, Box::new(path_motion_box), false);
-        stretch_rows(&mut motion_box);
 
-        // Output sub-group (curves moved to dedicated bottom 「粒子曲线」 tab)
-        let mut output_box = eui::VBox::new();
-        output_box.set_spacing(5.);
-        output_box.push(eui::Label::new("贴图资源"));
-        let emit_texture = output_box.push(eui::Select::new(vec![]));
-        output_box.push(eui::Label::new("混合模式"));
-        let emit_blend = output_box.push(eui::Select::new(vec![]));
-        add_num(&mut output_box, fspec(NumField::OutputIntensity, "发光强度", 0., 16., 0.1, false));
-        add_num(&mut output_box, fspec(NumField::UvScrollU, "UV 卷动 · U/s", -64., 64., 0.05, false));
-        add_num(&mut output_box, fspec(NumField::UvScrollV, "UV 卷动 · V/s", -64., 64., 0.05, false));
-        let emit_flipbook = output_box.push(eui::Checkbox::new("启用 Flipbook 序列帧"));
-        let mut fb_box = eui::VBox::new();
-        fb_box.set_spacing(5.);
-        add_num(&mut fb_box, fspec(NumField::FbCols, "图集列数 (columns)", 1., 32., 1., true));
-        add_num(&mut fb_box, fspec(NumField::FbRows, "图集行数 (rows)", 1., 32., 1., true));
-        add_num(&mut fb_box, fspec(NumField::FbCount, "有效帧数 (frame_count)", 1., 1024., 1., true));
-        stretch_rows(&mut fb_box);
+        // Bursts sub-group
+        let mut burst_box = inspector_vbox();
+        let emit_burst = add_select_row(&mut burst_box, "当前爆发");
+        add_pair_row(
+            &mut burst_box,
+            &mut numbers,
+            "触发与数量",
+            ("刻", fspec(NumField::BurstTick, 0., 7199., 1., true)),
+            ("数", fspec(NumField::BurstCount, 1., 4096., 5., true)),
+        );
+        let [burst_add, burst_remove] = add_action_row(&mut burst_box, ["+ 添加爆发", "删除爆发"]);
+
+        // Output sub-group (curves live in bottom 「粒子曲线」 tab)
+        let mut output_box = inspector_vbox();
+        let emit_texture = add_select_row(&mut output_box, "贴图资源");
+        let emit_blend = add_select_row(&mut output_box, "混合模式");
+        add_num_row(
+            &mut output_box,
+            &mut numbers,
+            "发光强度",
+            fspec(NumField::OutputIntensity, 0., 16., 0.1, false),
+            None,
+        );
+        add_pair_row(
+            &mut output_box,
+            &mut numbers,
+            "UV 卷动",
+            ("U", fspec(NumField::UvScrollU, -64., 64., 0.05, false)),
+            ("V", fspec(NumField::UvScrollV, -64., 64., 0.05, false)),
+        );
+        let emit_flipbook = add_checkbox_row(&mut output_box, "序列帧");
+        let mut fb_box = inspector_vbox();
+        add_pair_row(
+            &mut fb_box,
+            &mut numbers,
+            "图集网格",
+            ("列", fspec(NumField::FbCols, 1., 32., 1., true)),
+            ("行", fspec(NumField::FbRows, 1., 32., 1., true)),
+        );
+        add_num_row(
+            &mut fb_box,
+            &mut numbers,
+            "有效帧数",
+            fspec(NumField::FbCount, 1., 1024., 1., true),
+            None,
+        );
         let flipbook_section = push_vis(&mut output_box, Box::new(fb_box), false);
-        stretch_rows(&mut output_box);
 
-        let mut emit_collapse = eui::Collapse::new();
-        emit_collapse.set_bordered(false);
+        let mut emit_collapse = inspector_collapse();
         emit_collapse
             .add_item(eui::CollapseItem::new("emit_basic", "基础与发射", emit_basic))
             .expect("unique section");
         emit_collapse
-            .add_item(eui::CollapseItem::new("emit_motion", "运动模式 (Motion)", motion_box))
+            .add_item(eui::CollapseItem::new("emit_motion", "运动模式", motion_box))
             .expect("unique section");
         emit_collapse
-            .add_item(eui::CollapseItem::new("emit_bursts", "爆发 (Bursts)", burst_box))
+            .add_item(eui::CollapseItem::new("emit_bursts", "爆发", burst_box))
             .expect("unique section");
         emit_collapse
-            .add_item(eui::CollapseItem::new("emit_output", "渲染输出与贴图", output_box))
+            .add_item(eui::CollapseItem::new("emit_output", "渲染与贴图", output_box))
             .expect("unique section");
         let _ = emit_collapse.set_expanded("emit_basic", true);
         let _ = emit_collapse.set_expanded("emit_motion", true);
-        emit_box.push(emit_collapse);
-        stretch_rows(&mut emit_box);
+        push_stretch(&mut emit_box, Box::new(emit_collapse));
         let emitter_section = push_vis(&mut root, Box::new(emit_box), true);
 
         // 3. Path Bezier section
-        let mut path_box = eui::VBox::new();
-        path_box.set_spacing(5.);
-        let mut path_btns = eui::HBox::new();
-        path_btns.set_spacing(6.);
-        let path_seg_add = path_btns.push(eui::Button::new("+ 追加段"));
-        let path_seg_remove = path_btns.push(eui::Button::new("删除段"));
-        let path_delete = path_btns.push(eui::Button::new("删除路径"));
-        path_box.push(path_btns);
-        path_box.push(eui::Label::new("当前贝塞尔段（编辑 P0/P3 自动保持 C⁰ 连续）"));
-        let path_segment = path_box.push(eui::Select::new(vec![]));
-        add_num(&mut path_box, fspec(NumField::PathP0X, "起点 P0 · X", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP0Y, "起点 P0 · Y", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP0Z, "起点 P0 · Z", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP1X, "控制点 P1 · X", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP1Y, "控制点 P1 · Y", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP1Z, "控制点 P1 · Z", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP2X, "控制点 P2 · X", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP2Y, "控制点 P2 · Y", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP2Z, "控制点 P2 · Z", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP3X, "终点 P3 · X", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP3Y, "终点 P3 · Y", -10000., 10000., 0.05, false));
-        add_num(&mut path_box, fspec(NumField::PathP3Z, "终点 P3 · Z", -10000., 10000., 0.05, false));
-        stretch_rows(&mut path_box);
+        let mut path_box = inspector_vbox();
+        let [path_seg_add, path_seg_remove, path_delete] =
+            add_action_row(&mut path_box, ["+ 追加段", "删除段", "删除路径"]);
+        let mut path_body = inspector_vbox();
+        let path_segment = add_select_row(&mut path_body, "当前段");
+        add_note_row(&mut path_body, "编辑 P0 / P3 自动保持 C⁰ 连续");
+        add_xyz_row(
+            &mut path_body,
+            &mut numbers,
+            "起点 P0",
+            fspec(NumField::PathP0X, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP0Y, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP0Z, -10000., 10000., 0.05, false),
+        );
+        add_xyz_row(
+            &mut path_body,
+            &mut numbers,
+            "控制点 P1",
+            fspec(NumField::PathP1X, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP1Y, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP1Z, -10000., 10000., 0.05, false),
+        );
+        add_xyz_row(
+            &mut path_body,
+            &mut numbers,
+            "控制点 P2",
+            fspec(NumField::PathP2X, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP2Y, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP2Z, -10000., 10000., 0.05, false),
+        );
+        add_xyz_row(
+            &mut path_body,
+            &mut numbers,
+            "终点 P3",
+            fspec(NumField::PathP3X, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP3Y, -10000., 10000., 0.05, false),
+            fspec(NumField::PathP3Z, -10000., 10000., 0.05, false),
+        );
+        let mut path_collapse = inspector_collapse();
+        path_collapse
+            .add_item(eui::CollapseItem::new("path_bezier", "贝塞尔路径", path_body))
+            .expect("unique section");
+        let _ = path_collapse.set_expanded("path_bezier", true);
+        push_stretch(&mut path_box, Box::new(path_collapse));
         let path_section = push_vis(&mut root, Box::new(path_box), false);
 
         // 4. Anchor section
-        let mut anchor_box = eui::VBox::new();
-        anchor_box.set_spacing(5.);
-        let anchor_delete = anchor_box.push(eui::Button::new("删除锚点"));
-        add_num(&mut anchor_box, fspec(NumField::AnchorTx, "预览位置 · X", -10000., 10000., 0.05, false));
-        add_num(&mut anchor_box, fspec(NumField::AnchorTy, "预览位置 · Y", -10000., 10000., 0.05, false));
-        add_num(&mut anchor_box, fspec(NumField::AnchorTz, "预览位置 · Z", -10000., 10000., 0.05, false));
-        add_num(&mut anchor_box, fspec(NumField::AnchorSx, "预览缩放 · X", 0.001, 100., 0.05, false));
-        add_num(&mut anchor_box, fspec(NumField::AnchorSy, "预览缩放 · Y", 0.001, 100., 0.05, false));
-        add_num(&mut anchor_box, fspec(NumField::AnchorSz, "预览缩放 · Z", 0.001, 100., 0.05, false));
-        stretch_rows(&mut anchor_box);
+        let mut anchor_box = inspector_vbox();
+        let [anchor_delete] = add_action_row(&mut anchor_box, ["删除锚点"]);
+        let mut anchor_body = inspector_vbox();
+        add_xyz_row(
+            &mut anchor_body,
+            &mut numbers,
+            "预览位置",
+            fspec(NumField::AnchorTx, -10000., 10000., 0.05, false),
+            fspec(NumField::AnchorTy, -10000., 10000., 0.05, false),
+            fspec(NumField::AnchorTz, -10000., 10000., 0.05, false),
+        );
+        add_xyz_row(
+            &mut anchor_body,
+            &mut numbers,
+            "预览缩放",
+            fspec(NumField::AnchorSx, 0.001, 100., 0.05, false),
+            fspec(NumField::AnchorSy, 0.001, 100., 0.05, false),
+            fspec(NumField::AnchorSz, 0.001, 100., 0.05, false),
+        );
+        let mut anchor_collapse = inspector_collapse();
+        anchor_collapse
+            .add_item(eui::CollapseItem::new("anchor_xform", "锚点变换", anchor_body))
+            .expect("unique section");
+        let _ = anchor_collapse.set_expanded("anchor_xform", true);
+        push_stretch(&mut anchor_box, Box::new(anchor_collapse));
         let anchor_section = push_vis(&mut root, Box::new(anchor_box), false);
 
         // 5. Surface section
-        let mut surf_box = eui::VBox::new();
-        surf_box.set_spacing(5.);
-        add_num(&mut surf_box, fspec(NumField::SurfWinStart, "显示窗口起点 (tick)", 0., 7199., 1., true));
-        add_num(&mut surf_box, fspec(NumField::SurfWinEnd, "显示窗口终点 (tick)", 1., 7200., 1., true));
-        surf_box.push(eui::Label::new("混合模式"));
-        let surf_blend = surf_box.push(eui::Select::new(vec![]));
-        add_num(&mut surf_box, fspec(NumField::SurfIntensity, "发光强度", 0., 16., 0.1, false));
-        add_num(&mut surf_box, fspec(NumField::SurfQuadW, "Quad 宽度", 0.001, 10., 0.05, false));
-        add_num(&mut surf_box, fspec(NumField::SurfQuadH, "Quad 高度", 0.001, 10., 0.05, false));
-        stretch_rows(&mut surf_box);
-        let surface_section = push_vis(&mut root, Box::new(surf_box), false);
+        let mut surf_body = inspector_vbox();
+        add_pair_row(
+            &mut surf_body,
+            &mut numbers,
+            "显示窗口",
+            ("起", fspec(NumField::SurfWinStart, 0., 7199., 1., true)),
+            ("止", fspec(NumField::SurfWinEnd, 1., 7200., 1., true)),
+        );
+        let surf_blend = add_select_row(&mut surf_body, "混合模式");
+        add_num_row(
+            &mut surf_body,
+            &mut numbers,
+            "发光强度",
+            fspec(NumField::SurfIntensity, 0., 16., 0.1, false),
+            None,
+        );
+        add_pair_row(
+            &mut surf_body,
+            &mut numbers,
+            "Quad 尺寸",
+            ("宽", fspec(NumField::SurfQuadW, 0.001, 10., 0.05, false)),
+            ("高", fspec(NumField::SurfQuadH, 0.001, 10., 0.05, false)),
+        );
+        let mut surf_collapse = inspector_collapse();
+        surf_collapse
+            .add_item(eui::CollapseItem::new("surface_params", "表面层参数", surf_body))
+            .expect("unique section");
+        let _ = surf_collapse.set_expanded("surface_params", true);
+        let surface_section = push_vis(&mut root, Box::new(surf_collapse), false);
 
         // 6. Volume section
-        let mut vol_box = eui::VBox::new();
-        vol_box.set_spacing(5.);
-        vol_box.push(eui::Label::new("采样质量"));
-        let vol_quality = vol_box.push(eui::Select::new(vec![]));
-        vol_box.push(eui::Label::new("气体颜色关键帧"));
-        let vol_phase = vol_box.push(eui::Select::new(vec![]));
-        add_num(&mut vol_box, fspec(NumField::VolExtinction, "消光系数", 0., 10000., 1., false));
-        add_num(&mut vol_box, fspec(NumField::VolDensity, "体积密度", 0., 100., 0.05, false));
-        add_num(&mut vol_box, fspec(NumField::VolNoiseScale, "噪声尺度", 0.001, 100000., 1., false));
-        add_num(&mut vol_box, fspec(NumField::VolFlowFreq, "流动频率", 0., 10000., 0.1, false));
-        add_num(&mut vol_box, fspec(NumField::VolRed, "气体颜色 · R", 0., 16., 0.01, false));
-        add_num(&mut vol_box, fspec(NumField::VolGreen, "气体颜色 · G", 0., 16., 0.01, false));
-        add_num(&mut vol_box, fspec(NumField::VolBlue, "气体颜色 · B", 0., 16., 0.01, false));
-        add_num(&mut vol_box, fspec(NumField::VolSmoke, "烟气密度", 0., 100., 0.05, false));
-        add_num(&mut vol_box, fspec(NumField::VolSoot, "烟灰浓度", 0., 100., 0.05, false));
-        add_num(&mut vol_box, fspec(NumField::VolBillow, "翻卷强度", 0., 100., 0.01, false));
-        stretch_rows(&mut vol_box);
-        let volume_section = push_vis(&mut root, Box::new(vol_box), false);
+        let mut vol_optics = inspector_vbox();
+        let vol_quality = add_select_row(&mut vol_optics, "采样质量");
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "消光系数",
+            fspec(NumField::VolExtinction, 0., 10000., 1., false),
+            None,
+        );
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "体积密度",
+            fspec(NumField::VolDensity, 0., 100., 0.05, false),
+            None,
+        );
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "噪声尺度",
+            fspec(NumField::VolNoiseScale, 0.001, 100000., 1., false),
+            None,
+        );
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "流动频率",
+            fspec(NumField::VolFlowFreq, 0., 10000., 0.1, false),
+            None,
+        );
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "烟气密度",
+            fspec(NumField::VolSmoke, 0., 100., 0.05, false),
+            None,
+        );
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "烟灰浓度",
+            fspec(NumField::VolSoot, 0., 100., 0.05, false),
+            None,
+        );
+        add_num_row(
+            &mut vol_optics,
+            &mut numbers,
+            "翻卷强度",
+            fspec(NumField::VolBillow, 0., 100., 0.01, false),
+            None,
+        );
+
+        let mut vol_color = inspector_vbox();
+        let vol_phase = add_select_row(&mut vol_color, "颜色关键帧");
+        add_rgb_row(
+            &mut vol_color,
+            &mut numbers,
+            "气体颜色",
+            fspec(NumField::VolRed, 0., 16., 0.01, false),
+            fspec(NumField::VolGreen, 0., 16., 0.01, false),
+            fspec(NumField::VolBlue, 0., 16., 0.01, false),
+        );
+
+        let mut vol_collapse = inspector_collapse();
+        vol_collapse
+            .add_item(eui::CollapseItem::new("vol_optics", "体积光学", vol_optics))
+            .expect("unique section");
+        vol_collapse
+            .add_item(eui::CollapseItem::new("vol_color", "气体颜色", vol_color))
+            .expect("unique section");
+        let _ = vol_collapse.set_expanded("vol_optics", true);
+        let _ = vol_collapse.set_expanded("vol_color", true);
+        let volume_section = push_vis(&mut root, Box::new(vol_collapse), false);
 
         // 7. Info section (Resource summary)
-        let mut info_box = eui::VBox::new();
-        info_box.set_spacing(5.);
-        let info_label = info_box.push(eui::Label::new("选中资源详情"));
-        stretch_rows(&mut info_box);
-        let info_section = push_vis(&mut root, Box::new(info_box), false);
+        let mut info_body = eui::VBox::new();
+        info_body.set_padding(Vec2::new(12., 6.));
+        info_body.set_spacing(4.);
+        let info_label = info_body.push(inspector_row_label("选中资源详情"));
+        let mut info_collapse = inspector_collapse();
+        info_collapse
+            .add_item(eui::CollapseItem::new("res_info", "资源槽信息", info_body))
+            .expect("unique section");
+        let _ = info_collapse.set_expanded("res_info", true);
+        let info_section = push_vis(&mut root, Box::new(info_collapse), false);
 
         // 8. Recovery actions (apply/cancel live in top titlebar)
-        let mut recovery_box = eui::VBox::new();
-        recovery_box.set_spacing(5.);
-        let retry = recovery_box.push(eui::Button::new("重读作者参数"));
-        let verify = recovery_box.push(eui::Button::new("核实写入结果"));
-        stretch_rows(&mut recovery_box);
+        let mut recovery_box = inspector_vbox();
+        let [retry, verify] = add_action_row(&mut recovery_box, ["重读作者参数", "核实写入结果"]);
         let recovery_section = push_vis(&mut root, Box::new(recovery_box), false);
-        stretch_rows(&mut root);
 
         let mut scroll = eui::widgets::ScrollView::with_content(Box::new(root));
+        scroll.set_padding(Vec2::ZERO);
         scroll.set_allow_horizontal_scroll(false);
+        let scroll_style = scroll.style_mut();
+        scroll_style.background = None;
+        scroll_style.border_color = None;
+        scroll_style.border_width = 0.;
+        scroll_style.shadow = None;
 
         (
             Box::new(scroll),
@@ -2294,6 +2446,380 @@ fn path_field_coords(field: NumField) -> Option<(usize, usize)> {
 }
 
 
+// ── UI Inspector 风格构建辅助（与 eui_components::inspector / frontend/ui/ui/inspector* 保持一致）──
+
+const INSPECTOR_LABEL_WIDTH: f32 = 74.;
+const INSPECTOR_ROW_HEIGHT: f32 = 32.;
+const FIELD_BG: Color32 = Color32::from_rgb(0x23, 0x29, 0x33);
+const FIELD_BORDER: Color32 = Color32::from_rgb(0x3c, 0x46, 0x56);
+const FIELD_TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xe2);
+const LABEL_TEXT: Color32 = Color32::from_rgb(0xbb, 0xc2, 0xce);
+const PREFIX_MUTED: Color32 = Color32::from_rgb(0x8b, 0x95, 0xa5);
+const AXIS_X_COLOR: Color32 = Color32::from_rgb(0xe0, 0x6c, 0x75);
+const AXIS_Y_COLOR: Color32 = Color32::from_rgb(0x98, 0xc3, 0x79);
+const AXIS_Z_COLOR: Color32 = Color32::from_rgb(0x61, 0xaf, 0xef);
+
+fn inspector_vbox() -> eui::VBox {
+    let mut v = eui::VBox::new();
+    v.set_padding(Vec2::ZERO);
+    v.set_spacing(0.);
+    v
+}
+
+fn push_stretch(parent: &mut eui::VBox, child: WidgetRef) {
+    parent
+        .add_child_with_slot(
+            child,
+            LinearSlot {
+                cross_align: Align::Stretch,
+                ..Default::default()
+            },
+        )
+        .expect("inspector row supports exact layout");
+}
+
+fn inspector_title_label(text: &str) -> eui::Label {
+    let theme = eui::Theme::default();
+    let mut label = eui::Label::new(text);
+    let s = label.style_mut();
+    s.font_size = 12.;
+    s.text_color = theme.palette.muted;
+    s.padding = Vec2::ZERO;
+    label
+}
+
+fn inspector_note_label(text: &str) -> eui::Label {
+    let theme = eui::Theme::default();
+    let mut label = eui::Label::new(text);
+    let s = label.style_mut();
+    s.font_size = 10.;
+    s.text_color = theme.palette.muted;
+    s.padding = Vec2::ZERO;
+    label
+}
+
+fn inspector_row_label(text: &str) -> eui::Label {
+    let mut label = eui::Label::new(text);
+    let s = label.style_mut();
+    s.font_size = 12.;
+    s.text_color = LABEL_TEXT;
+    s.padding = Vec2::ZERO;
+    label
+}
+
+fn inspector_collapse() -> eui::Collapse {
+    let theme = eui::Theme::default();
+    let mut collapse = eui::Collapse::new();
+    collapse.set_bordered(false);
+    let s = collapse.style_mut();
+    s.min_width = 0.;
+    s.header_height = 30.;
+    s.header_padding = Vec2::new(10., 6.);
+    s.body_padding = Vec2::ZERO;
+    s.font_size = 12.;
+    s.arrow_size = 10.;
+    s.arrow_stroke_width = 1.;
+    s.arrow_gap = 8.;
+    s.corner_radii = CornerRadii::same(0.);
+    s.border_width = 0.;
+    s.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+    s.header_background = theme.palette.field;
+    s.header_hover_background = theme.palette.elevated;
+    s.body_background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+    s.text_color = theme.palette.text;
+    collapse
+}
+
+fn inspector_number_widget(
+    spec: &FieldSpec,
+    compact: bool,
+    prefix: Option<(&str, Color32)>,
+    suffix: Option<&str>,
+) -> eui::InputNumber {
+    let mut input = eui::InputNumber::new();
+    input.set_bounds(Some(spec.min), Some(spec.max));
+    input.set_step(spec.step);
+    input.set_format(if spec.integer { "#" } else { "#.###" });
+    input.set_drag_to_adjust(true);
+    if let Some((p, color)) = prefix {
+        input.set_prefix(p);
+        input.set_prefix_color(color);
+    }
+    if let Some(suf) = suffix {
+        input.set_suffix(suf);
+    }
+    let s = input.style_mut();
+    s.size = Vec2::new(0., 24.);
+    s.font_size = 12.;
+    s.padding = if compact {
+        Vec2::splat(3.)
+    } else {
+        Vec2::new(5., 3.)
+    };
+    s.spinner_width = if compact { 12. } else { 22. };
+    s.background_color = FIELD_BG;
+    s.border_color = FIELD_BORDER;
+    s.border_width = 1.;
+    s.corner_radii = CornerRadii::same(2.);
+    s.text_color = FIELD_TEXT;
+    input
+}
+
+fn inspector_select_widget() -> eui::Select {
+    let mut select = eui::Select::new(vec![]);
+    let s = select.style_mut();
+    s.size = Vec2::new(360., 24.);
+    s.font_size = 12.;
+    s.padding = Vec2::new(6., 0.);
+    s.action_width = 22.;
+    s.background = FIELD_BG;
+    s.border = FIELD_BORDER;
+    s.border_width = 1.;
+    s.corner_radii = CornerRadii::same(2.);
+    s.text_color = FIELD_TEXT;
+    s.option_height = 26.;
+    select
+}
+
+fn inspector_button_widget(label: &str) -> eui::Button {
+    let mut btn = eui::Button::new(label);
+    let s = btn.style_mut();
+    s.min_size = Vec2::new(0., 24.);
+    s.padding = Vec2::new(8., 2.);
+    s.font_size = 12.;
+    s.border_width = 1.;
+    s.corner_radii = CornerRadii::same(3.);
+    s.normal = eui::ButtonVisual::new(
+        Color32::from_rgb(0x30, 0x38, 0x44),
+        Color32::from_rgb(0xff, 0xff, 0xff),
+        Some(Color32::from_rgb(0x18, 0x1e, 0x27)),
+    );
+    s.hover = eui::ButtonVisual::new(
+        Color32::from_rgb(0x3b, 0x45, 0x54),
+        Color32::from_rgb(0xff, 0xff, 0xff),
+        Some(FIELD_BORDER),
+    );
+    s.focus = s.hover;
+    s.pressed = eui::ButtonVisual::new(
+        Color32::from_rgb(0x26, 0x2d, 0x37),
+        Color32::from_rgb(0xff, 0xff, 0xff),
+        Some(Color32::from_rgb(0x18, 0x1e, 0x27)),
+    );
+    s.disabled = eui::ButtonVisual::new(
+        FIELD_BG,
+        Color32::from_rgb(0x6d, 0x77, 0x86),
+        Some(Color32::from_rgb(0x2d, 0x35, 0x42)),
+    );
+    btn
+}
+
+fn push_inspector_row(parent: &mut eui::VBox, caption_text: &str, mut editor: WidgetRef) {
+    let mut caption = eui::SizeBox::new();
+    caption.set_width(Some(INSPECTOR_LABEL_WIDTH));
+    caption.set_padding(Vec2::ZERO);
+    caption.set_child(Box::new(inspector_row_label(caption_text)));
+
+    let mut line = eui::HBox::new();
+    line.set_padding(Vec2::new(12., 3.));
+    line.set_spacing(6.);
+    line.add_child_with_slot(
+        Box::new(caption),
+        LinearSlot {
+            cross_align: Align::Center,
+            ..Default::default()
+        },
+    )
+    .expect("caption slot");
+
+    if editor.layout_support() == LayoutSupport::LegacyIntrinsic {
+        let mut holder = eui::SizeBox::new();
+        holder.set_padding(Vec2::ZERO);
+        holder.set_child(editor);
+        editor = Box::new(holder);
+    }
+    line.add_child_with_slot(
+        editor,
+        LinearSlot {
+            grow: 1.,
+            cross_align: Align::Stretch,
+            ..Default::default()
+        },
+    )
+    .expect("editor slot");
+
+    let mut row = eui::SizeBox::new().with_child(line);
+    row.set_height(Some(INSPECTOR_ROW_HEIGHT));
+    row.set_padding(Vec2::ZERO);
+    push_stretch(parent, Box::new(row));
+}
+
+fn add_select_row(parent: &mut eui::VBox, label: &str) -> WidgetId {
+    let select = inspector_select_widget();
+    let id = select.id();
+    push_inspector_row(parent, label, Box::new(select));
+    id
+}
+
+fn add_checkbox_row(parent: &mut eui::VBox, label: &str) -> WidgetId {
+    let mut cb = eui::Checkbox::new("");
+    let s = cb.style_mut();
+    s.padding = Vec2::ZERO;
+    s.box_size = Vec2::splat(16.);
+    s.min_size = Vec2::splat(18.);
+    let id = cb.id();
+    let mut holder = eui::HBox::new();
+    holder.set_padding(Vec2::ZERO);
+    holder.set_spacing(0.);
+    holder
+        .add_child_with_slot(
+            Box::new(cb),
+            LinearSlot {
+                cross_align: Align::Center,
+                ..Default::default()
+            },
+        )
+        .expect("checkbox slot");
+    push_inspector_row(parent, label, Box::new(holder));
+    id
+}
+
+fn add_num_row(
+    parent: &mut eui::VBox,
+    numbers: &mut Vec<(FieldSpec, WidgetId)>,
+    label: &str,
+    spec: FieldSpec,
+    suffix: Option<&str>,
+) -> WidgetId {
+    let input = inspector_number_widget(&spec, false, None, suffix);
+    let id = input.id();
+    numbers.push((spec, id));
+    push_inspector_row(parent, label, Box::new(input));
+    id
+}
+
+fn add_pair_row(
+    parent: &mut eui::VBox,
+    numbers: &mut Vec<(FieldSpec, WidgetId)>,
+    label: &str,
+    (prefix_a, spec_a): (&str, FieldSpec),
+    (prefix_b, spec_b): (&str, FieldSpec),
+) {
+    let mut hbox = eui::HBox::new();
+    hbox.set_padding(Vec2::ZERO);
+    hbox.set_spacing(6.);
+    for (prefix, spec) in [(prefix_a, spec_a), (prefix_b, spec_b)] {
+        let input = inspector_number_widget(&spec, true, Some((prefix, PREFIX_MUTED)), None);
+        let id = input.id();
+        numbers.push((spec, id));
+        hbox.add_child_with_slot(
+            Box::new(input),
+            LinearSlot {
+                grow: 1.,
+                cross_align: Align::Stretch,
+                ..Default::default()
+            },
+        )
+        .expect("pair input slot");
+    }
+    push_inspector_row(parent, label, Box::new(hbox));
+}
+
+fn add_triple_row(
+    parent: &mut eui::VBox,
+    numbers: &mut Vec<(FieldSpec, WidgetId)>,
+    label: &str,
+    fields: [(&str, Color32, FieldSpec); 3],
+) {
+    let mut hbox = eui::HBox::new();
+    hbox.set_padding(Vec2::ZERO);
+    hbox.set_spacing(4.);
+    for (prefix, color, spec) in fields {
+        let input = inspector_number_widget(&spec, true, Some((prefix, color)), None);
+        let id = input.id();
+        numbers.push((spec, id));
+        hbox.add_child_with_slot(
+            Box::new(input),
+            LinearSlot {
+                grow: 1.,
+                cross_align: Align::Stretch,
+                ..Default::default()
+            },
+        )
+        .expect("triple input slot");
+    }
+    push_inspector_row(parent, label, Box::new(hbox));
+}
+
+fn add_xyz_row(
+    parent: &mut eui::VBox,
+    numbers: &mut Vec<(FieldSpec, WidgetId)>,
+    label: &str,
+    x: FieldSpec,
+    y: FieldSpec,
+    z: FieldSpec,
+) {
+    add_triple_row(
+        parent,
+        numbers,
+        label,
+        [
+            ("X", AXIS_X_COLOR, x),
+            ("Y", AXIS_Y_COLOR, y),
+            ("Z", AXIS_Z_COLOR, z),
+        ],
+    );
+}
+
+fn add_rgb_row(
+    parent: &mut eui::VBox,
+    numbers: &mut Vec<(FieldSpec, WidgetId)>,
+    label: &str,
+    r: FieldSpec,
+    g: FieldSpec,
+    b: FieldSpec,
+) {
+    add_triple_row(
+        parent,
+        numbers,
+        label,
+        [
+            ("R", AXIS_X_COLOR, r),
+            ("G", AXIS_Y_COLOR, g),
+            ("B", AXIS_Z_COLOR, b),
+        ],
+    );
+}
+
+fn add_action_row<const N: usize>(parent: &mut eui::VBox, labels: [&str; N]) -> [WidgetId; N] {
+    let mut hbox = eui::HBox::new();
+    hbox.set_padding(Vec2::new(12., 4.));
+    hbox.set_spacing(6.);
+    let ids = labels.map(|label| {
+        let btn = inspector_button_widget(label);
+        let id = btn.id();
+        hbox.add_child_with_slot(
+            Box::new(btn),
+            LinearSlot {
+                grow: 1.,
+                cross_align: Align::Stretch,
+                ..Default::default()
+            },
+        )
+        .expect("action button slot");
+        id
+    });
+    push_stretch(parent, Box::new(hbox));
+    ids
+}
+
+fn add_note_row(parent: &mut eui::VBox, text: &str) {
+    let mut hbox = eui::HBox::new();
+    hbox.set_padding(Vec2::new(12., 3.));
+    hbox.set_spacing(0.);
+    hbox.push(inspector_note_label(text));
+    push_stretch(parent, Box::new(hbox));
+}
+
 fn push_vis(parent: &mut eui::VBox, child: WidgetRef, visible: bool) -> WidgetId {
     let mut vis = eui::Visibility::new(if visible {
         eui::WidgetVisibility::Visible
@@ -2301,7 +2827,9 @@ fn push_vis(parent: &mut eui::VBox, child: WidgetRef, visible: bool) -> WidgetId
         eui::WidgetVisibility::Collapsed
     });
     vis.set_child(child);
-    parent.push(vis)
+    let id = vis.id();
+    push_stretch(parent, Box::new(vis));
+    id
 }
 
 fn set_vis(scene: &mut eui::UiScene, id: WidgetId, visible: bool) {
@@ -2353,32 +2881,4 @@ fn set_select(
         s.set_value(value);
         s.set_enabled(enabled);
     });
-}
-
-fn stretch_rows(panel: &mut eui::VBox) {
-    let ids: Vec<_> = panel.children().iter().map(|child| child.id()).collect();
-    let children: Vec<_> = ids
-        .into_iter()
-        .map(|id| panel.remove_child(id).expect("existing form row"))
-        .collect();
-    for child in children {
-        let row: WidgetRef = if child.layout_support() == eui::LayoutSupport::LegacyIntrinsic {
-            let mut intrinsic_row = eui::VBox::new();
-            intrinsic_row.set_padding(math::Vec2::ZERO);
-            intrinsic_row.set_spacing(0.);
-            intrinsic_row.add_child(child);
-            Box::new(intrinsic_row)
-        } else {
-            child
-        };
-        panel
-            .add_child_with_slot(
-                row,
-                eui::LinearSlot {
-                    cross_align: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("form row wrapper supports exact layout");
-    }
 }

@@ -408,6 +408,14 @@ impl EffectPreview {
             self.deferred = true;
             return Ok(());
         };
+        if let Some(warning) = gpu
+            .effects
+            .resource_warnings()
+            .iter()
+            .find(|w| w.instance_id == 0)
+        {
+            return Err(format!("粒子渲染资源异常：{}", warning.message));
+        }
         let target = match frame.images.get(image) {
             Some(t) if t.size() == (width, height) => t.clone(),
             _ => frame

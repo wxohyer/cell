@@ -46,7 +46,10 @@ pub(super) fn apply_resource_request(
         }
         "ui.resource_instance_rebind" => {
             let resource = resource(request)?;
-            let node = document.nodes.get_mut(&target).unwrap();
+            let node = document
+                .nodes
+                .get_mut(&target)
+                .ok_or_else(|| invalid("target widget does not exist"))?;
             let instance = node
                 .resource_instance
                 .as_mut()
@@ -66,7 +69,7 @@ pub(super) fn apply_resource_request(
             let instance = document
                 .nodes
                 .get_mut(&target)
-                .unwrap()
+                .ok_or_else(|| invalid("target widget does not exist"))?
                 .resource_instance
                 .as_mut()
                 .ok_or_else(|| invalid("target is not a resource instance"))?;
@@ -180,13 +183,16 @@ pub(super) fn apply_resource_request(
             for node in document.nodes.values_mut() {
                 node.children.retain(|l| l.child != child);
             }
-            document.nodes.get_mut(&target).unwrap().children.push(
-                crate::layout_document::ChildLink {
+            document
+                .nodes
+                .get_mut(&target)
+                .ok_or_else(|| invalid("target widget does not exist"))?
+                .children
+                .push(crate::layout_document::ChildLink {
                     child,
                     slot,
                     public_slot: Some(public_slot),
-                },
-            );
+                });
         }
         "ui.slot_content_detach" => {
             let child = target;
@@ -201,23 +207,30 @@ pub(super) fn apply_resource_request(
             let previous = document
                 .parent_of(child)
                 .ok_or_else(|| invalid("caller content parent missing"))?;
-            if document.nodes[&previous].resource_instance.is_none() {
+            if document
+                .nodes
+                .get(&previous)
+                .is_none_or(|node| node.resource_instance.is_none())
+            {
                 return Err(invalid("target is not caller slot content"));
             }
             let slot = argument_slot(request)?;
             document
                 .nodes
                 .get_mut(&previous)
-                .unwrap()
+                .ok_or_else(|| invalid("caller content parent missing"))?
                 .children
                 .retain(|l| l.child != child);
-            document.nodes.get_mut(&parent).unwrap().children.push(
-                crate::layout_document::ChildLink {
+            document
+                .nodes
+                .get_mut(&parent)
+                .ok_or_else(|| invalid("target parent widget does not exist"))?
+                .children
+                .push(crate::layout_document::ChildLink {
                     child,
                     slot,
                     public_slot: None,
-                },
-            );
+                });
         }
         _ => return Err(invalid("unsupported composition action")),
     }

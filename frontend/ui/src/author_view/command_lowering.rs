@@ -141,10 +141,13 @@ pub(super) fn apply_align_selection(s: &mut State, op: UiAlignOp) -> bool {
                     .total_cmp(&b.2.min.x)
                     .then_with(|| a.0.cmp(&b.0))
             });
+            let (Some(first), Some(last)) = (items.first(), items.last()) else {
+                return false;
+            };
             let total_w: f32 = items.iter().map(|(_, _, b)| b.width()).sum();
-            let span = items.last().unwrap().2.max.x - items.first().unwrap().2.min.x;
+            let span = last.2.max.x - first.2.min.x;
             let gap = (span - total_w) / (items.len() - 1) as f32;
-            let mut cursor = items[0].2.min.x;
+            let mut cursor = first.2.min.x;
             let last_idx = items.len() - 1;
             for (index, (id, slot, b)) in items.into_iter().enumerate() {
                 let next = if index == 0 || index == last_idx {
@@ -170,10 +173,13 @@ pub(super) fn apply_align_selection(s: &mut State, op: UiAlignOp) -> bool {
                     .total_cmp(&b.2.min.y)
                     .then_with(|| a.0.cmp(&b.0))
             });
+            let (Some(first), Some(last)) = (items.first(), items.last()) else {
+                return false;
+            };
             let total_h: f32 = items.iter().map(|(_, _, b)| b.height()).sum();
-            let span = items.last().unwrap().2.max.y - items.first().unwrap().2.min.y;
+            let span = last.2.max.y - first.2.min.y;
             let gap = (span - total_h) / (items.len() - 1) as f32;
-            let mut cursor = items[0].2.min.y;
+            let mut cursor = first.2.min.y;
             let last_idx = items.len() - 1;
             for (index, (id, slot, b)) in items.into_iter().enumerate() {
                 let next = if index == 0 || index == last_idx {
@@ -209,35 +215,35 @@ pub(super) fn apply_align_selection(s: &mut State, op: UiAlignOp) -> bool {
 }
 pub(super) fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
     if state.mode != mode {
-        state.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);
+        state.canvas.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);
         state.mode = mode;
         state.set_inspector_draft(&[]);
-        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+        state.canvas.interaction_generation = state.canvas.interaction_generation.wrapping_add(1);
     }
 }
 
 pub(super) fn fit_canvas_state(state: &mut State) -> bool {
     let inset = canvas_ruler_offset(state.mode);
-    let available = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) - inset;
+    let available = Vec2::new(state.canvas.bounds.width(), state.canvas.bounds.height()) - inset;
     if available.x <= 0.
         || available.y <= 0.
-        || state.viewport.x <= 0.
-        || state.viewport.y <= 0.
+        || state.canvas.viewport.x <= 0.
+        || state.canvas.viewport.y <= 0.
     {
         return false;
     }
-    let margin = if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+    let margin = if state.canvas.size_mode == UiCanvasSizeMode::Fullscreen {
         0.
     } else {
         24.
     };
-    let zoom = ((available.x - margin * 2.).max(available.x.min(1.)) / state.viewport.x)
-        .min((available.y - margin * 2.).max(available.y.min(1.)) / state.viewport.y)
+    let zoom = ((available.x - margin * 2.).max(available.x.min(1.)) / state.canvas.viewport.x)
+        .min((available.y - margin * 2.).max(available.y.min(1.)) / state.canvas.viewport.y)
         .min(8.);
-    state.zoom = zoom;
-    state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
-    state.pan = inset + (available - state.viewport * zoom) * 0.5;
-    state.pan_inertia.cancel();
+    state.canvas.zoom = zoom;
+    state.canvas.interaction_generation = state.canvas.interaction_generation.wrapping_add(1);
+    state.canvas.pan = inset + (available - state.canvas.viewport * zoom) * 0.5;
+    state.canvas.pan_inertia.cancel();
     AuthorView::clear_preview_interaction(state);
     state.epoch = state.epoch.wrapping_add(1);
     true
@@ -251,7 +257,7 @@ pub(super) fn execute_canvas_context_action(s: &mut State, action: CanvasContext
             true
         }
         CanvasContextAction::ToggleLayoutBounds => {
-            s.show_layout_bounds = !s.show_layout_bounds;
+            s.canvas.show_layout_bounds = !s.canvas.show_layout_bounds;
             s.epoch = s.epoch.wrapping_add(1);
             true
         }
@@ -384,11 +390,11 @@ pub(super) fn execute_canvas_context_action(s: &mut State, action: CanvasContext
 pub(super) fn execute_zoom_bar_button(s: &mut State, button: ZoomBarButton) {
     match button {
         ZoomBarButton::ZoomOut => {
-            let zoom = (s.zoom / 1.25).max(s.zoom.min(0.1));
+            let zoom = (s.canvas.zoom / 1.25).max(s.canvas.zoom.min(0.1));
             set_view_zoom(s, zoom);
         }
         ZoomBarButton::ZoomIn => {
-            let zoom = (s.zoom * 1.25).min(8.0);
+            let zoom = (s.canvas.zoom * 1.25).min(8.0);
             set_view_zoom(s, zoom);
         }
         ZoomBarButton::ResetZoom => {
@@ -401,12 +407,12 @@ pub(super) fn execute_zoom_bar_button(s: &mut State, button: ZoomBarButton) {
 }
 
 pub(super) fn set_view_zoom(state: &mut State, zoom: f32) {
-    state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
-    let center = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) * 0.5;
-    let document_point = (center - state.pan) / state.zoom;
-    state.pan = center - document_point * zoom;
-    state.zoom = zoom;
-    state.pan_inertia.cancel();
+    state.canvas.interaction_generation = state.canvas.interaction_generation.wrapping_add(1);
+    let center = Vec2::new(state.canvas.bounds.width(), state.canvas.bounds.height()) * 0.5;
+    let document_point = (center - state.canvas.pan) / state.canvas.zoom;
+    state.canvas.pan = center - document_point * zoom;
+    state.canvas.zoom = zoom;
+    state.canvas.pan_inertia.cancel();
     AuthorView::clear_preview_interaction(state);
     state.epoch = state.epoch.wrapping_add(1);
 }
@@ -427,10 +433,10 @@ pub(super) fn mount_preview(state: &mut State, document: &LayoutDocument, revisi
             // A newly mounted fullscreen canvas does not yet have a host slot.
             // Its first positive arrangement supplies both the real viewport
             // and the geometry used for editing and painting.
-            state.preview_awaits_viewport = state.canvas_size_mode == UiCanvasSizeMode::Fullscreen
-                && !state.canvas_viewport_known;
+            state.preview_awaits_viewport = state.canvas.size_mode == UiCanvasSizeMode::Fullscreen
+                && !state.canvas.viewport_known;
             if !state.preview_awaits_viewport
-                && let Err(error) = preview.arrange(state.viewport)
+                && let Err(error) = preview.arrange(state.canvas.viewport)
             {
                 state.error = Some(error.to_string());
             }
@@ -445,7 +451,7 @@ pub(super) fn mount_preview(state: &mut State, document: &LayoutDocument, revisi
 
 pub(super) fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     let initial = state.preview_awaits_viewport;
-    if state.viewport == viewport && !initial {
+    if state.canvas.viewport == viewport && !initial {
         return true;
     }
     state.preview_awaits_viewport = false;
@@ -458,28 +464,28 @@ pub(super) fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
             }
         }
     }
-    state.viewport = viewport;
-    state.pan_inertia.cancel();
-    state.preview_pointer = None;
-    state.preview_focused = false;
+    state.canvas.viewport = viewport;
+    state.canvas.pan_inertia.cancel();
+    state.preview_input.pointer = None;
+    state.preview_input.focused = false;
     state.canvas_paint_epoch = state.canvas_paint_epoch.wrapping_add(1);
     true
 }
 
 /// 将画布视口切换到指定的预设模式；属于会话视图状态，不写入作品历史。
 pub(super) fn set_viewport_mode(state: &mut State, mode: UiCanvasSizeMode) -> bool {
-    if state.canvas_size_mode == mode {
+    if state.canvas.size_mode == mode {
         return false;
     }
     let viewport = match mode {
         UiCanvasSizeMode::Fullscreen => {
-            Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height())
+            Vec2::new(state.canvas.bounds.width(), state.canvas.bounds.height())
         }
         UiCanvasSizeMode::Fixed { width, height } => Vec2::new(width as f32, height as f32),
     };
     if update_viewport(state, viewport) {
-        state.canvas_size_mode = mode;
-        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+        state.canvas.size_mode = mode;
+        state.canvas.interaction_generation = state.canvas.interaction_generation.wrapping_add(1);
         state.epoch = state.epoch.wrapping_add(1);
         true
     } else {
@@ -489,7 +495,7 @@ pub(super) fn set_viewport_mode(state: &mut State, mode: UiCanvasSizeMode) -> bo
 
 /// 查看预设属于会话视图状态；根节点始终接收查看宿主的尺寸。
 pub(super) fn cycle_viewport(state: &mut State) {
-    let next = match state.canvas_size_mode {
+    let next = match state.canvas.size_mode {
         UiCanvasSizeMode::Fullscreen => UiCanvasSizeMode::Fixed {
             width: 800,
             height: 600,
@@ -628,7 +634,7 @@ pub(super) fn lower_layout_tool(
         .ok_or_else(fail)?;
     if Some(geometry.generation) != lease
         || geometry.document_revision != s.revision
-        || geometry.viewport != s.viewport
+        || geometry.viewport != s.canvas.viewport
     {
         return Err(fail());
     }
@@ -791,7 +797,7 @@ pub(super) fn lower_layout_tool(
     )
     .map_err(|error| error.to_string())?;
     preview
-        .arrange(s.viewport)
+        .arrange(s.canvas.viewport)
         .map_err(|error| error.to_string())?;
     if (key == "锚点预设" && s.preset_keep_rect)
         || (key != "锚点预设" && !value.trim().eq_ignore_ascii_case("auto"))

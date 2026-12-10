@@ -33,7 +33,7 @@ impl Updates {
             return;
         }
         scene.with_widget_mut_preserving_structure(id, |widget| {
-            let widget = widget.as_any_mut().downcast_mut::<W>().unwrap();
+            let Some(widget) = widget.as_any_mut().downcast_mut::<W>() else { return; };
             let layout_before = widget.invalidation().needs_layout();
             apply(widget);
             self.layouts += usize::from(!layout_before && widget.invalidation().needs_layout());
@@ -69,6 +69,26 @@ impl Updates {
     }
 }
 
+struct EventRowHandles {
+    unbind: WidgetId,
+    choice: WidgetId,
+    label: WidgetId,
+    menu: WidgetId,
+    action: WidgetId,
+}
+
+impl EventRowHandles {
+    fn from_row(row: &editor_ui_shared::TemplateInstance) -> Option<Self> {
+        Some(Self {
+            unbind: row.id("ui-row-unbind")?,
+            choice: row.id("ui-row-bind")?,
+            label: row.id("ui-row-event-label")?,
+            menu: row.id("ui-row-more")?,
+            action: row.id("ui-row-toggle")?,
+        })
+    }
+}
+
 impl UiWidgetInspector {
     pub(super) fn present_sections(
         &self,
@@ -79,16 +99,16 @@ impl UiWidgetInspector {
         let heading = self.schema.iter().find(|spec| spec.key == "slot.section");
         updates.label(
             ui,
-            self.title,
+            self.chrome.title,
             "selection",
             selection.map_or("请选择控件", |(title, _)| title.as_str()),
         );
         let icon = selection.and_then(|(_, icon)| icon.as_ref());
-        updates.visibility(ui, self.type_icon_visible, "selection", icon.is_some());
-        updates.visibility(ui, self.search_visible, "selection", selection.is_some());
+        updates.visibility(ui, self.chrome.type_icon_visible, "selection", icon.is_some());
+        updates.visibility(ui, self.chrome.search_visible, "selection", selection.is_some());
         updates.patch::<eui::Icon>(
             ui,
-            self.type_icon,
+            self.chrome.type_icon,
             "selection",
             |widget| widget.icon_ref() != icon,
             |widget| widget.set_ref(icon.cloned()),
@@ -111,16 +131,16 @@ impl UiWidgetInspector {
             }
         });
         for (id, field, visible) in [
-            (self.slot_visible, "slot.section", slot_visible),
+            (self.chrome.slot_visible, "slot.section", slot_visible),
             (
-                self.event_visible,
+                self.chrome.event_visible,
                 "behavior.section",
                 self.events
                     .values()
                     .any(|event| event_matches_query(event, query)),
             ),
             (
-                self.attribute_visible,
+                self.chrome.attribute_visible,
                 "attribute.section",
                 self.schema.iter().any(|f| {
                     f.key.starts_with("attribute.")
@@ -130,16 +150,16 @@ impl UiWidgetInspector {
                 }),
             ),
             (
-                self.render_visible,
+                self.chrome.render_visible,
                 "render.section",
                 self.schema.iter().any(|f| {
                     f.key == crate::inspector_schema::RENDER_SURFACE_FIELD
                         && field_matches_query(f, query)
                 }),
             ),
-            (self.padding_visible, "padding.section", padding_visible),
+            (self.chrome.padding_visible, "padding.section", padding_visible),
             (
-                self.coordinate_visible,
+                self.chrome.coordinate_visible,
                 "coordinates.section",
                 self.schema
                     .iter()
@@ -151,7 +171,7 @@ impl UiWidgetInspector {
         if let Some(heading) = heading {
             updates.patch::<eui::Collapse>(
                 ui,
-                self.slot_group,
+                self.chrome.slot_group,
                 "slot.section",
                 |group| {
                     group
@@ -159,7 +179,7 @@ impl UiWidgetInspector {
                         .is_some_and(|item| item.label() != heading.label)
                 },
                 |group| {
-                    group.item_mut("slot").unwrap().set_label(&heading.label);
+                    if let Some(item) = group.item_mut("slot") { item.set_label(&heading.label); }
                 },
             );
         }
@@ -176,11 +196,16 @@ impl UiWidgetInspector {
         let Some(row) = self.rows.row(key) else {
             return;
         };
-        let unbind = row.id("ui-row-unbind").unwrap();
-        let choice = row.id("ui-row-bind").unwrap();
-        let label_id = row.id("ui-row-event-label").unwrap();
-        let menu = row.id("ui-row-more").unwrap();
-        let action = row.id("ui-row-toggle").unwrap();
+        let Some(handles) = EventRowHandles::from_row(row) else {
+            return;
+        };
+        let EventRowHandles {
+            unbind,
+            choice,
+            label: label_id,
+            menu,
+            action,
+        } = handles;
         let unbind_enabled = event.has_handler && self.editable && !event.shared_source;
         let bind_enabled = !event.has_handler && self.editable && !event.candidates.is_empty();
         updates.patch::<eui::Button>(
@@ -217,8 +242,7 @@ impl UiWidgetInspector {
             },
         );
         if options_updated {
-            self.event_option_revisions
-                .insert(key.clone(), frame.revision);
+            self.set_event_option_revision(key, frame.revision);
         }
         let label = event_label(&event.host_event);
         updates.label(ui, label_id, &key.field, label);
@@ -312,22 +336,25 @@ impl UiWidgetInspector {
                 crate::inspector_schema::UiInspectorValueSource::Token => "此控件 · 主题 token",
                 crate::inspector_schema::UiInspectorValueSource::Mixed => "来源 / 值不同",
             };
-            updates.label(ui, row.id("ui-row-source").unwrap(), &key.field, label);
+            if let Some(source_id) = row.id("ui-row-source") { updates.label(ui, source_id, &key.field, label); }
             let enabled = editing && attribute.resettable;
-            updates.patch::<eui::Button>(
-                ui,
-                row.id("ui-row-reset").unwrap(),
-                &key.field,
-                |button| button.is_enabled() != enabled,
-                |button| button.set_enabled(enabled),
-            );
+            if let Some(reset_id) = row.id("ui-row-reset") {
+                updates.patch::<eui::Button>(
+                    ui,
+                    reset_id,
+                    &key.field,
+                    |button| button.is_enabled() != enabled,
+                    |button| button.set_enabled(enabled),
+                );
+            }
         }
         match key.variant.as_str() {
             "boolean-v1" => {
                 let checked = spec.value == "true";
-                updates.patch::<eui::Checkbox>(
-                    ui,
-                    row.id("ui-row-boolean").unwrap(),
+                if let Some(bool_id) = row.id("ui-row-boolean") {
+                    updates.patch::<eui::Checkbox>(
+                        ui,
+                        bool_id,
                     &key.field,
                     |widget| {
                         widget.is_checked() != checked
@@ -340,14 +367,16 @@ impl UiWidgetInspector {
                         widget.set_enabled(editing);
                     },
                 );
+                }
             }
             "choice-v1" => {
                 let options = choices(spec);
                 let value = (!spec.mixed).then_some(spec.value.as_str());
                 let placeholder = if spec.mixed { "多个值" } else { &spec.value };
-                updates.patch::<eui::Select>(
-                    ui,
-                    row.id("ui-row-choice").unwrap(),
+                if let Some(choice_id) = row.id("ui-row-choice") {
+                    updates.patch::<eui::Select>(
+                        ui,
+                        choice_id,
                     &key.field,
                     |select| {
                         select.options() != options
@@ -369,14 +398,16 @@ impl UiWidgetInspector {
                         select.set_enabled(editing);
                     },
                 );
+                }
             }
             "alignment-v1" => {
                 let UiInspectorEditorKind::Alignment(axis) = spec.editor else {
                     unreachable!("alignment row requires a projected axis")
                 };
-                updates.patch::<AlignmentStripWidget>(
-                    ui,
-                    row.id("ui-row-alignment").unwrap(),
+                if let Some(align_id) = row.id("ui-row-alignment") {
+                    updates.patch::<AlignmentStripWidget>(
+                        ui,
+                        align_id,
                     &key.field,
                     |widget| {
                         widget.selected() != AlignmentChoice::parse(&spec.value)
@@ -389,11 +420,13 @@ impl UiWidgetInspector {
                         widget.set_enabled(editing);
                     },
                 );
+                }
             }
             "anchor-v1" => {
-                updates.patch::<AnchorPresetPickerWidget>(
-                    ui,
-                    row.id("ui-row-anchor").unwrap(),
+                if let Some(anchor_id) = row.id("ui-row-anchor") {
+                    updates.patch::<AnchorPresetPickerWidget>(
+                        ui,
+                        anchor_id,
                     &key.field,
                     |picker| picker.value() != spec.value || picker.is_enabled() != editing,
                     |picker| {
@@ -401,12 +434,14 @@ impl UiWidgetInspector {
                         picker.set_enabled(editing);
                     },
                 );
+                }
             }
             "toggle-v1" => {
                 let label = format!("{}   {}", spec.label, spec.value);
-                updates.patch::<eui::Button>(
-                    ui,
-                    row.id("ui-row-toggle").unwrap(),
+                if let Some(toggle_id) = row.id("ui-row-toggle") {
+                    updates.patch::<eui::Button>(
+                        ui,
+                        toggle_id,
                     &key.field,
                     |button| button.label() != label || button.is_enabled() != editing,
                     |button| {
@@ -414,10 +449,11 @@ impl UiWidgetInspector {
                         button.set_enabled(editing);
                     },
                 );
+                }
             }
             "label-v1" => {}
             _ => {
-                let id = row.id("ui-row-text").unwrap();
+                let Some(id) = row.id("ui-row-text") else { return; };
                 self.present_text(ui, id, key, spec, frame, editing, updates);
                 if key.variant == "color-v1" {
                     self.sync_color_row(ui, key, spec, editing, updates);
@@ -450,20 +486,19 @@ impl UiWidgetInspector {
                         .is_some_and(eui::InputNumber::has_unconfirmed_edit)
                 }) == Some(true);
         let display = if spec.mixed { "" } else { &spec.value };
-        self.projected_values.insert(key.clone(), display.into());
+        self.set_projected_value(key, display.into());
         let mut accepted = false;
-        if let Some(submission) = self.submitted.get_mut(key)
+        if let Some(submission) = self.row_submitted_mut(key)
             && let Some(pending) = &mut submission.pending
         {
             pending.saw_busy |= frame.busy;
             if frame.busy {
                 pending.baseline_error = frame.error.clone();
             } else {
-                let rejection = if frame.error.is_some() && frame.error != pending.baseline_error {
-                    Some(format!(
-                        "提交未被接受：{}；请重新确认",
-                        frame.error.as_deref().unwrap()
-                    ))
+                let rejection = if let Some(error) = frame.error.as_deref()
+                    && frame.error != pending.baseline_error
+                {
+                    Some(format!("提交未被接受：{error}；请重新确认"))
                 } else if frame.revision != pending.revision || pending.saw_busy {
                     if matches_field_value(spec, &pending.value) {
                         accepted = true;
@@ -486,12 +521,23 @@ impl UiWidgetInspector {
                 }
             }
         }
-        self.submitted
-            .retain(|_, item| item.pending.is_some() || item.rejected.is_some());
-        let submission = self.submitted.get(key);
-        if !focused && submission.is_none() {
-            self.draft_leases.remove(key);
+        self.prune_empty_submitted();
+        if !focused && self.row_submitted(key).is_none() {
+            self.take_draft_lease(key);
         }
+        let placeholder = if spec.mixed {
+            "多个值"
+        } else if spec.key == "slot.item.margin" {
+            "单值或左,上,右,下"
+        } else {
+            ""
+        };
+        let placeholder_changed = if key.variant != "number-v1" {
+            self.replace_placeholder(key, placeholder) != Some(placeholder)
+        } else {
+            false
+        };
+        let submission = self.row_submitted(key);
         let rejected = submission.and_then(|item| item.rejected.as_ref());
         let value = rejected
             .map(|(value, _)| value.as_str())
@@ -500,7 +546,7 @@ impl UiWidgetInspector {
                     .and_then(|item| item.pending.as_ref().map(|pending| pending.value.as_str()))
             })
             .or_else(|| {
-                ((!focused && !self.draft_leases.contains_key(key)) || accepted).then_some(display)
+                ((!focused && !self.has_draft_lease(key)) || accepted).then_some(display)
             });
         if key.variant == "number-v1" {
             let value = value.and_then(|value| value.parse::<f64>().ok());
@@ -528,15 +574,6 @@ impl UiWidgetInspector {
             );
             return;
         }
-        let placeholder = if spec.mixed {
-            "多个值"
-        } else if spec.key == "slot.item.margin" {
-            "单值或左,上,右,下"
-        } else {
-            ""
-        };
-        let placeholder_changed =
-            self.placeholders.insert(key.clone(), placeholder) != Some(placeholder);
         updates.patch::<eui::TextInput>(
             ui,
             id,

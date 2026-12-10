@@ -310,11 +310,11 @@ fn preview_automation_wrappers_reject_failed_or_stale_preview_and_scroll_preserv
         source: node,
         target: inner.target,
     };
-    views.state.borrow_mut().preview_focused = false;
+    views.state.borrow_mut().preview_input.focused = false;
     views
         .perform_preview_automation(&target, eui::SemanticsAction::ScrollIntoView, true)
         .unwrap();
-    assert!(!views.state.borrow().preview_focused);
+    assert!(!views.state.borrow().preview_input.focused);
     assert!(views.drain_actions().is_empty());
     views.state.borrow_mut().error = Some("failed rebuild".into());
     assert!(views.observe_preview_automation().is_err());
@@ -433,11 +433,11 @@ fn preview_focus_loss_and_rebuild_reject_old_clipboard_and_transform_ime() {
             cursor: Some((0, 6)),
         }),
     );
-    let local = views.state.borrow().platform.ime_position.unwrap();
+    let local = views.state.borrow().preview_input.platform.ime_position.unwrap();
     {
         let mut s = views.state.borrow_mut();
-        s.pan = Vec2::new(51., 19.);
-        s.zoom = 1.75;
+        s.canvas.pan = Vec2::new(51., 19.);
+        s.canvas.zoom = 1.75;
     }
     views.merge_platform_frame(&mut frame);
     assert_eq!(frame.ime_position, Some(Vec2::new(51., 19.) + local * 1.75));
@@ -504,11 +504,11 @@ fn canvas_fixture() -> (UiAuthorViews, eui::UiScene, UiNodeId) {
     let views = UiAuthorViews::new();
     {
         let mut state = views.state.borrow_mut();
-        state.canvas_size_mode = UiCanvasSizeMode::Fixed {
+        state.canvas.size_mode = UiCanvasSizeMode::Fixed {
             width: 800,
             height: 600,
         };
-        state.pan = Vec2::new(24., 24.);
+        state.canvas.pan = Vec2::new(24., 24.);
     }
     let mut doc = LayoutDocument::new("测试", UiLayoutNode::new("AnchorPanel"));
     let button = UiLayoutNode::new("Button");
@@ -783,10 +783,10 @@ fn canvas_guides_render_at_the_actual_content_scale() {
     let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
     canvas.layout(Vec2::new(91., 57.), Vec2::new(600., 400.));
     let mut state = views.state.borrow_mut();
-    state.zoom = 0.0005;
-    state.pan = Vec2::new(100., 80.);
+    state.canvas.zoom = 0.0005;
+    state.canvas.pan = Vec2::new(100., 80.);
     let expected =
-        canvas.bounds.min.x + state.pan.x + canvas_grid_step(state.zoom) * state.zoom;
+        canvas.bounds.min.x + state.canvas.pan.x + canvas_grid_step(state.canvas.zoom) * state.canvas.zoom;
     let mut font = eui::FontAtlas::default();
     for ruler in [false, true] {
         let mut renderer = Renderer::new(&mut font, None);
@@ -825,8 +825,8 @@ fn canvas_ruler_large_negative_values_stay_on_one_line() {
     let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
     canvas.layout(Vec2::ZERO, Vec2::new(600., 400.));
     let mut s = views.state.borrow_mut();
-    s.zoom = 2.;
-    s.pan = Vec2::new(24., 3400.);
+    s.canvas.zoom = 2.;
+    s.canvas.pan = Vec2::new(24., 3400.);
     let mut font = eui::FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
     canvas.render_canvas_rulers(&mut renderer, &s);
@@ -865,7 +865,7 @@ fn canvas_zoom_out_after_a_small_fit_never_zooms_in() {
 #[test]
 fn canvas_rulers_do_not_select_or_drag_the_hidden_content() {
     let (views, mut scene, _) = canvas_fixture();
-    views.state.borrow_mut().pan = Vec2::ZERO;
+    views.state.borrow_mut().canvas.pan = Vec2::ZERO;
     let size = Vec2::new(600., 400.);
     scene.update(size, Default::default());
     for point in [Vec2::new(10., 30.), Vec2::new(30., 10.)] {
@@ -892,7 +892,7 @@ fn canvas_moving_host_bounds_cancels_old_drag_coordinates() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_some()
     );
     let id = scene.root().id();
@@ -919,13 +919,13 @@ fn canvas_coordinates_and_hits_survive_pan_zoom_and_size_presets() {
     for factor in [0.8, 1.25, 0.8, 1.25] {
         let before = {
             let s = views.state.borrow();
-            (s.pan, s.zoom)
+            (s.canvas.pan, s.canvas.zoom)
         };
         views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize);
         scene.update(size, Default::default());
         {
             let s = views.state.borrow();
-            assert_eq!((s.pan, s.zoom), before);
+            assert_eq!((s.canvas.pan, s.canvas.zoom), before);
         }
         assert!(views.zoom_canvas_at(Vec2::new(300., 200.), factor));
         let delta = {
@@ -934,7 +934,7 @@ fn canvas_coordinates_and_hits_survive_pan_zoom_and_size_presets() {
                 s.preview.as_ref().unwrap().geometry().unwrap().nodes[&button].actual_bounds;
             let world = (bounds.min + bounds.max) * 0.5;
             // 先将控件平移到可见客户区，再测试命中。
-            s.canvas_origin + s.pan + world * s.zoom - Vec2::new(200., 150.)
+            s.canvas.origin + s.canvas.pan + world * s.canvas.zoom - Vec2::new(200., 150.)
         };
         scene.update(
             size,
@@ -952,7 +952,7 @@ fn canvas_coordinates_and_hits_survive_pan_zoom_and_size_presets() {
             let bounds =
                 s.preview.as_ref().unwrap().geometry().unwrap().nodes[&button].actual_bounds;
             let world = (bounds.min + bounds.max) * 0.5;
-            let screen = s.canvas_origin + s.pan + world * s.zoom;
+            let screen = s.canvas.origin + s.canvas.pan + world * s.canvas.zoom;
             let canvas = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
             assert!((canvas.point(screen, &s) - world).length() < 0.001);
             assert_eq!(s.revision, 7);
@@ -1000,7 +1000,7 @@ fn canvas_pan_follows_direct_manipulation_direction() {
             ..Default::default()
         },
     );
-    assert_eq!(views.state.borrow().pan, Vec2::new(42.0, 12.0));
+    assert_eq!(views.state.borrow().canvas.pan, Vec2::new(42.0, 12.0));
 }
 
 #[test]
@@ -1018,9 +1018,9 @@ fn canvas_pan_keeps_gliding_after_trackpad_release() {
             ..Default::default()
         },
     );
-    let direct = views.state.borrow().pan;
+    let direct = views.state.borrow().canvas.pan;
     assert!(views.tick_pan_inertia(1. / 60.));
-    let after_release = views.state.borrow().pan;
+    let after_release = views.state.borrow().canvas.pan;
     assert!(after_release.x > direct.x && after_release.y < direct.y);
 }
 #[test]
@@ -1030,14 +1030,14 @@ fn canvas_pinch_zoom_keeps_pointer_anchored() {
     scene.update(size, UiInput::default());
     let point = Vec2::new(260., 180.);
     let before = views.state.borrow();
-    let before_document = (point - before.canvas_origin - before.pan) / before.zoom;
+    let before_document = (point - before.canvas.origin - before.canvas.pan) / before.canvas.zoom;
     drop(before);
     assert!(views.zoom_canvas_at(point, 1.5));
     let after = views.state.borrow();
-    let after_document = (point - after.canvas_origin - after.pan) / after.zoom;
+    let after_document = (point - after.canvas.origin - after.canvas.pan) / after.canvas.zoom;
     assert!((after_document.x - before_document.x).abs() < 0.0001);
     assert!((after_document.y - before_document.y).abs() < 0.0001);
-    assert_eq!(after.zoom, 1.5);
+    assert_eq!(after.canvas.zoom, 1.5);
 }
 #[test]
 fn drag_submits_once_on_release_and_keeps_snapshot_immutable() {
@@ -1181,7 +1181,10 @@ fn root_exposes_content_properties_without_incoming_slot() {
     views.set_selection(Some(root));
     let rows = inspector_fields(&views.state.borrow());
     let labels: Vec<_> = rows.iter().map(|(label, _)| label.as_str()).collect();
-    assert_eq!(labels, ["名称", "文本", "可见", "离屏表面"]);
+    assert_eq!(
+        labels,
+        ["名称", "文本", "可见", "控件配置与外观", "内容边距", "离屏表面"]
+    );
     assert_eq!(
         property_edit("可见", "false"),
         Some(("visible".into(), cell_semantics::SemanticValue::Bool(false)))
@@ -1194,7 +1197,7 @@ fn preview_animation_ticks_preserve_pointer_position_and_press_state() {
     views.state.borrow_mut().mode = UiAuthorMode::Preview;
     let size = Vec2::new(600., 400.);
     scene.update(size, pointer(Vec2::new(40., 39.), true, false));
-    let expected = views.state.borrow().preview_pointer.unwrap();
+    let expected = views.state.borrow().preview_input.pointer.unwrap();
     assert!(expected.pressed);
     scene
         .root_mut()
@@ -1202,12 +1205,12 @@ fn preview_animation_ticks_preserve_pointer_position_and_press_state() {
         .downcast_mut::<AuthorView>()
         .unwrap()
         .update_frame(0.016, eui::MotionTheme::default());
-    let after = views.state.borrow().preview_pointer.unwrap();
+    let after = views.state.borrow().preview_input.pointer.unwrap();
     assert_eq!(expected.position, after.position);
     assert!(after.pressed);
     assert!(!after.released);
     scene.update(size, pointer(Vec2::new(40., 39.), false, true));
-    assert!(!views.state.borrow().preview_pointer.unwrap().pressed);
+    assert!(!views.state.borrow().preview_input.pointer.unwrap().pressed);
 }
 #[test]
 fn switching_preview_back_to_design_clears_preview_input_and_restores_picking() {
@@ -1216,11 +1219,11 @@ fn switching_preview_back_to_design_clears_preview_input_and_restores_picking() 
     assert!(views.activate_titlebar_mode(UiAuthorMode::Preview));
     scene.update(size, pointer(Vec2::new(40., 39.), true, false));
     scene.update(size, pointer(Vec2::new(40., 39.), false, true));
-    assert!(views.state.borrow().preview_pointer.is_some());
+    assert!(views.state.borrow().preview_input.pointer.is_some());
     assert!(views.activate_titlebar_mode(UiAuthorMode::Design));
     assert_eq!(views.state.borrow().mode, UiAuthorMode::Design);
-    assert!(!views.state.borrow().preview_focused);
-    assert!(views.state.borrow().preview_pointer.is_none());
+    assert!(!views.state.borrow().preview_input.focused);
+    assert!(views.state.borrow().preview_input.pointer.is_none());
     views.set_selection(None);
     scene.update(size, pointer(Vec2::new(40., 39.), true, false));
     assert_eq!(views.state.borrow().selected, Some(id));
@@ -1334,8 +1337,8 @@ fn titlebar_design_mode_rejects_previous_preview_clipboard_session() {
         .remove(0);
     let before = views.state.borrow().epoch;
     assert!(views.activate_titlebar_mode(UiAuthorMode::Design));
-    assert!(!views.state.borrow().preview_focused);
-    assert!(views.state.borrow().preview_pointer.is_none());
+    assert!(!views.state.borrow().preview_input.focused);
+    assert!(views.state.borrow().preview_input.pointer.is_none());
     assert!(views.state.borrow().epoch > before);
     assert!(!views.complete_clipboard(request.completion(Ok(Some("old preview".into())))));
     assert!(views.drain_actions().is_empty());
@@ -1375,12 +1378,12 @@ fn titlebar_view_tools_reuse_original_state_without_author_commands() {
     let revision = views.state.borrow().revision;
     let geometry = views.geometry_generation();
     assert_eq!(views.toolbar_state().canvas_size_label, "800×600 ▾");
-    let initial_zoom = views.state.borrow().zoom;
+    let initial_zoom = views.state.borrow().canvas.zoom;
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomOut));
-    assert_eq!(views.state.borrow().zoom, initial_zoom / 1.25);
+    assert_eq!(views.state.borrow().canvas.zoom, initial_zoom / 1.25);
     assert_eq!(views.geometry_generation(), geometry);
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomIn));
-    assert_eq!(views.state.borrow().zoom, initial_zoom);
+    assert_eq!(views.state.borrow().canvas.zoom, initial_zoom);
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
     assert_eq!(views.toolbar_state().canvas_size_label, "1024×768 ▾");
     assert_ne!(views.geometry_generation(), geometry);
@@ -1424,8 +1427,8 @@ fn fit_canvas_keeps_the_whole_frame_below_design_rulers() {
                     0.
                 };
                 let client_min = Vec2::new(inset, inset);
-                let frame_min = state.pan;
-                let frame_max = state.pan + state.viewport * state.zoom;
+                let frame_min = state.canvas.pan;
+                let frame_max = state.canvas.pan + state.canvas.viewport * state.canvas.zoom;
                 assert!(frame_min.x >= client_min.x - 0.001);
                 assert!(frame_min.y >= client_min.y - 0.001);
                 assert!(frame_max.x <= size.x + 0.001);
@@ -1453,20 +1456,20 @@ fn fit_canvas_rejects_clients_covered_by_rulers_without_changing_the_view() {
         let before = {
             let state = views.state.borrow();
             (
-                state.pan,
-                state.zoom,
+                state.canvas.pan,
+                state.canvas.zoom,
                 state.epoch,
-                state.canvas_interaction_generation,
+                state.canvas.interaction_generation,
             )
         };
         assert!(!views.fit_canvas());
         let state = views.state.borrow();
         assert_eq!(
             (
-                state.pan,
-                state.zoom,
+                state.canvas.pan,
+                state.canvas.zoom,
                 state.epoch,
-                state.canvas_interaction_generation
+                state.canvas.interaction_generation
             ),
             before
         );
@@ -1474,9 +1477,9 @@ fn fit_canvas_rejects_clients_covered_by_rulers_without_changing_the_view() {
     canvas.layout(Vec2::new(91., 57.), Vec2::new(600., 400.));
     assert!(views.fit_canvas());
     let state = views.state.borrow();
-    assert_eq!(state.canvas_origin, Vec2::new(91., 57.));
-    assert!(state.canvas_origin.x + state.pan.x >= 115.);
-    assert!(state.canvas_origin.y + state.pan.y >= 81.);
+    assert_eq!(state.canvas.origin, Vec2::new(91., 57.));
+    assert!(state.canvas.origin.x + state.canvas.pan.x >= 115.);
+    assert!(state.canvas.origin.y + state.canvas.pan.y >= 81.);
 }
 
 #[test]
@@ -1499,7 +1502,7 @@ fn fullscreen_resize_only_invalidates_canvas_paint() {
     ] {
         let frame = scene.update(size, Default::default());
         assert!(frame.mesh_changed);
-        assert_eq!(views.state.borrow().viewport, size);
+        assert_eq!(views.state.borrow().canvas.viewport, size);
         assert!(!hierarchy.is_dirty());
         assert!(!palette.is_dirty());
     }
@@ -1522,13 +1525,13 @@ fn fullscreen_host_resize_fills_root_without_author_change_or_automatic_zoom_res
     for size in [Vec2::new(600., 400.), Vec2::new(900., 700.)] {
         scene.update(size, Default::default());
         let state = views.state.borrow();
-        assert_eq!(state.viewport, size);
+        assert_eq!(state.canvas.viewport, size);
         assert_eq!(
             state.preview.as_ref().unwrap().scene().root().bounds(),
             Rect::from_min_max(Vec2::ZERO, size)
         );
-        assert_eq!(state.pan, Vec2::splat(24.));
-        assert_eq!(state.zoom, 1.);
+        assert_eq!(state.canvas.pan, Vec2::splat(24.));
+        assert_eq!(state.canvas.zoom, 1.);
     }
     assert!(views.set_zoom_factor(2.));
     scene.update(Vec2::new(750., 550.), Default::default());
@@ -1538,7 +1541,7 @@ fn fullscreen_host_resize_fills_root_without_author_change_or_automatic_zoom_res
     let fitted_zoom = fitted_zoom.min((550. - 24.) / 550.);
     assert_eq!(views.zoom_factor(), fitted_zoom);
     assert_eq!(
-        views.state.borrow().pan,
+        views.state.borrow().canvas.pan,
         Vec2::new(24., 24.)
             + (Vec2::new(726., 526.) - Vec2::new(750., 550.) * fitted_zoom) * 0.5
     );
@@ -1562,7 +1565,7 @@ fn fullscreen_cycle_keeps_desktop_and_mobile_fixed_presets_then_restores_host_si
         Vec2::new(390., 844.),
     ] {
         assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
-        assert_eq!(views.state.borrow().viewport, expected);
+        assert_eq!(views.state.borrow().canvas.viewport, expected);
         assert_eq!(
             views.canvas_size_mode(),
             UiCanvasSizeMode::Fixed {
@@ -1571,16 +1574,16 @@ fn fullscreen_cycle_keeps_desktop_and_mobile_fixed_presets_then_restores_host_si
             }
         );
         scene.update(Vec2::new(700., 500.), Default::default());
-        assert_eq!(views.state.borrow().viewport, expected);
+        assert_eq!(views.state.borrow().canvas.viewport, expected);
         assert!(views.fit_canvas());
         let state = views.state.borrow();
-        assert!(state.pan.x >= 47.999 && state.pan.y >= 47.999);
-        assert!(state.pan.x + state.viewport.x * state.zoom <= 676.001);
-        assert!(state.pan.y + state.viewport.y * state.zoom <= 476.001);
+        assert!(state.canvas.pan.x >= 47.999 && state.canvas.pan.y >= 47.999);
+        assert!(state.canvas.pan.x + state.canvas.viewport.x * state.canvas.zoom <= 676.001);
+        assert!(state.canvas.pan.y + state.canvas.viewport.y * state.canvas.zoom <= 476.001);
     }
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
     assert_eq!(views.canvas_size_mode(), UiCanvasSizeMode::Fullscreen);
-    assert_eq!(views.state.borrow().viewport, Vec2::new(700., 500.));
+    assert_eq!(views.state.borrow().canvas.viewport, Vec2::new(700., 500.));
     assert!(views.drain_actions().is_empty());
 }
 
@@ -1593,20 +1596,20 @@ fn absolute_zoom_anchors_center_and_can_replace_a_fit_below_ten_percent() {
     let point = Vec2::new(30., 30.);
     let before = {
         let state = views.state.borrow();
-        (point - state.pan) / state.zoom
+        (point - state.canvas.pan) / state.canvas.zoom
     };
     assert!(views.set_zoom_factor(1.));
     assert_eq!(views.zoom_factor(), 1.);
     let state = views.state.borrow();
-    let after = (point - state.pan) / state.zoom;
+    let after = (point - state.canvas.pan) / state.canvas.zoom;
     assert!((after - before).length() < 0.001);
-    let pan = state.pan;
+    let pan = state.canvas.pan;
     let epoch = state.epoch;
     drop(state);
     for bad in [f32::NAN, f32::INFINITY, 0., 0.09, 8.01] {
         assert!(!views.set_zoom_factor(bad));
         assert_eq!(views.zoom_factor(), 1.);
-        assert_eq!(views.state.borrow().pan, pan);
+        assert_eq!(views.state.borrow().canvas.pan, pan);
         assert_eq!(views.state.borrow().epoch, epoch);
     }
     assert!(views.set_zoom_factor(8.));
@@ -1629,7 +1632,7 @@ fn manual_zoom_cancels_author_drag_candidate_without_submitting_it() {
                 .as_any()
                 .downcast_ref::<AuthorView>()
                 .unwrap()
-                .drag
+                .interaction.drag()
                 .is_some()
         );
         assert!(views.set_zoom_factor(zoom));
@@ -1641,7 +1644,7 @@ fn manual_zoom_cancels_author_drag_candidate_without_submitting_it() {
                 .as_any()
                 .downcast_ref::<AuthorView>()
                 .unwrap()
-                .drag
+                .interaction.drag()
                 .is_none()
         );
         assert!(views.drain_actions().is_empty());
@@ -2023,10 +2026,10 @@ fn canvas_uses_full_origin_independent_of_floating_toolbar() {
     ));
     let state = views.state.borrow();
     assert_eq!(
-        canvas.point(canvas.bounds.min + state.pan, &state),
+        canvas.point(canvas.bounds.min + state.canvas.pan, &state),
         Vec2::ZERO
     );
-    assert_eq!(state.canvas_origin, canvas.bounds.min);
+    assert_eq!(state.canvas.origin, canvas.bounds.min);
 }
 
 #[test]
@@ -2044,7 +2047,7 @@ fn viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_some()
     );
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
@@ -2056,16 +2059,16 @@ fn viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_none()
     );
     assert_ne!(views.geometry_generation(), Some(old));
     {
         let s = views.state.borrow();
-        assert_eq!(s.viewport, Vec2::new(1024., 768.));
+        assert_eq!(s.canvas.viewport, Vec2::new(1024., 768.));
         assert_eq!(
             s.preview.as_ref().unwrap().geometry().unwrap().viewport,
-            s.viewport
+            s.canvas.viewport
         );
         assert!(Arc::ptr_eq(&original, s.document.as_ref().unwrap()));
         assert_eq!(s.document.as_ref().unwrap().layout(id), original.layout(id));
@@ -2074,7 +2077,7 @@ fn viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_
     let lease = views.geometry_generation();
     assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomIn));
     assert_eq!(views.geometry_generation(), lease);
-    assert_eq!(views.state.borrow().viewport, Vec2::new(1024., 768.));
+    assert_eq!(views.state.borrow().canvas.viewport, Vec2::new(1024., 768.));
 }
 #[test]
 fn rebinding_existing_sidebar_source_keeps_layout_mesh_and_identity_clean() {
@@ -2371,8 +2374,8 @@ fn keep_rect_stretch_rejects_overflow_and_reset_remains_explicit() {
     assert!(lower_layout_tool(&s, "锚点预设", "全拉伸", Some(lease)).is_err());
     s.preset_keep_rect = false;
     assert!(lower_layout_tool(&s, "锚点预设", "全拉伸", Some(lease)).is_ok());
-    s.viewport.x = 0.;
-    let viewport = s.viewport;
+    s.canvas.viewport.x = 0.;
+    let viewport = s.canvas.viewport;
     s.preview.as_mut().unwrap().arrange(viewport).unwrap();
     let lease = s.preview.as_ref().unwrap().geometry().unwrap().generation;
     assert!(lower_layout_tool(&s, "宽度单位", "%", Some(lease)).is_err());
@@ -2760,7 +2763,7 @@ fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
     let views = UiAuthorViews::new();
     views.set_document(Some(Arc::new(doc)), 12);
     // 将测试控件置于可见客户区内，避开标尺覆盖区域。
-    views.state.borrow_mut().pan = Vec2::new(24., 24.);
+    views.state.borrow_mut().canvas.pan = Vec2::new(24., 24.);
     let mut scene = eui::UiScene::new(AuthorView::new(Kind::Canvas, views.state.clone()));
     let size = Vec2::new(600., 400.);
     scene.update(size, eui::UiInput::default());
@@ -2768,7 +2771,7 @@ fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
         let state = views.state.borrow();
         (
             state.preview.as_ref().unwrap().geometry().unwrap().nodes[&ids[0]].actual_bounds,
-            state.pan,
+            state.canvas.pan,
         )
     };
     assert_eq!(bounds.size(), Vec2::new(80., 30.));
@@ -2782,7 +2785,7 @@ fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
+            .interaction.drag()
             .is_none()
     );
     scene.update(size, pointer(interior + Vec2::new(20., 10.), false, true));
@@ -2797,8 +2800,7 @@ fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .drag
-            .as_ref()
+            .interaction.drag()
             .is_some_and(|drag| drag.resize)
     );
     scene.update(size, pointer(handle + Vec2::new(10., 10.), false, false));
@@ -2952,11 +2954,11 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
         let views = UiAuthorViews::new();
         {
             let mut state = views.state.borrow_mut();
-            state.canvas_size_mode = UiCanvasSizeMode::Fixed {
+            state.canvas.size_mode = UiCanvasSizeMode::Fixed {
                 width: 800,
                 height: 600,
             };
-            state.pan = Vec2::new(24., 24.);
+            state.canvas.pan = Vec2::new(24., 24.);
         }
         let mut doc = LayoutDocument::new("Canvas Gizmo", UiLayoutNode::new("Canvas"));
         let button = UiLayoutNode::new("Button");
@@ -2993,7 +2995,7 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
             let state = views.state.borrow();
             (
                 state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
-                state.pan,
+                state.canvas.pan,
             )
         };
         let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
@@ -3035,7 +3037,7 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
             let state = views.state.borrow();
             (
                 state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
-                state.pan,
+                state.canvas.pan,
             )
         };
         let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
@@ -3066,7 +3068,7 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
             let state = views.state.borrow();
             (
                 state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
-                state.pan,
+                state.canvas.pan,
             )
         };
         let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
@@ -3100,7 +3102,7 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
             let state = views.state.borrow();
             (
                 state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
-                state.pan,
+                state.canvas.pan,
             )
         };
         let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
@@ -3131,7 +3133,7 @@ fn canvas_child_eight_handle_gizmo_resizes_edges_corners_and_outer_handle_area()
             let state = views.state.borrow();
             (
                 state.preview.as_ref().unwrap().geometry().unwrap().nodes[&id].actual_bounds,
-                state.pan,
+                state.canvas.pan,
             )
         };
         let screen_bounds = Rect::from_min_max(origin + bounds.min, origin + bounds.max);
@@ -3206,19 +3208,16 @@ fn canvas_drag_snaps_pixels_locks_axis_with_shift_bypasses_with_alt_and_aligns_g
         let geo = state.preview.as_ref().unwrap().geometry().unwrap();
         let slot = *state.document.as_ref().unwrap().layout(first).unwrap();
         Drag {
-            node: first,
+            base: DragBaseline::new(
+                first,
+                &state,
+                geo.generation,
+                Vec2::ZERO,
+                geo.nodes[&first].actual_bounds,
+            ),
             selection: vec![first],
-            revision: state.revision,
-            generation: geo.generation,
-            start: Vec2::ZERO,
-            bounds: geo.nodes[&first].actual_bounds,
             slot,
             current: slot,
-            view_pan: state.pan,
-            view_bounds: state.canvas_bounds,
-            view_zoom: state.zoom,
-            view_size_mode: state.canvas_size_mode,
-            view_interaction_generation: state.canvas_interaction_generation,
             resize: false,
             resize_handle: None,
             group: vec![(first, slot)],
@@ -3345,7 +3344,7 @@ fn set_canvas_size_mode_switches_presets_directly() {
     };
     assert!(views.set_canvas_size_mode(fhd));
     assert_eq!(views.canvas_size_mode(), fhd);
-    assert_eq!(views.state.borrow().viewport, Vec2::new(1920., 1080.));
+    assert_eq!(views.state.borrow().canvas.viewport, Vec2::new(1920., 1080.));
     assert_eq!(views.toolbar_state().canvas_size_label, "1920×1080 ▾");
     // 重复设置同一模式返回 false 且不触发无谓变更
     assert!(!views.set_canvas_size_mode(fhd));
@@ -3356,11 +3355,11 @@ fn set_canvas_size_mode_switches_presets_directly() {
     };
     assert!(views.set_canvas_size_mode(mobile));
     assert_eq!(views.canvas_size_mode(), mobile);
-    assert_eq!(views.state.borrow().viewport, Vec2::new(390., 844.));
+    assert_eq!(views.state.borrow().canvas.viewport, Vec2::new(390., 844.));
 
     assert!(views.set_canvas_size_mode(UiCanvasSizeMode::Fullscreen));
     assert_eq!(views.canvas_size_mode(), UiCanvasSizeMode::Fullscreen);
-    assert_eq!(views.state.borrow().viewport, Vec2::new(600., 400.));
+    assert_eq!(views.state.borrow().canvas.viewport, Vec2::new(600., 400.));
     assert!(views.drain_actions().is_empty());
 }
 
@@ -3445,8 +3444,7 @@ fn canvas_marquee_selects_intersecting_children_supports_shift_additive_and_pain
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .marquee
-            .as_ref()
+            .interaction.marquee()
             .is_some_and(|m| m.active)
     );
     scene.update(size, pointer(end, false, true));
@@ -3744,7 +3742,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
 
     let clone_pos = {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu().unwrap();
         let (_, rows) = view.context_menu_layout().unwrap();
         let idx = menu
             .items
@@ -3777,7 +3775,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .context_menu
+            .interaction.context_menu()
             .is_none()
     );
     assert!(matches!(
@@ -3792,7 +3790,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
     assert_eq!(views.state.borrow().selected_nodes.len(), 2);
     let delete_pos = {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu().unwrap();
         let (_, rows) = view.context_menu_layout().unwrap();
         assert!(
             menu.items
@@ -3818,7 +3816,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
     scene.update(size, right_click(Vec2::new(500., 350.)));
     let toggle_pos = {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu().unwrap();
         let (_, rows) = view.context_menu_layout().unwrap();
         let idx = menu
             .items
@@ -3840,7 +3838,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .context_menu
+            .interaction.context_menu()
             .is_some()
     );
     scene.update(
@@ -3856,7 +3854,7 @@ fn canvas_right_click_context_menu_supports_single_multi_and_empty_actions() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .context_menu
+            .interaction.context_menu()
             .is_none()
     );
 }
@@ -4031,7 +4029,7 @@ fn design_canvas_space_hand_tool_pans_without_changing_selection() {
     views.set_selection(Some(first));
     views.drain_actions();
 
-    let initial_pan = views.state.borrow().pan;
+    let initial_pan = views.state.borrow().canvas.pan;
 
     // 按住空格键进入抓手平移态
     let hold = scene.update_with_event(
@@ -4051,7 +4049,7 @@ fn design_canvas_space_hand_tool_pans_without_changing_selection() {
     scene.update(size, pointer(Vec2::new(260., 210.), false, false));
     scene.update(size, pointer(Vec2::new(260., 210.), false, true));
 
-    let after_pan = views.state.borrow().pan;
+    let after_pan = views.state.borrow().canvas.pan;
     assert!((after_pan.x - (initial_pan.x + 60.)).abs() < 1e-3);
     assert!((after_pan.y - (initial_pan.y + 30.)).abs() < 1e-3);
     assert_eq!(views.state.borrow().selected, Some(first));
@@ -4231,8 +4229,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
         let edit = view
-            .inline_text_edit
-            .as_ref()
+            .interaction.inline_text_edit()
             .expect("双击文本控件应进入内联编辑状态");
         assert_eq!(edit.node, button);
         assert_eq!(edit.draft, "确定");
@@ -4301,7 +4298,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none()
     );
     assert!(matches!(
@@ -4339,7 +4336,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none()
     );
     assert!(views.drain_actions().is_empty());
@@ -4362,7 +4359,7 @@ fn design_canvas_double_click_inline_text_edit_commits_on_enter_and_outside_clic
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none()
     );
     assert!(matches!(
@@ -4414,7 +4411,7 @@ fn design_canvas_double_click_ignores_non_text_containers() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
+            .interaction.inline_text_edit()
             .is_none(),
         "容器控件双击不应进入内联文本编辑"
     );
@@ -4428,11 +4425,11 @@ fn linear_reorder_fixture(
     let views = UiAuthorViews::new();
     {
         let mut state = views.state.borrow_mut();
-        state.canvas_size_mode = UiCanvasSizeMode::Fixed {
+        state.canvas.size_mode = UiCanvasSizeMode::Fixed {
             width: 800,
             height: 600,
         };
-        state.pan = Vec2::new(24., 24.);
+        state.canvas.pan = Vec2::new(24., 24.);
     }
     let mut container = UiLayoutNode::new(container_tag);
     container.attributes.insert("spacing".into(), "8".into());
@@ -4482,7 +4479,7 @@ fn design_canvas_vbox_children_drag_to_reorder_vertically() {
     let screen_center = |node: UiNodeId| {
         let s = views.state.borrow();
         let b = s.preview.as_ref().unwrap().geometry().unwrap().nodes[&node].actual_bounds;
-        s.pan + (b.min + b.max) * 0.5
+        s.canvas.pan + (b.min + b.max) * 0.5
     };
 
     let c0 = screen_center(children[0]);
@@ -4500,7 +4497,7 @@ fn design_canvas_vbox_children_drag_to_reorder_vertically() {
     assert!(views.drain_actions().is_empty());
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let drag = view.reorder_drag.as_ref().expect("应处于纵向拖动排序态");
+        let drag = view.interaction.reorder_drag().expect("应处于纵向拖动排序态");
         assert!(drag.active);
         assert!(drag.can_drop);
         assert_eq!(drag.axis, LinearReorderAxis::Vertical);
@@ -4520,7 +4517,7 @@ fn design_canvas_vbox_children_drag_to_reorder_vertically() {
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .reorder_drag
+            .interaction.reorder_drag()
             .is_none()
     );
     assert!(matches!(
@@ -4555,7 +4552,7 @@ fn design_canvas_hbox_children_drag_to_reorder_horizontally() {
     let screen_center = |node: UiNodeId| {
         let s = views.state.borrow();
         let b = s.preview.as_ref().unwrap().geometry().unwrap().nodes[&node].actual_bounds;
-        s.pan + (b.min + b.max) * 0.5
+        s.canvas.pan + (b.min + b.max) * 0.5
     };
 
     let c0 = screen_center(children[0]);
@@ -4571,7 +4568,7 @@ fn design_canvas_hbox_children_drag_to_reorder_horizontally() {
     assert_eq!(drag_frame.timings.layout_passes, 0);
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let drag = view.reorder_drag.as_ref().expect("应处于横向拖动排序态");
+        let drag = view.interaction.reorder_drag().expect("应处于横向拖动排序态");
         assert!(drag.active);
         assert!(drag.can_drop);
         assert_eq!(drag.axis, LinearReorderAxis::Horizontal);
@@ -4612,7 +4609,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
     let screen_bounds = |node: UiNodeId| {
         let s = views.state.borrow();
         let b = s.preview.as_ref().unwrap().geometry().unwrap().nodes[&node].actual_bounds;
-        Rect::from_min_max(s.pan + b.min, s.pan + b.max)
+        Rect::from_min_max(s.canvas.pan + b.min, s.canvas.pan + b.max)
     };
     let b0 = screen_bounds(children[0]);
     let c0 = (b0.min + b0.max) * 0.5;
@@ -4637,7 +4634,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
     scene.update(size, pointer(c1, false, false));
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let drag = view.reorder_drag.as_ref().unwrap();
+        let drag = view.interaction.reorder_drag().unwrap();
         assert!(!drag.can_drop);
         assert!(drag.indicator_line.is_none());
     }
@@ -4650,11 +4647,11 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         let nested_views = UiAuthorViews::new();
         {
             let mut state = nested_views.state.borrow_mut();
-            state.canvas_size_mode = UiCanvasSizeMode::Fixed {
+            state.canvas.size_mode = UiCanvasSizeMode::Fixed {
                 width: 800,
                 height: 600,
             };
-            state.pan = Vec2::new(24., 24.);
+            state.canvas.pan = Vec2::new(24., 24.);
         }
         let mut doc = LayoutDocument::new("Nested VBox", UiLayoutNode::new("AnchorPanel"));
         let registry = WidgetFactoryRegistry::new();
@@ -4712,7 +4709,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         let nested_center = |node: UiNodeId| {
             let s = nested_views.state.borrow();
             let b = s.preview.as_ref().unwrap().geometry().unwrap().nodes[&node].actual_bounds;
-            s.pan + (b.min + b.max) * 0.5
+            s.canvas.pan + (b.min + b.max) * 0.5
         };
         let nc0 = nested_center(nested_children[0]);
         let nc2 = nested_center(nested_children[2]);
@@ -4723,7 +4720,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         nested_scene.update(size, pointer(far_outside, false, false));
         {
             let view = nested_scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-            let drag = view.reorder_drag.as_ref().expect("拖出容器外仍保持拖拽态");
+            let drag = view.interaction.reorder_drag().expect("拖出容器外仍保持拖拽态");
             assert!(drag.active);
             assert!(!drag.can_drop);
             assert!(drag.indicator_line.is_none());
@@ -4742,7 +4739,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         nested_scene.update(size, pointer(Vec2::new(nc0.x, nc2.y + 20.), false, false));
         {
             let view = nested_scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-            let drag = view.reorder_drag.as_ref().unwrap();
+            let drag = view.interaction.reorder_drag().unwrap();
             assert!(drag.can_drop);
             assert!(drag.indicator_line.is_some());
 
@@ -4789,8 +4786,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .inline_text_edit
-            .as_ref()
+            .interaction.inline_text_edit()
             .is_some_and(|edit| edit.node == children[0])
     );
     scene.update_with_event(
@@ -4813,8 +4809,8 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
     scene.update(size, pointer(right_handle + Vec2::new(30., 0.), false, false));
     {
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert!(view.drag.as_ref().is_some_and(|d| d.resize));
-        assert!(view.reorder_drag.is_none());
+        assert!(view.interaction.drag().is_some_and(|d| d.resize));
+        assert!(view.interaction.reorder_drag().is_none());
     }
     scene.update(size, pointer(right_handle + Vec2::new(30., 0.), false, true));
     assert!(matches!(
@@ -4829,7 +4825,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
         let s = single_views.state.borrow();
         let b = s.preview.as_ref().unwrap().geometry().unwrap().nodes[&single_children[0]]
             .actual_bounds;
-        s.pan + (b.min + b.max) * 0.5
+        s.canvas.pan + (b.min + b.max) * 0.5
     };
     single_scene.update(size, pointer(sb0, true, false));
     single_views.drain_actions();
@@ -4840,7 +4836,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
             .as_any()
             .downcast_ref::<AuthorView>()
             .unwrap()
-            .reorder_drag
+            .interaction.reorder_drag()
             .is_none()
     );
     single_scene.update(size, pointer(sb0 + Vec2::new(0., 30.), false, true));

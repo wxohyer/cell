@@ -171,16 +171,16 @@ impl Widget for AuthorView {
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
                         viewport,
-                        viewport.min + s.pan,
-                        s.zoom,
+                        viewport.min + s.canvas.pan,
+                        s.canvas.zoom,
                         |r| r.render_scene_root(p.scene()),
                     );
                     if design_mode && let Some(g) = p.geometry() {
                         if let Some(document) = &s.document {
                             let to_screen = |rect: Rect| {
                                 Rect::from_min_max(
-                                    viewport.min + s.pan + rect.min * s.zoom,
-                                    viewport.min + s.pan + rect.max * s.zoom,
+                                    viewport.min + s.canvas.pan + rect.min * s.canvas.zoom,
+                                    viewport.min + s.canvas.pan + rect.max * s.canvas.zoom,
                                 )
                             };
                             if let Some(root) = g.nodes.get(&document.root) {
@@ -190,7 +190,7 @@ impl Widget for AuthorView {
                                     Some(StrokeStyle::new(Color32::from_rgb(109, 126, 149), 1.)),
                                 );
                             }
-                            let hover = (!s.show_layout_bounds)
+                            let hover = (!s.canvas.show_layout_bounds)
                                 .then(|| {
                                     self.hovered_layout_container(&s, p, g, self.layout_hover_point)
                                 })
@@ -209,7 +209,7 @@ impl Widget for AuthorView {
                                     r.pop_clip();
                                 }
                             };
-                            if s.show_layout_bounds {
+                            if s.canvas.show_layout_bounds {
                                 for (&id, node) in &document.nodes {
                                     if Self::is_layout_container(&s, node) {
                                         draw_container(id);
@@ -219,11 +219,9 @@ impl Widget for AuthorView {
                                 draw_container(id);
                             }
                         }
-                        let active_reorder_node = self
-                            .reorder_drag
-                            .as_ref()
+                        let active_reorder_node = self.interaction.reorder_drag()
                             .filter(|d| d.active)
-                            .map(|d| d.node);
+                            .map(|d| d.base.node);
                         for n in s
                             .selected_nodes
                             .iter()
@@ -232,12 +230,12 @@ impl Widget for AuthorView {
                             .filter(|node| node.visible)
                         {
                             r.push_clip(Rect::from_min_max(
-                                viewport.min + s.pan + n.clip_rect.min * s.zoom,
-                                viewport.min + s.pan + n.clip_rect.max * s.zoom,
+                                viewport.min + s.canvas.pan + n.clip_rect.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.clip_rect.max * s.canvas.zoom,
                             ));
                             let b = Rect::from_min_max(
-                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                             );
                             r.draw_rect(
                                 b,
@@ -275,8 +273,8 @@ impl Widget for AuthorView {
                             if let Some(group_bounds) = union_rect {
                                 r.push_clip(content_clip);
                                 let screen_group = Rect::from_min_max(
-                                    viewport.min + s.pan + group_bounds.min * s.zoom,
-                                    viewport.min + s.pan + group_bounds.max * s.zoom,
+                                    viewport.min + s.canvas.pan + group_bounds.min * s.canvas.zoom,
+                                    viewport.min + s.canvas.pan + group_bounds.max * s.canvas.zoom,
                                 );
                                 Self::draw_dashed_rect(
                                     r,
@@ -286,15 +284,15 @@ impl Widget for AuthorView {
                                 r.pop_clip();
                             }
                         }
-                        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.active) {
+                        if let Some(marquee) = self.interaction.marquee().filter(|m| m.active) {
                             r.push_clip(content_clip);
                             let world_rect = marquee.world_rect();
                             if let Some(document) = &s.document {
                                 for id in marquee_intersecting_nodes(document, g, world_rect) {
                                     if let Some(n) = g.nodes.get(&id).filter(|node| node.visible) {
                                         let b = Rect::from_min_max(
-                                            viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                            viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                                            viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
+                                            viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                                         );
                                         r.draw_rect(
                                             b,
@@ -308,8 +306,8 @@ impl Widget for AuthorView {
                                 }
                             }
                             let screen_rect = Rect::from_min_max(
-                                viewport.min + s.pan + world_rect.min * s.zoom,
-                                viewport.min + s.pan + world_rect.max * s.zoom,
+                                viewport.min + s.canvas.pan + world_rect.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + world_rect.max * s.canvas.zoom,
                             );
                             r.draw_rect(
                                 screen_rect,
@@ -327,17 +325,17 @@ impl Widget for AuthorView {
                             for guide in &self.guides {
                                 let (start, end) = match guide.axis {
                                     GuideAxis::Vertical => {
-                                        let x = viewport.min.x + s.pan.x + guide.pos * s.zoom;
+                                        let x = viewport.min.x + s.canvas.pan.x + guide.pos * s.canvas.zoom;
                                         let y0 =
-                                            viewport.min.y + s.pan.y + guide.span_start * s.zoom;
-                                        let y1 = viewport.min.y + s.pan.y + guide.span_end * s.zoom;
+                                            viewport.min.y + s.canvas.pan.y + guide.span_start * s.canvas.zoom;
+                                        let y1 = viewport.min.y + s.canvas.pan.y + guide.span_end * s.canvas.zoom;
                                         (Vec2::new(x, y0), Vec2::new(x, y1))
                                     }
                                     GuideAxis::Horizontal => {
-                                        let y = viewport.min.y + s.pan.y + guide.pos * s.zoom;
+                                        let y = viewport.min.y + s.canvas.pan.y + guide.pos * s.canvas.zoom;
                                         let x0 =
-                                            viewport.min.x + s.pan.x + guide.span_start * s.zoom;
-                                        let x1 = viewport.min.x + s.pan.x + guide.span_end * s.zoom;
+                                            viewport.min.x + s.canvas.pan.x + guide.span_start * s.canvas.zoom;
+                                        let x1 = viewport.min.x + s.canvas.pan.x + guide.span_end * s.canvas.zoom;
                                         (Vec2::new(x0, y), Vec2::new(x1, y))
                                     }
                                 };
@@ -352,13 +350,11 @@ impl Widget for AuthorView {
                         {
                             let handles = ResizeHandle::for_slot(slot);
                             let b = Rect::from_min_max(
-                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                             );
-                            if !handles.is_empty() || self.drag.is_some() {
-                                let active_handle = self
-                                    .drag
-                                    .as_ref()
+                            if !handles.is_empty() || self.interaction.drag().is_some() {
+                                let active_handle = self.interaction.drag()
                                     .and_then(|d| d.resize_handle)
                                     .or(self.hovered_resize_handle);
                                 r.push_clip(content_clip);
@@ -379,7 +375,7 @@ impl Widget for AuthorView {
                                     );
                                     r.draw_rect(rect, Some(fill), Some(stroke));
                                 }
-                                if let Some(drag) = self.drag.as_ref() {
+                                if let Some(drag) = self.interaction.drag() {
                                     let label = if drag.resize {
                                         format!(
                                             "{:.0} × {:.0}",
@@ -472,8 +468,8 @@ impl Widget for AuthorView {
                 s.selected,
                 s.selected_nodes.clone(),
                 s.mode,
-                s.pan,
-                s.zoom,
+                s.canvas.pan,
+                s.canvas.zoom,
                 s.error.clone(),
             )
         };
@@ -483,25 +479,18 @@ impl Widget for AuthorView {
             self.hovered_align_op,
             self.hovered_zoom_button,
             self.space_pan_held,
-            self.pan_drag.is_some(),
             self.alt_measure_held,
             self.guides.clone(),
-            self.marquee.clone(),
-            self.context_menu.clone(),
-            self.inline_text_edit.clone(),
-            self.drag
-                .as_ref()
-                .map(|d| (d.node, d.group_current.clone())),
+            self.interaction.clone(),
         );
-        let reorder_before = self.reorder_drag.clone();
         self.process_event(ctx, event);
         let mut s = self.state.borrow_mut();
         let after = (
             s.selected,
             s.selected_nodes.clone(),
             s.mode,
-            s.pan,
-            s.zoom,
+            s.canvas.pan,
+            s.canvas.zoom,
             s.error.clone(),
         );
         let local_after = (
@@ -510,17 +499,11 @@ impl Widget for AuthorView {
             self.hovered_align_op,
             self.hovered_zoom_button,
             self.space_pan_held,
-            self.pan_drag.is_some(),
             self.alt_measure_held,
             self.guides.clone(),
-            self.marquee.clone(),
-            self.context_menu.clone(),
-            self.inline_text_edit.clone(),
-            self.drag
-                .as_ref()
-                .map(|d| (d.node, d.group_current.clone())),
+            self.interaction.clone(),
         );
-        let local_changed = local_before != local_after || reorder_before != self.reorder_drag;
+        let local_changed = local_before != local_after;
         if before != after {
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -764,8 +747,8 @@ impl eui::WidgetSurface for AuthorView {
                 .filter(|_| self.transient_revision == Some(state.revision))
                 .or(state.preview.as_ref());
             if let Some(preview) = displayed
-                && state.zoom.is_finite()
-                && state.zoom > 0.0
+                && state.canvas.zoom.is_finite()
+                && state.canvas.zoom > 0.0
             {
                 let inherited = collector.clip();
                 let min = Vec2::new(
@@ -776,10 +759,10 @@ impl eui::WidgetSurface for AuthorView {
                     inherited.max.x.min(self.bounds.max.x).max(min.x),
                     inherited.max.y.min(self.bounds.max.y).max(min.y),
                 );
-                let delta = self.bounds.min + state.pan;
+                let delta = self.bounds.min + state.canvas.pan;
                 let source_clip = Rect::from_min_max(
-                    (min - delta) / state.zoom,
-                    (max - delta) / state.zoom,
+                    (min - delta) / state.canvas.zoom,
+                    (max - delta) / state.canvas.zoom,
                 );
                 if source_clip.min.x.is_finite()
                     && source_clip.min.y.is_finite()
@@ -803,13 +786,13 @@ impl eui::WidgetSurface for AuthorView {
         }
         if matches!(self.kind, Kind::Canvas) {
             let mut state = self.state.borrow_mut();
-            state.canvas_origin = rect.min;
-            state.canvas_bounds = rect;
+            state.canvas.origin = rect.min;
+            state.canvas.bounds = rect;
             // 容器在最终布局前可能先产生尺寸为零的中间 Slot。确定正的最终尺寸前，
             // 保留内层视口及剪贴板租约；实际隐藏边界仍限制所有运行输入。
             if rect.width() > 0.0 && rect.height() > 0.0 {
-                state.canvas_viewport_known = true;
-                if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+                state.canvas.viewport_known = true;
+                if state.canvas.size_mode == UiCanvasSizeMode::Fullscreen {
                     update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
                 }
             }

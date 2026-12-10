@@ -383,9 +383,9 @@ impl State {
         let selected = self.inspector_targets();
         effects.structure = before.root != after.root
             || before.stylesheet != after.stylesheet
-            || self.plot_draft.is_some()
-            || self.plot_catalog.is_some()
-            || self.plot_catalog_error.is_some();
+            || self.plot.draft.is_some()
+            || self.plot.catalog.is_some()
+            || self.plot.catalog_error.is_some();
         if !effects.structure && selected.len() == 1 {
             effects.structure = before.attachment != after.attachment;
             if selected

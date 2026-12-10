@@ -182,12 +182,11 @@ impl UiWidgetInspector {
                     .set_visible(false);
             });
         }
-        self.draft_leases.remove(&draft.key);
-        if let Some(submission) = self.submitted.get_mut(&draft.key) {
+        self.take_draft_lease(&draft.key);
+        if let Some(submission) = self.row_submitted_mut(&draft.key) {
             submission.rejected = None;
         }
-        self.submitted
-            .retain(|_, submission| submission.pending.is_some() || submission.rejected.is_some());
+        self.prune_empty_submitted();
         // 已发送的请求不能删除或补偿；取消本地编辑后也遵守此规则。
         true
     }
@@ -210,16 +209,12 @@ impl UiWidgetInspector {
             return;
         }
         if draft.dispatching {
-            if let Some((_, error)) = self
-                .submitted
-                .get(&draft.key)
+            if let Some((_, error)) = self.row_submitted(&draft.key)
                 .and_then(|submission| submission.rejected.as_ref())
             {
                 draft.dispatching = false;
                 draft.dispatch_error = Some(error.clone());
-            } else if self
-                .submitted
-                .get(&draft.key)
+            } else if self.row_submitted(&draft.key)
                 .is_none_or(|submission| submission.pending.is_none())
             {
                 self.formula_draft = Some(draft);
@@ -272,8 +267,7 @@ impl UiWidgetInspector {
             if action.kind == UiActionKind::Activated
                 && snapshot.editable
                 && self
-                    .submitted
-                    .get(key)
+                    .row_submitted(key)
                     .is_none_or(|submission| submission.pending.is_none())
             {
                 self.cancel_color_draft(ui);
@@ -292,7 +286,7 @@ impl UiWidgetInspector {
                     close_requested: false,
                 };
                 draft.update_source(&spec.value);
-                self.draft_leases.insert(key.clone(), frozen);
+                self.set_draft_lease(key, frozen);
                 let input = self.formula_id(key, "ui-row-text");
                 if let Some(id) = input {
                     ui.runtime_mut()
@@ -309,7 +303,7 @@ impl UiWidgetInspector {
                 self.update_formula_preview(ui, key, &spec.value);
                 if let Some(id) = self.formula_id(key, "ui-formula-preview") {
                     let math_style =
-                        if self.values.values().any(|value| {
+                        if self.row_state.values().filter_map(|r| r.value.as_ref()).any(|value| {
                             matches!(value, InspectorValue::Field(field) if field.key == "attribute.math-style" && field.value == "text")
                         }) {
                             eui::MathStyle::Text
@@ -408,7 +402,7 @@ impl UiWidgetInspector {
             } else if draft.source_error.is_none()
                 && let Some(candidate) = &draft.candidate
             {
-                self.draft_leases.insert(key.clone(), draft.lease.clone());
+                self.set_draft_lease(key, draft.lease.clone());
                 draft.dispatch_error = None;
                 let forwarded = UiAction::new(action.source, UiActionKind::Submitted)
                     .with_value(UiActionValue::Text(candidate.clone()));

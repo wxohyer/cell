@@ -140,7 +140,7 @@ impl UiProjectAdapter {
             environment: &self.environment,
         }
     }
-    pub(crate) fn query_layout_document(
+    fn query_layout_document_unbounded(
         &self,
         project: db::ProjectId,
         asset: AssetId,
@@ -151,53 +151,62 @@ impl UiProjectAdapter {
         let mut snapshot =
             layout_adapter::snapshot_in(asset, revision, document, true, behavior_nodes)?;
         blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
-        bound_ui_query_projections(&mut snapshot)?;
+        if let Some(attachment) = document.attachment.as_ref()
+            && let Some(definition) = attachment.source.inline_definition()
         {
-            if let Some(definition) = document
-                .attachment
-                .as_ref()
-                .and_then(|a| a.source.inline_definition())
+            let declaration_source = blueprint_definition::DeclarationSource {
+                project: project.into_raw(),
+                asset: asset.into_raw(),
+                definition: definition.id,
+                pinned_revision: None,
+            };
+            blueprint_editor::public_interface::enrich_attachment_public_interface_query(
+                &mut snapshot,
+                project.into_raw(),
+                asset.into_raw(),
+                attachment,
+                definition,
+                declaration_source,
+            );
+            let exports = resource_relations::exports_value(
+                project,
+                asset,
+                definition,
+                Some(declaration_source),
+            )?;
+            if let Some(root) = snapshot
+                .nodes
+                .iter_mut()
+                .find(|n| n.reference == widget_ref(asset, document.root))
             {
-                blueprint_editor::public_interface::enrich_attachment_public_interface_query(
-                    &mut snapshot,
-                    project.into_raw(),
-                    asset.into_raw(),
-                    document.attachment.as_ref().unwrap(),
-                    definition,
-                    blueprint_definition::DeclarationSource {
-                        project: project.into_raw(),
-                        asset: asset.into_raw(),
-                        definition: definition.id,
-                        pinned_revision: None,
+                root.properties.insert(
+                    name("ui.constructor_exports"),
+                    SemanticProperty {
+                        value: exports,
+                        mutable: false,
+                        sensitive: false,
                     },
                 );
-                let exports = resource_relations::exports_value(
-                    project,
-                    asset,
-                    definition,
-                    Some(blueprint_definition::DeclarationSource {
-                        project: project.into_raw(),
-                        asset: asset.into_raw(),
-                        definition: definition.id,
-                        pinned_revision: None,
-                    }),
-                )?;
-                if let Some(root) = snapshot
-                    .nodes
-                    .iter_mut()
-                    .find(|n| n.reference == widget_ref(asset, document.root))
-                {
-                    root.properties.insert(
-                        name("ui.constructor_exports"),
-                        SemanticProperty {
-                            value: exports,
-                            mutable: false,
-                            sensitive: false,
-                        },
-                    );
-                }
             }
         }
+        Ok(snapshot)
+    }
+
+    pub(crate) fn query_layout_document(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        revision: u64,
+        document: &crate::layout_document::LayoutDocument,
+        behavior_nodes: &dyn crate::behavior::UiBehaviorNodes,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = self.query_layout_document_unbounded(
+            project,
+            asset,
+            revision,
+            document,
+            behavior_nodes,
+        )?;
         bound_ui_query_projections(&mut snapshot)?;
         Ok(snapshot)
     }
@@ -780,7 +789,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let doc = self.decode_layout(bytes)?;
         let nodes = self.query_nodes(&doc);
-        let mut snapshot = self.query_layout_document(project, asset, revision, &doc, &nodes)?;
+        let mut snapshot =
+            self.query_layout_document_unbounded(project, asset, revision, &doc, &nodes)?;
         for node in &mut snapshot.nodes {
             if let Ok(id) = reference_widget(&node.reference)
                 && let Some(instance) = doc

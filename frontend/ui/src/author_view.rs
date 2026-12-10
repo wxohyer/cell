@@ -1,6 +1,5 @@
 //! UI 作者视图投影；作品事务通过宿主的统一 Project Command 路径执行。
 use eui::{WidgetExt, WidgetSurface};
-#[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 mod inspector_projection;
 #[cfg(test)]
@@ -43,7 +42,6 @@ use ui_editor::{
     },
 };
 
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 /// 已确认的 UI 编辑或导航请求；由 Host 路由，枚举本身不执行作品写入。
 pub enum UiAuthorAction {
@@ -310,10 +308,80 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
 }
 /// 同文档作者视图共享的展示状态：只读来源、选择、草稿、预览与待交给 Host 的动作。
 /// 来源副本仅用于投影；作品接受、修订和历史仍由 ProjectSession 管理。
+/// Plot 曲线绑定草稿与函数目录缓存。
+#[derive(Default)]
+pub(super) struct PlotState {
+    pub(super) draft: Option<ui_editor::plot_authoring::PlotBindingDraft>,
+    pub(super) catalog: Option<(u64, Arc<ui_editor::plot_authoring::PlotFunctionCatalog>)>,
+    pub(super) catalog_error: Option<String>,
+}
+
+impl PlotState {
+    pub(super) fn clear(&mut self) {
+        self.draft = None;
+        self.catalog = None;
+        self.catalog_error = None;
+    }
+}
+
+/// 画布视口尺寸、平移缩放与交互代际状态。
+pub(super) struct CanvasViewportState {
+    pub(super) viewport: Vec2,
+    pub(super) size_mode: UiCanvasSizeMode,
+    pub(super) show_layout_bounds: bool,
+    pub(super) wheel_routed: bool,
+    pub(super) pan: Vec2,
+    pub(super) pan_inertia: math::PanInertia,
+    pub(super) zoom: f32,
+    pub(super) interaction_generation: u64,
+    pub(super) origin: Vec2,
+    pub(super) bounds: Rect,
+    pub(super) viewport_known: bool,
+}
+
+impl Default for CanvasViewportState {
+    fn default() -> Self {
+        Self {
+            viewport: Vec2::new(800., 600.),
+            size_mode: UiCanvasSizeMode::Fullscreen,
+            show_layout_bounds: false,
+            wheel_routed: false,
+            pan: canvas_ruler_offset(UiAuthorMode::Design),
+            pan_inertia: math::PanInertia::default(),
+            zoom: 1.,
+            interaction_generation: 0,
+            origin: Vec2::ZERO,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            viewport_known: false,
+        }
+    }
+}
+
+/// 预览模式输入焦点与平台剪贴板/光标帧桥接状态。
+#[derive(Default)]
+pub(super) struct PreviewInputState {
+    pub(super) pointer: Option<eui::PointerState>,
+    pub(super) modifiers: eui::UiModifiers,
+    pub(super) focused: bool,
+    pub(super) host_window_focused: bool,
+    pub(super) platform: eui::UiFrame,
+    pub(super) completions: Vec<eui::ClipboardCompletion>,
+}
+
+impl PreviewInputState {
+    pub(super) fn reset_for_document(&mut self) {
+        self.focused = false;
+        self.pointer = None;
+        self.modifiers = eui::UiModifiers::default();
+        self.platform = eui::UiFrame::default();
+        self.completions.clear();
+    }
+}
+
 pub(super) struct State {
-    plot_draft: Option<ui_editor::plot_authoring::PlotBindingDraft>,
-    plot_catalog: Option<(u64, Arc<ui_editor::plot_authoring::PlotFunctionCatalog>)>,
-    plot_catalog_error: Option<String>,
+    plot: PlotState,
+    canvas: CanvasViewportState,
+    preview_input: PreviewInputState,
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
     author_cursor: Option<cell_project::ProjectEditCursor>,
@@ -331,14 +399,6 @@ pub(super) struct State {
     registry: WidgetFactoryRegistry,
     theme: eui::Theme,
     theme_signature: String,
-    viewport: Vec2,
-    canvas_size_mode: UiCanvasSizeMode,
-    show_layout_bounds: bool,
-    canvas_wheel_routed: bool,
-    pan: Vec2,
-    pan_inertia: math::PanInertia,
-    zoom: f32,
-    canvas_interaction_generation: u64,
     error: Option<String>,
     host_error: Option<String>,
     preset_keep_rect: bool,
@@ -348,16 +408,7 @@ pub(super) struct State {
     view_ids: Vec<WidgetId>,
     inspector_name_input: Option<WidgetId>,
     inspector: UiInspectorProjection,
-    preview_pointer: Option<eui::PointerState>,
-    preview_modifiers: eui::UiModifiers,
-    preview_focused: bool,
-    preview_host_window_focused: bool,
-    platform: eui::UiFrame,
     input_actions: UiAuthorInputActions,
-    completions: Vec<eui::ClipboardCompletion>,
-    canvas_origin: Vec2,
-    canvas_bounds: Rect,
-    canvas_viewport_known: bool,
     font: eui::SharedFontAtlas,
     images: eui::SharedImageAtlas,
 }
@@ -410,14 +461,14 @@ impl State {
     }
 
     fn collect_platform(&mut self, mut frame: eui::UiFrame) {
-        self.platform
+        self.preview_input.platform
             .clipboard_requests
             .append(&mut frame.clipboard_requests);
-        self.platform
+        self.preview_input.platform
             .clipboard_reports
             .append(&mut frame.clipboard_reports);
-        self.platform.cursor_icon = frame.cursor_icon.or(self.platform.cursor_icon);
-        self.platform.ime_position = frame.ime_position;
+        self.preview_input.platform.cursor_icon = frame.cursor_icon.or(self.preview_input.platform.cursor_icon);
+        self.preview_input.platform.ime_position = frame.ime_position;
         if frame.mesh_changed {
             self.canvas_paint_epoch = self.canvas_paint_epoch.wrapping_add(1);
         }
@@ -488,8 +539,9 @@ enum Kind {
     Palette,
     Canvas,
 }
-/// 一次画布拖动的基线与候选 Slot；释放前仅用于临时预览，确认后生成一个编辑请求。
-struct Drag {
+/// 拖拽与线性重排共享的基线快照，用于校验拖动期间文档与视口是否保持一致。
+#[derive(Clone, Debug, PartialEq)]
+struct DragBaseline {
     node: UiNodeId,
     revision: u64,
     generation: PreviewGeneration,
@@ -500,6 +552,53 @@ struct Drag {
     view_interaction_generation: u64,
     start: Vec2,
     bounds: Rect,
+}
+
+impl DragBaseline {
+    fn new(
+        node: UiNodeId,
+        s: &State,
+        generation: PreviewGeneration,
+        start: Vec2,
+        bounds: Rect,
+    ) -> Self {
+        Self {
+            node,
+            revision: s.revision,
+            generation,
+            view_pan: s.canvas.pan,
+            view_bounds: s.canvas.bounds,
+            view_zoom: s.canvas.zoom,
+            view_size_mode: s.canvas.size_mode,
+            view_interaction_generation: s.canvas.interaction_generation,
+            start,
+            bounds,
+        }
+    }
+
+    fn matches_state(&self, s: &State) -> bool {
+        s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Design
+            && !s.read_only
+            && !s.busy
+            && s.revision == self.revision
+            && s.canvas.pan == self.view_pan
+            && s.canvas.bounds == self.view_bounds
+            && s.canvas.zoom == self.view_zoom
+            && s.canvas.size_mode == self.view_size_mode
+            && s.canvas.interaction_generation == self.view_interaction_generation
+            && s.selected == Some(self.node)
+            && s.preview
+                .as_ref()
+                .and_then(|p| p.geometry())
+                .is_some_and(|g| g.generation == self.generation)
+    }
+}
+
+/// 一次画布拖动的基线与候选 Slot；释放前仅用于临时预览，确认后生成一个编辑请求。
+#[derive(Clone, Debug, PartialEq)]
+struct Drag {
+    base: DragBaseline,
     slot: StoredSlot,
     current: StoredSlot,
     resize: bool,
@@ -590,26 +689,164 @@ pub(super) enum LinearReorderAxis {
 
 /// `VBox` / `HBox` 直接子节点在画布上的拖拽排序草稿；释放前仅绘制预览与插入指示线，确认后产出单笔 `Reorder`。
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct LinearReorderDrag {
-    pub(super) node: UiNodeId,
-    pub(super) parent: UiNodeId,
-    pub(super) axis: LinearReorderAxis,
-    pub(super) original_index: usize,
-    pub(super) target_index: usize,
-    pub(super) revision: u64,
-    pub(super) generation: PreviewGeneration,
-    pub(super) view_pan: Vec2,
-    pub(super) view_bounds: Rect,
-    pub(super) view_zoom: f32,
-    pub(super) view_size_mode: UiCanvasSizeMode,
-    pub(super) view_interaction_generation: u64,
-    pub(super) start: Vec2,
-    pub(super) current: Vec2,
-    pub(super) bounds: Rect,
-    pub(super) parent_bounds: Rect,
-    pub(super) indicator_line: Option<(Vec2, Vec2)>,
-    pub(super) can_drop: bool,
-    pub(super) active: bool,
+struct LinearReorderDrag {
+    base: DragBaseline,
+    parent: UiNodeId,
+    axis: LinearReorderAxis,
+    original_index: usize,
+    target_index: usize,
+    current: Vec2,
+    parent_bounds: Rect,
+    indicator_line: Option<(Vec2, Vec2)>,
+    can_drop: bool,
+    active: bool,
+}
+
+/// 画布的互斥模态交互状态，保证同一时刻最多只有一种活动交互。
+#[derive(Clone, Debug, Default, PartialEq)]
+enum CanvasInteraction {
+    #[default]
+    None,
+    Drag(Drag),
+    ReorderDrag(LinearReorderDrag),
+    Marquee(MarqueeSelect),
+    ContextMenu(CanvasContextMenu),
+    InlineTextEdit(InlineTextEdit),
+    PanDrag(Vec2),
+}
+
+impl CanvasInteraction {
+    fn drag(&self) -> Option<&Drag> {
+        match self {
+            Self::Drag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut Drag> {
+        match self {
+            Self::Drag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn take_drag(&mut self) -> Option<Drag> {
+        if matches!(self, Self::Drag(_)) {
+            match std::mem::take(self) {
+                Self::Drag(d) => Some(d),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn reorder_drag(&self) -> Option<&LinearReorderDrag> {
+        match self {
+            Self::ReorderDrag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn reorder_drag_mut(&mut self) -> Option<&mut LinearReorderDrag> {
+        match self {
+            Self::ReorderDrag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn take_reorder_drag(&mut self) -> Option<LinearReorderDrag> {
+        if matches!(self, Self::ReorderDrag(_)) {
+            match std::mem::take(self) {
+                Self::ReorderDrag(d) => Some(d),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn marquee(&self) -> Option<&MarqueeSelect> {
+        match self {
+            Self::Marquee(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn marquee_mut(&mut self) -> Option<&mut MarqueeSelect> {
+        match self {
+            Self::Marquee(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn take_marquee(&mut self) -> Option<MarqueeSelect> {
+        if matches!(self, Self::Marquee(_)) {
+            match std::mem::take(self) {
+                Self::Marquee(m) => Some(m),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn context_menu(&self) -> Option<&CanvasContextMenu> {
+        match self {
+            Self::ContextMenu(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn context_menu_mut(&mut self) -> Option<&mut CanvasContextMenu> {
+        match self {
+            Self::ContextMenu(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn inline_text_edit(&self) -> Option<&InlineTextEdit> {
+        match self {
+            Self::InlineTextEdit(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    fn inline_text_edit_mut(&mut self) -> Option<&mut InlineTextEdit> {
+        match self {
+            Self::InlineTextEdit(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    fn take_inline_text_edit(&mut self) -> Option<InlineTextEdit> {
+        if matches!(self, Self::InlineTextEdit(_)) {
+            match std::mem::take(self) {
+                Self::InlineTextEdit(e) => Some(e),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn pan_drag(&self) -> Option<Vec2> {
+        match self {
+            Self::PanDrag(p) => Some(*p),
+            _ => None,
+        }
+    }
+
+    fn pan_drag_mut(&mut self) -> Option<&mut Vec2> {
+        match self {
+            Self::PanDrag(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::None;
+    }
 }
 
 /// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
@@ -618,11 +855,7 @@ struct AuthorView {
     bounds: Rect,
     kind: Kind,
     state: Rc<RefCell<State>>,
-    drag: Option<Drag>,
-    reorder_drag: Option<LinearReorderDrag>,
-    marquee: Option<MarqueeSelect>,
-    context_menu: Option<CanvasContextMenu>,
-    inline_text_edit: Option<InlineTextEdit>,
+    interaction: CanvasInteraction,
     last_primary_click: Option<(UiNodeId, Vec2, std::time::Instant)>,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
@@ -637,24 +870,22 @@ struct AuthorView {
     hovered_align_op: Option<UiAlignOp>,
     hovered_zoom_button: Option<ZoomBarButton>,
     space_pan_held: bool,
-    pan_drag: Option<Vec2>,
     alt_measure_held: bool,
     guides: Vec<AlignmentGuide>,
 }
 
-mod canvas_interaction;
-mod canvas_paint;
+mod canvas_events;
+mod canvas_geometry;
+mod canvas_overlays;
 mod command_lowering;
 mod views_controls;
 mod views_sync;
 mod widget_impl;
 
-#[allow(unused_imports)]
-use canvas_interaction::*;
-#[allow(unused_imports)]
+use canvas_geometry::*;
 use command_lowering::*;
 
-pub(crate) use canvas_interaction::author_widget_icon;
+pub(crate) use canvas_geometry::author_widget_icon;
 
 #[cfg(test)]
 mod tests;

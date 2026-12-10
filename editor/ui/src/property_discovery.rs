@@ -1,16 +1,50 @@
 //! Public author property contracts from the same registered EUI allowlists as validation.
-#[allow(unused_imports)]
-use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::bypass_attribute_for;
 use eui::{WidgetDescriptor, WidgetFactoryRegistry};
 use serde_json::{Value, json};
-fn contract(tag: &str, key: &str, style: bool) -> Value {
-    let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
-    let choices = match key {
-        WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE => {
-            v["default"] = json!("direct");
-            Some(vec!["direct", "cached"])
-        }
+
+/// 控件属性的单一事实元数据；供语义发现 JSON 与前端属性检查器共同消费。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorPropertySpec {
+    pub key: String,
+    pub style: bool,
+    pub literal_type: &'static str,
+    pub choices: Vec<&'static str>,
+    pub default: &'static str,
+    pub token_allowed: bool,
+    pub literal_text: bool,
+}
+
+/// 统一的颜色属性判定，供 `property_discovery` 与 `inspector_schema` 共享。
+pub fn is_color_property(key: &str) -> bool {
+    if key == "color-gradient" || key == "stroke-colors" || key == "stroke-gradient" {
+        return false;
+    }
+    key.contains("color")
+        || matches!(
+            key,
+            "background"
+                | "hover-background"
+                | "focus-background"
+                | "pressed-background"
+                | "background-hover"
+                | "background-focus"
+                | "background-disabled"
+                | "background-read-only"
+                | "background-filled"
+                | "background-filled-hover"
+                | "focus-ring-error"
+                | "focus-ring-warning"
+                | "border-disabled"
+                | "text-disabled"
+                | "text-read-only"
+        )
+}
+
+pub fn property_choices(tag: &str, key: &str) -> Option<Vec<&'static str>> {
+    match key {
+        WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE => Some(vec!["direct", "cached"]),
+        "state" if tag == "Visibility" => Some(vec!["visible", "hidden", "collapsed"]),
         "type" if tag == "ProgressBar" => Some(vec!["line", "circle", "dashboard"]),
         "status" if tag == "ProgressBar" => {
             Some(vec!["auto", "normal", "active", "exception", "success"])
@@ -48,11 +82,11 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
         "tick-placement" if tag == "Plot" => Some(vec!["axes", "frame"]),
         "equal-units" if tag == "Plot" => Some(vec!["false", "true"]),
         _ => None,
-    };
-    if let Some(values) = choices {
-        v["literal_type"] = json!("Enum");
-        v["allowed"] = json!(values);
-    } else if matches!(
+    }
+}
+
+fn is_boolean_property(tag: &str, key: &str) -> bool {
+    matches!(
         key,
         "enabled"
             | "disabled"
@@ -75,7 +109,97 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             | "input-read-only"
             | "change-on-scroll"
             | "hide-disabled-options"
-    ) {
+    ) || (tag == "ProgressBar" && matches!(key, "show-info" | "show-value" | "animate"))
+        || (tag == "BorderBeam" && matches!(key, "enabled" | "hover-only"))
+}
+
+fn property_default(tag: &str, key: &str) -> &'static str {
+    match (tag, key) {
+        (_, WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE) => "direct",
+        ("Visibility", "state") => "visible",
+        ("Plot", "x-min") => "-10",
+        ("Plot", "x-max") => "10",
+        ("Plot", "y-min") => "-6",
+        ("Plot", "y-max") => "6",
+        ("Plot", "pan-axes" | "zoom-axes") => "both",
+        ("Plot", "tick-placement") => "frame",
+        ("Plot", "equal-units") => "false",
+        ("MathFormula", "math-style") => "display",
+        ("MathFormula", "formula-align") => "start",
+        ("Button", "enabled") => "true",
+        ("Button", "type") => "secondary",
+        (_, "font-weight") => "regular",
+        (_, "text-align") => "left",
+        ("Switch", "size") => "medium",
+        ("TimePicker", "size") => "medium",
+        ("TimePicker", "variant") => "outlined",
+        ("TimePicker", "status") => "none",
+        ("TimePicker", "placement") => "bottom-left",
+        ("TimePicker", "allow-clear" | "show-now" | "need-confirm") => "true",
+        ("TimePicker", "format") => "HH:mm:ss",
+        ("TimePicker", "hour-step" | "minute-step" | "second-step") => "1",
+        ("BorderBeam", "enabled") => "true",
+        ("BorderBeam", "hover-only") => "false",
+        ("BorderBeam", "count") => "1",
+        ("BorderBeam", "duration") => "6",
+        ("BorderBeam", "size") => "100",
+        ("BorderBeam", "line-width") => "2",
+        ("BorderBeam", "outset" | "border-radius") => "inherit",
+        ("ProgressBar", "type") => "line",
+        ("ProgressBar", "status") => "auto",
+        ("ProgressBar", "size") => "default",
+        ("ProgressBar", "stroke-linecap") => "round",
+        ("ProgressBar", "info-placement") => "outer",
+        ("ProgressBar", "info-align") => "end",
+        ("ProgressBar", "show-info") => "true",
+        _ if is_boolean_property(tag, key) => "false",
+        _ => "",
+    }
+}
+
+fn is_literal_text_property(tag: &str, key: &str) -> bool {
+    matches!(
+        (tag, key),
+        ("Plot", "x-min" | "x-max" | "y-min" | "y-max")
+            | ("MathFormula", "semantics-label")
+            | ("TextInput" | "TimePicker", "placeholder" | "prefix-icon" | "suffix-icon")
+            | ("TextInput", "error")
+            | ("Button", "icon-ref")
+            | (
+                "Switch",
+                "checked-text"
+                    | "unchecked-text"
+                    | "checked-icon"
+                    | "unchecked-icon"
+                    | "semantics-label"
+            )
+            | (
+                "TimePicker",
+                "value"
+                    | "format"
+                    | "hour-step"
+                    | "minute-step"
+                    | "second-step"
+                    | "disabled-hours"
+                    | "disabled-minutes"
+                    | "disabled-seconds"
+                    | "prefix"
+            )
+            | ("BorderBeam", "color-gradient")
+            | ("ProgressBar", "info-text")
+    )
+}
+
+fn contract(tag: &str, key: &str, style: bool) -> Value {
+    let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
+    let choices = property_choices(tag, key);
+    if key == WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE {
+        v["default"] = json!("direct");
+    }
+    if let Some(values) = choices {
+        v["literal_type"] = json!("Enum");
+        v["allowed"] = json!(values);
+    } else if is_boolean_property(tag, key) {
         v["literal_type"] = json!("Boolean");
         v["allowed"] = json!(["true", "false"]);
     } else if tag == "TimePicker" && matches!(key, "hour-step" | "minute-step" | "second-step") {
@@ -109,6 +233,7 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     } else if (matches!(tag, "TextInput" | "TimePicker")
         && matches!(key, "prefix-icon" | "suffix-icon"))
         || (tag == "Switch" && matches!(key, "checked-icon" | "unchecked-icon"))
+        || (tag == "Button" && key == "icon-ref")
     {
         v["literal_type"] = json!("IconRef");
         v["syntax"] = json!(if tag == "Switch" {
@@ -171,26 +296,7 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
         {
             v["max_utf8_bytes"] = json!(eui::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES);
         }
-    } else if key.contains("color")
-        || matches!(
-            key,
-            "background"
-                | "hover-background"
-                | "focus-background"
-                | "pressed-background"
-                | "background-hover"
-                | "background-focus"
-                | "background-disabled"
-                | "background-read-only"
-                | "background-filled"
-                | "background-filled-hover"
-                | "focus-ring-error"
-                | "focus-ring-warning"
-                | "border-disabled"
-                | "text-disabled"
-                | "text-read-only"
-        )
-    {
+    } else if is_color_property(key) {
         v["literal_type"] = json!("Color");
         v["example"] = json!("#225588");
         v["syntax"] = json!(
@@ -230,6 +336,70 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
         border_beam_contract(key, &mut v);
     }
     v
+}
+
+/// 返回单个控件可作者化属性的去重列表（按注册顺序），供前端检查器直接消费。
+pub fn allowed_property_specs(
+    registry: &WidgetFactoryRegistry,
+    tag: &str,
+) -> Vec<AuthorPropertySpec> {
+    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG
+        || registry.descriptor_ref(tag).is_none()
+    {
+        return Vec::new();
+    }
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    let mut specs = Vec::<AuthorPropertySpec>::new();
+    visit_allowed_fields(registry, tag, |key, style| {
+        let choices = if let Some(values) = property_choices(tag, key) {
+            values
+        } else if is_boolean_property(tag, key) {
+            vec!["false", "true"]
+        } else {
+            Vec::new()
+        };
+        let literal_type = if property_choices(tag, key).is_some() {
+            "Enum"
+        } else if is_boolean_property(tag, key) {
+            "Boolean"
+        } else if is_color_property(key) {
+            "Color"
+        } else {
+            "Text"
+        };
+        let spec = AuthorPropertySpec {
+            key: key.to_owned(),
+            style,
+            literal_type,
+            choices,
+            default: property_default(tag, key),
+            token_allowed: style && !is_literal_text_property(tag, key),
+            literal_text: is_literal_text_property(tag, key),
+        };
+        if let Some(&idx) = seen.get(key) {
+            specs[idx] = spec;
+        } else {
+            seen.insert(key.to_owned(), specs.len());
+            specs.push(spec);
+        }
+    });
+    specs
+}
+
+/// 判断给定控件标签与属性键是否属于当前开放的作者属性。
+pub fn property_is_allowed(registry: &WidgetFactoryRegistry, tag: &str, key: &str) -> bool {
+    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG
+        || registry.descriptor_ref(tag).is_none()
+    {
+        return false;
+    }
+    let mut found = false;
+    visit_allowed_fields(registry, tag, |candidate, _| {
+        if candidate == key {
+            found = true;
+        }
+    });
+    found
 }
 
 /// 流光属性只是装饰参数；仍通过既有属性 Command 提交，不新增作者数据或业务事件。

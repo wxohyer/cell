@@ -29,7 +29,8 @@ fn catalog(state: &State, target: UiNodeId) -> Option<Arc<PlotFunctionCatalog>> 
             .map(Arc::new);
     }
     state
-        .plot_catalog
+        .plot
+        .catalog
         .as_ref()
         .filter(|(_, c)| {
             c.target == target
@@ -103,7 +104,8 @@ pub(super) fn fields(state: &State) -> Vec<UiInspectorFieldSpec> {
             "plot.hint".into(),
             "函数来源".into(),
             state
-                .plot_catalog_error
+                .plot
+                .catalog_error
                 .clone()
                 .unwrap_or_else(|| "请先在行为面板创建函数；共享来源正在通过项目读取".into()),
             Editor::ReadOnly,
@@ -141,7 +143,8 @@ pub(super) fn fields(state: &State) -> Vec<UiInspectorFieldSpec> {
         )
     }));
     let draft = state
-        .plot_draft
+        .plot
+        .draft
         .as_ref()
         .filter(|draft| draft.target == target);
     rows.push(row(
@@ -266,7 +269,7 @@ pub(super) fn submit(
         match key {
             "plot.function" => {
                 if value.is_empty() {
-                    state.plot_draft = None;
+                    state.plot.draft = None;
                 } else {
                     let function: ExportId = value.parse().map_err(|_| "无效函数身份")?;
                     let f = catalog
@@ -274,7 +277,7 @@ pub(super) fn submit(
                         .iter()
                         .find(|f| f.id == function)
                         .ok_or("函数签名不满足数值绘图要求")?;
-                    state.plot_draft = Some(PlotBindingDraft {
+                    state.plot.draft = Some(PlotBindingDraft {
                         target,
                         function,
                         x: f.inputs[0].id,
@@ -294,20 +297,20 @@ pub(super) fn submit(
                 None
             }
             "plot.confirm" if value == "cancel" => {
-                state.plot_draft = None;
+                state.plot.draft = None;
                 None
             }
             "plot.confirm" if value == "apply" => {
-                let draft = state.plot_draft.as_ref().ok_or("请先选择函数")?;
+                let draft = state.plot.draft.as_ref().ok_or("请先选择函数")?;
                 Some(UiAuthorAction::CreatePlotCurve {
                     revision: state.revision,
-                    catalog_token: state.plot_catalog.as_ref().map(|(token, _)| *token),
+                    catalog_token: state.plot.catalog.as_ref().map(|(token, _)| *token),
                     curve: draft.creation(&catalog)?,
                 })
             }
             "plot.x" | "plot.y" | "plot.valid" => {
                 let port: PortId = value.parse().map_err(|_| "无效函数端口身份")?;
-                let draft = state.plot_draft.as_mut().ok_or("请先选择函数")?;
+                let draft = state.plot.draft.as_mut().ok_or("请先选择函数")?;
                 let f = catalog
                     .functions
                     .iter()
@@ -338,7 +341,7 @@ pub(super) fn submit(
             }
             key if key.starts_with("plot.parameter.") => {
                 let port: PortId = key[15..].parse().map_err(|_| "无效参数身份")?;
-                let draft = state.plot_draft.as_mut().ok_or("请先选择函数")?;
+                let draft = state.plot.draft.as_mut().ok_or("请先选择函数")?;
                 if value.is_empty() {
                     draft.parameters.remove(&port);
                 } else {

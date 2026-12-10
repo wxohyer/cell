@@ -21,9 +21,9 @@ impl UiAuthorViews {
         let palette = ui_editor::layout_document::author_widget_tags(&registry);
         Self {
             state: Rc::new(RefCell::new(State {
-                plot_draft: None,
-                plot_catalog: None,
-                plot_catalog_error: None,
+                plot: PlotState::default(),
+                canvas: CanvasViewportState::default(),
+                preview_input: PreviewInputState::default(),
                 document: None,
                 author_cursor: None,
                 revision: 0,
@@ -41,14 +41,6 @@ impl UiAuthorViews {
                 registry,
                 theme: eui::Theme::default(),
                 theme_signature: format!("{:?}", eui::Theme::default()),
-                viewport: Vec2::new(800., 600.),
-                canvas_size_mode: UiCanvasSizeMode::Fullscreen,
-                show_layout_bounds: false,
-                canvas_wheel_routed: false,
-                pan: canvas_ruler_offset(UiAuthorMode::Design),
-                pan_inertia: math::PanInertia::default(),
-                zoom: 1.,
-                canvas_interaction_generation: 0,
                 error: None,
                 host_error: None,
                 preset_keep_rect: true,
@@ -58,16 +50,7 @@ impl UiAuthorViews {
                 view_ids: vec![],
                 inspector_name_input: None,
                 inspector: UiInspectorProjection::default(),
-                preview_pointer: None,
-                preview_modifiers: eui::UiModifiers::default(),
-                preview_focused: false,
-                preview_host_window_focused: false,
-                platform: eui::UiFrame::default(),
                 input_actions: UiAuthorInputActions::default(),
-                completions: vec![],
-                canvas_origin: Vec2::ZERO,
-                canvas_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-                canvas_viewport_known: false,
                 font: Rc::new(RefCell::new(eui::FontAtlas::default())),
                 images: Rc::new(RefCell::new(eui::UiTextureAtlas::default())),
             })),
@@ -95,8 +78,8 @@ impl UiAuthorViews {
         state.set_inspector_draft(&[]);
         state.inspector.structure();
         state.author_target_generation = state.author_target_generation.wrapping_add(1);
-        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
-        state.pan_inertia.cancel();
+        state.canvas.interaction_generation = state.canvas.interaction_generation.wrapping_add(1);
+        state.canvas.pan_inertia.cancel();
         AuthorView::clear_preview_interaction(&mut state);
         state.epoch = state.epoch.wrapping_add(1);
         true
@@ -112,9 +95,7 @@ impl UiAuthorViews {
                     && Rc::ptr_eq(&view.state, &self.state)
                     && matches!(view.kind, Kind::Canvas)
                 {
-                    view.drag = None;
-                    view.reorder_drag = None;
-                    view.inline_text_edit = None;
+                    view.interaction.clear();
                     view.last_primary_click = None;
                     view.clear_transient();
                     view.local_dirty = true;
@@ -176,8 +157,8 @@ impl UiAuthorViews {
         let state = self.state.borrow();
         UiAuthorToolbarState {
             save_enabled: state.toolbar_save_enabled(),
-            show_layout_bounds: state.show_layout_bounds,
-            canvas_size_label: match state.canvas_size_mode {
+            show_layout_bounds: state.canvas.show_layout_bounds,
+            canvas_size_label: match state.canvas.size_mode {
                 UiCanvasSizeMode::Fullscreen => "全屏 ▾".into(),
                 UiCanvasSizeMode::Fixed { width, height } => format!("{width}×{height} ▾"),
             },
@@ -186,14 +167,14 @@ impl UiAuthorViews {
 
     pub fn toggle_layout_bounds(&self) {
         let mut state = self.state.borrow_mut();
-        state.show_layout_bounds = !state.show_layout_bounds;
+        state.canvas.show_layout_bounds = !state.canvas.show_layout_bounds;
         state.epoch = state.epoch.wrapping_add(1);
     }
 
     pub fn set_show_layout_bounds(&self, enabled: bool) {
         let mut state = self.state.borrow_mut();
-        if state.show_layout_bounds != enabled {
-            state.show_layout_bounds = enabled;
+        if state.canvas.show_layout_bounds != enabled {
+            state.canvas.show_layout_bounds = enabled;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -203,7 +184,7 @@ impl UiAuthorViews {
     }
 
     pub fn canvas_size_mode(&self) -> UiCanvasSizeMode {
-        self.state.borrow().canvas_size_mode
+        self.state.borrow().canvas.size_mode
     }
 
     pub fn set_canvas_size_mode(&self, mode: UiCanvasSizeMode) -> bool {
@@ -218,7 +199,7 @@ impl UiAuthorViews {
     }
 
     pub fn zoom_factor(&self) -> f32 {
-        self.state.borrow().zoom
+        self.state.borrow().canvas.zoom
     }
 
     /// 设置绝对缩放比例，保持画布中心对应的文档位置不动。
@@ -280,33 +261,35 @@ impl UiAuthorViews {
             return false;
         }
         if state
-            .plot_catalog
+            .plot
+            .catalog
             .as_ref()
             .is_some_and(|(old, value)| *old == token && **value == *catalog)
         {
             return true;
         }
         state.inspector.structure();
-        state.plot_catalog = Some((token, catalog));
-        state.plot_catalog_error = None;
-        state.plot_draft = None;
+        state.plot.catalog = Some((token, catalog));
+        state.plot.catalog_error = None;
+        state.plot.draft = None;
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
     pub fn clear_plot_function_catalog(&self) {
         let mut state = self.state.borrow_mut();
-        let catalog = state.plot_catalog.take();
-        let error = state.plot_catalog_error.take();
+        let catalog = state.plot.catalog.take();
+        let error = state.plot.catalog_error.take();
         if catalog.is_some() || error.is_some() {
             state.inspector.structure();
-            state.plot_draft = None;
+            state.plot.draft = None;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
     pub fn has_plot_function_catalog(&self, token: u64) -> bool {
         let state = self.state.borrow();
         state
-            .plot_catalog
+            .plot
+            .catalog
             .as_ref()
             .is_some_and(|(current, catalog)| {
                 *current == token && state.selected == Some(catalog.target)
@@ -314,11 +297,11 @@ impl UiAuthorViews {
     }
     pub fn set_plot_catalog_error(&self, error: String) {
         let mut state = self.state.borrow_mut();
-        if state.plot_catalog_error.as_ref() != Some(&error) {
+        if state.plot.catalog_error.as_ref() != Some(&error) {
             state.inspector.structure();
-            state.plot_catalog = None;
-            state.plot_draft = None;
-            state.plot_catalog_error = Some(error);
+            state.plot.catalog = None;
+            state.plot.draft = None;
+            state.plot.catalog_error = Some(error);
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -473,8 +456,8 @@ impl UiAuthorViews {
     /// 观察真实 Host 激活状态，不主动激活操作系统窗口。
     pub fn set_preview_host_window_focused(&self, focused: bool) {
         let mut state = self.state.borrow_mut();
-        if state.preview_host_window_focused != focused {
-            state.preview_host_window_focused = focused;
+        if state.preview_input.host_window_focused != focused {
+            state.preview_input.host_window_focused = focused;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -517,7 +500,7 @@ impl UiAuthorViews {
     /// 画布裁剪范围，以及局部平移和绝对逻辑缩放比例。
     pub fn preview_canvas_transform(&self) -> (Rect, Vec2, f32) {
         let state = self.state.borrow();
-        (state.canvas_bounds, state.pan, state.zoom)
+        (state.canvas.bounds, state.canvas.pan, state.canvas.zoom)
     }
 
     pub fn perform_preview_automation(
@@ -530,8 +513,8 @@ impl UiAuthorViews {
         if state.surface != UiAuthorSurface::Layout
             || state.mode != UiAuthorMode::Preview
             || state.document.is_none()
-            || state.canvas_bounds.width() <= 0.0
-            || state.canvas_bounds.height() <= 0.0
+            || state.canvas.bounds.width() <= 0.0
+            || state.canvas.bounds.height() <= 0.0
         {
             return Err(eui::layout::LayoutError::new(
                 "preview",
@@ -561,9 +544,9 @@ impl UiAuthorViews {
             .as_mut()
             .ok_or_else(|| eui::layout::LayoutError::new("preview", "preview unavailable"))?
             .perform_automation_with_host_focus(target, action, host_window_focused)?;
-        state.preview_host_window_focused = host_window_focused;
+        state.preview_input.host_window_focused = host_window_focused;
         if transfers_focus {
-            state.preview_focused = true;
+            state.preview_input.focused = true;
         }
         state.collect_platform(frame);
         state.epoch = state.epoch.wrapping_add(1);
@@ -606,8 +589,8 @@ impl UiAuthorViews {
                         .is_some_and(|view| {
                             Rc::ptr_eq(&view.state, &self.state)
                                 && matches!(view.kind, Kind::Canvas)
-                                && (view.drag.is_some()
-                                    || view.reorder_drag.as_ref().is_some_and(|d| d.active)
+                                && (view.interaction.drag().is_some()
+                                    || view.interaction.reorder_drag().is_some_and(|d| d.active)
                                     || view.transient.is_some())
                         })
                 })
@@ -631,9 +614,9 @@ impl UiAuthorViews {
                         .as_any()
                         .downcast_ref::<AuthorView>()
                         .is_some_and(|view| {
-                            view.drag.is_some()
-                                || view.reorder_drag.is_some()
-                                || view.inline_text_edit.is_some()
+                            view.interaction.drag().is_some()
+                                || view.interaction.reorder_drag().is_some()
+                                || view.interaction.inline_text_edit().is_some()
                         })
                 })
                 .unwrap_or(false)

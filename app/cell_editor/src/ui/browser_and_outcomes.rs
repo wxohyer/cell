@@ -43,6 +43,9 @@ impl CellEditor {
                     ProjectBrowserAssetTemplate::Scene => CellEditorCommand::NewScene,
                     ProjectBrowserAssetTemplate::Prefab => CellEditorCommand::NewPrefab,
                     ProjectBrowserAssetTemplate::RenderRecipe => CellEditorCommand::NewRenderRecipe,
+                    ProjectBrowserAssetTemplate::ParticleSystem => {
+                        CellEditorCommand::NewParticleSystem
+                    }
                 };
                 let context = CellEditorCommandContext {
                     destination: Some(destination),
@@ -112,6 +115,20 @@ impl CellEditor {
                                 "选择 glTF / GLB 模型导入到该文件夹",
                             ));
                         }
+                    }
+                    Err(error) => self.apply_project_outcome(error),
+                }
+            }
+            ProjectBrowserAction::ImportEffect { destination } => {
+                if self.effect_picker.is_pending() {
+                    return;
+                }
+                match self
+                    .project_controller
+                    .image_import_target(Some(&destination))
+                {
+                    Ok((project, destination)) => {
+                        self.effect_picker.pick(project, destination);
                     }
                     Err(error) => self.apply_project_outcome(error),
                 }

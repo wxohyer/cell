@@ -1,7 +1,7 @@
 //! 粒子资源编辑器的左侧结构浏览器（Hierarchy）与预览期显隐过滤。
 use cell_3d::{
     asset::LocalId,
-    effects::{EffectAsset, EffectFrame, MAX_PARTICLES, Motion},
+    effects::{EffectAsset, EffectFrame, MAX_PARTICLES, Motion, ResourceKind},
 };
 use eui::widgets::ScrollView;
 use eui::{
@@ -195,6 +195,9 @@ pub enum ParticleHierarchyAction {
     ToggleVisibility(String),
     ToggleSolo,
     ShowAll,
+    AddEmitter,
+    AddPath,
+    AddAnchor,
     SetQuery(String),
     Handled,
 }
@@ -212,6 +215,8 @@ struct HierarchySnapshotKey {
     query: String,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
+    writable: bool,
+    has_texture: bool,
 }
 
 /// 粒子编辑器左侧结构树面板。
@@ -220,6 +225,9 @@ pub struct ParticleHierarchyPanel {
     search: WidgetId,
     solo: WidgetId,
     show_all: WidgetId,
+    add_emitter: WidgetId,
+    add_path: WidgetId,
+    add_anchor: WidgetId,
     footer: WidgetId,
     query: String,
     last_key: Option<HierarchySnapshotKey>,
@@ -251,15 +259,28 @@ impl ParticleHierarchyPanel {
         let all_btn = eui::Button::new("全显");
         let show_all_id = all_btn.id();
 
+        let add_emitter_btn = eui::Button::new("+发射器");
+        let add_emitter_id = add_emitter_btn.id();
+        let add_path_btn = eui::Button::new("+路径");
+        let add_path_id = add_path_btn.id();
+        let add_anchor_btn = eui::Button::new("+锚点");
+        let add_anchor_id = add_anchor_btn.id();
+
         let mut header_bar = eui::VBox::new();
         header_bar.set_spacing(4.);
         header_bar.set_padding(Vec2::new(6., 6.));
         header_bar.push(search);
-        let mut actions = eui::HBox::new();
-        actions.set_spacing(4.);
-        actions.push(solo_btn);
-        actions.push(all_btn);
-        header_bar.push(actions);
+        let mut view_actions = eui::HBox::new();
+        view_actions.set_spacing(4.);
+        view_actions.push(solo_btn);
+        view_actions.push(all_btn);
+        header_bar.push(view_actions);
+        let mut create_actions = eui::HBox::new();
+        create_actions.set_spacing(4.);
+        create_actions.push(add_emitter_btn);
+        create_actions.push(add_path_btn);
+        create_actions.push(add_anchor_btn);
+        header_bar.push(create_actions);
 
         let mut footer = Label::new("粒子预算：0 / 4096");
         let footer_style = footer.style_mut();
@@ -277,7 +298,7 @@ impl ParticleHierarchyPanel {
             .expect("zero particle hierarchy insets");
         dock.set_item_with_slot(
             DockRegion::Top,
-            DockItem::with_widget(Box::new(header_bar), DockSize::Pixels(68.)).min_size(0.),
+            DockItem::with_widget(Box::new(header_bar), DockSize::Pixels(100.)).min_size(0.),
             OverlaySlot {
                 horizontal: Align::Stretch,
                 vertical: Align::Stretch,
@@ -312,6 +333,9 @@ impl ParticleHierarchyPanel {
                 search: search_id,
                 solo: solo_id,
                 show_all: show_all_id,
+                add_emitter: add_emitter_id,
+                add_path: add_path_id,
+                add_anchor: add_anchor_id,
                 footer: footer_id,
                 query: String::new(),
                 last_key: None,
@@ -333,6 +357,7 @@ impl ParticleHierarchyPanel {
         asset: Option<&EffectAsset>,
         selected: &ParticleSelection,
         visibility: &ParticleVisibilityFilter,
+        writable: bool,
     ) {
         let Some(asset) = asset else {
             if self.last_key.is_some() {
@@ -346,12 +371,23 @@ impl ParticleHierarchyPanel {
                         label.set_text("正在读取粒子结构…");
                     }
                 });
+                for id in [self.add_emitter, self.add_path, self.add_anchor] {
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
+                            btn.set_enabled(false);
+                        }
+                    });
+                }
                 self.last_key = None;
             }
             return;
         };
 
         let peak = asset.max_particle_candidates().unwrap_or(0);
+        let has_texture = asset
+            .resources
+            .iter()
+            .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
             emitters: asset.emitters.iter().map(|e| e.id.as_str().to_owned()).collect(),
@@ -364,6 +400,8 @@ impl ParticleHierarchyPanel {
             query: self.query.clone(),
             visibility: visibility.clone(),
             selected: selected.clone(),
+            writable,
+            has_texture,
         };
         if self.last_key.as_ref() == Some(&key) {
             return;
@@ -382,6 +420,24 @@ impl ParticleHierarchyPanel {
                 btn.set_label(if visibility.solo { "Solo ✓" } else { "Solo" });
             }
         });
+        let total_path_points: usize = asset.paths.iter().map(|p| p.segments.len() * 4).sum();
+        for (id, enabled) in [
+            (
+                self.add_emitter,
+                writable && asset.emitters.len() < 8 && !asset.anchors.is_empty() && has_texture,
+            ),
+            (
+                self.add_path,
+                writable && asset.paths.len() < 8 && total_path_points + 4 <= 256,
+            ),
+            (self.add_anchor, writable && asset.anchors.len() < 8),
+        ] {
+            scene.with_widget_mut_preserving_structure(id, |w| {
+                if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
+                    btn.set_enabled(enabled);
+                }
+            });
+        }
         let footer_text = format!(
             "峰值 {peak}/{MAX_PARTICLES} · E:{} P:{} S:{} V:{}",
             asset.emitters.len(),
@@ -412,6 +468,15 @@ impl ParticleHierarchyPanel {
             }
             if action.source == self.show_all {
                 return Some(ParticleHierarchyAction::ShowAll);
+            }
+            if action.source == self.add_emitter {
+                return Some(ParticleHierarchyAction::AddEmitter);
+            }
+            if action.source == self.add_path {
+                return Some(ParticleHierarchyAction::AddPath);
+            }
+            if action.source == self.add_anchor {
+                return Some(ParticleHierarchyAction::AddAnchor);
             }
         }
         if action.source != self.tree {

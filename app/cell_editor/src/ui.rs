@@ -155,6 +155,8 @@ mod material_overlay;
 mod material_overlay_tests;
 #[path = "ui/model_controls.rs"]
 mod model_controls;
+#[path = "ui/particle_workbench.rs"]
+mod particle_workbench;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/model_hierarchy_tests.rs"]
 mod model_hierarchy_tests;
@@ -356,6 +358,7 @@ pub struct CellEditor {
     inspector_host: inspector_host::InspectorHost,
     model_hierarchy: asset_preview::model_hierarchy::ModelHierarchyPanel,
     model_controls: model_controls::ModelControlsDock,
+    particle_workbench: particle_workbench::ParticleWorkbenchDock,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,

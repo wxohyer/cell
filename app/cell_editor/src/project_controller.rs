@@ -314,6 +314,7 @@ pub enum ProjectAssetTemplate {
     Scene,
     Prefab,
     RenderRecipe,
+    ParticleSystem,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

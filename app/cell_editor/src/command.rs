@@ -43,6 +43,7 @@ pub enum CellEditorCommand {
     NewScene,
     NewPrefab,
     NewRenderRecipe,
+    NewParticleSystem,
     VerifyRenderRecipeWrite,
     VerifyMaterialWrite,
     RecoverMaterialResetHistory,
@@ -55,6 +56,7 @@ pub enum CellEditorCommand {
     ImportAudio,
     ImportFunctionPackage,
     ImportGaussian,
+    ImportEffect,
     Undo,
     Redo,
     Cut,
@@ -103,6 +105,7 @@ impl CellEditorCommand {
             Self::NewScene => "file.new-scene",
             Self::NewPrefab => "file.new-prefab",
             Self::NewRenderRecipe => "file.new-render-recipe",
+            Self::NewParticleSystem => "file.new-particle-system",
             Self::VerifyRenderRecipeWrite => "file.verify-render-recipe-write",
             Self::VerifyMaterialWrite => "file.verify-material-write",
             Self::RecoverMaterialResetHistory => "file.recover-material-reset-history",
@@ -115,6 +118,7 @@ impl CellEditorCommand {
             Self::ImportAudio => "file.import-audio",
             Self::ImportFunctionPackage => "file.import-function-package",
             Self::ImportGaussian => "file.import-gaussian",
+            Self::ImportEffect => "file.import-effect",
             Self::Undo => "edit.undo",
             Self::Redo => "edit.redo",
             Self::Cut => "edit.cut",
@@ -163,6 +167,7 @@ impl CellEditorCommand {
             Self::NewScene => "创建场景",
             Self::NewPrefab => "创建预设件",
             Self::NewRenderRecipe => "创建渲染配方",
+            Self::NewParticleSystem => "创建粒子系统",
             Self::VerifyRenderRecipeWrite => "核实配方写入结果",
             Self::VerifyMaterialWrite => "核实材质写入结果",
             Self::RecoverMaterialResetHistory => "恢复材质发布（重置撤销历史）",
@@ -175,6 +180,7 @@ impl CellEditorCommand {
             Self::ImportAudio => "导入声音…",
             Self::ImportFunctionPackage => "导入函数包…",
             Self::ImportGaussian => "导入高斯模型",
+            Self::ImportEffect => "导入特效…",
             Self::Undo => "撤销",
             Self::Redo => "恢复",
             Self::Cut => "剪切",
@@ -239,8 +245,10 @@ impl CellEditorCommand {
             | Self::ExportSavedNativeRun
             | Self::ExportSavedWebRun
             | Self::ImportGaussian
+            | Self::ImportEffect
             | Self::NewPrefab
             | Self::NewRenderRecipe
+            | Self::NewParticleSystem
             | Self::VerifyRenderRecipeWrite
             | Self::VerifyMaterialWrite
             | Self::RecoverMaterialResetHistory
@@ -299,6 +307,7 @@ impl CellEditorCommand {
             | Self::ExportSavedWebRun
             | Self::NewPrefab
             | Self::NewRenderRecipe
+            | Self::NewParticleSystem
             | Self::VerifyRenderRecipeWrite
             | Self::VerifyMaterialWrite
             | Self::RecoverMaterialResetHistory
@@ -309,6 +318,7 @@ impl CellEditorCommand {
             | Self::ImportProject
             | Self::ImportGlb
             | Self::ImportGaussian
+            | Self::ImportEffect
             | Self::SceneHierarchy
             | Self::ModelHierarchy
             | Self::UiHierarchy
@@ -340,6 +350,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewScene,
     CellEditorCommand::NewPrefab,
     CellEditorCommand::NewRenderRecipe,
+    CellEditorCommand::NewParticleSystem,
     CellEditorCommand::VerifyRenderRecipeWrite,
     CellEditorCommand::VerifyMaterialWrite,
     CellEditorCommand::RecoverMaterialResetHistory,
@@ -352,6 +363,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportAudio,
     CellEditorCommand::ImportFunctionPackage,
     CellEditorCommand::ImportGaussian,
+    CellEditorCommand::ImportEffect,
 ];
 
 pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
@@ -442,6 +454,7 @@ pub enum CellEditorCommandExecution {
     NeedsFunctionPackageSelection,
     OpenFunctionLibraries,
     NeedsGaussianSelection,
+    NeedsEffectSelection,
     NeedsProjectImport,
     NeedsProjectSettings,
     NeedsGlbSelection,
@@ -601,12 +614,16 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::NewRenderRecipe => {
                 project.can_create_asset(ProjectAssetTemplate::RenderRecipe)
             }
+            CellEditorCommand::NewParticleSystem => {
+                project.can_create_asset(ProjectAssetTemplate::ParticleSystem)
+            }
             CellEditorCommand::SaveProject
             | CellEditorCommand::CreateCheckpoint
             | CellEditorCommand::ImportImages
             | CellEditorCommand::ImportAudio
             | CellEditorCommand::ImportFunctionPackage
-            | CellEditorCommand::ImportGaussian => project.can_modify_project(),
+            | CellEditorCommand::ImportGaussian
+            | CellEditorCommand::ImportEffect => project.can_modify_project(),
             CellEditorCommand::SetMainEntrypoint => {
                 project.can_set_main_entrypoint(&context.selected_entries)
             }
@@ -717,6 +734,9 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ImportGaussian => {
                 return CellEditorCommandExecution::NeedsGaussianSelection;
             }
+            CellEditorCommand::ImportEffect => {
+                return CellEditorCommandExecution::NeedsEffectSelection;
+            }
             CellEditorCommand::NewBlueprint => project.create_asset(
                 context.destination.as_ref(),
                 ProjectAssetTemplate::Blueprint,
@@ -738,6 +758,10 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::NewRenderRecipe => project.create_asset(
                 context.destination.as_ref(),
                 ProjectAssetTemplate::RenderRecipe,
+            ),
+            CellEditorCommand::NewParticleSystem => project.create_asset(
+                context.destination.as_ref(),
+                ProjectAssetTemplate::ParticleSystem,
             ),
             CellEditorCommand::NewPrefab => {
                 project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Prefab)
@@ -1240,6 +1264,20 @@ mod tests {
         assert_eq!(
             registry.execute(command, CellEditorCommandContext::default(), &mut project),
             CellEditorCommandExecution::NeedsGaussianSelection
+        );
+    }
+
+    #[test]
+    fn effect_import_has_a_semantic_selection_request_and_write_gate() {
+        let registry = CellEditorCommandRegistry::new();
+        let mut project = ProjectController::new();
+        let command = registry.resolve("file.import-effect").unwrap();
+        assert_eq!(command, CellEditorCommand::ImportEffect);
+        assert_eq!(command.title(), "导入特效…");
+        assert!(!registry.is_enabled(command, &CellEditorCommandContext::default(), &project));
+        assert_eq!(
+            registry.execute(command, CellEditorCommandContext::default(), &mut project),
+            CellEditorCommandExecution::NeedsEffectSelection
         );
     }
 

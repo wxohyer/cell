@@ -104,6 +104,11 @@ impl ProjectBrowser {
                         .map(|destination| ProjectBrowserAction::ImportPackage { destination })
                         .into_iter()
                         .collect(),
+                    Some(ContextCommand::ImportEffect) => self
+                        .package_import_destination(&target)
+                        .map(|destination| ProjectBrowserAction::ImportEffect { destination })
+                        .into_iter()
+                        .collect(),
                     Some(ContextCommand::Import3d)
                         if self.entry_can_mutate(&target, |item| {
                             matches!(item.kind, ProjectExplorerItemKind::Folder)

@@ -324,6 +324,7 @@ impl CellEditor {
             inspector_host,
             model_hierarchy,
             model_controls: model_controls::ModelControlsDock::new(),
+            particle_workbench: particle_workbench::ParticleWorkbenchDock::new(),
             hierarchy_views,
             hierarchy_sources: [None; 3],
             blueprint_palette,

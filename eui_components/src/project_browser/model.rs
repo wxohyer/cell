@@ -166,6 +166,9 @@ pub enum ProjectBrowserAction {
     Import3d {
         destination: ProjectBrowserEntryRef,
     },
+    ImportEffect {
+        destination: ProjectBrowserEntryRef,
+    },
     ImportPackage {
         destination: ProjectBrowserEntryRef,
     },
@@ -186,14 +189,16 @@ pub enum ProjectBrowserAssetTemplate {
     Scene,
     Prefab,
     RenderRecipe,
+    ParticleSystem,
 }
 impl ProjectBrowserAssetTemplate {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Blueprint,
         Self::Ui,
         Self::Scene,
         Self::Prefab,
         Self::RenderRecipe,
+        Self::ParticleSystem,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -202,6 +207,7 @@ impl ProjectBrowserAssetTemplate {
             Self::Scene => "创建场景",
             Self::Prefab => "创建预设件",
             Self::RenderRecipe => "创建渲染配方",
+            Self::ParticleSystem => "创建粒子系统",
         }
     }
 }

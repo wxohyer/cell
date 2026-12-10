@@ -127,6 +127,20 @@
               "additionalProperties": false
             },
             {
+              "type": "object",
+              "properties": {
+                "builtin": {
+                  "enum": [
+                    "soft_circle"
+                  ]
+                }
+              },
+              "required": [
+                "builtin"
+              ],
+              "additionalProperties": false
+            },
+            {
               "$ref": "#/$defs/assetRef"
             }
           ]

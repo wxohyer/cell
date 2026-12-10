@@ -2,12 +2,13 @@
 use super::*;
 
 impl ProjectAssetTemplate {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Blueprint,
         Self::Ui,
         Self::Scene,
         Self::Prefab,
         Self::RenderRecipe,
+        Self::ParticleSystem,
     ];
     pub fn asset_kind(self) -> AssetKind {
         match self {
@@ -16,6 +17,7 @@ impl ProjectAssetTemplate {
             Self::Scene => AssetKind::Scene,
             Self::Prefab => AssetKind::Prefab,
             Self::RenderRecipe => scene_editor::render_recipe_asset_kind(),
+            Self::ParticleSystem => scene_editor::effect_asset_kind(),
         }
     }
 }

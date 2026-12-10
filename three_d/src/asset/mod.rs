@@ -302,11 +302,14 @@ impl AssetDocument {
             AssetData::Effect(effect) => effect
                 .resources
                 .iter()
-                .map(|resource| match resource.source {
+                .filter_map(|resource| match resource.source {
                     crate::effects::EffectResourceSource::Asset(reference) => {
-                        Ok((resource.id.as_str().into(), reference))
+                        Some(Ok((resource.id.as_str().into(), reference)))
                     }
-                    _ => Err(AssetError::Invalid("unresolved runtime FX resource alias")),
+                    crate::effects::EffectResourceSource::Builtin { .. } => None,
+                    crate::effects::EffectResourceSource::Alias { .. } => {
+                        Some(Err(AssetError::Invalid("unresolved runtime FX resource alias")))
+                    }
                 })
                 .collect::<AssetResult<Vec<_>>>()?,
         };

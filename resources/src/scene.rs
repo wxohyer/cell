@@ -168,7 +168,8 @@ impl SceneRuntimeSnapshot {
                     cell_3d::effects::EffectResourceSource::Asset(reference) => self
                         .resolve_version(*reference)
                         .is_some_and(|v| self.resource_is_ready(v)),
-                    cell_3d::effects::EffectResourceSource::Alias { .. } => true,
+                    cell_3d::effects::EffectResourceSource::Alias { .. }
+                    | cell_3d::effects::EffectResourceSource::Builtin { .. } => true,
                 })
     }
     pub fn draw_resources_are_ready(&self, draw: &StaticDraw) -> bool {

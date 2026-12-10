@@ -468,6 +468,9 @@ impl ProjectBrowser {
         // action cannot be mistaken for another entry when the menu is rebuilt.
         let mut import_item = ContextMenuItem::new("导入 3D 资源…");
         import_item.id = self.context.import_3d;
+        let mut effect_import_item = ContextMenuItem::new("导入特效…");
+        effect_import_item.id = self.context.import_effect;
+        effect_import_item.enabled = package_import_enabled;
         let mut package_import_item = ContextMenuItem::new("导入资源包…");
         package_import_item.id = self.context.import_package;
         package_import_item.enabled = package_import_enabled;
@@ -504,6 +507,9 @@ impl ProjectBrowser {
                     ProjectBrowserAssetTemplate::RenderRecipe => {
                         IconRef::from_static("cell/resources/mesh-box")
                     }
+                    ProjectBrowserAssetTemplate::ParticleSystem => {
+                        IconRef::from_static("cell/resources/light-point")
+                    }
                 };
                 item.id = id;
                 item.enabled = create_enabled && reason.is_none();
@@ -521,6 +527,7 @@ impl ProjectBrowser {
         if import_enabled {
             menu_items.push(import_item);
         }
+        menu_items.push(effect_import_item);
         menu_items.push(package_import_item);
         menu_items.push(package_export_item);
         if self.file_manager_action(&target).is_some() {

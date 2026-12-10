@@ -141,6 +141,7 @@ impl CellEditor {
             .tick_preview_animations(&mut self.declarative, delta_seconds)
         {
             self.sync_model_controls();
+            self.sync_particle_timeline_playhead();
         }
         self.editor_documents
             .sync_scene_playback_widgets(&mut self.declarative);
@@ -200,6 +201,7 @@ impl CellEditor {
             self.inspector_host
                 .material
                 .cancel_draft(&mut self.declarative);
+            self.cancel_particle_unconfirmed_draft();
             self.recipe_inspector.cancel_draft(&mut self.declarative);
             self.sync_recipe_candidate();
             self.sync_material_overlay();
@@ -763,6 +765,7 @@ impl CellEditor {
             }
             if self.handle_model_controls_action(action)
                 || self.handle_model_hierarchy_action(action)
+                || self.handle_particle_workbench_action(action)
                 || self.handle_audio_inspector_action(action)
             {
                 changed = true;

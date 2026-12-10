@@ -223,6 +223,9 @@ use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[path = "ui/automation_editor_ui.rs"]
 mod automation_editor_ui;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[path = "ui/automation_screenshot.rs"]
+mod automation_screenshot;
 #[path = "ui/automation_host.rs"]
 mod automation_host;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
@@ -341,6 +344,8 @@ pub struct CellEditor {
     mcp_allow_write: bool,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation_editor_ui: automation_editor_ui::EditorUiHost,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    automation_screenshot: automation_screenshot::AutomationScreenshotState,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     recipe_inspector: asset_preview::render_recipe_inspector::RenderRecipeInspector,

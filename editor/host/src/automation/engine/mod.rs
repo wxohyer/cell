@@ -100,6 +100,7 @@ pub struct Automation {
         ),
     >,
     lifecycle_pending: HashMap<String, (u64, u64, String)>,
+    screenshot_pending: HashMap<String, (u64, u64)>,
     imports: HashMap<String, ImportLease>,
     import_cleanup_receipts: HashMap<String, String>,
     headless_runtime_enabled: bool,
@@ -161,6 +162,7 @@ impl Automation {
             runtime_pending: HashMap::new(),
             runtime_preflights: HashMap::new(),
             lifecycle_pending: HashMap::new(),
+            screenshot_pending: HashMap::new(),
             imports: HashMap::new(),
             import_cleanup_receipts: HashMap::new(),
             headless_runtime_enabled: false,
@@ -211,6 +213,7 @@ impl Automation {
             && self.runtime_pending.is_empty()
             && self.runtime_preflights.is_empty()
             && self.lifecycle_pending.is_empty()
+            && self.screenshot_pending.is_empty()
             && self.completed_results.is_empty()
             && !self.imports.values().any(|lease| {
                 matches!(
@@ -296,6 +299,7 @@ impl Automation {
         }
         self.poll_lifecycle(&ctx, view);
         self.poll_editor_ui(&ctx, view);
+        self.poll_screenshots(&ctx, view);
         for (operation, (generation, sequence)) in self.runtime_pending.clone() {
             if ctx.busy || self.in_flight {
                 continue;
@@ -1112,6 +1116,8 @@ impl Automation {
                         | ViewIntent::PreviewPerform { .. }
                         | ViewIntent::ModelPreviewObserve { .. }
                         | ViewIntent::ModelPreviewControl { .. }
+                        | ViewIntent::EditorScreenshot { .. }
+                        | ViewIntent::EditorScreenshotPoll { .. }
                         | ViewIntent::Runtime { .. }
                         | ViewIntent::RuntimePoll { .. }
                         | ViewIntent::Project { .. }
@@ -1167,6 +1173,9 @@ impl Automation {
                     request_id,
                     ctx,
                 )
+            }
+            Request::EditorScreenshot { request } => {
+                self.start_screenshot(request, request_id, ctx, _view)
             }
             request => self.start_project(request, request_id, ctx, checked_context),
         }
@@ -1313,6 +1322,84 @@ impl Automation {
         Ok(json!({"prepared":handle,"cancelled":true,"author_history_changed":false}))
     }
 
+    fn start_screenshot(
+        &mut self,
+        request: super::ScreenshotRequest,
+        request_id: String,
+        ctx: &HostContext<'_>,
+        host: &mut dyn FnMut(ViewIntent) -> Reply,
+    ) -> Reply {
+        request.validate()?;
+        self.ensure_operation_slot(&request_id)?;
+        if !(ctx.authorize)("editor.screenshot", &[]) {
+            return denied();
+        }
+        let generation = ctx.session_generation;
+        self.insert_pending_receipt(request_id.clone(), generation);
+        let result = host(ViewIntent::EditorScreenshot {
+            operation: request_id.clone(),
+            request,
+        });
+        if let Ok(value) = &result
+            && value["screenshot_pending"] == true
+        {
+            if let Some(sequence) = value["sequence"].as_u64().filter(|s| *s > 0) {
+                self.screenshot_pending
+                    .insert(request_id.clone(), (generation, sequence));
+            } else {
+                self.receipts.get_mut(&request_id).unwrap().state = OperationState::Failed {
+                    error: BridgeError::new(
+                        "internal",
+                        "Host accepted screenshot without a tracking sequence",
+                    ),
+                };
+            }
+        } else {
+            let state = terminal(result);
+            let bytes = encode_bounded(&state, MAX_RESULT_BYTES)
+                .map(|b| b.len())
+                .unwrap_or(MAX_RESULT_BYTES);
+            let receipt = self.receipts.get_mut(&request_id).unwrap();
+            receipt.bytes = bytes;
+            receipt.state = state;
+            receipt.changed = Instant::now();
+        }
+        Ok(
+            json!({"operation":request_id,"session_generation":generation,"receipt":self.receipts[&request_id].state}),
+        )
+    }
+
+    fn poll_screenshots(
+        &mut self,
+        ctx: &HostContext<'_>,
+        host: &mut dyn FnMut(ViewIntent) -> Reply,
+    ) {
+        for (operation, (generation, sequence)) in self.screenshot_pending.clone() {
+            let result = if !(ctx.authorize)("editor.screenshot", &[]) {
+                denied()
+            } else {
+                host(ViewIntent::EditorScreenshotPoll { sequence })
+            };
+            if matches!(&result, Ok(v) if v["screenshot_pending"] == true) {
+                continue;
+            }
+            self.screenshot_pending.remove(&operation);
+            let state = terminal(result);
+            let bytes = encode_bounded(&state, MAX_RESULT_BYTES)
+                .map(|b| b.len())
+                .unwrap_or(MAX_RESULT_BYTES);
+            self.receipts.insert(
+                operation,
+                Receipt {
+                    bytes,
+                    generation,
+                    state,
+                    changed: Instant::now(),
+                },
+            );
+        }
+    }
+
     fn start_view(
         &mut self,
         intent: ViewIntent,
@@ -1340,13 +1427,18 @@ impl Automation {
             | ViewIntent::Runtime { .. }
             | ViewIntent::RuntimePoll { .. }
             | ViewIntent::Project { .. }
-            | ViewIntent::ProjectPoll { .. } => {
+            | ViewIntent::ProjectPoll { .. }
+            | ViewIntent::EditorScreenshot { .. }
+            | ViewIntent::EditorScreenshotPoll { .. } => {
                 return Err(BridgeError::new("invalid_request", "use runtime protocol"));
             }
             ViewIntent::ActivateDocument { asset }
             | ViewIntent::SetMode { asset, .. }
             | ViewIntent::Fit { asset }
             | ViewIntent::SetZoom { asset, .. }
+            | ViewIntent::SelectWidgets { asset, .. }
+            | ViewIntent::SetLayoutBounds { asset, .. }
+            | ViewIntent::SetCanvasSize { asset, .. }
             | ViewIntent::PreviewPerform { asset, .. }
             | ViewIntent::ModelPreviewControl { asset, .. } => *asset,
             ViewIntent::ModelPreviewObserve { asset: Some(asset) } => *asset,

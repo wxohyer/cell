@@ -189,6 +189,18 @@ impl UiAuthorViews {
         state.epoch = state.epoch.wrapping_add(1);
     }
 
+    pub fn set_show_layout_bounds(&self, enabled: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.show_layout_bounds != enabled {
+            state.show_layout_bounds = enabled;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn selected_nodes(&self) -> Vec<UiNodeId> {
+        self.state.borrow().selected_nodes.clone()
+    }
+
     pub fn canvas_size_mode(&self) -> UiCanvasSizeMode {
         self.state.borrow().canvas_size_mode
     }

@@ -270,6 +270,9 @@ pub enum Request {
         asset: db::AssetId,
         action: super::ModelPreviewAction,
     },
+    EditorScreenshot {
+        request: super::ScreenshotRequest,
+    },
 }
 fn strict_folders_source_query<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -566,6 +569,19 @@ pub enum ViewIntent {
         asset: db::AssetId,
         factor: f32,
     },
+    SelectWidgets {
+        asset: db::AssetId,
+        nodes: Vec<ui_editor::UiNodeId>,
+    },
+    SetLayoutBounds {
+        asset: db::AssetId,
+        enabled: bool,
+    },
+    SetCanvasSize {
+        asset: db::AssetId,
+        width: Option<u32>,
+        height: Option<u32>,
+    },
     PreviewObserve {
         expected_generation: Option<String>,
     },
@@ -581,6 +597,15 @@ pub enum ViewIntent {
     ModelPreviewControl {
         asset: db::AssetId,
         action: super::ModelPreviewAction,
+    },
+    #[serde(skip)]
+    EditorScreenshot {
+        operation: String,
+        request: super::ScreenshotRequest,
+    },
+    #[serde(skip)]
+    EditorScreenshotPoll {
+        sequence: u64,
     },
 }
 /// Runtime input only: never modifies author properties or installs business bindings.
@@ -914,6 +939,9 @@ pub fn capabilities() -> Value {
             features.push(serde_json::json!(name));
         }
         for (name, ..) in super::model_preview_protocol::inputs() {
+            features.push(serde_json::json!(name));
+        }
+        for (name, ..) in super::screenshot_protocol::inputs() {
             features.push(serde_json::json!(name));
         }
     }

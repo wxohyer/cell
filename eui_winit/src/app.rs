@@ -380,6 +380,22 @@ pub(crate) fn accessibility_changed(hint: Option<bool>, mesh_changed: bool) -> b
     hint.unwrap_or(mesh_changed)
 }
 
+/// Raw RGBA8 pixels captured from one presented host frame.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct HostScreenshotPixels {
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f32,
+    pub rgba8: Vec<u8>,
+}
+
+/// One-shot host frame screenshot request owned by the application.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct HostScreenshotRequest {
+    pub on_complete: Box<dyn FnOnce(Result<HostScreenshotPixels, String>) + Send + 'static>,
+}
+
 /// Application contract for the shared EUI host.
 ///
 /// Raw `WindowEvent` values intentionally do not cross this boundary. Apps
@@ -627,6 +643,12 @@ pub trait EuiApplication: 'static {
     /// Handles a command emitted by the native menu bar.
     fn handle_native_menu_command(&mut self, _command: &str) -> bool {
         false
+    }
+
+    /// Returns a one-shot screenshot capture request to fulfill on the next rendered frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_screenshot_request(&mut self) -> Option<HostScreenshotRequest> {
+        None
     }
 
     fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {

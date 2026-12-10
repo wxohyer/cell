@@ -233,6 +233,11 @@ pub fn tools() -> Value {
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
+    for (name, description, input, readonly) in super::screenshot_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     tools
         .as_array_mut()
         .unwrap()
@@ -362,6 +367,9 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
     if name.starts_with("model.preview.") {
         return super::model_preview_protocol::tool_request(name, args);
     }
+    if name == "editor.screenshot" {
+        return super::screenshot_protocol::tool_request(name, args);
+    }
     let method = match name {
         "editor.state" => "state",
         "editor.capabilities" => "capabilities",
@@ -425,6 +433,39 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         );
     }
     let typed = tool_request(name, args)?;
+    if name == "editor.screenshot" {
+        let pending = request(&instance, typed)?;
+        let Some(operation) = pending["operation"].as_str() else {
+            return Ok(pending);
+        };
+        let waited = wait_operation(&instance, operation, 15000)?;
+        let state = &waited["receipt"]["state"];
+        if state == "completed" {
+            let result = waited["receipt"]["result"].clone();
+            let _ = request(
+                &instance,
+                Request::OperationAck {
+                    operation: operation.to_owned(),
+                },
+            );
+            return Ok(result);
+        }
+        if state == "failed" {
+            let _ = request(
+                &instance,
+                Request::OperationAck {
+                    operation: operation.to_owned(),
+                },
+            );
+            let error: BridgeError = serde_json::from_value(waited["receipt"]["error"].clone())
+                .unwrap_or_else(|_| BridgeError::new("internal", "screenshot failed"));
+            return Err(error);
+        }
+        return Err(BridgeError::new(
+            "timeout",
+            format!("screenshot did not complete within 15s (state={state})"),
+        ));
+    }
     request(&instance, typed)
 }
 fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, BridgeError> {
@@ -525,6 +566,22 @@ pub fn run(
                             &mut selected,
                         );
                         Ok(match result {
+                            Ok(mut value) if name == "editor.screenshot" => {
+                                let base64 = value
+                                    .as_object_mut()
+                                    .and_then(|obj| obj.remove("data_base64"))
+                                    .and_then(|v| v.as_str().map(str::to_owned));
+                                let mut content = Vec::new();
+                                if let Some(data) = base64 {
+                                    content.push(json!({
+                                        "type": "image",
+                                        "data": data,
+                                        "mimeType": "image/png"
+                                    }));
+                                }
+                                content.push(json!({"type":"text","text":value.to_string()}));
+                                json!({"content":content,"structuredContent":value,"isError":false})
+                            }
                             Ok(value) => {
                                 json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
                             }

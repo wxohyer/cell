@@ -311,6 +311,8 @@ impl CellEditor {
             mcp_allow_write: preferences.mcp_allow_write,
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             automation_editor_ui: Default::default(),
+            #[cfg(all(unix, not(target_arch = "wasm32")))]
+            automation_screenshot: Default::default(),
             declarative,
             run_output,
             author_views,

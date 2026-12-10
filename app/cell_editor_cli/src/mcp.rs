@@ -110,7 +110,7 @@ impl ConnectedMcpBackend {
 fn is_gui_only_tool(name: &str) -> bool {
     matches!(
         name,
-        "editor.view_intent" | "preview.observe" | "preview.perform"
+        "editor.view_intent" | "editor.screenshot" | "preview.observe" | "preview.perform"
     ) || name.starts_with("editor.ui.")
         || name.starts_with("model.preview.")
 }
@@ -279,6 +279,42 @@ impl McpBackend for ConnectedMcpBackend {
                     }
                 };
                 wait_operation(&instance, operation, timeout_ms)
+            }
+            "editor.screenshot" => {
+                let request = tool_request(name, arguments).map_err(bridge_to_mcp_error)?;
+                let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
+                let pending = automation::request(&instance, request).map_err(bridge_to_mcp_error)?;
+                let Some(operation) = pending["operation"].as_str() else {
+                    return Ok(pending);
+                };
+                let waited = wait_operation(&instance, operation, 15_000).map_err(bridge_to_mcp_error)?;
+                let state = &waited["receipt"]["state"];
+                if state == "completed" {
+                    let payload = waited["receipt"]["result"].clone();
+                    let _ = automation::request(
+                        &instance,
+                        Request::OperationAck {
+                            operation: operation.to_owned(),
+                        },
+                    );
+                    return Ok(payload);
+                }
+                if state == "failed" {
+                    let _ = automation::request(
+                        &instance,
+                        Request::OperationAck {
+                            operation: operation.to_owned(),
+                        },
+                    );
+                    let err: BridgeError =
+                        serde_json::from_value(waited["receipt"]["error"].clone())
+                            .unwrap_or_else(|_| BridgeError::new("internal", "screenshot failed"));
+                    return Err(bridge_to_mcp_error(err));
+                }
+                Err(BridgeError::new(
+                    "timeout",
+                    format!("screenshot did not complete within 15s (state={state})"),
+                ))
             }
             _ => {
                 let request = tool_request(name, arguments).map_err(bridge_to_mcp_error)?;

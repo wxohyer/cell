@@ -10,7 +10,8 @@ fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
             control: crate::automation::BreakpointIntent::List { .. },
         }
         | crate::automation::ViewIntent::RuntimePoll { .. }
-        | crate::automation::ViewIntent::ProjectPoll { .. } => true,
+        | crate::automation::ViewIntent::ProjectPoll { .. }
+        | crate::automation::ViewIntent::EditorScreenshotPoll { .. } => true,
         crate::automation::ViewIntent::Runtime { control, .. } => matches!(
             control.as_ref(),
             crate::automation::RuntimeIntent::Observe { .. }
@@ -255,6 +256,9 @@ impl CellEditor {
                     "mode":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| format!("{:?}",views.mode())) } else { None },
                     "surface":match kind { EditorKind::Ui => self.ui_author_surface().map(|surface|format!("{surface:?}")), EditorKind::Scene | EditorKind::Prefab => self.editor_documents.spatial_author_surface().map(|surface|format!("{surface:?}")), _ => None },
                     "zoom_factor":if self.author_surface_is_blueprint() { Some(self.blueprint_views.zoom_factor()) } else if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views|views.zoom_factor()) } else { None },
+                    "selected_widgets":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| views.selected_nodes()) } else { None },
+                    "show_layout_bounds":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| views.toolbar_state().show_layout_bounds) } else { None },
+                    "canvas_size":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| match views.canvas_size_mode() { ui_editor_frontend::author_view::UiCanvasSizeMode::Fullscreen => serde_json::json!("fullscreen"), ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed { width, height } => serde_json::json!({"width": width, "height": height}) }) } else { None },
                 })
             });
         serde_json::json!({
@@ -443,6 +447,12 @@ impl CellEditor {
                 return self.automation_project_intent(operation.clone(), control.clone());
             }
             ViewIntent::ProjectPoll { sequence } => return self.automation_project_poll(*sequence),
+            ViewIntent::EditorScreenshot { request, .. } => {
+                return self.automation_screenshot.start(request.clone());
+            }
+            ViewIntent::EditorScreenshotPoll { sequence } => {
+                return self.automation_screenshot.poll(*sequence);
+            }
             _ => {}
         }
         let unsupported = || BridgeError::unsupported("当前编辑器不支持该视图意图");
@@ -487,6 +497,8 @@ impl CellEditor {
             | ViewIntent::Breakpoints { .. }
             | ViewIntent::Project { .. }
             | ViewIntent::ProjectPoll { .. }
+            | ViewIntent::EditorScreenshot { .. }
+            | ViewIntent::EditorScreenshotPoll { .. }
             | ViewIntent::Runtime { .. }
             | ViewIntent::RuntimePoll { .. } => {
                 unreachable!("runtime intents dispatched before author overlay guards")
@@ -579,6 +591,60 @@ impl CellEditor {
                     }
                     _ => return Err(unsupported()),
                 }
+            }
+            ViewIntent::SelectWidgets { asset, nodes } => {
+                if self.project_controller.active_document() != Some((asset, EditorKind::Ui)) {
+                    return Err(unsupported());
+                }
+                if nodes.len() > 256 {
+                    return Err(BridgeError::new("invalid_parameter", "最多同时选择 256 个控件"));
+                }
+                let outcome = if nodes.is_empty() {
+                    self.project_controller.ui_clear_selection()
+                } else {
+                    let primary = nodes.first().copied();
+                    self.project_controller.ui_select_nodes(primary, nodes)
+                };
+                if outcome.error_code.is_some() {
+                    return Err(BridgeError::new("view_failed", outcome.status));
+                }
+                self.inspector_owner = InspectorOwner::Editor;
+                self.apply_project_outcome(outcome);
+                self.refresh_author_ui();
+            }
+            ViewIntent::SetLayoutBounds { asset, enabled } => {
+                if self.project_controller.active_document() != Some((asset, EditorKind::Ui)) {
+                    return Err(unsupported());
+                }
+                let views = self
+                    .editor_documents
+                    .active_ui_views()
+                    .ok_or_else(unsupported)?;
+                views.set_show_layout_bounds(enabled);
+                views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+            }
+            ViewIntent::SetCanvasSize { asset, width, height } => {
+                if self.project_controller.active_document() != Some((asset, EditorKind::Ui)) {
+                    return Err(unsupported());
+                }
+                let mode = match (width, height) {
+                    (None, None) => ui_editor_frontend::author_view::UiCanvasSizeMode::Fullscreen,
+                    (Some(w), Some(h)) if (64..=16384).contains(&w) && (64..=16384).contains(&h) => {
+                        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed { width: w, height: h }
+                    }
+                    _ => {
+                        return Err(BridgeError::new(
+                            "invalid_parameter",
+                            "画布尺寸需同时为 null（全屏）或 64..=16384 之间的整数",
+                        ));
+                    }
+                };
+                let views = self
+                    .editor_documents
+                    .active_ui_views()
+                    .ok_or_else(unsupported)?;
+                views.set_canvas_size_mode(mode);
+                views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
             }
             ViewIntent::PreviewPerform {
                 asset,

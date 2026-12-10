@@ -296,3 +296,236 @@ fn unchanged_effect_sample_reuses_frame_but_complete_time_and_source_changes_eva
     preview.sample(time).unwrap();
     assert_eq!(preview.sample_evaluations, 7);
 }
+
+fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
+    let mut ids = SystemIdGenerator;
+    let root = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let effect: EffectAsset = serde_json::from_value(json!({
+        "name": "Campfire",
+        "profile": "teaching_v1",
+        "tick_rate": 120,
+        "duration_ticks": 240,
+        "play_mode": "periodic",
+        "seed": 42,
+        "resources": [
+            {"id": "soft_circle", "kind": "texture", "source": {"builtin": "soft_circle"}},
+            {"id": "spark_streak", "kind": "texture", "source": {"builtin": "spark_streak"}},
+            {"id": "smoke_puff", "kind": "texture", "source": {"builtin": "smoke_puff"}}
+        ],
+        "anchors": [
+            {"id": "origin", "preview_transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}}
+        ],
+        "paths": [],
+        "emitters": [
+            {
+                "id": "flame_core",
+                "anchor": "origin",
+                "transform": {"translation": [0, 0.05, 0], "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [1, 1, 1]},
+                "rate_per_second": 48.0,
+                "bursts": [],
+                "lifetime_ticks": [40, 72],
+                "motion": {"kind": "ballistic", "speed": [0.8, 1.5], "cone_degrees": 18.0, "gravity": [0.0, 0.6, 0.0], "drag": 0.4},
+                "size_over_life": [{"u": 0.0, "value": 0.28}, {"u": 0.4, "value": 0.45}, {"u": 1.0, "value": 0.05}],
+                "color_over_life": [{"u": 0.0, "value": [1.0, 0.92, 0.65, 0.95]}, {"u": 0.5, "value": [1.0, 0.45, 0.08, 0.85]}, {"u": 1.0, "value": [0.8, 0.12, 0.02, 0.0]}],
+                "output": {
+                    "texture": "soft_circle",
+                    "blend": "additive",
+                    "intensity": 2.4,
+                    "uv": {"scale": [1, 1], "offset": [0, 0], "rotation_degrees": 0, "scroll_per_second": [0, 0], "rotation_speed_degrees": 0, "address": "clamp"}
+                }
+            },
+            {
+                "id": "rising_sparks",
+                "anchor": "origin",
+                "transform": {"translation": [0, 0.1, 0], "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [1, 1, 1]},
+                "rate_per_second": 24.0,
+                "bursts": [],
+                "lifetime_ticks": [60, 120],
+                "motion": {"kind": "ballistic", "speed": [1.4, 2.6], "cone_degrees": 28.0, "gravity": [0.0, 0.2, 0.0], "drag": 0.2},
+                "size_over_life": [{"u": 0.0, "value": 0.07}, {"u": 1.0, "value": 0.02}],
+                "color_over_life": [{"u": 0.0, "value": [1.0, 0.95, 0.75, 1.0]}, {"u": 1.0, "value": [1.0, 0.35, 0.05, 0.0]}],
+                "output": {
+                    "texture": "spark_streak",
+                    "blend": "additive",
+                    "intensity": 3.0,
+                    "uv": {"scale": [1, 1], "offset": [0, 0], "rotation_degrees": 0, "scroll_per_second": [0, 0], "rotation_speed_degrees": 0, "address": "clamp"}
+                }
+            },
+            {
+                "id": "soft_smoke",
+                "anchor": "origin",
+                "transform": {"translation": [0, 0.65, 0], "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [1, 1, 1]},
+                "rate_per_second": 12.0,
+                "bursts": [],
+                "lifetime_ticks": [120, 180],
+                "motion": {"kind": "ballistic", "speed": [0.5, 0.9], "cone_degrees": 22.0, "gravity": [0.0, 0.3, 0.0], "drag": 0.3},
+                "size_over_life": [{"u": 0.0, "value": 0.35}, {"u": 1.0, "value": 1.0}],
+                "color_over_life": [{"u": 0.0, "value": [0.35, 0.35, 0.38, 0.0]}, {"u": 0.3, "value": [0.3, 0.3, 0.34, 0.35]}, {"u": 1.0, "value": [0.22, 0.22, 0.25, 0.0]}],
+                "output": {
+                    "texture": "smoke_puff",
+                    "blend": "alpha",
+                    "intensity": 1.0,
+                    "uv": {"scale": [1, 1], "offset": [0, 0], "rotation_degrees": 0, "scroll_per_second": [0, 0], "rotation_speed_degrees": 0, "address": "clamp"}
+                }
+            }
+        ],
+        "surfaces": []
+    }))
+    .unwrap();
+    effect.compile().unwrap();
+    Arc::new(AssetResourceSnapshot {
+        project: ids.generate(),
+        project_revision: cell_project::ProjectRevision::new(3),
+        root,
+        kind: scene_editor::effect_asset_kind(),
+        effects: BTreeMap::from([(root, Arc::new(effect))]),
+        models: Default::default(),
+        materials: Default::default(),
+        textures: Default::default(),
+        blocks: Default::default(),
+        current_versions: BTreeMap::from([(root.asset, root)]),
+        stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
+    })
+}
+
+#[test]
+fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
+    let context = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("GPU adapter");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image_id = ExternalImageId::new();
+
+    let mut preview = EffectPreview::default();
+    preview.guides = true;
+    preview.set_source(builtin_campfire_fixture()).unwrap();
+    let count = preview
+        .sample(TimeSample::from_ticks(0., 0).unwrap())
+        .unwrap();
+    assert!(count > 0, "periodic campfire must have particles at t=0");
+
+    const EDGE: u32 = 192;
+    let mut frames = 0usize;
+    crate::preview_resource_frame::settle(&context, images, |frame| {
+        frames += 1;
+        preview.encode(
+            frame,
+            image_id,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+        )?;
+        Ok(!preview.deferred && frame.images.get(image_id).is_some())
+    });
+
+    let warnings = preview
+        .gpu
+        .as_ref()
+        .expect("preview gpu initialized")
+        .effects
+        .resource_warnings();
+    assert!(
+        warnings.is_empty(),
+        "unexpected FX resource warnings: {warnings:?}"
+    );
+    assert!(
+        frames <= 16,
+        "builtin campfire should settle quickly, took {frames} frames"
+    );
+
+    let target = images.get(image_id).expect("rendered target image").clone();
+    let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("campfire-readback"),
+        size: u64::from(EDGE * EDGE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = context.device().create_command_encoder(&Default::default());
+    let pins = context.device_resources().new_frame().unwrap();
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: target.texture(),
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(EDGE * 4),
+                rows_per_image: Some(EDGE),
+            },
+        },
+        wgpu::Extent3d {
+            width: EDGE,
+            height: EDGE,
+            depth_or_array_layers: 1,
+        },
+    );
+    context
+        .device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            sender.send(result).unwrap();
+        });
+    context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(15)),
+        })
+        .unwrap();
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(15))
+        .unwrap()
+        .unwrap();
+    let pixels = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("mapped readback")
+        .to_vec();
+    buffer.unmap();
+
+    let bright_warm_pixels = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] > 140 && p[0] > p[2].saturating_add(40))
+        .count();
+    assert!(
+        bright_warm_pixels > 50,
+        "expected visible campfire flame pixels, got only {bright_warm_pixels}"
+    );
+    assert!(
+        pollster::block_on(scope.pop()).is_none(),
+        "wgpu validation error during campfire particle rendering"
+    );
+}

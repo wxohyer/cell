@@ -1181,7 +1181,10 @@ fn root_exposes_content_properties_without_incoming_slot() {
     views.set_selection(Some(root));
     let rows = inspector_fields(&views.state.borrow());
     let labels: Vec<_> = rows.iter().map(|(label, _)| label.as_str()).collect();
-    assert_eq!(labels, ["名称", "文本", "可见", "离屏表面"]);
+    assert_eq!(
+        labels,
+        ["名称", "文本", "可见", "控件配置与外观", "内容边距", "离屏表面"]
+    );
     assert_eq!(
         property_edit("可见", "false"),
         Some(("visible".into(), cell_semantics::SemanticValue::Bool(false)))

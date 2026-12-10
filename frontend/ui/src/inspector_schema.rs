@@ -155,11 +155,21 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
         .into_iter()
         .filter_map(|key| self.field(key, values))
         .collect();
-        let attrs = attribute_definitions()
-            .iter()
-            .filter(|definition| definition.key != WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE)
-            .filter_map(|definition| self.attribute(definition, values))
-            .collect::<Vec<_>>();
+        let attrs = self
+            .document
+            .nodes
+            .get(&self.selected)
+            .map(|node| {
+                ui_editor::property_discovery::allowed_property_specs(self.registry, &node.tag)
+                    .into_iter()
+                    .filter(|spec| {
+                        spec.key != WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE
+                            && !is_basic_container_attribute(&node.tag, &spec.key)
+                    })
+                    .filter_map(|spec| self.attribute(&spec, values))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         if !attrs.is_empty() {
             rows.push(field(
                 "attribute.section",
@@ -205,10 +215,13 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             return Some(field(key, "控件配置与外观", "", Editor::Heading));
         }
         if let Some(attribute) = key.strip_prefix("attribute.") {
-            return attribute_definitions()
-                .iter()
-                .filter(|definition| definition.key == attribute)
-                .find_map(|definition| self.attribute(definition, values));
+            if is_basic_container_attribute(&node.tag, attribute) {
+                return None;
+            }
+            return ui_editor::property_discovery::allowed_property_specs(self.registry, &node.tag)
+                .into_iter()
+                .find(|spec| spec.key == attribute)
+                .and_then(|spec| self.attribute(&spec, values));
         }
         if key.starts_with("slot.") || key.starts_with("anchor.") {
             let slot = (self.slot)(self.selected)?;
@@ -469,477 +482,225 @@ fn anchor_preset_name(slot: StoredSlot) -> &'static str {
     }
 }
 
-/// 可开放属性的静态展示白名单，描述适用标签、选项与默认提示；真实校验仍使用控件注册表。
-struct AttributeDefinition {
-    key: &'static str,
-    label: &'static str,
-    tags: &'static [&'static str],
-    choices: &'static [(&'static str, &'static str)],
-    default: &'static str,
-    text: bool,
+fn is_basic_container_attribute(tag: &str, key: &str) -> bool {
+    (matches!(tag, "GridPanel" | "UniformGridPanel") && key == "cell-size")
+        || (tag == "UniformGridPanel" && key == "columns")
 }
 
-fn attribute_definitions() -> &'static [AttributeDefinition] {
-    static DEFINITIONS: std::sync::OnceLock<Vec<AttributeDefinition>> = std::sync::OnceLock::new();
-    DEFINITIONS.get_or_init(build_attribute_definitions)
+fn attribute_label<'a>(tag: &str, key: &'a str) -> &'a str {
+    match (tag, key) {
+        (_, WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE) => "离屏表面",
+        ("Visibility", "state") => "可见状态",
+        ("SizeBox", "width") => "宽度",
+        ("SizeBox", "height") => "高度",
+        ("SizeBox", "min-width") => "最小宽度",
+        ("SizeBox", "min-height") => "最小高度",
+        ("SizeBox", "max-width") => "最大宽度",
+        ("SizeBox", "max-height") => "最大高度",
+        ("Plot", "x-min") => "X 最小值",
+        ("Plot", "x-max") => "X 最大值",
+        ("Plot", "y-min") => "Y 最小值",
+        ("Plot", "y-max") => "Y 最大值",
+        ("Plot", "pan-axes") => "平移轴",
+        ("Plot", "zoom-axes") => "缩放轴",
+        ("Plot", "tick-placement") => "刻度位置",
+        ("Plot", "equal-units") => "等比例坐标",
+        ("MathFormula", "math-style") => "数学样式",
+        ("MathFormula", "formula-align") => "公式对齐",
+        ("MathFormula", "semantics-label") => "无障碍说明",
+        ("Button", "enabled") => "启用",
+        ("Button", "type") => "按钮类型",
+        ("Button", "icon-ref") => "图标",
+        ("Switch", "size") => "开关尺寸",
+        ("Switch", "checked") => "开启",
+        ("Switch", "loading") => "加载中",
+        ("Switch", "checked-text") => "开启文字",
+        ("Switch", "unchecked-text") => "关闭文字",
+        ("Switch", "checked-icon") => "开启图标",
+        ("Switch", "unchecked-icon") => "关闭图标",
+        ("Switch", "semantics-label") => "辅助功能名称",
+        ("Switch", "font-size") => "开关字号",
+        ("Switch", "color") => "开关文字颜色",
+        ("Switch", "on-color") => "开启背景",
+        ("Switch", "off-color") => "关闭背景",
+        ("Switch", "knob-color") => "关闭滑块颜色",
+        ("Switch", "knob-on-color") => "开启滑块颜色",
+        ("Switch", "knob-size") => "滑块尺寸",
+        ("Switch", "knob-margin") => "滑块留边",
+        ("Switch", "content-margin") => "内容留边",
+        ("Switch", "content-gap") => "图文间距",
+        ("Switch", "icon-size") => "图标尺寸",
+        ("Switch", "disabled-opacity") => "禁用透明度",
+        ("Switch", "focus-ring-color") => "聚焦环颜色",
+        ("Switch", "focus-ring-width") => "聚焦环宽度",
+        ("Switch", "focus-ring-gap") => "聚焦环留边",
+        ("TimePicker", "size") => "时间框尺寸",
+        ("TimePicker", "variant") => "时间框形态",
+        ("TimePicker", "status") => "时间框状态",
+        ("TimePicker", "placement") => "面板方位",
+        ("TimePicker", "use-12-hours") => "十二小时制",
+        ("TimePicker", "allow-clear") => "允许清除",
+        ("TimePicker", "show-now") => "显示此刻",
+        ("TimePicker", "need-confirm") => "需要确认",
+        ("TimePicker", "open") => "展开面板",
+        ("TimePicker", "input-read-only") => "只读时间输入",
+        ("TimePicker", "change-on-scroll") => "滚动选择",
+        ("TimePicker", "hide-disabled-options") => "隐藏禁用项",
+        ("TimePicker", "value") => "时间值",
+        ("TimePicker", "format") => "显示格式",
+        ("TimePicker", "hour-step") => "小时步长",
+        ("TimePicker", "minute-step") => "分钟步长",
+        ("TimePicker", "second-step") => "秒钟步长",
+        ("TimePicker", "disabled-hours") => "禁用小时",
+        ("TimePicker", "disabled-minutes") => "禁用分钟",
+        ("TimePicker", "disabled-seconds") => "禁用秒钟",
+        ("TimePicker", "prefix") => "前缀文字",
+        ("BorderBeam", "enabled") => "启用流光",
+        ("BorderBeam", "hover-only") => "仅悬停显示",
+        ("BorderBeam", "count") => "流光数量",
+        ("BorderBeam", "duration") => "循环周期(秒)",
+        ("BorderBeam", "size") => "流光长度",
+        ("BorderBeam", "line-width") => "线条宽度",
+        ("BorderBeam", "outset") => "外扩距离",
+        ("BorderBeam", "border-radius") => "圆角半径",
+        ("BorderBeam", "color") => "流光颜色",
+        ("BorderBeam", "color-gradient") => "流光渐变",
+        ("ProgressBar", "type") => "进度类型",
+        ("ProgressBar", "status") => "进度状态",
+        ("ProgressBar", "size") => "进度尺寸",
+        ("ProgressBar", "value") => "当前值",
+        ("ProgressBar", "min") => "最小值",
+        ("ProgressBar", "max") => "最大值",
+        ("ProgressBar", "show-info") => "显示信息",
+        ("ProgressBar", "show-value") => "显示数值",
+        ("ProgressBar", "info-text") => "自定义信息",
+        ("ProgressBar", "info-placement") => "信息位置",
+        ("ProgressBar", "info-align") => "信息对齐",
+        ("ProgressBar", "stroke-width") => "线条粗细",
+        ("ProgressBar", "stroke-linecap") => "线帽样式",
+        ("ProgressBar", "stroke-color") => "进度颜色",
+        ("ProgressBar", "stroke-colors") => "分段颜色",
+        ("ProgressBar", "stroke-gradient") => "进度渐变",
+        ("ProgressBar", "trail-color") => "轨道颜色",
+        ("ProgressBar", "success-percent") => "成功进度",
+        ("ProgressBar", "success-color") => "成功颜色",
+        ("ProgressBar", "steps") => "分段数",
+        ("ProgressBar", "step-gap") => "分段间距",
+        ("ProgressBar", "gap-degree") => "缺口角度",
+        ("ProgressBar", "gap-placement" | "gap-position") => "缺口方向",
+        ("ProgressBar", "animate") => "动画",
+        (_, "placeholder") => "占位文字",
+        (_, "password") => "密码遮罩",
+        (_, "disabled") => "禁用",
+        (_, "read-only") => "只读",
+        (_, "submit-on-blur") => "失焦提交",
+        (_, "error") => "静态提示",
+        (_, "multiline") => "多行输入",
+        (_, "allow-clear") => "允许清除",
+        (_, "show-count") => "显示计数",
+        (_, "count-mode") => "计数模式",
+        (_, "count-max") => "计数上限",
+        (_, "max-length") => "最大长度",
+        (_, "password-reveal") => "密码显隐按钮",
+        (_, "password-visible") => "明文显示",
+        (_, "prefix-icon") => "前缀图标",
+        (_, "suffix-icon") => "后缀图标",
+        (_, "size") => "尺寸",
+        (_, "variant") => "形态",
+        (_, "status") => "状态",
+        (_, "font-weight") => "字重",
+        (_, "text-align") => "文本对齐",
+        (_, "font-size") => "字号",
+        (_, "font-family") => "字体族",
+        (_, "color") => "文字颜色",
+        (_, "background") => "背景",
+        (_, "border-color") => "边框颜色",
+        (_, "border-width") => "边框厚度",
+        (_, "corner-radius") => "圆角",
+        (_, "padding") => "内容边距",
+        (_, "spacing") => "子项间距",
+        (_, "gap") => "子项间距",
+        (_, "row-spacing") => "行间距",
+        (_, "column-spacing") => "列间距",
+        (_, "hover-background") => "悬停背景",
+        (_, "hover-color") => "悬停文字",
+        (_, "focus-background") => "聚焦背景",
+        (_, "pressed-background") => "按下背景",
+        (_, "focus-border-color") => "聚焦边框",
+        (_, "placeholder-color") => "占位颜色",
+        (_, "background-hover") => "悬停背景",
+        (_, "background-focus") => "聚焦背景",
+        (_, "background-disabled") => "禁用背景",
+        (_, "background-read-only") => "只读背景",
+        (_, "border-disabled") => "禁用边框",
+        (_, "text-disabled") => "禁用文字",
+        (_, "text-read-only") => "只读文字",
+        (_, "shadow-color") => "阴影颜色",
+        (_, "shadow-offset") => "阴影偏移",
+        (_, "shadow-blur") => "阴影模糊",
+        (_, "shadow-spread") => "阴影扩散",
+        _ => key,
+    }
 }
 
-fn build_attribute_definitions() -> Vec<AttributeDefinition> {
-    let mut definitions = vec![
-        AttributeDefinition {
-            key: WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
-            label: "离屏表面",
-            tags: &[],
-            choices: &[("direct", "关闭"), ("cached", "开启")],
-            default: "direct",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "x-min",
-            label: "X 最小值",
-            tags: &["Plot"],
-            choices: &[],
-            default: "-10",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "x-max",
-            label: "X 最大值",
-            tags: &["Plot"],
-            choices: &[],
-            default: "10",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "y-min",
-            label: "Y 最小值",
-            tags: &["Plot"],
-            choices: &[],
-            default: "-6",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "y-max",
-            label: "Y 最大值",
-            tags: &["Plot"],
-            choices: &[],
-            default: "6",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "pan-axes",
-            label: "平移轴",
-            tags: &["Plot"],
-            choices: &[
-                ("both", "双轴"),
-                ("x", "仅 X"),
-                ("y", "仅 Y"),
-                ("none", "锁定"),
-            ],
-            default: "both",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "zoom-axes",
-            label: "缩放轴",
-            tags: &["Plot"],
-            choices: &[
-                ("both", "双轴"),
-                ("x", "仅 X"),
-                ("y", "仅 Y"),
-                ("none", "锁定"),
-            ],
-            default: "both",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "tick-placement",
-            label: "刻度位置",
-            tags: &["Plot"],
-            choices: &[("frame", "Plot 边框"), ("axes", "坐标轴")],
-            default: "frame",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "equal-units",
-            label: "等比例坐标",
-            tags: &["Plot"],
-            choices: &[("false", "独立刻度"), ("true", "等比例")],
-            default: "false",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "math-style",
-            label: "数学样式",
-            tags: &["MathFormula"],
-            choices: &[("display", "展示"), ("text", "紧凑")],
-            default: "display",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "formula-align",
-            label: "公式对齐",
-            tags: &["MathFormula"],
-            choices: &[("start", "起始"), ("center", "居中"), ("end", "末尾")],
-            default: "start",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "semantics-label",
-            label: "无障碍说明",
-            tags: &["MathFormula"],
-            choices: &[],
-            default: "",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "placeholder",
-            label: "占位文字",
-            tags: &["TextInput", "TimePicker"],
-            choices: &[],
-            default: "",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "password",
-            label: "密码遮罩",
-            tags: &["TextInput"],
-            choices: &[("false", "否"), ("true", "是")],
-            default: "false",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "disabled",
-            label: "禁用",
-            tags: &["TextInput", "TimePicker"],
-            choices: &[("false", "否"), ("true", "是")],
-            default: "false",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "read-only",
-            label: "只读",
-            tags: &["TextInput"],
-            choices: &[("false", "否"), ("true", "是")],
-            default: "false",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "submit-on-blur",
-            label: "失焦提交",
-            tags: &["TextInput"],
-            choices: &[("false", "否"), ("true", "是")],
-            default: "false",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "error",
-            label: "静态提示",
-            tags: &["TextInput"],
-            choices: &[],
-            default: "",
-            text: true,
-        },
-        AttributeDefinition {
-            key: "enabled",
-            label: "启用",
-            tags: &["Button"],
-            choices: &[("false", "否"), ("true", "是")],
-            default: "true",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "type",
-            label: "按钮类型",
-            tags: &["Button"],
-            choices: &[("primary", "主要"), ("secondary", "次要"), ("text", "文本")],
-            default: "secondary",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "font-weight",
-            label: "字重",
-            tags: &["Label", "Button", "TextInput"],
-            choices: &[("400", "常规"), ("600", "半粗")],
-            default: "400",
-            text: false,
-        },
-        AttributeDefinition {
-            key: "text-align",
-            label: "文本对齐",
-            tags: &["Label"],
-            choices: &[("left", "左"), ("center", "中"), ("right", "右")],
-            default: "left",
-            text: false,
-        },
-    ];
-    definitions.push(AttributeDefinition {
-        key: "size",
-        label: "开关尺寸",
-        tags: &["Switch"],
-        choices: &[("medium", "默认 44×22"), ("small", "小 28×16")],
-        default: "medium",
-        text: false,
-    });
-    for (key, label) in [
-        ("checked", "开启"),
-        ("disabled", "禁用"),
-        ("read-only", "只读"),
-        ("loading", "加载中"),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["Switch"],
-            choices: &[("false", "否"), ("true", "是")],
-            default: "false",
-            text: false,
-        });
+fn choice_label(tag: &str, key: &str, value: &str) -> String {
+    match (tag, key, value) {
+        (_, WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE, "direct") => "关闭",
+        (_, WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE, "cached") => "开启",
+        ("Visibility", "state", "visible") => "可见",
+        ("Visibility", "state", "hidden") => "隐藏（占位）",
+        ("Visibility", "state", "collapsed") => "折叠（不占位）",
+        ("Plot", "pan-axes" | "zoom-axes", "both") => "双轴",
+        ("Plot", "pan-axes" | "zoom-axes", "x") => "仅 X",
+        ("Plot", "pan-axes" | "zoom-axes", "y") => "仅 Y",
+        ("Plot", "pan-axes" | "zoom-axes", "none") => "锁定",
+        ("Plot", "tick-placement", "frame") => "Plot 边框",
+        ("Plot", "tick-placement", "axes") => "坐标轴",
+        ("Plot", "equal-units", "false") => "独立刻度",
+        ("Plot", "equal-units", "true") => "等比例",
+        ("MathFormula", "math-style", "display") => "展示",
+        ("MathFormula", "math-style", "text") => "紧凑",
+        ("MathFormula", "formula-align", "start") => "起始",
+        ("MathFormula", "formula-align", "center") => "居中",
+        ("MathFormula", "formula-align", "end") => "末尾",
+        ("Button", "type", "primary") => "主要",
+        ("Button", "type", "secondary") => "次要",
+        ("Button", "type", "text") => "文本",
+        (_, "font-weight", "regular") => "常规",
+        (_, "font-weight", "semibold") => "半粗",
+        (_, "text-align", "left") => "左",
+        (_, "text-align", "center") => "中",
+        (_, "text-align", "right") => "右",
+        ("Switch", "size", "medium") => "默认 44×22",
+        ("Switch", "size", "default") => "默认",
+        ("Switch", "size", "small") => "小 28×16",
+        ("TimePicker" | "TextInput", "size", "small") => "小 24",
+        ("TimePicker" | "TextInput", "size", "medium" | "middle") => "中 32",
+        ("TimePicker" | "TextInput", "size", "large") => "大 40",
+        ("TimePicker" | "TextInput", "variant", "outlined") => "描边",
+        ("TimePicker" | "TextInput", "variant", "filled") => "填充",
+        ("TimePicker" | "TextInput", "variant", "borderless") => "无边框",
+        ("TimePicker" | "TextInput", "variant", "underlined") => "下划线",
+        ("TimePicker" | "TextInput", "status", "none") => "正常",
+        ("TimePicker" | "TextInput", "status", "error") => "错误",
+        ("TimePicker" | "TextInput", "status", "warning") => "警告",
+        ("TimePicker", "placement", "bottom-left") => "左下",
+        ("TimePicker", "placement", "bottom-right") => "右下",
+        ("TimePicker", "placement", "top-left") => "左上",
+        ("TimePicker", "placement", "top-right") => "右上",
+        ("ProgressBar", "type", "line") => "条形",
+        ("ProgressBar", "type", "circle") => "环形",
+        ("ProgressBar", "type", "dashboard") => "仪表盘",
+        ("ProgressBar", "status", "auto") => "自动",
+        ("ProgressBar", "status", "normal") => "正常",
+        ("ProgressBar", "status", "active") => "进行中",
+        ("ProgressBar", "status", "exception") => "异常",
+        ("ProgressBar", "status", "success") => "成功",
+        (_, _, "false") => "否",
+        (_, _, "true") => "是",
+        _ => value,
     }
-    for (key, label) in [
-        ("checked-text", "开启文字"),
-        ("unchecked-text", "关闭文字"),
-        ("checked-icon", "开启图标"),
-        ("unchecked-icon", "关闭图标"),
-        ("semantics-label", "辅助功能名称"),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["Switch"],
-            choices: &[],
-            default: "",
-            text: true,
-        });
-    }
-    for (key, label) in [
-        ("font-size", "开关字号"),
-        ("color", "开关文字颜色"),
-        ("on-color", "开启背景"),
-        ("off-color", "关闭背景"),
-        ("knob-color", "关闭滑块颜色"),
-        ("knob-on-color", "开启滑块颜色"),
-        ("knob-size", "滑块尺寸"),
-        ("knob-margin", "滑块留边"),
-        ("content-margin", "内容留边"),
-        ("content-gap", "图文间距"),
-        ("icon-size", "图标尺寸"),
-        ("disabled-opacity", "禁用透明度"),
-        ("border-color", "边框颜色"),
-        ("border-width", "边框厚度"),
-        ("corner-radius", "圆角"),
-        ("focus-ring-color", "聚焦环颜色"),
-        ("focus-ring-width", "聚焦环宽度"),
-        ("focus-ring-gap", "聚焦环留边"),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["Switch"],
-            choices: &[],
-            default: "",
-            text: false,
-        });
-    }
-    for (key, label, choices, default) in [
-        (
-            "size",
-            "时间框尺寸",
-            &[("small", "小 24"), ("medium", "中 32"), ("large", "大 40")][..],
-            "medium",
-        ),
-        (
-            "variant",
-            "时间框形态",
-            &[
-                ("outlined", "描边"),
-                ("filled", "填充"),
-                ("borderless", "无边框"),
-                ("underlined", "下划线"),
-            ][..],
-            "outlined",
-        ),
-        (
-            "status",
-            "时间框状态",
-            &[("none", "正常"), ("error", "错误"), ("warning", "警告")][..],
-            "none",
-        ),
-        (
-            "placement",
-            "面板方位",
-            &[
-                ("bottom-left", "左下"),
-                ("bottom-right", "右下"),
-                ("top-left", "左上"),
-                ("top-right", "右上"),
-            ][..],
-            "bottom-left",
-        ),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["TimePicker"],
-            choices,
-            default,
-            text: false,
-        });
-    }
-    for (key, label, default) in [
-        ("use-12-hours", "十二小时制", "false"),
-        ("allow-clear", "允许清除", "true"),
-        ("show-now", "显示此刻", "true"),
-        ("need-confirm", "需要确认", "true"),
-        ("open", "展开面板", "false"),
-        ("input-read-only", "只读时间输入", "false"),
-        ("change-on-scroll", "滚动选择", "false"),
-        ("hide-disabled-options", "隐藏禁用项", "false"),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["TimePicker"],
-            choices: &[("false", "否"), ("true", "是")],
-            default,
-            text: false,
-        });
-    }
-    for (key, label, default) in [
-        ("value", "时间值", ""),
-        ("format", "显示格式", "HH:mm:ss"),
-        ("hour-step", "小时步长", "1"),
-        ("minute-step", "分钟步长", "1"),
-        ("second-step", "秒钟步长", "1"),
-        ("disabled-hours", "禁用小时", ""),
-        ("disabled-minutes", "禁用分钟", ""),
-        ("disabled-seconds", "禁用秒钟", ""),
-        ("prefix", "前缀文字", ""),
-        ("prefix-icon", "前缀图标", ""),
-        ("suffix-icon", "后缀图标", ""),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["TimePicker"],
-            choices: &[],
-            default,
-            text: true,
-        });
-    }
-    for (key, label, tags) in [
-        (
-            "font-size",
-            "字号",
-            &["Label", "Button", "TextInput", "TimePicker", "MathFormula"][..],
-        ),
-        ("font-family", "字体族", &["Label", "MathFormula"][..]),
-        (
-            "color",
-            "文字颜色",
-            &["Label", "Button", "TextInput", "TimePicker", "MathFormula"][..],
-        ),
-        (
-            "background",
-            "背景",
-            &[
-                "Label",
-                "Button",
-                "TextInput",
-                "TimePicker",
-                "Frame",
-                "ScrollView",
-            ][..],
-        ),
-        (
-            "border-color",
-            "边框颜色",
-            &["Label", "Button", "TextInput", "TimePicker", "Frame"][..],
-        ),
-        (
-            "border-width",
-            "边框厚度",
-            &["Label", "Button", "TextInput", "TimePicker", "Frame"][..],
-        ),
-        (
-            "corner-radius",
-            "圆角",
-            &["Button", "TextInput", "TimePicker", "Frame"][..],
-        ),
-        (
-            "padding",
-            "内容边距",
-            &["Label", "Button", "TextInput", "TimePicker", "Frame"][..],
-        ),
-        ("hover-background", "悬停背景", &["Button"][..]),
-        ("hover-color", "悬停文字", &["Button"][..]),
-        ("focus-background", "聚焦背景", &["Button"][..]),
-        ("pressed-background", "按下背景", &["Button"][..]),
-        (
-            "focus-border-color",
-            "聚焦边框",
-            &["TextInput", "TimePicker"][..],
-        ),
-        (
-            "placeholder-color",
-            "占位颜色",
-            &["TextInput", "TimePicker"][..],
-        ),
-        ("background-hover", "悬停背景", &["TextInput"][..]),
-        ("background-focus", "聚焦背景", &["TextInput"][..]),
-        ("background-disabled", "禁用背景", &["TextInput"][..]),
-        ("background-read-only", "只读背景", &["TextInput"][..]),
-        ("border-disabled", "禁用边框", &["TextInput"][..]),
-        ("text-disabled", "禁用文字", &["TextInput"][..]),
-        ("text-read-only", "只读文字", &["TextInput"][..]),
-        ("shadow-color", "阴影颜色", &["Frame"][..]),
-        ("shadow-offset", "阴影偏移", &["Frame"][..]),
-        ("shadow-blur", "阴影模糊", &["Frame"][..]),
-        ("shadow-spread", "阴影扩散", &["Frame"][..]),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags,
-            choices: &[],
-            default: "",
-            text: false,
-        });
-    }
-    for (key, label, choices, default, text) in [
-        (
-            "enabled",
-            "启用流光",
-            &[("false", "否"), ("true", "是")][..],
-            "true",
-            false,
-        ),
-        (
-            "hover-only",
-            "仅悬停显示",
-            &[("false", "否"), ("true", "是")][..],
-            "false",
-            false,
-        ),
-        ("count", "流光数量", &[][..], "1", false),
-        ("duration", "循环周期(秒)", &[][..], "6", false),
-        ("size", "流光长度", &[][..], "100", false),
-        ("line-width", "线条宽度", &[][..], "2", false),
-        ("outset", "外扩距离", &[][..], "inherit", false),
-        ("border-radius", "圆角半径", &[][..], "inherit", false),
-        ("color", "流光颜色", &[][..], "", false),
-        ("color-gradient", "流光渐变", &[][..], "", true),
-    ] {
-        definitions.push(AttributeDefinition {
-            key,
-            label,
-            tags: &["BorderBeam"],
-            choices,
-            default,
-            text,
-        });
-    }
-    definitions
+    .to_owned()
 }
 
 impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
@@ -947,29 +708,36 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
 {
     fn attribute(
         &self,
-        definition: &AttributeDefinition,
+        spec: &ui_editor::property_discovery::AuthorPropertySpec,
         project_value: bool,
     ) -> Option<UiInspectorFieldSpec> {
         use UiInspectorEditorKind as Editor;
         use UiInspectorValueSource as Source;
+        let selected_tag = self.document.nodes.get(&self.selected)?.tag.as_str();
         let mut values = Vec::new();
         let mut styles = None;
         for id in self.targets() {
             let node = self.document.nodes.get(id)?;
-            if !definition.supports(self.registry, &node.tag) {
+            if is_basic_container_attribute(&node.tag, &spec.key)
+                || !ui_editor::property_discovery::property_is_allowed(
+                    self.registry,
+                    &node.tag,
+                    &spec.key,
+                )
+            {
                 return None;
             }
             if !project_value {
                 continue;
             }
-            let own = node.attributes.get(definition.key);
+            let own = node.attributes.get(&spec.key);
             let (value, source) = if let Some(value) = own {
                 (
                     value.clone(),
                     if matches!(
                         eui::declarative::StyleSource::parse(value),
                         eui::declarative::StyleSource::ThemeToken(_)
-                    ) && !definition.text
+                    ) && !spec.literal_text
                     {
                         Source::Token
                     } else {
@@ -980,7 +748,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 let styled = self
                     .registry
                     .supported_style_field_names(&node.tag)
-                    .is_some_and(|mut fields| fields.any(|key| key == definition.key));
+                    .is_some_and(|mut fields| fields.any(|key| key == spec.key));
                 let css = styled
                     .then(|| {
                         let sheet = self.stylesheet.or_else(|| {
@@ -1001,7 +769,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                                 text: node.text.clone(),
                             })
                             .ok()
-                            .map(|style| style.source(definition.key))
+                            .map(|style| style.source(&spec.key))
                     })
                     .flatten();
                 match css {
@@ -1011,18 +779,18 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                     Some(eui::declarative::StyleSource::ThemeToken(key)) => {
                         (format!("token({key})"), Source::CssToken)
                     }
-                    _ => (definition.default.into(), Source::Default),
+                    _ => (spec.default.into(), Source::Default),
                 }
             };
             values.push((value, source, own.is_some()));
         }
         let mut row = field(
-            format!("attribute.{}", definition.key),
-            definition.label,
+            format!("attribute.{}", spec.key),
+            attribute_label(selected_tag, &spec.key),
             "",
-            if is_color_attribute(definition.key) {
+            if is_color_attribute(&spec.key) {
                 Editor::Color
-            } else if definition.choices.is_empty() {
+            } else if spec.choices.is_empty() {
                 Editor::Text
             } else {
                 Editor::Choice
@@ -1048,58 +816,23 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
         row.attribute = Some(UiInspectorAttribute {
             source,
             resettable: values.iter().any(|value| value.2),
-            choices: definition
+            choices: spec
                 .choices
                 .iter()
-                .map(|(value, label)| ((*value).into(), (*label).into()))
+                .map(|&value| (value.to_owned(), choice_label(selected_tag, &spec.key, value)))
                 .collect(),
-            literal_text: definition.text,
+            literal_text: spec.literal_text,
         });
         Some(row)
     }
 }
 
 pub(super) fn is_color_attribute(key: &str) -> bool {
-    if key == "color-gradient" {
-        return false;
-    }
-    key.contains("color")
-        || matches!(
-            key,
-            "background"
-                | "hover-background"
-                | "focus-background"
-                | "pressed-background"
-                | "background-hover"
-                | "background-focus"
-                | "background-disabled"
-                | "background-read-only"
-                | "border-disabled"
-                | "text-disabled"
-                | "text-read-only"
-        )
-}
-
-impl AttributeDefinition {
-    fn supports(&self, registry: &eui::WidgetFactoryRegistry, tag: &str) -> bool {
-        let Some(descriptor) = registry.descriptor_ref(tag) else {
-            return false;
-        };
-        if self.key == WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE {
-            return descriptor.supports_render_surface();
-        }
-        self.tags.contains(&tag)
-            && (descriptor.properties.iter().any(|value| value == self.key)
-                || registry
-                    .supported_style_field_names(tag)
-                    .is_some_and(|mut fields| fields.any(|value| value == self.key)))
-    }
+    ui_editor::property_discovery::is_color_property(key)
 }
 
 pub fn attribute_is_supported(registry: &eui::WidgetFactoryRegistry, tag: &str, key: &str) -> bool {
-    attribute_definitions()
-        .iter()
-        .any(|definition| definition.key == key && definition.supports(registry, tag))
+    ui_editor::property_discovery::property_is_allowed(registry, tag, key)
 }
 
 #[cfg(test)]
@@ -1392,5 +1125,59 @@ mod tests {
                 .value,
             "5"
         );
+    }
+
+    #[test]
+    fn inspector_schema_stays_in_sync_with_property_discovery_single_source() {
+        let registry = ui_editor::layout_document::author_registry();
+        // font-weight uses canonical property_discovery values ("regular", "semibold")
+        let label_doc = LayoutDocument::new("Label", UiLayoutNode::new("Label"));
+        let label_rows = project_inspector_fields(&label_doc, Some(label_doc.root), &[], true);
+        let fw = label_rows
+            .iter()
+            .find(|row| row.key == "attribute.font-weight")
+            .expect("Label must expose attribute.font-weight");
+        let fw_choices: Vec<&str> = fw
+            .attribute
+            .as_ref()
+            .unwrap()
+            .choices
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(
+            fw_choices,
+            ui_editor::property_discovery::property_choices("Label", "font-weight").unwrap()
+        );
+
+        // Newly registered / previously omitted widget attributes are projected automatically
+        for (tag, key) in [
+            ("Visibility", "state"),
+            ("SizeBox", "width"),
+            ("SizeBox", "min-width"),
+            ("Button", "icon-ref"),
+            ("ProgressBar", "value"),
+            ("VBox", "spacing"),
+        ] {
+            assert!(
+                attribute_is_supported(&registry, tag, key),
+                "{tag}.{key} should be supported"
+            );
+            let doc = LayoutDocument::new(tag, UiLayoutNode::new(tag));
+            let rows = project_inspector_fields(&doc, Some(doc.root), &[], true);
+            assert!(
+                rows.iter().any(|row| row.key == format!("attribute.{key}")),
+                "{tag} inspector missing attribute.{key}"
+            );
+        }
+
+        // Color classification delegates directly to property_discovery
+        for key in ["color", "background", "color-gradient", "stroke-colors", "font-size"] {
+            assert_eq!(
+                is_color_attribute(key),
+                ui_editor::property_discovery::is_color_property(key),
+                "color parity mismatch for {key}"
+            );
+        }
     }
 }

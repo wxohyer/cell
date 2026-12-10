@@ -62,11 +62,9 @@ impl UiWidgetInspector {
                 != Some(state)
             {
                 ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Visibility>()
-                        .unwrap()
-                        .set_visibility(state);
+                    if let Some(vis) = widget.as_any_mut().downcast_mut::<eui::Visibility>() {
+                        vis.set_visibility(state);
+                    }
                 });
             }
         }
@@ -81,15 +79,13 @@ impl UiWidgetInspector {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |widget| {
-                    let picker = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ColorPicker>()
-                        .unwrap();
-                    let _ = picker.cancel_edit();
-                    picker.set_value(value);
-                    picker.retire_edit_candidate();
-                    if close {
-                        picker.set_open(false);
+                    if let Some(picker) = widget.as_any_mut().downcast_mut::<eui::ColorPicker>() {
+                        let _ = picker.cancel_edit();
+                        picker.set_value(value);
+                        picker.retire_edit_candidate();
+                        if close {
+                            picker.set_open(false);
+                        }
                     }
                 });
         }
@@ -187,8 +183,12 @@ impl UiWidgetInspector {
                 ui.runtime()
                     .scene()
                     .with_widget(id, |widget| {
-                        let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
-                        picker.is_popup_visible() || picker.has_unconfirmed_edit()
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::ColorPicker>()
+                            .is_some_and(|picker| {
+                                picker.is_popup_visible() || picker.has_unconfirmed_edit()
+                            })
                     })
                     .unwrap_or(false)
             });
@@ -208,18 +208,15 @@ impl UiWidgetInspector {
         let Some(draft) = self.color_draft.take() else {
             return;
         };
-        let snapshot = views.inspector_frame();
         let current = self.current.contains(&draft.key);
-        let invalid = !current
-            || snapshot
-                .as_ref()
-                .is_none_or(|snapshot| !snapshot.editable && !snapshot.busy);
-        if invalid {
+        let Some(snapshot) = views
+            .inspector_frame()
+            .filter(|snapshot| current && (snapshot.editable || snapshot.busy))
+        else {
             self.restore_color_picker(ui, &draft.key, true);
             self.take_draft_lease(&draft.key);
             return;
-        }
-        let snapshot = snapshot.unwrap();
+        };
         if snapshot.revision != draft.lease.revision {
             // 接受后的新版本成为下一次明确手势的基线；不关闭同目标的原生弹层。
             // 外部修改也会退休当前候选，但绝不按新版本重发旧请求。
@@ -351,12 +348,7 @@ impl UiWidgetInspector {
                 return ColorAction::Handled;
             }
             UiActionKind::Closed | UiActionKind::EditCancelled => {
-                if self
-                    .color_draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.key == *key)
-                {
-                    let draft = self.color_draft.take().unwrap();
+                if let Some(draft) = self.color_draft.take_if(|draft| draft.key == *key) {
                     self.take_draft_lease(key);
                     if !draft.dispatching {
                         self.restore_color_picker(ui, key, action.kind == UiActionKind::Closed);

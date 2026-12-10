@@ -1,6 +1,8 @@
 //! UI 作者视图投影；作品事务通过宿主的统一 Project Command 路径执行。
 use eui::{WidgetExt, WidgetSurface};
-use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
+use ui_editor::layout_document::EuiSlotExt;
+#[cfg(test)]
+use ui_editor::layout_document::IntoStoredSlot;
 mod inspector_projection;
 #[cfg(test)]
 mod plot_binding_tests;
@@ -876,6 +878,8 @@ struct AuthorView {
 
 mod canvas_events;
 mod canvas_geometry;
+mod canvas_inline_edit;
+mod canvas_menus;
 mod canvas_overlays;
 mod command_lowering;
 mod views_controls;
@@ -883,6 +887,7 @@ mod views_sync;
 mod widget_impl;
 
 use canvas_geometry::*;
+use canvas_inline_edit::*;
 use command_lowering::*;
 
 pub(crate) use canvas_geometry::author_widget_icon;

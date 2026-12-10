@@ -2,9 +2,9 @@
 use cell_icons::IconRef;
 use eui::{TreeNode, TreeNodeIcon};
 use math::Color32;
-#[allow(unused_imports)]
-use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::{UiNodeId, layout_document::LayoutDocument};
+#[cfg(test)]
+use ui_editor::layout_document::IntoStoredSlot;
 
 pub fn roots(document: &LayoutDocument) -> Vec<TreeNode> {
     fn icon(tag: &str) -> IconRef {

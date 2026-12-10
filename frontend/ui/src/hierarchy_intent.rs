@@ -1,8 +1,8 @@
 //! 根据不可变的 UI 作者布局文档规划层级拖放意图。
 use editor_ui_shared::hierarchy_intent::HierarchyPlacement;
-#[allow(unused_imports)]
-use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::{UiNodeId, layout_document::LayoutDocument};
+#[cfg(test)]
+use ui_editor::layout_document::IntoStoredSlot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// 层级移动计划；只描述目标位置，不直接修改作者文档。

@@ -470,6 +470,7 @@ impl EffectDocument {
                         self.clock = PlaybackGroup::new(duration).ok();
                         if let Some(c) = &mut self.clock {
                             c.looping = periodic;
+                            c.playing = true;
                         }
                         self.version = Some(snapshot.root);
                         self.error = None;

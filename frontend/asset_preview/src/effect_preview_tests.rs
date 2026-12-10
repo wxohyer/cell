@@ -323,11 +323,13 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
             {
                 "id": "flame_core",
                 "anchor": "origin",
+                "space": "anchor_local",
+                "window": [0, 240],
                 "transform": {"translation": [0, 0.05, 0], "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [1, 1, 1]},
-                "rate_per_second": 48.0,
+                "rate_per_second": 48,
                 "bursts": [],
                 "lifetime_ticks": [40, 72],
-                "motion": {"kind": "ballistic", "speed": [0.8, 1.5], "cone_degrees": 18.0, "gravity": [0.0, 0.6, 0.0], "drag": 0.4},
+                "motion": {"kind": "ballistic", "speed": [0.8, 1.5], "cone_degrees": 18.0, "acceleration": [0.0, 0.6, 0.0]},
                 "size_over_life": [{"u": 0.0, "value": 0.28}, {"u": 0.4, "value": 0.45}, {"u": 1.0, "value": 0.05}],
                 "color_over_life": [{"u": 0.0, "value": [1.0, 0.92, 0.65, 0.95]}, {"u": 0.5, "value": [1.0, 0.45, 0.08, 0.85]}, {"u": 1.0, "value": [0.8, 0.12, 0.02, 0.0]}],
                 "output": {
@@ -340,11 +342,13 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
             {
                 "id": "rising_sparks",
                 "anchor": "origin",
+                "space": "anchor_local",
+                "window": [0, 240],
                 "transform": {"translation": [0, 0.1, 0], "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [1, 1, 1]},
-                "rate_per_second": 24.0,
+                "rate_per_second": 24,
                 "bursts": [],
                 "lifetime_ticks": [60, 120],
-                "motion": {"kind": "ballistic", "speed": [1.4, 2.6], "cone_degrees": 28.0, "gravity": [0.0, 0.2, 0.0], "drag": 0.2},
+                "motion": {"kind": "ballistic", "speed": [1.4, 2.6], "cone_degrees": 28.0, "acceleration": [0.0, 0.2, 0.0]},
                 "size_over_life": [{"u": 0.0, "value": 0.07}, {"u": 1.0, "value": 0.02}],
                 "color_over_life": [{"u": 0.0, "value": [1.0, 0.95, 0.75, 1.0]}, {"u": 1.0, "value": [1.0, 0.35, 0.05, 0.0]}],
                 "output": {
@@ -357,11 +361,13 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
             {
                 "id": "soft_smoke",
                 "anchor": "origin",
+                "space": "anchor_local",
+                "window": [0, 240],
                 "transform": {"translation": [0, 0.65, 0], "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [1, 1, 1]},
-                "rate_per_second": 12.0,
+                "rate_per_second": 12,
                 "bursts": [],
                 "lifetime_ticks": [120, 180],
-                "motion": {"kind": "ballistic", "speed": [0.5, 0.9], "cone_degrees": 22.0, "gravity": [0.0, 0.3, 0.0], "drag": 0.3},
+                "motion": {"kind": "ballistic", "speed": [0.5, 0.9], "cone_degrees": 22.0, "acceleration": [0.0, 0.3, 0.0]},
                 "size_over_life": [{"u": 0.0, "value": 0.35}, {"u": 1.0, "value": 1.0}],
                 "color_over_life": [{"u": 0.0, "value": [0.35, 0.35, 0.38, 0.0]}, {"u": 0.3, "value": [0.3, 0.3, 0.34, 0.35]}, {"u": 1.0, "value": [0.22, 0.22, 0.25, 0.0]}],
                 "output": {
@@ -394,6 +400,36 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
 }
 
 #[test]
+fn builtin_campfire_particle_preview_prepares_bounds_particles_and_camera() {
+    let mut preview = EffectPreview::default();
+    preview.guides = true;
+    let (duration, periodic) = preview.set_source(builtin_campfire_fixture()).unwrap();
+    assert_eq!((duration, periodic), (2.0, true));
+    assert_eq!(preview.resources.textures.len(), 3);
+    let bounds = preview
+        .bounds
+        .expect("builtin campfire must produce valid world bounds");
+    assert!(
+        bounds.min.iter().chain(bounds.max.iter()).all(|v| v.is_finite()),
+        "bounds must be finite: {bounds:?}"
+    );
+    let count = preview
+        .sample(TimeSample::from_ticks(0., 0).unwrap())
+        .unwrap();
+    assert!(count > 0, "periodic campfire must have particles at t=0");
+    assert!(
+        !preview.guide_frame.particles.is_empty(),
+        "guides must generate emitter/anchor markers"
+    );
+    preview.orbit.fit(preview.bounds, Vec2::splat(640.)).unwrap();
+    let camera = preview.orbit.camera(Vec2::splat(640.)).unwrap();
+    assert!(camera.view_projection.iter().flatten().all(|v| v.is_finite()));
+    let basis = preview.orbit.basis();
+    assert!(basis.right.iter().chain(basis.up.iter()).all(|v| v.is_finite()));
+}
+
+#[test]
+#[ignore = "requires native Metal GPU outside sandbox"]
 fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
     let context = pollster::block_on(async {
         let instance = Arc::new(wgpu::Instance::new(

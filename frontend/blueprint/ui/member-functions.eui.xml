@@ -1,0 +1,24 @@
+<OverlayPanel>
+  <VBox padding="12" spacing="8" slot-align-x="stretch" slot-align-y="stretch">
+    <HBox spacing="8" slot-cross-align="stretch">
+      <Label text="蓝图成员" slot-grow="1"/>
+      <Button id="function-add" text="添加函数" icon-ref="cell/actions/add" disabled="true"/>
+      <Button id="function-open" text="打开实现图" disabled="true"/>
+      <Button id="function-remove" text="删除…" danger="true" disabled="true"/>
+    </HBox>
+    <TextInput id="function-search" placeholder="搜索函数名称或签名" slot-cross-align="stretch"/>
+    <MemberFunctionsGrid id="function-grid" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
+    <Label id="function-panel-status" text="打开蓝图后查看其函数" slot-cross-align="stretch"/>
+  </VBox>
+  <Modal id="function-modal" open="false" dismiss-on-background="false">
+    <Frame frame-role="window" padding="16">
+      <SizeBox width="460">
+        <VBox spacing="12">
+          <Label id="function-dialog-title"/>
+          <OverlayPanel id="function-dialog-content" slot-cross-align="stretch"/>
+        </VBox>
+      </SizeBox>
+    </Frame>
+  </Modal>
+  <Message id="function-feedback" max-count="2" top="12"/>
+</OverlayPanel>

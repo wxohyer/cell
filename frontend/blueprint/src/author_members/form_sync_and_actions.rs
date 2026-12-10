@@ -9,6 +9,21 @@ impl BlueprintAuthorForm {
     pub(crate) fn member_variable_control_id(&self, key: &str) -> Option<eui::WidgetId> {
         self.template.id(key)
     }
+    pub(crate) fn member_function_control_id(&self, key: &str) -> Option<eui::WidgetId> {
+        self.template.id(key)
+    }
+    pub(crate) fn port_control_id(
+        &self,
+        output: bool,
+        index: usize,
+        key: &str,
+    ) -> Option<eui::WidgetId> {
+        self.rows
+            .iter()
+            .find(|(side, position, _)| *side == output && *position == index)?
+            .2
+            .id(key)
+    }
     pub fn rebuild(&mut self, theme: &Theme) -> WidgetRef {
         self.template = self.layout.template().with(|p| {
             p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
@@ -18,7 +33,10 @@ impl BlueprintAuthorForm {
         self.template.take_root()
     }
     pub(super) fn refresh_choices(&mut self) {
-        if self.layout != FormLayout::MemberVariable {
+        if !matches!(
+            self.layout,
+            FormLayout::MemberVariable | FormLayout::MemberFunction
+        ) {
             self.member_tree = crate::hierarchy::member_roots(self.context, &self.definition);
             let allowed: &[&str] = match self.layout {
                 FormLayout::Functions => &["函数", "异步任务"],
@@ -119,6 +137,9 @@ impl BlueprintAuthorForm {
             }
         }
         self.choices.clear();
+        if self.layout == FormLayout::MemberFunction {
+            return;
+        }
         let doc = self.context.asset.into_raw();
         let def = self.definition.id;
         match self.category {
@@ -255,7 +276,10 @@ impl BlueprintAuthorForm {
         }
     }
     pub fn install_rows(&mut self, ui: &mut DeclarativeUi) {
-        if self.layout == FormLayout::MemberVariable {
+        if matches!(
+            self.layout,
+            FormLayout::MemberVariable | FormLayout::MemberFunction
+        ) {
             let scene = ui.runtime_mut().scene_mut();
             for (caption, field) in [
                 ("member-name-label", "member-name"),
@@ -263,7 +287,10 @@ impl BlueprintAuthorForm {
                 ("member-initial-label", "member-initial"),
             ] {
                 let label = scene.with_widget_mut_preserving_structure(
-                    self.template.id(caption).unwrap(),
+                    match self.template.id(caption) {
+                        Some(caption) => caption,
+                        None => continue,
+                    },
                     |widget| {
                         widget
                             .as_any_mut()
@@ -306,6 +333,25 @@ impl BlueprintAuthorForm {
             }
         }
         self.install_complex(ui);
+    }
+    pub(crate) fn rebuild_port_rows(&mut self, ui: &mut DeclarativeUi) {
+        for key in ["member-inputs", "member-outputs"] {
+            if let Some(id) = self.template.id(key) {
+                ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                    let container = widget.as_any_mut().downcast_mut::<eui::VBox>().unwrap();
+                    let old = container
+                        .children()
+                        .iter()
+                        .map(|child| child.id())
+                        .collect::<Vec<_>>();
+                    for child in old {
+                        container.remove_child(child);
+                    }
+                });
+            }
+        }
+        self.rows.clear();
+        self.install_rows(ui);
     }
     pub(super) fn install_complex(&mut self, ui: &mut DeclarativeUi) {
         let is_complex = matches!(
@@ -891,8 +937,16 @@ impl BlueprintAuthorForm {
                 if rows.len() >= 256 {
                     return Err("成员最多 256 项".into());
                 }
+                let mut index = rows.len() + 1;
+                let mut default_name = format!("value{index}");
+                if self.layout == FormLayout::MemberFunction {
+                    while rows.iter().any(|row| row.name == default_name) {
+                        index += 1;
+                        default_name = format!("value{index}");
+                    }
+                }
                 rows.push(RowDraft {
-                    name: format!("value{}", rows.len() + 1),
+                    name: default_name,
                     ty: self.draft.ty,
                     reference: None,
                 });
@@ -933,13 +987,13 @@ impl BlueprintAuthorForm {
         let operation = match self.category {
             MemberCategory::Function | MemberCategory::Task => {
                 if delete {
-                    "behavior.interface_delete"
+                    INTERFACE_DELETE
                 } else if exists {
                     "behavior.interface_set"
                 } else if self.category == MemberCategory::Task {
                     "behavior.task_create"
                 } else {
-                    "behavior.function_create"
+                    FUNCTION_CREATE
                 }
             }
             MemberCategory::Variable => {
@@ -1039,26 +1093,21 @@ impl BlueprintAuthorForm {
                         ),
                     );
                 }
-                arguments.insert(
-                    name("behavior.inputs"),
-                    SemanticValue::List(
-                        self.draft
-                            .inputs
-                            .iter()
-                            .map(|r| row_value(r, "behavior.port", true))
-                            .collect(),
-                    ),
-                );
-                arguments.insert(
-                    name("behavior.outputs"),
-                    SemanticValue::List(
-                        self.draft
-                            .outputs
-                            .iter()
-                            .map(|r| row_value(r, "behavior.port", true))
-                            .collect(),
-                    ),
-                );
+                if exists || self.layout == FormLayout::MemberFunction {
+                    for (key, rows) in [
+                        ("behavior.inputs", &self.draft.inputs),
+                        ("behavior.outputs", &self.draft.outputs),
+                    ] {
+                        arguments.insert(
+                            name(key),
+                            SemanticValue::List(
+                                rows.iter()
+                                    .map(|r| row_value(r, "behavior.port", true))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                }
             }
             MemberCategory::Variable => {
                 arguments.insert(

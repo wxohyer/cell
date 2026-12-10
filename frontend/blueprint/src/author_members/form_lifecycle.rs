@@ -506,6 +506,16 @@ impl BlueprintAuthorForm {
         form.select_member(selection)?;
         Ok((root, form))
     }
+    pub(crate) fn new_member_function(
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        let (root, mut form) =
+            Self::new_form(context, definition, FormLayout::MemberFunction, theme);
+        form.draft.visibility = InterfaceVisibility::Private;
+        (root, form)
+    }
     fn new_form(
         context: DeclarationContext,
         definition: Arc<BlueprintDefinition>,

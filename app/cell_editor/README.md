@@ -99,6 +99,13 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 
 [独立成员变量示例](examples/member_variables.rs)
 
+同一验收示例也可打开独立函数管理界面。选中函数后可打开实现图；保存、重开和撤销
+由真实 v3 工程处理。图预览用于核对正文和连线。
+
+```sh
+cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example member_variables -- --functions
+```
+
 | 入口 | 职责 |
 | --- | --- |
 | [应用入口](src/lib.rs)、[Workbench](src/ui.rs)、[文档标签](src/editor_documents.rs) | Host、工作台、文档投影与平台适配组合。 |

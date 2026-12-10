@@ -16,6 +16,7 @@ thread_local! {
  static VARIABLES:ParsedTemplate=ParsedTemplate::parse("blueprint","author-variables",1,include_str!("../ui/author-variables.eui.xml"),"").expect("variables form");
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static MEMBER_VARIABLE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-variable",1,include_str!("../ui/member-variable.eui.xml"),"").expect("member variable form");
+ static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",1,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"").expect("members row");
 }
 /// 编辑 Definition 声明不需要虚构画布图。
@@ -150,6 +151,8 @@ pub enum MemberFormEvent {
 pub(crate) const VARIABLE_CREATE: &str = "behavior.variable_create";
 pub(crate) const VARIABLE_SET: &str = "behavior.variable_set";
 pub(crate) const VARIABLE_DELETE: &str = "behavior.variable_delete";
+pub(crate) const FUNCTION_CREATE: &str = "behavior.function_create";
+pub(crate) const INTERFACE_DELETE: &str = "behavior.interface_delete";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormLayout {
@@ -157,6 +160,7 @@ enum FormLayout {
     Variables,
     Functions,
     MemberVariable,
+    MemberFunction,
 }
 impl FormLayout {
     fn template(self) -> &'static std::thread::LocalKey<ParsedTemplate> {
@@ -165,6 +169,7 @@ impl FormLayout {
             Self::Variables => &VARIABLES,
             Self::Functions => &FUNCTIONS,
             Self::MemberVariable => &MEMBER_VARIABLE,
+            Self::MemberFunction => &MEMBER_FUNCTION,
         }
     }
     fn categories(self) -> &'static [MemberCategory] {
@@ -177,6 +182,7 @@ impl FormLayout {
             ],
             Self::Functions => &[MemberCategory::Function, MemberCategory::Task],
             Self::MemberVariable => &[MemberCategory::Variable],
+            Self::MemberFunction => &[MemberCategory::Function],
         }
     }
 }

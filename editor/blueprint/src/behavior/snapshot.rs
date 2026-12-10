@@ -51,7 +51,11 @@ pub(super) fn contained(node: &mut SemanticNode, parent: SemanticRef) {
         label: None,
     });
 }
-pub(super) fn semantic_node(reference: SemanticRef, label: String, operations: &[&str]) -> SemanticNode {
+pub(super) fn semantic_node(
+    reference: SemanticRef,
+    label: String,
+    operations: &[&str],
+) -> SemanticNode {
     let schema = behavior_operation_schema_ref();
     SemanticNode {
         kind: reference.kind.clone(),
@@ -337,6 +341,123 @@ pub(super) fn port_snapshot(
     contained(&mut node, parent);
     Ok(node)
 }
+pub(crate) fn graph_snapshot_nodes(
+    document: CellId,
+    revision: u64,
+    definition: &BlueprintDefinition,
+    graph: &GraphDefinition,
+    registry: &BlueprintNodeRegistry,
+    defer_order: bool,
+) -> Result<Vec<SemanticNode>, ProjectCommandError> {
+    let editor = BlueprintEditor::from_graph_data(&graph.data)
+        .map_err(|error| failure(error.to_string()))?;
+    let target = GraphTarget::Definition {
+        definition: definition.id,
+        graph: graph.id,
+    };
+    let mut nodes =
+        BlueprintSemanticAdapter::new_for_graph(document, target, revision, &editor, registry)
+            .complete_author_snapshot_with_order(definition, &graph.data.nodes, defer_order)
+            .ok_or_else(|| failure("author and graph projection order differs"))?
+            .nodes;
+    for node in &mut nodes {
+        if node.reference == graph_semantic_ref(document, target) {
+            node.label = graph.name.clone();
+            contained(node, definition_ref(document, definition.id));
+            node.properties.insert(
+                name("behavior.graph_name"),
+                property(SemanticValue::Text(graph.name.clone())),
+            );
+            node.properties.insert(
+                name("behavior.graph_record"),
+                property(metadata(&graph.data)?),
+            );
+            node.properties.insert(
+                name("behavior.node_order"),
+                SemanticProperty {
+                    value: SemanticValue::List(
+                        graph
+                            .data
+                            .nodes
+                            .iter()
+                            .map(|node| SemanticValue::Text(node.id.to_string()))
+                            .collect(),
+                    ),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            node.affordances.extend(
+                behavior_operation_schema_ref()
+                    .operations
+                    .iter()
+                    .filter(|op| GRAPH_BEHAVIOR_ACTIONS.contains(&op.action.operation.as_str()))
+                    .map(|op| op.action.clone()),
+            );
+        }
+    }
+    Ok(nodes)
+}
+
+pub(crate) fn interface_snapshot_nodes(
+    document: CellId,
+    definition: DefinitionId,
+    export: &InterfaceDeclaration,
+) -> Result<Vec<SemanticNode>, ProjectCommandError> {
+    let mut nodes = Vec::new();
+    let mut node = semantic_node(
+        member_ref(document, definition, "interfaces", export.id),
+        export.name.clone(),
+        INTERFACE_ACTIONS,
+    );
+    node.properties
+        .insert(name("behavior.declaration"), property(metadata(export)?));
+    if let Some(graph) = export.graph {
+        node.properties.insert(
+            name("blueprint.entry_graph"),
+            property(SemanticValue::Reference(Box::new(graph_semantic_ref(
+                document,
+                GraphTarget::Definition {
+                    definition: definition,
+                    graph,
+                },
+            )))),
+        );
+    }
+    node.properties.insert(
+        name("behavior.id"),
+        property(SemanticValue::Text(export.id.to_string())),
+    );
+    node.properties.insert(
+        name("behavior.name"),
+        property(SemanticValue::Text(export.name.clone())),
+    );
+    node.properties.insert(
+        name("behavior.kind"),
+        property(SemanticValue::Text(
+            match export.kind {
+                InterfaceKind::Property => "property",
+                InterfaceKind::Command => "command",
+                InterfaceKind::Event => "event",
+                InterfaceKind::Function => "function",
+                InterfaceKind::Task => "task",
+            }
+            .into(),
+        )),
+    );
+    contained(&mut node, definition_ref(document, definition));
+    nodes.push(node);
+    for port in export.inputs.iter().chain(&export.outputs) {
+        nodes.push(port_snapshot(
+            document,
+            definition,
+            "interfaces",
+            export.id.to_string(),
+            port,
+        )?);
+    }
+    Ok(nodes)
+}
 pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
     document: CellId,
     revision: u64,
@@ -404,66 +525,19 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
         }
         contained(&mut root, behavior_owner_ref(document));
         snapshot.nodes.push(root);
+        let registry = host
+            .semantic_registry()
+            .map(std::borrow::Cow::Borrowed)
+            .unwrap_or_else(|| std::borrow::Cow::Owned(BlueprintNodeRegistry::new()));
         for graph in &definition.graphs {
-            let editor = BlueprintEditor::from_graph_data(&graph.data)
-                .map_err(|error| failure(error.to_string()))?;
-            let registry = host
-                .semantic_registry()
-                .map(std::borrow::Cow::Borrowed)
-                .unwrap_or_else(|| std::borrow::Cow::Owned(BlueprintNodeRegistry::new()));
-            let target = GraphTarget::Definition {
-                definition: definition.id,
-                graph: graph.id,
-            };
-            let mut nodes = BlueprintSemanticAdapter::new_for_graph(
-                document, target, revision, &editor, &registry,
-            )
-            .complete_author_snapshot_with_order(
+            snapshot.nodes.extend(graph_snapshot_nodes(
+                document,
+                revision,
                 definition,
-                &graph.data.nodes,
+                graph,
+                &registry,
                 host.defer_snapshot_node_order(),
-            )
-            .ok_or_else(|| failure("author and graph projection order differs"))?
-            .nodes;
-            for node in &mut nodes {
-                if node.reference == graph_semantic_ref(document, target) {
-                    node.label = graph.name.clone();
-                    contained(node, definition_ref(document, definition.id));
-                    node.properties.insert(
-                        name("behavior.graph_name"),
-                        property(SemanticValue::Text(graph.name.clone())),
-                    );
-                    node.properties.insert(
-                        name("behavior.graph_record"),
-                        property(metadata(&graph.data)?),
-                    );
-                    node.properties.insert(
-                        name("behavior.node_order"),
-                        SemanticProperty {
-                            value: SemanticValue::List(
-                                graph
-                                    .data
-                                    .nodes
-                                    .iter()
-                                    .map(|node| SemanticValue::Text(node.id.to_string()))
-                                    .collect(),
-                            ),
-                            mutable: false,
-                            sensitive: false,
-                        },
-                    );
-                    node.affordances.extend(
-                        behavior_operation_schema_ref()
-                            .operations
-                            .iter()
-                            .filter(|op| {
-                                GRAPH_BEHAVIOR_ACTIONS.contains(&op.action.operation.as_str())
-                            })
-                            .map(|op| op.action.clone()),
-                    );
-                }
-            }
-            snapshot.nodes.extend(nodes);
+            )?);
         }
         for variable in &definition.variables {
             snapshot.nodes.push(variable_snapshot_node(
@@ -474,7 +548,9 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             )?);
         }
         for event in &definition.events {
-            snapshot.nodes.push(event_snapshot_node(document, definition.id, event)?);
+            snapshot
+                .nodes
+                .push(event_snapshot_node(document, definition.id, event)?);
             for port in &event.parameters {
                 snapshot.nodes.push(port_snapshot(
                     document,
@@ -486,57 +562,9 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             }
         }
         for export in &definition.interfaces {
-            let mut node = semantic_node(
-                member_ref(document, definition.id, "interfaces", export.id),
-                export.name.clone(),
-                INTERFACE_ACTIONS,
-            );
-            node.properties
-                .insert(name("behavior.declaration"), property(metadata(export)?));
-            if let Some(graph) = export.graph {
-                node.properties.insert(
-                    name("blueprint.entry_graph"),
-                    property(SemanticValue::Reference(Box::new(graph_semantic_ref(
-                        document,
-                        GraphTarget::Definition {
-                            definition: definition.id,
-                            graph,
-                        },
-                    )))),
-                );
-            }
-            node.properties.insert(
-                name("behavior.id"),
-                property(SemanticValue::Text(export.id.to_string())),
-            );
-            node.properties.insert(
-                name("behavior.name"),
-                property(SemanticValue::Text(export.name.clone())),
-            );
-            node.properties.insert(
-                name("behavior.kind"),
-                property(SemanticValue::Text(
-                    match export.kind {
-                        InterfaceKind::Property => "property",
-                        InterfaceKind::Command => "command",
-                        InterfaceKind::Event => "event",
-                        InterfaceKind::Function => "function",
-                        InterfaceKind::Task => "task",
-                    }
-                    .into(),
-                )),
-            );
-            contained(&mut node, definition_ref(document, definition.id));
-            snapshot.nodes.push(node);
-            for port in export.inputs.iter().chain(&export.outputs) {
-                snapshot.nodes.push(port_snapshot(
-                    document,
-                    definition.id,
-                    "interfaces",
-                    export.id.to_string(),
-                    port,
-                )?);
-            }
+            snapshot
+                .nodes
+                .extend(interface_snapshot_nodes(document, definition.id, export)?);
         }
         for import in &definition.library_imports {
             let mut node = semantic_node(

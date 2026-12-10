@@ -8,16 +8,21 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use blueprint_editor::{
-    AuthorValue, BehaviorAttachment, BlueprintProgramDocument, BlueprintProjectAdapter, NodeData,
-    NodeProperty, NodeTemplate, PinType, VariableDeclaration, behavior, encode_program,
+    AuthorValue, BehaviorAttachment, BlueprintEditor, BlueprintProgramDocument,
+    BlueprintProjectAdapter, FunctionPurity, GraphData, GraphDefinition, GraphId, GraphTarget,
+    InterfaceDeclaration, InterfaceKind, InterfaceVisibility, NodeData, NodeProperty, NodeTemplate,
+    PinType, VariableDeclaration, behavior, encode_program, function_layout, node_semantic_ref,
     working_definition_from_state,
 };
 use blueprint_editor_frontend::{
-    author_members::DeclarationContext,
+    author_members::{AuthorMemberRequest, DeclarationContext},
     blueprint_availability::{BlueprintAvailability, BlueprintOperationState},
+    blueprint_surface::BlueprintViews,
+    member_functions::{
+        MemberFunctionsAuthor, MemberFunctionsEvent, MemberFunctionsOutcome, MemberFunctionsPanel,
+    },
     member_variables::{
         MemberVariablesAuthor, MemberVariablesEvent, MemberVariablesOutcome, MemberVariablesPanel,
-        MemberVariablesSubmission,
     },
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -31,7 +36,7 @@ use cell_semantics::SemanticActionRequest;
 use db::{AssetId, AssetImport, AssetKind, AssetPath};
 use eui::{
     Align, DeclarativeUi, FontAtlas, Label, Message, OverlayPanel, OverlaySlot, Theme, UiAction,
-    UiActionKind, UiFrame, UiRuntime, WidgetFactoryRegistry,
+    UiActionKind, UiFrame, UiRuntime, WidgetFactoryRegistry, WidgetRef,
 };
 use eui_winit::{EuiApplication, FrameOutput, WindowSpec, run_app};
 use math::Vec2;
@@ -63,24 +68,29 @@ struct AuthorProject {
 }
 
 impl AuthorProject {
-    fn create(root: &Path) -> Result<Self> {
+    fn create(root: &Path, functions: bool) -> Result<Self> {
         let assets: [AssetId; 2] = std::array::from_fn(|_| SystemIdGenerator.generate());
         let directory = root.join(assets[0].to_string());
         std::fs::create_dir_all(&directory)?;
         let provider = DesktopProjectStoreProvider::with_user_state_root(directory.join("state"));
         provider.register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])?;
-        let locator = ProjectLocator::DesktopPath(directory.join("成员变量验收.cell"));
+        let name = if functions {
+            "函数管理验收"
+        } else {
+            "成员变量验收"
+        };
+        let locator = ProjectLocator::DesktopPath(directory.join(format!("{name}.cell")));
         let session = block_on(
             ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
                 ProjectCreateRequest {
-                    name: "成员变量验收".into(),
+                    name: name.into(),
                     locator: Some(locator.clone()),
                 },
                 ProjectDocumentInitialState {
                     main: Some(assets[0]),
                     assets: vec![
-                        import(assets[0], "Main.bp", true)?,
-                        import(assets[1], "Other.bp", false)?,
+                        import(assets[0], "Main.bp", true, functions)?,
+                        import(assets[1], "Other.bp", false, functions)?,
                     ],
                 },
             ),
@@ -171,9 +181,8 @@ impl AuthorProject {
         })
     }
 
-    fn submit(&self, submission: &MemberVariablesSubmission) -> Result<MemberVariablesOutcome> {
+    fn submit(&self, context: DeclarationContext, request: &AuthorMemberRequest) -> Result<bool> {
         let baseline = self.snapshot()?.baseline;
-        let context = submission.context;
         ensure!(
             baseline == self.shown
                 && context.project == baseline.project()
@@ -186,7 +195,6 @@ impl AuthorProject {
         session.authorize_document_edit(baseline)?;
         // 独立示例没有工作台的后台发布任务。下一次命令先排空已经接受的恢复队列。
         block_on(session.flush_document_recovery())?;
-        let request = &submission.request;
         let receipt = block_on(session.execute_document_command(
             baseline,
             ProjectCommand::ApplySemanticAction {
@@ -201,23 +209,90 @@ impl AuthorProject {
                 },
             },
         ))?;
-        Ok(
-            if receipt.baseline.document_revision() == baseline.document_revision() {
-                MemberVariablesOutcome::Unchanged
-            } else {
-                MemberVariablesOutcome::Changed
+        Ok(receipt.baseline.document_revision() != baseline.document_revision())
+    }
+
+    fn remove_sample_call(&mut self) -> Result<()> {
+        let author = self.projection()?;
+        let graph = author.context.graph.context("缺少主事件图")?;
+        let function = author
+            .definition
+            .interfaces
+            .iter()
+            .find(|row| row.name == SAMPLE_FUNCTION)
+            .context("当前文档没有示例函数")?;
+        let caller = author
+            .definition
+            .graph(graph)
+            .and_then(|data| {
+                data.nodes.iter().find(|node| {
+                    node.template == NodeTemplate::CallFunction
+                        && node.property == NodeProperty::Export(Some(function.id))
+                })
+            })
+            .context("主图已没有示例调用")?;
+        self.submit(
+            author.context,
+            &AuthorMemberRequest {
+                operation: "blueprint.node_delete".parse()?,
+                target: node_semantic_ref(
+                    author.context.asset.into_raw(),
+                    GraphTarget::Definition {
+                        definition: author.context.definition,
+                        graph,
+                    },
+                    caller.id,
+                ),
+                arguments: Default::default(),
             },
-        )
+        )?;
+        Ok(())
     }
 }
 
-fn import(asset: AssetId, name: &str, referenced: bool) -> Result<AssetImport> {
+const SAMPLE_FUNCTION: &str = "SampleFunction";
+
+fn import(asset: AssetId, name: &str, referenced: bool, functions: bool) -> Result<AssetImport> {
     let mut initial = behavior::deterministic_initial_behavior(asset.into_raw());
     let graph = initial
         .definition
         .main_event_graph
         .context("验收蓝图缺少主图")?;
-    if referenced {
+    if referenced && functions {
+        let id = SystemIdGenerator.generate();
+        let body = SystemIdGenerator.generate();
+        initial.definition.graphs.push(GraphDefinition {
+            id: body,
+            name: SAMPLE_FUNCTION.into(),
+            locals: Vec::new(),
+            data: GraphData::default(),
+        });
+        initial.definition.interfaces.push(InterfaceDeclaration {
+            id,
+            name: SAMPLE_FUNCTION.into(),
+            graph: Some(body),
+            kind: InterfaceKind::Function,
+            purity: FunctionPurity::Impure,
+            visibility: InterfaceVisibility::Private,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            variable: None,
+            event: None,
+        });
+        function_layout::initialize_function(&mut initial.definition, id)?;
+        let caller = SystemIdGenerator.generate();
+        initial.definition.graphs[0].data.push_node(
+            NodeData::new(caller, NodeTemplate::CallFunction),
+            [300., 50.],
+        );
+        blueprint_editor::author_signature::configure_node(
+            &mut initial.definition,
+            graph,
+            caller,
+            NodeProperty::Export(Some(id)),
+            &blueprint::builtin_operation_specs(),
+        )?;
+    } else if referenced {
         let id = SystemIdGenerator.generate();
         initial.definition.variables.push(VariableDeclaration {
             id,
@@ -256,24 +331,70 @@ fn import(asset: AssetId, name: &str, referenced: bool) -> Result<AssetImport> {
 
 struct Acceptance {
     ui: DeclarativeUi,
-    members: MemberVariablesPanel,
+    members: Option<MemberVariablesPanel>,
+    functions: Option<MemberFunctionsPanel>,
+    canvas: Option<BlueprintViews>,
+    open_graph: Option<GraphId>,
     project: AuthorProject,
 }
 
 impl Acceptance {
-    fn create(root: &Path) -> Result<Self> {
+    fn create(root: &Path, functions: bool) -> Result<Self> {
         let theme = Theme::dark();
-        let mut ui = DeclarativeUi::new_with_theme(
-            XML,
+        let function_xml = functions.then(|| {
+            XML.replace(
+                r#"<OverlayPanel id="members" slot-grow="1" slot-cross-align="stretch"/>"#,
+                r#"<HBox slot-grow="1" slot-cross-align="stretch" spacing="12">
+                 <VBox width="480" spacing="8" slot-cross-align="stretch">
+                   <OverlayPanel id="members" slot-grow="1" slot-cross-align="stretch"/>
+                 </VBox>
+                 <VBox slot-grow="1" spacing="6" slot-cross-align="stretch">
+                   <HBox spacing="8">
+                     <Button text="返回主图" on-click="main-graph"/>
+                     <Button text="删除示例调用" on-click="remove-sample-call"/>
+                   </HBox>
+                   <Label id="graph-title" text=""/>
+                   <OverlayPanel id="canvas" slot-grow="1" slot-cross-align="stretch"/>
+                 </VBox>
+               </HBox>"#,
+            )
+        });
+        let ui = DeclarativeUi::new_with_theme(
+            function_xml.as_deref().unwrap_or(XML),
             "",
             &WidgetFactoryRegistry::new(),
             Default::default(),
             theme,
             FontAtlas::default(),
         )?;
-        let (panel_root, members) = MemberVariablesPanel::new(&theme);
-        let slot = ui.output().id("members").context("缺少成员面板容器")?;
-        ui.runtime_mut()
+        let mut app = Self {
+            ui,
+            members: None,
+            functions: None,
+            canvas: None,
+            open_graph: None,
+            project: AuthorProject::create(root, functions)?,
+        };
+        if functions {
+            let (root, panel) = MemberFunctionsPanel::new(&theme);
+            app.mount("members", root)?;
+            let canvas = BlueprintViews::new();
+            app.mount("canvas", canvas.canvas_widget())?;
+            app.functions = Some(panel);
+            app.canvas = Some(canvas);
+        } else {
+            let (root, panel) = MemberVariablesPanel::new(&theme);
+            app.mount("members", root)?;
+            app.members = Some(panel);
+        }
+        app.refresh()?;
+        Ok(app)
+    }
+
+    fn mount(&mut self, key: &str, root: WidgetRef) -> Result<()> {
+        let slot = self.ui.output().id(key).context("缺少挂载容器")?;
+        self.ui
+            .runtime_mut()
             .scene_mut()
             .with_widget_mut(slot, |widget| {
                 widget
@@ -281,7 +402,7 @@ impl Acceptance {
                     .downcast_mut::<OverlayPanel>()
                     .expect("OverlayPanel")
                     .add_child(
-                        panel_root,
+                        root,
                         OverlaySlot {
                             horizontal: Align::Stretch,
                             vertical: Align::Stretch,
@@ -289,14 +410,8 @@ impl Acceptance {
                         },
                     )
             })
-            .context("未挂载成员面板")??;
-        let mut app = Self {
-            ui,
-            members,
-            project: AuthorProject::create(root)?,
-        };
-        app.refresh()?;
-        Ok(app)
+            .context("挂载容器未就绪")??;
+        Ok(())
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -306,9 +421,43 @@ impl Acceptance {
             .project
             .session()?
             .document_history(snapshot.baseline)?;
-        self.members
-            .set_author(&mut self.ui, Some(author))
-            .map_err(|error| anyhow!(error))?;
+        if let Some(members) = &mut self.members {
+            members
+                .set_author(&mut self.ui, Some(author))
+                .map_err(|error| anyhow!(error))?;
+        } else if let Some(functions) = &mut self.functions {
+            self.open_graph = self
+                .open_graph
+                .filter(|graph| author.definition.graph(*graph).is_some());
+            let graph = self
+                .open_graph
+                .or(author.context.graph)
+                .and_then(|id| author.definition.graphs.iter().find(|graph| graph.id == id));
+            if let (Some(canvas), Some(graph)) = (&self.canvas, graph) {
+                let editor = BlueprintEditor::from_graph_data(&graph.data)?;
+                canvas.sync(Some(Arc::new(editor)), None, graph.name.clone());
+                let title = self.ui.output().id("graph-title").expect("正文标题");
+                let scene = self.ui.runtime_mut().scene_mut();
+                canvas.invalidate_changed_views(scene);
+                scene.with_widget_mut_preserving_structure(title, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Label>()
+                        .expect("Label")
+                        .set_text(&graph.name);
+                });
+            }
+            functions
+                .set_author(
+                    &mut self.ui,
+                    Some(MemberFunctionsAuthor {
+                        context: author.context,
+                        definition: author.definition,
+                        availability: author.availability,
+                    }),
+                )
+                .map_err(|error| anyhow!(error))?;
+        }
         let id = self.ui.output().id("history").expect("历史标签");
         self.ui
             .runtime_mut()
@@ -356,15 +505,24 @@ impl Acceptance {
             && let Some(command) = self.ui.command_for(action.source)
         {
             if command == "reopen" {
-                self.members
-                    .set_author(&mut self.ui, None)
-                    .map_err(|error| anyhow!(error))?;
+                if let Some(members) = &mut self.members {
+                    members
+                        .set_author(&mut self.ui, None)
+                        .map_err(|error| anyhow!(error))?;
+                }
+                if let Some(functions) = &mut self.functions {
+                    functions
+                        .set_author(&mut self.ui, None)
+                        .map_err(|error| anyhow!(error))?;
+                }
                 self.project.reopen()?;
                 self.refresh()?;
                 return Ok(true);
             }
             let baseline = self.project.snapshot()?.baseline;
             match command {
+                "main-graph" => self.open_graph = None,
+                "remove-sample-call" => self.project.remove_sample_call()?,
                 "main" | "other" => {
                     let target = usize::from(command == "other");
                     if target != self.project.active {
@@ -374,6 +532,7 @@ impl Acceptance {
                                 .open_document(self.project.assets[target]),
                         )?;
                         self.project.active = target;
+                        self.open_graph = None;
                     }
                 }
                 "undo" | "redo" => {
@@ -399,16 +558,66 @@ impl Acceptance {
             self.refresh()?;
             return Ok(true);
         }
-        match self.members.action(&mut self.ui, action) {
+        if let Some(functions) = &mut self.functions {
+            return match functions.action(&mut self.ui, action) {
+                MemberFunctionsEvent::Ignored => Ok(false),
+                MemberFunctionsEvent::Handled => Ok(true),
+                MemberFunctionsEvent::Navigate(context, graph) => {
+                    let baseline = self.project.snapshot()?.baseline;
+                    ensure!(
+                        baseline == self.project.shown
+                            && baseline.asset() == context.asset
+                            && baseline.project() == context.project
+                            && baseline.document_revision() == context.document_revision
+                            && baseline.project_revision() == context.project_revision,
+                        "函数正文的来源已失效"
+                    );
+                    self.open_graph = Some(graph);
+                    self.refresh()?;
+                    Ok(true)
+                }
+                MemberFunctionsEvent::Submit(submission) => {
+                    let result = self.project.submit(submission.context, &submission.request);
+                    let refresh = result.is_ok();
+                    functions.finish_submission(
+                        &mut self.ui,
+                        &submission,
+                        result
+                            .map(|changed| {
+                                if changed {
+                                    MemberFunctionsOutcome::Changed
+                                } else {
+                                    MemberFunctionsOutcome::Unchanged
+                                }
+                            })
+                            .map_err(|error| error.to_string()),
+                    );
+                    if refresh {
+                        self.refresh()?;
+                    }
+                    Ok(true)
+                }
+            };
+        }
+        let members = self.members.as_mut().expect("成员变量面板");
+        match members.action(&mut self.ui, action) {
             MemberVariablesEvent::Ignored => Ok(false),
             MemberVariablesEvent::Handled => Ok(true),
             MemberVariablesEvent::Submit(submission) => {
-                let result = self.project.submit(&submission);
+                let result = self.project.submit(submission.context, &submission.request);
                 let refresh = result.is_ok();
-                self.members.finish_submission(
+                members.finish_submission(
                     &mut self.ui,
                     &submission,
-                    result.map_err(|error| error.to_string()),
+                    result
+                        .map(|changed| {
+                            if changed {
+                                MemberVariablesOutcome::Changed
+                            } else {
+                                MemberVariablesOutcome::Unchanged
+                            }
+                        })
+                        .map_err(|error| error.to_string()),
                 );
                 if refresh {
                     self.refresh()?;
@@ -421,12 +630,17 @@ impl Acceptance {
 
 impl EuiApplication for Acceptance {
     fn init() -> Self {
+        let functions = function_mode();
         let root = std::env::var_os("CELL_MEMBER_VARIABLES_QA_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                PathBuf::from("/Volumes/App/codex/blueprint-variable-viewer/member-variables")
+                Path::new("/Volumes/App/codex/blueprint-variable-viewer").join(if functions {
+                    "member-functions"
+                } else {
+                    "member-variables"
+                })
             });
-        Self::create(&root).expect("初始化成员变量验收工程")
+        Self::create(&root, functions).expect("初始化蓝图成员验收工程")
     }
 
     fn runtime(&self) -> &UiRuntime {
@@ -456,11 +670,20 @@ impl EuiApplication for Acceptance {
 }
 
 fn main() -> Result<()> {
+    let (title, size) = if function_mode() {
+        ("蓝图函数管理", (1120, 690))
+    } else {
+        ("蓝图成员变量", (760, 640))
+    };
     run_app::<Acceptance>(
-        WindowSpec::new("蓝图成员变量", (760, 640))
+        WindowSpec::new(title, size)
             .with_app_name("Blueprint Member Variables QA")
             .with_min_size(530, 430),
     )
+}
+
+fn function_mode() -> bool {
+    std::env::args_os().any(|arg| arg == "--functions")
 }
 
 #[cfg(test)]
@@ -505,6 +728,8 @@ mod tests {
     fn member(app: &mut Acceptance, key: &str) -> Result<()> {
         let id = app
             .members
+            .as_ref()
+            .unwrap()
             .control_id(key)
             .with_context(|| format!("缺少 {key}"))?;
         click(app, id)
@@ -513,6 +738,8 @@ mod tests {
     fn text(app: &mut Acceptance, key: &str, value: &str) -> Result<()> {
         let id = app
             .members
+            .as_ref()
+            .unwrap()
             .control_id(key)
             .with_context(|| format!("缺少 {key}"))?;
         app.ui.runtime_mut().focus_widget(id);
@@ -523,8 +750,18 @@ mod tests {
     }
 
     fn select(app: &mut Acceptance, variable: VariableId) -> Result<()> {
-        let id = app.members.control_id("member-grid").unwrap();
-        let row = app.members.row_id(variable).context("变量行未展示")?;
+        let id = app
+            .members
+            .as_ref()
+            .unwrap()
+            .control_id("member-grid")
+            .unwrap();
+        let row = app
+            .members
+            .as_ref()
+            .unwrap()
+            .row_id(variable)
+            .context("变量行未展示")?;
         let bounds = app
             .ui
             .runtime()
@@ -549,9 +786,71 @@ mod tests {
     }
 
     #[test]
+    fn mounted_function_panel_opens_body_and_preserves_callers() -> Result<()> {
+        let root = Path::new("/Volumes/App/codex/blueprint-variable-viewer/member-variables");
+        let mut app = Acceptance::create(root, true)?;
+        frame(&mut app)?;
+        let original = definition(&app)?;
+        let interface = original
+            .interfaces
+            .iter()
+            .find(|row| row.name == SAMPLE_FUNCTION)
+            .context("缺少示例函数")?;
+        let graph = interface.graph.context("缺少示例正文")?;
+        let panel = app.functions.as_ref().unwrap();
+        let grid = panel.control_id("function-grid").context("缺少函数树")?;
+        let row = panel.row_id(interface.id).context("缺少函数行")?;
+        let bounds = app
+            .ui
+            .runtime()
+            .scene()
+            .with_widget(grid, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TreeGrid>()
+                    .unwrap()
+                    .row_bounds(row)
+            })
+            .flatten()
+            .context("函数行未布局")?;
+        click_at(&mut app, (bounds.min + bounds.max) * 0.5)?;
+        let activate = |app: &mut Acceptance, key: &str| {
+            let id = app
+                .functions
+                .as_ref()
+                .unwrap()
+                .control_id(key)
+                .with_context(|| format!("缺少 {key}"))?;
+            click(app, id)
+        };
+        activate(&mut app, "function-open")?;
+        assert_eq!(app.open_graph, Some(graph));
+        let unchanged = app.project.snapshot()?.baseline;
+        activate(&mut app, "function-remove")?;
+        activate(&mut app, "function-confirm-delete")?;
+        assert_eq!(app.project.snapshot()?.baseline, unchanged);
+        assert_eq!(definition(&app)?, original);
+        activate(&mut app, "member-cancel")?;
+        app.project.remove_sample_call()?;
+        app.refresh()?;
+        frame(&mut app)?;
+        activate(&mut app, "function-remove")?;
+        activate(&mut app, "function-confirm-delete")?;
+        assert!(definition(&app)?.graph(graph).is_none());
+        assert_eq!(app.open_graph, None);
+        let baseline = app.project.snapshot()?.baseline;
+        let session = app.project.session()?;
+        assert_eq!(session.document_history(baseline)?.undo_len, 2);
+        block_on(session.flush_document_recovery())?;
+        block_on(session.execute_document_command(baseline, ProjectCommand::Undo))?;
+        assert_eq!(definition(&app)?.graph(graph), original.graph(graph));
+        Ok(())
+    }
+
+    #[test]
     fn mounted_panel_uses_one_project_transaction_per_confirmed_edit() -> Result<()> {
         let root = Path::new("/Volumes/App/codex/blueprint-variable-viewer/member-variables");
-        let mut app = Acceptance::create(root)?;
+        let mut app = Acceptance::create(root, false)?;
         frame(&mut app)?;
         let initial = app.project.snapshot()?.baseline;
         let referenced = definition(&app)?.variables[0].id;
@@ -616,6 +915,8 @@ mod tests {
         member(&mut app, "member-remove")?;
         let usages_id = app
             .members
+            .as_ref()
+            .unwrap()
             .control_id("member-delete-usages")
             .context("缺少引用预览")?;
         let usage = app
@@ -635,7 +936,13 @@ mod tests {
         member(&mut app, "member-confirm-delete")?;
         assert_eq!(app.project.snapshot()?.baseline, baseline);
         assert_eq!(definition(&app)?, updated);
-        if app.members.control_id("member-cancel").is_some() {
+        if app
+            .members
+            .as_ref()
+            .unwrap()
+            .control_id("member-cancel")
+            .is_some()
+        {
             member(&mut app, "member-cancel")?;
         }
 

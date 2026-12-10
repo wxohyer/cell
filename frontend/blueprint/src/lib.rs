@@ -29,6 +29,7 @@ pub mod inspector;
 pub mod inspector_metadata;
 #[cfg(test)]
 mod library_type_test_support;
+pub mod member_functions;
 pub mod member_variables;
 mod node_color_preview;
 pub mod organization_view;

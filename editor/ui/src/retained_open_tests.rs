@@ -12,6 +12,7 @@ fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument) {
     let mut doc = adapter
         .decode_layout(&adapter.create_layout_document(asset).unwrap())
         .unwrap();
+    doc.attachment = None;
     let registry = cell_ui_eui::author_registry();
     let mut label = UiLayoutNode::new_with_id("Label", ids.generate());
     label.name = "retained_label".into();

@@ -127,29 +127,10 @@ fn verified_ui_cause_rejects_noncanonical_blueprint_insert_with_same_typed_resul
     let asset = ids.generate();
     let project = ids.generate();
     let session = ids.generate();
-    let initial = adapter
+    let source = adapter
         .open_working_state(asset, &adapter.create_layout_document(asset).unwrap())
         .unwrap()
         .unwrap();
-    let ensure = SemanticActionRequest {
-        request_id: ids.generate(),
-        target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        operation: "behavior.ensure".parse().unwrap(),
-        arguments: Default::default(),
-        expected_revision: Some(0),
-        dry_run: false,
-    };
-    let ensure_context = ProjectDomainPrepareContext::new(
-        project,
-        asset,
-        ids.generate(),
-        ProjectEditCursor { session, seq: 0 },
-    );
-    let created = initial
-        .prepare_action_with_context(asset, 0, &ensure, Some(&ensure_context))
-        .unwrap()
-        .unwrap();
-    let source = initial.transition(&created.delta, false).unwrap();
     let doc = adapter.decode_layout(&source.encode()).unwrap();
     let definition = doc
         .attachment
@@ -183,25 +164,25 @@ fn verified_ui_cause_rejects_noncanonical_blueprint_insert_with_same_typed_resul
                 SemanticValue::Number(16.0),
             ),
         ]),
-        expected_revision: Some(1),
+        expected_revision: Some(0),
         dry_run: false,
     };
     let context = ProjectDomainPrepareContext::new(
         project,
         asset,
         ids.generate(),
-        ProjectEditCursor { session, seq: 1 },
+        ProjectEditCursor { session, seq: 0 },
     );
     let prepared = source
-        .prepare_action_with_context(asset, 1, &request, Some(&context))
+        .prepare_action_with_context(asset, 0, &request, Some(&context))
         .unwrap()
         .unwrap();
     let result = source.transition(&prepared.delta, false).unwrap();
     let verified = ProjectDomainVerifiedForwardCause {
         request: &request,
         context,
-        before_revision: 1,
-        after_revision: 2,
+        before_revision: 0,
+        after_revision: 1,
         source: source.as_ref(),
         result: result.as_ref(),
         delta: &prepared.delta,

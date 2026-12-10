@@ -13,7 +13,7 @@ fn text_value(value: &str) -> SemanticValue {
     SemanticValue::Text(value.into())
 }
 fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, Vec<NodeId>) {
-    let adapter = UiProjectAdapter::new();
+    let adapter = crate::project_adapter::prepared_test_adapter();
     let asset = SequenceIdGenerator::new(810_000).generate();
     let mut doc = adapter
         .decode_layout(&adapter.create_layout_document(asset).unwrap())

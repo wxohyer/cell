@@ -129,7 +129,11 @@ fn confirmed_ui_ensure_variable_and_exact_inverse_have_local_delta_and_source_bi
     let mut ids = SequenceIdGenerator::new(77_000);
     let asset = ids.generate();
     let adapter = crate::project_adapter::prepared_test_adapter();
-    let bytes = adapter.create_document(asset).unwrap();
+    let mut doc = adapter
+        .decode_layout(&adapter.create_document(asset).unwrap())
+        .unwrap();
+    doc.attachment = None;
+    let bytes = adapter.encode_layout(&doc).unwrap();
     let body = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
     let request = action(
         asset,

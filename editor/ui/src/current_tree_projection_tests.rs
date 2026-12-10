@@ -7,7 +7,7 @@ use cell_project::{ProjectDomainAdapter, ProjectDomainPrepareContext, ProjectEdi
 fn wide_parent_quote_and_prepare_do_not_install_projected_author_rows() {
     let mut ids = SequenceIdGenerator::new(0x3dc90a);
     let asset: AssetId = ids.generate();
-    let adapter = crate::UiProjectAdapter::new();
+    let adapter = crate::project_adapter::prepared_test_adapter();
     let mut doc = adapter
         .decode_layout(&adapter.create_document(asset).unwrap())
         .unwrap();

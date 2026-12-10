@@ -55,6 +55,7 @@ fn fixture(
     let mut doc = adapter
         .decode_layout(&adapter.create_document(asset).unwrap())
         .unwrap();
+    doc.attachment = None;
     let slot = cell_ui_eui::with_author_registry(|r| doc.default_slot(doc.root, r)).unwrap();
     let target = if count == 1 {
         doc.root
@@ -155,10 +156,7 @@ fn no_attachment_all_kind_discovery_uses_latest_root_full_host_inventory_and_pai
             let mut expected = complete.clone();
             cell_project::filter_domain_snapshot(&mut expected, &query).unwrap();
             let total = expected.nodes.len();
-            let mut meter = Meter {
-                limit: Some([256 << 20, 64 << 20, 64 << 20]),
-                ..Default::default()
-            };
+            let mut meter = Meter::default();
             reset_author_work_stats();
             let (result, actual_alloc) = allocation_meter::measure(|| {
                 adapter

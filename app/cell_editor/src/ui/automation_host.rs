@@ -254,7 +254,7 @@ impl CellEditor {
                     "project":project,"asset":asset,"editor_kind":format!("{kind:?}"),
                     "view_root":root,"group":group,
                     "mode":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| format!("{:?}",views.mode())) } else { None },
-                    "surface":match kind { EditorKind::Ui => self.ui_author_surface().map(|surface|format!("{surface:?}")), EditorKind::Scene | EditorKind::Prefab => self.editor_documents.spatial_author_surface().map(|surface|format!("{surface:?}")), _ => None },
+                    "surface":match kind { EditorKind::Ui => self.ui_author_surface().map(|surface|format!("{surface:?}")), EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect => self.editor_documents.spatial_author_surface().map(|surface|format!("{surface:?}")), _ => None },
                     "zoom_factor":if self.author_surface_is_blueprint() { Some(self.blueprint_views.zoom_factor()) } else if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views|views.zoom_factor()) } else { None },
                     "selected_widgets":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| views.selected_nodes()) } else { None },
                     "show_layout_bounds":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| views.toolbar_state().show_layout_bounds) } else { None },
@@ -546,12 +546,14 @@ impl CellEditor {
                         })
                     }
                     (EditorKind::Ui, EditorMode::Preview) => self.preview_current_resource(),
-                    (EditorKind::Scene | EditorKind::Prefab, EditorMode::Logic) => {
-                        self.set_spatial_author_surface(SceneAuthorSurface::Logic)
-                    }
-                    (EditorKind::Scene | EditorKind::Prefab, EditorMode::Design) => {
-                        self.set_spatial_author_surface(SceneAuthorSurface::Layout)
-                    }
+                    (
+                        EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect,
+                        EditorMode::Logic,
+                    ) => self.set_spatial_author_surface(SceneAuthorSurface::Logic),
+                    (
+                        EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect,
+                        EditorMode::Design,
+                    ) => self.set_spatial_author_surface(SceneAuthorSurface::Layout),
                     _ => return Err(unsupported()),
                 };
                 result.map_err(|message| BridgeError::new("view_blocked", message))?;

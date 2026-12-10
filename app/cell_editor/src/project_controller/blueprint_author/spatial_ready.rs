@@ -27,6 +27,7 @@ impl ProjectController {
             EditorKind::Scene => db::AssetKind::Scene,
             EditorKind::Prefab => db::AssetKind::Prefab,
             EditorKind::Ui => db::AssetKind::Custom("ui".into()),
+            EditorKind::Effect => db::AssetKind::Custom("cell.effect".into()),
             _ => {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::InvalidTarget,
@@ -140,6 +141,8 @@ impl ProjectController {
         }
         if source.kind == EditorKind::Ui {
             self.invalidate_ui_snapshot();
+        } else if source.kind == EditorKind::Effect {
+            self.invalidate_effect_author_projection();
         } else {
             self.invalidate_scene_snapshot();
         }
@@ -308,17 +311,18 @@ impl ProjectController {
         if let Err(error) = self.ensure_bound_authoring() {
             return scene_port_outcome(error);
         }
-        let Some((asset, kind @ (EditorKind::Scene | EditorKind::Prefab))) = self.active_document()
+        let Some((asset, kind @ (EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect))) =
+            self.active_document()
         else {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidTarget,
-                "当前不是 Scene/Prefab 作者资源",
+                "当前不是 Scene/Prefab/Effect 作者资源",
             );
         };
-        let host_event = if kind == EditorKind::Prefab {
-            "prefab.ready"
-        } else {
-            "scene.ready"
+        let host_event = match kind {
+            EditorKind::Prefab => "prefab.ready",
+            EditorKind::Effect => "effect.ready",
+            _ => "scene.ready",
         };
         let existing = self
             .blueprint_snapshot()
@@ -398,10 +402,10 @@ impl ProjectController {
                                     arguments: BTreeMap::from([(
                                         blueprint_name("behavior.host_event"),
                                         SemanticValue::Text(
-                                            if kind == EditorKind::Prefab {
-                                                "prefab.ready"
-                                            } else {
-                                                "scene.ready"
+                                            match kind {
+                                                EditorKind::Prefab => "prefab.ready",
+                                                EditorKind::Effect => "effect.ready",
+                                                _ => "scene.ready",
                                             }
                                             .into(),
                                         ),
@@ -444,7 +448,7 @@ impl ProjectController {
         position: math::Vec2,
     ) -> ProjectControllerOutcome {
         if self.blueprint_edit_context() != Some(context)
-            || !matches!(self.active_document(), Some((asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab)) if asset == context.asset)
+            || !matches!(self.active_document(), Some((asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect)) if asset == context.asset)
             || !self.can_modify_project()
             || self.has_pending_operation()
             || !self.blueprint_snapshot().is_some_and(|s| {

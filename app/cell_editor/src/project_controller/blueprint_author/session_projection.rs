@@ -494,6 +494,7 @@ impl ProjectController {
                 EditorKind::Ui => db::AssetKind::Custom("ui".into()),
                 EditorKind::Scene => db::AssetKind::Scene,
                 EditorKind::Prefab => db::AssetKind::Prefab,
+                EditorKind::Effect => db::AssetKind::Custom("cell.effect".into()),
                 _ => return None,
             };
             if asset != snapshot.asset
@@ -601,8 +602,10 @@ impl ProjectController {
     /// Passive projection refreshes do not grant that intent.
     pub fn open_owned_blueprint_graph(&mut self) {
         self.request_owned_blueprint_graph();
-        let Some((project, (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))) =
-            self.current_project_id().zip(self.active_document())
+        let Some((
+            project,
+            (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect),
+        )) = self.current_project_id().zip(self.active_document())
         else {
             return;
         };
@@ -615,8 +618,10 @@ impl ProjectController {
     /// View-only request to discover the canonical graph from the complete owner body.
     /// Prefab reads its definition asset, never a projected Scene instance.
     pub fn request_owned_blueprint_graph(&mut self) {
-        if let Some((project, (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))) =
-            self.current_project_id().zip(self.active_document())
+        if let Some((
+            project,
+            (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect),
+        )) = self.current_project_id().zip(self.active_document())
         {
             self.blueprint_author
                 .owner_graph_requested

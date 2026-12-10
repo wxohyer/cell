@@ -28,9 +28,11 @@ impl CellEditor {
                 kind == EditorKind::Blueprint
                     || (kind == EditorKind::Ui
                         && self.ui_author_surface() == Some(UiAuthorSurface::Logic))
-                    || (matches!(kind, EditorKind::Scene | EditorKind::Prefab)
-                        && self.editor_documents.spatial_author_surface()
-                            == Some(crate::spatial_author_document::SceneAuthorSurface::Logic))
+                    || (matches!(
+                        kind,
+                        EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+                    ) && self.editor_documents.spatial_author_surface()
+                        == Some(crate::spatial_author_document::SceneAuthorSurface::Logic))
             })
     }
 

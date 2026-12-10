@@ -15,7 +15,7 @@ impl CellEditor {
                 matches!(
                     &asset.kind,
                     db::AssetKind::Blueprint | db::AssetKind::Scene | db::AssetKind::Prefab
-                ) || matches!(&asset.kind, db::AssetKind::Custom(kind) if kind == "ui")
+                ) || matches!(&asset.kind, db::AssetKind::Custom(kind) if kind == "ui" || kind == "cell.effect")
             })
         {
             return Ok(None);
@@ -50,7 +50,7 @@ impl CellEditor {
         // available for the whole trial, even while no visual instance is mounted.
         let visual = input.frozen.assets.values().any(|asset| match &asset.kind {
             db::AssetKind::Scene | db::AssetKind::Prefab => true,
-            db::AssetKind::Custom(kind) => kind == "ui",
+            db::AssetKind::Custom(kind) => kind == "ui" || kind == "cell.effect",
             _ => false,
         });
         let alternate_view = visual.then(|| {
@@ -301,7 +301,7 @@ impl CellEditor {
                 Ok(())
             }
             EditorKind::Scene => self.start_scene_behavior_preview(asset),
-            EditorKind::Prefab => self.set_spatial_author_surface(
+            EditorKind::Prefab | EditorKind::Effect => self.set_spatial_author_surface(
                 crate::spatial_author_document::SceneAuthorSurface::Layout,
             ),
             _ => Err("此资源没有独立预览，请使用试跑当前图".into()),
@@ -336,7 +336,10 @@ impl CellEditor {
                 .is_some_and(|(_, kind)| kind == EditorKind::Ui),
             CellEditorCommand::PreviewCurrentResource => matches!(
                 self.project_controller.active_document(),
-                Some((_, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
+                Some((
+                    _,
+                    EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+                ))
             ),
             CellEditorCommand::TryCurrentGraph => {
                 self.author_surface_is_blueprint()

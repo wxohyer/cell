@@ -441,7 +441,7 @@ impl CellEditor {
             RunPurpose::ScenePreview(_) => crate::output_service::OutputOrigin::Scene,
             RunPurpose::EventOnce(_) | RunPurpose::GraphTrial(_) => match source_kind {
                 Some(EditorKind::Ui) => crate::output_service::OutputOrigin::Ui,
-                Some(EditorKind::Scene | EditorKind::Prefab) => {
+                Some(EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect) => {
                     crate::output_service::OutputOrigin::Scene
                 }
                 Some(EditorKind::Blueprint) => crate::output_service::OutputOrigin::Blueprint,

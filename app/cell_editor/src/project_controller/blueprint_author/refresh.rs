@@ -80,8 +80,10 @@ impl ProjectController {
             && self.current_project_id() == Some(key.0)
             && matches!(
                 self.active_document(),
-                Some((asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
-                    if asset == key.1
+                Some((
+                    asset,
+                    EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+                )) if asset == key.1
             )
         {
             return outcome(error.to_string());

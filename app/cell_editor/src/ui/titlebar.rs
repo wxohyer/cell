@@ -607,29 +607,113 @@ impl CellEditor {
                 )
             }
             EditorKind::Effect => {
-                let effect = self.editor_documents.active_effect()?;
-                if !effect.is_particle_mode() {
-                    return None;
-                }
-                let tb = effect.particle_toolbar_state();
-                let (can_apply, can_undo, can_redo, can_cancel, diff_summary) =
-                    self.particle_workbench.titlebar_inspector_state();
-                let item = |kind, label: &str, icon, enabled, selected, icon_only, group| {
-                    let mut a = action(kind, label, icon, enabled, selected);
-                    a.icon_only = icon_only;
-                    a.group = group;
-                    a
-                };
-                let mut status = effect.particle_status_summary();
-                if let Some(diff) = diff_summary
-                    && diff != "无变更"
+                use crate::spatial_author_document::SceneAuthorSurface;
+                let icon = "cell/resources/mesh-box";
+                let logic = self.editor_documents.spatial_author_surface()
+                    == Some(SceneAuthorSurface::Logic);
+                let writable = visible
+                    && self.project_controller.can_modify_project()
+                    && !self.project_controller.has_pending_operation();
+                let mut actions = vec![
+                    action(PrimaryAction::SpatialLayout, "效果", icon, visible, !logic),
+                    action(
+                        PrimaryAction::SpatialLogic,
+                        "逻辑",
+                        "cell/resources/blueprint-scene",
+                        visible,
+                        logic,
+                    ),
+                ];
+                if logic {
+                    actions.push(action(
+                        PrimaryAction::SpatialEnsure,
+                        "就绪逻辑",
+                        "cell/actions/play",
+                        writable,
+                        false,
+                    ));
+                    for (id, label, icon, enabled, group) in [
+                        (
+                            PrimaryAction::BlueprintSave,
+                            "保存所属资源",
+                            "cell/actions/save",
+                            writable
+                                && self
+                                    .project_controller
+                                    .blueprint_snapshot()
+                                    .is_some_and(|s| s.dirty),
+                            ToolbarGroup::History,
+                        ),
+                        (
+                            PrimaryAction::BlueprintUndo,
+                            "撤销",
+                            "cell/actions/undo",
+                            writable && self.project_controller.can_undo(),
+                            ToolbarGroup::History,
+                        ),
+                        (
+                            PrimaryAction::BlueprintRedo,
+                            "重做",
+                            "cell/actions/redo",
+                            writable && self.project_controller.can_redo(),
+                            ToolbarGroup::History,
+                        ),
+                        (
+                            PrimaryAction::BlueprintZoomOut,
+                            "缩小",
+                            "cell/navigation/zoom-out",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        (
+                            PrimaryAction::BlueprintZoomIn,
+                            "放大",
+                            "cell/navigation/zoom-in",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        (
+                            PrimaryAction::BlueprintFit,
+                            "适应视图",
+                            "cell/navigation/fit-view",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        (
+                            PrimaryAction::BlueprintMaximize,
+                            "蓝图全屏 / 恢复",
+                            "cell/navigation/fullscreen",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                    ] {
+                        let mut item = action(id, label, icon, enabled, false);
+                        item.icon_only = true;
+                        item.group = group;
+                        actions.push(item);
+                    }
+                    (icon, self.project_controller.blueprint_status(), actions)
+                } else if let Some(effect) = self
+                    .editor_documents
+                    .active_effect()
+                    .filter(|e| e.is_particle_mode())
                 {
-                    status = format!("{status} · {diff}");
-                }
-                (
-                    "cell/resources/mesh-box",
-                    status,
-                    vec![
+                    let tb = effect.particle_toolbar_state();
+                    let (can_apply, can_undo, can_redo, can_cancel, diff_summary) =
+                        self.particle_workbench.titlebar_inspector_state();
+                    let item = |kind, label: &str, icon, enabled, selected, icon_only, group| {
+                        let mut a = action(kind, label, icon, enabled, selected);
+                        a.icon_only = icon_only;
+                        a.group = group;
+                        a
+                    };
+                    let mut status = effect.particle_status_summary();
+                    if let Some(diff) = diff_summary
+                        && diff != "无变更"
+                    {
+                        status = format!("{status} · {diff}");
+                    }
+                    actions.extend([
                         item(
                             PrimaryAction::ParticlePlayPause,
                             if tb.playing { "暂停" } else { "播放" },
@@ -751,8 +835,11 @@ impl CellEditor {
                             true,
                             ToolbarGroup::View,
                         ),
-                    ],
-                )
+                    ]);
+                    (icon, status, actions)
+                } else {
+                    (icon, String::new(), actions)
+                }
             }
             _ => return None,
         };
@@ -808,7 +895,9 @@ impl CellEditor {
                     },
                     enabled: visible && !blocked,
                 }),
-                EditorKind::Scene | EditorKind::Prefab if self.author_surface_is_blueprint() => {
+                EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+                    if self.author_surface_is_blueprint() =>
+                {
                     Some(ZoomPresentation {
                         factor: self.blueprint_views.zoom_factor(),
                         enabled: visible && !blocked,
@@ -1019,7 +1108,11 @@ impl CellEditor {
                     }
                 }
                 Some(
-                    EditorKind::Blueprint | EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
+                    EditorKind::Blueprint
+                        | EditorKind::Ui
+                        | EditorKind::Scene
+                        | EditorKind::Prefab
+                        | EditorKind::Effect,
                 ) => {
                     self.blueprint_views.set_zoom_factor(factor);
                     self.blueprint_views
@@ -1279,7 +1372,11 @@ impl CellEditor {
                 ToolbarOwner::ApplicationRun { .. }
                     | ToolbarOwner::ApplicationPreparing { .. }
                     | ToolbarOwner::Document {
-                        kind: EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
+                        kind:
+                            EditorKind::Ui
+                            | EditorKind::Scene
+                            | EditorKind::Prefab
+                            | EditorKind::Effect,
                         ..
                     }
             ) {

@@ -257,6 +257,8 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
                                     candidate.kind.as_str().starts_with("scene.component.")
                                         || candidate.kind.as_str().starts_with("prefab.component.")
                                 }
+                                "effect_anchor" => candidate.kind.as_str() == "effect.anchor",
+                                "effect_emitter" => candidate.kind.as_str() == "effect.emitter",
                                 _ => false,
                             })
                             .map(|candidate| (candidate.label.clone(), candidate.reference.clone()))
@@ -826,6 +828,7 @@ impl CellEditor {
             node.kind.as_str().starts_with("ui.")
                 || node.kind.as_str().starts_with("scene.")
                 || node.kind.as_str().starts_with("prefab.")
+                || node.kind.as_str().starts_with("effect.")
         });
         for mut node in nodes {
             match node.kind.as_str() {

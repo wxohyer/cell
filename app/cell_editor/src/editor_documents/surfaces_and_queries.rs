@@ -137,7 +137,7 @@ impl EditorDocuments {
             Surface::Scene(_) => record.kind,
             Surface::Ui(_) => EditorKind::Ui,
             Surface::Blueprint(_) => EditorKind::Blueprint,
-            Surface::Preview(_) if record.spatial.is_some() => EditorKind::Prefab,
+            Surface::Preview(_) if record.spatial.is_some() => record.kind,
             Surface::Preview(document)
                 if matches!(
                     document.as_ref(),

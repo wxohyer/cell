@@ -10,11 +10,13 @@ impl CellEditor {
             .editor_documents
             .active_titlebar_document(&self.declarative)
             .ok_or("活动文档组已改变")?;
-        if !matches!(kind, EditorKind::Scene | EditorKind::Prefab)
-            || self.project_controller.current_project_id() != Some(project)
+        if !matches!(
+            kind,
+            EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+        ) || self.project_controller.current_project_id() != Some(project)
             || self.project_controller.active_document() != Some((asset, kind))
         {
-            return Err("所属 Scene/Prefab 文档已改变".into());
+            return Err("所属 Scene/Prefab/Effect 文档已改变".into());
         }
         if self.editor_documents.spatial_author_surface() == Some(surface) {
             return Ok(());

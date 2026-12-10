@@ -370,10 +370,10 @@ impl SpatialReadySource {
     }
 
     pub(super) fn host_event(&self) -> &'static str {
-        if self.kind == EditorKind::Prefab {
-            "prefab.ready"
-        } else {
-            "scene.ready"
+        match self.kind {
+            EditorKind::Prefab => "prefab.ready",
+            EditorKind::Effect => "effect.ready",
+            _ => "scene.ready",
         }
     }
 

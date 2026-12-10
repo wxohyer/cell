@@ -606,6 +606,9 @@ fn program_inventory() -> Value {
             K::Component => "component",
             K::Animator => "animator",
             K::AudioSource => "audio_source",
+            K::EffectInstance => "effect_instance",
+            K::EffectAnchor => "effect_anchor",
+            K::EffectEmitter => "effect_emitter",
         });
         let nominal = match &p.ty {
             T::Typed(key) => Some(match key.source.definition() {

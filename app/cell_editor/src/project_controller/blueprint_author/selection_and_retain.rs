@@ -55,7 +55,7 @@ impl ProjectController {
         if kind != EditorKind::Blueprint
             && !(matches!(
                 kind,
-                EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
+                EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
             ) && (self
                 .blueprint_author
                 .graph_targets
@@ -179,7 +179,7 @@ impl ProjectController {
             matches!(
                 kind,
                 AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab
-            ) || matches!(kind, AssetKind::Custom(custom) if custom == "ui")
+            ) || matches!(kind, AssetKind::Custom(custom) if custom == "ui" || custom == "cell.effect")
         };
         if catalog.project_id != current.project_id
             || !session.current_explorer_snapshot().is_ok_and(|latest| {

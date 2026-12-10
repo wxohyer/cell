@@ -167,6 +167,19 @@ pub(super) fn frozen_blueprint_definition(
             .as_ref()
             .and_then(|a| a.inline_definition())
             .cloned(),
+        db::AssetKind::Custom(kind) if kind == "cell.effect" => {
+            let doc = scene_editor::EffectAdapter::new()
+                .decode(&asset.bytes)
+                .map_err(|e| e.to_string())?;
+            match doc.data {
+                cell_3d::asset::AssetData::Effect(effect) => effect
+                    .attachment
+                    .as_ref()
+                    .and_then(|a| a.inline_definition())
+                    .cloned(),
+                _ => None,
+            }
+        }
         _ => None,
     }
     .ok_or("冻结代码来源不包含独立或内嵌作者定义")?;
@@ -267,6 +280,23 @@ async fn read_blueprint_reference(
                 pinned_revision: resource.revision,
                 expected_kind: Some(resource.kind.clone()),
             }),
+        EditorKind::Effect => {
+            let doc = scene_editor::EffectAdapter::new()
+                .decode(&own.document.bytes)
+                .map_err(|e| e.to_string())?;
+            match doc.data {
+                cell_3d::asset::AssetData::Effect(effect) => effect
+                    .attachment
+                    .as_ref()
+                    .and_then(|attachment| attachment.slot.resources.get(&binding))
+                    .map(|resource| cell_project::ProjectDomainAssetReference {
+                        asset: resource.asset,
+                        pinned_revision: resource.revision,
+                        expected_kind: Some(resource.kind.clone()),
+                    }),
+                _ => None,
+            }
+        }
         _ => return Err("当前资源不支持蓝图引用导航".into()),
     }
     .ok_or("资源绑定尚未配置")?;
@@ -369,6 +399,35 @@ async fn read_blueprint_reference(
                 .decode(&target.1)
                 .map_err(|e| e.to_string())?;
             let attachment = prefab.scene.attachment.ok_or("目标预制体尚未配置蓝图逻辑")?;
+            let main = attachment
+                .inline_definition()
+                .and_then(|definition| definition.main_event_graph);
+            let source = match attachment.source {
+                blueprint_editor::BehaviorSource::Inline { definition } => {
+                    blueprint_editor::BehaviorSource::Inline { definition }
+                }
+                blueprint_editor::BehaviorSource::Shared {
+                    resource,
+                    definition,
+                } => blueprint_editor::BehaviorSource::Shared {
+                    resource: cell_project::ProjectDomainAssetReference {
+                        asset: resource.asset,
+                        pinned_revision: resource.revision,
+                        expected_kind: Some(resource.kind),
+                    },
+                    definition,
+                },
+            };
+            Some((source, main))
+        }
+        db::AssetKind::Custom(kind) if kind == "cell.effect" => {
+            let doc = scene_editor::EffectAdapter::new()
+                .decode(&target.1)
+                .map_err(|e| e.to_string())?;
+            let cell_3d::asset::AssetData::Effect(effect) = doc.data else {
+                return Err("目标资源不是特效文档".into());
+            };
+            let attachment = effect.attachment.ok_or("目标特效尚未配置蓝图逻辑")?;
             let main = attachment
                 .inline_definition()
                 .and_then(|definition| definition.main_event_graph);

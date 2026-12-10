@@ -339,7 +339,10 @@ impl EditorDocuments {
                 };
                 #[cfg(feature = "pathtrace")]
                 let mut surface = surface;
-                let (content, spatial) = if matches!(kind, EditorKind::Scene | EditorKind::Prefab) {
+                let (content, spatial) = if matches!(
+                    kind,
+                    EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+                ) {
                     let (root, spatial) = crate::spatial_author_document::SpatialAuthorView::wrap(
                         content,
                         &ui.theme(),

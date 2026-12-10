@@ -353,7 +353,11 @@ impl ProjectController {
         };
         if !matches!(
             kind,
-            EditorKind::Blueprint | EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
+            EditorKind::Blueprint
+                | EditorKind::Ui
+                | EditorKind::Scene
+                | EditorKind::Prefab
+                | EditorKind::Effect
         ) {
             return Ok(None);
         }
@@ -375,6 +379,7 @@ impl ProjectController {
             record.kind,
             AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab
         ) && record.kind != AssetKind::Custom("ui".into())
+            && record.kind != AssetKind::Custom("cell.effect".into())
         {
             return Ok(None);
         }
@@ -410,6 +415,30 @@ impl ProjectController {
                     snapshot.author_revision,
                     snapshot.scene.attachment.as_ref().map(|a| a.slot_id),
                 )
+            }
+            EditorKind::Effect => {
+                if let Some(author) = self.cached_effect_author(asset) {
+                    let effect = scene_editor::EffectAdapter::new()
+                        .decode(&author.document.bytes)
+                        .ok()?;
+                    (
+                        author.project,
+                        author.project_revision,
+                        author.document.revision,
+                        match &effect.data { cell_3d::asset::AssetData::Effect(effect) => effect.attachment.as_ref().map(|a| a.slot_id), _ => None },
+                    )
+                } else {
+                    let snapshot = self.blueprint_snapshot()?;
+                    if snapshot.asset != asset {
+                        return None;
+                    }
+                    (
+                        snapshot.project,
+                        snapshot.project_revision,
+                        snapshot.document_revision,
+                        snapshot.attachment_slot,
+                    )
+                }
             }
             EditorKind::Blueprint => {
                 let snapshot = self.blueprint_snapshot()?;

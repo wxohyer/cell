@@ -516,7 +516,13 @@ impl CellEditor {
                 matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo)
                     && matches!(
                         self.project_controller.active_document(),
-                        Some((_, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
+                        Some((
+                            _,
+                            EditorKind::Ui
+                            | EditorKind::Scene
+                            | EditorKind::Prefab
+                            | EditorKind::Effect,
+                        ))
                     )
                     && self.project_controller.blueprint_snapshot().is_none()
                     && self.project_controller.can_modify_project();

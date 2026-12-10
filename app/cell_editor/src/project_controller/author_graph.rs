@@ -140,6 +140,36 @@ pub(super) fn decode_owner_graph(
             );
             Ok(projection)
         }
+        "cell.effect" => {
+            let doc = scene_editor::EffectAdapter::new()
+                .decode(bytes)
+                .map_err(invalid)?;
+            let cell_3d::asset::AssetData::Effect(document) = doc.data else {
+                return Err(error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "目标资源不是特效文档",
+                ));
+            };
+            let definition = inline_owner_definition(document.attachment.as_ref(), requested)?;
+            let requested = requested.or_else(|| {
+                definition
+                    .handlers
+                    .iter()
+                    .find(|handler| {
+                        handler.host_event == "effect.ready" && handler.target.is_none()
+                    })
+                    .map(|handler| GraphTarget::Definition {
+                        definition: definition.id,
+                        graph: handler.graph,
+                    })
+            });
+            let mut projection = project_definition(definition, requested)?;
+            projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
+            projection.library_bindings = Some(
+                scene_editor::effect_library_binding_context(&document).map_err(invalid)?,
+            );
+            Ok(projection)
+        }
         _ => Err(error(
             ProjectSessionErrorCode::Unsupported,
             "所属资源没有蓝图作者定义",
@@ -262,6 +292,37 @@ pub(super) fn spatial_local_choices(
                 reference: ui_editor::widget_ref(asset, node.id),
             })
             .collect());
+    }
+    if domain == "cell.effect" {
+        let doc = scene_editor::EffectAdapter::new()
+            .decode(bytes)
+            .map_err(invalid)?;
+        let cell_3d::asset::AssetData::Effect(effect) = doc.data else {
+            return Err(error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "目标资源不是特效文档",
+            ));
+        };
+        if effect.anchors.len() + effect.emitters.len() > 8192 {
+            return Err(error(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "局部目标选择器超出预算",
+            ));
+        }
+        let mut choices = Vec::with_capacity(effect.anchors.len() + effect.emitters.len());
+        for anchor in &effect.anchors {
+            choices.push(SpatialLocalChoice {
+                label: format!("锚点 · {}", anchor.id.as_str()),
+                reference: scene_editor::effect_anchor_ref(asset, &anchor.id),
+            });
+        }
+        for emitter in &effect.emitters {
+            choices.push(SpatialLocalChoice {
+                label: format!("发射器 · {}", emitter.id.as_str()),
+                reference: scene_editor::effect_emitter_ref(asset, &emitter.id),
+            });
+        }
+        return Ok(choices);
     }
     let scene = match domain {
         "cell.scene" => scene_editor::SceneProjectAdapter::new()

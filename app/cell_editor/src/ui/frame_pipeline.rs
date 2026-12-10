@@ -160,6 +160,9 @@ impl CellEditor {
         let scene_input = crate::editor_input::scene_frame_input(input);
         self.editor_documents.begin_scene_input();
         let scene_curve_keys_consumed = self.handle_scene_curve_shortcuts(input);
+        if !scene_curve_keys_consumed {
+            self.focus_scene_viewport_for_transform(input);
+        }
         if scene_input.primary_pressed
             && self.editor_area_visible()
             && let Some((project, asset)) = input

@@ -616,6 +616,9 @@ impl CellEditor {
                     _ => (Tool::Move, "平移 · 局部坐标：拖动箭头或平面方块，松开提交"),
                 };
                 self.editor_documents.set_scene_tool(tool);
+                if let Some(ids) = self.editor_documents.active_scene_ids() {
+                    self.declarative.runtime_mut().scene_mut().request_focus(ids.viewport);
+                }
                 crate::scene_ui::status(hint)
             }
             "scene-tools-reset" => {

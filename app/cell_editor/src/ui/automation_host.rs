@@ -528,19 +528,22 @@ impl CellEditor {
                         self.set_ui_author_surface(UiAuthorSurface::Logic)
                     }
                     (EditorKind::Ui, EditorMode::Design) => {
-                        if self.ui_author_surface() == Some(UiAuthorSurface::Logic) {
+                        let switched = if self.ui_author_surface() == Some(UiAuthorSurface::Logic) {
                             self.set_ui_author_surface(UiAuthorSurface::Layout)
                         } else {
+                            Ok(())
+                        };
+                        switched.and_then(|()| {
                             let views = self
                                 .editor_documents
                                 .active_ui_views()
-                                .ok_or_else(unsupported)?;
+                                .ok_or_else(|| "当前编辑器不支持该视图意图".to_owned())?;
                             views.activate_titlebar_mode(UiAuthorMode::Design);
                             views.invalidate_changed_views(
                                 self.declarative.runtime_mut().scene_mut(),
                             );
                             Ok(())
-                        }
+                        })
                     }
                     (EditorKind::Ui, EditorMode::Preview) => self.preview_current_resource(),
                     (EditorKind::Scene | EditorKind::Prefab, EditorMode::Logic) => {

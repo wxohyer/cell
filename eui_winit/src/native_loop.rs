@@ -196,6 +196,8 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     }
                     if scheduler.is_active() {
                         render_native_window(&mut state, &mut scheduler);
+                    } else {
+                        state.render_screenshot_offscreen();
                     }
                 }
                 _ => {}
@@ -273,6 +275,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     };
                 }
             });
+            if !scheduler.is_active() {
+                state.render_screenshot_offscreen();
+            }
             let frame_flow = state.poll_and_schedule_native_frame(&mut scheduler);
             let redraw = state.service_native_cursor_redraw(scheduler.is_active());
             target.set_control_flow(application_work.preserve_queued_turn(merge_control_flow(redraw, frame_flow)));
@@ -414,6 +419,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                             requests = host.state.app.take_auxiliary_window_requests();
                             close_auxiliary = window_id != primary_window
                                 && host.state.app.window_close_requested();
+                        } else {
+                            host.state.render_screenshot_offscreen();
                         }
                     }
                     _ => {}
@@ -582,6 +589,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             });
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
+                if !host.scheduler.is_active() {
+                    host.state.render_screenshot_offscreen();
+                }
                 control_flow = merge_control_flow(
                     control_flow,
                     host.state.poll_and_schedule_native_frame(&mut host.scheduler),

@@ -159,10 +159,14 @@ fn tool_allowed_by_capabilities(name: &str, instance: &Instance, caps: &Value) -
         .pointer("/effective_authoring/availability")
         .and_then(Value::as_str)
         == Some("no_project")
-        && caps
+        && (caps
             .get("write_granted")
             .and_then(Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || caps
+                .pointer("/operation_grants/project.create")
+                .and_then(Value::as_bool)
+                .unwrap_or(false));
     if matches!(
         name,
         "command.prepare"

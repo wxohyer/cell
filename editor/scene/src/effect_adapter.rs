@@ -27,8 +27,71 @@ fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
 
 const EFFECT_BODY_ROLE: u8 = 1;
 const EFFECT_BODY_KEY: [u8; 16] = [0; 16];
-const DEFAULT_EFFECT: &[u8] =
-    include_bytes!("../../../three_d/src/effects/fixtures/campfire.celleffect");
+
+fn default_particle_effect_document() -> AssetDocument {
+    use cell_3d::asset::LocalId;
+    use cell_3d::effects::*;
+    let tex_id = LocalId::new("soft_particle").expect("valid local id");
+    let anchor_id = LocalId::new("origin").expect("valid local id");
+    let emitter_id = LocalId::new("emitter_1").expect("valid local id");
+    AssetDocument::new(AssetData::Effect(EffectAsset {
+        name: "新建粒子系统".into(),
+        profile: "teaching_v1".into(),
+        tick_rate: TICK_RATE,
+        duration_ticks: 240,
+        play_mode: PlayMode::Periodic,
+        seed: 1,
+        resources: vec![EffectResource {
+            id: tex_id.clone(),
+            kind: ResourceKind::Texture,
+            source: EffectResourceSource::Builtin {
+                builtin: BUILTIN_SOFT_CIRCLE_TEXTURE.into(),
+            },
+        }],
+        anchors: vec![EffectAnchor {
+            id: anchor_id.clone(),
+            preview_transform: EffectTransform::default(),
+        }],
+        paths: Vec::new(),
+        emitters: vec![Emitter {
+            id: emitter_id,
+            anchor: anchor_id,
+            transform: EffectTransform::default(),
+            space: ParticleSpace::AnchorLocal,
+            window: [0, 240],
+            rate_per_second: 36,
+            bursts: Vec::new(),
+            lifetime_ticks: [90, 150],
+            motion: Motion::Ballistic {
+                speed: [0.8, 1.8],
+                cone_degrees: 22.0,
+                acceleration: [0.0, -0.6, 0.0],
+            },
+            output: EffectOutput {
+                texture: tex_id,
+                blend: BlendMode::Additive,
+                intensity: 1.4,
+                uv: None,
+                flipbook: None,
+            },
+            size_over_life: vec![
+                CurveKey { u: 0.0, value: 0.06 },
+                CurveKey { u: 0.3, value: 0.14 },
+                CurveKey { u: 1.0, value: 0.02 },
+            ],
+            color_over_life: vec![
+                CurveKey { u: 0.0, value: [1.0, 0.85, 0.45, 0.0] },
+                CurveKey { u: 0.2, value: [1.0, 0.72, 0.30, 0.95] },
+                CurveKey { u: 0.75, value: [0.95, 0.40, 0.18, 0.55] },
+                CurveKey { u: 1.0, value: [0.55, 0.25, 0.15, 0.0] },
+            ],
+        }],
+        surfaces: Vec::new(),
+        volumes: Vec::new(),
+        fire: None,
+        metadata: None,
+    }))
+}
 
 // 规范 JSON 是一个有界作者组，撤销与重开仍使用原 Project 快照。
 fn body_group(bytes: &[u8]) -> ProjectDocumentPageGroup {
@@ -329,12 +392,9 @@ impl ProjectDomainAdapter for EffectAdapter {
         Ok(ProjectDomainRelationCheck::Complete)
     }
     fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut document = self.decode(DEFAULT_EFFECT)?;
-        let AssetData::Effect(effect) = &mut document.data else {
-            unreachable!("EffectAdapter guarantees Effect data");
-        };
-        effect.name = "新建特效".into();
-        document.encode().map_err(invalid)
+        let bytes = default_particle_effect_document().encode().map_err(invalid)?;
+        self.validate_document(&bytes)?;
+        Ok(bytes)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.decode(bytes).map(|_| ())

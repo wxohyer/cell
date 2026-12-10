@@ -1,0 +1,9 @@
+<VBox spacing="8">
+  <Label id="member-delete-description" slot-cross-align="stretch"/>
+  <Label id="member-delete-usages" slot-cross-align="stretch"/>
+  <Label id="member-delete-status" slot-cross-align="stretch"/>
+  <HBox spacing="8">
+    <Button id="member-confirm-delete" text="确认删除" danger="true"/>
+    <Button id="member-cancel" text="取消"/>
+  </HBox>
+</VBox>

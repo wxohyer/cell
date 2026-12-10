@@ -213,7 +213,7 @@ pub use snapshot::{
 };
 #[cfg(test)]
 pub(crate) use snapshot::normalize_author_node_row;
-pub(crate) use snapshot::{event_snapshot_node, handler_snapshot_node};
+pub(crate) use snapshot::{event_snapshot_node, handler_snapshot_node, variable_snapshot_node};
 
 pub use validation::{
     parse_resource_reference, validate_behavior, validate_behavior_content,

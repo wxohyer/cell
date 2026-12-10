@@ -829,7 +829,7 @@ impl ProjectDomainWorkingState for Working {
             return self.base.original.as_vec().clone();
         }
         count_encode();
-        if self.headers.is_some() {
+        if matches!(self.base.document, Document::Definition(_)) && self.headers.is_some() {
             return serde_json::to_vec_pretty(&self.materialize_definition())
                 .expect("validated current Definition");
         }

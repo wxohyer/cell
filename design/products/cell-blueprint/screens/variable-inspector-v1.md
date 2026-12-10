@@ -35,7 +35,7 @@
 
 输入中的声明是草稿。Esc 取消，重复确认不重复提交；成功的一次增删只增加一条撤销历史。引用检查绑定当前作者版本，提交时重新验证。遇到重名等错误时保留输入，冲突与操作提示使用 `Message`。选择、筛选和分组折叠属于视图状态。[统一编辑契约](../../../../docs/architecture/editor-interaction-command-contract.md)
 
-**编辑验收以独立 `.bp` 为主。** v3 独立蓝图能够查询声明，但正式文档适配器尚未开放变量和函数增删。当前写入路径围绕变更前后都存在的目标图生成页变更。成员命令需覆盖定义声明、实现图的创建或移除，以及受影响的节点和连线，提供正反变更并验证保存重开。宿主按「新建变量」「删除变量」「新建函数」等具体动作提供能力。UI 内联逻辑、Scene 和 Prefab 依各自适配器声明能力，共享定义的声明指向其实际所有者。[独立蓝图适配器](../../../../editor/blueprint/src/document_pages.rs)
+**编辑验收以独立 `.bp` 为主。** v3 文档适配器已开放实例变量的新增、修改和删除，并在同一命令中处理声明、Slot 初值与受影响图。函数命令还需覆盖实现图的创建或移除，以及受影响的节点和连线。宿主按「新建变量」「删除变量」「新建函数」等具体动作提供能力。UI 内联逻辑、Scene 和 Prefab 依各自适配器声明能力，共享定义的声明指向其实际所有者。[独立蓝图适配器](../../../../editor/blueprint/src/document_pages.rs)
 
 **删除函数需要补领域能力。** 当前 `behavior.interface_delete` 的增量实现移除接口记录，函数入口和返回节点本身也引用该接口。实施时由领域命令区分专属正文内的引用与函数外的调用，验证完整影响范围，原子更新声明、图、节点和连线，并提供同一条逆操作。GUI 和无窗口调用共用该能力。只提供接口声明的资源按其所有权处理，保护其他定义或导入库的实现。[声明增删](../../../../editor/blueprint/src/incremental_adapter/definition_declaration_crud.rs) · [引用校验](../../../../editor/blueprint/src/incremental_adapter/definition_declaration_store.rs) · [函数端点](../../../../editor/blueprint/src/function_layout.rs)
 

@@ -414,7 +414,7 @@ pub(super) fn inspect_root(
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
     RawSeed {
         place: match root {
-            super::OpeningRoot::Program => Place::Root,
+            super::OpeningRoot::Program | super::OpeningRoot::PagedProgram => Place::Root,
             super::OpeningRoot::Definition => Place::Definition,
         },
         shape: None,

@@ -27,6 +27,7 @@
 | [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按工作台、项目、资产、图、节点和字段身份挂载属性行，管理输入草稿、租约和确认反馈 |
 | [`node_inspector_domain`](src/node_inspector_domain.rs) | `NodeInspectorFrame`、`NodeInspectorCursor` | 从已交付作者投影定位选中节点，按来源、代次和字段分发变化 |
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
+| [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 可独立挂载的蓝图成员变量树表。使用宿主投影的能力及版本，复用声明表单并提交一次作者意图 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
 | [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
 | [`variable_inspection`](src/variable_inspection.rs) | `BlueprintVariableInspection` | 向独立变量查看器提供已授权调用帧、实例成员、Pin 与故障快照的展示投影 |

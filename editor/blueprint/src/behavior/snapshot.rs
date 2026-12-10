@@ -73,6 +73,44 @@ pub(super) fn semantic_node(reference: SemanticRef, label: String, operations: &
             .collect(),
     }
 }
+/// One current variable row, shared by full projection and sparse structural Diff.
+pub(crate) fn variable_snapshot_node(
+    document: CellId,
+    definition: DefinitionId,
+    variable: &VariableDeclaration,
+    initial_value: Option<&AuthorValue>,
+) -> Result<SemanticNode, ProjectCommandError> {
+    let mut node = semantic_node(
+        member_ref(document, definition, "variables", variable.id),
+        variable.name.clone(),
+        VARIABLE_ACTIONS,
+    );
+    for (key, value) in [
+        ("behavior.declaration", metadata(variable)?),
+        ("behavior.id", SemanticValue::Text(variable.id.to_string())),
+        ("behavior.name", SemanticValue::Text(variable.name.clone())),
+        (
+            "behavior.type",
+            crate::public_interface::pin_type_semantic(variable.data_type),
+        ),
+        ("behavior.default", author_value_semantic(&variable.default)),
+    ] {
+        node.properties.insert(name(key), property(value));
+    }
+    if let Some(value) = initial_value {
+        node.properties.insert(
+            name("behavior.initial_value"),
+            property(author_value_semantic(value)),
+        );
+        node.properties.insert(
+            name("behavior.initial_value_record"),
+            property(metadata(value)?),
+        );
+    }
+    contained(&mut node, definition_ref(document, definition));
+    Ok(node)
+}
+
 /// One current handler row, shared by full projection and sparse structural Diff.
 pub(crate) fn handler_snapshot_node(
     document: CellId,
@@ -428,43 +466,12 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             snapshot.nodes.extend(nodes);
         }
         for variable in &definition.variables {
-            let mut node = semantic_node(
-                member_ref(document, definition.id, "variables", variable.id),
-                variable.name.clone(),
-                VARIABLE_ACTIONS,
-            );
-            node.properties
-                .insert(name("behavior.declaration"), property(metadata(variable)?));
-            node.properties.insert(
-                name("behavior.id"),
-                property(SemanticValue::Text(variable.id.to_string())),
-            );
-            node.properties.insert(
-                name("behavior.name"),
-                property(SemanticValue::Text(variable.name.clone())),
-            );
-            node.properties.insert(
-                name("behavior.type"),
-                property(crate::public_interface::pin_type_semantic(
-                    variable.data_type,
-                )),
-            );
-            node.properties.insert(
-                name("behavior.default"),
-                property(author_value_semantic(&variable.default)),
-            );
-            if let Some(value) = current.slot.initial_values.get(&variable.id) {
-                node.properties.insert(
-                    name("behavior.initial_value"),
-                    property(author_value_semantic(value)),
-                );
-                node.properties.insert(
-                    name("behavior.initial_value_record"),
-                    property(metadata(value)?),
-                );
-            }
-            contained(&mut node, definition_ref(document, definition.id));
-            snapshot.nodes.push(node);
+            snapshot.nodes.push(variable_snapshot_node(
+                document,
+                definition.id,
+                variable,
+                current.slot.initial_values.get(&variable.id),
+            )?);
         }
         for event in &definition.events {
             snapshot.nodes.push(event_snapshot_node(document, definition.id, event)?);

@@ -15,6 +15,7 @@ thread_local! {
  static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","author-members",1,include_str!("../ui/author-members.eui.xml"),"").expect("members form");
  static VARIABLES:ParsedTemplate=ParsedTemplate::parse("blueprint","author-variables",1,include_str!("../ui/author-variables.eui.xml"),"").expect("variables form");
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
+ static MEMBER_VARIABLE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-variable",1,include_str!("../ui/member-variable.eui.xml"),"").expect("member variable form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"").expect("members row");
 }
 /// 编辑 Definition 声明不需要虚构画布图。
@@ -145,6 +146,40 @@ pub enum MemberFormEvent {
     Rebuild,
     Submit(AuthorMemberRequest),
 }
+
+pub(crate) const VARIABLE_CREATE: &str = "behavior.variable_create";
+pub(crate) const VARIABLE_SET: &str = "behavior.variable_set";
+pub(crate) const VARIABLE_DELETE: &str = "behavior.variable_delete";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormLayout {
+    Declaration,
+    Variables,
+    Functions,
+    MemberVariable,
+}
+impl FormLayout {
+    fn template(self) -> &'static std::thread::LocalKey<ParsedTemplate> {
+        match self {
+            Self::Declaration => &FORM,
+            Self::Variables => &VARIABLES,
+            Self::Functions => &FUNCTIONS,
+            Self::MemberVariable => &MEMBER_VARIABLE,
+        }
+    }
+    fn categories(self) -> &'static [MemberCategory] {
+        match self {
+            Self::Declaration => &MemberCategory::ALL,
+            Self::Variables => &[
+                MemberCategory::Variable,
+                MemberCategory::Local,
+                MemberCategory::Function,
+            ],
+            Self::Functions => &[MemberCategory::Function, MemberCategory::Task],
+            Self::MemberVariable => &[MemberCategory::Variable],
+        }
+    }
+}
 /// 持有共享声明投影、控件和本地草稿的声明编辑器；确认产生请求，正式执行归 Host。
 pub struct BlueprintAuthorForm {
     pub context: DeclarationContext,
@@ -158,8 +193,7 @@ pub struct BlueprintAuthorForm {
     rows: Vec<(bool, usize, TemplateInstance)>,
     types: Vec<(String, PinType)>,
     choices: Vec<(String, Draft)>,
-    variables_page: bool,
-    functions_page: bool,
+    layout: FormLayout,
     member_tree: Vec<TreeNode>,
     complex: Option<crate::slot_inspector::SlotInspector>,
     complex_error: Option<String>,
@@ -200,7 +234,7 @@ fn tree_rows_equal(a: &[TreeNode], b: &[TreeNode]) -> bool {
                 && tree_rows_equal(&a.children, &b.children)
         })
 }
-fn scalar_text(value: &AuthorValue) -> Option<String> {
+pub(crate) fn scalar_text(value: &AuthorValue) -> Option<String> {
     Some(match value {
         AuthorValue::Boolean(v) => v.to_string(),
         AuthorValue::Integer(v) => v.to_string(),
@@ -307,7 +341,6 @@ mod function_layout_tests;
 #[cfg(test)]
 #[path = "author_library_type_tests.rs"]
 mod library_type_tests;
-
 
 #[cfg(test)]
 mod tests;

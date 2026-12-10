@@ -40,6 +40,11 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 以单图为组，大图拓扑修改可能写入该组的多个页。Shared Program 与需要独立授权来源的
 跨资产操作尚未接入此入口。独立 codec 继续提供完整 Program 导出与运行准备。
 
+独立 Program 的成员变量使用 `behavior.variable_create`、`behavior.variable_set` 和
+`behavior.variable_delete`。确认通过同一个文档命令提交声明及受影响的图、节点、连线和
+Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒绝删除。成员面板和无窗口调用
+使用同一入口，撤销与重做以整条命令为单位。
+
 ## 宿主行为的确认身份与图动作
 
 共享领域内核提供 `behavior::author_identity::with_confirmed_behavior_ids`，由正式宿主

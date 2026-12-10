@@ -1,0 +1,16 @@
+<VBox spacing="8">
+  <Label id="member-name-label" text="名称"/>
+  <TextInput id="member-name" slot-cross-align="stretch"/>
+  <Label id="member-type-label" text="类型"/>
+  <Select id="member-type"/>
+  <Label id="member-initial-label" text="默认值"/>
+  <Visibility id="member-initial-visible" slot-cross-align="stretch">
+    <TextInput id="member-initial"/>
+  </Visibility>
+  <OverlayPanel id="member-complex-editor" slot-cross-align="stretch"/>
+  <Label id="member-status" slot-cross-align="stretch"/>
+  <HBox spacing="8">
+    <Button id="member-apply" text="确认修改" kind="primary"/>
+    <Button id="member-cancel" text="取消"/>
+  </HBox>
+</VBox>

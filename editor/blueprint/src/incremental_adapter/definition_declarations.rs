@@ -9,6 +9,9 @@ use blueprint_definition::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "program_variables.rs"]
+mod program_variables;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum DeclKey {

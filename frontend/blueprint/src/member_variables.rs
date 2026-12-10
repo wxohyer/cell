@@ -1,0 +1,888 @@
+//! Independently mounted author view of a Blueprint's instance variables.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use blueprint_editor::{
+    AuthorValue, BlueprintDefinition, NodeProperty, PinType, TypeDeclaration, TypeDeclarationKind,
+    VariableDeclaration, VariableId, behavior::member_ref,
+};
+use cell_semantics::SemanticValue;
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
+use eui::{
+    Align, Button, DeclarativeUi, Message, Modal, OverlayPanel, OverlaySlot, Theme, TreeGrid,
+    TreeGridColumn, TreeGridRow, TreeGridRowId, UiAction, UiActionKind, UiActionValue,
+    WidgetFactoryRegistry, WidgetId, WidgetRef,
+};
+
+use crate::{
+    author_members::{
+        AuthorMemberRequest, AuthorMemberSelection, BlueprintAuthorForm, DeclarationContext,
+        MemberCategory, MemberFormEvent, VARIABLE_CREATE, VARIABLE_DELETE, VARIABLE_SET,
+        scalar_text,
+    },
+    blueprint_availability::BlueprintAvailability,
+    form_projection as projection,
+};
+
+#[cfg(test)]
+mod tests;
+
+thread_local! {
+    static PANEL: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "member-variables", 1, include_str!("../ui/member-variables.eui.xml"), "",
+    ).expect("member variables panel");
+    static DELETE: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "member-variable-delete", 1, include_str!("../ui/member-variable-delete.eui.xml"), "",
+    ).expect("member variable confirmation");
+}
+
+/// The host's live author projection and operation availability. Update it before
+/// routing UI actions when the active document, revision or permissions change.
+#[derive(Clone)]
+pub struct MemberVariablesAuthor {
+    pub context: DeclarationContext,
+    pub definition: Arc<BlueprintDefinition>,
+    pub availability: BlueprintAvailability,
+}
+
+/// The host executes the existing declaration command under this exact author
+/// context and reports its outcome with the same submission token.
+#[derive(Clone, PartialEq)]
+pub struct MemberVariablesSubmission {
+    token: WidgetId,
+    pub context: DeclarationContext,
+    pub request: AuthorMemberRequest,
+}
+
+pub enum MemberVariablesEvent {
+    Ignored,
+    Handled,
+    Submit(MemberVariablesSubmission),
+}
+
+/// Distinguishes an accepted author edit from a successful no-op receipt.
+pub enum MemberVariablesOutcome {
+    Changed,
+    Unchanged,
+}
+
+#[derive(Clone, Copy)]
+enum Operation {
+    Create,
+    Edit(VariableId),
+    Delete(VariableId),
+}
+
+impl Operation {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Create => VARIABLE_CREATE,
+            Self::Edit(_) => VARIABLE_SET,
+            Self::Delete(_) => VARIABLE_DELETE,
+        }
+    }
+
+    fn variable(self) -> Option<VariableId> {
+        match self {
+            Self::Create => None,
+            Self::Edit(id) | Self::Delete(id) => Some(id),
+        }
+    }
+}
+
+enum DialogContent {
+    Edit {
+        form: Box<BlueprintAuthorForm>,
+        original: Option<AuthorMemberRequest>,
+    },
+    Delete {
+        template: TemplateInstance,
+        request: AuthorMemberRequest,
+    },
+}
+
+struct Dialog {
+    operation: Operation,
+    baseline: DeclarationContext,
+    content: DialogContent,
+}
+
+struct Pending {
+    submission: MemberVariablesSubmission,
+    before: Arc<BlueprintDefinition>,
+    accepted: bool,
+}
+
+/// The host mounts the returned root in its EUI scene and forwards semantic
+/// actions. The panel only manages selection and disposable declaration drafts.
+pub struct MemberVariablesPanel {
+    template: TemplateInstance,
+    author: Option<MemberVariablesAuthor>,
+    visible: BTreeMap<TreeGridRowId, VariableId>,
+    selected: Option<VariableId>,
+    query: String,
+    dialog: Option<Dialog>,
+    pending: Option<Pending>,
+}
+
+impl MemberVariablesPanel {
+    pub fn new(theme: &Theme) -> (WidgetRef, Self) {
+        let mut registry = WidgetFactoryRegistry::new();
+        registry
+            .register("MemberVariablesGrid", |_, _| {
+                Ok(Box::new(TreeGrid::new(vec![
+                    TreeGridColumn::new("名称", 172.0),
+                    TreeGridColumn::new("声明", 488.0),
+                ])))
+            })
+            .expect("member tree grid registration");
+        let mut template = PANEL.with(|p| {
+            p.instantiate(&registry, theme)
+                .expect("member variables panel")
+        });
+        let root = template.take_root();
+        (
+            root,
+            Self {
+                template,
+                author: None,
+                visible: BTreeMap::new(),
+                selected: None,
+                query: String::new(),
+                dialog: None,
+                pending: None,
+            },
+        )
+    }
+
+    /// Returns the currently mounted widget ID, including the active dialog's fields.
+    pub fn control_id(&self, key: &str) -> Option<WidgetId> {
+        self.template
+            .id(key)
+            .or_else(|| match &self.dialog.as_ref()?.content {
+                DialogContent::Edit { form, .. } => form.member_variable_control_id(key),
+                DialogContent::Delete { template, .. } => template.id(key),
+            })
+    }
+
+    /// The stable tree row for a variable currently visible under this source and search.
+    pub fn row_id(&self, variable: VariableId) -> Option<TreeGridRowId> {
+        let row = row_id(self.author.as_ref()?.context, variable);
+        self.visible.contains_key(&row).then_some(row)
+    }
+
+    pub fn set_author(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        author: Option<MemberVariablesAuthor>,
+    ) -> Result<(), String> {
+        if let Some(author) = &author
+            && (author.context.definition != author.definition.id
+                || author
+                    .context
+                    .graph
+                    .is_some_and(|graph| author.definition.graph(graph).is_none()))
+        {
+            self.set_author(ui, None)?;
+            return Err("当前蓝图与声明来源不一致".into());
+        }
+        let current = self.author.as_ref();
+        if current.is_none() && author.is_none() {
+            return Ok(());
+        }
+        let same_scope = current.zip(author.as_ref()).is_some_and(|(a, b)| {
+            same_document(a.context, b.context) && a.context.graph == b.context.graph
+        });
+        let refresh_rows = !same_scope
+            || current.zip(author.as_ref()).is_some_and(|(a, b)| {
+                !Arc::ptr_eq(&a.definition, &b.definition)
+                    && (a.definition.variables != b.definition.variables
+                        || a.definition.types != b.definition.types
+                        || a.definition.imports != b.definition.imports
+                        || a.definition.library_imports != b.definition.library_imports)
+            });
+        if !same_scope && current.is_some() {
+            self.close_dialog(ui)?;
+            self.pending = None;
+            self.selected = None;
+            self.clear_search(ui);
+            let feedback = self.id("member-feedback");
+            let scene = ui.runtime_mut().scene_mut();
+            scene.with_widget_mut(feedback, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Message>()
+                    .unwrap()
+                    .destroy(None);
+            });
+        }
+        self.author = author;
+        if self.complete_accepted(ui) || refresh_rows {
+            self.refresh_rows(ui)?;
+        }
+        self.sync(ui);
+        Ok(())
+    }
+
+    /// Reports the Project Command outcome. Only a matching pending operation
+    /// can change this panel. The next accepted author projection updates rows.
+    /// An error means definite rejection. Keep the submission in flight while
+    /// the host resolves an unknown result.
+    pub fn finish_submission(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        submission: &MemberVariablesSubmission,
+        result: Result<MemberVariablesOutcome, String>,
+    ) {
+        let Some(pending) = self
+            .pending
+            .as_mut()
+            .filter(|p| &p.submission == submission && !p.accepted)
+        else {
+            return;
+        };
+        match result {
+            Ok(outcome) => {
+                if matches!(outcome, MemberVariablesOutcome::Changed) {
+                    pending.accepted = true;
+                } else {
+                    self.pending = None;
+                }
+                if let Err(error) = self.close_dialog(ui) {
+                    self.show_error(ui, &error);
+                }
+                if self.complete_accepted(ui)
+                    && let Err(error) = self.refresh_rows(ui)
+                {
+                    self.show_error(ui, &error);
+                }
+            }
+            Err(error) => {
+                self.pending = None;
+                self.show_error(ui, &error);
+            }
+        }
+        self.sync(ui);
+    }
+
+    pub fn action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) -> MemberVariablesEvent {
+        match self.handle_action(ui, action) {
+            Ok(event) => event,
+            Err(error) => {
+                self.show_error(ui, &error);
+                self.sync(ui);
+                MemberVariablesEvent::Handled
+            }
+        }
+    }
+
+    fn handle_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+    ) -> Result<MemberVariablesEvent, String> {
+        use MemberVariablesEvent::{Handled, Ignored};
+        let activated = action.kind == UiActionKind::Activated;
+        if let Some(dialog) = self.dialog.as_ref() {
+            let cancel = activated && Some(action.source) == self.control_id("member-cancel")
+                || action.source == self.id("member-modal")
+                    && action.kind == UiActionKind::Dismissed;
+            if cancel && self.pending.is_none() {
+                self.close_dialog(ui)?;
+                self.sync(ui);
+                return Ok(Handled);
+            }
+            if self.pending.is_some() {
+                return Ok(Handled);
+            }
+            let operation = dialog.operation;
+            let baseline = dialog.baseline;
+            let unavailable = self.dialog_reason();
+            let apply = activated
+                && ["member-apply", "member-confirm-delete"]
+                    .iter()
+                    .any(|key| self.control_id(key) == Some(action.source));
+            if let Some(reason) = unavailable {
+                return if apply { Err(reason) } else { Ok(Handled) };
+            }
+            let event = match &mut self.dialog.as_mut().expect("active dialog").content {
+                DialogContent::Edit { form, .. } => {
+                    if apply && form.has_composition(ui.runtime().scene()) {
+                        return Err("请先结束输入法组合再确认声明".into());
+                    }
+                    form.action(action)?
+                }
+                DialogContent::Delete { request, .. } => {
+                    apply.then(|| MemberFormEvent::Submit(request.clone()))
+                }
+            };
+            return match event {
+                Some(MemberFormEvent::Submit(request)) => {
+                    self.submit(ui, baseline, operation, request)
+                }
+                Some(MemberFormEvent::Rebuild) => {
+                    let Some(Dialog {
+                        content: DialogContent::Edit { form, .. },
+                        ..
+                    }) = self.dialog.as_mut()
+                    else {
+                        unreachable!("only an edit form rebuilds");
+                    };
+                    let root = form.rebuild(&ui.theme());
+                    self.mount_dialog_content(ui, Some(root))?;
+                    self.sync_dialog(ui, true);
+                    Ok(Handled)
+                }
+                Some(MemberFormEvent::Changed) => {
+                    self.sync(ui);
+                    Ok(Handled)
+                }
+                _ => Ok(Ignored),
+            };
+        }
+
+        if action.source == self.id("member-search")
+            && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Text(query) = &action.value
+        {
+            let query = query.trim().to_lowercase();
+            if self.query != query {
+                self.query = query;
+                self.refresh_rows(ui)?;
+                self.sync(ui);
+            }
+            return Ok(Handled);
+        }
+        if action.source == self.id("member-grid")
+            && matches!(
+                action.kind,
+                UiActionKind::SelectionChanged | UiActionKind::Activated
+            )
+            && let UiActionValue::Item { id, .. } = action.value
+        {
+            self.selected = self.visible.get(&id).copied();
+            if activated && let Some(variable) = self.selected {
+                self.open_dialog(ui, Operation::Edit(variable))?;
+            }
+            self.sync(ui);
+            return Ok(Handled);
+        }
+        if activated {
+            let operation = if action.source == self.id("member-add") {
+                Some(Operation::Create)
+            } else if action.source == self.id("member-edit") {
+                self.selected.map(Operation::Edit)
+            } else if action.source == self.id("member-remove") {
+                self.selected.map(Operation::Delete)
+            } else {
+                None
+            };
+            if let Some(operation) = operation {
+                self.open_dialog(ui, operation)?;
+                self.sync(ui);
+                return Ok(Handled);
+            }
+        }
+        Ok(Ignored)
+    }
+
+    fn id(&self, name: &str) -> WidgetId {
+        self.template.id(name).expect("member variables control")
+    }
+
+    fn clear_search(&mut self, ui: &mut DeclarativeUi) {
+        self.query.clear();
+        let search = self.id("member-search");
+        let scene = ui.runtime_mut().scene_mut();
+        scene.retire_widget_edit_session(search, true);
+        projection::input(scene, search, "", false);
+    }
+
+    fn refresh_rows(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
+        let mut rows = Vec::new();
+        let mut visible = BTreeMap::new();
+        let group = self.author.as_ref().map(|author| {
+            let group = group_id(author.context);
+            rows.push(TreeGridRow::new(group, ["成员变量"]).with_expanded(true));
+            for variable in &author.definition.variables {
+                let declaration = nominal_type(&author.definition, variable.data_type);
+                let ty = declaration
+                    .map(|item| item.name.as_str())
+                    .unwrap_or_else(|| variable.data_type.label());
+                if !self.query.is_empty()
+                    && !variable.name.to_lowercase().contains(&self.query)
+                    && !ty.to_lowercase().contains(&self.query)
+                {
+                    continue;
+                }
+                let summary = format!("{ty} = {}", default_caption(&variable.default, declaration));
+                let id = row_id(author.context, variable.id);
+                visible.insert(id, variable.id);
+                rows.push(
+                    TreeGridRow::new(id, [variable.name.clone(), summary]).with_parent(group),
+                );
+            }
+            group
+        });
+        let selected = self
+            .selected
+            .and_then(|id| {
+                self.author
+                    .as_ref()
+                    .map(|author| row_id(author.context, id))
+            })
+            .filter(|id| visible.contains_key(id));
+        self.selected = selected.and_then(|id| visible.get(&id).copied());
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(
+                self.id("member-grid"),
+                |widget| -> Result<(), String> {
+                    let grid = widget
+                        .as_any_mut()
+                        .downcast_mut::<TreeGrid>()
+                        .expect("member grid");
+                    grid.set_rows(rows).map_err(|error| error.to_string())?;
+                    if let Some(group) = group {
+                        // A selected member or a filtered match must be reachable.
+                        if selected.is_some() || !self.query.is_empty() {
+                            grid.set_expanded(group, true);
+                        }
+                    }
+                    if grid.selected() != selected {
+                        grid.set_selected(selected);
+                    }
+                    Ok(())
+                },
+            )
+            .ok_or("请先挂载成员变量面板")??;
+        self.visible = visible;
+        Ok(())
+    }
+
+    fn operation_reason(&self, operation: Operation) -> Option<String> {
+        let Some(author) = &self.author else {
+            return Some("打开蓝图后查看其成员变量".into());
+        };
+        if self.pending.is_some() {
+            return Some("正在等待声明命令的结果".into());
+        }
+        if operation
+            .variable()
+            .is_some_and(|id| variable(author, id).is_none())
+        {
+            return Some("变量已从当前蓝图移除".into());
+        }
+        author
+            .availability
+            .reason(author.context.graph_context(), operation.name())
+    }
+
+    fn dialog_reason(&self) -> Option<String> {
+        let dialog = self.dialog.as_ref()?;
+        if self.author.as_ref().map(|author| author.context) != Some(dialog.baseline) {
+            return Some("作者版本已变化，请取消草稿后重新编辑".into());
+        }
+        self.operation_reason(dialog.operation)
+    }
+
+    fn open_dialog(&mut self, ui: &mut DeclarativeUi, operation: Operation) -> Result<(), String> {
+        if let Some(reason) = self.operation_reason(operation) {
+            return Err(reason);
+        }
+        let author = self.author.as_ref().expect("operation requires author");
+        let baseline = author.context;
+        let variable = operation.variable().and_then(|id| variable(author, id));
+        let selection = AuthorMemberSelection {
+            context: baseline,
+            category: MemberCategory::Variable,
+            target: variable.map(|item| variable_ref(baseline, item.id)),
+            graph: None,
+        };
+        let (edit_root, form) = BlueprintAuthorForm::new_member_variable(
+            &selection,
+            author.definition.clone(),
+            &ui.theme(),
+        )?;
+        let (title, content, root) = match operation {
+            Operation::Delete(id) => {
+                let mut template = DELETE.with(|p| {
+                    p.instantiate(&WidgetFactoryRegistry::new(), &ui.theme())
+                        .expect("member variable confirmation")
+                });
+                let root = template.take_root();
+                let request = form.request(true)?;
+                let member = variable.expect("delete target is current");
+                let description = format!("删除变量「{}」？", member.name);
+                let usages = reference_summary(&author.definition, id);
+                self.mount_dialog_content(ui, Some(root))?;
+                let scene = ui.runtime_mut().scene_mut();
+                projection::label(
+                    scene,
+                    template.id("member-delete-description").unwrap(),
+                    &description,
+                );
+                projection::label(scene, template.id("member-delete-usages").unwrap(), &usages);
+                (
+                    "删除变量",
+                    DialogContent::Delete { template, request },
+                    None,
+                )
+            }
+            Operation::Create | Operation::Edit(_) => {
+                let (title, original) = if matches!(operation, Operation::Create) {
+                    ("添加变量", None)
+                } else {
+                    ("编辑变量", form.request(false).ok())
+                };
+                (
+                    title,
+                    DialogContent::Edit {
+                        form: Box::new(form),
+                        original,
+                    },
+                    Some(edit_root),
+                )
+            }
+        };
+        if let Some(root) = root {
+            self.mount_dialog_content(ui, Some(root))?;
+        }
+        self.dialog = Some(Dialog {
+            operation,
+            baseline,
+            content,
+        });
+        projection::label(
+            ui.runtime_mut().scene_mut(),
+            self.id("member-dialog-title"),
+            title,
+        );
+        self.sync_dialog(ui, true);
+        if let Some(field) = self.control_id("member-name") {
+            ui.runtime_mut().scene_mut().request_focus(field);
+        }
+        Ok(())
+    }
+
+    fn close_dialog(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
+        if let Some(dialog) = self.dialog.take() {
+            if let DialogContent::Edit { mut form, .. } = dialog.content {
+                form.retire_input_composition(ui);
+            }
+            self.mount_dialog_content(ui, None)?;
+            projection::update::<Modal>(
+                ui.runtime_mut().scene_mut(),
+                self.id("member-modal"),
+                Modal::is_visible,
+                |modal| modal.set_visible(false),
+            );
+        }
+        Ok(())
+    }
+
+    fn mount_dialog_content(
+        &self,
+        ui: &mut DeclarativeUi,
+        root: Option<WidgetRef>,
+    ) -> Result<(), String> {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.id("member-dialog-content"), |widget| {
+                let holder = widget
+                    .as_any_mut()
+                    .downcast_mut::<OverlayPanel>()
+                    .expect("member dialog");
+                let old: Vec<_> = holder.children().map(|child| child.id()).collect();
+                for id in old {
+                    holder.remove_child(id);
+                }
+                if let Some(root) = root {
+                    holder
+                        .add_child(
+                            root,
+                            OverlaySlot {
+                                horizontal: Align::Stretch,
+                                vertical: Align::Stretch,
+                                ..OverlaySlot::default()
+                            },
+                        )
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(())
+            })
+            .ok_or("请先挂载成员变量面板")?
+    }
+
+    fn submit(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        baseline: DeclarationContext,
+        operation: Operation,
+        request: AuthorMemberRequest,
+    ) -> Result<MemberVariablesEvent, String> {
+        if let Some(reason) = self.dialog_reason() {
+            return Err(reason);
+        }
+        let target = operation.variable().map_or_else(
+            || {
+                blueprint_editor::behavior::definition_ref(
+                    baseline.asset.into_raw(),
+                    baseline.definition,
+                )
+            },
+            |id| variable_ref(baseline, id),
+        );
+        if request.operation.as_str() != operation.name() || request.target != target {
+            return Err("变量操作或声明身份已变化".into());
+        }
+        if matches!(self.dialog.as_ref().map(|dialog| &dialog.content),
+            Some(DialogContent::Edit { original: Some(original), .. }) if original == &request
+        ) {
+            self.close_dialog(ui)?;
+            self.sync(ui);
+            return Ok(MemberVariablesEvent::Handled);
+        }
+        let submission = MemberVariablesSubmission {
+            token: TreeGridRowId::new_v4(),
+            context: baseline,
+            request,
+        };
+        let author = self.author.as_ref().expect("a ready dialog has an author");
+        self.pending = Some(Pending {
+            submission: submission.clone(),
+            before: author.definition.clone(),
+            accepted: false,
+        });
+        self.sync(ui);
+        Ok(MemberVariablesEvent::Submit(submission))
+    }
+
+    fn complete_accepted(&mut self, ui: &mut DeclarativeUi) -> bool {
+        let Some(author) = &self.author else {
+            return false;
+        };
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        if !pending.accepted
+            || author.context.document_revision <= pending.submission.context.document_revision
+        {
+            return false;
+        }
+        let request = &pending.submission.request;
+        if request.operation.as_str() == Operation::Create.name() {
+            let expected_name = request
+                .arguments
+                .iter()
+                .find(|(key, _)| key.as_str() == "behavior.name")
+                .map(|(_, value)| value);
+            if let Some(item) = author.definition.variables.iter().find(|item| {
+                matches!(expected_name, Some(SemanticValue::Text(name)) if name == &item.name)
+                    && !pending.before.variables.iter().any(|old| old.id == item.id)
+            }) {
+                self.selected = Some(item.id);
+                self.clear_search(ui);
+            }
+        }
+        self.pending = None;
+        true
+    }
+
+    fn sync(&mut self, ui: &mut DeclarativeUi) {
+        let create_reason = self.operation_reason(Operation::Create);
+        let edit_reason = self
+            .selected
+            .map(|id| self.operation_reason(Operation::Edit(id)));
+        let delete_reason = self
+            .selected
+            .map(|id| self.operation_reason(Operation::Delete(id)));
+        let scene = ui.runtime_mut().scene_mut();
+        projection::button(scene, self.id("member-add"), create_reason.is_none());
+        projection::button(scene, self.id("member-edit"), edit_reason == Some(None));
+        projection::button(scene, self.id("member-remove"), delete_reason == Some(None));
+        let status = if self.visible.is_empty() && !self.query.is_empty() {
+            "没有匹配的成员变量"
+        } else {
+            edit_reason
+                .as_ref()
+                .and_then(|reason| reason.as_deref())
+                .or_else(|| delete_reason.as_ref().and_then(|reason| reason.as_deref()))
+                .or(create_reason.as_deref())
+                .unwrap_or("")
+        };
+        projection::label(scene, self.id("member-panel-status"), status);
+        self.sync_dialog(ui, false);
+    }
+
+    fn sync_dialog(&mut self, ui: &mut DeclarativeUi, install_rows: bool) {
+        let reason = self.dialog_reason();
+        let modal_id = self.id("member-modal");
+        let pending = self.pending.is_some();
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        match &mut dialog.content {
+            DialogContent::Edit { form, .. } => {
+                if install_rows {
+                    form.install_rows(ui);
+                }
+                form.sync(ui, reason.is_none(), reason.as_deref().unwrap_or(""));
+                let button = form.member_variable_control_id("member-apply").unwrap();
+                let label = if matches!(dialog.operation, Operation::Create) {
+                    "创建"
+                } else {
+                    "确认修改"
+                };
+                let scene = ui.runtime_mut().scene_mut();
+                projection::update::<Button>(
+                    scene,
+                    button,
+                    |w| w.label() != label,
+                    |w| w.set_label(label),
+                );
+                projection::button(
+                    scene,
+                    form.member_variable_control_id("member-cancel").unwrap(),
+                    !pending,
+                );
+            }
+            DialogContent::Delete { template, .. } => {
+                let scene = ui.runtime_mut().scene_mut();
+                projection::label(
+                    scene,
+                    template.id("member-delete-status").unwrap(),
+                    reason.as_deref().unwrap_or(""),
+                );
+                projection::button(
+                    scene,
+                    template.id("member-confirm-delete").unwrap(),
+                    reason.is_none(),
+                );
+                projection::button(scene, template.id("member-cancel").unwrap(), !pending);
+            }
+        }
+        projection::update::<Modal>(
+            ui.runtime_mut().scene_mut(),
+            modal_id,
+            |modal| !modal.is_visible() || modal.style().dismiss_on_escape == pending,
+            |modal| {
+                modal.set_visible(true);
+                modal.set_dismiss_on_escape(!pending);
+            },
+        );
+    }
+
+    fn show_error(&self, ui: &mut DeclarativeUi, error: &str) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.id("member-feedback"), |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Message>()
+                    .expect("member feedback")
+                    .error(error);
+            });
+    }
+}
+
+fn same_document(a: DeclarationContext, b: DeclarationContext) -> bool {
+    a.project == b.project && a.asset == b.asset && a.definition == b.definition
+}
+
+fn variable(author: &MemberVariablesAuthor, id: VariableId) -> Option<&VariableDeclaration> {
+    author
+        .definition
+        .variables
+        .iter()
+        .find(|variable| variable.id == id)
+}
+
+fn variable_ref(context: DeclarationContext, id: VariableId) -> cell_semantics::SemanticRef {
+    member_ref(
+        context.asset.into_raw(),
+        context.definition,
+        "variables",
+        id,
+    )
+}
+
+fn group_id(context: DeclarationContext) -> TreeGridRowId {
+    TreeGridRowId::new_v5(
+        &TreeGridRowId::NAMESPACE_OID,
+        format!(
+            "{}/{}/{}/variables",
+            context.project, context.asset, context.definition
+        )
+        .as_bytes(),
+    )
+}
+
+fn row_id(context: DeclarationContext, variable: VariableId) -> TreeGridRowId {
+    TreeGridRowId::new_v5(&group_id(context), variable.to_string().as_bytes())
+}
+
+fn nominal_type(definition: &BlueprintDefinition, ty: PinType) -> Option<&TypeDeclaration> {
+    match ty {
+        PinType::NamedType(_)
+        | PinType::ImportedType { .. }
+        | PinType::LibraryType { .. }
+        | PinType::ImportedLibraryType { .. } => definition.type_declaration(ty).ok(),
+        _ => None,
+    }
+}
+
+fn default_caption(value: &AuthorValue, declaration: Option<&TypeDeclaration>) -> String {
+    match value {
+        AuthorValue::Array { items, .. } => format!("[{} 项]", items.len()),
+        AuthorValue::Struct { fields, .. } => format!("{{{} 个字段}}", fields.len()),
+        AuthorValue::Enum { variant, .. } => {
+            if let Some(TypeDeclarationKind::Enum { variants }) = declaration.map(|ty| &ty.body)
+                && let Some(item) = variants.iter().find(|item| item.id == *variant)
+            {
+                item.name.clone()
+            } else {
+                format!("枚举项 {variant}")
+            }
+        }
+        AuthorValue::Binding(id) => format!("绑定 {id}"),
+        AuthorValue::None => "空".into(),
+        AuthorValue::String(text) | AuthorValue::Text(text) | AuthorValue::Name(text) => {
+            let mut chars = text.chars();
+            let mut preview: String = chars.by_ref().take(80).collect();
+            if chars.next().is_some() {
+                preview.push('…');
+            }
+            format!("{preview:?}")
+        }
+        _ => scalar_text(value).expect("scalar author value"),
+    }
+}
+
+fn reference_summary(definition: &BlueprintDefinition, id: VariableId) -> String {
+    let mut total = 0;
+    let mut locations = Vec::new();
+    for graph in &definition.graphs {
+        for node in &graph.data.nodes {
+            if node.property == NodeProperty::Variable(Some(id)) {
+                total += 1;
+                if locations.len() < 4 {
+                    locations.push(format!("{} / {} · {}", graph.name, node.title, node.id));
+                }
+            }
+        }
+    }
+    for interface in &definition.interfaces {
+        if interface.variable == Some(id) {
+            total += 1;
+            if locations.len() < 4 {
+                locations.push(format!("属性接口 / {}", interface.name));
+            }
+        }
+    }
+    if total == 0 {
+        "当前蓝图未发现引用。".into()
+    } else {
+        format!("当前蓝图有 {total} 处引用\n{}", locations.join("\n"))
+    }
+}

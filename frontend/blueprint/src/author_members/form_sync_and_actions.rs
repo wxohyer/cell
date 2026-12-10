@@ -6,15 +6,11 @@ impl BlueprintAuthorForm {
     pub fn context(&self) -> DeclarationContext {
         self.context
     }
+    pub(crate) fn member_variable_control_id(&self, key: &str) -> Option<eui::WidgetId> {
+        self.template.id(key)
+    }
     pub fn rebuild(&mut self, theme: &Theme) -> WidgetRef {
-        let template = if self.functions_page {
-            &FUNCTIONS
-        } else if self.variables_page {
-            &VARIABLES
-        } else {
-            &FORM
-        };
-        self.template = template.with(|p| {
+        self.template = self.layout.template().with(|p| {
             p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
                 .expect("members rebuild")
         });
@@ -22,16 +18,16 @@ impl BlueprintAuthorForm {
         self.template.take_root()
     }
     pub(super) fn refresh_choices(&mut self) {
-        self.member_tree = crate::hierarchy::member_roots(self.context, &self.definition);
-        let allowed: &[&str] = if self.functions_page {
-            &["函数", "异步任务"]
-        } else if self.variables_page {
-            &["实例变量", "图局部变量", "函数"]
-        } else {
-            &["函数", "异步任务", "实例变量", "图局部变量"]
-        };
-        self.member_tree
-            .retain(|root| allowed.contains(&root.label.as_str()));
+        if self.layout != FormLayout::MemberVariable {
+            self.member_tree = crate::hierarchy::member_roots(self.context, &self.definition);
+            let allowed: &[&str] = match self.layout {
+                FormLayout::Functions => &["函数", "异步任务"],
+                FormLayout::Variables => &["实例变量", "图局部变量", "函数"],
+                _ => &["函数", "异步任务", "实例变量", "图局部变量"],
+            };
+            self.member_tree
+                .retain(|root| allowed.contains(&root.label.as_str()));
+        }
         self.types = [
             ("布尔", PinType::Boolean),
             ("整数", PinType::Integer),
@@ -259,6 +255,31 @@ impl BlueprintAuthorForm {
         }
     }
     pub fn install_rows(&mut self, ui: &mut DeclarativeUi) {
+        if self.layout == FormLayout::MemberVariable {
+            let scene = ui.runtime_mut().scene_mut();
+            for (caption, field) in [
+                ("member-name-label", "member-name"),
+                ("member-type-label", "member-type"),
+                ("member-initial-label", "member-initial"),
+            ] {
+                let label = scene.with_widget_mut_preserving_structure(
+                    self.template.id(caption).unwrap(),
+                    |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Label>()
+                            .unwrap()
+                            .field_label()
+                    },
+                );
+                if let Some(label) = label {
+                    scene.with_widget_mut_preserving_structure(
+                        self.template.id(field).unwrap(),
+                        |widget| widget.set_field_label(label),
+                    );
+                }
+            }
+        }
         let theme = ui.theme();
         for (output, values) in [(false, &self.draft.inputs), (true, &self.draft.outputs)] {
             for index in 0..values.len() {
@@ -474,6 +495,9 @@ impl BlueprintAuthorForm {
                 self.types.iter().position(|(_, ty)| *ty == self.draft.ty),
             ),
         ] {
+            let Some(id) = self.template.id(key) else {
+                continue;
+            };
             let mut options: Vec<_> = options
                 .into_iter()
                 .enumerate()
@@ -490,7 +514,7 @@ impl BlueprintAuthorForm {
             }
             projection::select(
                 scene,
-                self.template.id(key).unwrap(),
+                id,
                 options,
                 selected,
                 enabled || matches!(key, "member-category" | "member-existing"),
@@ -504,6 +528,31 @@ impl BlueprintAuthorForm {
                 _ => "蓝图声明 · 当前定义",
             };
             projection::label(scene, id, scope);
+        }
+        let scalar_default = matches!(
+            self.draft.ty,
+            PinType::Boolean
+                | PinType::Integer
+                | PinType::Number
+                | PinType::String
+                | PinType::Text
+                | PinType::Name
+                | PinType::Color
+                | PinType::Vector
+        );
+        if let Some(id) = self.template.id("member-initial-visible") {
+            use eui::WidgetExt;
+            let visibility = if scalar_default {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Collapsed
+            };
+            projection::update::<eui::Visibility>(
+                scene,
+                id,
+                |w| w.visibility() != visibility,
+                |w| w.set_visibility(visibility),
+            );
         }
         for (key, value) in [
             ("member-name", &self.draft.name),
@@ -519,18 +568,7 @@ impl BlueprintAuthorForm {
                         self.category,
                         MemberCategory::Variable | MemberCategory::Local
                     )
-                || key == "member-initial"
-                    && !matches!(
-                        self.draft.ty,
-                        PinType::Boolean
-                            | PinType::Integer
-                            | PinType::Number
-                            | PinType::String
-                            | PinType::Text
-                            | PinType::Name
-                            | PinType::Color
-                            | PinType::Vector
-                    );
+                || key == "member-initial" && !scalar_default;
             projection::input(scene, id, value, read_only);
         }
         for (output, index, row) in &self.rows {
@@ -578,6 +616,9 @@ impl BlueprintAuthorForm {
             "member-add-input",
             "member-add-output",
         ] {
+            let Some(id) = self.template.id(key) else {
+                continue;
+            };
             let enabled = (enabled || key == "member-cancel")
                 && match key {
                     "member-delete" => self.draft.target.is_some(),
@@ -598,7 +639,7 @@ impl BlueprintAuthorForm {
                     }
                     _ => true,
                 };
-            projection::button(scene, self.template.id(key).unwrap(), enabled);
+            projection::button(scene, id, enabled);
         }
         projection::label(
             scene,
@@ -869,7 +910,7 @@ impl BlueprintAuthorForm {
         }
         Ok(None)
     }
-    pub(super) fn request(&self, delete: bool) -> Result<AuthorMemberRequest, String> {
+    pub(crate) fn request(&self, delete: bool) -> Result<AuthorMemberRequest, String> {
         if self.category == MemberCategory::Local && self.context.graph.is_none() {
             return Err("局部变量需要选择真实图".into());
         }
@@ -903,11 +944,11 @@ impl BlueprintAuthorForm {
             }
             MemberCategory::Variable => {
                 if delete {
-                    "behavior.variable_delete"
+                    VARIABLE_DELETE
                 } else if exists {
-                    "behavior.variable_set"
+                    VARIABLE_SET
                 } else {
-                    "behavior.variable_create"
+                    VARIABLE_CREATE
                 }
             }
             MemberCategory::Local => {

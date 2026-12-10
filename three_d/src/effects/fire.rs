@@ -76,7 +76,7 @@ mod tests {
     use super::*;
     use crate::asset::{AssetData, AssetDocument};
 
-    const CAMPFIRE: &[u8] = include_bytes!("fixtures/campfire.celleffect");
+    const CAMPFIRE: &[u8] = include_bytes!("fixtures/campfire.fx");
 
     #[test]
     fn live_fire_round_trips_without_analytical_layers() {
@@ -92,7 +92,7 @@ mod tests {
             document
         );
 
-        let old = AssetDocument::decode(include_bytes!("fixtures/engine.celleffect")).unwrap();
+        let old = AssetDocument::decode(include_bytes!("fixtures/engine.fx")).unwrap();
         let AssetData::Effect(effect) = &old.data else {
             panic!("机械样本必须是 Effect 资源");
         };
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn live_fire_rejects_analytical_layers_in_the_same_effect() {
         let mut document =
-            AssetDocument::decode(include_bytes!("fixtures/engine.celleffect")).unwrap();
+            AssetDocument::decode(include_bytes!("fixtures/engine.fx")).unwrap();
         let AssetData::Effect(effect) = &mut document.data else {
             panic!("机械样本必须是 Effect 资源");
         };

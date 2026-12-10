@@ -51,7 +51,7 @@ fn pick_native(
     use std::io::Read;
     let Some(path) = rfd::FileDialog::new()
         .set_title("导入特效 · 引用当前项目中的 Texture / Model 资源")
-        .add_filter("Cell Effect", &["celleffect"])
+        .add_filter("Cell Effect", &["fx"])
         .pick_file()
     else {
         return Ok(None);
@@ -87,7 +87,7 @@ async fn pick_web(
 ) -> Result<Option<SelectedEffect>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("导入 Cell Effect")
-        .add_filter("Cell Effect", &["celleffect"])
+        .add_filter("Cell Effect", &["fx"])
         .pick_file()
         .await
     else {

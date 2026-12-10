@@ -37,7 +37,7 @@ UI 标签的 Layout／Logic 用于选择作者表面，Layout 内的 Design／Pr
 
 Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产而非场景里的投影对象；从逻辑页显式创建或打开就绪图。可编辑项以实际领域命令与当前权限为准。示例：在 Scene 里通过右键创建相机、Mesh、Curve 或灯光；相机可带轨道、平面漫游或自由飞行控制器，创建不自动设为主相机。Scene 预演优先使用有效主相机，没有指定时取最后呈现的编辑视角；这个后备不保存。存在但失效的主相机不回退。变换 Gizmo、层级和属性表单共用正式编辑边界。参见[场景编辑合同](../../../editor/scene/docs/scene-editing.md)、[属性稳定性](scene-inspector-stability.md)及[Scene 显示设置](scene-display-settings.md)。
 
-「导入 GLB…」一次事务导入自包含 GLB 的模型、材质、纹理、动画与 Prefab；不要求已打开场景。支持外部依赖的 `.gltf` 导入使用平台提供的有界文件入口，不把相对依赖当任意本机路径。导入成功后选中新 Prefab；放置是下一步独立操作。将可用的 Prefab、Gaussian 或 `.celleffect` 从资源浏览器拖入可编辑的 Scene 视口，按来源身份创建场景实例，不替换资源本身。导入的材质在默认文档工程中是只读资源；其它会话的材质编辑入口见[材质作者表单](../../../frontend/asset_preview/docs/material-definition-inspector.md)和[Draft 输入合同](material-draft-input.md)。
+「导入 GLB…」一次事务导入自包含 GLB 的模型、材质、纹理、动画与 Prefab；不要求已打开场景。支持外部依赖的 `.gltf` 导入使用平台提供的有界文件入口，不把相对依赖当任意本机路径。导入成功后选中新 Prefab；放置是下一步独立操作。将可用的 Prefab、Gaussian 或 `.fx` 从资源浏览器拖入可编辑的 Scene 视口，按来源身份创建场景实例，不替换资源本身。导入的材质在默认文档工程中是只读资源；其它会话的材质编辑入口见[材质作者表单](../../../frontend/asset_preview/docs/material-definition-inspector.md)和[Draft 输入合同](material-draft-input.md)。
 
 ### 3D 视口操作
 
@@ -52,7 +52,7 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 - 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。
 - 文件菜单的「导入图片」可多选（至多 32 张、单文件 64 MiB、整批 128 MiB），用选择时的授权项目和目录执行一次命令。「导入 HDR 纹理」是另外的纹理及来源记录入口，不能与图片的 HDR 显示混为一谈；见 [HDR 作者入口](../../../editor/scene/README.md#hdr-纹理导入)。
 - 模型有独立层级、材质槽和动画片段面板；隐藏模型节点只影响该预览。参见[模型预览器](../../../frontend/asset_preview/README.md#模型预览光追)和[材质预览器](../../../frontend/asset_preview/README.md#材质预览)。Gaussian 预览不使用普通 PBR 重照明。
-- `.celleffect` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-acceptance.md)。
+- `.fx` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-acceptance.md)。
 - 「导入声音」接受 WAV/MP3/OGG；将资源拖入 Scene 生成声音来源。试听与项目运行互斥，不写作者状态；Web 需要实际浏览器输入激活音频。见[音频作者入口](../../../editor/scene/README.md#声音作者入口)及[音频示例](audio-stage12-acceptance.md)。
 
 ## 运行与调试

@@ -11,7 +11,7 @@ fn fixture() -> (
 ) {
     let mut ids = SystemIdGenerator;
     let mut document = AssetDocument::decode(include_bytes!(
-        "../../../three_d/src/effects/fixtures/engine.celleffect"
+        "../../../three_d/src/effects/fixtures/engine.fx"
     ))
     .unwrap();
     let AssetData::Effect(effect) = &mut document.data else {
@@ -153,7 +153,7 @@ fn effect_form_updates_are_disposable_and_apply_keeps_exact_original_identity() 
 fn fire_scrub_confirms_one_command_and_cancel_restores_the_author() {
     let (mut ui, mut view, mut author, lease, _) = fixture();
     author.document.bytes = Arc::new(
-        include_bytes!("../../../three_d/src/effects/fixtures/campfire.celleffect").to_vec(),
+        include_bytes!("../../../three_d/src/effects/fixtures/campfire.fx").to_vec(),
     )
     .into();
     let original = author.clone();

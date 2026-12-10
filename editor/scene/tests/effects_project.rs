@@ -58,7 +58,7 @@ fn fire_effect_document_project_round_trip() {
         let adapter = EffectAdapter::new();
         let definition = adapter
             .decode(include_bytes!(
-                "../../../three_d/src/effects/fixtures/campfire.celleffect"
+                "../../../three_d/src/effects/fixtures/campfire.fx"
             ))
             .unwrap();
         let before = definition.encode().unwrap();
@@ -74,7 +74,7 @@ fn fire_effect_document_project_round_trip() {
                     assets: vec![AssetImport {
                         id: asset,
                         kind: effect_asset_kind(),
-                        path: AssetPath::new("Campfire.celleffect").unwrap(),
+                        path: AssetPath::new("Campfire.fx").unwrap(),
                         display_name: "营火".into(),
                         tags: Default::default(),
                         message: "Import live Fire fixture".into(),
@@ -256,7 +256,7 @@ async fn import_fx(s: &DesktopProjectSession) -> AssetId {
     let fx = effect_import_candidate(
         &fx_json(),
         key("effect"),
-        AssetPath::new("Fx/Intake.celleffect").unwrap(),
+        AssetPath::new("Fx/Intake.fx").unwrap(),
         &BTreeMap::from([(
             "fx.smoke".into(),
             ImportAssetTarget::candidate(key("texture")),
@@ -285,7 +285,7 @@ async fn import_fx(s: &DesktopProjectSession) -> AssetId {
     assert_eq!(r.status, ProjectCommandStatus::Applied, "{r:?}");
     assert_eq!(s.current_catalog().assets.len(), before.assets.len() + 2);
     s.current_catalog()
-        .asset_by_path(&AssetPath::new("Fx/Intake.celleffect").unwrap())
+        .asset_by_path(&AssetPath::new("Fx/Intake.fx").unwrap())
         .unwrap()
         .id
 }

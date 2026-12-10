@@ -1055,7 +1055,7 @@ mod author_tests {
         let mut ids = cell_id::SystemIdGenerator;
         let asset = ids.generate();
         let mut document = AssetDocument::decode(include_bytes!(
-            "../../../three_d/src/effects/fixtures/engine.celleffect"
+            "../../../three_d/src/effects/fixtures/engine.fx"
         ))
         .unwrap();
         let AssetData::Effect(effect) = &mut document.data else {
@@ -1126,7 +1126,7 @@ mod author_tests {
         let create_req = SemanticActionRequest {
             request_id: ids.generate(),
             target: owner.reference.clone(),
-            operation: n("behavior.create"),
+            operation: n("behavior.ensure"),
             expected_revision: Some(0),
             dry_run: false,
             arguments: BTreeMap::new(),
@@ -1168,6 +1168,6 @@ mod author_tests {
             .inline_definition()
             .unwrap();
         assert_eq!(def.events.len(), 1);
-        assert_eq!(def.events[0].event_name, "effect.ready");
+        assert_eq!(def.events[0].host_event.as_deref(), Some("effect.ready"));
     }
 }

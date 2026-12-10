@@ -124,7 +124,7 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 可选 `fire` 保存实时烟火预览的网格、单个连续发射器、浮力与火焰亮度。网格限制为 262,144 个体素，
 通过现有 Effect 文档校验和项目命令保存。实时烟火 Effect 使用独立的资源预览模式，Scene 和 Prefab 绑定会返回不支持诊断。
 粒子、表面和解析气体层由解析 Effect 求值。
-营火的起始参数见[营火 Effect 样本](src/effects/fixtures/campfire.celleffect)。
+营火的起始参数见[营火 Effect 样本](src/effects/fixtures/campfire.fx)。
 `runtime::PlaybackGroup` 提供 120Hz 采样、暂停、逐帧、有界 Seek；`AnimatorPlayback` 根据显式
 elapsed 积分，暂停/非负 speed/Seek 的运行状态均不序列化。GPU 和项目写入属于上层。
 

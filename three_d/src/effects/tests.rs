@@ -4,7 +4,7 @@ use crate::{
     runtime::TimeSample,
 };
 fn asset() -> EffectAsset {
-    match AssetDocument::decode(include_bytes!("fixtures/engine.celleffect"))
+    match AssetDocument::decode(include_bytes!("fixtures/engine.fx"))
         .unwrap()
         .data
     {
@@ -101,7 +101,7 @@ fn invalid_ranges_refs_paths_and_budget_rejected() {
 }
 #[test]
 fn parser_rejects_unknown_duplicate_and_nested_fields() {
-    let s = String::from_utf8(include_bytes!("fixtures/engine.celleffect").to_vec()).unwrap();
+    let s = String::from_utf8(include_bytes!("fixtures/engine.fx").to_vec()).unwrap();
     assert!(
         AssetDocument::decode(
             s.replace("\"seed\": 42", "\"seed\": 42, \"seed\": 3")
@@ -267,32 +267,32 @@ fn sample_particle_effects_validate_and_evaluate() {
     let samples: &[(&str, &[u8], f64)] = &[
         (
             "01_fountain",
-            include_bytes!("../../../examples/particles/01_fountain.celleffect"),
+            include_bytes!("../../../examples/particles/01_fountain.fx"),
             120.0,
         ),
         (
             "02_sparks_burst",
-            include_bytes!("../../../examples/particles/02_sparks_burst.celleffect"),
+            include_bytes!("../../../examples/particles/02_sparks_burst.fx"),
             100.0,
         ),
         (
             "03_magic_orbit",
-            include_bytes!("../../../examples/particles/03_magic_orbit.celleffect"),
+            include_bytes!("../../../examples/particles/03_magic_orbit.fx"),
             120.0,
         ),
         (
             "04_rising_smoke",
-            include_bytes!("../../../examples/particles/04_rising_smoke.celleffect"),
+            include_bytes!("../../../examples/particles/04_rising_smoke.fx"),
             180.0,
         ),
         (
             "05_snowfall",
-            include_bytes!("../../../examples/particles/05_snowfall.celleffect"),
+            include_bytes!("../../../examples/particles/05_snowfall.fx"),
             180.0,
         ),
         (
             "06_fireworks",
-            include_bytes!("../../../examples/particles/06_fireworks.celleffect"),
+            include_bytes!("../../../examples/particles/06_fireworks.fx"),
             120.0,
         ),
     ];

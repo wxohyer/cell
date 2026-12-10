@@ -203,7 +203,7 @@ fn volume_only_descriptor_roundtrips_with_strict_optional_collections() {
     let mut value = serde_json::to_value(document).unwrap();
     value["data"]["value"]["volumes"] = serde_json::Value::Null;
     assert!(AssetDocument::decode(&serde_json::to_vec(&value).unwrap()).is_err());
-    let old = include_bytes!("fixtures/engine.celleffect");
+    let old = include_bytes!("fixtures/engine.fx");
     let mut legacy = serde_json::from_slice::<serde_json::Value>(old).unwrap();
     assert!(AssetDocument::decode(old).is_ok());
     legacy["data"]["value"]["volumes"] = serde_json::json!([]);

@@ -438,7 +438,7 @@ impl EffectBindingDialog {
         } else {
             let Some((version, _)) = self.resources.first().cloned() else {
                 self.draft = None;
-                self.message = "项目中还没有特效文件，请先导入 .celleffect 后重新打开".into();
+                self.message = "项目中还没有特效文件，请先导入 .fx 后重新打开".into();
                 return Ok(());
             };
             (

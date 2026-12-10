@@ -8,7 +8,7 @@
 
 ## 1. 文件与候选协议
 
-- 扩展名建议 `.celleffect`；Catalog kind 为 `Custom("cell.effect")`。
+- 扩展名建议 `.fx`；Catalog kind 为 `Custom("cell.effect")`。
 - 沿现有 AssetDocument 信封：`schema_id = "cell.effect"`、`schema_version = 1`、`data.kind = "effect"`。
   `data.value` 为下面的 Effect 定义。此新增分支沿正式资产信封，不另建平行格式。
 - 编码 UTF-8 JSON，不允许注释、NaN/Infinity、重复对象键、未知字段、未知枚举或额外隐式模块。

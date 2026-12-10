@@ -259,7 +259,7 @@ impl ProjectController {
             }
             ProjectAssetTemplate::ParticleSystem => (
                 "New Particle System",
-                ".celleffect",
+                ".fx",
                 scene_editor::effect_asset_kind(),
                 "创建粒子系统",
             ),

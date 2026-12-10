@@ -11,7 +11,7 @@ fn fire_author_preview_does_not_require_a_raw_resource_snapshot() {
         author_revision: 1,
     };
     let AssetData::Effect(mut effect) = AssetDocument::decode(include_bytes!(
-        "../../../three_d/src/effects/fixtures/campfire.celleffect"
+        "../../../three_d/src/effects/fixtures/campfire.fx"
     ))
     .unwrap()
     .data

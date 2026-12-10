@@ -158,9 +158,9 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
         .filter(|a| a.kind == AssetKind::Scene)
         .ok_or("saved project has no Scene asset at Main.scene")?;
     let engine = catalog_before
-        .asset_by_path(&AssetPath::new("Effects/EngineCycle.celleffect")?)
+        .asset_by_path(&AssetPath::new("Effects/EngineCycle.fx")?)
         .filter(|a| a.kind == scene_editor::effect_asset_kind())
-        .ok_or("saved project has no Effect at Effects/EngineCycle.celleffect")?;
+        .ok_or("saved project has no Effect at Effects/EngineCycle.fx")?;
     let engine_version = ResourceVersion {
         asset: engine.id,
         revision: engine

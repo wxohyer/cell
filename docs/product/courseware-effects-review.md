@@ -8,7 +8,7 @@
 2. [架构设计](../architecture/courseware-effects-system.md)：模块所有权、共享时间、渲染、存储与迁移。
 3. [文件规格](../architecture/courseware-effect-format-v1.md)：大模型可生成的字段、示例、校验及外部交换。
 
-核心建议：**一个独立 `.celleffect` 资源，组合路径/弹道粒子和 UV 表面层，CPU 按时间求值，GPU 绘制。**
+核心建议：**一个独立 `.fx` 资源，组合路径/弹道粒子和 UV 表面层，CPU 按时间求值，GPU 绘制。**
 保留现有 Cell Workbench，只增加预览页和最小场景绑定；不开发粒子编辑器。
 
 ## 已确定的用户要求
@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 首版表现能力 | 路径/弹道 billboard + UV/flipbook 代理表面；不透明剖切发动机作为验收载体 | 无真实体积/碰撞、无世界空间尾烟；移动锚点会带动整组粒子。透明玻璃与烟雾交叉排序后置 |
 | 时间与循环 | 120Hz 共同时间；直接求值、前后单步和原子 Seek；周期模式规范预热并保留尾迹 | 循环第 0 帧可能有上周期尾烟；有限一次播放可从空画面开始。两台发动机要明确实例绑定 |
-| 文件与项目接入 | `.celleffect` + `Custom("cell.effect")`，类型化 EffectComponent，沿 Project Command/Adapter | Scene/Prefab 接入需要显式格式/epoch 迁移；先在用户工程副本验证，不把 JSON 隐藏在 Custom 字符串 |
+| 文件与项目接入 | `.fx` + `Custom("cell.effect")`，类型化 EffectComponent，沿 Project Command/Adapter | Scene/Prefab 接入需要显式格式/epoch 迁移；先在用户工程副本验证，不把 JSON 隐藏在 Custom 字符串 |
 | 第三方兼容深度 | 首期通用图片 atlas、GLB 载体、Cell 路径/UV 参数；三款源工具各验收一个烘焙样本 | 不直接运行 Unity Prefab/VFX Graph、UE Niagara `.uasset`、Blender 模拟/节点图；专用转换器后置 |
 
 以上默认方案已获得用户批准；按下述阶段实现并验证，不再为例行实施重复请求批准。

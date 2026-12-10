@@ -301,7 +301,7 @@ fn fixture_with_effect(name: &str) -> (Fixture, db::AssetId) {
     let imported = fixture.app.project_controller.import_effect_descriptor(
         project,
         ProjectEntryRef::Project { id: project },
-        "DialogFlow.celleffect".into(),
+        "DialogFlow.fx".into(),
         tiny_effect(),
         BTreeMap::from([(
             "test.image".into(),

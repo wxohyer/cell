@@ -121,7 +121,7 @@ async fn generate(
         };
         effect.compile()?;
         write_new(
-            &output.join(format!("sources/effects/{}.celleffect", fixture.key)),
+            &output.join(format!("sources/effects/{}.fx", fixture.key)),
             &bytes,
         )?;
     }
@@ -874,7 +874,7 @@ async fn import_fixtures(
             graph.assets.push(scene_editor::effect_import_candidate(
                 &serde_json::to_vec(&fixture.document)?,
                 CandidateAssetKey::new(fixture.key.clone())?,
-                AssetPath::new(format!("Effects/{}.celleffect", fixture.key))?,
+                AssetPath::new(format!("Effects/{}.fx", fixture.key))?,
                 &aliases,
             )?);
         }

@@ -12,7 +12,7 @@
 
 ## 实时烟火
 
-在文档工程中打开 Scene，使用工具栏的「导入特效」选择[营火 Effect](../../../three_d/src/effects/fixtures/campfire.celleffect)。
+在文档工程中打开 Scene，使用工具栏的「导入特效」选择[营火 Effect](../../../three_d/src/effects/fixtures/campfire.fx)。
 从项目资源浏览器打开导入的 Effect 后自动播放。
 「实时烟火参数」中横向拖动浮力或火焰亮度会直接更新视口中的流体。松手提交一次项目命令，按 Esc 放弃草稿。
 撤销、重做和保存使用主编辑器的项目操作。保存并重开后，以存档的发射器、网格和参数重新开始模拟。

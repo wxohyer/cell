@@ -315,7 +315,7 @@ mod tests {
         // Switching to a live fire asset clears the particle inspector (fire is separate!)
         author.document.revision += 1;
         author.document.bytes = Arc::new(
-            include_bytes!("../../../../three_d/src/effects/fixtures/campfire.celleffect").to_vec(),
+            include_bytes!("../../../../three_d/src/effects/fixtures/campfire.fx").to_vec(),
         )
         .into();
         inspector.sync(
@@ -384,7 +384,7 @@ mod tests {
     fn engine_fixture_loads_into_particle_inspector_cleanly() {
         let mut ids = SystemIdGenerator;
         let mut doc = AssetDocument::decode(include_bytes!(
-            "../../../../three_d/src/effects/fixtures/engine.celleffect"
+            "../../../../three_d/src/effects/fixtures/engine.fx"
         ))
         .unwrap();
         let AssetData::Effect(effect) = &mut doc.data else {

@@ -1,5 +1,5 @@
 //! Opt-in native timing of the production renderer, using the generated acceptance effect asset.
-//! Run with CELL_EFFECT_PERF_SOURCE=/.../sources/effects/EngineCycle.celleffect and --ignored.
+//! Run with CELL_EFFECT_PERF_SOURCE=/.../sources/effects/EngineCycle.fx and --ignored.
 //! No production instrumentation, scene author writes, dependency upgrades or synthetic simulation.
 #![cfg(not(target_arch = "wasm32"))]
 use cell_3d::{
@@ -26,11 +26,11 @@ fn effects_production_overlay_timestamps_1080p() {
 async fn benchmark() {
     let path =
         PathBuf::from(std::env::var_os("CELL_EFFECT_PERF_SOURCE").expect(
-            "set CELL_EFFECT_PERF_SOURCE to the generated acceptance EngineCycle.celleffect",
+            "set CELL_EFFECT_PERF_SOURCE to the generated acceptance EngineCycle.fx",
         ));
     assert_eq!(
         path.file_name().and_then(|s| s.to_str()),
-        Some("EngineCycle.celleffect")
+        Some("EngineCycle.fx")
     );
     let bytes = std::fs::read(&path).expect("read generated Effect descriptor");
     let AssetData::Effect(asset) = AssetDocument::decode(&bytes)

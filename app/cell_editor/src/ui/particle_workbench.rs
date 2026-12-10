@@ -1,6 +1,6 @@
 //! 粒子编辑器 5 区工作台集成宿主（`ParticleWorkbenchDock`）。
 //!
-//! 当解析型粒子文档（`.celleffect` 且非实时烟火模式）激活时，自动向工作台挂载 4 个专属页签：
+//! 当解析型粒子文档（`.fx` 且非实时烟火模式）激活时，自动向工作台挂载 4 个专属页签：
 //! - 左侧主侧边栏（`primary_side_bar`）：`粒子层级`（`particle-hierarchy`）
 //! - 右侧副侧边栏（`secondary_side_bar`）：`粒子属性`（`particle-inspector`）
 //! - 底部面板（`panel`）：`粒子时间轴`（`particle-timeline`）与 `粒子曲线`（`particle-curves`）两个独立页签

@@ -96,11 +96,11 @@ impl ProjectController {
         if name.is_empty()
             || name.contains('/')
             || name.contains('\\')
-            || !name.to_ascii_lowercase().ends_with(".celleffect")
+            || !name.to_ascii_lowercase().ends_with(".fx")
         {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidRequest,
-                "请选择单个 .celleffect 文件",
+                "请选择单个 .fx 文件",
             );
         }
         match &destination {

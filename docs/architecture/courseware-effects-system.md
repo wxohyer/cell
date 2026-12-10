@@ -70,7 +70,7 @@ flowchart TD
 
 | 对象 | 生命周期/权威 |
 | --- | --- |
-| `EngineCycle.celleffect` | 项目目录中的逻辑文件；Catalog 为 `Custom("cell.effect")`，Project 保存 Revision |
+| `EngineCycle.fx` | 项目目录中的逻辑文件；Catalog 为 `Custom("cell.effect")`，Project 保存 Revision |
 | Texture / 静态 Model 依赖 | 复用现有资产；Effect 不内嵌重复图片或创建私有材质数据库 |
 | EffectComponent | Scene/Prefab 作者文档，保存效果引用、锚点、动画映射及有限实例覆盖 |
 | EffectProgram | 由已验证版本编译的只读缓存，含路径弧长表/曲线/出生时间安排 |

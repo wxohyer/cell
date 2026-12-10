@@ -574,6 +574,7 @@ impl AuthorView {
     pub(super) fn hierarchy_row_icons(&self, state: &State) -> Vec<IconRef> {
         if matches!(self.kind, Kind::Palette) {
             return state
+                .resources
                 .palette
                 .iter()
                 .map(|tag| author_widget_icon(tag))
@@ -678,7 +679,7 @@ impl AuthorView {
     }
     pub(super) fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
         let id = WidgetId::new_v4();
-        state.borrow_mut().view_ids.push(id);
+        state.borrow_mut().chrome.view_ids.push(id);
         Self {
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -792,6 +793,7 @@ impl AuthorView {
     }
     pub(super) fn is_layout_container(state: &State, node: &ui_editor::layout_document::UiLayoutNode) -> bool {
         state
+            .resources
             .registry
             .descriptor_ref(&node.tag)
             .is_some_and(|descriptor| descriptor.child_policy != eui::WidgetChildPolicy::None)
@@ -919,6 +921,7 @@ impl AuthorView {
     ) -> Option<LinearReorderAxis> {
         let parent_node = s.document.as_ref()?.nodes.get(&parent)?;
         match s
+            .resources
             .registry
             .layout_descriptor(&parent_node.tag)
             .map(|d| d.child_slot)?

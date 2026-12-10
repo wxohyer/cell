@@ -431,7 +431,7 @@ impl AuthorView {
             if !matches!(self.kind, Kind::Canvas) {
                 let count = match self.kind {
                     Kind::Hierarchy => self.rows(&s).len() + 3,
-                    Kind::Palette => s.palette.len(),
+                    Kind::Palette => s.resources.palette.len(),
                     Kind::Canvas => unreachable!(),
                 };
                 let current = if matches!(self.kind, Kind::Hierarchy)
@@ -1052,7 +1052,7 @@ impl AuthorView {
                         if draft
                             .set_layouts(
                                 d.group_current.clone(),
-                                &s.registry,
+                                &s.resources.registry,
                                 LayoutBudget::default(),
                             )
                             .is_err()
@@ -1064,11 +1064,11 @@ impl AuthorView {
                         self.transient = LayoutPreview::build_with_shared_resources_and_theme(
                             &draft,
                             s.revision,
-                            &s.registry,
+                            &s.resources.registry,
                             LayoutBudget::default(),
-                            s.font.clone(),
-                            s.images.clone(),
-                            s.theme,
+                            s.resources.font.clone(),
+                            s.resources.images.clone(),
+                            s.resources.theme,
                         )
                         .ok()
                         .and_then(|mut p| p.arrange(s.canvas.viewport).ok().map(|_| p));

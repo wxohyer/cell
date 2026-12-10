@@ -380,15 +380,52 @@ impl PreviewInputState {
     }
 }
 
+/// 渲染图集、主题、组件工厂注册表与调色板标签等共享资源。
+pub(super) struct AuthorResources {
+    pub(super) registry: WidgetFactoryRegistry,
+    pub(super) theme: eui::Theme,
+    pub(super) theme_signature: String,
+    pub(super) palette: Vec<String>,
+    pub(super) font: eui::SharedFontAtlas,
+    pub(super) images: eui::SharedImageAtlas,
+}
+
+impl Default for AuthorResources {
+    fn default() -> Self {
+        let registry = ui_editor::layout_document::author_registry();
+        let palette = ui_editor::layout_document::author_widget_tags(&registry);
+        let theme = eui::Theme::default();
+        let theme_signature = format!("{theme:?}");
+        Self {
+            registry,
+            theme,
+            theme_signature,
+            palette,
+            font: Rc::new(RefCell::new(eui::FontAtlas::default())),
+            images: Rc::new(RefCell::new(eui::UiTextureAtlas::default())),
+        }
+    }
+}
+
+/// 视图挂载标识、画布重绘代际与调色板目标缓存等局部同步状态。
+#[derive(Default)]
+pub(super) struct AuthorChromeState {
+    pub(super) view_ids: Vec<WidgetId>,
+    pub(super) inspector_name_input: Option<WidgetId>,
+    pub(super) palette_parent_cache: Cell<Option<(u64, Option<UiNodeId>)>>,
+    pub(super) canvas_paint_epoch: u64,
+}
+
 pub(super) struct State {
     plot: PlotState,
     canvas: CanvasViewportState,
     preview_input: PreviewInputState,
+    resources: AuthorResources,
+    chrome: AuthorChromeState,
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
     author_cursor: Option<cell_project::ProjectEditCursor>,
     author_target_generation: u64,
-    palette_parent_cache: Cell<Option<(u64, Option<UiNodeId>)>>,
     selected: Option<UiNodeId>,
     selected_nodes: Vec<UiNodeId>,
     read_only: bool,
@@ -398,21 +435,12 @@ pub(super) struct State {
     surface: UiAuthorSurface,
     preview: Option<LayoutPreview>,
     preview_awaits_viewport: bool,
-    registry: WidgetFactoryRegistry,
-    theme: eui::Theme,
-    theme_signature: String,
     error: Option<String>,
     host_error: Option<String>,
     preset_keep_rect: bool,
-    palette: Vec<String>,
     epoch: u64,
-    canvas_paint_epoch: u64,
-    view_ids: Vec<WidgetId>,
-    inspector_name_input: Option<WidgetId>,
     inspector: UiInspectorProjection,
     input_actions: UiAuthorInputActions,
-    font: eui::SharedFontAtlas,
-    images: eui::SharedImageAtlas,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -426,7 +454,7 @@ pub struct UiInspectorLease {
 impl State {
     fn paint_epochs(&self, kind: Kind) -> (u64, u64) {
         let canvas = match kind {
-            Kind::Canvas => self.canvas_paint_epoch,
+            Kind::Canvas => self.chrome.canvas_paint_epoch,
             Kind::Hierarchy | Kind::Palette => 0,
         };
         (self.epoch, canvas)
@@ -441,7 +469,7 @@ impl State {
         }
         // Every visible card shares the same target. Resolve parent links and slot
         // capacity once per author context, including when insertion is unavailable.
-        if let Some((generation, parent)) = self.palette_parent_cache.get()
+        if let Some((generation, parent)) = self.chrome.palette_parent_cache.get()
             && generation == self.author_target_generation
         {
             return parent;
@@ -449,8 +477,9 @@ impl State {
         let parent = self
             .document
             .as_ref()?
-            .insertion_parent(self.selected, &self.registry);
-        self.palette_parent_cache
+            .insertion_parent(self.selected, &self.resources.registry);
+        self.chrome
+            .palette_parent_cache
             .set(Some((self.author_target_generation, parent)));
         parent
     }
@@ -472,7 +501,7 @@ impl State {
         self.preview_input.platform.cursor_icon = frame.cursor_icon.or(self.preview_input.platform.cursor_icon);
         self.preview_input.platform.ime_position = frame.ime_position;
         if frame.mesh_changed {
-            self.canvas_paint_epoch = self.canvas_paint_epoch.wrapping_add(1);
+            self.chrome.canvas_paint_epoch = self.chrome.canvas_paint_epoch.wrapping_add(1);
         }
     }
 }

@@ -282,7 +282,7 @@ impl State {
             selected,
             selected_nodes: &self.selected_nodes,
             preset_keep_rect: self.preset_keep_rect,
-            registry: &self.registry,
+            registry: &self.resources.registry,
             stylesheet: self.preview.as_ref().map(LayoutPreview::stylesheet),
             slot: |id| self.displayed_slot(id),
             parent: |id| match &self.preview {
@@ -464,7 +464,7 @@ impl UiAuthorViews {
             Some(selected),
             &frame.selected_nodes,
             state.preset_keep_rect,
-            &state.registry,
+            &state.resources.registry,
         );
         fields.extend(plot_bindings::fields(&state));
         Some(UiInspectorSnapshot {

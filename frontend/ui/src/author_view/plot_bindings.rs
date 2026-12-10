@@ -277,15 +277,18 @@ pub(super) fn submit(
                         .iter()
                         .find(|f| f.id == function)
                         .ok_or("函数签名不满足数值绘图要求")?;
+                    let x = f.inputs.first().ok_or("函数签名缺少输入端口")?.id;
+                    let y = f
+                        .outputs
+                        .iter()
+                        .find(|p| p.data_type == PinType::Number)
+                        .ok_or("函数签名缺少 Number 输出端口")?
+                        .id;
                     state.plot.draft = Some(PlotBindingDraft {
                         target,
                         function,
-                        x: f.inputs[0].id,
-                        y: f.outputs
-                            .iter()
-                            .find(|p| p.data_type == PinType::Number)
-                            .unwrap()
-                            .id,
+                        x,
+                        y,
                         valid: f
                             .outputs
                             .iter()

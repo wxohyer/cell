@@ -421,11 +421,11 @@ pub(super) fn mount_preview(state: &mut State, document: &LayoutDocument, revisi
     let preview = LayoutPreview::build_with_shared_resources_and_theme(
         document,
         revision,
-        &state.registry,
+        &state.resources.registry,
         LayoutBudget::default(),
-        state.font.clone(),
-        state.images.clone(),
-        state.theme,
+        state.resources.font.clone(),
+        state.resources.images.clone(),
+        state.resources.theme,
     );
     state.preview_awaits_viewport = false;
     state.preview = match preview {
@@ -468,7 +468,7 @@ pub(super) fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     state.canvas.pan_inertia.cancel();
     state.preview_input.pointer = None;
     state.preview_input.focused = false;
-    state.canvas_paint_epoch = state.canvas_paint_epoch.wrapping_add(1);
+    state.chrome.canvas_paint_epoch = state.chrome.canvas_paint_epoch.wrapping_add(1);
     true
 }
 
@@ -521,7 +521,7 @@ pub(super) fn cycle_viewport(state: &mut State) {
 pub(super) fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
     Some(UiAuthorAction::Create {
         parent: s.palette_parent()?,
-        tag: s.palette.get(index)?.clone(),
+        tag: s.resources.palette.get(index)?.clone(),
         revision: s.revision,
     })
 }
@@ -568,7 +568,7 @@ pub(super) fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, 
     let [parent] = matches.as_slice() else {
         return Err("父容器名称必须唯一且存在".into());
     };
-    if s.registry
+    if s.resources.registry
         .descriptor(&parent.tag)
         .is_none_or(|d| d.child_policy == eui::WidgetChildPolicy::None)
     {
@@ -585,7 +585,7 @@ pub(super) fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, 
             parent.id,
             index,
             ui_editor::layout_document::ReparentLayout::Reset,
-            &s.registry,
+            &s.resources.registry,
             LayoutBudget::default(),
         )
         .map_err(|e| e.to_string())?;
@@ -609,7 +609,7 @@ pub(super) fn inspector_fields(s: &State) -> Vec<(String, String)> {
         s.selected,
         &s.selected_nodes,
         s.preset_keep_rect,
-        &s.registry,
+        &s.resources.registry,
     )
     .into_iter()
     .map(|field| (field.label, field.value))
@@ -784,16 +784,16 @@ pub(super) fn lower_layout_tool(
     // 每个候选都由真实布局引擎校验，包括线性布局对兄弟节点的影响。
     let mut candidate = (**doc).clone();
     candidate
-        .set_layouts(edits.clone(), &s.registry, LayoutBudget::default())
+        .set_layouts(edits.clone(), &s.resources.registry, LayoutBudget::default())
         .map_err(|error| error.to_string())?;
     let mut preview = LayoutPreview::build_with_shared_resources_and_theme(
         &candidate,
         s.revision,
-        &s.registry,
+        &s.resources.registry,
         LayoutBudget::default(),
-        s.font.clone(),
-        s.images.clone(),
-        s.theme,
+        s.resources.font.clone(),
+        s.resources.images.clone(),
+        s.resources.theme,
     )
     .map_err(|error| error.to_string())?;
     preview
@@ -834,9 +834,9 @@ pub(super) fn attribute_edits(
     if let [target] = targets.as_slice()
         && let Some(preview) = &state.preview
         && let Some(node) = document.nodes.get(target)
-        && crate::inspector_schema::attribute_is_supported(&state.registry, &node.tag, key)
+        && crate::inspector_schema::attribute_is_supported(&state.resources.registry, &node.tag, key)
         && document.preflight_leaf_attribute(
-            *target, key, value, preview.stored_slot(*target), preview.stylesheet(), &state.registry,
+            *target, key, value, preview.stored_slot(*target), preview.stylesheet(), &state.resources.registry,
         ).map_err(|error| error.to_string())?
     {
         return Ok(vec![UiPropertyEdit {
@@ -853,7 +853,7 @@ pub(super) fn attribute_edits(
     let mut edits = Vec::with_capacity(targets.len());
     for target in targets {
         let node = document.nodes.get(&target).ok_or("控件目标已失效")?;
-        if !crate::inspector_schema::attribute_is_supported(&state.registry, &node.tag, key) {
+        if !crate::inspector_schema::attribute_is_supported(&state.resources.registry, &node.tag, key) {
             return Err("所选控件不共同支持此属性".into());
         }
         let new_value = value.map(str::to_owned);
@@ -876,13 +876,13 @@ pub(super) fn attribute_edits(
         });
     }
     let lowered = candidate
-        .to_ir(&state.registry, LayoutBudget::default())
+        .to_ir(&state.resources.registry, LayoutBudget::default())
         .map_err(|error| error.to_string())?;
     let styles =
         eui::StyleSheet::parse(&candidate.stylesheet).map_err(|error| error.to_string())?;
     lowered
         .document
-        .build_with_theme(&styles, &state.registry, &state.theme)
+        .build_with_theme(&styles, &state.resources.registry, &state.resources.theme)
         .map_err(|error| error.to_string())?;
     Ok(edits)
 }

@@ -8,27 +8,27 @@ impl UiAuthorViews {
         let node = state.document.as_ref()?.nodes.get(&target)?;
         let preview = state.preview.as_ref()?;
         let widget = preview.build_output().id(&node.name)?;
-        preview.scene().with_widget(widget, |w| {
-            w.as_any()
-                .downcast_ref::<eui::Label>()
-                .unwrap()
-                .text()
-                .to_string()
-        })
+        preview
+            .scene()
+            .with_widget(widget, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Label>()
+                    .map(|label| label.text().to_string())
+            })
+            .flatten()
     }
     pub fn new() -> Self {
-        let registry = ui_editor::layout_document::author_registry();
-        let palette = ui_editor::layout_document::author_widget_tags(&registry);
         Self {
             state: Rc::new(RefCell::new(State {
                 plot: PlotState::default(),
                 canvas: CanvasViewportState::default(),
                 preview_input: PreviewInputState::default(),
+                resources: AuthorResources::default(),
+                chrome: AuthorChromeState::default(),
                 document: None,
                 author_cursor: None,
                 revision: 0,
                 author_target_generation: 0,
-                palette_parent_cache: Cell::new(None),
                 selected: None,
                 selected_nodes: vec![],
                 read_only: false,
@@ -38,21 +38,12 @@ impl UiAuthorViews {
                 surface: UiAuthorSurface::Layout,
                 preview: None,
                 preview_awaits_viewport: false,
-                registry,
-                theme: eui::Theme::default(),
-                theme_signature: format!("{:?}", eui::Theme::default()),
                 error: None,
                 host_error: None,
                 preset_keep_rect: true,
-                palette,
                 epoch: 1,
-                canvas_paint_epoch: 0,
-                view_ids: vec![],
-                inspector_name_input: None,
                 inspector: UiInspectorProjection::default(),
                 input_actions: UiAuthorInputActions::default(),
-                font: Rc::new(RefCell::new(eui::FontAtlas::default())),
-                images: Rc::new(RefCell::new(eui::UiTextureAtlas::default())),
             })),
         }
     }
@@ -88,7 +79,7 @@ impl UiAuthorViews {
     /// 仅退役画布 Draft 和预览交互，保留已确认的动作队列。
     pub fn cancel_canvas_drafts(&self, scene: &mut eui::UiScene) {
         self.state.borrow_mut().set_inspector_draft(&[]);
-        let ids = self.state.borrow().view_ids.clone();
+        let ids = self.state.borrow().chrome.view_ids.clone();
         for id in ids {
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 if let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>()
@@ -236,7 +227,7 @@ impl UiAuthorViews {
     }
 
     pub(crate) fn set_inspector_name_input(&self, id: Option<WidgetId>) {
-        self.state.borrow_mut().inspector_name_input = id;
+        self.state.borrow_mut().chrome.inspector_name_input = id;
     }
 
     /// 来自 App 当前 Project 查询租约的只读投影。
@@ -379,8 +370,7 @@ impl UiAuthorViews {
                 edits: attribute_edits(&s, key, Some(value))?,
                 revision: s.revision,
             }),
-            key if key.starts_with("slot.") => {
-                let slot_key = key.strip_prefix("slot.").unwrap();
+            key if let Some(slot_key) = key.strip_prefix("slot.") => {
                 let doc = s.document.as_ref().ok_or("未打开 UI 文档")?;
                 let edits = s
                     .selected_nodes
@@ -438,7 +428,7 @@ impl UiAuthorViews {
     pub fn set_theme(&self, theme: eui::Theme) -> Result<bool, String> {
         let signature = format!("{theme:?}");
         let mut state = self.state.borrow_mut();
-        if state.theme_signature == signature {
+        if state.resources.theme_signature == signature {
             return Ok(false);
         }
         theme.validate().map_err(|error| error.to_string())?;
@@ -447,8 +437,8 @@ impl UiAuthorViews {
                 .set_theme(theme)
                 .map_err(|error| error.to_string())?;
         }
-        state.theme = theme;
-        state.theme_signature = signature;
+        state.resources.theme = theme;
+        state.resources.theme_signature = signature;
         state.epoch = state.epoch.wrapping_add(1);
         Ok(true)
     }
@@ -554,7 +544,7 @@ impl UiAuthorViews {
     }
 
     pub fn canvas_widget_id(&self, scene: &eui::UiScene) -> Option<WidgetId> {
-        self.state.borrow().view_ids.iter().copied().find(|id| {
+        self.state.borrow().chrome.view_ids.iter().copied().find(|id| {
             scene
                 .with_widget(*id, |widget| {
                     widget
@@ -571,8 +561,9 @@ impl UiAuthorViews {
         self.canvas_widget_id(scene).is_some_and(|id| {
             scene
                 .with_widget_mut_preserving_structure(id, |widget| {
-                    let canvas = widget.as_any_mut().downcast_mut::<AuthorView>().unwrap();
-                    canvas.local_dirty = true;
+                    if let Some(canvas) = widget.as_any_mut().downcast_mut::<AuthorView>() {
+                        canvas.local_dirty = true;
+                    }
                 })
                 .is_some()
         })
@@ -580,7 +571,7 @@ impl UiAuthorViews {
 
     /// 观察画布局部交互草稿。属性输入草稿由 `UiWidgetInspector` 检查。
     pub fn has_unconfirmed_canvas_draft(&self, scene: &eui::UiScene) -> bool {
-        self.state.borrow().view_ids.iter().any(|id| {
+        self.state.borrow().chrome.view_ids.iter().any(|id| {
             scene
                 .with_widget(*id, |widget| {
                     widget
@@ -607,7 +598,7 @@ impl UiAuthorViews {
         }) {
             return true;
         }
-        self.state.borrow().view_ids.iter().any(|id| {
+        self.state.borrow().chrome.view_ids.iter().any(|id| {
             scene
                 .with_widget(*id, |widget| {
                     widget
@@ -634,7 +625,7 @@ impl UiAuthorViews {
             {
                 return false;
             }
-            state.inspector_name_input
+            state.chrome.inspector_name_input
         };
         if let Some(id) = name_input
             && scene

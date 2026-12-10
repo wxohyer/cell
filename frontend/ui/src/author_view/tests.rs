@@ -2145,10 +2145,11 @@ fn palette_is_a_separate_accessible_view_and_rebind_discards_old_input() {
             assert!(view.keyboard_revision.is_none());
         })
         .unwrap();
-    assert!(!views.state.borrow().view_ids.contains(&id));
+    assert!(!views.state.borrow().chrome.view_ids.contains(&id));
     assert_eq!(
         next.state
             .borrow()
+            .chrome
             .view_ids
             .iter()
             .filter(|candidate| **candidate == id)
@@ -2171,7 +2172,7 @@ fn palette_uses_author_registry_and_defaults_to_root() {
     let (views, _, _) = canvas_fixture();
     let root = views.state.borrow().document.as_ref().unwrap().root;
     assert_eq!(
-        views.state.borrow().palette,
+        views.state.borrow().resources.palette,
         ui_editor::layout_document::author_widget_tags(
             &ui_editor::layout_document::author_registry()
         )

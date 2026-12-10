@@ -57,6 +57,18 @@ impl UiWorkingLayout {
 
 type Page = (SemanticSnapshot, usize);
 type Projection = cell_project::ProjectDomainProjection;
+
+pub(crate) struct CurrentQueryPageRequest<'a> {
+    pub adapter: &'a crate::UiProjectAdapter,
+    pub project: db::ProjectId,
+    pub asset: AssetId,
+    pub revision: u64,
+    pub query: &'a SemanticQuery,
+    pub offset: usize,
+    pub limit: usize,
+    pub projection: Option<&'a Projection>,
+}
+
 fn fee(
     work: u64,
     stage: u64,
@@ -64,8 +76,8 @@ fn fee(
 ) -> Result<(), ProjectCommandError> {
     budget.reserve(work, stage, stage)
 }
-fn simple(projection: Option<&Projection>) -> bool {
-    projection.is_some_and(|p| {
+fn simple_projection(projection: Option<&Projection>) -> Option<&Projection> {
+    projection.filter(|p| {
         !p.include_affordances
             && p.properties.as_ref().is_some_and(|keys| {
                 keys.iter()
@@ -135,8 +147,8 @@ impl UiOwningWorking {
         p: Option<&Projection>,
         budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
     ) -> Result<cell_semantics::SemanticNode, ProjectCommandError> {
-        if simple(p) {
-            let keys = p.unwrap().properties.as_ref().expect("simple projection");
+        if let Some(simple_proj) = simple_projection(p) {
+            let keys = simple_proj.properties.as_ref().expect("simple projection");
             let strings = (node.name.len()
                 + node.tag.len()
                 + if keys.contains("ui.text") {
@@ -145,7 +157,7 @@ impl UiOwningWorking {
                     0
                 }) as u64;
             fee(4096 + strings * 8, 4096 + strings * 8, budget)?;
-            return Ok(self.basic_row(node, p.unwrap()));
+            return Ok(self.basic_row(node, simple_proj));
         }
         let (bill, _returned) = cost::rich_widget(self, node)?;
         budget.reserve(bill.work_units, bill.staged_bytes, bill.resident_bytes)?;
@@ -194,19 +206,21 @@ impl UiOwningWorking {
         rows.nodes = rows.nodes.into_iter().skip(offset).take(limit).collect();
         Ok((rows, total))
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn current_query_page(
         &self,
-        adapter: &crate::UiProjectAdapter,
-        project: db::ProjectId,
-        asset: AssetId,
-        revision: u64,
-        query: &SemanticQuery,
-        offset: usize,
-        limit: usize,
-        p: Option<&Projection>,
+        req: CurrentQueryPageRequest<'_>,
         budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
     ) -> Result<Option<Page>, ProjectCommandError> {
+        let CurrentQueryPageRequest {
+            adapter,
+            project,
+            asset,
+            revision,
+            query,
+            offset,
+            limit,
+            projection: p,
+        } = req;
         if asset != self.asset || !self.references.is_empty() {
             return Ok(None);
         }
@@ -323,7 +337,7 @@ impl UiOwningWorking {
                     total = prefix + self.live_nodes;
                 }
             }
-            if !simple(p)
+            if simple_projection(p).is_none()
                 && (self.attachment.is_some() || self.base.attachment.is_some())
                 && page.iter().any(|id| {
                     *id == self.root() || self.raw_node(*id).is_some_and(|n| n.tag == "Plot")

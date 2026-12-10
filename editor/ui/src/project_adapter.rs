@@ -964,7 +964,17 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             return Ok(None);
         };
         root.current_query_page(
-            self, project, asset, revision, query, offset, limit, projection, budget,
+            crate::owning_working::current_query::CurrentQueryPageRequest {
+                adapter: self,
+                project,
+                asset,
+                revision,
+                query,
+                offset,
+                limit,
+                projection,
+            },
+            budget,
         )
     }
 

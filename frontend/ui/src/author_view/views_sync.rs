@@ -110,7 +110,7 @@ impl UiAuthorViews {
                         .palette_controls
                         .as_ref()
                         .is_some_and(|palette| focused == Some(palette.input_id()));
-                    view.state.borrow_mut().view_ids.retain(|entry| entry != id);
+                    view.state.borrow_mut().chrome.view_ids.retain(|entry| entry != id);
                     let bounds = view.bounds;
                     let mut replacement = AuthorView::new(view.kind, self.state.clone());
                     let generated_id = replacement.id;
@@ -119,9 +119,10 @@ impl UiAuthorViews {
                     {
                         let mut state = self.state.borrow_mut();
                         state
+                            .chrome
                             .view_ids
                             .retain(|entry| *entry != generated_id && entry != id);
-                        state.view_ids.push(*id);
+                        state.chrome.view_ids.push(*id);
                         state.epoch = state.epoch.wrapping_add(1);
                     }
                     *view = replacement;
@@ -192,7 +193,9 @@ impl UiAuthorViews {
             return false;
         }
         let State {
-            preview, registry, ..
+            preview,
+            resources: AuthorResources { registry, .. },
+            ..
         } = &mut *state;
         let projected = preview
             .as_mut()
@@ -313,7 +316,9 @@ impl UiAuthorViews {
             // 作者预览仅提供 Plot 来源选择表单和控件，不编译或求值 Blueprint 函数；
             // 运行准备阶段独立读取当前 Project 来源。
             let State {
-                preview, registry, ..
+                preview,
+                resources: AuthorResources { registry, .. },
+                ..
             } = &mut *state;
             if preview
                 .as_mut()
@@ -423,7 +428,7 @@ impl UiAuthorViews {
         s.document = document;
         s.revision = revision;
         if s.document.is_none() {
-            s.inspector_name_input = None;
+            s.chrome.inspector_name_input = None;
         }
         if s.selected.is_some_and(|id| {
             !s.document
@@ -445,11 +450,11 @@ impl UiAuthorViews {
     /// 与所在 Workbench 场景共享测量及渲染资源。
     pub fn set_resources(&self, font: eui::SharedFontAtlas, images: eui::SharedImageAtlas) {
         let mut s = self.state.borrow_mut();
-        if Rc::ptr_eq(&s.font, &font) && Rc::ptr_eq(&s.images, &images) {
+        if Rc::ptr_eq(&s.resources.font, &font) && Rc::ptr_eq(&s.resources.images, &images) {
             return;
         }
-        s.font = font;
-        s.images = images;
+        s.resources.font = font;
+        s.resources.images = images;
         s.preview_input.platform = eui::UiFrame::default();
         s.preview_input.completions.clear();
         s.epoch = s.epoch.wrapping_add(1);
@@ -471,7 +476,7 @@ impl UiAuthorViews {
             s.inspector.structure();
             s.selected = primary;
             s.selected_nodes = nodes;
-            s.inspector_name_input = None;
+            s.chrome.inspector_name_input = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
@@ -501,7 +506,7 @@ impl UiAuthorViews {
     /// 因此共享状态变化需通过本入口传递。
     /// 未变投影不进入可变遍历，保留宿主缓存。
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
-        let ids = self.state.borrow().view_ids.clone();
+        let ids = self.state.borrow().chrome.view_ids.clone();
         for id in ids {
             if scene.with_widget(id, |w| w.is_dirty()).unwrap_or(false) {
                 scene.with_widget_mut_preserving_structure(id, |_| {});
@@ -546,7 +551,7 @@ impl UiAuthorViews {
     /// 运行用户动作保留在预览内部，不进入项目命令调度。
     pub fn merge_platform_frame(&self, frame: &mut eui::UiFrame) {
         let mut s = self.state.borrow_mut();
-        let epoch_before = s.canvas_paint_epoch;
+        let epoch_before = s.chrome.canvas_paint_epoch;
         let completions = std::mem::take(&mut s.preview_input.completions);
         let viewport = s.canvas.viewport;
         let active = s.preview_input.focused
@@ -575,7 +580,7 @@ impl UiAuthorViews {
         }
         // 完成回调可能在外层绘制后改变内层网格；再安排一次绘制，
         // 随后保留式代际恢复为干净状态。
-        frame.animations_active |= s.canvas_paint_epoch != epoch_before;
+        frame.animations_active |= s.chrome.canvas_paint_epoch != epoch_before;
         frame
             .clipboard_requests
             .append(&mut s.preview_input.platform.clipboard_requests);

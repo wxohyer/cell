@@ -106,17 +106,66 @@ impl CellEditor {
         if let Some((ctx, title, serialized, read_only)) =
             self.blueprint_views.timeline_node_snapshot(graph, node)
         {
-            self.blueprint_timeline
+            if self
+                .blueprint_timeline
                 .handle
-                .sync(ctx, node, title, &serialized, read_only);
+                .sync(ctx, node, title, &serialized, read_only)
+            {
+                self.blueprint_timeline
+                    .handle
+                    .invalidate_view(self.declarative.runtime_mut().scene_mut());
+                return true;
+            }
+            return false;
+        }
+        if !self.blueprint_timeline_target_still_alive(graph, node) {
+            self.close_blueprint_timeline();
+            return true;
+        }
+        // 同一张蓝图处于瞬态重读 / Busy / 呈现态暂失效窗口（如编辑动态引脚轨道、撤销/重做、
+        // 保存重读或试跑暂挂）时保留时间轴页签，仅临时锁定为只读，待权威快照恢复后自动同步。
+        if self.blueprint_timeline.handle.set_read_only(true) {
             self.blueprint_timeline
                 .handle
                 .invalidate_view(self.declarative.runtime_mut().scene_mut());
-            false
-        } else {
-            self.close_blueprint_timeline();
-            true
+            return true;
         }
+        false
+    }
+
+    fn blueprint_timeline_target_still_alive(
+        &self,
+        graph: blueprint_editor_frontend::blueprint_actions::BlueprintGraphViewKey,
+        node: NodeId,
+    ) -> bool {
+        if self.project_controller.current_project_id() != Some(graph.project)
+            || self
+                .project_controller
+                .active_document()
+                .map(|(asset, _)| asset)
+                != Some(graph.asset)
+            || !self.author_surface_is_blueprint()
+        {
+            return false;
+        }
+        if self
+            .project_controller
+            .blueprint_graph_target()
+            .is_some_and(|target| target != graph.graph)
+        {
+            return false;
+        }
+        if let Some(snapshot) = self.project_controller.blueprint_snapshot()
+            && snapshot.project == graph.project
+            && snapshot.asset == graph.asset
+            && snapshot.graph == graph.graph
+        {
+            return snapshot
+                .document
+                .node(node)
+                .is_some_and(|target| target.template == blueprint_editor::NodeTemplate::Timeline);
+        }
+        true
     }
 
     fn attach_blueprint_timeline_page(&mut self) {

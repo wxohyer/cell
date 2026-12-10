@@ -947,7 +947,7 @@ impl BlueprintTimelineHandle {
         s.bump();
     }
 
-    /// 当外部（如撤销/重做、检查器修改）更新了同一节点时同步数据。
+    /// 当外部（如撤销/重做、检查器修改）更新了同一节点时同步数据，返回状态是否发生变化。
     pub fn sync(
         &self,
         context: BlueprintEditContext,
@@ -955,12 +955,12 @@ impl BlueprintTimelineHandle {
         title: String,
         serialized: &str,
         read_only: bool,
-    ) {
+    ) -> bool {
         let mut s = self.state.borrow_mut();
         if s.node != Some(node)
             || s.context.map(BlueprintEditContext::view_key) != Some(context.view_key())
         {
-            return;
+            return false;
         }
         let mut changed = false;
         if s.context != Some(context) {
@@ -994,6 +994,18 @@ impl BlueprintTimelineHandle {
         if changed {
             s.bump();
         }
+        changed
+    }
+
+    /// 在同一张蓝图处于瞬态重读或 Busy 窗口时临时切换只读状态，不关闭面板或丢失视口/选中态。
+    pub fn set_read_only(&self, read_only: bool) -> bool {
+        let mut s = self.state.borrow_mut();
+        if s.read_only == read_only {
+            return false;
+        }
+        s.read_only = read_only;
+        s.bump();
+        true
     }
 
     pub fn clear(&self) {
@@ -2974,8 +2986,8 @@ impl Widget for BlueprintTimelinePanel {
                 if self.state.borrow_mut().delete_selected_key() {
                     self.dirty = true;
                     ctx.request_paint();
-                    ctx.stop_propagation();
                 }
+                ctx.stop_propagation();
                 return;
             }
         }

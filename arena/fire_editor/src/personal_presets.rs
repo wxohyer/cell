@@ -90,6 +90,7 @@ impl PersonalPresets {
 }
 
 impl FireEditor {
+    #[cfg(not(test))]
     pub(crate) fn load_personal_presets(&mut self) {
         match platform::load() {
             Ok(saved) => {
@@ -594,6 +595,7 @@ mod platform {
             .join("Cell/Fire Editor/Presets"))
     }
 
+    #[cfg(not(test))]
     pub(super) fn load() -> Result<BTreeMap<String, Value>> {
         let mut result = BTreeMap::new();
         let entries = match fs::read_dir(directory()?) {
@@ -795,6 +797,7 @@ mod platform {
             .context("浏览器未提供预设存储")
     }
 
+    #[cfg(not(test))]
     pub(super) fn load() -> Result<BTreeMap<String, Value>> {
         let storage = storage()?;
         let count = storage

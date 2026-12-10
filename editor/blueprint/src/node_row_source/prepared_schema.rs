@@ -142,10 +142,7 @@ pub(crate) struct RowSchemaUpper {
     pub measure_staged_bytes: u64,
     pub native_bytes: u64,
     pub compact_bytes: u64,
-    pub body_native_bytes: u64,
-    pub body_compact_bytes: u64,
     pub materialize_work_units: u64,
-    pub materialize_staged_bytes: u64,
 }
 #[cfg(test)]
 impl RowSchemaUpper {
@@ -190,19 +187,8 @@ impl RowSchemaUpper {
             .map_err(RowBuildError::Source)?,
             native_bytes: metrics.native_bytes,
             compact_bytes: metrics.compact_bytes,
-            body_native_bytes: metrics.body_native_bytes,
-            body_compact_bytes: metrics.body_compact_bytes,
             materialize_work_units: metrics.work_units,
-            materialize_staged_bytes: add(metrics.native_bytes, metrics.temporary_bytes)
-                .map_err(RowBuildError::Source)?,
         })
-    }
-    pub(crate) fn measurement(self) -> SchemaPreparationCost {
-        SchemaPreparationCost {
-            work_units: self.measure_work_units,
-            staged_bytes: self.measure_staged_bytes,
-            resident_bytes: 0,
-        }
     }
 }
 pub(crate) fn measure_node_row_prepared<'s, 'a, E>(

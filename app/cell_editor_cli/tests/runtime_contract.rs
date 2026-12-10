@@ -5,7 +5,7 @@ use cell_editor_cli::{
     backend::{ReadRequest, Transport},
     run_with_transport,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     ffi::OsString,
     io::{self, Read},
@@ -106,6 +106,7 @@ fn disabled_runtime_raw_and_batch_are_closed_before_selection() {
 mod enabled {
     use super::*;
     use cell_editor_host::automation::{HostKind, Request};
+    use serde_json::Value;
     use std::collections::VecDeque;
     const UUID: &str = "01a13a2a-0917-75e0-9d36-729bae92ca15";
     fn id(prefix: &str) -> String {

@@ -270,8 +270,6 @@ fn build(
 pub(crate) mod tests {
     use super::*;
     use cell_3d::parametric::*;
-    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-    use std::collections::BTreeMap;
     pub(crate) fn source() -> (Arc<SceneResourceSnapshot>, SceneComponentId) {
         let (source, id) = cell_player::scene::test_support::parameter_source();
         (

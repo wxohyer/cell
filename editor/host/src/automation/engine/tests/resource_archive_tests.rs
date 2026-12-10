@@ -1,7 +1,6 @@
 //! Integrated real Archive metadata Host delivery. Core edits seed the test; no GUI claims.
 #![cfg(feature = "memory-authoring-test")]
 use super::*;
-use crate::automation::authorization;
 use cell_project::*;
 const ROOT: &str = "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4c-asset-lifecycle/r4c2-c5-integrated/tests-source/runtime";
 fn fixture() -> (

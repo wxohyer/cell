@@ -599,7 +599,7 @@ mod tests {
     }
     #[test]
     fn controls_emit_semantic_intents_and_collapse_without_hiding_state() {
-        let (mut panel, controls) = DisplayControls::new();
+        let (panel, controls) = DisplayControls::new();
         let action = UiAction::new(controls.lighting, UiActionKind::SelectionChanged).with_value(
             UiActionValue::Selection {
                 index: 1,

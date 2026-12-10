@@ -30,7 +30,7 @@ fn fixture_with_domain(
         kind: ResourceKind::Ui,
         ..raw.assets[&raw.root].source
     };
-    let mut node = cell_ui::UiLayoutNode::<FrozenResourceRef>::new("Plot");
+    let node = cell_ui::UiLayoutNode::<FrozenResourceRef>::new("Plot");
 
     let node_id = node.id;
     let mut math = numeric::fixture();

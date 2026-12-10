@@ -16,7 +16,7 @@ fn virtual_id(
         "preview:{}:{}:{}:{}:{}",
         generation.instance_id(),
         state.revision,
-        state.canvas_interaction_generation,
+        state.canvas.interaction_generation,
         node.source,
         node.target
     );
@@ -25,9 +25,9 @@ fn virtual_id(
         view.bounds.min.y,
         view.bounds.max.x,
         view.bounds.max.y,
-        state.pan.x,
-        state.pan.y,
-        state.zoom,
+        state.canvas.pan.x,
+        state.canvas.pan.y,
+        state.canvas.zoom,
         node.bounds.min.x,
         node.bounds.min.y,
         node.bounds.max.x,
@@ -51,8 +51,8 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 }
 fn projected(rect: Rect, view: &AuthorView, state: &State) -> Rect {
     Rect::from_min_max(
-        view.bounds.min + state.pan + rect.min * state.zoom,
-        view.bounds.min + state.pan + rect.max * state.zoom,
+        view.bounds.min + state.canvas.pan + rect.min * state.canvas.zoom,
+        view.bounds.min + state.canvas.pan + rect.max * state.canvas.zoom,
     )
 }
 
@@ -89,7 +89,7 @@ pub(super) fn children(view: &AuthorView) -> Vec<eui::SemanticsNode> {
             continue;
         }
         let mut semantics = node.semantics.clone();
-        if !state.preview_host_window_focused {
+        if !state.preview_input.host_window_focused {
             semantics.actions.clear();
         }
         // AXFrame 仅覆盖可见像素；屏幕外条目仍保留 ScrollIntoView 能力。
@@ -104,9 +104,9 @@ pub(super) fn children(view: &AuthorView) -> Vec<eui::SemanticsNode> {
                 clips_children: true,
                 bounds,
                 enabled: node.enabled
-                    && state.preview_host_window_focused
+                    && state.preview_input.host_window_focused
                     && !observation.interaction_blocked,
-                focused: node.focused && state.preview_focused,
+                focused: node.focused && state.preview_input.focused,
                 semantics,
                 children: vec![],
             },
@@ -142,7 +142,7 @@ pub(super) fn perform(
     let mut state = shared.borrow_mut();
     if !matches!(view.kind, Kind::Canvas)
         || state.mode != UiAuthorMode::Preview
-        || !state.preview_host_window_focused
+        || !state.preview_input.host_window_focused
         || state.document.is_none()
         || state.error.is_some()
         || state.host_error.is_some()
@@ -174,7 +174,7 @@ pub(super) fn perform(
         .ok()?;
     state.collect_platform(frame);
     if !matches!(action, eui::SemanticsAction::ScrollIntoView) {
-        state.preview_focused = true;
+        state.preview_input.focused = true;
     }
     state.epoch = state.epoch.wrapping_add(1);
     view.local_dirty = true;

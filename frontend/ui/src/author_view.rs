@@ -1,6 +1,5 @@
 //! UI 作者视图投影；作品事务通过宿主的统一 Project Command 路径执行。
 use eui::{WidgetExt, WidgetSurface};
-#[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 mod inspector_projection;
 #[cfg(test)]
@@ -43,7 +42,6 @@ use ui_editor::{
     },
 };
 
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 /// 已确认的 UI 编辑或导航请求；由 Host 路由，枚举本身不执行作品写入。
 pub enum UiAuthorAction {
@@ -310,10 +308,80 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
 }
 /// 同文档作者视图共享的展示状态：只读来源、选择、草稿、预览与待交给 Host 的动作。
 /// 来源副本仅用于投影；作品接受、修订和历史仍由 ProjectSession 管理。
+/// Plot 曲线绑定草稿与函数目录缓存。
+#[derive(Default)]
+pub(super) struct PlotState {
+    pub(super) draft: Option<ui_editor::plot_authoring::PlotBindingDraft>,
+    pub(super) catalog: Option<(u64, Arc<ui_editor::plot_authoring::PlotFunctionCatalog>)>,
+    pub(super) catalog_error: Option<String>,
+}
+
+impl PlotState {
+    pub(super) fn clear(&mut self) {
+        self.draft = None;
+        self.catalog = None;
+        self.catalog_error = None;
+    }
+}
+
+/// 画布视口尺寸、平移缩放与交互代际状态。
+pub(super) struct CanvasViewportState {
+    pub(super) viewport: Vec2,
+    pub(super) size_mode: UiCanvasSizeMode,
+    pub(super) show_layout_bounds: bool,
+    pub(super) wheel_routed: bool,
+    pub(super) pan: Vec2,
+    pub(super) pan_inertia: math::PanInertia,
+    pub(super) zoom: f32,
+    pub(super) interaction_generation: u64,
+    pub(super) origin: Vec2,
+    pub(super) bounds: Rect,
+    pub(super) viewport_known: bool,
+}
+
+impl Default for CanvasViewportState {
+    fn default() -> Self {
+        Self {
+            viewport: Vec2::new(800., 600.),
+            size_mode: UiCanvasSizeMode::Fullscreen,
+            show_layout_bounds: false,
+            wheel_routed: false,
+            pan: canvas_ruler_offset(UiAuthorMode::Design),
+            pan_inertia: math::PanInertia::default(),
+            zoom: 1.,
+            interaction_generation: 0,
+            origin: Vec2::ZERO,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            viewport_known: false,
+        }
+    }
+}
+
+/// 预览模式输入焦点与平台剪贴板/光标帧桥接状态。
+#[derive(Default)]
+pub(super) struct PreviewInputState {
+    pub(super) pointer: Option<eui::PointerState>,
+    pub(super) modifiers: eui::UiModifiers,
+    pub(super) focused: bool,
+    pub(super) host_window_focused: bool,
+    pub(super) platform: eui::UiFrame,
+    pub(super) completions: Vec<eui::ClipboardCompletion>,
+}
+
+impl PreviewInputState {
+    pub(super) fn reset_for_document(&mut self) {
+        self.focused = false;
+        self.pointer = None;
+        self.modifiers = eui::UiModifiers::default();
+        self.platform = eui::UiFrame::default();
+        self.completions.clear();
+    }
+}
+
 pub(super) struct State {
-    plot_draft: Option<ui_editor::plot_authoring::PlotBindingDraft>,
-    plot_catalog: Option<(u64, Arc<ui_editor::plot_authoring::PlotFunctionCatalog>)>,
-    plot_catalog_error: Option<String>,
+    plot: PlotState,
+    canvas: CanvasViewportState,
+    preview_input: PreviewInputState,
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
     author_cursor: Option<cell_project::ProjectEditCursor>,
@@ -331,14 +399,6 @@ pub(super) struct State {
     registry: WidgetFactoryRegistry,
     theme: eui::Theme,
     theme_signature: String,
-    viewport: Vec2,
-    canvas_size_mode: UiCanvasSizeMode,
-    show_layout_bounds: bool,
-    canvas_wheel_routed: bool,
-    pan: Vec2,
-    pan_inertia: math::PanInertia,
-    zoom: f32,
-    canvas_interaction_generation: u64,
     error: Option<String>,
     host_error: Option<String>,
     preset_keep_rect: bool,
@@ -348,16 +408,7 @@ pub(super) struct State {
     view_ids: Vec<WidgetId>,
     inspector_name_input: Option<WidgetId>,
     inspector: UiInspectorProjection,
-    preview_pointer: Option<eui::PointerState>,
-    preview_modifiers: eui::UiModifiers,
-    preview_focused: bool,
-    preview_host_window_focused: bool,
-    platform: eui::UiFrame,
     input_actions: UiAuthorInputActions,
-    completions: Vec<eui::ClipboardCompletion>,
-    canvas_origin: Vec2,
-    canvas_bounds: Rect,
-    canvas_viewport_known: bool,
     font: eui::SharedFontAtlas,
     images: eui::SharedImageAtlas,
 }
@@ -410,14 +461,14 @@ impl State {
     }
 
     fn collect_platform(&mut self, mut frame: eui::UiFrame) {
-        self.platform
+        self.preview_input.platform
             .clipboard_requests
             .append(&mut frame.clipboard_requests);
-        self.platform
+        self.preview_input.platform
             .clipboard_reports
             .append(&mut frame.clipboard_reports);
-        self.platform.cursor_icon = frame.cursor_icon.or(self.platform.cursor_icon);
-        self.platform.ime_position = frame.ime_position;
+        self.preview_input.platform.cursor_icon = frame.cursor_icon.or(self.preview_input.platform.cursor_icon);
+        self.preview_input.platform.ime_position = frame.ime_position;
         if frame.mesh_changed {
             self.canvas_paint_epoch = self.canvas_paint_epoch.wrapping_add(1);
         }
@@ -515,11 +566,11 @@ impl DragBaseline {
             node,
             revision: s.revision,
             generation,
-            view_pan: s.pan,
-            view_bounds: s.canvas_bounds,
-            view_zoom: s.zoom,
-            view_size_mode: s.canvas_size_mode,
-            view_interaction_generation: s.canvas_interaction_generation,
+            view_pan: s.canvas.pan,
+            view_bounds: s.canvas.bounds,
+            view_zoom: s.canvas.zoom,
+            view_size_mode: s.canvas.size_mode,
+            view_interaction_generation: s.canvas.interaction_generation,
             start,
             bounds,
         }
@@ -531,11 +582,11 @@ impl DragBaseline {
             && !s.read_only
             && !s.busy
             && s.revision == self.revision
-            && s.pan == self.view_pan
-            && s.canvas_bounds == self.view_bounds
-            && s.zoom == self.view_zoom
-            && s.canvas_size_mode == self.view_size_mode
-            && s.canvas_interaction_generation == self.view_interaction_generation
+            && s.canvas.pan == self.view_pan
+            && s.canvas.bounds == self.view_bounds
+            && s.canvas.zoom == self.view_zoom
+            && s.canvas.size_mode == self.view_size_mode
+            && s.canvas.interaction_generation == self.view_interaction_generation
             && s.selected == Some(self.node)
             && s.preview
                 .as_ref()
@@ -831,11 +882,7 @@ mod views_controls;
 mod views_sync;
 mod widget_impl;
 
-#[allow(unused_imports)]
 use canvas_geometry::*;
-#[allow(unused_imports)]
-use canvas_overlays::*;
-#[allow(unused_imports)]
 use command_lowering::*;
 
 pub(crate) use canvas_geometry::author_widget_icon;

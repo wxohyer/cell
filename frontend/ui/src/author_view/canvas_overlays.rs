@@ -39,15 +39,15 @@ impl AuthorView {
     }
     pub(super) fn render_canvas_grid(&self, r: &mut Renderer, s: &State) {
         let viewport = self.bounds;
-        let zoom = s.zoom;
+        let zoom = s.canvas.zoom;
         if !zoom.is_finite() || zoom <= 0.0 {
             return;
         }
         let step = canvas_grid_step(zoom);
-        let world_min = Vec2::new(-s.pan.x / zoom, -s.pan.y / zoom);
+        let world_min = Vec2::new(-s.canvas.pan.x / zoom, -s.canvas.pan.y / zoom);
         let world_max = Vec2::new(
-            (viewport.width() - s.pan.x) / zoom,
-            (viewport.height() - s.pan.y) / zoom,
+            (viewport.width() - s.canvas.pan.x) / zoom,
+            (viewport.height() - s.canvas.pan.y) / zoom,
         );
         let first_x = (world_min.x / step).floor() - 1.0;
         let first_y = (world_min.y / step).floor() - 1.0;
@@ -57,7 +57,7 @@ impl AuthorView {
         let count_y = ((world_max.y / step).ceil() - first_y)
             .clamp(0.0, 512.0)
             .ceil() as usize;
-        let origin = viewport.min + s.pan;
+        let origin = viewport.min + s.canvas.pan;
         let minor = Color32::from_rgb(46, 53, 64).with_alpha(120);
         let major = Color32::from_rgb(66, 77, 93).with_alpha(170);
         let axis = Color32::from_rgb(71, 124, 169).with_alpha(190);
@@ -122,12 +122,12 @@ impl AuthorView {
     }
     pub(super) fn render_canvas_rulers(&self, r: &mut Renderer, s: &State) {
         let viewport = self.bounds;
-        let zoom = s.zoom;
+        let zoom = s.canvas.zoom;
         if !zoom.is_finite() || zoom <= 0.0 {
             return;
         }
         let step = canvas_grid_step(zoom);
-        let origin = viewport.min + s.pan;
+        let origin = viewport.min + s.canvas.pan;
         let top = Rect::from_min_max(
             viewport.min,
             Vec2::new(viewport.max.x, viewport.min.y + CANVAS_RULER_SIZE),
@@ -159,8 +159,8 @@ impl AuthorView {
             Some(ruler_line),
             None,
         );
-        let world_min_x = (-s.pan.x + CANVAS_RULER_SIZE) / zoom;
-        let world_max_x = (viewport.width() - s.pan.x) / zoom;
+        let world_min_x = (-s.canvas.pan.x + CANVAS_RULER_SIZE) / zoom;
+        let world_max_x = (viewport.width() - s.canvas.pan.x) / zoom;
         let first_x = (world_min_x / step).floor() - 1.0;
         let count_x = ((world_max_x / step).ceil() - first_x)
             .clamp(0.0, 512.0)
@@ -191,8 +191,8 @@ impl AuthorView {
                 );
             }
         }
-        let world_min_y = (-s.pan.y + CANVAS_RULER_SIZE) / zoom;
-        let world_max_y = (viewport.height() - s.pan.y) / zoom;
+        let world_min_y = (-s.canvas.pan.y + CANVAS_RULER_SIZE) / zoom;
+        let world_max_y = (viewport.height() - s.canvas.pan.y) / zoom;
         let first_y = (world_min_y / step).floor() - 1.0;
         let count_y = ((world_max_y / step).ceil() - first_y)
             .clamp(0.0, 512.0)
@@ -241,7 +241,7 @@ impl AuthorView {
             viewport.min + canvas_ruler_offset(s.mode),
             viewport.max,
         );
-        let to_screen = |pt: Vec2| viewport.min + s.pan + pt * s.zoom;
+        let to_screen = |pt: Vec2| viewport.min + s.canvas.pan + pt * s.canvas.zoom;
         let accent = Color32::from_rgb(86, 157, 255);
         r.push_clip(content_clip);
 
@@ -281,8 +281,8 @@ impl AuthorView {
         if let Some(node_geo) = g.nodes.get(&drag.base.node) {
             let _ = r.render_scaled_translated_clipped(
                 content_clip,
-                viewport.min + s.pan + world_delta * s.zoom,
-                s.zoom,
+                viewport.min + s.canvas.pan + world_delta * s.canvas.zoom,
+                s.canvas.zoom,
                 |r| {
                     let _ = p.scene().with_widget(node_geo.widget, |w| r.render_widget(w));
                 },
@@ -456,7 +456,7 @@ impl AuthorView {
             )),
         );
         let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(160);
-        let pct_label = format_zoom_percentage(s.zoom);
+        let pct_label = format_zoom_percentage(s.canvas.zoom);
         for (button, rect) in buttons {
             if button == ZoomBarButton::FitCanvas {
                 let sep_x = rect.min.x - 4.0;
@@ -529,7 +529,7 @@ impl AuthorView {
             viewport.min + canvas_ruler_offset(s.mode),
             viewport.max,
         );
-        let to_screen = |pt: Vec2| viewport.min + s.pan + pt * s.zoom;
+        let to_screen = |pt: Vec2| viewport.min + s.canvas.pan + pt * s.canvas.zoom;
         let line_color = Color32::from_rgb(255, 84, 118);
         let ext_color = Color32::from_rgb(255, 84, 118).with_alpha(120);
         r.push_clip(content_clip);
@@ -695,7 +695,7 @@ impl AuthorView {
             Vec2::new((rect.max.x - 4.0).max(rect.min.x + 4.0), (rect.max.y - 2.0).max(rect.min.y + 2.0)),
         );
         r.push_clip(inner_clip);
-        let font_size = (13.0 * s.zoom).clamp(11.0, 20.0);
+        let font_size = (13.0 * s.canvas.zoom).clamp(11.0, 20.0);
         let display = edit.display_text();
         let full_layout = r.layout_text_with_font(
             &display,

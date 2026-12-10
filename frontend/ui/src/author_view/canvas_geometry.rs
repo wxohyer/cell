@@ -204,7 +204,7 @@ pub(super) fn snap_drag_delta(
     }
 
     let moved = Rect::from_min_max(drag.base.bounds.min + delta, drag.base.bounds.max + delta);
-    let threshold = (5.0 / state.zoom.max(0.1)).clamp(2.0, 12.0);
+    let threshold = (5.0 / state.canvas.zoom.max(0.1)).clamp(2.0, 12.0);
     let mut guides = Vec::new();
     let mut snapped_x = false;
     let mut snapped_y = false;
@@ -606,10 +606,10 @@ impl AuthorView {
     }
 
     pub(super) fn clear_preview_interaction(s: &mut State) {
-        s.preview_focused = false;
-        s.preview_pointer = None;
-        s.preview_modifiers = eui::UiModifiers::default();
-        let viewport = s.viewport;
+        s.preview_input.focused = false;
+        s.preview_input.pointer = None;
+        s.preview_input.modifiers = eui::UiModifiers::default();
+        let viewport = s.canvas.viewport;
         let frame = s.preview.as_mut().and_then(|preview| {
             preview
                 .update(
@@ -629,7 +629,7 @@ impl AuthorView {
         match index {
             0 => {
                 set_view_mode(s, UiAuthorMode::Design);
-                s.pan_inertia.cancel();
+                s.canvas.pan_inertia.cancel();
                 Self::clear_preview_interaction(s);
                 if let Some(preview) = &mut s.preview {
                     preview.reset_clipboard_session();
@@ -637,7 +637,7 @@ impl AuthorView {
             }
             1 => {
                 set_view_mode(s, UiAuthorMode::Preview);
-                s.pan_inertia.cancel();
+                s.canvas.pan_inertia.cancel();
                 Self::clear_preview_interaction(s);
             }
             2 => {
@@ -650,11 +650,11 @@ impl AuthorView {
                 }
             }
             3 => {
-                let zoom = (s.zoom / 1.25).max(s.zoom.min(0.1));
+                let zoom = (s.canvas.zoom / 1.25).max(s.canvas.zoom.min(0.1));
                 set_view_zoom(s, zoom);
             }
             4 => {
-                let zoom = (s.zoom * 1.25).min(8.);
+                let zoom = (s.canvas.zoom * 1.25).min(8.);
                 set_view_zoom(s, zoom);
             }
             5 => cycle_viewport(s),
@@ -739,7 +739,7 @@ impl AuthorView {
         rows
     }
     pub(super) fn point(&self, p: Vec2, s: &State) -> Vec2 {
-        (p - self.bounds.min - s.pan) / s.zoom
+        (p - self.bounds.min - s.canvas.pan) / s.canvas.zoom
     }
 
     pub(super) fn hit_selected_resize_handle(
@@ -769,8 +769,8 @@ impl AuthorView {
         let geometry = preview.geometry()?;
         let preview_node = geometry.nodes.get(&node).filter(|n| n.visible)?;
         let screen_bounds = Rect::from_min_max(
-            self.bounds.min + state.pan + preview_node.actual_bounds.min * state.zoom,
-            self.bounds.min + state.pan + preview_node.actual_bounds.max * state.zoom,
+            self.bounds.min + state.canvas.pan + preview_node.actual_bounds.min * state.canvas.zoom,
+            self.bounds.min + state.canvas.pan + preview_node.actual_bounds.max * state.canvas.zoom,
         );
         let handle = handles.iter().copied().find(|handle| {
             if !handle.is_visible_for_size(screen_bounds) {
@@ -1440,12 +1440,12 @@ impl AuthorView {
             items.push(CanvasContextItem {
                 label: "重置缩放 100%".into(),
                 action: CanvasContextAction::ResetZoom,
-                enabled: (s.zoom - 1.0).abs() > 0.001,
+                enabled: (s.canvas.zoom - 1.0).abs() > 0.001,
                 danger: false,
                 separator_before: false,
             });
             items.push(CanvasContextItem {
-                label: if s.show_layout_bounds {
+                label: if s.canvas.show_layout_bounds {
                     "隐藏布局边框".into()
                 } else {
                     "显示布局边框".into()
@@ -1554,8 +1554,8 @@ impl AuthorView {
     ) -> Option<Rect> {
         let node = g.nodes.get(&edit.node).filter(|n| n.visible)?;
         let raw = Rect::from_min_max(
-            self.bounds.min + s.pan + node.actual_bounds.min * s.zoom,
-            self.bounds.min + s.pan + node.actual_bounds.max * s.zoom,
+            self.bounds.min + s.canvas.pan + node.actual_bounds.min * s.canvas.zoom,
+            self.bounds.min + s.canvas.pan + node.actual_bounds.max * s.canvas.zoom,
         );
         let width = raw.width().max(84.0);
         let height = raw.height().max(24.0);

@@ -37,9 +37,9 @@ impl AuthorView {
         }
         if self.needs_frame() {
             let mut s = self.state.borrow_mut();
-            let viewport = s.viewport;
-            let pointer = s.preview_pointer;
-            let modifiers = s.preview_modifiers;
+            let viewport = s.canvas.viewport;
+            let pointer = s.preview_input.pointer;
+            let modifiers = s.preview_input.modifiers;
             if let Some(p) = &mut s.preview
                 && let Ok(frame) = p.update(
                     viewport,
@@ -80,9 +80,9 @@ impl AuthorView {
             self.alt_measure_held = false;
             self.interaction.clear();
             self.last_primary_click = None;
-            s.canvas_origin = self.bounds.min;
+            s.canvas.origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
-                s.preview_focused = f.kind == UiFocusEventKind::In;
+                s.preview_input.focused = f.kind == UiFocusEventKind::In;
             }
             let mut input = eui::UiInput::default();
             let keyboard_or_command = matches!(
@@ -98,13 +98,13 @@ impl AuthorView {
                 return;
             }
             if keyboard_or_command {
-                let active = s.preview_host_window_focused && ctx.is_focused();
-                s.preview_focused = active;
+                let active = s.preview_input.host_window_focused && ctx.is_focused();
+                s.preview_input.focused = active;
                 input.window_focused = Some(active);
                 if !active {
                     // 保留的逻辑焦点不等于系统窗口激活；失焦时停用，
                     // 不转发任何编辑或剪贴板命令。
-                    let viewport = s.viewport;
+                    let viewport = s.canvas.viewport;
                     if let Some(preview) = &mut s.preview
                         && let Ok(frame) = preview.update(viewport, input)
                     {
@@ -124,7 +124,7 @@ impl AuthorView {
                 input.pointer_pressed = pointer.phase == editor_input::PointerPhase::Begin;
                 input.modifiers = pointer.modifiers;
                 if input.pointer_pressed {
-                    s.preview_focused = true;
+                    s.preview_input.focused = true;
                     input.window_focused = Some(true);
                     ctx.request_focus();
                     ctx.capture_pointer();
@@ -144,7 +144,7 @@ impl AuthorView {
                     pressed: false,
                     released: false,
                 });
-                input.scroll_delta = wheel.delta / s.zoom;
+                input.scroll_delta = wheel.delta / s.canvas.zoom;
             } else if editor_input::is_key_event(event) {
                 if let Some(modifiers) = editor_input::key_modifiers(event) {
                     input.modifiers = modifiers;
@@ -161,24 +161,24 @@ impl AuthorView {
                 input.window_focused = Some(false);
             }
             if editor_input::pointer(event).is_some() || editor_input::wheel(event).is_some() {
-                s.preview_pointer = input.pointer.map(|mut p| {
+                s.preview_input.pointer = input.pointer.map(|mut p| {
                     p.released = false;
                     p
                 });
             } else {
-                input.pointer = s.preview_pointer;
+                input.pointer = s.preview_input.pointer;
             }
             if editor_input::is_key_event(event) || editor_input::pointer(event).is_some() {
-                s.preview_modifiers = input.modifiers;
+                s.preview_input.modifiers = input.modifiers;
             } else {
-                input.modifiers = s.preview_modifiers;
+                input.modifiers = s.preview_input.modifiers;
             }
             if input.window_focused == Some(false) {
-                s.preview_focused = false;
-                s.preview_pointer = None;
+                s.preview_input.focused = false;
+                s.preview_input.pointer = None;
                 input.pointer = None;
             }
-            let viewport = s.viewport;
+            let viewport = s.canvas.viewport;
             if let Some(p) = &mut s.preview {
                 let result = if matches!(
                     event.kind,
@@ -563,12 +563,12 @@ impl AuthorView {
         }
         if let Some(wheel) = editor_input::wheel(event) {
             match self.kind {
-                Kind::Canvas if s.canvas_wheel_routed => {}
+                Kind::Canvas if s.canvas.wheel_routed => {}
                 Kind::Canvas => {
                     // 编辑画布采用直接操纵：视图跟随手势运动，
                     // 而归一化滚轮增量描述的是滚动方向。
-                    s.pan -= wheel.delta;
-                    s.pan_inertia.push(-wheel.delta, 1. / 60.);
+                    s.canvas.pan -= wheel.delta;
+                    s.canvas.pan_inertia.push(-wheel.delta, 1. / 60.);
                     self.interaction.clear();
                     if self.interaction.take_drag().is_some() {
                         s.set_inspector_draft(&[]);
@@ -609,7 +609,7 @@ impl AuthorView {
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
-                if !s.show_layout_bounds
+                if !s.canvas.show_layout_bounds
                     && let Some(preview) = &s.preview
                     && let Some(g) = preview.geometry()
                     && self.hovered_layout_container(&s, preview, g, previous)
@@ -779,7 +779,7 @@ impl AuthorView {
                             self.interaction.clear();
                             self.last_primary_click = None;
                             self.interaction = CanvasInteraction::PanDrag(pointer.position);
-                            s.pan_inertia.cancel();
+                            s.canvas.pan_inertia.cancel();
                             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                             ctx.capture_pointer();
                             ctx.stop_propagation();
@@ -974,8 +974,8 @@ impl AuthorView {
             if let Some(last) = self.interaction.pan_drag_mut() {
                 let delta = pointer.position - *last;
                 *last = pointer.position;
-                s.pan += delta;
-                s.pan_inertia.cancel();
+                s.canvas.pan += delta;
+                s.canvas.pan_inertia.cancel();
                 ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                 return;
             }
@@ -983,7 +983,7 @@ impl AuthorView {
             if let Some(marquee) = self.interaction.marquee_mut() {
                 marquee.current_world = point;
                 if !marquee.active
-                    && (marquee.current_world - marquee.start_world).length() * s.zoom >= 4.0
+                    && (marquee.current_world - marquee.start_world).length() * s.canvas.zoom >= 4.0
                 {
                     marquee.active = true;
                     self.last_primary_click = None;
@@ -1041,7 +1041,7 @@ impl AuthorView {
                     };
                     if let Some(preview) = &mut self.transient
                         && preview
-                            .apply_layout_slots(&d.group_current, s.viewport)
+                            .apply_layout_slots(&d.group_current, s.canvas.viewport)
                             .is_err()
                     {
                         self.transient = None;
@@ -1071,7 +1071,7 @@ impl AuthorView {
                             s.theme,
                         )
                         .ok()
-                        .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
+                        .and_then(|mut p| p.arrange(s.canvas.viewport).ok().map(|_| p));
                         if self.transient.is_some() {
                             self.transient_revision = Some(s.revision);
                         }
@@ -1084,7 +1084,7 @@ impl AuthorView {
                 }
             } else if let Some(d) = self.interaction.reorder_drag_mut() {
                 d.current = point;
-                if !d.active && (point - d.base.start).length() * s.zoom >= 4.0 {
+                if !d.active && (point - d.base.start).length() * s.canvas.zoom >= 4.0 {
                     d.active = true;
                     self.last_primary_click = None;
                 }

@@ -70,8 +70,8 @@ fn native_preview_proxy_maps_clip_and_pan_zoom_and_protects_passwords() {
     let (views, mut runtime, node, secret) = fixture();
     {
         let mut s = views.state.borrow_mut();
-        s.pan = Vec2::new(15., 9.);
-        s.zoom = 1.5;
+        s.canvas.pan = Vec2::new(15., 9.);
+        s.canvas.zoom = 1.5;
         s.epoch += 1;
     }
     runtime.update(Vec2::new(500., 300.));
@@ -203,8 +203,8 @@ fn native_preview_proxy_scrolls_inner_content_without_stealing_focus_and_disable
     runtime.update(Vec2::new(200., 100.));
     {
         let mut s = views.state.borrow_mut();
-        s.pan = Vec2::ZERO;
-        s.zoom = 1.;
+        s.canvas.pan = Vec2::ZERO;
+        s.canvas.zoom = 1.;
         s.epoch += 1;
     }
     runtime.update(Vec2::new(200., 100.));
@@ -219,7 +219,7 @@ fn native_preview_proxy_scrolls_inner_content_without_stealing_focus_and_disable
     );
     let id = virtual_target(&views, &runtime, last);
     let focused = runtime.scene().focused_widget();
-    let preview_focused = views.state.borrow().preview_focused;
+    let preview_focused = views.state.borrow().preview_input.focused;
     runtime.perform_semantics_action(eui::SemanticsActionRequest {
         target: id,
         action: eui::SemanticsAction::ScrollIntoView,
@@ -236,7 +236,7 @@ fn native_preview_proxy_scrolls_inner_content_without_stealing_focus_and_disable
             .visible
     );
     assert_eq!(runtime.scene().focused_widget(), focused);
-    assert_eq!(views.state.borrow().preview_focused, preview_focused);
+    assert_eq!(views.state.borrow().preview_input.focused, preview_focused);
     assert!(views.drain_actions().is_empty());
     views.set_preview_host_window_focused(false);
     runtime.update(Vec2::new(200., 100.));
@@ -272,7 +272,7 @@ fn native_preview_proxy_first_edit_after_other_focus_survives_identical_remeasur
     let before = views.observe_preview_automation().unwrap();
     {
         let mut state = views.state.borrow_mut();
-        let viewport = state.viewport;
+        let viewport = state.canvas.viewport;
         let preview = state.preview.as_mut().unwrap();
         preview.with_scene_mut(|_| {});
         preview.arrange(viewport).unwrap();

@@ -16,7 +16,7 @@ impl UiAuthorViews {
         let s = self.state.borrow();
         s.surface == UiAuthorSurface::Layout
             && s.mode == UiAuthorMode::Design
-            && canvas_content_contains(s.canvas_bounds, point)
+            && canvas_content_contains(s.canvas.bounds, point)
     }
 
     /// 围绕屏幕指针位置执行捏合缩放，保持其对应文档位置不变。
@@ -27,27 +27,27 @@ impl UiAuthorViews {
         let mut s = self.state.borrow_mut();
         if s.surface != UiAuthorSurface::Layout
             || s.mode != UiAuthorMode::Design
-            || !canvas_content_contains(s.canvas_bounds, point)
+            || !canvas_content_contains(s.canvas.bounds, point)
         {
             return false;
         }
-        let old_zoom = s.zoom;
+        let old_zoom = s.canvas.zoom;
         let new_zoom = (old_zoom * factor).clamp(old_zoom.min(0.1), 8.0);
         if new_zoom == old_zoom {
             return false;
         }
-        let local = point - s.canvas_origin;
-        let document_point = (local - s.pan) / old_zoom;
-        s.zoom = new_zoom;
-        s.pan = local - document_point * new_zoom;
-        s.pan_inertia.cancel();
+        let local = point - s.canvas.origin;
+        let document_point = (local - s.canvas.pan) / old_zoom;
+        s.canvas.zoom = new_zoom;
+        s.canvas.pan = local - document_point * new_zoom;
+        s.canvas.pan_inertia.cancel();
         s.epoch = s.epoch.wrapping_add(1);
         true
     }
 
     /// 当前输入帧已由 Host 路由滚动，画布跳过对应的通用 Wheel 回退。
     pub fn set_canvas_wheel_routed(&self, routed: bool) {
-        self.state.borrow_mut().canvas_wheel_routed = routed;
+        self.state.borrow_mut().canvas.wheel_routed = routed;
     }
 
     pub fn pan_canvas_by(&self, delta: Vec2) -> bool {
@@ -55,8 +55,8 @@ impl UiAuthorViews {
             return false;
         }
         let mut state = self.state.borrow_mut();
-        state.pan += delta;
-        state.pan_inertia.push(delta, 1. / 60.);
+        state.canvas.pan += delta;
+        state.canvas.pan_inertia.push(delta, 1. / 60.);
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
@@ -65,20 +65,20 @@ impl UiAuthorViews {
     pub fn tick_pan_inertia(&self, delta_seconds: f32) -> bool {
         let mut s = self.state.borrow_mut();
         if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
-            s.pan_inertia.cancel();
+            s.canvas.pan_inertia.cancel();
             return false;
         }
-        let delta = s.pan_inertia.advance(delta_seconds);
+        let delta = s.canvas.pan_inertia.advance(delta_seconds);
         if delta == Vec2::ZERO {
-            return s.pan_inertia.is_active();
+            return s.canvas.pan_inertia.is_active();
         }
-        s.pan += delta;
+        s.canvas.pan += delta;
         s.epoch = s.epoch.wrapping_add(1);
         true
     }
 
     pub fn pan_inertia_active(&self) -> bool {
-        self.state.borrow().pan_inertia.is_active()
+        self.state.borrow().canvas.pan_inertia.is_active()
     }
 
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
@@ -216,7 +216,7 @@ impl UiAuthorViews {
         state.revision = receipt.after_revision;
         state.author_cursor = Some(receipt.after_cursor);
         // 普通 UI 字段不改变 Plot 声明合同。
-        if let Some((revision, _)) = state.plot_catalog.as_mut() {
+        if let Some((revision, _)) = state.plot.catalog.as_mut() {
             *revision = receipt.after_revision;
         }
         state.author_target_generation = state.author_target_generation.wrapping_add(1);
@@ -330,7 +330,7 @@ impl UiAuthorViews {
             {
                 state.inspector.structure();
             }
-            if let Some((revision, _)) = state.plot_catalog.as_mut() {
+            if let Some((revision, _)) = state.plot.catalog.as_mut() {
                 *revision = receipt.after_revision;
             }
             state.epoch = state.epoch.wrapping_add(1);
@@ -410,18 +410,12 @@ impl UiAuthorViews {
         s.note_inspector_document(document.as_deref());
         s.author_target_generation = s.author_target_generation.wrapping_add(1);
         s.author_cursor = None;
-        s.plot_draft = None;
-        s.plot_catalog = None;
-        s.plot_catalog_error = None;
+        s.plot.clear();
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
         s.preview_awaits_viewport = false;
-        s.pan_inertia.cancel();
-        s.preview_focused = false;
-        s.preview_pointer = None;
-        s.preview_modifiers = eui::UiModifiers::default();
-        s.platform = eui::UiFrame::default();
-        s.completions.clear();
+        s.canvas.pan_inertia.cancel();
+        s.preview_input.reset_for_document();
         s.error = None;
         if let Some(doc) = &document {
             mount_preview(&mut s, doc, revision);
@@ -456,15 +450,14 @@ impl UiAuthorViews {
         }
         s.font = font;
         s.images = images;
-        s.platform = eui::UiFrame::default();
-        s.completions.clear();
+        s.preview_input.platform = eui::UiFrame::default();
+        s.preview_input.completions.clear();
         s.epoch = s.epoch.wrapping_add(1);
         if let Some(doc) = s.document.clone() {
             let revision = s.revision;
             mount_preview(&mut s, &doc, revision);
         }
     }
-    #[allow(dead_code)]
     pub fn set_selection(&self, selected: Option<UiNodeId>) {
         self.set_selections(selected, selected.into_iter().collect());
     }
@@ -525,10 +518,10 @@ impl UiAuthorViews {
         let s = self.state.borrow();
         if s.surface != UiAuthorSurface::Layout
             || s.mode != UiAuthorMode::Preview
-            || !s.preview_focused
-            || !s.preview_host_window_focused
-            || s.canvas_bounds.width() <= 0.0
-            || s.canvas_bounds.height() <= 0.0
+            || !s.preview_input.focused
+            || !s.preview_input.host_window_focused
+            || s.canvas.bounds.width() <= 0.0
+            || s.canvas.bounds.height() <= 0.0
         {
             return None;
         }
@@ -546,7 +539,7 @@ impl UiAuthorViews {
         {
             return false;
         }
-        s.completions.push(completion);
+        s.preview_input.completions.push(completion);
         true
     }
     /// 外层焦点与输入变化全部处理后，取出平台效果。
@@ -554,14 +547,14 @@ impl UiAuthorViews {
     pub fn merge_platform_frame(&self, frame: &mut eui::UiFrame) {
         let mut s = self.state.borrow_mut();
         let epoch_before = s.canvas_paint_epoch;
-        let completions = std::mem::take(&mut s.completions);
-        let viewport = s.viewport;
-        let active = s.preview_focused
-            && s.preview_host_window_focused
+        let completions = std::mem::take(&mut s.preview_input.completions);
+        let viewport = s.canvas.viewport;
+        let active = s.preview_input.focused
+            && s.preview_input.host_window_focused
             && s.surface == UiAuthorSurface::Layout
             && s.mode == UiAuthorMode::Preview
-            && s.canvas_bounds.width() > 0.0
-            && s.canvas_bounds.height() > 0.0;
+            && s.canvas.bounds.width() > 0.0
+            && s.canvas.bounds.height() > 0.0;
         if let Some(preview) = s.preview.as_mut()
             && !completions.is_empty()
         {
@@ -585,18 +578,19 @@ impl UiAuthorViews {
         frame.animations_active |= s.canvas_paint_epoch != epoch_before;
         frame
             .clipboard_requests
-            .append(&mut s.platform.clipboard_requests);
+            .append(&mut s.preview_input.platform.clipboard_requests);
         frame
             .clipboard_reports
-            .append(&mut s.platform.clipboard_reports);
+            .append(&mut s.preview_input.platform.clipboard_reports);
         if active {
-            if let Some(cursor) = s.platform.cursor_icon {
+            if let Some(cursor) = s.preview_input.platform.cursor_icon {
                 frame.cursor_icon = Some(cursor);
             }
             frame.ime_position = s
+                .preview_input
                 .platform
                 .ime_position
-                .map(|point| s.canvas_origin + s.pan + point * s.zoom);
+                .map(|point| s.canvas.origin + s.canvas.pan + point * s.canvas.zoom);
         }
     }
     pub fn drain_actions(&self) -> Vec<UiAuthorAction> {

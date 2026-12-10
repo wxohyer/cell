@@ -193,7 +193,7 @@ fn plot_form_cancel_and_stale_lease_leave_document_and_action_queue_unchanged() 
     let before = views.state.borrow().document.clone().unwrap();
     field(&views, "plot.function", &curve.function.to_string());
     field(&views, "plot.confirm", "cancel");
-    assert!(views.state.borrow().plot_draft.is_none());
+    assert!(views.state.borrow().plot.draft.is_none());
     assert!(views.drain_actions().is_empty());
     let mut retired = lease(&views);
     retired.revision -= 1;
@@ -202,7 +202,7 @@ fn plot_form_cancel_and_stale_lease_leave_document_and_action_queue_unchanged() 
             .submit_inspector_field(retired, "plot.function", &curve.function.to_string())
             .unwrap()
     );
-    assert!(views.state.borrow().plot_draft.is_none());
+    assert!(views.state.borrow().plot.draft.is_none());
     assert!(views.drain_actions().is_empty());
     assert_eq!(
         views.state.borrow().document.as_deref(),

@@ -7,8 +7,6 @@ pub(in super::super) struct CreateProfile {
     pub(super) witness: BlueprintDefinitionWitnessShape,
     pub(super) node: u64,
     pub(super) family: u64,
-    #[cfg(test)]
-    pub(super) raw_family: u64,
     pub(super) node_row: u64,
     pub(super) pin_row: u64,
     pub(super) pins: usize,
@@ -276,8 +274,6 @@ pub(super) fn library_profile_from_metrics(
             },
             node,
             family,
-            #[cfg(test)]
-            raw_family: family,
             node_row: rows.native.max(rows.compact),
             pin_row: pins.native_bytes.max(pins.compact_bytes),
             pins: usize::try_from(shape.pins).map_err(|_| invalid("creation Pin width"))?,

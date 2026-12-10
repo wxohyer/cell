@@ -541,7 +541,6 @@ impl NativeSyncRuntime {
 
 #[cfg(test)]
 mod engine_tests {
-    use super::*;
     use wasm_encoder::*;
 
     #[test]

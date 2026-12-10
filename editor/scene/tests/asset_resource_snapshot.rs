@@ -15,7 +15,7 @@ use cell_project::{
 };
 use cell_storage::OperationContext;
 use db::{
-    AssetId, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobId, BlobReference, ProjectId,
+    AssetId, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobId, BlobReference,
     ProjectManifest, ResourceCatalog,
 };
 use editor_resources::resource_cache::ResourceCache;

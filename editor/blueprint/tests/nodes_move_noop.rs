@@ -410,7 +410,6 @@ mod session {
     use super::*;
     use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
     use cell_project::*;
-    use cell_storage::Storage;
     use std::{
         collections::BTreeSet,
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},

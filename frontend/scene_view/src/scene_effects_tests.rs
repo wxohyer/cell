@@ -1,17 +1,11 @@
 //! 使用共享不可变运行夹具的 CPU 帧组合回归。
 use super::*;
-use cell_3d::animation::{
-    AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
-};
+use cell_3d::animation::{AnimationChannel, Interpolation, NodeAnimationTrack};
 use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use cell_player::scene::test_support::{id, tiny_model, version};
+use cell_player::scene::test_support::{id, version};
 use scene_editor::SceneResourceSnapshot;
-use serde_json::json;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 /// 动画/特效帧回归夹具，基于 Player 共享测试快照保留来源实体、Clip 和 Animator。
 pub(crate) struct Fixture {
     pub(crate) snapshot: SceneResourceSnapshot,

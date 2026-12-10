@@ -173,25 +173,6 @@ async fn author(session: &ProjectSessionHandle, asset: db::AssetId) -> ProjectAu
         .await
         .unwrap()
 }
-async fn saved(session: &ProjectSessionHandle, asset: db::AssetId) -> Vec<u8> {
-    let revision = session.current_catalog().unwrap().assets[&asset]
-        .current_revision
-        .expect("formally created owner has a saved baseline");
-    session
-        .read_saved_author_document(
-            ProjectSavedAuthorDocumentRequest {
-                project: session.manifest().project_id,
-                asset,
-                revision,
-                expected_project_revision: session.current_project_revision().unwrap(),
-                max_bytes: LIMIT as u64,
-            },
-            OperationContext::default(),
-        )
-        .await
-        .unwrap()
-        .bytes
-}
 fn bytes(document: &ProjectAuthorDocument) -> Vec<u8> {
     document.document.bytes.materialize(LIMIT).unwrap().to_vec()
 }

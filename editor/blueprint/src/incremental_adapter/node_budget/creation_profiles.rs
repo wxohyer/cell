@@ -167,8 +167,6 @@ pub(super) fn prepare(
         .map_err(super::super::node_projection_metrics::row_error)?
         .metrics();
         let mut family = sum(&[family_header(node.pins.len() + 1)?, normalized.native_bytes])?;
-        #[cfg(test)]
-        let mut raw_family = sum(&[family_header(node.pins.len() + 1)?, raw_node.native_bytes])?;
         let mut pin_row = 0;
         for (index, pin) in node.pins.iter().enumerate() {
             let port = node
@@ -195,10 +193,6 @@ pub(super) fn prepare(
                 .map_err(super::super::node_projection_metrics::row_error)?
                 .metrics();
             family = sum(&[family, normalized.native_bytes])?;
-            #[cfg(test)]
-            {
-                raw_family = sum(&[raw_family, raw_row.native_bytes])?;
-            }
             pin_row = pin_row
                 .max(normalized.native_bytes)
                 .max(normalized.compact_bytes)
@@ -234,8 +228,6 @@ pub(super) fn prepare(
                 witness: BlueprintDefinitionWitnessShape::from_value(&node)?,
                 node: node_native,
                 family,
-                #[cfg(test)]
-                raw_family,
                 node_row: normalized.native_bytes.max(raw_node.native_bytes),
                 pin_row,
                 pins: node.pins.len(),

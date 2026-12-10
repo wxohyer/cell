@@ -286,7 +286,7 @@ fn shared_library_code_executes_real_player_with_independent_endpoint_initial_va
         loaded.verify_all().unwrap();
         let registry = eui::WidgetFactoryRegistry::new();
         for (root, expected) in [(key(2), "instance A"), (key(4), "instance B")] {
-            let mut input = loaded
+            let input = loaded
                 .prepare_player(&registry, Default::default())
                 .await
                 .unwrap();

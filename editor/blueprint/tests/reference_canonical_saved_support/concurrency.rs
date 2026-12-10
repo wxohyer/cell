@@ -111,12 +111,6 @@ impl GatedFs {
             head_writes: Arc::new(AtomicUsize::new(0)),
         }
     }
-    fn write_counts(&self) -> (usize, usize) {
-        (
-            self.writes.load(Ordering::SeqCst),
-            self.head_writes.load(Ordering::SeqCst),
-        )
-    }
 }
 impl Storage for GatedFs {
     fn capabilities(&self, s: StorageScheme) -> Result<StorageCapabilities, StorageError> {
@@ -229,7 +223,6 @@ struct Fixture {
     principal: PrincipalContext,
     a: db::AssetId,
     b: db::AssetId,
-    initial_a: Vec<u8>,
     initial_b: Vec<u8>,
     root: PathBuf,
     n_cid: ProjectCommandId,
@@ -475,7 +468,6 @@ impl Fixture {
             principal,
             a,
             b,
-            initial_a,
             initial_b,
             root,
             n_cid,

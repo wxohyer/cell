@@ -6,7 +6,7 @@ use cell_3d::{asset::*, document::*, effects::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_resources::scene::SceneRuntimeSnapshot as SceneResourceSnapshot;
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub struct Fixture {

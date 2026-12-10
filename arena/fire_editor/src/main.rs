@@ -722,7 +722,7 @@ mod tests {
         let mut editor = FireEditor::init();
         editor.open_preset(preset_catalog::PETROL).unwrap();
         let mut document = preset_exchange::snapshot(&editor, "petrol-qa", "四冲程验收").unwrap();
-        let intake = document["emitters"]
+        let _intake = document["emitters"]
             .as_array_mut()
             .unwrap()
             .iter_mut()

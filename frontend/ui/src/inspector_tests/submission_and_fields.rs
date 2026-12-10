@@ -1,0 +1,901 @@
+use super::*;
+
+#[test]
+fn continuous_confirmations_keep_busy_candidate_and_require_explicit_new_confirmation() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let name = control(&mut rows, "widget.name", "ui-row-text");
+    let content = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, name, "Login Title");
+    rows.finish_dispatch(name, UiInspectorDispatchResult::Pending);
+    views.set_busy(true);
+    confirm(&mut rows, &views, &mut ui, content, "欢迎登录");
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, name).0, "Login Title");
+    let rejected = text(&ui, content);
+    assert_eq!(rejected.0, "欢迎登录");
+    assert!(rejected.1.unwrap().contains("尚未接受"));
+    let actions = views.drain_actions();
+    assert!(
+        matches!(actions.as_slice(), [crate::UiAuthorAction::SetProperty { revision: 7, property, .. }] if property == "name")
+    );
+    let mut after_name = (*original).clone();
+    after_name.nodes.get_mut(&node).unwrap().name = "Login Title".into();
+    views.set_document(Some(Arc::new(after_name.clone())), 8);
+    views.set_selection(Some(node));
+    views.set_busy(false);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, content).0, "欢迎登录");
+    assert!(text(&ui, content).1.is_some());
+    assert!(
+        views.drain_actions().is_empty(),
+        "receipt does not retry a rejected candidate"
+    );
+    rows.begin_action_batch(&views);
+    // 新的明确确认使用新建立的租约，
+    // 不替换前次请求的基线，也不在后台重试前次请求。
+    rows.handle_action(
+        &UiAction::new(content, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("欢迎登录".into())),
+        &views,
+        &mut ui,
+    );
+    assert!(
+        matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperty { revision: 8, property, .. }] if property == "text")
+    );
+    after_name.nodes.get_mut(&node).unwrap().text = "欢迎登录".into();
+    views.set_document(Some(Arc::new(after_name)), 9);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(rows.submitted_count() == 0);
+    assert_eq!(text(&ui, content), ("欢迎登录".into(), None));
+}
+
+#[test]
+fn newer_busy_candidate_on_same_field_does_not_overwrite_already_sent_confirmation() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(
+        &mut rows,
+        &views,
+        &mut ui,
+        input,
+        "First accepted candidate",
+    );
+    rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+    views.set_busy(true);
+    rows.begin_action_batch(&views);
+    confirm(
+        &mut rows,
+        &views,
+        &mut ui,
+        input,
+        "Second unaccepted candidate",
+    );
+    let key = rows
+        .current
+        .iter()
+        .find(|key| key.field == "widget.text")
+        .unwrap();
+    assert_eq!(
+        rows.row_submitted(key).unwrap().pending.as_ref().unwrap().value,
+        "First accepted candidate"
+    );
+    assert_eq!(
+        rows.row_submitted(key).unwrap().rejected.as_ref().unwrap().0,
+        "Second unaccepted candidate"
+    );
+    assert_eq!(views.drain_actions().len(), 1);
+    let mut after = (*original).clone();
+    after.nodes.get_mut(&node).unwrap().text = "First accepted candidate".into();
+    views.set_document(Some(Arc::new(after)), 8);
+    views.set_selection(Some(node));
+    views.set_busy(false);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input).0, "Second unaccepted candidate");
+    assert!(text(&ui, input).1.unwrap().contains("尚未接受"));
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn queued_old_row_never_adopts_a_new_selection_before_reconciliation() {
+    let (views, mut ui, mut rows, original, node, _) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    let mut next = (*original).clone();
+    let other = UiLayoutNode::new("Button");
+    let other_id = other.id;
+    let slot = *next.layout(node).unwrap();
+    next.nodes
+        .get_mut(&next.root)
+        .unwrap()
+        .children
+        .push(ChildLink {
+            public_slot: None,
+            child: other_id,
+            slot,
+        });
+    next.nodes.insert(other_id, other);
+    views.set_document(Some(Arc::new(next)), 8);
+    views.set_selection(Some(other_id));
+    rows.begin_action_batch(&views);
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("old field".into())),
+            &views,
+            &mut ui
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+    assert!(rows.submitted_count() == 0);
+}
+
+#[test]
+fn conflict_receipt_does_not_replace_candidate_with_an_external_revision_value() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "My confirmed candidate");
+    rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+    views.drain_actions();
+    views.set_busy(true);
+    views.set_error(Some("编辑 UI…".into()));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let mut external = (*original).clone();
+    external.nodes.get_mut(&node).unwrap().text = "Externally changed".into();
+    views.set_document(Some(Arc::new(external)), 8);
+    views.set_selection(Some(node));
+    views.set_busy(false);
+    views.set_error(Some("原基线冲突".into()));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input).0, "My confirmed candidate");
+    assert!(text(&ui, input).1.unwrap().contains("原基线冲突"));
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn unrelated_revision_does_not_settle_a_nonmatching_field_candidate() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "Unsettled candidate");
+    rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+    views.drain_actions();
+    views.set_document(Some(original), 8);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input).0, "Unsettled candidate");
+    assert!(text(&ui, input).1.unwrap().contains("未匹配"));
+    rows.finish_dispatch(
+        input,
+        UiInspectorDispatchResult::Rejected("精确的原请求冲突".into()),
+    );
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input).0, "Unsettled candidate");
+    assert!(text(&ui, input).1.unwrap().contains("精确的原请求冲突"));
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn slot_receipt_compares_normalized_candidate_instead_of_display_spelling() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "slot.item.margin", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "4.0");
+    let actions = views.drain_actions();
+    let [crate::UiAuthorAction::SetSlots { edits, .. }] = actions.as_slice() else {
+        panic!("expected one confirmed margin command");
+    };
+    let mut next = (*original).clone();
+    next.nodes.get_mut(&next.root).unwrap().children[0].slot = edits[0].1;
+    views.set_document(Some(Arc::new(next)), 8);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(rows.submitted_count() == 0);
+    assert_eq!(text(&ui, input), ("4".into(), None));
+    assert!(matches_field_value(
+        &UiInspectorFieldSpec {
+            key: "slot.item.width".into(),
+            label: "宽度".into(),
+            value: "120px".into(),
+            editor: UiInspectorEditorKind::Length,
+            choices: vec![],
+            attribute: None,
+            mixed: false,
+        },
+        "120"
+    ));
+}
+
+#[test]
+fn same_frame_confirmation_keeps_original_lease_after_a_synchronous_first_result() {
+    let (views, mut ui, mut rows, original, node, _) = fixture("OverlayPanel");
+    let name = control(&mut rows, "widget.name", "ui-row-text");
+    let content = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, name, "First");
+    views.drain_actions();
+    rows.finish_dispatch(name, UiInspectorDispatchResult::Completed);
+    let mut next = (*original).clone();
+    next.nodes.get_mut(&node).unwrap().name = "First".into();
+    views.set_document(Some(Arc::new(next)), 8);
+    views.set_selection(Some(node));
+    // 这些动作产生于修订号为 7 的同一个 Input 帧。
+    confirm(&mut rows, &views, &mut ui, content, "Second");
+    assert!(views.drain_actions().is_empty());
+    assert!(text(&ui, content).1.unwrap().contains("基线"));
+    rows.begin_action_batch(&views);
+    rows.handle_action(
+        &UiAction::new(content, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("Second".into())),
+        &views,
+        &mut ui,
+    );
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [crate::UiAuthorAction::SetProperty { revision: 8, .. }]
+    ));
+}
+
+#[test]
+fn cancelling_rejected_field_restores_author_value_and_suppresses_cancelled_blur() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    let other = control(&mut rows, "widget.name", "ui-row-text");
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "Rejected candidate");
+    views.drain_actions();
+    rows.finish_dispatch(
+        input,
+        UiInspectorDispatchResult::Rejected("Conflict".into()),
+    );
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(rows.cancel_focused_draft(&mut ui, &views));
+    ui.runtime_mut().scene_mut().request_focus(other);
+    let cancelled_frame = ui.runtime_mut().scene_mut().update(
+        Vec2::new(360., 600.),
+        eui::UiInput {
+            cancel: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !cancelled_frame
+            .actions
+            .iter()
+            .any(|action| action.source == input && action.kind == UiActionKind::Submitted)
+    );
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input), (original.nodes[&node].text.clone(), None));
+    assert!(rows.submitted_count() == 0);
+    assert!(views.drain_actions().is_empty());
+    // 这一次取消引起的失焦被抑制后，恢复模板的正常策略。
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    ui.runtime_mut().scene_mut().request_focus(other);
+    let ordinary_blur = ui
+        .runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    assert!(
+        ordinary_blur
+            .actions
+            .iter()
+            .any(|action| action.source == input && action.kind == UiActionKind::Submitted)
+    );
+}
+
+#[test]
+fn cancel_does_not_drop_a_dispatched_pending_confirmation_or_its_late_result() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "Dispatched candidate");
+    rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+    views.set_busy(true);
+    assert!(rows.cancel_focused_draft(&mut ui, &views));
+    let key = rows
+        .current
+        .iter()
+        .find(|key| key.field == "widget.text")
+        .unwrap();
+    assert!(rows.row_submitted(key).unwrap().pending.is_some());
+    assert_eq!(
+        views.drain_actions().len(),
+        1,
+        "cancel does not remove the original request"
+    );
+    let mut accepted = (*original).clone();
+    accepted.nodes.get_mut(&node).unwrap().text = "Dispatched candidate".into();
+    views.set_document(Some(Arc::new(accepted)), 8);
+    views.set_selection(Some(node));
+    views.set_busy(false);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(rows.submitted_count() == 0);
+    assert_eq!(text(&ui, input), ("Dispatched candidate".into(), None));
+    assert!(
+        views.drain_actions().is_empty(),
+        "cancel does not generate compensation"
+    );
+}
+
+#[test]
+fn modal_focus_scope_keeps_inspector_cancel_from_stealing_its_focus() {
+    let (views, _, _, _, _, owner) = fixture("OverlayPanel");
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    eui_components::register_declarative_factories(&mut factories).unwrap();
+    views.register_factories(&mut factories).unwrap();
+    let xml = format!(
+        "<OverlayPanel><TabView selected-key=\"ui\">{}</TabView><Modal id=\"blocking-modal\" visible=\"false\"><TextInput id=\"modal-input\"/></Modal></OverlayPanel>",
+        crate::INSPECTOR_TEMPLATE
+    );
+    let mut ui = DeclarativeUi::new_with_theme(
+        &xml,
+        crate::INSPECTOR_STYLES,
+        &factories,
+        BTreeMap::<String, UiValue>::new(),
+        Theme::dark(),
+        FontAtlas::default(),
+    )
+    .unwrap();
+    let mut rows = UiWidgetInspector::new(ui.output()).unwrap();
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let modal = ui.output().id("blocking-modal").unwrap();
+    let modal_input = ui.output().id("modal-input").unwrap();
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(modal, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Modal>()
+                .unwrap()
+                .set_visible(true)
+        });
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(600., 600.), Default::default());
+    ui.runtime_mut().scene_mut().request_focus(modal_input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(600., 600.), Default::default());
+    assert!(
+        ui.runtime()
+            .scene()
+            .overlay_manager()
+            .focus_scopes()
+            .next()
+            .is_some()
+    );
+    assert!(!rows.cancel_focused_draft(&mut ui, &views));
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(modal_input));
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn same_pending_candidate_is_confirmed_once_before_author_receipt() {
+    let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.name", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "Confirmed once");
+    for _ in 0..2 {
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("Confirmed once".into())),
+            &views,
+            &mut ui,
+        );
+    }
+    rows.begin_action_batch(&views);
+    rows.handle_action(
+        &UiAction::new(input, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("Confirmed once".into())),
+        &views,
+        &mut ui,
+    );
+    assert_eq!(views.drain_actions().len(), 1);
+}
+
+#[test]
+fn dispatch_failure_keeps_text_through_unfocus_and_later_revision_refresh() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "保留的确认候选");
+    views.drain_actions();
+    rows.finish_dispatch(
+        input,
+        UiInspectorDispatchResult::Rejected("原基线冲突".into()),
+    );
+    views.set_document(Some(original), 8);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input).0, "保留的确认候选");
+    assert!(text(&ui, input).1.unwrap().contains("原基线冲突"));
+    assert!(views.drain_actions().is_empty());
+    views.set_selection(None);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(rows.submitted_count() == 0);
+    assert!(
+        !rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("旧候选".into())),
+            &views,
+            &mut ui
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn whitespace_text_is_a_meaningful_edit_and_not_trimmed_as_duplicate() {
+    let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.text", "ui-row-text");
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "  ");
+    assert!(
+        matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperty { value: cell_semantics::SemanticValue::Text(value), .. }] if value == "  ")
+    );
+}
+
+#[test]
+fn attribute_reset_routes_one_null_batch_and_reveals_css_without_changing_the_stylesheet() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let mut document = (*original).clone();
+    document.nodes.get_mut(&node).unwrap().tag = "Label".into();
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .insert("font-size".into(), "34".into());
+    document.stylesheet = "Label { font-size: 21; }".into();
+    views.set_document(Some(Arc::new(document.clone())), 10);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let input = control(&mut rows, "attribute.font-size", "ui-row-text");
+    let reset = control(&mut rows, "attribute.font-size", "ui-row-reset");
+    ui.runtime()
+        .scene()
+        .with_widget(reset, |widget| {
+            let button = widget.as_any().downcast_ref::<eui::Button>().unwrap();
+            assert_eq!(
+                button.icon_ref(),
+                Some(&cell_icons::builtin::actions::RESET)
+            );
+            assert!(button.label().is_empty());
+        })
+        .unwrap();
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(reset, UiActionKind::Activated),
+        &views,
+        &mut ui
+    ));
+    assert!(
+        matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 10 }] if edits.len() == 1 && edits[0].value == cell_semantics::SemanticValue::Null)
+    );
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .remove("font-size");
+    views.set_document(Some(Arc::new(document.clone())), 11);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(text(&ui, input), ("21".into(), None));
+    assert_eq!(document.stylesheet, "Label { font-size: 21; }");
+    assert!(
+        !ui.runtime()
+            .scene()
+            .with_widget(reset, |widget| widget.is_enabled())
+            .unwrap()
+    );
+    assert_eq!(
+        control(&mut rows, "attribute.font-size", "ui-row-text"),
+        input
+    );
+}
+
+#[test]
+fn attribute_text_keeps_literal_spaces_and_default_blur_does_not_materialize_an_override() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let mut document = (*original).clone();
+    document.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .insert("placeholder".into(), "多个值".into());
+    views.set_document(Some(Arc::new(document)), 10);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let placeholder = control(&mut rows, "attribute.placeholder", "ui-row-text");
+    assert_eq!(
+        text(&ui, placeholder).0,
+        "多个值",
+        "an authored literal is not mixed selection"
+    );
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, placeholder, "  多个值  ");
+    assert!(
+        matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("  多个值  ".into()))
+    );
+    let font = control(&mut rows, "attribute.font-size", "ui-row-text");
+    rows.begin_action_batch(&views);
+    rows.handle_action(
+        &UiAction::new(font, UiActionKind::Submitted).with_value(UiActionValue::Text("".into())),
+        &views,
+        &mut ui,
+    );
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn declared_visibility_and_alignment_emit_one_revision_bound_intent() {
+    let (views, mut ui, mut rows, original, node, _) = fixture("OverlayPanel");
+    let visible = control(&mut rows, "widget.visible", "ui-row-boolean");
+    assert!(rows.handle_action(
+        &UiAction::new(visible, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
+        &views,
+        &mut ui,
+    ));
+    let actions = views.drain_actions();
+    assert!(
+        matches!(actions.as_slice(), [crate::author_view::UiAuthorAction::SetProperty {
+            node: target, revision: 7, property, value: cell_semantics::SemanticValue::Bool(false)
+        }] if *target == node && property == "visible")
+    );
+    assert!(original.nodes[&node].visible);
+    let alignment = control(&mut rows, "slot.overlay.horizontal", "ui-row-alignment");
+    assert!(
+        rows.handle_action(
+            &UiAction::new(alignment, UiActionKind::SelectionChanged)
+                .with_value(UiActionValue::Text("End".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    let actions = views.drain_actions();
+    assert!(
+        matches!(actions.as_slice(), [crate::author_view::UiAuthorAction::SetSlots {
+            edits, revision: 7, generation: None
+        }] if matches!(edits.as_slice(), [(target, StoredSlot::Overlay {
+            horizontal: StoredAlign::End, vertical: StoredAlign::Start, ..
+        })] if *target == node))
+    );
+    assert!(matches!(
+        original.layout(node),
+        Some(StoredSlot::Overlay {
+            horizontal: StoredAlign::Start,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn text_edit_uses_frozen_revision_and_does_not_mutate_author_document() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.name", "ui-row-text");
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("Draft".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+    let original_name = original.nodes[&node].name.clone();
+
+    // 编辑器聚焦时保留字段；期间出现的作者修订变化，
+    // 会使首次输入时建立的租约失效。
+    let next = (*original).clone();
+    views.set_document(Some(Arc::new(next)), 8);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("Draft".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+    assert_eq!(original.nodes[&node].name, original_name);
+}
+
+#[test]
+fn readonly_and_selection_change_reject_stale_field_actions() {
+    let (views, mut ui, mut rows, _, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.name", "ui-row-text");
+    views.set_read_only(true);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("Forbidden".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+    views.set_read_only(false);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let previous = input;
+    views.set_selection(None);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(
+        !rows.handle_action(
+            &UiAction::new(previous, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("Stale".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn stable_field_identity_survives_revision_and_releases_on_new_target() {
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.name", "ui-row-text");
+    let mut updated = (*original).clone();
+    updated.nodes.get_mut(&node).unwrap().name = "Updated".into();
+    views.set_document(Some(Arc::new(updated)), 8);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(control(&mut rows, "widget.name", "ui-row-text"), input);
+    assert_eq!(
+        ui.runtime().scene().with_widget(input, |widget| widget
+            .as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("Updated".into())
+    );
+    views.set_selection(Some(original.root));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_ne!(control(&mut rows, "widget.name", "ui-row-text"), input);
+}
+
+#[test]
+fn mixed_slot_values_commit_as_one_atomic_batch_and_invalid_text_is_rejected() {
+    let (views, mut ui, mut rows, original, first, owner) = fixture("OverlayPanel");
+    let mut document = (*original).clone();
+    let second = UiLayoutNode::new("Button");
+    let second_id = second.id;
+    document.nodes.insert(second_id, second);
+    document
+        .nodes
+        .get_mut(&document.root)
+        .unwrap()
+        .children
+        .push(ChildLink {
+            public_slot: None,
+            child: second_id,
+            slot: StoredSlot::Overlay {
+                item: StoredItemLayout {
+                    width: ui_editor::layout_document::StoredLength::Pixels(42.),
+                    ..Default::default()
+                },
+                horizontal: StoredAlign::End,
+                vertical: StoredAlign::Center,
+            },
+        });
+    let document = Arc::new(document);
+    views.set_document(Some(document.clone()), 12);
+    views.set_selections(Some(first), vec![first, second_id]);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let input = control(&mut rows, "slot.item.width", "ui-row-text");
+    let next = control(&mut rows, "slot.item.height", "ui-row-text");
+    let size = Vec2::new(360., 600.);
+    assert!(views.inspector_field("slot.item.width").unwrap().mixed);
+    assert_eq!(text(&ui, input), (String::new(), None));
+
+    // 真实输入框失焦仍然发出 Submitted；仅导航不应报错、拉回焦点或发作者动作。
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    ui.runtime_mut().scene_mut().request_focus(next);
+    let blur = ui
+        .runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    assert!(
+        blur.actions
+            .iter()
+            .any(|action| action.source == input && action.kind == UiActionKind::Submitted)
+    );
+    rows.begin_action_batch(&views);
+    for action in &blur.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(next));
+    assert_eq!(text(&ui, input), (String::new(), None));
+    assert!(rows.submitted_count() == 0);
+    assert!(views.drain_actions().is_empty());
+
+    // 用户键入后主动删空：同样的空串这次是候选值，必须进入宽度校验。
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    for edit in [
+        eui::TextEditState {
+            insert: Some("6".into()),
+            ..Default::default()
+        },
+        eui::TextEditState {
+            backspace: 1,
+            ..Default::default()
+        },
+        eui::TextEditState {
+            submit: true,
+            ..Default::default()
+        },
+    ] {
+        rows.begin_action_batch(&views);
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                text_edit: Some(edit),
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+    }
+    assert_eq!(text(&ui, input).0, "");
+    assert!(text(&ui, input).1.is_some());
+    assert!(views.drain_actions().is_empty());
+
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "60px");
+    assert!(text(&ui, input).1.is_none());
+    let actions = views.drain_actions();
+    let [
+        crate::author_view::UiAuthorAction::SetSlots {
+            edits,
+            revision: 12,
+            generation: None,
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("{actions:?}");
+    };
+    assert_eq!(edits.len(), 2);
+    for (id, slot) in edits {
+        assert_eq!(
+            Some(*slot),
+            document
+                .layout(*id)
+                .and_then(|old| ui_editor::slot_inspector::parse_slot_field(
+                    *old,
+                    "item.width",
+                    "60px"
+                ))
+        );
+    }
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("NaN".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+    assert_eq!(document.layout(first), original.layout(first));
+}
+
+#[test]
+fn grid_attribute_text_uses_existing_property_command() {
+    let (views, mut ui, mut rows, _, _, owner) = fixture("GridPanel");
+    let root = views.inspector_snapshot().unwrap().root;
+    views.set_selection(Some(root));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    let input = control(&mut rows, "container.cell_size", "ui-row-text");
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("140 75".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(
+        matches!(views.drain_actions().as_slice(), [crate::author_view::UiAuthorAction::SetProperty { node, revision: 7, property, value: cell_semantics::SemanticValue::Text(value) }] if *node == root && property == "attribute.cell-size" && value == "140 75")
+    );
+    assert!(
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("NaN 4".into())),
+            &views,
+            &mut ui,
+        )
+    );
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn mounted_text_input_accepts_ime_text_and_commits_once() {
+    let (views, mut ui, mut rows, _, node, _) = fixture("OverlayPanel");
+    let input = control(&mut rows, "widget.name", "ui-row-text");
+    let size = Vec2::new(360., 600.);
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    assert!(views.has_active_edit(ui.runtime().scene()));
+    let initial = ui
+        .runtime()
+        .scene()
+        .with_widget(input, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()
+        })
+        .unwrap();
+    let frame = ui.runtime_mut().scene_mut().update(
+        size,
+        eui::UiInput {
+            text_edit: Some(eui::TextEditState {
+                insert: Some("世界".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    for action in &frame.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    assert!(views.drain_actions().is_empty());
+    let frame = ui.runtime_mut().scene_mut().update(
+        size,
+        eui::UiInput {
+            text_edit: Some(eui::TextEditState {
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    for action in &frame.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    let actions = views.drain_actions();
+    assert!(
+        matches!(actions.as_slice(), [crate::author_view::UiAuthorAction::SetProperty {
+            node: target, revision: 7, property, value: cell_semantics::SemanticValue::Text(value)
+        }] if *target == node && property == "name" && value == &format!("{initial}世界"))
+    );
+}
+

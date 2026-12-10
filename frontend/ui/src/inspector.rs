@@ -38,7 +38,7 @@ mod interaction;
 mod presentation;
 mod templates;
 #[cfg(test)]
-#[path = "inspector_tests.rs"]
+#[path = "inspector_tests/mod.rs"]
 mod tests;
 
 type Document = (ProjectId, AssetId);

@@ -141,6 +141,8 @@ fn update(input: &mut InputManager, delta_seconds: f32) {
 `UiInputEvent::key_binding` 提供适合组合键匹配的按键身份和按下/释放配对信息，与 Widget
 使用的逻辑按键或编辑命令保留在同一有序事件中。`KeyBindingOnly` 表示只有绑定边沿，
 例如平台返回死键，或更高优先级的 Input Context 消费了一个已跟踪键的释放。
+小键盘保留其物理键身份供视口快捷键使用，并沿用同一条文本输入路径。macOS 的精确滚动
+保留 `TouchpadScroll` 来源，接收方可以识别双指手势，其余控件仍按普通滚动处理。
 
 现有计数与布尔 getter 是供宿主查询的聚合信息，不具备顺序信息。
 `supply_paste_text` 把同步宿主读取到的文字附加到原位置的 Paste 事件。

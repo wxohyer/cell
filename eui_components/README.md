@@ -33,6 +33,10 @@
   Down 立即 Begin，Move 输出 Update，匹配按钮 Up 输出含最终坐标的 End；Escape、失焦、
   指针取消或非法坐标输出 Cancel。位置均为相对视口左上角的逻辑绝对坐标，捕获时允许越界。
   设置默认关闭，当前按压保留开始时的开关；旧 Action 和 4 px 阈值不变，宿主负责仲裁。
+  `set_blender_navigation(true)` 启用 3D 视口的中键环绕、Shift 中键平移、Ctrl 中键缩放及普通滚轮缩放。
+  macOS 精确滚动解释为双指环绕，可按 Shift 平移或按 Ctrl／Command 缩放。焦点在视口时，
+  Home 查看全部，小键盘聚焦选中、切换六个标准视角和投影，反引号打开同一组操作的中文菜单。
+  视口只发出导航意图，宿主决定对象边界、相机和投影。`set_emit_transform_keys(true)` 只追加暂态变换意图。
   `set_image_aspect_ratio(Some(ratio))` 可将固定尺寸图像居中等比显示，只有 Paint 失效，
   不改视口布局或输入坐标；比例需有限且为正。默认 None 保留填满视口的原行为。
 - `ViewNavigation`：由宿主提供屏幕基向量、选中轴和投影模式，绘制六轴方向导航与投影按钮；

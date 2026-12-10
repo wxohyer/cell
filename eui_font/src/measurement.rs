@@ -335,7 +335,7 @@ impl LogicalMeasurementService {
     pub fn measurement_stamp(&self) -> MeasurementStamp {
         lock(&self.state).stamp
     }
-    #[cfg(any(test, feature = "math-formula"))]
+    #[cfg(any(test, feature = "math-formula", feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         lock(&self.state).manager.database().is_empty()
     }

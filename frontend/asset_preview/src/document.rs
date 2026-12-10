@@ -3,7 +3,7 @@ use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
 use editor_ui_shared::EditorKind;
 use eui::{DeclarativeUi, UiAction, WidgetId, WidgetRef};
-use eui_components::ImageViewportAction;
+use eui_components::{ImageViewportAction, ViewportNavigationAction};
 #[cfg(feature = "pathtrace")]
 use std::sync::Arc;
 
@@ -87,7 +87,11 @@ impl PreviewDocument {
             Self::Material(view) => (view.action(ui, port, asset, action), view.viewport, true),
             Self::Prefab(view) => (view.action(ui, port, asset, action), view.viewport, false),
         };
-        if handled && resync && ImageViewportAction::from_ui(action, viewport).is_none() {
+        if handled
+            && resync
+            && ImageViewportAction::from_ui(action, viewport).is_none()
+            && ViewportNavigationAction::from_ui(action, viewport).is_none()
+        {
             self.sync(ui, port, asset, true);
         }
         handled

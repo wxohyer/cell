@@ -777,6 +777,9 @@ fn item_kind_icon(kind: &ProjectExplorerItemKind) -> IconRef {
         ProjectExplorerItemKind::Scene => "cell/resources/scene-3d",
         ProjectExplorerItemKind::Model => "cell/resources/model",
         ProjectExplorerItemKind::Prefab => "cell/resources/prefab",
+        ProjectExplorerItemKind::Custom(kind) if kind == "cell.effect" => {
+            "cell/resources/particle-effect"
+        }
         ProjectExplorerItemKind::Material => "cell/editor/details",
         ProjectExplorerItemKind::Audio => "cell/resources/audio",
         ProjectExplorerItemKind::Animation => "cell/resources/animation",

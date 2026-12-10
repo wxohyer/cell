@@ -87,6 +87,12 @@ pub struct UiCommandEvent {
 pub enum UiEventKind {
     Pointer(PointerEvent),
     Wheel(UiWheelEvent),
+    /// 精确滚动可作为双指手势，未被控件接收时回退为普通滚动。
+    TouchpadScroll {
+        position: Vec2,
+        delta: Vec2,
+        modifiers: UiModifiers,
+    },
     /// 锚定于逻辑像素位置的语义缩放；factor 必须有限且为正数。
     Zoom {
         position: Vec2,
@@ -95,6 +101,12 @@ pub enum UiEventKind {
     /// 设备无关的键盘焦点导航，在外围导航前优先委托。
     FocusNavigation(input::UiFocusNavigation),
     Key(UiKeyEvent),
+    /// 小键盘的物理位置供快捷键使用，文本输入仍从原来的事件取得字符。
+    Keypad {
+        key: input::UiKeypadKey,
+        modifiers: UiModifiers,
+        repeat: bool,
+    },
     /// 有序字符按键边沿、命名键释放及 Enter／Space 重复元数据。
     /// 命名键按下激活仍经 Key，文本编辑仍经 Text／IME；
     /// 领域用例不得直接消费这些低层 UI 通知。

@@ -454,6 +454,8 @@ impl Widget for LogView {
         }
         match &event.kind {
             UiEventKind::Zoom { .. }
+            | UiEventKind::TouchpadScroll { .. }
+            | UiEventKind::Keypad { .. }
             | UiEventKind::KeyState { .. }
             | UiEventKind::Modifiers(_)
             | UiEventKind::Frame { .. } => {}

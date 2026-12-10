@@ -650,8 +650,8 @@ fn actual_secondary_click_opens_scene_menu_and_camera_row_creates_once() {
 }
 
 #[test]
-fn scene_right_drag_needs_shift_to_pan_and_neither_drag_opens_menu() {
-    let mut fixture = Fixture::new("SceneShiftRightPan");
+fn scene_pan_uses_shift_middle_and_right_drag_does_not_open_menu() {
+    let mut fixture = Fixture::new("SceneShiftMiddlePan");
     let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
     let bounds = fixture
         .app
@@ -697,7 +697,7 @@ fn scene_right_drag_needs_shift_to_pan_and_neither_drag_opens_menu() {
 
     input.modifiers_changed(winit::keyboard::ModifiersState::SHIFT);
     input.pointer_moved(point);
-    input.secondary_pressed();
+    input.middle_button(true);
     let frame = fixture
         .app
         .update(&input.next_frame_with_delta(None, 0.), SIZE);
@@ -707,7 +707,7 @@ fn scene_right_drag_needs_shift_to_pan_and_neither_drag_opens_menu() {
         .app
         .update(&input.next_frame_with_delta(None, 0.), SIZE);
     fixture.app.process_frame(frame, SIZE);
-    input.secondary_released();
+    input.middle_button(false);
     let frame = fixture
         .app
         .update(&input.next_frame_with_delta(None, 0.), SIZE);
@@ -1270,6 +1270,64 @@ fn undo(app: &mut CellEditor) {
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
     settle(app, Some(outcome));
+}
+
+#[test]
+fn viewport_transform_keys_preview_commit_once_and_escape_discards() {
+    let mut fixture = Fixture::new("ViewportTransformKeys");
+    let app = &mut fixture.app;
+    let viewport = app.editor_documents.active_scene_ids().unwrap().viewport;
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(viewport);
+    queue_frame(app, &Default::default(), vec![]);
+    app.editor_documents
+        .prepare_gizmo_for_test(&app.declarative);
+
+    let author = revision(app);
+    let history = app.project_controller.history_state_for_test();
+    let mut input = UiInputCollector::default();
+    let mut keys = |app: &mut CellEditor, values: &[UiInputKey]| {
+        for key in values {
+            input.key_input(key.clone(), true, false);
+            input.key_input(key.clone(), false, false);
+        }
+        let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        app.process_frame(frame, SIZE);
+    };
+    let ch = |value: &str| UiInputKey::Character(value.into());
+    keys(app, &[ch("g"), ch("x"), ch("2"), ch("."), ch("5")]);
+    assert_eq!(
+        app.editor_documents.scene_draft().unwrap().translation,
+        [3.5, 0., 0.]
+    );
+    assert_eq!(translation(app, fixture.first), [1., 0., 0.]);
+    assert_eq!(revision(app), author);
+    assert_eq!(app.project_controller.history_state_for_test(), history);
+
+    keys(app, &[UiInputKey::Enter]);
+    settle(app, None);
+    assert_eq!(translation(app, fixture.first), [3.5, 0., 0.]);
+    assert_eq!(revision(app), author + 1);
+    undo(app);
+    assert_eq!(translation(app, fixture.first), [1., 0., 0.]);
+
+    app.editor_documents
+        .prepare_gizmo_for_test(&app.declarative);
+    let author = revision(app);
+    let history = app.project_controller.history_state_for_test();
+    keys(app, &[ch("g"), ch("y"), ch("9")]);
+    assert_eq!(
+        app.editor_documents.scene_draft().unwrap().translation,
+        [1., 9., 0.]
+    );
+    keys(app, &[UiInputKey::Escape]);
+    settle(app, None);
+    assert!(app.editor_documents.scene_draft().is_none());
+    assert_eq!(translation(app, fixture.first), [1., 0., 0.]);
+    assert_eq!(revision(app), author);
+    assert_eq!(app.project_controller.history_state_for_test(), history);
 }
 
 fn focus_scene_duplicate_target(app: &mut CellEditor) {

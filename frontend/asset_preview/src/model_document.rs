@@ -14,7 +14,7 @@ use cell_3d::{
 use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
 use eui::{DeclarativeUi, UiAction, UiActionKind, UiActionValue, Widget, WidgetId, WidgetRef};
-use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
+use eui_components::{ImageViewport, ImageViewportAction, ViewportNavigationAction};
 use math::{Rect, Vec2};
 use render::three_d::StudioEnvironment;
 use std::sync::Arc;
@@ -100,7 +100,8 @@ impl ModelDocument {
     fn new_with_local_toolbar(local_toolbar: bool) -> (WidgetRef, Self) {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
-        viewport.set_alt("模型预览 · 拖动旋转 / 右键平移 / 滚轮缩放");
+        viewport.set_blender_navigation(true);
+        viewport.set_alt("模型预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
         let modes = Self::mode_control(DisplayMode::Material, false, |mode| mode.available(None));
         let mode_switch = modes.id();
@@ -428,26 +429,46 @@ impl ModelDocument {
                 .set_viewport_mode_by_key(ui, _controller, _asset, key)
                 .is_ok();
         }
-        if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
+        let drag = ImageViewportAction::from_ui(action, self.viewport);
+        let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
+        if drag.is_some() || navigation.is_some() {
             let size = ui
                 .runtime()
                 .scene()
                 .with_widget(self.viewport, |w| w.bounds().size())
                 .unwrap_or(Vec2::splat(1.));
-            #[cfg(feature = "pathtrace")]
-            let camera_intent = matches!(nav.intent(), ViewportIntent::Orbit(d) | ViewportIntent::Pan(d) | ViewportIntent::Zoom(d) if d != Vec2::ZERO);
-            let result = match nav.intent() {
-                ViewportIntent::Orbit(d) => self.preview.orbit.rotate(d),
-                ViewportIntent::Pan(d) => self.preview.orbit.pan(d, size),
-                ViewportIntent::Zoom(d) => self.preview.orbit.zoom(-d.y),
-                _ => Ok(()),
+            let result = match navigation {
+                Some(ViewportNavigationAction::FrameSelection) => {
+                    self.preview.request_fit(self.hierarchy.selected.clone());
+                    Ok(true)
+                }
+                Some(ViewportNavigationAction::FrameAll) => {
+                    self.preview.request_fit(None);
+                    Ok(true)
+                }
+                Some(
+                    ViewportNavigationAction::ViewMenu | ViewportNavigationAction::ToggleCamera,
+                ) => Ok(false),
+                Some(navigation) => crate::viewport_navigation::apply_navigation(
+                    &mut self.preview.orbit,
+                    size,
+                    navigation,
+                )
+                .map(|_| true),
+                None => crate::viewport_navigation::move_camera(
+                    &mut self.preview.orbit,
+                    size,
+                    drag.unwrap().intent(),
+                ),
             };
+            #[cfg(feature = "pathtrace")]
+            let camera_changed = result.as_ref().is_ok_and(|changed| *changed);
             if let Err(error) = result {
                 self.set_message(ui, error.to_string());
             }
             #[cfg(feature = "pathtrace")]
             {
-                if !camera_intent {
+                if !camera_changed {
                     return true;
                 }
                 // 普通光栅导航直接编码轨道相机，文档分派器有意跳过读取同步。

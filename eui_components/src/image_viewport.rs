@@ -1,18 +1,24 @@
 //! A focusable, captured-input surface over a host-owned image. No camera or resource ownership.
 
-use eui::WidgetExt;
 use cell_graphics::paint_image::ExternalImageId;
+use eui::WidgetExt;
 use eui::layout::MeasureInput;
-use eui::widgets::UiPropertyValue;
+use eui::widgets::{ContextMenu, UiPropertyValue};
 use eui::{
     EventContext, ExternalImage, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind,
     Renderer, SemanticsActionKind, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind,
-    UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+    UiEventPhase, UiFocusEventKind, UiInputKey, UiKey, UiModifiers, Widget, WidgetId,
+    WidgetInvalidation, WidgetSemantics,
 };
 use math::{Color32, Rect, Vec2};
 
+mod navigation;
+pub use navigation::{ViewportDirection, ViewportNavigationAction};
+
 const PRIMARY: &str = "image-viewport.primary-drag";
 const SECONDARY: &str = "image-viewport.secondary-drag";
+const ORBIT: &str = "image-viewport.orbit";
+const PAN: &str = "image-viewport.pan";
 const WHEEL: &str = "image-viewport.wheel";
 const ACTIVATE: &str = "image-viewport.activate";
 const ACTIVATE_TOGGLE: &str = "image-viewport.activate-toggle";
@@ -20,6 +26,7 @@ const ACTIVATE_ADD: &str = "image-viewport.activate-add";
 const GESTURE_HOVER: &str = "image-viewport.gesture.hover";
 const GESTURE_PRIMARY: &str = "image-viewport.gesture.primary";
 const GESTURE_SECONDARY: &str = "image-viewport.gesture.secondary";
+const GESTURE_MIDDLE: &str = "image-viewport.gesture.middle";
 const GESTURE_CANCEL: &str = "image-viewport.gesture.cancel";
 const CONTEXT: &str = "image-viewport.context";
 const DRAG_SLOP_SQUARED: f32 = 16.0;
@@ -42,6 +49,8 @@ pub enum ImageViewportSecondaryPolicy {
 pub enum ImageViewportAction {
     PrimaryDrag(Vec2),
     SecondaryDrag(Vec2),
+    Orbit(Vec2),
+    Pan(Vec2),
     Wheel(Vec2),
     Activate(Vec2),
     ActivateToggle(Vec2),
@@ -61,8 +70,8 @@ pub enum ViewportIntent {
 impl ImageViewportAction {
     pub fn intent(self) -> ViewportIntent {
         match self {
-            Self::PrimaryDrag(value) => ViewportIntent::Orbit(value),
-            Self::SecondaryDrag(value) => ViewportIntent::Pan(value),
+            Self::PrimaryDrag(value) | Self::Orbit(value) => ViewportIntent::Orbit(value),
+            Self::SecondaryDrag(value) | Self::Pan(value) => ViewportIntent::Pan(value),
             Self::Wheel(value) => ViewportIntent::Zoom(value),
             Self::Activate(value) | Self::ActivateToggle(value) | Self::ActivateAdd(value) => {
                 ViewportIntent::Activate(value)
@@ -103,6 +112,8 @@ impl ImageViewportAction {
         match (action.kind, key.as_str()) {
             (UiActionKind::Moved, PRIMARY) => Some(Self::PrimaryDrag(delta)),
             (UiActionKind::Moved, SECONDARY) => Some(Self::SecondaryDrag(delta)),
+            (UiActionKind::Moved, ORBIT) => Some(Self::Orbit(delta)),
+            (UiActionKind::Moved, PAN) => Some(Self::Pan(delta)),
             (UiActionKind::ValueChanged, WHEEL) => Some(Self::Wheel(delta)),
             (UiActionKind::Activated, ACTIVATE) => Some(Self::Activate(delta)),
             (UiActionKind::Activated, ACTIVATE_TOGGLE) => Some(Self::ActivateToggle(delta)),
@@ -115,6 +126,8 @@ impl ImageViewportAction {
         let (kind, key, value) = match self {
             Self::PrimaryDrag(value) => (UiActionKind::Moved, PRIMARY, value),
             Self::SecondaryDrag(value) => (UiActionKind::Moved, SECONDARY, value),
+            Self::Orbit(value) => (UiActionKind::Moved, ORBIT, value),
+            Self::Pan(value) => (UiActionKind::Moved, PAN, value),
             Self::Wheel(value) => (UiActionKind::ValueChanged, WHEEL, value),
             Self::Activate(value) => (UiActionKind::Activated, ACTIVATE, value),
             Self::ActivateToggle(value) => (UiActionKind::Activated, ACTIVATE_TOGGLE, value),
@@ -178,6 +191,7 @@ impl ImageViewportGestureAction {
         let button = match key.as_str() {
             GESTURE_PRIMARY => PointerButton::Primary,
             GESTURE_SECONDARY => PointerButton::Secondary,
+            GESTURE_MIDDLE => PointerButton::Middle,
             _ => return None,
         };
         match action.kind {
@@ -206,6 +220,7 @@ impl ImageViewportGestureAction {
         let key = match button {
             Some(PointerButton::Primary) => GESTURE_PRIMARY,
             Some(PointerButton::Secondary) => GESTURE_SECONDARY,
+            Some(PointerButton::Middle) => GESTURE_MIDDLE,
             None => GESTURE_HOVER,
         };
         UiAction::new(viewport, kind).with_value(UiActionValue::Property {
@@ -223,8 +238,38 @@ struct Press {
     last: Vec2,
     dragging: bool,
     emit_gestures: bool,
-    secondary_pan: bool,
+    navigation: Option<DragNavigation>,
+    immediate: bool,
     secondary_context: bool,
+}
+
+#[derive(Clone, Copy)]
+enum DragNavigation {
+    Orbit,
+    Pan,
+    Zoom,
+}
+
+impl DragNavigation {
+    fn with_modifiers(modifiers: UiModifiers) -> Self {
+        if modifiers.control || modifiers.command {
+            Self::Zoom
+        } else if modifiers.shift {
+            Self::Pan
+        } else {
+            Self::Orbit
+        }
+    }
+
+    fn action(self, delta: Vec2, legacy: bool) -> ImageViewportAction {
+        match self {
+            Self::Orbit if legacy => ImageViewportAction::PrimaryDrag(delta),
+            Self::Pan if legacy => ImageViewportAction::SecondaryDrag(delta),
+            Self::Orbit => ImageViewportAction::Orbit(delta),
+            Self::Pan => ImageViewportAction::Pan(delta),
+            Self::Zoom => ImageViewportAction::Wheel(Vec2::new(0., delta.y)),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -263,6 +308,11 @@ pub struct ImageViewport {
     image: ExternalImage,
     press: Option<Press>,
     emit_gestures: bool,
+    emit_transform_keys: bool,
+    blender_navigation: bool,
+    emulate_middle_button: bool,
+    navigation_menu: Option<ContextMenu>,
+    last_pointer: Option<Vec2>,
     secondary_policy: ImageViewportSecondaryPolicy,
     image_aspect_ratio: Option<f32>,
     image_fit_dirty: bool,
@@ -275,6 +325,11 @@ impl ImageViewport {
             image: ExternalImage::new(image_id),
             press: None,
             emit_gestures: false,
+            emit_transform_keys: false,
+            blender_navigation: false,
+            emulate_middle_button: false,
+            navigation_menu: None,
+            last_pointer: None,
             secondary_policy: ImageViewportSecondaryPolicy::Pan,
             image_aspect_ratio: None,
             image_fit_dirty: false,
@@ -344,6 +399,28 @@ impl ImageViewport {
         self.emit_gestures = emit;
     }
 
+    /// 启用中键导航、精确触控板手势与视口快捷键。当前捕获维持开始时的映射。
+    pub fn set_blender_navigation(&mut self, enabled: bool) {
+        self.blender_navigation = enabled;
+        if enabled {
+            let id = self.id();
+            self.navigation_menu
+                .get_or_insert_with(|| navigation::view_menu(id));
+        } else if let Some(menu) = &mut self.navigation_menu {
+            menu.set_visible(false);
+        }
+    }
+
+    /// 视口无物体变换能力时保持关闭。
+    pub fn set_emit_transform_keys(&mut self, enabled: bool) {
+        self.emit_transform_keys = enabled;
+    }
+
+    /// 在 Blender 导航模式下允许通过 Alt／Option 与主键组合模拟中键。
+    pub fn set_emulate_middle_button(&mut self, enabled: bool) {
+        self.emulate_middle_button = enabled;
+    }
+
     /// Applies to the next press. The current press retains its captured mode.
     pub fn set_secondary_policy(&mut self, policy: ImageViewportSecondaryPolicy) {
         self.secondary_policy = policy;
@@ -383,6 +460,31 @@ impl ImageViewport {
         let action = action.to_ui(self.id());
         ctx.emit_action_value(action.kind, action.value);
     }
+
+    fn emit_navigation(&self, ctx: &mut EventContext<'_>, action: ViewportNavigationAction) {
+        let action = action.to_ui(self.id());
+        ctx.emit_action_value(action.kind, action.value);
+        ctx.stop_propagation();
+    }
+
+    fn open_view_menu(&mut self, ctx: &mut EventContext<'_>) {
+        let bounds = self.bounds();
+        let anchor = self
+            .last_pointer
+            .unwrap_or(bounds.min + bounds.size() * 0.5);
+        if let Some(menu) = &mut self.navigation_menu
+            && menu.open_at(anchor, bounds)
+        {
+            ctx.request_layout();
+            ctx.stop_propagation();
+        }
+    }
+
+    fn emit_transform(&self, ctx: &mut EventContext<'_>, action: crate::ViewportTransformAction) {
+        let action = action.to_ui(self.id());
+        ctx.emit_action_value(action.kind, action.value);
+    }
+
     fn cancel(&mut self, ctx: &mut EventContext<'_>, always: bool) {
         let press = self.press.take();
         if press.map_or(self.emit_gestures, |press| press.emit_gestures) {
@@ -400,7 +502,11 @@ impl ImageViewport {
         };
         let distance = position - press.origin;
         let was_dragging = press.dragging;
-        press.dragging |= distance.length_squared() >= DRAG_SLOP_SQUARED;
+        press.dragging |= if press.immediate {
+            distance != Vec2::ZERO
+        } else {
+            distance.length_squared() >= DRAG_SLOP_SQUARED
+        };
         let delta = position
             - if was_dragging {
                 press.last
@@ -408,19 +514,35 @@ impl ImageViewport {
                 press.origin
             };
         press.last = position;
-        let action = if press.dragging && delta != Vec2::ZERO {
-            Some(match press.button {
-                PointerButton::Primary => ImageViewportAction::PrimaryDrag(delta),
-                PointerButton::Secondary if press.secondary_pan => {
-                    ImageViewportAction::SecondaryDrag(delta)
-                }
-                PointerButton::Secondary => return,
-            })
-        } else {
-            None
-        };
-        if let Some(action) = action {
+        if press.dragging
+            && delta != Vec2::ZERO
+            && let Some(mode) = press.navigation
+        {
+            let action = mode.action(delta, !press.immediate);
             self.emit(ctx, action);
+        }
+    }
+
+    fn navigation_press(
+        &self,
+        button: PointerButton,
+        modifiers: UiModifiers,
+    ) -> Option<DragNavigation> {
+        if self.blender_navigation {
+            let emulated =
+                self.emulate_middle_button && button == PointerButton::Primary && modifiers.alt;
+            return (button == PointerButton::Middle || emulated)
+                .then(|| DragNavigation::with_modifiers(modifiers));
+        }
+        match button {
+            PointerButton::Primary => Some(DragNavigation::Orbit),
+            PointerButton::Secondary
+                if self.secondary_policy == ImageViewportSecondaryPolicy::Pan
+                    || modifiers.shift =>
+            {
+                Some(DragNavigation::Pan)
+            }
+            _ => None,
         }
     }
 }
@@ -443,6 +565,16 @@ impl Widget for ImageViewport {
     }
     fn bounds(&self) -> Rect {
         self.image.bounds()
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(menu) = &self.navigation_menu {
+            visitor(menu);
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(menu) = &mut self.navigation_menu {
+            visitor(menu);
+        }
     }
     fn render(&self, renderer: &mut Renderer) {
         if self.image_aspect_ratio.is_some() {
@@ -481,6 +613,9 @@ impl Widget for ImageViewport {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
+        if self.emit_transform_keys {
+            crate::viewport_transform_input::emit_transform_key(event, ctx, self.id());
+        }
         match &event.kind {
             UiEventKind::Pointer(pointer) => {
                 if pointer.kind == PointerEventKind::Cancel {
@@ -492,6 +627,9 @@ impl Widget for ImageViewport {
                     return;
                 }
                 let local = pointer.position - self.bounds().min;
+                self.last_pointer = (pointer.kind != PointerEventKind::Leave
+                    && rect_contains(self.bounds(), pointer.position))
+                .then_some(pointer.position);
                 if (self.emit_gestures || self.press.is_some_and(|press| press.emit_gestures))
                     && !finite(local)
                 {
@@ -501,41 +639,47 @@ impl Widget for ImageViewport {
                 match pointer.kind {
                     PointerEventKind::Down if self.press.is_some() => ctx.stop_propagation(),
                     PointerEventKind::Down if rect_contains(self.bounds(), pointer.position) => {
-                        if self.press.is_none() {
-                            self.press = Some(Press {
-                                selection: if pointer.modifiers.control || pointer.modifiers.command
-                                {
-                                    ActivationSelection::Toggle
-                                } else if pointer.modifiers.shift {
-                                    ActivationSelection::Add
-                                } else {
-                                    ActivationSelection::Replace
-                                },
-                                button: pointer.button,
-                                origin: pointer.position,
-                                last: pointer.position,
-                                dragging: false,
-                                emit_gestures: self.emit_gestures,
-                                secondary_pan: pointer.button == PointerButton::Secondary
-                                    && (self.secondary_policy == ImageViewportSecondaryPolicy::Pan
-                                        || pointer.modifiers.shift),
-                                secondary_context: pointer.button == PointerButton::Secondary
-                                    && self.secondary_policy
-                                        == ImageViewportSecondaryPolicy::ContextMenuShiftPan
-                                    && !pointer.modifiers.shift,
-                            });
-                            if self.emit_gestures {
-                                self.emit_gesture(
-                                    ctx,
-                                    ImageViewportGestureAction::Begin {
-                                        button: pointer.button,
-                                        position: local,
-                                    },
-                                );
-                            }
-                            ctx.capture_pointer();
-                            ctx.request_focus();
+                        let navigation = self.navigation_press(pointer.button, pointer.modifiers);
+                        let blender_drag = self.blender_navigation && navigation.is_some();
+                        if pointer.button == PointerButton::Middle && !blender_drag {
+                            return;
                         }
+                        let emit_gestures = self.emit_gestures && !blender_drag;
+                        self.press = Some(Press {
+                            selection: if pointer.modifiers.control || pointer.modifiers.command {
+                                ActivationSelection::Toggle
+                            } else if pointer.modifiers.shift {
+                                ActivationSelection::Add
+                            } else {
+                                ActivationSelection::Replace
+                            },
+                            button: pointer.button,
+                            origin: pointer.position,
+                            last: pointer.position,
+                            dragging: false,
+                            emit_gestures,
+                            navigation,
+                            immediate: blender_drag,
+                            secondary_context: pointer.button == PointerButton::Secondary
+                                && (self.blender_navigation
+                                    || self.secondary_policy
+                                        == ImageViewportSecondaryPolicy::ContextMenuShiftPan
+                                        && !pointer.modifiers.shift),
+                        });
+                        if emit_gestures {
+                            self.emit_gesture(
+                                ctx,
+                                ImageViewportGestureAction::Begin {
+                                    button: pointer.button,
+                                    position: local,
+                                },
+                            );
+                        }
+                        if self.emit_transform_keys && pointer.button == PointerButton::Secondary {
+                            self.emit_transform(ctx, crate::ViewportTransformAction::Cancel);
+                        }
+                        ctx.capture_pointer();
+                        ctx.request_focus();
                         ctx.stop_propagation();
                     }
                     PointerEventKind::Move if self.press.is_some() => {
@@ -561,6 +705,21 @@ impl Widget for ImageViewport {
                         self.motion(ctx, pointer.position);
                         let press = self.press.take().unwrap();
                         ctx.release_pointer();
+                        if self.emit_transform_keys
+                            && press.button == PointerButton::Primary
+                            && !press.immediate
+                        {
+                            if press.emit_gestures {
+                                self.emit_gesture(
+                                    ctx,
+                                    ImageViewportGestureAction::Update {
+                                        button: press.button,
+                                        position: local,
+                                    },
+                                );
+                            }
+                            self.emit_transform(ctx, crate::ViewportTransformAction::Confirm);
+                        }
                         if press.emit_gestures {
                             self.emit_gesture(
                                 ctx,
@@ -571,6 +730,7 @@ impl Widget for ImageViewport {
                             );
                         }
                         if press.button == PointerButton::Primary
+                            && !press.immediate
                             && !press.dragging
                             && rect_contains(self.bounds(), pointer.position)
                         {
@@ -608,8 +768,70 @@ impl Widget for ImageViewport {
                 }
                 ctx.stop_propagation();
             }
+            UiEventKind::TouchpadScroll {
+                position,
+                delta,
+                modifiers,
+            } if self.blender_navigation && rect_contains(self.bounds(), *position) => {
+                if self.press.is_none() && finite(*delta) && *delta != Vec2::ZERO {
+                    self.emit(
+                        ctx,
+                        DragNavigation::with_modifiers(*modifiers).action(*delta, false),
+                    );
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::Zoom { position, factor }
+                if self.blender_navigation
+                    && rect_contains(self.bounds(), *position)
+                    && factor.is_finite()
+                    && *factor > 0. =>
+            {
+                // OrbitCamera 把逻辑像素变换为对数缩放，保持捏合的方向一致。
+                self.emit(
+                    ctx,
+                    ImageViewportAction::Wheel(Vec2::new(0., -factor.ln() as f32 * 100.)),
+                );
+                ctx.stop_propagation();
+            }
+            UiEventKind::Keypad {
+                key,
+                modifiers,
+                repeat,
+            } if self.blender_navigation && self.press.is_none() && ctx.is_focused() => {
+                if let Some(action) =
+                    ViewportNavigationAction::from_keypad(*key, *modifiers, *repeat)
+                {
+                    self.emit_navigation(ctx, action);
+                }
+            }
+            UiEventKind::KeyState {
+                key: UiInputKey::Character(key),
+                pressed: true,
+                repeat: false,
+                modifiers:
+                    UiModifiers {
+                        control: false,
+                        shift: false,
+                        alt: false,
+                        command: false,
+                    },
+            } if self.blender_navigation
+                && self.press.is_none()
+                && ctx.is_focused()
+                && key == "`" =>
+            {
+                self.open_view_menu(ctx);
+            }
             UiEventKind::Key(key) if ctx.is_focused() => match key.key {
                 UiKey::Escape => self.cancel(ctx, true),
+                UiKey::Home
+                    if self.blender_navigation
+                        && self.press.is_none()
+                        && key.modifiers == UiModifiers::default() =>
+                {
+                    self.emit_navigation(ctx, ViewportNavigationAction::FrameAll);
+                }
                 UiKey::Enter | UiKey::Space => {
                     if self.press.is_none() && key.repeat_count <= 1 {
                         self.emit(
@@ -636,6 +858,7 @@ impl Widget for ImageViewport {
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
             focus_policy: FocusPolicy::Strong,
+            accepts_middle_pointer: self.blender_navigation,
             layout_support: self.image.layout_support(),
             ..eui::WidgetPolicy::DEFAULT
         }
@@ -659,10 +882,12 @@ impl eui::BoundedSemanticsWidget for ImageViewport {
         // EUI has no Image role. A generic interactive surface avoids misrepresenting it as a button.
         WidgetSemantics {
             label: (!self.alt().is_empty()).then(|| self.alt().to_owned()),
-            description: Some(
+            description: Some(if self.blender_navigation {
+                "3D 视口。中键环绕，Shift 与中键平移，滚轮缩放，反引号打开视角菜单。".into()
+            } else {
                 "Image viewport. Drag to interact; Enter or Space to activate; Escape to cancel."
-                    .into(),
-            ),
+                    .into()
+            }),
             actions: vec![SemanticsActionKind::Focus, SemanticsActionKind::Activate],
             ..Default::default()
         }
@@ -770,6 +995,176 @@ mod tests {
         assert!(semantics.children.is_empty());
         assert_eq!(semantics.semantics.label.as_deref(), Some("Preview"));
         (scene, id)
+    }
+
+    #[test]
+    fn blender_navigation_captures_middle_and_keeps_primary_and_secondary_for_editing() {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        viewport.set_blender_navigation(true);
+        viewport.set_emit_gestures(true);
+        let id = viewport.id();
+        let mut runtime = eui::UiRuntime::new(UiScene::new(viewport));
+        let mut input = input::UiInputCollector::default();
+        let start = Vec2::new(20., 20.);
+        let delta = Vec2::new(2., 3.);
+        for (modifiers, expected) in [
+            (UiModifiers::default(), ImageViewportAction::Orbit(delta)),
+            (
+                UiModifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                ImageViewportAction::Pan(delta),
+            ),
+            (
+                UiModifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                ImageViewportAction::Wheel(Vec2::new(0., 3.)),
+            ),
+        ] {
+            input.pointer_moved(start);
+            input.modifiers_input(modifiers);
+            input.middle_button(true);
+            input.modifiers_input(UiModifiers::default());
+            input.pointer_moved(start + delta);
+            input.middle_button(false);
+            let frame = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0));
+            assert_eq!(
+                frame
+                    .actions
+                    .iter()
+                    .filter_map(|action| ImageViewportAction::from_ui(action, id))
+                    .collect::<Vec<_>>(),
+                [expected]
+            );
+            assert!(
+                frame
+                    .actions
+                    .iter()
+                    .filter_map(|action| ImageViewportGestureAction::from_ui(action, id))
+                    .all(|gesture| matches!(gesture, ImageViewportGestureAction::Hover(_)))
+            );
+        }
+        input.pointer_moved(start);
+        input.primary_pressed();
+        input.pointer_moved(start + Vec2::new(20., 0.));
+        input.primary_released();
+        input.secondary_pressed();
+        input.pointer_moved(start);
+        input.secondary_released();
+        let frame = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0));
+        assert!(
+            frame
+                .actions
+                .iter()
+                .all(|action| ImageViewportAction::from_ui(action, id).is_none())
+        );
+        assert!(frame.actions.iter().any(|action| matches!(
+            ImageViewportGestureAction::from_ui(action, id),
+            Some(ImageViewportGestureAction::End {
+                button: PointerButton::Primary,
+                ..
+            })
+        )));
+        assert_eq!(runtime.scene().focused_widget(), Some(id));
+    }
+
+    #[test]
+    fn blender_trackpad_and_wheel_route_once_with_each_modifier() {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        viewport.set_blender_navigation(true);
+        let id = viewport.id();
+        let mut runtime = eui::UiRuntime::new(UiScene::new(viewport));
+        let mut input = input::UiInputCollector::default();
+        let delta = Vec2::new(20., 30.);
+        input.pointer_moved(Vec2::new(40., 40.));
+        input.touchpad_scroll(delta);
+        input.modifiers_input(UiModifiers {
+            shift: true,
+            ..Default::default()
+        });
+        input.touchpad_scroll(delta);
+        input.modifiers_input(UiModifiers {
+            command: true,
+            ..Default::default()
+        });
+        input.touchpad_scroll(delta);
+        input.modifiers_input(UiModifiers::default());
+        input.scroll(delta);
+        let frame = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0));
+        assert!(frame.wheel_consumed);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|action| ImageViewportAction::from_ui(action, id)
+                    .map(ImageViewportAction::intent))
+                .collect::<Vec<_>>(),
+            [
+                ViewportIntent::Orbit(delta),
+                ViewportIntent::Pan(delta),
+                ViewportIntent::Zoom(Vec2::new(0., 30.)),
+                ViewportIntent::Zoom(delta)
+            ],
+        );
+        assert_eq!(runtime.scene().focused_widget(), None);
+    }
+
+    #[test]
+    fn blender_focused_view_has_keypad_and_keyboard_menu_navigation() {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        viewport.set_blender_navigation(true);
+        let id = viewport.id();
+        let size = Vec2::new(420., 360.);
+        let mut runtime = eui::UiRuntime::new(UiScene::new(viewport));
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(Vec2::new(30., 30.));
+        input.middle_button(true);
+        input.middle_button(false);
+        input.key_input(UiInputKey::Home, true, false);
+        let frame = runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.0));
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| ViewportNavigationAction::from_ui(action, id)
+                    == Some(ViewportNavigationAction::FrameAll))
+        );
+        let frame = runtime.scene_mut().update_with_event(
+            size,
+            UiInput::default(),
+            UiEventKind::Keypad {
+                key: eui::UiKeypadKey::Digit(1),
+                modifiers: UiModifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            },
+        );
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| ViewportNavigationAction::from_ui(action, id)
+                    == Some(ViewportNavigationAction::LookFrom(ViewportDirection::Back)))
+        );
+        input.key_input(UiInputKey::Character("`".into()), true, false);
+        input.key_input(UiInputKey::ArrowDown, true, false);
+        input.key_input(UiInputKey::Enter, true, false);
+        let frame = runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.0));
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| ViewportNavigationAction::from_ui(action, id)
+                    == Some(ViewportNavigationAction::FrameSelection)),
+            "{:?}",
+            frame.actions
+        );
+        assert_eq!(runtime.scene().focused_widget(), Some(id));
     }
 
     fn gesture_scene() -> (UiScene, WidgetId) {

@@ -542,6 +542,7 @@ impl UiScene {
                     || input.pointer_pressed
                     || input.secondary_pointer_pressed
                     || input.secondary_pointer_released
+                    || input.middle_pointer.is_some()
                     || pointer.released
                     || previous_hover_path != hover_path
                 {
@@ -630,6 +631,7 @@ impl UiScene {
                     && !pointer.released
                     && !input.secondary_pointer_pressed
                     && !input.secondary_pointer_released
+                    && input.middle_pointer.is_none()
                 {
                     let path = self
                         .pointer_router.capture
@@ -661,60 +663,85 @@ impl UiScene {
                         self.pointer_router.capture = pointer_capture_path(&path, request);
                     }
                 }
-                if input.secondary_pointer_pressed {
-                    // 旧拥有者清理状态后才移交手势。
-                    if self.pointer_router.capture_button != PointerButton::Secondary
-                        && let Some(path) = self.pointer_router.capture.take()
-                    {
-                        let button = self.pointer_router.capture_button;
+                for (button, mut down, mut up) in [
+                    (
+                        PointerButton::Secondary,
+                        input.secondary_pointer_pressed,
+                        input.secondary_pointer_released,
+                    ),
+                    (
+                        PointerButton::Middle,
+                        input.middle_pointer == Some(true),
+                        input.middle_pointer == Some(false),
+                    ),
+                ] {
+                    if button == PointerButton::Middle {
+                        down = down
+                            && hover_path.last().is_some_and(|&target| {
+                                self.with_widget(target, |widget| {
+                                    widget.widget_policy().accepts_middle_pointer
+                                })
+                                .unwrap_or(false)
+                            });
+                        up = up
+                            && self.pointer_router.capture.is_some()
+                            && self.pointer_router.capture_button == button;
+                    }
+                    if down {
+                        // 旧拥有者清理状态后才移交手势。
+                        if self.pointer_router.capture_button != button
+                            && let Some(path) = self.pointer_router.capture.take()
+                        {
+                            let old_button = self.pointer_router.capture_button;
+                            dispatch_pointer_event_on_path(
+                                self.root_mut_for_input(),
+                                pointer,
+                                old_button,
+                                PointerEventKind::Cancel,
+                                &path,
+                                input.modifiers,
+                                &mut frame,
+                                &mut scratch,
+                            );
+                            scratch.pointer_capture_request = None;
+                        }
                         dispatch_pointer_event_on_path(
                             self.root_mut_for_input(),
                             pointer,
                             button,
-                            PointerEventKind::Cancel,
+                            PointerEventKind::Down,
+                            &hover_path,
+                            input.modifiers,
+                            &mut frame,
+                            &mut scratch,
+                        );
+                        self.pointer_router.capture = scratch
+                            .pointer_capture_request
+                            .take()
+                            .and_then(|request| pointer_capture_path(&hover_path, request));
+                        self.pointer_router.capture_button = button;
+                    }
+                    if up
+                        && (self.pointer_router.capture.is_none()
+                            || self.pointer_router.capture_button == button)
+                    {
+                        let path = self
+                            .pointer_router.capture
+                            .take()
+                            .unwrap_or_else(|| hover_path.clone());
+                        dispatch_pointer_event_on_path(
+                            self.root_mut_for_input(),
+                            pointer,
+                            button,
+                            PointerEventKind::Up,
                             &path,
                             input.modifiers,
                             &mut frame,
                             &mut scratch,
                         );
                         scratch.pointer_capture_request = None;
+                        self.pointer_router.capture = None;
                     }
-                    dispatch_pointer_event_on_path(
-                        self.root_mut_for_input(),
-                        pointer,
-                        PointerButton::Secondary,
-                        PointerEventKind::Down,
-                        &hover_path,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                    self.pointer_router.capture = match scratch.pointer_capture_request.take() {
-                        Some(request) => pointer_capture_path(&hover_path, request),
-                        None => None,
-                    };
-                    self.pointer_router.capture_button = PointerButton::Secondary;
-                }
-                if input.secondary_pointer_released
-                    && (self.pointer_router.capture.is_none()
-                        || self.pointer_router.capture_button == PointerButton::Secondary)
-                {
-                    let path = self
-                        .pointer_router.capture
-                        .take()
-                        .unwrap_or_else(|| hover_path.clone());
-                    dispatch_pointer_event_on_path(
-                        self.root_mut_for_input(),
-                        pointer,
-                        PointerButton::Secondary,
-                        PointerEventKind::Up,
-                        &path,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                    scratch.pointer_capture_request = None;
-                    self.pointer_router.capture = None;
                 }
                 self.pointer_router.last_position = Some(pointer.position);
             } else {
@@ -775,26 +802,45 @@ impl UiScene {
                         scratch.blocking_overlay_path.clone()
                     };
                     if let Some(&target) = path.last() {
-                        let event = UiEvent {
-                            kind: UiEventKind::Wheel(UiWheelEvent {
-                                position,
-                                delta: input.scroll_delta,
-                            }),
-                            target,
-                        };
-                        let stopped = dispatch_event_along_path(
-                            self.root_mut_for_input(),
-                            &path,
-                            &event,
-                            &mut frame,
-                            &mut scratch,
-                        );
-                        frame.wheel_consumed |= stopped
-                            || scroll_along_path(
+                        let touchpad_consumed = input.touchpad_scroll
+                            && dispatch_event_along_path(
                                 self.root_mut_for_input(),
                                 &path,
-                                input.scroll_delta,
+                                &UiEvent {
+                                    kind: UiEventKind::TouchpadScroll {
+                                        position,
+                                        delta: input.scroll_delta,
+                                        modifiers: input.modifiers,
+                                    },
+                                    target,
+                                },
+                                &mut frame,
+                                &mut scratch,
                             );
+                        if touchpad_consumed {
+                            frame.wheel_consumed = true;
+                        } else {
+                            let event = UiEvent {
+                                kind: UiEventKind::Wheel(UiWheelEvent {
+                                    position,
+                                    delta: input.scroll_delta,
+                                }),
+                                target,
+                            };
+                            let stopped = dispatch_event_along_path(
+                                self.root_mut_for_input(),
+                                &path,
+                                &event,
+                                &mut frame,
+                                &mut scratch,
+                            );
+                            frame.wheel_consumed |= stopped
+                                || scroll_along_path(
+                                    self.root_mut_for_input(),
+                                    &path,
+                                    input.scroll_delta,
+                                );
+                        }
                     }
                 }
             }
@@ -1254,6 +1300,7 @@ pub(super) fn input_is_idle(
     if input.pointer_pressed
         || input.secondary_pointer_pressed
         || input.secondary_pointer_released
+        || input.middle_pointer.is_some()
         || input.activate
         || input.cancel
         || input.text_edit.is_some()

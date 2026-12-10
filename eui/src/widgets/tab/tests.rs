@@ -192,7 +192,7 @@ mod tests {
         tabs.layout(Vec2::ZERO, Vec2::new(320.0, 240.0));
         let second = tabs.layouts[1].bounds;
         tabs.update_interaction(EventState {
-            pointer: Some(super::super::widget::PointerState {
+            pointer: Some(crate::PointerState {
                 position: (second.min + second.max) * 0.5,
                 pressed: true,
                 released: false,
@@ -201,7 +201,7 @@ mod tests {
         });
         let update = tabs.apply_event_state_impl(
             EventState {
-                pointer: Some(super::super::widget::PointerState {
+                pointer: Some(crate::PointerState {
                     position: (second.min + second.max) * 0.5,
                     pressed: false,
                     released: true,
@@ -326,7 +326,7 @@ mod tests {
                     .downcast_mut::<TabView>()
                     .unwrap()
                     .update_interaction(EventState {
-                        pointer: Some(super::super::widget::PointerState {
+                        pointer: Some(crate::PointerState {
                             position,
                             pressed,
                             released,
@@ -347,7 +347,7 @@ mod tests {
             let tabs = widget.as_any_mut().downcast_mut::<TabView>().unwrap();
             assert_eq!(
                 tabs.update_interaction(EventState {
-                    pointer: Some(super::super::widget::PointerState {
+                    pointer: Some(crate::PointerState {
                         position: positions[1],
                         pressed: false,
                         released: true
@@ -390,7 +390,7 @@ mod tests {
         let close = tabs.layouts[0].close_rect.unwrap();
 
         tabs.update_interaction(EventState {
-            pointer: Some(super::super::widget::PointerState {
+            pointer: Some(crate::PointerState {
                 position: (close.min + close.max) * 0.5,
                 pressed: false,
                 released: false,

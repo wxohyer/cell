@@ -212,8 +212,10 @@ impl Widget for Popconfirm {
                 ctx.stop_propagation();
             }
             UiEventKind::Key(_)
+            | UiEventKind::Keypad { .. }
             | UiEventKind::FocusNavigation(_)
             | UiEventKind::Wheel(_)
+            | UiEventKind::TouchpadScroll { .. }
             | UiEventKind::Text(_)
             | UiEventKind::Ime(_)
             | UiEventKind::Focus(_)

@@ -301,6 +301,8 @@ impl SceneViewParts {
         factories
             .register_composite_descriptor(viewport_descriptor, move |_, _, _| {
                 let mut viewport = ImageViewport::new(image);
+                viewport.set_blender_navigation(true);
+                viewport.set_emit_transform_keys(true);
                 viewport.set_emit_gestures(true);
                 viewport.set_secondary_policy(
                     eui_components::ImageViewportSecondaryPolicy::ContextMenuShiftPan,

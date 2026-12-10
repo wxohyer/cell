@@ -26,6 +26,7 @@ mod theme;
 mod view_grid;
 mod view_navigation;
 mod viewport_tools;
+mod viewport_transform_input;
 mod workbench;
 mod workbench_bar;
 
@@ -47,9 +48,12 @@ pub use floating_tool_panel::{
 };
 pub use image_viewport::{
     ImageViewport, ImageViewportAction, ImageViewportGestureAction, ImageViewportSecondaryPolicy,
-    ViewportGuide, ViewportIntent,
+    ViewportDirection, ViewportGuide, ViewportIntent, ViewportNavigationAction,
 };
 pub use inspector_alignment::{AlignmentAxis, AlignmentChoice, AlignmentStripWidget};
+pub use viewport_transform_input::{
+    ViewportTransformAction, ViewportTransformAxis, ViewportTransformKind,
+};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserAssetTemplate, ProjectBrowserDropTarget,

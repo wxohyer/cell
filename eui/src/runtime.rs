@@ -340,6 +340,7 @@ impl UiRuntime {
                                 | UiInputEventKind::PointerMove
                                 | UiInputEventKind::PointerLeave
                                 | UiInputEventKind::Wheel(_)
+                                | UiInputEventKind::TouchpadScroll(_)
                                 | UiInputEventKind::Pinch(_)
                                 | UiInputEventKind::Gesture { .. }
                         ))
@@ -489,7 +490,13 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
     };
     let mut focus = None;
     let mut semantic = Vec::new();
+    let keypad = event
+        .key_binding
+        .as_ref()
+        .filter(|binding| binding.pressed && !binding.cancelled)
+        .and_then(|binding| Some((binding.stroke?.keypad_key()?, binding.repeat)));
     match &event.kind {
+        UiInputEventKind::KeyBindingOnly if keypad.is_some() => {}
         UiInputEventKind::KeyBindingOnly | UiInputEventKind::Gesture { .. } => return None,
         UiInputEventKind::PointerMove => {}
         UiInputEventKind::PointerLeave => input.pointer = None,
@@ -502,9 +509,13 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             }
             (UiPointerButton::Secondary, true) => input.secondary_pointer_pressed = true,
             (UiPointerButton::Secondary, false) => input.secondary_pointer_released = true,
-            (UiPointerButton::Middle, _) => return None,
+            (UiPointerButton::Middle, pressed) => input.middle_pointer = Some(*pressed),
         },
         UiInputEventKind::Wheel(delta) => input.scroll_delta = *delta,
+        UiInputEventKind::TouchpadScroll(delta) => {
+            input.touchpad_scroll = true;
+            input.scroll_delta = *delta;
+        }
         UiInputEventKind::Pinch(delta) => {
             if delta.is_finite()
                 && let Some(position) = event.pointer_position
@@ -592,17 +603,21 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
         }
         UiInputEventKind::Command { command, text } => {
             let command = match command {
-                UiInputCommand::SelectAll => UiCommand::SelectAll,
-                UiInputCommand::Copy => UiCommand::Copy,
-                UiInputCommand::Cut => UiCommand::Cut,
-                UiInputCommand::Paste => UiCommand::Paste,
+                UiInputCommand::SelectAll => Some(UiCommand::SelectAll),
+                UiInputCommand::Copy => Some(UiCommand::Copy),
+                UiInputCommand::Cut => Some(UiCommand::Cut),
+                UiInputCommand::Paste => Some(UiCommand::Paste),
                 // 应用命令留在 InputFrame 中，禁止重复分发。
-                _ => return None,
+                _ => None,
             };
-            semantic.push(UiEventKind::Command(UiCommandEvent {
-                command,
-                text: text.clone(),
-            }));
+            if let Some(command) = command {
+                semantic.push(UiEventKind::Command(UiCommandEvent {
+                    command,
+                    text: text.clone(),
+                }));
+            } else if keypad.is_none() {
+                return None;
+            }
         }
         UiInputEventKind::Key {
             key,
@@ -618,6 +633,13 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 modifiers: event.modifiers,
             });
         }
+    }
+    if let Some((key, repeat)) = keypad {
+        semantic.push(UiEventKind::Keypad {
+            key,
+            modifiers: event.modifiers,
+            repeat,
+        });
     }
     Some(UiInputTransaction {
         pointer_move: matches!(event.kind, UiInputEventKind::PointerMove),

@@ -937,6 +937,50 @@ impl ParticleInspector {
         self.draft.as_ref()
     }
 
+    pub fn spatial_edit_source(
+        &self,
+    ) -> Option<(EffectAuthorVersion, EffectViewLease, &EffectAsset)> {
+        if !self.preview_authorized || !self.is_writable() || self.has_unconfirmed_draft() {
+            return None;
+        }
+        let baseline = self.baseline.as_ref()?;
+        Some((baseline.version, baseline.lease, &baseline.definition))
+    }
+
+    pub fn submit_spatial_edit(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        version: EffectAuthorVersion,
+        lease: EffectViewLease,
+        definition: &EffectAsset,
+    ) -> Result<Option<EffectAuthorDecision>, String> {
+        let (current_version, current_lease, baseline) = self
+            .spatial_edit_source()
+            .ok_or("粒子变换的作者会话已失效")?;
+        if current_version != version || current_lease != lease {
+            return Err("粒子变换的作者版本已变化".into());
+        }
+        if definition == baseline {
+            return Ok(None);
+        }
+        definition
+            .validate_committed()
+            .map_err(|error| error.to_string())?;
+        let original_hash = self.baseline.as_ref().unwrap().hash;
+        // 视口确认直接进入正式命令，属性草稿及其局部撤销栈不参与。
+        self.submitted = true;
+        self.message = Some("正在确认粒子变换…".into());
+        self.refresh(ui);
+        Ok(Some(EffectAuthorDecision::Apply(Box::new(
+            EffectApplyRequest {
+                version,
+                lease,
+                original_hash,
+                definition: definition.clone(),
+            },
+        ))))
+    }
+
     pub fn retire(&mut self, ui: &mut DeclarativeUi) {
         self.preview_authorized = false;
         self.baseline = None;

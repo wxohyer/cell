@@ -693,10 +693,25 @@ mod tests {
         };
 
         manager.handle_window_event(&event);
-        assert_eq!(
-            manager.next_frame().ui().scroll_delta(),
-            Vec2::new(-6.0, 4.0)
-        );
+        let frame = manager.next_frame();
+        let delta = Vec2::new(-6.0, 4.0);
+        assert_eq!(frame.ui().scroll_delta(), delta);
+        let expected = if cfg!(target_os = "macos") {
+            crate::UiInputEventKind::TouchpadScroll(delta)
+        } else {
+            crate::UiInputEventKind::Wheel(delta)
+        };
+        let scrolls: Vec<_> = frame
+            .ui()
+            .events()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                kind @ (crate::UiInputEventKind::Wheel(_)
+                | crate::UiInputEventKind::TouchpadScroll(_)) => Some(kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(scrolls, [&expected]);
         assert_eq!(manager.next_frame().ui().scroll_delta(), Vec2::ZERO);
     }
 

@@ -25,9 +25,11 @@ impl Geometry {
         }
         let projection = Projection::new(camera, size)?;
         let pivot = sub(parent.transform_point(original.translation), camera.origin);
-        let (pixel, depth) = projection.project(pivot).ok_or("实体原点在可用视锥外")?;
+        // 手柄的绘制和命中仍使用真实枢轴，键盘变换不要求它位于视锥内。
+        let (pixel, depth) = projection.project(pivot).unwrap_or((size * 0.5, 0.5));
+        let reference = projection.unproject(pixel, depth)?;
         let step = projection.unproject(Vec2::new(pixel.x, pixel.y + AXIS_PIXELS as f32), depth)?;
-        let length = norm(sub(step, pivot));
+        let length = norm(sub(step, reference));
         if !length.is_finite() || length <= 1e-12 {
             return Err("视口尺度不可解".into());
         }

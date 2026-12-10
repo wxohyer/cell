@@ -29,6 +29,7 @@ pub mod scene_ui;
 pub use scene_view::scene_camera::resolve_source_main_camera;
 pub use scene_view::{
     parametric_gizmo, scene_camera, scene_effects, scene_gizmo, scene_interaction, scene_preview,
+    scene_transform,
 };
 
 /// 挂载到共用 Workbench 的声明式 Scene 属性面板。

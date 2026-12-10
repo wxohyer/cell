@@ -89,6 +89,7 @@ impl TrialPointerClick {
             K::PointerLeave
             | K::WindowFocus(false)
             | K::Wheel(_)
+            | K::TouchpadScroll(_)
             | K::Pinch(_)
             | K::Key {
                 key: input::UiInputKey::Escape,
@@ -162,7 +163,7 @@ impl ApplicationRunSurface {
         if graph.is_none()
             && matches!(
                 event.kind,
-                K::PointerMove | K::PointerLeave | K::Wheel(_) | K::Pinch(_)
+                K::PointerMove | K::PointerLeave | K::Wheel(_) | K::TouchpadScroll(_) | K::Pinch(_)
             )
         {
             return Ok(false);

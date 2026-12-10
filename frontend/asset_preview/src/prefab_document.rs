@@ -4,12 +4,16 @@ use std::sync::Arc;
 use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
 use eui::{DeclarativeUi, UiAction, UiActionKind, Widget, WidgetId, WidgetRef};
-use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
+use eui_components::{ImageViewport, ImageViewportAction, ViewportNavigationAction};
 use math::{Rect, Vec2};
 use scene_editor::SceneResourceSnapshot;
 use scene_view::scene_preview::ScenePreview;
 
-use crate::{model_data::ModelPreviewData, project_port::PreviewProjectPort};
+use crate::{
+    model_data::ModelPreviewData,
+    project_port::PreviewProjectPort,
+    viewport_navigation::{apply_navigation, move_camera},
+};
 
 /// 使用共享 ScenePreview 展示冻结 Prefab 的只读文档及工具栏。
 pub struct PrefabDocument {
@@ -28,7 +32,8 @@ impl PrefabDocument {
     pub fn new() -> (WidgetRef, Self) {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
-        viewport.set_alt("预构建预览 · 拖动旋转，滚轮缩放");
+        viewport.set_blender_navigation(true);
+        viewport.set_alt("预制件预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
         let mut row = eui::WrapBox::new();
         row.set_padding(Vec2::new(6., 4.));
@@ -134,17 +139,25 @@ impl PrefabDocument {
         if !self.active {
             return false;
         }
-        if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
+        let drag = ImageViewportAction::from_ui(action, self.viewport);
+        let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
+        if drag.is_some() || navigation.is_some() {
             let size = ui
                 .runtime()
                 .scene()
                 .with_widget(self.viewport, |w| w.bounds().size())
                 .unwrap_or(Vec2::splat(1.));
-            let result = match nav.intent() {
-                ViewportIntent::Orbit(delta) => self.preview.orbit.rotate(delta),
-                ViewportIntent::Pan(delta) => self.preview.orbit.pan(delta, size),
-                ViewportIntent::Zoom(delta) => self.preview.orbit.zoom(delta.y),
-                _ => Ok(()),
+            let result = match navigation {
+                Some(
+                    ViewportNavigationAction::FrameAll | ViewportNavigationAction::FrameSelection,
+                ) => {
+                    self.preview.fit_requested = true;
+                    Ok(())
+                }
+                Some(navigation) => apply_navigation(&mut self.preview.orbit, size, navigation),
+                None => {
+                    move_camera(&mut self.preview.orbit, size, drag.unwrap().intent()).map(|_| ())
+                }
             };
             if let Err(error) = result {
                 self.error = Some(error.to_string());

@@ -122,6 +122,8 @@ impl PressableState {
         match &event.kind {
             UiEventKind::Frame { .. }
             | UiEventKind::Zoom { .. }
+            | UiEventKind::TouchpadScroll { .. }
+            | UiEventKind::Keypad { .. }
             | UiEventKind::KeyState { .. }
             | UiEventKind::Modifiers(_) => PressableResponse::None,
             UiEventKind::Pointer(pointer) => {

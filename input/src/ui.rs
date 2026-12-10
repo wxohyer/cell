@@ -4,7 +4,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 mod key_binding;
 use key_binding::KeyBindings;
-pub use key_binding::{UiKeyBinding, UiKeyStroke};
+pub use key_binding::{UiKeyBinding, UiKeyStroke, UiKeypadKey};
 
 /// A platform-independent request to move keyboard focus through the UI tree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,6 +95,8 @@ pub enum UiInputEventKind {
         pressed: bool,
     },
     Wheel(Vec2),
+    /// macOS 的精确滚动，保留来源供视口识别双指手势。
+    TouchpadScroll(Vec2),
     /// Ordered logarithmic zoom from a platform-neutral pinch input.
     Pinch(f32),
     Key {
@@ -500,9 +502,17 @@ impl UiInputCollector {
     }
 
     pub fn scroll(&mut self, delta: Vec2) {
+        self.collect_scroll(delta, UiInputEventKind::Wheel);
+    }
+
+    pub fn touchpad_scroll(&mut self, delta: Vec2) {
+        self.collect_scroll(delta, UiInputEventKind::TouchpadScroll);
+    }
+
+    fn collect_scroll(&mut self, delta: Vec2, kind: fn(Vec2) -> UiInputEventKind) {
         if delta.x.is_finite() && delta.y.is_finite() {
             self.scroll_delta += delta;
-            self.emit(UiInputEventKind::Wheel(delta));
+            self.emit(kind(delta));
         }
     }
 

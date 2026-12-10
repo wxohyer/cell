@@ -132,6 +132,7 @@ impl CellEditor {
             || self.application_run_ui.running()
             || self.preview_error.is_some()
             || self.project_controller.has_pending_author_operation()
+            || self.editor_documents.scene_object_modal_active()
         {
             return false;
         }
@@ -434,7 +435,9 @@ impl CellEditor {
             eui_components::ImageViewport::context_position_from_ui(action, ids.viewport)
                 .map(|point| (ids, point))
         }) {
-            if self.editor_documents.scene_curve_modal_active() {
+            if self.editor_documents.scene_curve_modal_active()
+                || self.editor_documents.scene_blocks_context_menu()
+            {
                 return true;
             }
             let mode = if self.editor_documents.scene_curve_control_mode().is_some() {

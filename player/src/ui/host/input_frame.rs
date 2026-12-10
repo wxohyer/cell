@@ -531,6 +531,7 @@ impl RuntimeUiHost {
                             | input::UiInputEventKind::PointerLeave
                             | input::UiInputEventKind::PointerButton { .. }
                             | input::UiInputEventKind::Wheel(_)
+                            | input::UiInputEventKind::TouchpadScroll(_)
                             | input::UiInputEventKind::Pinch(_)
                     )
                 }) {
@@ -822,7 +823,7 @@ impl RuntimeUiHost {
                     self.canonical_region_capture.remove(&root);
                 }
             }
-            K::Wheel(_) if !inside => return None,
+            K::Wheel(_) | K::TouchpadScroll(_) if !inside => return None,
             K::WindowFocus(_) => {
                 routed.kind = K::WindowFocus(focused);
             }
@@ -952,7 +953,7 @@ pub(super) fn observer_events(raw: Option<&input::UiInputEvent>) -> Vec<UiEventK
             modifiers: raw.modifiers,
         }));
     }
-    if let K::Wheel(delta) = raw.kind
+    if let K::Wheel(delta) | K::TouchpadScroll(delta) = raw.kind
         && let Some(position) = raw.pointer_position
     {
         events.push(UiEventKind::Wheel(eui::UiWheelEvent { position, delta }));

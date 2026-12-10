@@ -349,6 +349,26 @@ impl ProjectController {
         )
     }
 
+    pub(crate) fn scene_confirm_viewport_transform(
+        &mut self,
+        lease: crate::scene_interaction::Lease,
+        transform: cell_3d::document::SceneTransform,
+    ) -> ProjectControllerOutcome {
+        // 读取驻留资源期间也可确认草稿。已有队列会保留同一版本并在提交前复核。
+        let valid = self.scene_selected_entity() == Some(lease.entity)
+            && self.active_scene_asset() == Some(lease.asset)
+            && self.scene_snapshot().is_some_and(|snapshot| {
+                crate::scene_interaction::Lease::new(snapshot, lease.entity) == lease
+            });
+        if !valid || self.has_pending_author_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "变换开始时的对象或版本已变化，请重新操作",
+            );
+        }
+        self.scene_set_transform(transform)
+    }
+
     #[cfg(test)]
     pub fn scene_set_translation(&mut self, translation: [f64; 3]) -> ProjectControllerOutcome {
         if !translation.iter().all(|value| value.is_finite()) {

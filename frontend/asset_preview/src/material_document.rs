@@ -14,7 +14,7 @@ use eui::{
     DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId,
     WidgetRef,
 };
-use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
+use eui_components::{ImageViewport, ImageViewportAction, ViewportNavigationAction};
 use math::{Rect, Vec2};
 use std::sync::Arc;
 
@@ -51,7 +51,8 @@ impl MaterialDocument {
     pub fn new() -> (WidgetRef, Self) {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
-        viewport.set_alt("材质预览 · 拖动旋转，滚轮缩放");
+        viewport.set_blender_navigation(true);
+        viewport.set_alt("材质预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
         let mut models = eui::Select::from_options(shape_options(&[]));
         models.set_value(Some("sphere"));
@@ -297,7 +298,7 @@ impl MaterialDocument {
                 format!("{texture_count} 张贴图")
             };
             format!(
-                "{description}\n{texture_status} · 曝光 {:+.1} EV\n拖动旋转 / 右键平移 / 滚轮缩放",
+                "{description}\n{texture_status} · 曝光 {:+.1} EV\n中键环绕 / Shift + 中键平移 / 滚轮缩放",
                 self.exposure_ev
             )
         } else {
@@ -623,7 +624,6 @@ impl MaterialDocument {
         {
             match *command {
                 "fit" => {
-                    self.preview.orbit = Default::default();
                     self.preview.fit_requested = true;
                 }
                 "darker" => self.exposure_ev = (self.exposure_ev - 0.5).max(-4.),
@@ -638,17 +638,32 @@ impl MaterialDocument {
             self.preview.set_exposure(2_f32.powf(self.exposure_ev));
             return true;
         }
-        if let Some(action) = ImageViewportAction::from_ui(action, self.viewport) {
+        let drag = ImageViewportAction::from_ui(action, self.viewport);
+        let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
+        if drag.is_some() || navigation.is_some() {
             let size = ui
                 .runtime()
                 .scene()
                 .with_widget(self.viewport, |w| w.bounds().size())
                 .unwrap_or(Vec2::splat(1.));
-            let result = match action.intent() {
-                ViewportIntent::Orbit(delta) => self.preview.orbit.rotate(delta),
-                ViewportIntent::Pan(delta) => self.preview.orbit.pan(delta, size),
-                ViewportIntent::Zoom(delta) => self.preview.orbit.zoom(delta.y),
-                _ => Ok(()),
+            let result = match navigation {
+                Some(
+                    ViewportNavigationAction::FrameAll | ViewportNavigationAction::FrameSelection,
+                ) => {
+                    self.preview.fit_requested = true;
+                    Ok(())
+                }
+                Some(navigation) => crate::viewport_navigation::apply_navigation(
+                    &mut self.preview.orbit,
+                    size,
+                    navigation,
+                ),
+                None => crate::viewport_navigation::move_camera(
+                    &mut self.preview.orbit,
+                    size,
+                    drag.unwrap().intent(),
+                )
+                .map(|_| ()),
             };
             if let Err(error) = result {
                 self.set_message(ui, error.to_string());

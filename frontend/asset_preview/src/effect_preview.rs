@@ -1,6 +1,8 @@
 //! 窗口持有的不可变特效资源与采样帧组合。
 use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
-use crate::particle_editor::{ParticleSelection, ParticleVisibilityFilter, build_particle_guides};
+use crate::particle_editor::{
+    ParticleSelection, ParticleTransformTarget, ParticleVisibilityFilter, build_particle_guides,
+};
 use cell_3d::{asset::*, effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{build_render_resources, program_bounds, resolve};
@@ -19,6 +21,7 @@ pub struct EffectPreview {
     pub guides: bool,
     source: Option<Arc<AssetResourceSnapshot>>,
     program: Option<EffectProgram>,
+    spatial_draft: Option<EffectProgram>,
     resources: EffectRenderResources,
     frame: EffectFrame,
     guide_frame: EffectFrame,
@@ -27,6 +30,7 @@ pub struct EffectPreview {
     gpu: Option<PreviewGpu>,
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
+    pub(super) builtin_author: Option<crate::effect_author_inspector::EffectAuthorVersion>,
     sampled: Option<(TimeSample, usize)>,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
@@ -51,6 +55,7 @@ impl Default for EffectPreview {
             guides: false,
             source: None,
             program: None,
+            spatial_draft: None,
             resources: Default::default(),
             frame: Default::default(),
             guide_frame: Default::default(),
@@ -59,6 +64,7 @@ impl Default for EffectPreview {
             gpu: None,
             deferred: false,
             candidate_key: None,
+            builtin_author: None,
             sampled: None,
             visibility: ParticleVisibilityFilter::default(),
             selected: ParticleSelection::Global,
@@ -70,10 +76,12 @@ impl Default for EffectPreview {
 }
 impl EffectPreview {
     pub fn clear_resources(&mut self) {
+        self.builtin_author = None;
         self.source = None;
         self.sampled = None;
         self.candidate_key = None;
         self.program = None;
+        self.spatial_draft = None;
         self.resources = Default::default();
         self.frame = Default::default();
         self.guide_frame = Default::default();
@@ -95,6 +103,55 @@ impl EffectPreview {
     }
     pub fn asset(&self) -> Option<&EffectAsset> {
         self.program.as_ref().map(|p| p.asset())
+    }
+    pub(super) fn has_author_version(
+        &self,
+        version: crate::effect_author_inspector::EffectAuthorVersion,
+    ) -> bool {
+        self.builtin_author == Some(version)
+            || self
+                .candidate_key
+                .is_some_and(|(current, _)| current == version)
+    }
+    pub(super) fn frame_selection(&mut self, size: Vec2) -> Result<(), StaticRenderError> {
+        let bounds = self
+            .asset()
+            .and_then(|asset| {
+                ParticleTransformTarget::selected(asset, &self.selected)?
+                    .focus_bounds(asset, self.bounds)
+            })
+            .or(self.bounds);
+        self.orbit.fit(bounds, size)?;
+        self.fit_requested = false;
+        Ok(())
+    }
+
+    pub(super) fn set_spatial_draft(&mut self, asset: Option<&EffectAsset>) -> Result<(), String> {
+        let asset = asset.filter(|asset| Some(*asset) != self.asset());
+        let program = match asset {
+            Some(asset) => {
+                if self
+                    .spatial_draft
+                    .as_ref()
+                    .is_some_and(|active| active.asset() == asset)
+                {
+                    return Ok(());
+                }
+                Some(asset.compile().map_err(|error| error.to_string())?)
+            }
+            None if self.spatial_draft.is_none() => return Ok(()),
+            None => None,
+        };
+        // 移动过程复用已授权的资源和取景范围，只重新采样当前播放时刻。
+        self.spatial_draft = program;
+        self.sampled = None;
+        if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
+            let (guide_frame, guide_resources) =
+                build_particle_guides(program.asset(), self.bounds, &self.selected);
+            self.guide_frame = guide_frame;
+            self.guide_resources = guide_resources;
+        }
+        Ok(())
     }
     pub fn set_visibility_and_selection(
         &mut self,
@@ -176,6 +233,7 @@ impl EffectPreview {
         }
         self.candidate_key = None;
         self.source = Some(snapshot);
+        self.builtin_author = None;
         self.program = Some(program);
         self.sampled = None;
         self.resources = resources;
@@ -183,6 +241,65 @@ impl EffectPreview {
         self.guide_frame = guide_frame;
         self.guide_resources = guide_resources;
         Ok(metadata)
+    }
+
+    pub(super) fn uses_builtin_resources(asset: &EffectAsset) -> bool {
+        asset.fire.is_none()
+            && asset
+                .resources
+                .iter()
+                .all(|resource| matches!(resource.source, EffectResourceSource::Builtin { .. }))
+    }
+
+    pub(super) fn set_builtin_author(
+        &mut self,
+        version: crate::effect_author_inspector::EffectAuthorVersion,
+        asset: &EffectAsset,
+    ) -> Result<(), String> {
+        if self.builtin_author.is_none() || self.asset() != Some(asset) {
+            self.install_builtin_particle_program(asset)?;
+        }
+        self.source = None;
+        self.candidate_key = None;
+        self.builtin_author = Some(version);
+        Ok(())
+    }
+
+    fn install_builtin_particle_program(&mut self, asset: &EffectAsset) -> Result<(), String> {
+        if !Self::uses_builtin_resources(asset) {
+            return Err("粒子特效的项目资源引用需要先授权加载".into());
+        }
+        asset
+            .validate_committed()
+            .map_err(|error| error.to_string())?;
+        let program = asset.compile().map_err(|error| error.to_string())?;
+        let reuse_resources = self.builtin_author.is_some()
+            && self
+                .asset()
+                .is_some_and(|current| current.resources == asset.resources);
+        let resources = if reuse_resources {
+            None
+        } else {
+            Some(build_render_resources(
+                asset,
+                |_| None,
+                |_| None,
+                |_| None,
+                |_| None,
+                &Default::default(),
+            )?)
+        };
+        let bounds = program_bounds(&program, resources.as_ref().unwrap_or(&self.resources))?;
+        let (guide_frame, guide_resources) = build_particle_guides(asset, bounds, &self.selected);
+        self.program = Some(program);
+        if let Some(resources) = resources {
+            self.resources = resources;
+        }
+        self.bounds = bounds;
+        self.guide_frame = guide_frame;
+        self.guide_resources = guide_resources;
+        self.sampled = None;
+        Ok(())
     }
     /// 在同一资源闭包上覆盖已授权作者参数或可丢弃 Draft。
     /// 不改变 ResourceVersion，也不发布派生描述符。
@@ -209,6 +326,13 @@ impl EffectPreview {
             self.candidate_key = Some(key);
             return Ok(());
         }
+        if self.builtin_author == Some(version) {
+            if self.asset() != Some(candidate) {
+                self.install_builtin_particle_program(candidate)?;
+            }
+            self.candidate_key = Some(key);
+            return Ok(());
+        }
         let source = self.source.as_ref().ok_or("正在准备 Effect 预览资源")?;
         if source.project != version.project
             || source.root.asset != version.asset
@@ -225,7 +349,8 @@ impl EffectPreview {
         }
         let program = candidate.compile().map_err(|e| e.to_string())?;
         let bounds = program_bounds(&program, &self.resources)?;
-        let (guide_frame, guide_resources) = build_particle_guides(candidate, bounds, &self.selected);
+        let (guide_frame, guide_resources) =
+            build_particle_guides(candidate, bounds, &self.selected);
         self.program = Some(program);
         self.sampled = None;
         self.bounds = bounds;
@@ -253,7 +378,11 @@ impl EffectPreview {
         {
             return Ok(count);
         }
-        let program = self.program.as_ref().ok_or("特效尚未就绪")?;
+        let program = self
+            .spatial_draft
+            .as_ref()
+            .or(self.program.as_ref())
+            .ok_or("特效尚未就绪")?;
         #[cfg(test)]
         {
             self.sample_evaluations += 1;

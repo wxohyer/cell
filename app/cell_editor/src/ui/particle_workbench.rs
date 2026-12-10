@@ -10,15 +10,28 @@
 use super::CellEditor;
 use crate::editor_registry::EditorKind;
 use crate::titlebar_toolbar::PrimaryAction;
-use asset_preview::effect_author_inspector::{EffectAuthorDecision, EffectSubmissionResult};
+use asset_preview::effect_author_inspector::{
+    EffectAuthorDecision, EffectAuthorVersion, EffectSubmissionResult, EffectViewLease,
+};
 use asset_preview::effect_document::ParticleCommand;
 use asset_preview::particle_editor::{
     ParticleCurvePanel, ParticleHierarchyAction, ParticleHierarchyPanel, ParticleInspector,
-    ParticleTimelineAction, ParticleTimelineWidget, ParticleVisibilityFilter,
+    ParticleTimelineAction, ParticleTimelineWidget, ParticleTransformTarget,
+    ParticleVisibilityFilter,
 };
 use asset_preview::project_port::PreviewProjectPort;
+use cell_3d::{
+    document::SceneTransform,
+    effects::{EffectAsset, EffectTransform},
+};
 use eui::{UiAction, Widget, WidgetId};
-use eui_components::{ActivityIcon, SideBarHost, SideBarPage, Workbench, WorkbenchRegion};
+use eui_components::{
+    ActivityIcon, ImageViewportAction, ImageViewportGestureAction, SideBarHost, SideBarPage,
+    ViewportIntent, ViewportNavigationAction, ViewportTransformAction, ViewportTransformKind,
+    Workbench, WorkbenchRegion,
+};
+use math::Vec2;
+use scene_editor_frontend::scene_transform::ModalTransform;
 
 const PARTICLE_HIERARCHY_PAGE: &str = "particle-hierarchy";
 const PARTICLE_INSPECTOR_PAGE: &str = "particle-inspector";
@@ -41,6 +54,33 @@ pub(super) struct ParticleWorkbenchDock {
     prev_secondary_visible: bool,
     prev_panel_key: Option<String>,
     active_asset: Option<db::AssetId>,
+    spatial_draft: Option<ParticleSpatialDraft>,
+    pointer: Option<Vec2>,
+}
+
+struct ParticleSpatialDraft {
+    version: EffectAuthorVersion,
+    lease: EffectViewLease,
+    target: ParticleTransformTarget,
+    definition: EffectAsset,
+    size: Vec2,
+    transform: ModalTransform,
+}
+
+impl ParticleSpatialDraft {
+    fn write_candidate(&mut self) -> Result<(), String> {
+        let transform = self.transform.value()?;
+        let pose = EffectTransform {
+            translation: transform.translation,
+            rotation: transform.rotation,
+            scale: transform.scale,
+        };
+        pose.validate().map_err(|error| error.to_string())?;
+        if !self.target.write_pose(&mut self.definition, pose) {
+            return Err("选中的粒子对象已不存在".into());
+        }
+        Ok(())
+    }
 }
 
 impl ParticleWorkbenchDock {
@@ -90,6 +130,8 @@ impl ParticleWorkbenchDock {
             prev_secondary_visible: true,
             prev_panel_key: None,
             active_asset: None,
+            spatial_draft: None,
+            pointer: None,
         }
     }
 
@@ -239,11 +281,15 @@ impl CellEditor {
         };
 
         let Some(asset) = active_asset else {
+            self.cancel_particle_spatial_draft();
+            self.particle_workbench.pointer = None;
             self.set_particle_workbench_context(false);
             return;
         };
 
         if self.particle_workbench.active_asset != Some(asset) {
+            self.cancel_particle_spatial_draft();
+            self.particle_workbench.pointer = None;
             self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             self.particle_workbench.active_asset = Some(asset);
         }
@@ -260,6 +306,10 @@ impl CellEditor {
         self.particle_workbench
             .inspector
             .sync(&mut self.declarative, frame);
+        if self.particle_workbench.spatial_draft.is_some() && !self.particle_spatial_session_valid()
+        {
+            self.cancel_particle_spatial_draft();
+        }
 
         let visibility = self.particle_workbench.visibility.clone();
         let selected = self.particle_workbench.inspector.selected().clone();
@@ -335,11 +385,226 @@ impl CellEditor {
     }
 
     pub(super) fn cancel_particle_unconfirmed_draft(&mut self) {
+        if self.cancel_particle_spatial_draft() {
+            return;
+        }
         if self.particle_workbench.attached {
             self.particle_workbench
                 .inspector
                 .cancel_unconfirmed_draft(&mut self.declarative);
         }
+    }
+
+    fn particle_spatial_session_valid(&self) -> bool {
+        self.particle_workbench
+            .spatial_draft
+            .as_ref()
+            .is_some_and(|draft| {
+                let inspector = &self.particle_workbench.inspector;
+                inspector
+                    .spatial_edit_source()
+                    .is_some_and(|(version, lease, definition)| {
+                        version == draft.version
+                            && lease == draft.lease
+                            && ParticleTransformTarget::selected(definition, inspector.selected())
+                                .as_ref()
+                                == Some(&draft.target)
+                            && self.particle_viewport_size(lease.owner) == Some(draft.size)
+                    })
+            })
+    }
+
+    fn particle_viewport_size(&self, viewport: WidgetId) -> Option<Vec2> {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(viewport, |widget| widget.bounds().size())
+            .filter(|size| size.x > 0. && size.y > 0.)
+    }
+
+    fn begin_particle_spatial_draft(
+        &mut self,
+        kind: ViewportTransformKind,
+    ) -> Result<bool, String> {
+        let Some(effect) = self.editor_documents.active_effect() else {
+            return Ok(false);
+        };
+        if !effect.particle_toolbar_state().ready {
+            return Ok(false);
+        }
+        let inspector = &self.particle_workbench.inspector;
+        let Some(target) = inspector
+            .draft()
+            .and_then(|asset| ParticleTransformTarget::selected(asset, inspector.selected()))
+        else {
+            return Ok(false);
+        };
+        let (version, lease, baseline) = inspector
+            .spatial_edit_source()
+            .ok_or("请确认粒子资源可写，并先应用或取消属性面板的草稿")?;
+        let (transform, parent) = target.pose(baseline).ok_or("选中的粒子对象已不存在")?;
+        let size = self
+            .particle_viewport_size(lease.owner)
+            .ok_or("粒子视口当前不可见")?;
+        let position = self.particle_workbench.pointer.unwrap_or(size * 0.5);
+        let transform = ModalTransform::new(
+            kind,
+            SceneTransform {
+                translation: transform.translation,
+                rotation: transform.rotation,
+                scale: transform.scale,
+            },
+            parent,
+            effect.particle_transform_camera(version, size)?,
+            size,
+            position,
+        )
+        .map_err(|error| error.to_string())?;
+        self.particle_workbench.spatial_draft = Some(ParticleSpatialDraft {
+            version,
+            lease,
+            target,
+            definition: baseline.clone(),
+            size,
+            transform,
+        });
+        self.preview_particle_spatial_draft();
+        Ok(true)
+    }
+
+    fn preview_particle_spatial_draft(&mut self) {
+        let Some(draft) = &mut self.particle_workbench.spatial_draft else {
+            return;
+        };
+        if let Some(effect) = self.editor_documents.active_effect_mut() {
+            let feedback = draft.transform.feedback().replace('\n', " · ");
+            let result = draft.write_candidate().and_then(|()| {
+                effect.preview_particle_transform(Some(&draft.definition), Some(feedback.clone()))
+            });
+            // 无效输入保持最近有效的画面，并提示当前不能确认。
+            if let Err(error) = result {
+                effect.set_particle_transform_feedback(format!("{feedback} · {error}"));
+            }
+        }
+    }
+
+    fn cancel_particle_spatial_draft(&mut self) -> bool {
+        if self.particle_workbench.spatial_draft.take().is_none() {
+            return false;
+        }
+        if let Some(effect) = self.editor_documents.active_effect_mut() {
+            let _ = effect.preview_particle_transform(None, None);
+        }
+        true
+    }
+
+    fn confirm_particle_spatial_draft(&mut self, asset: db::AssetId) -> bool {
+        if !self.particle_spatial_session_valid() {
+            return self.cancel_particle_spatial_draft();
+        }
+        let draft = self.particle_workbench.spatial_draft.as_mut().unwrap();
+        let result = draft.write_candidate().and_then(|()| {
+            self.particle_workbench.inspector.submit_spatial_edit(
+                &mut self.declarative,
+                draft.version,
+                draft.lease,
+                &draft.definition,
+            )
+        });
+        match result {
+            Ok(decision) => {
+                self.cancel_particle_spatial_draft();
+                if let Some(decision) = decision {
+                    self.dispatch_particle_author_decision(asset, decision);
+                }
+            }
+            Err(error) => {
+                if let Some(effect) = self.editor_documents.active_effect_mut() {
+                    let feedback = draft.transform.feedback().replace('\n', " · ");
+                    effect.set_particle_transform_feedback(format!("{feedback} · {error}"));
+                }
+            }
+        }
+        true
+    }
+
+    fn handle_particle_viewport_action(&mut self, asset: db::AssetId, action: &UiAction) -> bool {
+        let Some(viewport) = self
+            .editor_documents
+            .active_effect()
+            .map(|effect| effect.viewport)
+        else {
+            return false;
+        };
+        if let Some(gesture) = ImageViewportGestureAction::from_ui(action, viewport) {
+            match gesture {
+                ImageViewportGestureAction::Hover(point)
+                | ImageViewportGestureAction::Update {
+                    position: point, ..
+                }
+                | ImageViewportGestureAction::End {
+                    position: point, ..
+                } => {
+                    self.particle_workbench.pointer = Some(point);
+                    if let Some(draft) = &mut self.particle_workbench.spatial_draft {
+                        draft.transform.update(point);
+                        self.preview_particle_spatial_draft();
+                        return true;
+                    }
+                }
+                ImageViewportGestureAction::Begin { position, .. } => {
+                    self.particle_workbench.pointer = Some(position);
+                }
+                ImageViewportGestureAction::Cancel => {
+                    self.particle_workbench.pointer = None;
+                    return self.cancel_particle_spatial_draft();
+                }
+            }
+            return false;
+        }
+        if let Some(action) = ViewportTransformAction::from_ui(action, viewport) {
+            use ViewportTransformAction::*;
+            let result = match action {
+                Cancel => return self.cancel_particle_spatial_draft(),
+                Begin(_) if self.particle_workbench.spatial_draft.is_some() => Ok(true),
+                Begin(kind) => self.begin_particle_spatial_draft(kind),
+                Confirm => return self.confirm_particle_spatial_draft(asset),
+                action => {
+                    let Some(draft) = &mut self.particle_workbench.spatial_draft else {
+                        return false;
+                    };
+                    match action {
+                        Constrain(axis, plane) => {
+                            draft.transform.constrain(axis, plane);
+                        }
+                        Numeric(ch) => {
+                            draft.transform.numeric(ch);
+                        }
+                        Backspace => {
+                            draft.transform.backspace();
+                        }
+                        _ => unreachable!(),
+                    }
+                    self.preview_particle_spatial_draft();
+                    Ok(true)
+                }
+            };
+            return result.unwrap_or_else(|error| {
+                self.particle_workbench
+                    .inspector
+                    .report_error(&mut self.declarative, error);
+                true
+            });
+        }
+        // 变换冻结视角；小键盘输入数值时产生的同批导航意图也在此消费。
+        self.particle_workbench.spatial_draft.is_some()
+            && (ViewportNavigationAction::from_ui(action, viewport).is_some()
+                || ImageViewportAction::from_ui(action, viewport).is_some_and(|action| {
+                    matches!(
+                        action.intent(),
+                        ViewportIntent::Orbit(_) | ViewportIntent::Pan(_) | ViewportIntent::Zoom(_)
+                    )
+                }))
     }
 
     fn dispatch_particle_author_decision(
@@ -398,6 +663,9 @@ impl CellEditor {
             .is_some_and(|effect| effect.is_particle_mode())
         {
             return false;
+        }
+        if self.handle_particle_viewport_action(asset, action) {
+            return true;
         }
 
         // 1. 左侧粒子层级动作

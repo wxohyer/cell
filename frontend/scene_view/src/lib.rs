@@ -8,6 +8,9 @@ pub mod scene_gizmo;
 pub mod scene_helpers;
 pub mod scene_interaction;
 pub mod scene_preview;
+pub mod scene_transform {
+    pub use crate::scene_gizmo::ModalTransform;
+}
 
 pub mod runtime_overrides;
 

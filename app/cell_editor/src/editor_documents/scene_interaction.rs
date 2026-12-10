@@ -273,6 +273,22 @@ impl EditorDocuments {
                 preview.interaction.curve_modal_active()
             })
     }
+
+    pub fn scene_object_modal_active(&self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.surface.scene())
+            .is_some_and(|view| view.preview.interaction.object_modal_active())
+    }
+
+    pub fn scene_blocks_context_menu(&self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.surface.scene())
+            .is_some_and(|view| view.preview.interaction.blocks_context_menu())
+    }
     pub fn scene_curve_select_all(&mut self) -> bool {
         self.active
             .as_ref()
@@ -528,18 +544,34 @@ impl EditorDocuments {
         action: &UiAction,
         blocked: bool,
     ) -> Option<ProjectControllerOutcome> {
+        use eui_components::{ImageViewportGestureAction, ViewportTransformAction};
         self.validate_scene_gestures(ui, controller, blocked);
         for record in self.records.values_mut() {
             if record.spatial_logic_active() {
                 continue;
             }
-            if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut()
-                && let Some(gesture) =
-                    eui_components::ImageViewportGestureAction::from_ui(action, ids.viewport)
-            {
-                return Some(match preview.interaction.gesture(gesture) {
+            if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut() {
+                let result = if let Some(gesture) =
+                    ImageViewportGestureAction::from_ui(action, ids.viewport)
+                {
+                    preview.interaction.gesture(gesture)
+                } else if let Some(transform) =
+                    ViewportTransformAction::from_ui(action, ids.viewport)
+                {
+                    if preview.interaction.curve_control_mode().is_some()
+                        || (!matches!(transform, ViewportTransformAction::Begin(_))
+                            && !preview.interaction.object_modal_active())
+                    {
+                        continue;
+                    }
+                    preview.orbit.cancel_pan_inertia();
+                    preview.interaction.object_transform(transform)
+                } else {
+                    continue;
+                };
+                return Some(match result {
                     Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
-                        let outcome = controller.scene_set_transform(value);
+                        let outcome = controller.scene_confirm_viewport_transform(lease, value);
                         if outcome.error_code.is_some() || !controller.has_pending_operation() {
                             preview.interaction.reject_submission();
                         }
@@ -675,7 +707,13 @@ impl EditorDocuments {
             if record.spatial_logic_active() {
                 continue;
             }
-            if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut() {
+            if let Some(SceneDocumentView {
+                preview,
+                snapshot,
+                ids,
+                ..
+            }) = record.surface.scene_mut()
+            {
                 let navigation = ui
                     .runtime()
                     .scene()
@@ -688,9 +726,64 @@ impl EditorDocuments {
                     .flatten();
                 if let Some(navigation) = navigation {
                     preview.interaction.cancel();
+                    preview.stop_camera_view();
                     crate::scene_tools::navigate(&mut preview.orbit, navigation);
                     sync_navigation(ui, ids.navigation, &preview.orbit);
                     return Some(Ok(false));
+                }
+                use eui_components::ViewportNavigationAction as Navigation;
+                if let Some(navigation) = Navigation::from_ui(action, ids.viewport) {
+                    if preview.interaction.has_active_gesture() {
+                        return Some(Ok(false));
+                    }
+                    let size = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(ids.viewport, |w| w.bounds().size())
+                        .unwrap_or(Vec2::splat(1.));
+                    let selected = preview.selected;
+                    let snapshot = snapshot.as_deref();
+                    let result = match navigation {
+                        Navigation::FrameAll => {
+                            preview.stop_camera_view();
+                            preview.fit_requested = true;
+                            Ok(())
+                        }
+                        Navigation::FrameSelection => {
+                            preview.stop_camera_view();
+                            snapshot
+                                .zip(selected)
+                                .map_or(Ok(()), |(snapshot, selected)| {
+                                    frame_scene_selection(
+                                        &mut preview.orbit,
+                                        snapshot,
+                                        size,
+                                        selected,
+                                    )
+                                })
+                        }
+                        Navigation::ToggleCamera => {
+                            if preview.observing_camera().is_some() {
+                                preview.stop_camera_view();
+                            } else if let Some(camera) =
+                                snapshot.and_then(|snapshot| snapshot.scene.main_camera)
+                            {
+                                preview.view_from_camera(camera);
+                            }
+                            Ok(())
+                        }
+                        _ => {
+                            preview.stop_camera_view();
+                            asset_preview::viewport_navigation::apply_navigation(
+                                &mut preview.orbit,
+                                size,
+                                navigation,
+                            )
+                            .map_err(|error| error.to_string())
+                        }
+                    };
+                    sync_navigation(ui, ids.navigation, &preview.orbit);
+                    return Some(result.map(|()| false));
                 }
                 if let Some(action) = ImageViewportAction::from_ui(action, ids.viewport) {
                     if preview.interaction.blocks_camera(action) {
@@ -708,7 +801,11 @@ impl EditorDocuments {
                         }
                         ViewportIntent::Pan(delta) => {
                             preview.stop_camera_view();
-                            preview.orbit.pan_inertial(delta, size, 1. / 60.)
+                            if matches!(action, ImageViewportAction::Pan(_)) {
+                                preview.orbit.pan(delta, size)
+                            } else {
+                                preview.orbit.pan_inertial(delta, size, 1. / 60.)
+                            }
                         }
                         ViewportIntent::Zoom(delta) => {
                             preview.stop_camera_view();
@@ -831,4 +928,37 @@ impl EditorDocuments {
             .ok_or("特效弹窗尚未安装")?
             .open(ui, controller)
     }
+}
+
+fn frame_scene_selection(
+    orbit: &mut render::three_d::OrbitCamera,
+    snapshot: &scene_editor::SceneResourceSnapshot,
+    size: Vec2,
+    selected: SceneEntityId,
+) -> Result<(), String> {
+    let target = ProjectedEntityId::Author(selected);
+    let bounds = snapshot
+        .projection
+        .subtree_bounds(target, &snapshot.resources)
+        .map_err(|error| error.to_string())?
+        .or_else(|| {
+            // 相机、灯光或空节点没有网格，聚焦它的原点并保留合理的观察距离。
+            let object = snapshot
+                .projection
+                .entities
+                .iter()
+                .find(|entity| entity.id == target)?;
+            let center = object.world.columns()[3];
+            let radius = (orbit.distance() * 0.15).max(0.05);
+            Some(cell_3d::projection::WorldBounds {
+                min: center.map(|v| v - radius),
+                max: center.map(|v| v + radius),
+            })
+        });
+    if let Some(bounds) = bounds {
+        orbit
+            .fit(Some(bounds), size)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }

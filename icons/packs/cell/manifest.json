@@ -3284,6 +3284,20 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/particle-effect",
+      "category": "resources",
+      "tags": ["particle", "effect"],
+      "description": "Particle Effect",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-effect.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/prefab",
       "category": "resources",
       "tags": [

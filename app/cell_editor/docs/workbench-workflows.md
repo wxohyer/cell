@@ -39,6 +39,14 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 「导入 GLB…」一次事务导入自包含 GLB 的模型、材质、纹理、动画与 Prefab；不要求已打开场景。支持外部依赖的 `.gltf` 导入使用平台提供的有界文件入口，不把相对依赖当任意本机路径。导入成功后选中新 Prefab；放置是下一步独立操作。将可用的 Prefab、Gaussian 或 `.celleffect` 从资源浏览器拖入可编辑的 Scene 视口，按来源身份创建场景实例，不替换资源本身。导入的材质在默认文档工程中是只读资源；其它会话的材质编辑入口见[材质作者表单](../../../frontend/asset_preview/docs/material-definition-inspector.md)和[Draft 输入合同](material-draft-input.md)。
 
+### 3D 视口操作
+
+场景、预制件、模型、粒子特效和材质球共用视口导航。中键拖动环绕，`Shift` 加中键拖动平移，滚轮或 `Ctrl` 加中键拖动缩放。macOS 触控板用双指拖动环绕，加 `Shift` 平移，加 `Ctrl` 或 `Command` 缩放。`Option` 加左键拖动也可以环绕。
+
+`Home` 查看全部，小键盘 `.` 聚焦选中。小键盘 `1`、`3`、`7` 分别切换前、右、顶视图，加 `Ctrl` 切到相反方向。小键盘 `5` 切换透视与正交。使用反引号键 `` ` `` 可打开视图菜单。
+
+聚焦视口后，对允许编辑的对象按 `G` 平移、`R` 旋转、`S` 缩放。按 `X`、`Y`、`Z` 锁轴，同一轴再按一次使用局部轴，第三次解除约束。平移和缩放时可以用 `Shift` 加轴键约束到另外两轴组成的平面。可移动指针实时预览，也可直接输入距离、角度或比例。选中对象移出画面后，仍可直接用快捷键和数值变换。左键或回车确认一次，`Esc` 或右键取消本次变换。
+
 ## 图片、模型、特效与声音
 
 - 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。

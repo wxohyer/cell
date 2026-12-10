@@ -1,11 +1,44 @@
 use super::{UiInputKey, ui_key};
 use std::collections::HashMap;
 use winit::event::{DeviceId, ElementState, KeyEvent};
-use winit::keyboard::{ModifiersState, NativeKeyCode, PhysicalKey};
+use winit::keyboard::{KeyCode, ModifiersState, NativeKeyCode, PhysicalKey};
 
 /// Opaque source identity for pairing the edges of a key stroke.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct UiKeyStroke(DeviceId, PhysicalKey);
+
+/// 数字小键盘的按键身份，独立于布局翻译出的数字与编辑文本。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiKeypadKey {
+    Digit(u8),
+    Decimal,
+    Add,
+    Subtract,
+}
+
+impl UiKeyStroke {
+    pub fn keypad_key(self) -> Option<UiKeypadKey> {
+        let PhysicalKey::Code(code) = self.1 else {
+            return None;
+        };
+        Some(match code {
+            KeyCode::Numpad0 => UiKeypadKey::Digit(0),
+            KeyCode::Numpad1 => UiKeypadKey::Digit(1),
+            KeyCode::Numpad2 => UiKeypadKey::Digit(2),
+            KeyCode::Numpad3 => UiKeypadKey::Digit(3),
+            KeyCode::Numpad4 => UiKeypadKey::Digit(4),
+            KeyCode::Numpad5 => UiKeypadKey::Digit(5),
+            KeyCode::Numpad6 => UiKeypadKey::Digit(6),
+            KeyCode::Numpad7 => UiKeypadKey::Digit(7),
+            KeyCode::Numpad8 => UiKeypadKey::Digit(8),
+            KeyCode::Numpad9 => UiKeypadKey::Digit(9),
+            KeyCode::NumpadDecimal | KeyCode::NumpadComma => UiKeypadKey::Decimal,
+            KeyCode::NumpadAdd => UiKeypadKey::Add,
+            KeyCode::NumpadSubtract => UiKeypadKey::Subtract,
+            _ => return None,
+        })
+    }
+}
 
 /// The normalized binding edge paired with the original UI event, if any.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +204,15 @@ fn browser_base_key(
 mod tests {
     use super::*;
     use winit::keyboard::KeyCode;
+
+    #[test]
+    fn viewport_keypad_identity_does_not_capture_the_number_row() {
+        let key = |code| UiKeyStroke(DeviceId::dummy(), PhysicalKey::Code(code)).keypad_key();
+        assert_eq!(key(KeyCode::Digit1), None);
+        assert_eq!(key(KeyCode::Numpad1), Some(UiKeypadKey::Digit(1)));
+        assert_eq!(key(KeyCode::NumpadDecimal), Some(UiKeypadKey::Decimal));
+        assert_eq!(key(KeyCode::NumpadAdd), Some(UiKeypadKey::Add));
+    }
 
     #[test]
     fn browser_base_prefers_layout_letters_and_resolves_modified_symbols() {

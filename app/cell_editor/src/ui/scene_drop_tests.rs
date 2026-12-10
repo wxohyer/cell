@@ -512,19 +512,19 @@ fn assert_capture_released(app: &mut CellEditor) {
     assert_no_orbit(app, &hovering);
     app.process_frame(hovering, SIZE);
     input.pointer_moved(position);
-    input.primary_pressed();
+    input.middle_button(true);
     present(app, &input.next_frame_with_delta(None, 0.));
     input.pointer_moved(position + Vec2::new(32., 20.));
     let moved = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
     assert!(
         moved.actions.iter().any(|action| matches!(
             ImageViewportAction::from_ui(action, app.scene_ui.viewport),
-            Some(ImageViewportAction::PrimaryDrag(_))
+            Some(ImageViewportAction::Orbit(_))
         )),
         "the next gesture must reach the viewport after Browser release"
     );
     app.process_frame(moved, SIZE);
-    input.primary_released();
+    input.middle_button(false);
     present(app, &input.next_frame_with_delta(None, 0.));
     assert_eq!(revision(app), before, "Orbit is not an author edit");
 }

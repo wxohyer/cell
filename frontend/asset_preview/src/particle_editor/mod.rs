@@ -7,6 +7,7 @@ pub mod guides;
 pub mod hierarchy;
 pub mod inspector;
 pub mod timeline;
+mod transform;
 
 pub use curve_panel::{ParticleCurveAction, ParticleCurvePanel};
 pub use curve_preview::{ColorRampWidget, SizeCurveWidget};
@@ -16,6 +17,7 @@ pub use hierarchy::{
 };
 pub use inspector::ParticleInspector;
 pub use timeline::{ParticleTimelineAction, ParticleTimelineWidget};
+pub use transform::ParticleTransformTarget;
 
 #[cfg(test)]
 mod tests {
@@ -148,6 +150,67 @@ mod tests {
                 generation: 1,
             },
         )
+    }
+
+    #[test]
+    fn particle_viewport_transform_emits_one_command_on_current_baseline() {
+        let (mut ui, mut inspector, author, lease) = inspector_fixture();
+        inspector.sync(
+            &mut ui,
+            Some(EffectAuthorFrame {
+                project: author.project,
+                asset: author.asset,
+                project_revision: author.project_revision,
+                lease,
+                author: Some(&author),
+                writable: true,
+                pending: false,
+                unknown: false,
+                error: None,
+            }),
+        );
+        let (version, _, baseline) = inspector.spatial_edit_source().unwrap();
+        let baseline = baseline.clone();
+        let target = ParticleTransformTarget::selected(&baseline, inspector.selected()).unwrap();
+        let mut candidate = baseline.clone();
+        let mut pose = target.pose(&candidate).unwrap().0;
+        pose.translation[0] = 2.;
+        assert!(target.write_pose(&mut candidate, pose));
+        assert_eq!(inspector.draft(), Some(&baseline));
+
+        assert!(
+            inspector
+                .submit_spatial_edit(&mut ui, version, lease, &baseline)
+                .unwrap()
+                .is_none()
+        );
+        let stale = EffectViewLease {
+            generation: lease.generation + 1,
+            ..lease
+        };
+        assert!(
+            inspector
+                .submit_spatial_edit(&mut ui, version, stale, &candidate)
+                .is_err()
+        );
+        let Some(EffectAuthorDecision::Apply(request)) = inspector
+            .submit_spatial_edit(&mut ui, version, lease, &candidate)
+            .unwrap()
+        else {
+            panic!("应生成一个正式特效修改请求");
+        };
+        assert_eq!(request.definition, candidate);
+        assert!(
+            request
+                .semantic_request(SystemIdGenerator.generate())
+                .is_ok()
+        );
+        assert!(
+            inspector
+                .submit_spatial_edit(&mut ui, version, lease, &candidate)
+                .is_err()
+        );
+        assert_eq!(inspector.draft(), Some(&baseline));
     }
 
     #[test]

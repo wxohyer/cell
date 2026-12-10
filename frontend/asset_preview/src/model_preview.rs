@@ -52,6 +52,7 @@ pub struct ModelRecipeRaster {
 pub struct ModelPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
+    fit_selection: Option<LocalId>,
     pub(super) hidden_nodes: Arc<std::collections::BTreeSet<LocalId>>,
     ground: bool,
     stage: Option<StageSurface>,
@@ -70,6 +71,7 @@ impl Default for ModelPreview {
         Self {
             orbit: OrbitCamera::default(),
             fit_requested: true,
+            fit_selection: None,
             hidden_nodes: Default::default(),
             ground: true,
             stage: None,
@@ -126,6 +128,11 @@ struct PreparedSource {
     stage: Option<StageSurface>,
 }
 impl ModelPreview {
+    pub(super) fn request_fit(&mut self, selected: Option<LocalId>) {
+        self.fit_requested = true;
+        self.fit_selection = selected;
+    }
+
     pub(crate) fn set_stage(&mut self, index: usize, color: math::Color32) {
         self.stage = Some(StageSurface { index, color });
     }
@@ -441,10 +448,15 @@ impl ModelPreview {
         }
         if self.fit_requested && self.recipe.is_none() {
             if prepared.current_subject_bounds.is_some() || self.hidden_nodes.is_empty() {
+                let selected_bounds = match self.fit_selection.take() {
+                    Some(node) => prepared.bounds_for_selection(node, animation)?,
+                    None => None,
+                };
                 self.orbit
-                    .fit(prepared.current_subject_bounds, size)
+                    .fit(selected_bounds.or(prepared.current_subject_bounds), size)
                     .map_err(|error| error.to_string())?;
             }
+            self.fit_selection = None;
             self.fit_requested = false;
         }
         let Some(image) = image else {
@@ -693,6 +705,33 @@ fn model_minimum_far(orbit: &OrbitCamera, bounds: Option<WorldBounds>) -> f64 {
 }
 
 impl PreparedSource {
+    fn bounds_for_selection(
+        &self,
+        selected: LocalId,
+        animation: Option<(&AnimationClip, f64)>,
+    ) -> Result<Option<WorldBounds>, String> {
+        let Subject::Mesh { model, .. } = &self.subject else {
+            return Ok(None);
+        };
+        // 复用安全的模型投影，取当前姿态中选中节点及可见后代的范围。
+        let descendants = crate::model_data::hidden_subtrees(
+            &model.document,
+            &std::collections::BTreeSet::from([selected]),
+        );
+        let mut isolated = model.clone();
+        for node in &mut isolated.document.nodes {
+            if !descendants.contains(&node.id) {
+                node.mesh = None;
+            }
+        }
+        let projection = match animation {
+            Some((clip, time)) => pose::project_pose(&isolated, clip, time, projection_limits())?,
+            None => project_static_model(&isolated, projection_limits(), &|| false)
+                .map_err(|error| error.to_string())?,
+        };
+        Ok(projection.bounds)
+    }
+
     fn matches(&self, source: ModelPreviewSource<'_>) -> bool {
         match (&self.subject, source) {
             (Subject::Mesh { snapshot, .. }, ModelPreviewSource::Mesh(other)) => {

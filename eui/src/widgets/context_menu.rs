@@ -42,6 +42,7 @@ pub struct ContextMenu {
     item_bounds: Vec<Rect>,
     visible: bool,
     global_overlay: bool,
+    capture_keyboard: bool,
     highlighted: Option<usize>,
     submenu: Option<(usize, Box<ContextMenu>)>,
     viewport: Option<Rect>,
@@ -69,6 +70,13 @@ impl ContextMenu {
         Self::with_theme_ownership(ContextMenuStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 创建由复合控件提供稳定子节点身份的主题菜单。
+    pub fn themed_with_id(id: WidgetId) -> Self {
+        let mut menu = Self::themed();
+        menu.id = id;
+        menu
+    }
+
     fn with_theme_ownership(style: ContextMenuStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -82,6 +90,7 @@ impl ContextMenu {
             item_bounds: Vec::new(),
             visible: false,
             global_overlay: false,
+            capture_keyboard: false,
             highlighted: None,
             submenu: None,
             viewport: None,
@@ -102,6 +111,11 @@ impl ContextMenu {
     /// 显式挂入应用级浮层时不参与流式布局，保留局部锚点菜单的布局行为。
     pub(crate) fn set_global_overlay(&mut self, enabled: bool) {
         self.global_overlay = enabled;
+    }
+
+    /// 打开的菜单可以暂时接管键盘，同时保留底层控件的焦点。
+    pub fn set_capture_keyboard(&mut self, enabled: bool) {
+        self.capture_keyboard = enabled;
     }
 
     pub const MAX_ITEMS: usize = 4096;
@@ -1298,6 +1312,10 @@ impl crate::widgets::widget::OverlayWidget for ContextMenu {
 
     fn overlay_escapes_parent_clip(&self) -> bool {
         true
+    }
+
+    fn captures_overlay_keyboard(&self) -> bool {
+        self.visible && self.capture_keyboard
     }
 
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {

@@ -19,7 +19,7 @@ use eui::{
     DeclarativeUi, UiAction, UiActionKind, UiActionValue, Widget, WidgetId, WidgetRef,
     WidgetVisibility,
 };
-use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
+use eui_components::{ImageViewport, ImageViewportAction, ViewportNavigationAction};
 use math::{Rect, Vec2};
 
 /// 由顶部标题栏或快捷键发往粒子预览视口的控制命令。
@@ -74,13 +74,17 @@ pub struct EffectDocument {
     feedback: bool,
     author_generation: u64,
     particle_draft_dirty: bool,
+    particle_transform_feedback: Option<String>,
 }
 
 impl EffectDocument {
     pub fn new() -> (WidgetRef, Self) {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
-        viewport.set_alt("粒子与特效预览 · 拖动旋转 / 右键平移 / 滚轮缩放");
+        viewport.set_blender_navigation(true);
+        viewport.set_emit_gestures(true);
+        viewport.set_emit_transform_keys(true);
+        viewport.set_alt("粒子与特效预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
 
         // 实时烟火专用浮层工具栏（解析型粒子模式下保持 Collapsed，绝不遮挡视口）
@@ -214,6 +218,7 @@ impl EffectDocument {
                 feedback: false,
                 author_generation: 0,
                 particle_draft_dirty: false,
+                particle_transform_feedback: None,
             },
         )
     }
@@ -231,6 +236,35 @@ impl EffectDocument {
 
     pub fn particle_preview_asset(&self) -> Option<&EffectAsset> {
         self.preview.asset()
+    }
+
+    pub fn particle_transform_camera(
+        &self,
+        version: EffectAuthorVersion,
+        size: Vec2,
+    ) -> Result<render::three_d::StaticCamera, String> {
+        if !self.preview.has_author_version(version) {
+            return Err("粒子视口正在等待当前作者版本".into());
+        }
+        self.preview
+            .orbit
+            .camera(size)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn preview_particle_transform(
+        &mut self,
+        candidate: Option<&EffectAsset>,
+        feedback: Option<String>,
+    ) -> Result<(), String> {
+        self.particle_transform_feedback = feedback;
+        self.preview.set_spatial_draft(candidate)?;
+        self.sample();
+        Ok(())
+    }
+
+    pub fn set_particle_transform_feedback(&mut self, message: String) {
+        self.particle_transform_feedback = Some(message);
     }
 
     pub fn particle_phase(&self) -> f64 {
@@ -265,6 +299,9 @@ impl EffectDocument {
     }
 
     pub fn particle_status_summary(&self) -> String {
+        if let Some(message) = &self.particle_transform_feedback {
+            return message.clone();
+        }
         if let Some(e) = &self.error {
             return format!("粒子错误：{e}");
         }
@@ -345,8 +382,15 @@ impl EffectDocument {
             }
             ParticleCommand::RetryPreview => {
                 self.error = None;
+                let builtin_author = self.preview.builtin_author.is_some();
                 self.preview.clear_resources();
-                controller.retry_model_preview(asset);
+                if builtin_author {
+                    if let Err(error) = controller.retry_effect_author(asset) {
+                        self.error = Some(error);
+                    }
+                } else {
+                    controller.retry_model_preview(asset);
+                }
             }
         }
         self.sample();
@@ -382,7 +426,10 @@ impl EffectDocument {
             return;
         }
         if let Some((version, generation, asset)) = candidate {
-            if let Err(error) = self.preview.set_author_candidate(version, generation, asset) {
+            if let Err(error) = self
+                .preview
+                .set_author_candidate(version, generation, asset)
+            {
                 self.error = Some(error);
                 return;
             }
@@ -408,6 +455,8 @@ impl EffectDocument {
                 );
                 self.fire_inspector.retire(ui);
                 self.particle_draft_dirty = false;
+                self.particle_transform_feedback = None;
+                let _ = self.preview.set_spatial_draft(None);
             }
             self.author_generation = self.author_generation.wrapping_add(1);
         }
@@ -427,15 +476,38 @@ impl EffectDocument {
         };
         controller.request_effect_author(Some(asset), lease);
 
-        // 先检测是否为实时烟火，确保粒子编辑器与烟火编辑器严格分流
-        let is_fire_author = controller
-            .effect_author_frame(asset)
+        let frame = controller.effect_author_frame(asset);
+        let author = frame
             .as_ref()
-            .and_then(|f| f.author)
-            .and_then(|a| cell_3d::asset::AssetDocument::decode(&a.document.bytes).ok())
-            .is_some_and(|d| {
-                matches!(d.data, cell_3d::asset::AssetData::Effect(e) if e.fire.is_some())
+            .filter(|frame| frame.lease == lease && frame.error.is_none())
+            .and_then(|frame| {
+                let author = frame.author?;
+                if author.asset != asset
+                    || author.project != frame.project
+                    || author.project_revision != frame.project_revision
+                {
+                    return None;
+                }
+                let cell_3d::asset::AssetData::Effect(effect) =
+                    cell_3d::asset::AssetDocument::decode(&author.document.bytes)
+                        .ok()?
+                        .data
+                else {
+                    return None;
+                };
+                Some((
+                    EffectAuthorVersion {
+                        project: author.project,
+                        asset,
+                        project_revision: author.project_revision,
+                        author_revision: author.document.revision,
+                    },
+                    effect,
+                ))
             });
+        let is_fire_author = author
+            .as_ref()
+            .is_some_and(|(_, effect)| effect.fire.is_some());
 
         if is_fire_author {
             self.fire_mode = true;
@@ -453,6 +525,26 @@ impl EffectDocument {
         if self.preview.fire.is_some() {
             self.preview.clear_resources();
             self.error = None;
+        }
+
+        // 分页作者文档可以直接预览内置贴图，包括尚未保存的新粒子文档。
+        if let Some((version, effect)) = &author
+            && EffectPreview::uses_builtin_resources(effect)
+        {
+            self.sync_builtin_particle_author(*version, effect);
+            self.update_widgets(ui);
+            return;
+        }
+        if self.preview.builtin_author.is_some() {
+            if author.is_none() && frame.as_ref().is_none_or(|frame| frame.error.is_none()) {
+                return;
+            }
+            self.preview.clear_resources();
+        }
+        if author.is_none() && !self.preview.is_ready() {
+            self.error = frame.and_then(|frame| frame.error).map(str::to_owned);
+            self.update_widgets(ui);
+            return;
         }
 
         controller.request_model_preview(asset);
@@ -484,6 +576,38 @@ impl EffectDocument {
             self.error = Some(error.into());
         }
         self.update_widgets(ui);
+    }
+
+    fn sync_builtin_particle_author(&mut self, version: EffectAuthorVersion, effect: &EffectAsset) {
+        let previous = self.preview.builtin_author;
+        if previous == Some(version) {
+            return;
+        }
+        if let Err(error) = self.preview.set_builtin_author(version, effect) {
+            self.error = Some(error);
+            return;
+        }
+        self.version = None;
+        let duration = f64::from(effect.duration_ticks) / f64::from(effect.tick_rate);
+        if previous.is_none()
+            || self
+                .clock
+                .as_ref()
+                .is_none_or(|c| c.duration_seconds() != duration)
+        {
+            let periodic = effect.play_mode == cell_3d::effects::PlayMode::Periodic;
+            let old_clock = self.clock.take().filter(|_| previous.is_some());
+            self.clock = PlaybackGroup::new(duration).ok().map(|mut clock| {
+                clock.looping = old_clock.as_ref().map_or(periodic, |c| c.looping);
+                clock.playing = old_clock.as_ref().is_none_or(|c| c.playing);
+                if let Some(old_clock) = old_clock {
+                    clock.speed = old_clock.speed;
+                    let _ = clock.seek(old_clock.phase_seconds());
+                }
+                clock
+            });
+        }
+        self.sample();
     }
 
     fn refresh_fire_preview(&mut self) {
@@ -554,17 +678,33 @@ impl EffectDocument {
         }
 
         // 1. 3D 视口轨道导航（粒子与烟火模式共用）
-        if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
+        let drag = ImageViewportAction::from_ui(action, self.viewport);
+        let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
+        if drag.is_some() || navigation.is_some() {
             let size = ui
                 .runtime()
                 .scene()
                 .with_widget(self.viewport, |w| w.bounds().size())
                 .unwrap_or(Vec2::splat(1.));
-            let result = match nav.intent() {
-                ViewportIntent::Orbit(d) => self.preview.orbit.rotate(d),
-                ViewportIntent::Pan(d) => self.preview.orbit.pan(d, size),
-                ViewportIntent::Zoom(d) => self.preview.orbit.zoom(d.y),
-                _ => Ok(()),
+            let result = match navigation {
+                Some(ViewportNavigationAction::FrameSelection) => {
+                    self.preview.frame_selection(size)
+                }
+                Some(ViewportNavigationAction::FrameAll) => {
+                    self.preview.fit_requested = true;
+                    Ok(())
+                }
+                Some(navigation) => crate::viewport_navigation::apply_navigation(
+                    &mut self.preview.orbit,
+                    size,
+                    navigation,
+                ),
+                None => crate::viewport_navigation::move_camera(
+                    &mut self.preview.orbit,
+                    size,
+                    drag.unwrap().intent(),
+                )
+                .map(|_| ()),
             };
             if let Err(e) = result {
                 self.error = Some(e.to_string());
@@ -611,7 +751,10 @@ impl EffectDocument {
 
         // 3. 实时烟火工具栏命令
         if action.kind == UiActionKind::Activated {
-            let Some((_, cmd)) = self.fire_commands.iter().find(|(id, _)| *id == action.source)
+            let Some((_, cmd)) = self
+                .fire_commands
+                .iter()
+                .find(|(id, _)| *id == action.source)
             else {
                 return false;
             };
@@ -663,7 +806,10 @@ impl EffectDocument {
         let scene = ui.runtime_mut().scene_mut();
         let fire_active = self.fire_mode || self.preview.fire.is_some();
         scene.with_widget_mut_preserving_structure(self.tools, |w| {
-            if let Some(tools) = w.as_any_mut().downcast_mut::<eui_components::ViewportTools>() {
+            if let Some(tools) = w
+                .as_any_mut()
+                .downcast_mut::<eui_components::ViewportTools>()
+            {
                 tools.panel_mut().set_visible(fire_active);
             }
         });
@@ -783,7 +929,7 @@ impl EffectDocument {
             && if self.fire_mode {
                 self.fire_inspector.has_unconfirmed_draft()
             } else {
-                self.particle_draft_dirty
+                self.particle_draft_dirty || self.particle_transform_feedback.is_some()
             }
     }
 
@@ -825,7 +971,121 @@ impl EffectDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{image_decode::ImagePreview, material_data::MaterialPreviewData};
+    use cell_project::{ProjectAuthorDocument, ProjectDomainAdapter, ProjectRevision};
     use eui::{UiInput, UiScene};
+    use std::sync::Arc;
+
+    struct PagedParticlePort {
+        author: ProjectAuthorDocument,
+        lease: Option<EffectViewLease>,
+    }
+
+    impl PreviewProjectPort for PagedParticlePort {
+        fn request_effect_author(&mut self, asset: Option<AssetId>, lease: EffectViewLease) {
+            self.lease = (asset == Some(self.author.asset)).then_some(lease);
+        }
+        fn effect_author_frame(
+            &self,
+            asset: AssetId,
+        ) -> Option<crate::effect_author_inspector::EffectAuthorFrame<'_>> {
+            (asset == self.author.asset).then_some(())?;
+            Some(crate::effect_author_inspector::EffectAuthorFrame {
+                project: self.author.project,
+                asset,
+                project_revision: self.author.project_revision,
+                lease: self.lease?,
+                author: Some(&self.author),
+                writable: true,
+                pending: false,
+                unknown: false,
+                error: None,
+            })
+        }
+        fn request_model_preview(&mut self, _: AssetId) -> bool {
+            panic!("内置贴图粒子的作者预览不应请求原始资源索引");
+        }
+        fn retry_model_preview(&mut self, _: AssetId) -> bool {
+            false
+        }
+        fn model_preview_data(&self, _: AssetId) -> Option<Arc<ModelPreviewData>> {
+            None
+        }
+        fn model_preview_error(&self, _: AssetId) -> Option<&str> {
+            Some("模型资源版本身份不匹配")
+        }
+        fn image_preview(&self, _: AssetId) -> Option<&ImagePreview> {
+            None
+        }
+        fn image_preview_error(&self, _: AssetId) -> Option<&str> {
+            None
+        }
+        fn request_material_preview(&mut self, _: AssetId, _: Option<AssetId>) -> bool {
+            false
+        }
+        fn retry_material_preview(&mut self, _: AssetId, _: Option<AssetId>) -> bool {
+            false
+        }
+        fn material_preview_data(&self, _: AssetId) -> Option<Arc<MaterialPreviewData>> {
+            None
+        }
+        fn material_preview_error(&self, _: AssetId) -> Option<&str> {
+            None
+        }
+        fn material_preview_models(&self) -> Vec<(AssetId, String)> {
+            vec![]
+        }
+        fn can_modify_project(&self) -> bool {
+            true
+        }
+        fn has_pending_operation(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn paged_particle_author_starts_playback_without_a_saved_resource_snapshot() {
+        let asset = AssetId::from_bytes([2; 16]).unwrap();
+        let definition = scene_editor::EffectAdapter::new()
+            .create_document(asset)
+            .unwrap();
+        let mut port = PagedParticlePort {
+            author: ProjectAuthorDocument {
+                project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+                asset,
+                project_revision: ProjectRevision::new(1),
+                saved_revision: None,
+                document: cell_project::ProjectWorkingCopy {
+                    domain: "cell.effect".into(),
+                    revision: 1,
+                    bytes: Arc::new(definition).into(),
+                    dirty: true,
+                },
+                references: vec![],
+            },
+            lease: None,
+        };
+        let mut ui = DeclarativeUi::new_with_theme(
+            "<DockPanel/>",
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            Default::default(),
+            eui::Theme::dark(),
+            eui::font::FontAtlas::default(),
+        )
+        .unwrap();
+        let (_, mut doc) = EffectDocument::new();
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.particle_toolbar_state().ready);
+        assert!(doc.particle_toolbar_state().playing);
+        assert!(doc.error.is_none());
+        doc.seek_particle_phase(0.25);
+        assert!(doc.particles > 0);
+        let phase = doc.particle_phase();
+        port.author.project_revision = ProjectRevision::new(2);
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert_eq!(doc.particle_phase(), phase);
+    }
 
     #[test]
     fn particle_viewport_fills_root_with_zero_overlay_tools() {

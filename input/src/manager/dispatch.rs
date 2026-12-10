@@ -448,7 +448,13 @@ impl InputManager {
             WindowEvent::MouseWheel { delta, .. } => {
                 let (delta, unit) = normalize_scroll_delta(delta, self.pointer_scale_factor);
                 if delta.length_squared() > 1.0e-6 {
-                    self.ui.scroll(normalize_ui_scroll_delta(delta, unit));
+                    let logical = normalize_ui_scroll_delta(delta, unit);
+                    // AppKit 的精确滚动走 PixelDelta，普通滚轮保留 LineDelta。
+                    if cfg!(target_os = "macos") && unit == ScrollUnit::Pixel {
+                        self.ui.touchpad_scroll(logical);
+                    } else {
+                        self.ui.scroll(logical);
+                    }
                     return self.handle_input_event(InputEvent::PointerScroll { delta, unit });
                 }
             }

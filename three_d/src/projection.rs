@@ -284,6 +284,78 @@ pub struct SceneProjection {
     pub area_lights: Vec<ProjectedAreaLight>,
     pub cameras: Vec<ProjectedCamera>,
 }
+
+impl SceneProjection {
+    /// 聚焦使用已授权的轻量几何边界，包含选中对象的子树，无需解码顶点。
+    pub fn subtree_bounds(
+        &self,
+        root: ProjectedEntityId,
+        resources: &SceneProjectionResources,
+    ) -> Result<Option<WorldBounds>, ProjectionError> {
+        // 投影按层级先父后子输出，展开的预制件也使用同一父子关系。
+        let mut subtree = BTreeSet::from([root]);
+        for entity in &self.entities {
+            if entity
+                .parent
+                .is_some_and(|parent| subtree.contains(&parent))
+            {
+                subtree.insert(entity.id);
+            }
+        }
+        let mut bounds = None;
+        let mut model_bounds = BTreeMap::new();
+        for draw in self
+            .draws
+            .iter()
+            .filter(|draw| subtree.contains(&draw.entity))
+        {
+            let local = match &draw.geometry {
+                GeometrySourceKey::Generated(key) => {
+                    self.generated.get(key).map(|mesh| mesh.bounds())
+                }
+                GeometrySourceKey::Model(key) => {
+                    let Some(model) = resources
+                        .models
+                        .get(&key.model.asset)
+                        .filter(|model| model.version == key.model)
+                    else {
+                        continue;
+                    };
+                    let primitives = model_bounds.entry(model.version).or_insert_with(|| {
+                        model
+                            .document
+                            .meshes
+                            .iter()
+                            .flat_map(|mesh| &mesh.primitives)
+                            .map(|primitive| (&primitive.id, primitive.bounds))
+                            .collect::<BTreeMap<_, _>>()
+                    });
+                    primitives.get(&key.primitive).copied()
+                }
+            };
+            if let Some(local) = local {
+                extend_world_bounds(&mut bounds, local, draw.world)?;
+            }
+        }
+        for line in self
+            .lines
+            .iter()
+            .filter(|line| subtree.contains(&line.entity))
+        {
+            if let Some(geometry) = self.generated.get(&line.geometry) {
+                extend_world_bounds(&mut bounds, geometry.bounds(), line.world)?;
+            }
+        }
+        for surface in self
+            .ui_surfaces
+            .iter()
+            .filter(|surface| subtree.contains(&surface.entity))
+        {
+            extend_world_bounds(&mut bounds, surface.surface.local_bounds(), surface.world)?;
+        }
+        Ok(bounds)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProjectedLightId {
     Author(ProjectedComponentId),

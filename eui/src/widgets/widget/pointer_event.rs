@@ -15,12 +15,13 @@ pub enum PointerEventKind {
     Cancel,
 }
 
-/// 平台无关的主／次指针按钮分类。
+/// 平台无关的指针按钮分类。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerButton {
     #[default]
     Primary,
     Secondary,
+    Middle,
 }
 
 /// 指针事件负载，描述鼠标或触摸的细节。

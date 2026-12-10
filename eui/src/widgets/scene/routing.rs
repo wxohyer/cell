@@ -583,8 +583,11 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
     match &mut local.kind {
         UiEventKind::Pointer(pointer) => pointer.position -= translation,
         UiEventKind::Wheel(wheel) => wheel.position -= translation,
-        UiEventKind::Zoom { position, .. } => *position -= translation,
+        UiEventKind::Zoom { position, .. } | UiEventKind::TouchpadScroll { position, .. } => {
+            *position -= translation;
+        }
         UiEventKind::FocusNavigation(_)
+        | UiEventKind::Keypad { .. }
         | UiEventKind::KeyState { .. }
         | UiEventKind::Modifiers(_)
         | UiEventKind::Key(_)

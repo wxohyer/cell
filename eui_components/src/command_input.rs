@@ -285,6 +285,8 @@ impl Widget for CommandInput {
                 }
             }
             UiEventKind::Zoom { .. }
+            | UiEventKind::TouchpadScroll { .. }
+            | UiEventKind::Keypad { .. }
             | UiEventKind::KeyState { .. }
             | UiEventKind::Modifiers(_)
             | UiEventKind::Frame { .. } => {}

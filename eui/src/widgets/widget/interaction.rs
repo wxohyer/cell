@@ -30,11 +30,13 @@ impl EventState {
         match &event.kind {
             UiEventKind::Frame { .. }
             | UiEventKind::Zoom { .. }
+            | UiEventKind::TouchpadScroll { .. }
+            | UiEventKind::Keypad { .. }
             | UiEventKind::KeyState { .. }
             | UiEventKind::Modifiers(_) => {
                 return None;
             }
-            UiEventKind::Pointer(pointer) if pointer.button == PointerButton::Secondary => {
+            UiEventKind::Pointer(pointer) if pointer.button != PointerButton::Primary => {
                 return None;
             }
             UiEventKind::Pointer(pointer) => match pointer.kind {

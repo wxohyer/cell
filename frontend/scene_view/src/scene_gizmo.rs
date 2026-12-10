@@ -76,6 +76,7 @@ pub(crate) struct Geometry {
 
 mod drag_and_math;
 mod geometry;
+mod modal;
 #[cfg(test)]
 mod tests;
 
@@ -88,3 +89,4 @@ use drag_and_math::{
 };
 #[cfg(test)]
 use drag_and_math::{bounded_scale_factor, normalize_quaternion, quaternion_product};
+pub use modal::ModalTransform;

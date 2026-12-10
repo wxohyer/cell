@@ -173,12 +173,16 @@ pub struct UiInput {
     pub pointer_pressed: bool,
     pub secondary_pointer_pressed: bool,
     pub secondary_pointer_released: bool,
+    /// 本次中键按压边沿，true 为按下，false 为释放。
+    pub middle_pointer: Option<bool>,
     pub activate: bool,
     /// 语义取消请求，通常由 Escape 产生。
     pub cancel: bool,
     pub text_edit: Option<TextEditState>,
     /// 逻辑像素滚动量；正值使内容向右/向下移动。
     pub scroll_delta: Vec2,
+    /// 允许控件将本次精确滚动解释为触控板手势。
+    pub touchpad_scroll: bool,
     /// 推进视觉交互过渡使用的归一化帧时间。
     pub delta_seconds: f32,
     /// 附在语义按键事件上的修饰键快照。

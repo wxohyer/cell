@@ -184,6 +184,7 @@ pub mod resources {
     pub const MESH_TORUS: IconRef = IconRef::from_static("cell/resources/mesh-torus");
     pub const MESH_UV_SPHERE: IconRef = IconRef::from_static("cell/resources/mesh-uv-sphere");
     pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
+    pub const PARTICLE_EFFECT: IconRef = IconRef::from_static("cell/resources/particle-effect");
     pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
     pub const PROJECT_BOOK: IconRef = IconRef::from_static("cell/resources/project-book");
     pub const PROJECT_IDENTITY_THUMBNAIL: IconRef =
@@ -1426,6 +1427,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: b6d24ac114d12c08e78cdb9b68a1d84aecb9a08883745caacb05ca4f082696e9
             "assets/resources/model.svg" => {
                 include_bytes!("../packs/cell/assets/resources/model.svg")
+            }
+            // sha256: 463723e4ad67292a88694905badc2fe4cf49197535e8e1f008d31f1f86cbdfaa
+            "assets/resources/particle-effect.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-effect.svg")
             }
             // sha256: 9058dc30abc666d8a5769ec3d6f5181e036f246f0634dfb213438df07bae87ba
             "assets/resources/prefab.svg" => {

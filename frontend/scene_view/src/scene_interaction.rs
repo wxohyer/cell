@@ -3,13 +3,13 @@ use crate::parametric_gizmo::{
     CurveModalOp, CurveModalSolver, ParameterDraft, ParameterDrag, ParameterGeometry,
     ParameterHandle, ParameterIntent,
 };
-use crate::scene_gizmo::{Geometry, Handle, Tool, TransformDrag};
+use crate::scene_gizmo::{Geometry, Handle, ModalTransform, Tool, TransformDrag};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind, SceneEntityId, SceneTransform},
     parametric::{Curve, CurvePointId, HandleType, SplineType},
     projection::DrawIdentity,
 };
-use eui_components::ImageViewportGestureAction;
+use eui_components::{ImageViewportGestureAction, ViewportTransformAction};
 use math::{Rect, Vec2, core::Affine3d};
 use render::three_d::{GizmoMesh, StaticCamera};
 use scene_editor::SceneResourceSnapshot;
@@ -92,6 +92,7 @@ pub struct SceneInteraction {
     /// 仅为观察租约，不能设置 owner 或创建作者草稿。
     readonly_curve_view: Option<ReadonlyCurveView>,
     drag: Option<Drag>,
+    object_modal: Option<ModalTransform>,
     parameter_drag: Option<ParameterDrag>,
     parameter_draft: ParameterDraft,
     curve_modal: Option<CurveModalState>,
@@ -142,10 +143,9 @@ impl SceneInteraction {
     }
     pub fn configure(&mut self, owner: Option<Lease>) {
         if self.owner != owner {
-            let same_entity = self
-                .owner
-                .zip(owner)
-                .is_some_and(|(a, b)| a.project == b.project && a.asset == b.asset && a.entity == b.entity);
+            let same_entity = self.owner.zip(owner).is_some_and(|(a, b)| {
+                a.project == b.project && a.asset == b.asset && a.entity == b.entity
+            });
             self.cancel();
             self.presented = None;
             self.owner = owner;
@@ -226,10 +226,77 @@ impl SceneInteraction {
         self.submitted.is_some() || self.parameter_submitted.is_some()
     }
     pub fn has_active_gesture(&self) -> bool {
-        self.drag.is_some() || self.parameter_drag.is_some() || self.curve_modal.is_some()
+        self.drag.is_some()
+            || self.parameter_drag.is_some()
+            || self.curve_modal.is_some()
+            || self.object_modal.is_some()
     }
     pub fn curve_modal_active(&self) -> bool {
         self.curve_modal.is_some()
+    }
+
+    pub fn object_modal_active(&self) -> bool {
+        self.object_modal.is_some()
+    }
+
+    /// 键盘和指针确认共用这条路径，返回的候选仅能由宿主提交一次。
+    pub fn object_transform(
+        &mut self,
+        action: ViewportTransformAction,
+    ) -> Result<Option<(Lease, SceneTransform)>, String> {
+        use ViewportTransformAction as Action;
+        if let Action::Begin(kind) = action {
+            if self.busy
+                || self.has_submission()
+                || self.has_active_gesture()
+                || self.curve_control_mode.is_some()
+            {
+                return Ok(None);
+            }
+            let Some(presented) = self
+                .presented
+                .as_ref()
+                .filter(|p| Some(p.lease) == self.owner)
+            else {
+                return Ok(None);
+            };
+            let size = presented.bounds.size();
+            let start = self.last_pointer.unwrap_or(size * 0.5);
+            self.object_modal = Some(presented.geometry.begin_modal(
+                kind,
+                presented.camera,
+                size,
+                start,
+            )?);
+            self.hover = None;
+            self.parameter_hover = None;
+            return Ok(None);
+        }
+        let Some(modal) = &mut self.object_modal else {
+            return Ok(None);
+        };
+        match action {
+            Action::Begin(_) => unreachable!(),
+            Action::Constrain(axis, plane) => modal.constrain(axis, plane),
+            Action::Numeric(ch) => modal.numeric(ch),
+            Action::Backspace => modal.backspace(),
+            Action::Cancel => self.cancel_active(),
+            Action::Confirm => {
+                if modal.value().is_err() {
+                    return Ok(None);
+                }
+                let result = self
+                    .presented
+                    .as_ref()
+                    .filter(|p| Some(p.lease) == self.owner)
+                    .and_then(|p| modal.candidate().map(|value| (p.lease, value)));
+                self.submitted = result;
+                self.suppress_activation = true;
+                self.cancel_active();
+                return Ok(result);
+            }
+        }
+        Ok(None)
     }
     pub fn reject_submission(&mut self) {
         if self.has_submission() {
@@ -640,7 +707,8 @@ impl SceneInteraction {
         if *param_id != component {
             return Err("曲线编辑目标已失效".into());
         }
-        let SceneComponentKind::Curve(original_curve) = &p.snapshot.scene.components[&component].kind
+        let SceneComponentKind::Curve(original_curve) =
+            &p.snapshot.scene.components[&component].kind
         else {
             return Err("曲线类型不匹配".into());
         };
@@ -777,11 +845,7 @@ impl SceneInteraction {
         None
     }
 
-    fn point_belongs_to_component(
-        &self,
-        component: SceneComponentId,
-        point: CurvePointId,
-    ) -> bool {
+    fn point_belongs_to_component(&self, component: SceneComponentId, point: CurvePointId) -> bool {
         let visible_target = self.parameter_geometry().is_some_and(|(id, geometry)| {
             id == component
                 && geometry
@@ -836,6 +900,7 @@ impl SceneInteraction {
         // 只有已被 Gizmo 接管的按下保持抑制；普通画布空白拖动期间相机变化，
         // 不能在下一呈现帧抢占该次按下。
         self.drag = None;
+        self.object_modal = None;
         self.parameter_drag = None;
         self.parameter_draft = ParameterDraft::default();
         self.curve_modal = None;
@@ -919,8 +984,7 @@ impl SceneInteraction {
                             snapshot.scene.components.get(comp_id).map(|c| &c.kind)
                     {
                         let valid: BTreeSet<_> = curve.point_ids().into_iter().collect();
-                        self.selected_control_points
-                            .retain(|id| valid.contains(id));
+                        self.selected_control_points.retain(|id| valid.contains(id));
                         if self
                             .selected_control_point
                             .is_some_and(|id| !valid.contains(&id))
@@ -1048,19 +1112,12 @@ impl SceneInteraction {
     }
     pub fn blocks_camera(&self, action: eui_components::ImageViewportAction) -> bool {
         use eui_components::ImageViewportAction::*;
-        if self.curve_modal.is_some() {
-            return matches!(
-                action,
-                PrimaryDrag(_)
-                    | SecondaryDrag(_)
-                    | Activate(_)
-                    | ActivateToggle(_)
-                    | ActivateAdd(_)
-                    | Wheel(_)
-            );
+        if self.curve_modal.is_some() || self.object_modal.is_some() {
+            return !matches!(action, Cancel);
         }
         match action {
             PrimaryDrag(_) | SecondaryDrag(_) => self.suppressed,
+            Orbit(_) | Pan(_) => self.has_active_gesture() || self.has_submission(),
             Activate(_) | ActivateToggle(_) | ActivateAdd(_) => {
                 self.suppress_activation || (self.pressed && self.suppressed)
             }
@@ -1071,6 +1128,10 @@ impl SceneInteraction {
             }
             _ => false,
         }
+    }
+
+    pub fn blocks_context_menu(&self) -> bool {
+        self.object_modal.is_some() || self.suppress_activation || (self.pressed && self.suppressed)
     }
     pub fn hovers_gizmo(&self, point: Vec2) -> bool {
         let trs_hit = self.curve_control_mode.is_none()
@@ -1100,6 +1161,9 @@ impl SceneInteraction {
         }
         if let Some(modal) = &self.curve_modal {
             return Some(modal.solver.feedback());
+        }
+        if let Some(modal) = &self.object_modal {
+            return Some(modal.feedback());
         }
         if self.has_submission() {
             return Some("正在提交变换…".into());
@@ -1144,7 +1208,11 @@ impl SceneInteraction {
         ))
     }
     pub fn draft(&self) -> Option<SceneTransform> {
-        self.drag.as_ref().and_then(|d| d.value)
+        self.drag.as_ref().and_then(|d| d.value).or_else(|| {
+            self.object_modal
+                .as_ref()
+                .and_then(ModalTransform::candidate)
+        })
     }
     pub fn gesture(
         &mut self,
@@ -1169,10 +1237,39 @@ impl SceneInteraction {
             }
             return Ok(None);
         }
+        if let Some(modal) = &mut self.object_modal {
+            match action {
+                Hover(point)
+                | Update {
+                    position: point, ..
+                } => {
+                    self.last_pointer = Some(point);
+                    modal.update(point);
+                }
+                Begin { position, .. } => {
+                    self.last_pointer = Some(position);
+                    modal.update(position);
+                    self.pressed = true;
+                    self.suppressed = true;
+                }
+                End { position, .. } => {
+                    self.last_pointer = Some(position);
+                    modal.update(position);
+                    self.suppress_activation = self.suppressed;
+                    self.pressed = false;
+                }
+                // 离开像素边界只停止跟踪。失焦和取消来自独立语义动作。
+                Cancel => {}
+            }
+            return Ok(None);
+        }
         // Blender 模态变换期间：鼠标移动实时预览，左键确认，右键取消。
         if self.curve_modal.is_some() {
             match action {
-                Hover(point) | Update { position: point, .. } => {
+                Hover(point)
+                | Update {
+                    position: point, ..
+                } => {
                     self.last_pointer = Some(point);
                     if let Some(modal) = &mut self.curve_modal
                         && let Ok(candidate) = modal.solver.solve(point)
@@ -1191,6 +1288,7 @@ impl SceneInteraction {
                         eui::PointerButton::Secondary => {
                             self.cancel_curve_modal();
                         }
+                        _ => {}
                     }
                 }
                 End { .. } => {
@@ -1484,6 +1582,45 @@ mod tests {
     ) {
         component_fixture(SceneComponentKind::CubeMesh(Default::default()))
     }
+    #[test]
+    fn offscreen_object_accepts_numeric_transform_without_a_visible_gizmo() {
+        use eui_components::{
+            ViewportTransformAction as A, ViewportTransformAxis, ViewportTransformKind,
+        };
+        let (snapshot, entity, _, mut camera, bounds) = parameter_fixture();
+        // 把相机移到实体前方，使实体位于相机背后而不改变作者数据。
+        for axis in 0..3 {
+            camera.origin[axis] += camera.forward[axis] * 1000.;
+        }
+        let lease = Lease::new(&snapshot, entity);
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        assert!(interaction.test_axis_point().is_none());
+        interaction
+            .object_transform(A::Begin(ViewportTransformKind::Scale))
+            .unwrap();
+        interaction
+            .object_transform(A::Constrain(ViewportTransformAxis::X, false))
+            .unwrap();
+        interaction.object_transform(A::Numeric('2')).unwrap();
+        assert_eq!(interaction.draft().unwrap().scale, [2., 1., 1.]);
+        interaction.object_transform(A::Cancel).unwrap();
+        assert!(interaction.draft().is_none());
+        assert_eq!(interaction.object_transform(A::Confirm).unwrap(), None);
+        interaction
+            .object_transform(A::Begin(ViewportTransformKind::Scale))
+            .unwrap();
+        interaction.object_transform(A::Numeric('2')).unwrap();
+        let (confirmed_lease, transform) =
+            interaction.object_transform(A::Confirm).unwrap().unwrap();
+        assert_eq!(confirmed_lease, lease);
+        assert_eq!(transform.scale, [2.; 3]);
+        assert_eq!(interaction.object_transform(A::Confirm).unwrap(), None);
+    }
+
     #[test]
     fn parameter_viewport_updates_frozen_candidate_and_delivers_one_versioned_commit() {
         use eui_components::ImageViewportGestureAction as A;

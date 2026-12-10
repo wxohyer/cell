@@ -4222,50 +4222,67 @@ mod tests {
             );
         };
         use eui::{PointerButton, PointerEventKind};
-        let trigger = center(
-            &scene,
-            MenuAction::OpenSubmenu(ContextSubmenu::Interpolation),
-        );
-        send(
-            &mut scene,
-            PointerEventKind::Move,
-            PointerButton::Primary,
-            trigger,
-        );
-        let choice = MenuAction::SetInterpMode(TimelineInterpMode::Bounce);
-        let row = center(&scene, choice);
-        send(
-            &mut scene,
-            PointerEventKind::Move,
-            PointerButton::Primary,
-            row,
-        );
-        let panel = scene
-            .root()
-            .as_any()
-            .downcast_ref::<BlueprintTimelinePanel>()
-            .unwrap();
-        assert_eq!(panel.context_menu.unwrap().hovered_item, Some(choice));
-        assert!(handle.take_pending_edit().is_none());
-        send(
-            &mut scene,
-            PointerEventKind::Down,
-            PointerButton::Secondary,
-            row,
-        );
-        assert!(handle.take_pending_edit().is_none());
-        send(
-            &mut scene,
-            PointerEventKind::Down,
-            PointerButton::Primary,
-            row,
-        );
-        assert_eq!(
-            handle.state.borrow().selected_float_key().unwrap().interp,
-            TimelineInterpMode::Bounce
-        );
-        assert!(handle.take_pending_edit().is_some());
-        assert!(handle.take_pending_edit().is_none());
+        for (submenu, choice) in [
+            (
+                ContextSubmenu::Interpolation,
+                MenuAction::SetInterpMode(TimelineInterpMode::Bounce),
+            ),
+            (
+                ContextSubmenu::EasingType,
+                MenuAction::SetEasingType(TimelineEasingType::EaseIn),
+            ),
+            (
+                ContextSubmenu::HandleType,
+                MenuAction::SetHandleType(TimelineHandleType::Vector),
+            ),
+        ] {
+            let trigger = center(&scene, MenuAction::OpenSubmenu(submenu));
+            send(
+                &mut scene,
+                PointerEventKind::Move,
+                PointerButton::Primary,
+                trigger,
+            );
+            let row = center(&scene, choice);
+            send(
+                &mut scene,
+                PointerEventKind::Move,
+                PointerButton::Primary,
+                row,
+            );
+            let panel = scene
+                .root()
+                .as_any()
+                .downcast_ref::<BlueprintTimelinePanel>()
+                .unwrap();
+            assert_eq!(panel.context_menu.unwrap().hovered_item, Some(choice));
+            assert!(handle.take_pending_edit().is_none());
+            send(
+                &mut scene,
+                PointerEventKind::Down,
+                PointerButton::Secondary,
+                row,
+            );
+            assert!(handle.take_pending_edit().is_none());
+            send(
+                &mut scene,
+                PointerEventKind::Down,
+                PointerButton::Primary,
+                row,
+            );
+            assert!(handle.take_pending_edit().is_some());
+            assert!(handle.take_pending_edit().is_none());
+            send(
+                &mut scene,
+                PointerEventKind::Down,
+                PointerButton::Secondary,
+                key_pos,
+            );
+        }
+        let state = handle.state.borrow();
+        let key = state.selected_float_key().unwrap();
+        assert_eq!(key.handle_right_type, TimelineHandleType::Vector);
+        assert!(key.interp.is_bezier());
     }
 
     #[test]
@@ -4276,7 +4293,10 @@ mod tests {
         handle.open(context, node, "取消拖动".into(), DEFAULT_TIMELINE, false);
         let mut panel = handle.widget();
         let original = handle.state.borrow().definition.length;
-        panel.drag = Some(DragMode::ScrubLength { start_x: 0., start_length: original });
+        panel.drag = Some(DragMode::ScrubLength {
+            start_x: 0.,
+            start_length: original,
+        });
         panel.drag_source = Some((context, node));
         panel.drag_dirty = true;
         handle.state.borrow_mut().definition.length = original + 2.;

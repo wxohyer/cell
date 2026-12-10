@@ -518,6 +518,15 @@ impl ImageViewport {
             && delta != Vec2::ZERO
             && let Some(mode) = press.navigation
         {
+            // macOS 的 Blender 中键操作按观察方向移动；缩放和滚动手势有独立映射。
+            let delta = if cfg!(target_os = "macos")
+                && press.immediate
+                && matches!(mode, DragNavigation::Orbit | DragNavigation::Pan)
+            {
+                -delta
+            } else {
+                delta
+            };
             let action = mode.action(delta, !press.immediate);
             self.emit(ctx, action);
         }
@@ -774,10 +783,13 @@ impl Widget for ImageViewport {
                 modifiers,
             } if self.blender_navigation && rect_contains(self.bounds(), *position) => {
                 if self.press.is_none() && finite(*delta) && *delta != Vec2::ZERO {
-                    self.emit(
-                        ctx,
-                        DragNavigation::with_modifiers(*modifiers).action(*delta, false),
-                    );
+                    let navigation = DragNavigation::with_modifiers(*modifiers);
+                    // EUI 滚动量表示浏览方向，环绕和平移需要画面跟随的位移方向。
+                    let displacement = match navigation {
+                        DragNavigation::Orbit | DragNavigation::Pan => -*delta,
+                        DragNavigation::Zoom => *delta,
+                    };
+                    self.emit(ctx, navigation.action(displacement, false));
                 }
                 ctx.stop_propagation();
             }
@@ -1007,14 +1019,22 @@ mod tests {
         let mut input = input::UiInputCollector::default();
         let start = Vec2::new(20., 20.);
         let delta = Vec2::new(2., 3.);
+        let navigation_delta = if cfg!(target_os = "macos") {
+            -delta
+        } else {
+            delta
+        };
         for (modifiers, expected) in [
-            (UiModifiers::default(), ImageViewportAction::Orbit(delta)),
+            (
+                UiModifiers::default(),
+                ImageViewportAction::Orbit(navigation_delta),
+            ),
             (
                 UiModifiers {
                     shift: true,
                     ..Default::default()
                 },
-                ImageViewportAction::Pan(delta),
+                ImageViewportAction::Pan(navigation_delta),
             ),
             (
                 UiModifiers {
@@ -1103,8 +1123,8 @@ mod tests {
                     .map(ImageViewportAction::intent))
                 .collect::<Vec<_>>(),
             [
-                ViewportIntent::Orbit(delta),
-                ViewportIntent::Pan(delta),
+                ViewportIntent::Orbit(-delta),
+                ViewportIntent::Pan(-delta),
                 ViewportIntent::Zoom(Vec2::new(0., 30.)),
                 ViewportIntent::Zoom(delta)
             ],

@@ -793,31 +793,48 @@ impl View {
         pointer: Vec2,
         (origin, scale): (Vec2, f32),
         tuning: PinEffectsTuning,
-        fixed_target: Option<(NodeId, usize)>,
+        target: WireVisualTarget,
     ) -> (Option<WireCandidate>, Vec<WireCandidate>) {
         use crate::blueprint_paint::WireFusion;
 
         let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
         let repulsion = WireFusion::range_for_scale(scale);
-        let candidates = self.wire_candidates_in_range(
-            document,
-            source.0,
-            source.1,
-            pointer,
-            (origin, scale),
-            attraction.max(repulsion),
-        );
+        let candidates = self
+            .wire_candidates_in_range(
+                document,
+                source.0,
+                source.1,
+                pointer,
+                (origin, scale),
+                attraction.max(repulsion),
+            )
+            .into_iter()
+            .filter(|candidate| {
+                candidate.distance <= if candidate.compatible { attraction } else { repulsion }
+            });
+        let fixed_target = match target {
+            WireVisualTarget::Drag => None,
+            WireVisualTarget::Fixed(node, pin) => Some((node, pin)),
+            WireVisualTarget::Nearest => {
+                let candidate = candidates.min_by(|a, b| a.distance.total_cmp(&b.distance));
+                let incompatible = candidate
+                    .filter(|candidate| !candidate.compatible)
+                    .into_iter()
+                    .collect();
+                return (candidate, incompatible);
+            }
+        };
         let mut compatible: Option<WireCandidate> = None;
         let mut incompatible = Vec::new();
         for candidate in candidates {
             if fixed_target.is_some_and(|target| target != (candidate.node, candidate.pin)) {
                 continue;
             }
-            if candidate.compatible && candidate.distance <= attraction {
+            if candidate.compatible {
                 if compatible.is_none_or(|current| candidate.distance < current.distance) {
                     compatible = Some(candidate);
                 }
-            } else if !candidate.compatible && candidate.distance <= repulsion {
+            } else {
                 incompatible.push(candidate);
             }
         }

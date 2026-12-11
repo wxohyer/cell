@@ -23,6 +23,60 @@ pub fn disconnect_requested(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinEffectsDragMode {
+    Manual,
+    Placement,
+}
+
+pub(crate) enum PinEffectsDragIntent {
+    Begin {
+        position: math::Vec2,
+        mode: PinEffectsDragMode,
+    },
+    Follow(math::Vec2),
+    Finish(Option<math::Vec2>),
+    Cancel,
+    Consume,
+}
+
+/// 将调参画布的指针和 Command 组合解释为预览线端点操作。
+pub(crate) fn pin_effects_drag(
+    event: &eui::UiEvent,
+    pointer: Option<&PointerIntent>,
+    active: Option<PinEffectsDragMode>,
+) -> Option<PinEffectsDragIntent> {
+    use PinEffectsDragIntent::*;
+
+    let placing = active == Some(PinEffectsDragMode::Placement);
+    if placing && matches!(event.kind, eui::UiEventKind::Modifiers(mods) if !mods.command) {
+        return Some(Finish(None));
+    }
+    let pointer = pointer?;
+    if active.is_none() {
+        return (pointer.phase == PointerPhase::Begin
+            && pointer.button == eui::PointerButton::Primary)
+            .then_some(Begin {
+                position: pointer.position,
+                mode: if pointer.modifiers.command {
+                    PinEffectsDragMode::Placement
+                } else {
+                    PinEffectsDragMode::Manual
+                },
+            });
+    }
+    Some(match pointer.phase {
+        PointerPhase::Update if placing && !pointer.modifiers.command => Finish(None),
+        PointerPhase::Update => Follow(pointer.position),
+        PointerPhase::End if pointer.button == eui::PointerButton::Primary => {
+            Finish((!placing || pointer.modifiers.command).then_some(pointer.position))
+        }
+        PointerPhase::Cancel => Cancel,
+        PointerPhase::Leave if !placing => Cancel,
+        _ => Consume,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -897,14 +897,15 @@ impl Widget for View {
             ctx.stop_propagation();
             return;
         }
-        let Some(pointer) = editor_input::pointer(event) else {
-            return;
-        };
+        let pointer = editor_input::pointer(event);
         if matches!(self.kind, Kind::Canvas)
-            && self.handle_pin_effects_pointer(ctx, &pointer, &document)
+            && self.handle_pin_effects_input(ctx, event, pointer.as_ref(), &document)
         {
             return;
         }
+        let Some(pointer) = pointer else {
+            return;
+        };
         if matches!(self.kind, Kind::Canvas)
             && !self.state.borrow().debug_surface.graph_trial
             && self

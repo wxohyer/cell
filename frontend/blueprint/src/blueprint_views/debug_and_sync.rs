@@ -382,7 +382,9 @@ impl BlueprintViews {
             s.org.selected_presentation = None;
         }
         if !same {
-            s.pin_effects.preview = None;
+            if s.pin_effects.preview.take().is_some() {
+                s.pin_effects.reset_position();
+            }
             s.debug_surface.debug
                 .sync_nodes(document.iter().flat_map(|d| d.nodes.iter().map(|n| n.id)));
         }

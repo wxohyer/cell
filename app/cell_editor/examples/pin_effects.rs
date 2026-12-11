@@ -23,10 +23,10 @@ use std::{collections::BTreeMap, sync::Arc};
 impl PreviewMode {
     fn hint(self) -> &'static str {
         match self {
-            Self::Fusion => "兼容 Pin · 拖动滑块观察融合",
-            Self::Conversion => "整数转字符串 · 可观察两种 Pin 颜色的混合",
-            Self::Repulsion => "不兼容 Pin · 拖动滑块观察排斥",
-            Self::Manual => "从粉色输出拖向粉色或红色输入。Esc 取消",
+            Self::Fusion => "兼容 Pin · 按住 Cmd 在画布上左拖端点，松开 Cmd 或左键后固定",
+            Self::Conversion => "整数转字符串 · 按住 Cmd 在画布上左拖端点，松开 Cmd 或左键后固定",
+            Self::Repulsion => "不兼容 Pin · 按住 Cmd 在画布上左拖端点，松开 Cmd 或左键后固定",
+            Self::Manual => "可从 Pin 手动拖线，或按住 Cmd 在画布上左拖并固定端点。Esc 取消",
         }
     }
 }
@@ -145,26 +145,21 @@ impl PinEffectsLab {
         self.canvas.set_pin_effects_tuning(self.current.tuning);
         self.canvas
             .set_pin_effects_manual_preview(mode == PreviewMode::Manual);
-        self.canvas.set_pin_effects_preview(match mode {
-            PreviewMode::Fusion | PreviewMode::Conversion | PreviewMode::Repulsion => {
-                Some(PinEffectsPreview {
-                    source_node: if mode == PreviewMode::Conversion {
-                        self.sample.numeric
-                    } else {
-                        self.sample.source
-                    },
-                    source_pin: 0,
-                    target_node: self.sample.target,
-                    target_pin: if mode == PreviewMode::Repulsion {
-                        self.sample.boolean
-                    } else {
-                        self.sample.string
-                    },
-                    offset: Vec2::new(-self.current.distance, 0.),
-                })
-            }
-            PreviewMode::Manual => None,
-        });
+        self.canvas.set_pin_effects_preview(Some(PinEffectsPreview {
+            source_node: if mode == PreviewMode::Conversion {
+                self.sample.numeric
+            } else {
+                self.sample.source
+            },
+            source_pin: 0,
+            target_node: self.sample.target,
+            target_pin: if mode == PreviewMode::Repulsion {
+                self.sample.boolean
+            } else {
+                self.sample.string
+            },
+            offset: Vec2::new(-self.current.distance, 0.),
+        }));
         self.canvas
             .invalidate_changed_views(self.runtime.scene_mut());
     }
@@ -177,6 +172,7 @@ impl PinEffectsLab {
     }
 
     fn apply_preset(&mut self, mut preset: Preset) {
+        self.canvas.reset_pin_effects_preview_position();
         let scene = self.runtime.scene_mut();
         for (parameter, row) in &self.rows {
             let value = row.set_value(scene, parameter.label(), preset.tuning.value(*parameter));

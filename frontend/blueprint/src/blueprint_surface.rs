@@ -98,7 +98,7 @@ use surface_models::{
 
 #[path = "blueprint_surface/pin_effects_preview.rs"]
 mod pin_effects_preview;
-use pin_effects_preview::WireVisualPointer;
+use pin_effects_preview::{WireVisualPointer, WireVisualTarget};
 
 const MIN_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.min_canvas_zoom;
 const MAX_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.max_canvas_zoom;
@@ -272,8 +272,18 @@ struct State {
 struct PinEffectsSurfaceState {
     tuning: PinEffectsTuning,
     preview: Option<(Weak<BlueprintEditor>, PinEffectsPreview)>,
+    position: Option<Vec2>,
+    preview_generation: u64,
     manual: bool,
     epoch: u64,
+}
+
+impl PinEffectsSurfaceState {
+    fn reset_position(&mut self) {
+        self.position = None;
+        self.preview_generation = self.preview_generation.wrapping_add(1);
+        self.epoch = self.epoch.wrapping_add(1);
+    }
 }
 
 impl State {
@@ -582,6 +592,8 @@ struct ViewInteractionState {
 
 /// 写入无关的只读 Pin 拖拽，始终绑定开始时的稳定画布投影和相机。
 struct PinEffectsDrag {
+    /// 手动拖线不设置代次。移动固定预览仅在所选样本仍然有效时提交端点。
+    preview_generation: Option<u64>,
     document: Weak<BlueprintEditor>,
     node: NodeId,
     pin: usize,

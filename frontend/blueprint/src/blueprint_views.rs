@@ -18,7 +18,7 @@ impl BlueprintViews {
         }
     }
 
-    /// 在当前投影中固定一条连线预览，供宿主进行可重复的视觉比较。
+    /// 在当前投影中固定一条连线预览。只读画布允许按住 Command 拖放端点。
     pub fn set_pin_effects_preview(&self, preview: Option<PinEffectsPreview>) {
         let mut state = self.state.borrow_mut();
         let preview = preview.and_then(|preview| {
@@ -45,16 +45,21 @@ impl BlueprintViews {
         };
         if !unchanged {
             state.pin_effects.preview = preview;
-            state.pin_effects.epoch = state.pin_effects.epoch.wrapping_add(1);
+            state.pin_effects.reset_position();
         }
     }
 
-    /// 允许只读画布捕获仅用于展示的 Pin 拖动。
+    /// 将试拖的预览端点恢复到样本距离。
+    pub fn reset_pin_effects_preview_position(&self) {
+        self.state.borrow_mut().pin_effects.reset_position();
+    }
+
+    /// 允许从 Pin 手动拖线，并在放置端点前隐藏固定样本。
     pub fn set_pin_effects_manual_preview(&self, enabled: bool) {
         let mut state = self.state.borrow_mut();
         if state.pin_effects.manual != enabled {
             state.pin_effects.manual = enabled;
-            state.pin_effects.epoch = state.pin_effects.epoch.wrapping_add(1);
+            state.pin_effects.reset_position();
         }
     }
 }

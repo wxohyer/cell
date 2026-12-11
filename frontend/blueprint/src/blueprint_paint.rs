@@ -181,19 +181,19 @@ pub struct PinRepulsionConfig {
 impl PinRepulsionConfig {
     pub const DEFAULT: Self = Self {
         cursor: PinLiquifyParams {
-            brush_offset_ratio: 1.32,
+            brush_offset_ratio: 1.30,
             brush_size: 300.0,
             brush_pressure: 100.0,
-            max_push_ratio: 0.76,
+            max_push_ratio: 0.92,
         },
         target: PinLiquifyParams {
-            brush_offset_ratio: 1.25,
-            brush_size: 280.0,
-            brush_pressure: 95.0,
-            max_push_ratio: 0.80,
+            brush_offset_ratio: 1.24,
+            brush_size: 290.0,
+            brush_pressure: 100.0,
+            max_push_ratio: 0.94,
         },
-        tip_max_push: 13.5,
-        max_warp_ratio: 0.82,
+        tip_max_push: 11.5,
+        max_warp_ratio: 0.92,
     };
 }
 

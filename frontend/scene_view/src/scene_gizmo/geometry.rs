@@ -64,6 +64,25 @@ impl Geometry {
         self
     }
 
+    /// 将 Gizmo 枢轴重定位到指定世界点（用于多选中位点枢轴），并按新深度重算 90px 尺度。
+    pub(crate) fn with_pivot_world(mut self, pivot_world: V3, camera: StaticCamera) -> Self {
+        let pivot = sub(pivot_world, camera.origin);
+        if finite(pivot) {
+            self.pivot = pivot;
+            if let Some((pixel, depth)) = self.projection.project(pivot)
+                && let Ok(step) = self
+                    .projection
+                    .unproject(Vec2::new(pixel.x, pixel.y + AXIS_PIXELS as f32), depth)
+            {
+                let length = norm(sub(step, pivot));
+                if length.is_finite() && length > 1e-12 {
+                    self.length = length;
+                }
+            }
+        }
+        self
+    }
+
     fn apply_space(&mut self) {
         match self.space {
             Space::Local => {
@@ -272,6 +291,10 @@ impl Geometry {
             }
             Handle::ScaleUniform => DragOperation::ScaleUniform { start: point },
         };
+        let initial_world_rot_axis = match handle {
+            Handle::RotateAxis(axis) => self.axes[axis],
+            _ => [0., 0., 1.],
+        };
         Ok(TransformDrag {
             projection: self.projection.clone(),
             pivot: self.pivot,
@@ -281,7 +304,10 @@ impl Geometry {
             handle,
             value: self.original,
             local_translation_delta: [0.; 3],
+            last_world_translation_delta: [0.; 3],
             accumulated_degrees: 0.,
+            last_rotation_rad: 0.,
+            last_rotation_world_axis: initial_world_rot_axis,
             scale_factor: 1.,
         })
     }

@@ -12,7 +12,10 @@ pub(crate) struct TransformDrag {
     pub(super) handle: Handle,
     pub(super) value: SceneTransform,
     pub(super) local_translation_delta: V3,
+    pub(super) last_world_translation_delta: V3,
     pub(super) accumulated_degrees: f64,
+    pub(super) last_rotation_rad: f64,
+    pub(super) last_rotation_world_axis: V3,
     pub(super) scale_factor: f64,
 }
 
@@ -92,6 +95,7 @@ impl TransformDrag {
                             }
                         }
                         self.local_translation_delta = world_delta;
+                        self.last_world_translation_delta = world_delta;
                         self.inverse_parent.transform_vector(world_delta)
                     }
                     Space::Local => {
@@ -131,6 +135,13 @@ impl TransformDrag {
                             raw_delta
                         };
                         self.local_translation_delta = local_delta;
+                        self.last_world_translation_delta = if snap.enabled {
+                            inverse_linear(self.inverse_parent)
+                                .map(|parent| parent.transform_vector(delta))
+                                .unwrap_or(world_delta)
+                        } else {
+                            world_delta
+                        };
                         delta
                     }
                 };
@@ -185,6 +196,7 @@ impl TransformDrag {
                 *previous = angle;
                 *accumulated = total;
                 self.accumulated_degrees = effective_total.to_degrees();
+                self.last_rotation_rad = effective_total;
             }
             DragOperation::ScaleAxis {
                 axis,

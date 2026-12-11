@@ -4,22 +4,10 @@
 //! App 组合根只负责连接 ProjectSession 与平台事件。
 
 use crate::scene_gizmo::Tool;
-pub use crate::scene_gizmo::{SnapConfig as SnapSettings, Space as TransformSpace};
+pub use crate::scene_gizmo::{PivotMode, SnapConfig as SnapSettings, Space as TransformSpace};
 use crate::selection::{SceneSelection, SelectionMode};
 use cell_3d::document::SceneEntityId;
 use eui_components::ImageViewportAction;
-
-/// 多对象变换时的枢轴参考点。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PivotMode {
-    /// 选中对象的包围盒/位置中位点。
-    #[default]
-    Median,
-    /// 当前主选中对象（active）的原点。
-    Active,
-    /// 每个对象各自绕自身原点变换。
-    IndividualOrigins,
-}
 
 /// 将视口交互意图映射为统一的选择模式。
 pub fn selection_mode_from_viewport_action(

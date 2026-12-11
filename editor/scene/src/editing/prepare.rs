@@ -168,6 +168,7 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
             | SceneEditRequest::SetTranslationAxis { .. }
             | SceneEditRequest::SetTranslation { .. }
             | SceneEditRequest::SetTransform { .. }
+            | SceneEditRequest::SetTransforms { .. }
     ) {
         return match plan_scene_scalar_edit(
             target.scene,
@@ -1068,7 +1069,8 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
         }
         SceneEditRequest::SetTranslationAxis { .. }
         | SceneEditRequest::SetTranslation { .. }
-        | SceneEditRequest::SetTransform { .. } => unreachable!("scalar edit planned above"),
+        | SceneEditRequest::SetTransform { .. }
+        | SceneEditRequest::SetTransforms { .. } => unreachable!("scalar edit planned above"),
         SceneEditRequest::InstantiatePrefab {
             parent,
             prefab,

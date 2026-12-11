@@ -3,7 +3,10 @@ use crate::parametric_gizmo::{
     CurveModalOp, CurveModalSolver, ParameterDraft, ParameterDrag, ParameterGeometry,
     ParameterHandle, ParameterIntent,
 };
-use crate::scene_gizmo::{Geometry, Handle, ModalTransform, SnapConfig, Space, Tool, TransformDrag};
+use crate::scene_gizmo::{
+    Geometry, Handle, ModalTransform, MultiTransformContext, PivotMode, SnapConfig, Space, Tool,
+    TransformDrag,
+};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind, SceneEntityId, SceneTransform},
     parametric::{Curve, CurvePointId, HandleType, SplineType},
@@ -59,6 +62,7 @@ struct Presented {
     lease: Lease,
     snapshot: Arc<SceneResourceSnapshot>,
     geometry: Geometry,
+    multi: Option<MultiTransformContext>,
     bounds: Rect,
     scale: f32,
     camera: StaticCamera,
@@ -76,6 +80,7 @@ struct Drag {
     solver: TransformDrag,
     handle: Handle,
     value: Option<SceneTransform>,
+    multi_values: Option<Vec<(SceneEntityId, SceneTransform)>>,
 }
 /// Blender 曲线编辑模式下的模态变换状态（G/R/S/Ctrl+T/Alt+S）。
 struct CurveModalState {
@@ -88,7 +93,9 @@ pub struct SceneInteraction {
     pub owner: Option<Lease>,
     tool: Tool,
     space: Space,
+    pivot: PivotMode,
     snap: SnapConfig,
+    selected_entities: Vec<SceneEntityId>,
     unavailable: Option<String>,
     presented: Option<Presented>,
     /// 仅为观察租约，不能设置 owner 或创建作者草稿。
@@ -106,6 +113,9 @@ pub struct SceneInteraction {
     parameter_commit_pending: bool,
     /// 已释放输入正在等待权威快照，不是作者文档。
     submitted: Option<(Lease, SceneTransform)>,
+    /// 多对象变换已释放并等待 Host 批量提交。
+    multi_submitted: Option<(Lease, Vec<(SceneEntityId, SceneTransform)>)>,
+    multi_commit_pending: bool,
     busy: bool,
     hover: Option<Handle>,
     /// 保留至释放，阻止本次按下的旧 Activate/Drag 再传给相机。
@@ -152,6 +162,30 @@ impl SceneInteraction {
     pub fn toggle_snap(&mut self) -> bool {
         self.snap.enabled = !self.snap.enabled;
         self.snap.enabled
+    }
+    pub fn pivot(&self) -> PivotMode {
+        self.pivot
+    }
+    pub fn set_pivot(&mut self, pivot: PivotMode) {
+        if self.pivot != pivot {
+            self.cancel();
+            self.presented = None;
+            self.pivot = pivot;
+        }
+    }
+    pub fn cycle_pivot(&mut self) -> PivotMode {
+        let next = self.pivot.next();
+        self.set_pivot(next);
+        next
+    }
+    /// 同步当前多选实体集合（不含主选择变动以外的作者写入）。
+    pub fn configure_selection(&mut self, entities: &[SceneEntityId]) {
+        if self.selected_entities != entities {
+            self.selected_entities = entities.to_vec();
+            if !self.has_active_gesture() {
+                self.presented = None;
+            }
+        }
     }
     pub fn set_shift_down(&mut self, shift: bool) {
         self.shift_down = shift;
@@ -250,7 +284,9 @@ impl SceneInteraction {
     }
 
     pub fn has_submission(&self) -> bool {
-        self.submitted.is_some() || self.parameter_submitted.is_some()
+        self.submitted.is_some()
+            || self.multi_submitted.is_some()
+            || self.parameter_submitted.is_some()
     }
     pub fn has_active_gesture(&self) -> bool {
         self.drag.is_some()
@@ -359,6 +395,19 @@ impl SceneInteraction {
         self.parameter_submitted
             .as_ref()
             .map(|(_, component, candidate)| (*component, candidate.clone()))
+    }
+
+    /// 多对象拖拽释放后仅交付一次；调用方提交一次原子批量变换命令。
+    pub fn take_multi_transform_commit(
+        &mut self,
+    ) -> Option<(Lease, Vec<(SceneEntityId, SceneTransform)>)> {
+        self.owner?;
+        if self.multi_commit_pending {
+            self.multi_commit_pending = false;
+            self.multi_submitted.clone()
+        } else {
+            None
+        }
     }
 
     /// 语义 Confirm 后仅交付一次；调用方提交一次带版本的 Project Command。
@@ -919,6 +968,8 @@ impl SceneInteraction {
     }
     pub fn cancel(&mut self) {
         self.submitted = None;
+        self.multi_submitted = None;
+        self.multi_commit_pending = false;
         self.parameter_submitted = None;
         self.parameter_commit_pending = false;
         self.cancel_active();
@@ -933,7 +984,7 @@ impl SceneInteraction {
         self.curve_modal = None;
         self.parameter_hover = None;
         self.hover = None;
-        if self.submitted.is_none() {
+        if self.submitted.is_none() && self.multi_submitted.is_none() {
             self.transforms.clear();
         }
         self.mesh = GizmoMesh::default();
@@ -1020,11 +1071,28 @@ impl SceneInteraction {
                                 self.selected_control_points.iter().next().copied();
                         }
                     }
+                    let multi = MultiTransformContext::new(
+                        snapshot,
+                        &self.selected_entities,
+                        lease.entity,
+                        self.pivot,
+                        camera,
+                        bounds.size(),
+                    )
+                    .ok()
+                    .flatten();
+                    let mut geometry = geometry.with_tool(self.tool).with_space(self.space);
+                    if let Some(ref multi_ctx) = multi
+                        && self.pivot == PivotMode::Median
+                    {
+                        geometry = geometry.with_pivot_world(multi_ctx.pivot_world(), camera);
+                    }
                     self.unavailable = None;
                     Some(Presented {
                         lease,
                         snapshot: Arc::clone(snapshot),
-                        geometry: geometry.with_tool(self.tool).with_space(self.space),
+                        geometry,
+                        multi,
                         bounds,
                         scale,
                         camera,
@@ -1393,6 +1461,7 @@ impl SceneInteraction {
                             solver: p.geometry.begin(handle, position)?,
                             handle,
                             value: None,
+                            multi_values: None,
                         });
                     }
                 }
@@ -1435,6 +1504,16 @@ impl SceneInteraction {
                     self.pressed = false;
                     return Ok(None);
                 }
+                let multi_result = self
+                    .presented
+                    .as_ref()
+                    .zip(self.drag.as_ref())
+                    .and_then(|(p, d)| {
+                        d.multi_values
+                            .as_ref()
+                            .filter(|values| values.len() >= 2)
+                            .map(|values| (p.lease, values.clone()))
+                    });
                 let result = self
                     .presented
                     .as_ref()
@@ -1442,7 +1521,13 @@ impl SceneInteraction {
                     .and_then(|(p, d)| d.value.map(|v| (p.lease, v)));
                 // 结束输入租约，但保留最后呈现矩阵，
                 // 直到 Host 在同一展示流程中安装新快照。
-                self.submitted = result;
+                if let Some((lease, values)) = multi_result {
+                    self.multi_submitted = Some((lease, values));
+                    self.multi_commit_pending = true;
+                    self.submitted = result;
+                } else {
+                    self.submitted = result;
+                }
                 self.cancel_active();
                 self.pressed = false;
                 return Ok(result);
@@ -1537,8 +1622,21 @@ impl SceneInteraction {
         }
         if let Some((p, d)) = self.presented.as_ref().zip(self.drag.as_mut()) {
             let result = d.solver.update_with_snap(point, self.snap).and_then(|value| {
-                self.transforms = p.geometry.overrides(&p.snapshot, value)?;
-                d.value = Some(value);
+                if let Some(multi) = &p.multi {
+                    let values = multi.solve(&d.solver)?;
+                    self.transforms = multi.overrides(&p.snapshot, &values)?;
+                    let primary_value = values
+                        .iter()
+                        .find(|(id, _)| *id == p.lease.entity)
+                        .map(|(_, t)| *t)
+                        .unwrap_or(value);
+                    d.multi_values = Some(values);
+                    d.value = Some(primary_value);
+                } else {
+                    self.transforms = p.geometry.overrides(&p.snapshot, value)?;
+                    d.multi_values = None;
+                    d.value = Some(value);
+                }
                 Ok(())
             });
             if result.is_err() {

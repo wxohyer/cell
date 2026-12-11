@@ -45,6 +45,36 @@ impl Space {
     }
 }
 
+/// 多对象变换时的枢轴参考点。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PivotMode {
+    /// 选中对象的世界原点中位点。
+    #[default]
+    Median,
+    /// 当前主选中对象（active）的原点。
+    Active,
+    /// 每个对象各自绕自身原点变换。
+    IndividualOrigins,
+}
+
+impl PivotMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Median => Self::Active,
+            Self::Active => Self::IndividualOrigins,
+            Self::IndividualOrigins => Self::Median,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Median => "中位点",
+            Self::Active => "活动对象",
+            Self::IndividualOrigins => "各自原点",
+        }
+    }
+}
+
 /// 增量吸附配置（视图会话状态，不进入持久化文档）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SnapConfig {
@@ -160,10 +190,12 @@ pub(crate) struct Geometry {
 mod drag_and_math;
 mod geometry;
 mod modal;
+mod multi;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use drag_and_math::TransformDrag;
+pub(crate) use multi::MultiTransformContext;
 use drag_and_math::{
     Constraint, DragOperation, Projection, add, ancestor_world, axis_label, cross, dot, finite,
     finite_pixel, handle_color, inside_triangle, inverse_linear, line, mul, norm, normalize,

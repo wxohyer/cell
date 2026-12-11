@@ -407,6 +407,17 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 transform,
             ),
             op(
+                "scene.transforms_set",
+                &["scene.document"],
+                "Set complete Transforms for multiple entities atomically in one transaction.",
+                vec![p(
+                    "scene.transforms",
+                    Some(Text),
+                    true,
+                    "JSON array of [SceneEntityId, SceneTransform] pairs; 1..=8192 unique entities, max 2 MiB",
+                )],
+            ),
+            op(
                 "scene.component_add",
                 entity,
                 "Renderer requires model; animator accepts controller/clips; camera and custom.<name> have defaults.",

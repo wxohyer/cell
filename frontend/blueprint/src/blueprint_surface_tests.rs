@@ -185,6 +185,47 @@ mod debug_projection_tests {
             })
             .unwrap();
     }
+
+    #[test]
+    fn enabled_breakpoint_renders_as_red_circle_with_white_outer_glow() {
+        let (views, view, node, _) = fixture();
+        views.set_debug_markers(vec![BlueprintBreakpointMarker {
+            node,
+            configured: true,
+            enabled: true,
+            bound: false,
+            current: false,
+        }]);
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        view.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        let red_fill = Color32::from_rgb(235, 64, 76);
+        let circle_fill: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.mode == -1. && v.color == red_fill)
+            .collect();
+        assert_eq!(circle_fill.len(), 4, "应绘制 1 个解析圆形断点填充 Quad");
+        for v in &circle_fill {
+            assert!(
+                (v.data[0] - v.data[1]).abs() < 0.001,
+                "断点宽高必须相等以构成规整圆形"
+            );
+            assert!(
+                (v.data[2] - v.data[0]).abs() < 0.001,
+                "圆角半径必须等于半径以构成正圆"
+            );
+        }
+        let white_glow = mesh.vertices.iter().any(|v| {
+            v.mode == -3.
+                && v.color.r() == 255
+                && v.color.g() == 255
+                && v.color.b() == 255
+                && v.color.a() > 0
+        });
+        assert!(white_glow, "启用态断点应带白色外发光阴影");
+    }
 }
 
 #[cfg(test)]

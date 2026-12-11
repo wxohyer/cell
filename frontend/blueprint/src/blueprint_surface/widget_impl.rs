@@ -323,31 +323,38 @@ impl Widget for View {
                         if !marker.configured {
                             continue;
                         }
-                        let tint = if !marker.enabled {
-                            Color32::from_rgb(139, 148, 162)
-                        } else if !marker.bound {
-                            Color32::from_rgb(235, 166, 64)
-                        } else {
-                            Color32::from_rgb(235, 74, 87)
-                        };
                         let radius = (6. * scale).clamp(4., 8.);
                         let center = Vec2::new(rect.max.x - radius - 5., rect.min.y + radius + 5.);
                         let badge = Rect::from_min_max(
                             center - Vec2::splat(radius),
                             center + Vec2::splat(radius),
                         );
-                        r.draw_rect(
-                            badge,
-                            (marker.enabled && marker.bound).then_some(tint),
-                            Some(stroke(tint, 2.)),
-                        );
-                        if !marker.enabled {
+                        if marker.enabled {
+                            // 启用态断点绘制为规整红色实心圆并带白色外发光，确保在各色节点标题栏上清晰可见。
+                            let fill = Color32::from_rgb(235, 64, 76);
+                            let glow = eui::Shadow {
+                                offset: Vec2::ZERO,
+                                spread: (radius * 0.22).max(1.2),
+                                blur: (radius * 1.15).max(5.0),
+                                color: Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+                            };
+                            r.draw_rounded_rect_with_shadow(
+                                badge,
+                                radius,
+                                Some(fill),
+                                None,
+                                Some(glow),
+                            );
+                        } else {
+                            let muted = Color32::from_rgb(139, 148, 162);
+                            r.draw_rounded_rect(badge, radius, None, Some(stroke(muted, 1.8)));
+                            let bar_half = radius * 0.65;
                             r.draw_rect(
                                 Rect::from_min_max(
-                                    center - Vec2::new(radius, 1.),
-                                    center + Vec2::new(radius, 1.),
+                                    center - Vec2::new(bar_half, 0.9),
+                                    center + Vec2::new(bar_half, 0.9),
                                 ),
-                                Some(tint),
+                                Some(muted),
                                 None,
                             );
                         }

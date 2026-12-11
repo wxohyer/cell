@@ -482,7 +482,7 @@ impl Widget for View {
                         self.draw_pin_overlay(r, d, origin, scale, None);
                     }
                     if let Some((pointer, endpoint, Some(false), data_type, _, _)) = wire_overlay {
-                        BlueprintPaint::draw_wire_repulsion_overlay(
+                        let brush = BlueprintPaint::draw_wire_repulsion_overlay(
                             r,
                             pointer,
                             endpoint,
@@ -491,6 +491,9 @@ impl Widget for View {
                             1.0,
                             tuning.repulsion,
                         );
+                        if s.pin_effects.show_repulsion_guide && let Some(brush) = brush {
+                            BlueprintPaint::draw_repulsion_brush_guide(r, brush);
+                        }
                     }
                     self.draw_hovered_pins(r, d, origin, scale);
                     if let Some((

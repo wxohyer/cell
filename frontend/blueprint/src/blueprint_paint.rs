@@ -969,7 +969,7 @@ impl BlueprintPaint {
                 );
             }
         } else if compatible == Some(false) {
-            Self::draw_wire_repulsion_overlay(
+            let _ = Self::draw_wire_repulsion_overlay(
                 renderer,
                 pointer,
                 endpoint,
@@ -992,7 +992,7 @@ impl BlueprintPaint {
         }
     }
 
-    /// 在原始游标位置绘制端点，并将一个中点径向笔刷提交给全屏后处理。
+    /// 在原始游标位置绘制端点，并返回提交给全屏后处理的中点径向笔刷。
     pub(crate) fn draw_wire_repulsion_overlay(
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
@@ -1001,7 +1001,7 @@ impl BlueprintPaint {
         data_type: PinType,
         opacity: f32,
         config: PinRepulsionConfig,
-    ) {
+    ) -> Option<UiLiquifyBulgeBrush> {
         let color = pin_color(data_type);
         let opacity = opacity.clamp(0.0, 1.0);
         renderer.draw_circle(
@@ -1014,15 +1014,44 @@ impl BlueprintPaint {
             )),
         );
 
-        if opacity > 0.0 && pointer.distance(endpoint) <= WireFusion::range_for_scale(scale) {
-            renderer.push_liquify_bulge(UiLiquifyBulgeBrush {
-                pos: pointer.lerp(endpoint, 0.5),
-                radius: config.brush_size * scale,
-                pressure: config.brush_pressure / 100.0,
-                coefficient: config.coefficient,
-                iterations: config.iterations as u32,
-            });
+        if opacity <= 0.0 || !(pointer.distance(endpoint) <= WireFusion::range_for_scale(scale)) {
+            return None;
         }
+
+        let brush = UiLiquifyBulgeBrush {
+            pos: pointer.lerp(endpoint, 0.5),
+            radius: config.brush_size * scale,
+            pressure: config.brush_pressure / 100.0,
+            coefficient: config.coefficient,
+            iterations: config.iterations as u32,
+        };
+        if !brush.is_effective() {
+            return None;
+        }
+        renderer.push_liquify_bulge(brush);
+        Some(brush)
+    }
+
+    pub(crate) fn draw_repulsion_brush_guide(renderer: &mut Renderer<'_>, brush: UiLiquifyBulgeBrush) {
+        let ring = Rect::from_center_size(brush.pos, Vec2::splat(2.0 * brush.radius));
+        let guide = Color32::from_rgb(224, 247, 255);
+        let outline = Color32::from_rgb(21, 32, 44);
+        let width = 1.5_f32.min(brush.radius * 0.3);
+        // 径向液化保持半径边界和中心位置。描边置于解析圆上，小圆点标记中心。
+        renderer.draw_rounded_rect(
+            ring,
+            brush.radius,
+            None,
+            Some(StrokeStyle::new(outline, width * 2.0)),
+        );
+        renderer.draw_rounded_rect(
+            ring,
+            brush.radius,
+            None,
+            Some(StrokeStyle::new(guide, width)),
+        );
+        let dot = 1.75_f32.min(brush.radius * 0.18);
+        renderer.draw_circle(brush.pos, dot, Some(guide), None);
     }
 
     pub fn draw_node(

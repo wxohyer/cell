@@ -18,6 +18,15 @@ impl BlueprintViews {
         }
     }
 
+    /// 切换当前视图中有效排斥笔刷的范围和中心标记。
+    pub fn set_pin_effects_repulsion_guide(&self, visible: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.pin_effects.show_repulsion_guide != visible {
+            state.pin_effects.show_repulsion_guide = visible;
+            state.pin_effects.epoch = state.pin_effects.epoch.wrapping_add(1);
+        }
+    }
+
     /// 在当前投影中固定一条连线预览。只读画布允许按住 Command 拖放端点。
     pub fn set_pin_effects_preview(&self, preview: Option<PinEffectsPreview>) {
         let mut state = self.state.borrow_mut();

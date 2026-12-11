@@ -13,7 +13,7 @@ use blueprint_editor_frontend::{
 use eui::{
     Align, Button, HBox, Label, LinearSlot, Message, MessageConfig, MessageKind, SizeBox, Theme,
     UiAction, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiScene, VBox, WidgetId,
-    widgets::{ScrollView, Slider},
+    widgets::{Checkbox, ScrollView, Slider},
 };
 use eui_winit::{EuiApplication, FrameOutput, WindowSpec, run_app};
 use math::Vec2;
@@ -57,6 +57,7 @@ struct PinEffectsLab {
     message: WidgetId,
     distance_row: SliderRow,
     mode_label: WidgetId,
+    brush_guide: WidgetId,
     controls_scroll: WidgetId,
     focus_parameters_on_first_frame: bool,
 }
@@ -142,6 +143,19 @@ impl PinEffectsLab {
 
     fn update_preview(&mut self) {
         let mode = self.current.mode;
+        let show_guide = self
+            .runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.brush_guide, |widget| {
+                let checkbox = widget
+                    .as_any_mut()
+                    .downcast_mut::<Checkbox>()
+                    .expect("brush guide");
+                checkbox.set_enabled(mode == PreviewMode::Repulsion);
+                checkbox.is_enabled() && checkbox.is_checked()
+            })
+            .unwrap_or(false);
+        self.canvas.set_pin_effects_repulsion_guide(show_guide);
         self.canvas.set_pin_effects_tuning(self.current.tuning);
         self.canvas
             .set_pin_effects_manual_preview(mode == PreviewMode::Manual);
@@ -247,6 +261,7 @@ impl PinEffectsLab {
 
     fn action(&mut self, action: &UiAction) -> bool {
         match action.kind {
+            UiActionKind::ValueChanged if action.source == self.brush_guide => {}
             UiActionKind::Activated if action.source == self.save_preset => {
                 self.save_preset();
                 return true;
@@ -328,6 +343,7 @@ impl EuiApplication for PinEffectsLab {
 
         let mut panel_body = VBox::new();
         panel_body.set_spacing(6.);
+        let brush_guide = panel_body.push(Checkbox::new("显示笔刷范围"));
         let distance_row = SliderRow::add(
             &mut panel_body,
             "预览距离",
@@ -402,6 +418,7 @@ impl EuiApplication for PinEffectsLab {
             message,
             distance_row,
             mode_label,
+            brush_guide,
             controls_scroll,
             focus_parameters_on_first_frame: false,
         };

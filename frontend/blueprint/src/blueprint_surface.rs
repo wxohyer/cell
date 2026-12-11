@@ -275,6 +275,7 @@ struct PinEffectsSurfaceState {
     position: Option<Vec2>,
     preview_generation: u64,
     manual: bool,
+    show_repulsion_guide: bool,
     epoch: u64,
 }
 

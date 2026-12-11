@@ -323,11 +323,27 @@ mod tests {
             assert_eq!(brushes[0].pos, pointer.lerp(nearest, 0.5));
             assert_eq!(brushes[0].radius, 27. * scale);
             assert_eq!(visual_pointer(&runtime, &graph), Some(pointer));
+
+            views.set_pin_effects_repulsion_guide(true);
+            views.invalidate_changed_views(runtime.scene_mut());
+            let guided = runtime.update(viewport);
+            assert_eq!(guided.mesh.post_process, frame.mesh.post_process);
+            assert!(guided.mesh.vertices.len() > frame.mesh.vertices.len());
+            views.set_pin_effects_repulsion_guide(false);
+            views.invalidate_changed_views(runtime.scene_mut());
         }
 
+        views.set_pin_effects_repulsion_guide(true);
+        views.invalidate_changed_views(runtime.scene_mut());
         input.pointer_moved(Vec2::new(70., 60.));
         let frame = update(&mut runtime, &mut input);
         assert!(frame.mesh.post_process.is_empty());
+        views.set_pin_effects_repulsion_guide(false);
+        views.invalidate_changed_views(runtime.scene_mut());
+        assert_eq!(
+            runtime.update(viewport).mesh.vertices.len(),
+            frame.mesh.vertices.len()
+        );
         input.primary_released();
         update(&mut runtime, &mut input);
         assert!(views.take_edit_actions().is_empty());

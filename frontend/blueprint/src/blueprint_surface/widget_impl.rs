@@ -116,7 +116,7 @@ impl Widget for View {
                         let mut nearby_incompatible = self.incompatible_wire_candidates(
                             d, source.id, *pin, *pointer, origin, scale,
                         );
-                        nearby_incompatible.truncate(render::MAX_LIQUIFY_BRUSHES / 2);
+                        nearby_incompatible.truncate(2);
                         // 只有移动中的引脚实际产生吸引融合效果（已形成融合连接颈，或周边无不兼容引脚）时，
                         // 才放弃排斥效果；否则附近不兼容引脚照常触发液化排斥。
                         let has_active_attraction = candidate.is_some_and(|c| {

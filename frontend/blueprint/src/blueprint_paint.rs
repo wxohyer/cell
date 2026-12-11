@@ -153,10 +153,10 @@ pub struct PinLiquifyParams {
 
 impl PinLiquifyParams {
     /// 将「画笔大小」（0 ~ 300）映射为着色器归一化画笔半径（引脚半径倍数）。
-    /// 收敛至 0.85 ~ 1.80，避免过宽笔刷把整个引脚背面一起推扁。
+    /// 收敛至 0.72 ~ 1.28，确保笔刷聚焦在迎面局部弧段，不波及引脚背面或越过中缝反向拉扯对面引脚。
     pub fn brush_radius_ratio(self) -> f32 {
         let t = (self.brush_size / 300.0).clamp(0.0, 1.0);
-        0.85 + 0.95 * t
+        0.72 + 0.56 * t
     }
 
     /// 按「画笔压力」（0 ~ 100）与当前距离强度计算归一化推挤幅度。
@@ -182,19 +182,19 @@ pub struct PinRepulsionConfig {
 impl PinRepulsionConfig {
     pub const DEFAULT: Self = Self {
         cursor: PinLiquifyParams {
-            brush_offset_ratio: 1.30,
-            brush_size: 300.0,
+            brush_offset_ratio: 1.18,
+            brush_size: 260.0,
             brush_pressure: 100.0,
-            max_push_ratio: 0.90,
+            max_push_ratio: 0.85,
         },
         target: PinLiquifyParams {
-            brush_offset_ratio: 1.24,
-            brush_size: 290.0,
+            brush_offset_ratio: 1.16,
+            brush_size: 250.0,
             brush_pressure: 100.0,
-            max_push_ratio: 0.92,
+            max_push_ratio: 0.88,
         },
         tip_max_push: 13.5,
-        max_warp_ratio: 0.90,
+        max_warp_ratio: 0.86,
     };
 }
 
@@ -1089,9 +1089,11 @@ impl BlueprintPaint {
     ) -> (Vec<eui::UiLiquifyBrush>, f32, f32) {
         let base_radius = (5.5 * scale).max(0.001);
         let range = WireFusion::range_for_scale(scale);
-        let min_gap = (config.tip_max_push * scale).min(range * 0.36);
+        let repel_range = (range * 0.72).max(config.tip_max_push * scale + base_radius);
+        let min_gap = (config.tip_max_push * scale).min(repel_range * 0.60);
         let repel_strength = |distance: f32| -> f32 {
-            let raw = ((range - distance) / (range - min_gap).max(0.001)).clamp(0.0, 1.0);
+            let raw =
+                ((repel_range - distance) / (repel_range - min_gap).max(0.001)).clamp(0.0, 1.0);
             raw * raw * (3.0 - 2.0 * raw)
         };
         // 计算引脚在指定方向上的边缘半径倍数，确保无论圆形还是宽胶囊，笔刷都落在真实迎面边缘外侧。
@@ -1107,7 +1109,7 @@ impl BlueprintPaint {
         };
 
         let max_warp = (config.max_warp_ratio * base_radius).max(0.001);
-        let max_pairs = render::MAX_LIQUIFY_BRUSHES / 2;
+        let max_pairs = (render::MAX_LIQUIFY_BRUSHES / 2).min(2);
         let active_targets = &targets[..targets.len().min(max_pairs)];
         let mut brushes = Vec::with_capacity(active_targets.len() * 2);
         let mut max_strength = 0.0_f32;
@@ -1141,17 +1143,22 @@ impl BlueprintPaint {
             let target_edge = target_extent * base_radius;
             let cursor_edge = base_radius;
 
-            // 两引脚近距离相向推挤时，将各自笔刷中心与半径限制在两引脚中缝之内，防止反向笔刷互相抵消。
+            // 两引脚近距离相向推挤时，将各自笔刷中心限制在中缝之内，
+            // 并按“不越过对侧引脚外轮廓”硬性钳位半径，杜绝反向笔刷跨缝拉出尖刺、鼓包或把游标拉尖。
             let mid_from_target = 0.5 * (distance + target_edge - cursor_edge);
             let mid_from_cursor = distance - mid_from_target;
             let target_offset = (target_edge * config.target.brush_offset_ratio)
                 .min((mid_from_target - 0.55 * base_radius).max(0.25 * target_edge));
             let cursor_offset = (cursor_edge * config.cursor.brush_offset_ratio)
                 .min((mid_from_cursor - 0.55 * base_radius).max(0.25 * cursor_edge));
-            let target_radius = (target_radius_ratio * target_extent.max(1.0) * base_radius)
-                .min((distance * 0.52 * target_extent.max(1.0)).max(target_edge * 1.10));
-            let cursor_radius = (cursor_radius_ratio * base_radius)
-                .min((distance * 0.52).max(cursor_edge * 1.10));
+            let stroke_pad = 1.2 * scale;
+            let cursor_outer = cursor_edge + stroke_pad;
+            let target_outer = distance - target_edge - stroke_pad;
+            let target_no_spill = ((distance - target_offset) - cursor_outer).max(0.45 * base_radius);
+            let cursor_no_spill = (target_outer - cursor_offset).max(0.45 * base_radius);
+            let target_radius =
+                (target_radius_ratio * target_extent.max(1.0) * base_radius).min(target_no_spill);
+            let cursor_radius = (cursor_radius_ratio * base_radius).min(cursor_no_spill);
 
             // 单笔刷 smoothstep 最大斜率为 1.5/R，限制 P <= 0.64*R 保证无自身折叠（diffeomorphism）。
             let mut target_pressure =
@@ -1171,7 +1178,7 @@ impl BlueprintPaint {
                     let warp = max_warp * (raw / max_warp).tanh();
                     x - warp
                 };
-                let steps = 16usize;
+                let steps = 32usize;
                 let dx = distance / steps as f32;
                 let min_dq = 0.05 * dx;
                 let is_monotonic = |k: f32| -> bool {
@@ -2566,13 +2573,22 @@ mod tests {
         // 游标的两支笔刷（索引 1 和 3）应分别沿 +Y 和 -Y 反向叠加，且压力高于降压后的目标笔刷。
         assert!(dual_liquify.brushes[1].dir.y * dual_liquify.brushes[3].dir.y < 0.0);
         assert!(dual_liquify.brushes[1].pressure > dual_liquify.brushes[0].pressure);
-        // Flow 胶囊目标笔刷按椭圆边缘半径自适应，半径大于同参数的圆形目标笔刷。
-        assert!(dual_liquify.brushes[0].radius > dual_liquify.brushes[2].radius);
+        // 两支目标笔刷在近距离夹击下不得跨缝溢出到游标外轮廓内（避免把游标拉尖或拉出反向毛刺）。
+        let cursor_outer = 5.5 + 1.2;
+        assert!(
+            (dual_liquify.brushes[0].pos - mid).length() - dual_liquify.brushes[0].radius
+                >= cursor_outer - 0.05
+        );
+        assert!(
+            (dual_liquify.brushes[2].pos - mid).length() - dual_liquify.brushes[2].radius
+                >= cursor_outer - 0.05
+        );
         assert!((dual_liquify.max_warp - 0.82 * 5.5).abs() < 0.001);
 
         // 3. 近距离与 300% 缩放回归：贴近夹击（11.5x ~ 20x scale）时必须保留显著挤压压力，
-        // 且逆向采样映射 q(x) 严格单调递增（彻底杜绝自折叠与跨线幽灵点）。
+        // 逆向采样映射 q(x) 严格单调递增（彻底杜绝自折叠与跨线幽灵点），且笔刷不得跨缝覆盖对侧引脚。
         for scale in [1.0_f32, 3.0] {
+            let outer = (5.5 + 1.2) * scale;
             for base_dist in [11.5_f32, 13.5, 16.0, 20.0] {
                 let dist = base_dist * scale;
                 let target_pos = Vec2::new(dist, 0.0);
@@ -2592,6 +2608,16 @@ mod tests {
                     "scale={scale}, base_dist={base_dist}: 近距离挤压压力不得塌陷 ({:?})",
                     brushes.iter().map(|b| b.pressure).collect::<Vec<_>>()
                 );
+                if base_dist >= 13.5 {
+                    assert!(
+                        brushes[1].pos.x + brushes[1].radius <= dist - outer + 0.05,
+                        "scale={scale}, base_dist={base_dist}: 游标笔刷跨缝溢出到目标引脚"
+                    );
+                    assert!(
+                        brushes[0].pos.x - brushes[0].radius >= outer - 0.05,
+                        "scale={scale}, base_dist={base_dist}: 目标笔刷跨缝溢出到游标引脚"
+                    );
+                }
                 let falloff = |d: f32, r: f32| -> f32 {
                     let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
                     t * t * (3.0 - 2.0 * t)

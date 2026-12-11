@@ -1497,10 +1497,20 @@ pub fn grid_style() -> render::UiGridStyle {
         major_line_total_width: 1.4,
     }
 }
+/// 蓝图画布 GPU 编码帧上下文，使蓝图前端不依赖具体窗口宿主（如 `eui_winit`）。
+pub struct BlueprintGpuFrame<'a, 'ctx> {
+    pub context: &'a render::core::context::RenderContext<'ctx>,
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub pins: &'a mut render::core::resource_budget::FramePins,
+    pub images: &'a mut render::ui::external_image::ExternalImageRegistry,
+    pub resources: &'a mut render::core::frame_resources::FrameResourceBudget,
+    pub scale_factor: f32,
+}
+
 impl BlueprintGrid {
     pub fn encode_with_mesh(
         &mut self,
-        frame: &mut eui_winit::UiGpuFrame<'_>,
+        frame: &mut BlueprintGpuFrame<'_, '_>,
         bounds: Rect,
         origin: Vec2,
         scale: f32,

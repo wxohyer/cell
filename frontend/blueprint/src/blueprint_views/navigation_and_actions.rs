@@ -355,7 +355,7 @@ impl BlueprintViews {
     pub fn encode_grid(
         &self,
         scene: &eui::UiScene,
-        frame: &mut eui_winit::UiGpuFrame<'_>,
+        frame: &mut crate::blueprint_paint::BlueprintGpuFrame<'_, '_>,
     ) -> Result<bool, String> {
         let Some(geometry) = self.state.borrow().painted_canvas else {
             return Ok(false);
@@ -391,7 +391,7 @@ impl BlueprintViews {
                 let result = (|| {
                     if view.cache_presented.get() {
                         let outcome = gpu.prepare(
-                            frame,
+                            frame.context,
                             &font,
                             &images,
                             view.pan_cache.borrow().mesh(),

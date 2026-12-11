@@ -18,7 +18,6 @@ cell_semantics = { workspace = true }
 db = { path = "../../db" }
 eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
 eui_components = { workspace = true }
-eui_winit = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 log = { workspace = true }

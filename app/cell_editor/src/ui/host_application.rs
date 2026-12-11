@@ -599,12 +599,30 @@ impl EuiApplication for CellEditor {
         self.read_scale_benchmark
             .observe_scale_factor(f64::from(frame.scale_factor));
         if let Some(views) = &self.shared_event_navigation.views {
-            let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
+            let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                context: frame.context,
+                encoder: frame.encoder,
+                pins: frame.pins,
+                images: frame.images,
+                resources: frame.resources,
+                scale_factor: frame.scale_factor,
+            };
+            let _ = views.encode_grid(self.declarative.runtime().scene(), &mut bp_frame);
         }
         if self.application_run_ui.graph_trial_canvas_visible()
             && let Some(canvas) = &self.application_run_ui.graph_trial_canvas
         {
-            let _ = canvas.views.encode_grid(self.declarative.runtime().scene(), frame);
+            let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                context: frame.context,
+                encoder: frame.encoder,
+                pins: frame.pins,
+                images: frame.images,
+                resources: frame.resources,
+                scale_factor: frame.scale_factor,
+            };
+            let _ = canvas
+                .views
+                .encode_grid(self.declarative.runtime().scene(), &mut bp_frame);
         }
 
         self.asset_thumbnail_host

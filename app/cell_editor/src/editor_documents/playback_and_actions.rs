@@ -355,13 +355,21 @@ impl EditorDocuments {
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
                 if record.spatial_logic_active() {
+                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                        context: frame.context,
+                        encoder: frame.encoder,
+                        pins: frame.pins,
+                        images: frame.images,
+                        resources: frame.resources,
+                        scale_factor: frame.scale_factor,
+                    };
                     encoded |= record
                         .spatial
                         .as_ref()
                         .unwrap()
                         .logic
                         .views
-                        .encode_grid(ui.runtime().scene(), frame)?;
+                        .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
                     continue;
                 }
                 if let Surface::Preview(document) = &mut record.surface {
@@ -371,13 +379,31 @@ impl EditorDocuments {
                     && document.views.surface()
                         == ui_editor_frontend::author_view::UiAuthorSurface::Logic
                 {
+                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                        context: frame.context,
+                        encoder: frame.encoder,
+                        pins: frame.pins,
+                        images: frame.images,
+                        resources: frame.resources,
+                        scale_factor: frame.scale_factor,
+                    };
                     encoded |= document
                         .logic
                         .views
-                        .encode_grid(ui.runtime().scene(), frame)?;
+                        .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
                 }
                 if let Surface::Blueprint(document) = &record.surface {
-                    encoded |= document.views.encode_grid(ui.runtime().scene(), frame)?;
+                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                        context: frame.context,
+                        encoder: frame.encoder,
+                        pins: frame.pins,
+                        images: frame.images,
+                        resources: frame.resources,
+                        scale_factor: frame.scale_factor,
+                    };
+                    encoded |= document
+                        .views
+                        .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
                 }
                 if let Some(SceneDocumentView {
                     image,

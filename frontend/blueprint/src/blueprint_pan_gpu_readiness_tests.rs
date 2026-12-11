@@ -94,21 +94,7 @@ fn prepare(
     images: &eui::SharedImageAtlas,
     source: &Arc<UiMesh>,
 ) -> RendererPreparationOutcome {
-    let mut host = render::UiMeshRenderer::new_with_format(ctx, FORMAT);
-    let mut encoder = ctx.device().create_command_encoder(&Default::default());
-    let mut pins = ctx.device_resources().new_frame().unwrap();
-    let mut resources = FrameResourceBudget::default();
-    let frame = eui_winit::UiGpuFrame {
-        context: ctx,
-        encoder: &mut encoder,
-        pins: &mut pins,
-        images: host.external_images_mut(),
-        resources: &mut resources,
-        logical_size: SIZE,
-        physical_size: (WIDTH, HEIGHT),
-        scale_factor: 1.,
-    };
-    gpu.prepare(&frame, font, images, source, SIZE, Vec2::ZERO)
+    gpu.prepare(ctx, font, images, source, SIZE, Vec2::ZERO)
         .unwrap()
 }
 

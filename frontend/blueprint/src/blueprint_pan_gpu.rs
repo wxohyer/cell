@@ -34,7 +34,7 @@ impl PanGpu {
 
     pub fn prepare(
         &mut self,
-        frame: &eui_winit::UiGpuFrame<'_>,
+        context: &render::RenderContext<'_>,
         font: &eui::SharedFontAtlas,
         images: &eui::SharedImageAtlas,
         source: &Arc<UiMesh>,
@@ -43,22 +43,18 @@ impl PanGpu {
     ) -> Result<RendererPreparationOutcome, String> {
         // 保留 Host 混合空间。BlueprintGrid 将不透明 Unorm 目标标记为 sRGB 编码，供外层只解码一次；
         // 仅将此附件改为 sRGB 会改变阴影和字形的 Alpha 混合。
-        let format = frame
-            .context
+        let format = context
             .surface_config()
             .ok_or("蓝图需要已配置的绘图表面")?
             .format;
-        let device = frame.context.shared_device();
+        let device = context.shared_device();
         if self
             .device
             .as_ref()
             .is_none_or(|old| !Arc::ptr_eq(old, &device))
             || self.format != Some(format)
         {
-            self.renderer = Some(render::UiMeshRenderer::new_with_format(
-                frame.context,
-                format,
-            ));
+            self.renderer = Some(render::UiMeshRenderer::new_with_format(context, format));
             self.device = Some(device);
             self.format = Some(format);
             self.source = None;
@@ -85,19 +81,18 @@ impl PanGpu {
         } else {
             None
         };
-        let pending = frame.context.device_resources().has_pending_frames();
-        let result =
-            renderer
-                .prepare_frame(frame.context, font, images, mesh.as_ref())
-                .and_then(|()| {
-                    if renderer.update_viewport_translated(frame.context, size, translation) {
-                        Ok(())
-                    } else {
-                        Err(renderer.resource_error().unwrap_or(
-                            ResourceBudgetError::LimitExceeded("invalid Blueprint viewport"),
-                        ))
-                    }
-                });
+        let pending = context.device_resources().has_pending_frames();
+        let result = renderer
+            .prepare_frame(context, font, images, mesh.as_ref())
+            .and_then(|()| {
+                if renderer.update_viewport_translated(context, size, translation) {
+                    Ok(())
+                } else {
+                    Err(renderer.resource_error().unwrap_or(
+                        ResourceBudgetError::LimitExceeded("invalid Blueprint viewport"),
+                    ))
+                }
+            });
         if let Err(error) = result {
             self.source = None;
             if pending

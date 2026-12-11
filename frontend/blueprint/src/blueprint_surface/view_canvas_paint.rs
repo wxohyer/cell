@@ -153,6 +153,20 @@ impl View {
         scale: f32,
         range: std::ops::Range<usize>,
     ) {
+        self.draw_nodes_skipping_pins(renderer, document, selected, origin, scale, range, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_nodes_skipping_pins(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        selected: &[NodeId],
+        origin: Vec2,
+        scale: f32,
+        range: std::ops::Range<usize>,
+        skip_pins: Option<&BTreeSet<(NodeId, usize)>>,
+    ) {
         // 此动态阶段只计算一次连接关联，不按节点重复计算。
         let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
@@ -175,7 +189,7 @@ impl View {
                 .as_ref()
                 .filter(|p| p.lease.node == node.id);
             let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
-            BlueprintPaint::draw_node_with_pin_state_and_icon(
+            BlueprintPaint::draw_node_with_pin_state_and_icon_skipping(
                 renderer,
                 &connected,
                 self.bounds,
@@ -184,6 +198,7 @@ impl View {
                 position,
                 (origin, scale),
                 state.input_event_icon(node.id),
+                skip_pins,
             );
             if let Some(pending) = pending.filter(|p| {
                 matches!(

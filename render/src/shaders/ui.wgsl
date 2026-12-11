@@ -114,6 +114,31 @@ fn srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
     return select(high, low, encoded <= vec3<f32>(0.04045));
 }
 
+// Photoshop「向前推」液化位移场：支持笔刷位置、笔刷半径、笔刷方向、笔刷压力四个可控参数，
+// 在笔刷半径内按平滑径向衰减 (1 - u^2)^2 沿 push_dir 方向推移像素。
+fn liquify_push(
+    p: vec2<f32>,
+    brush_pos: vec2<f32>,
+    brush_radius: f32,
+    push_dir: vec2<f32>,
+    brush_pressure: f32,
+) -> vec2<f32> {
+    if (brush_pressure <= 0.0001 || brush_radius <= 0.0001) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let dir_len = length(push_dir);
+    if (dir_len <= 0.0001) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let dir = push_dir / dir_len;
+    let u = length(p - brush_pos) / brush_radius;
+    if (u >= 1.0) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let t = 1.0 - u * u;
+    return dir * (brush_pressure * t * t);
+}
+
 @fragment
 fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     return shade_ui(input, false);
@@ -194,27 +219,43 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     // Procedural color paints do not sample an atlas. Keep these ahead of the
     // prepared-image modes (9..11), which retain their original semantics.
     if (input.mode > 13.5) {
-        let strength = clamp(input.mode - 14.0, 0.0, 1.0);
-        let source_radius = max(input.data.z, 0.001);
-        let barrier_radius = max(input.data.w, 0.001);
-        let d_cursor = length(input.uv) - source_radius;
-        let d_barrier = length(input.uv - input.data.xy) - barrier_radius;
+        // mode 编码：14.0 + offset_q * 100 + radius_q + style_frac
+        // offset_q = round(brush_offset * 20)，radius_q = round(brush_radius * 10)，
+        // style_frac > 0.5 表示填充，<= 0.5 表示以半径归一化的半描边宽度。
+        let encoded = input.mode - 14.0;
+        let packed = floor(encoded);
+        let style_frac = fract(encoded);
+        let offset_q = floor(packed / 100.0);
+        let radius_q = packed - offset_q * 100.0;
+        let brush_offset = offset_q * 0.05;
+        let brush_radius = max(radius_q * 0.1, 0.5);
 
-        // 与 draw_sdf_fusion 的平滑并集对偶：对目标斥力圆做平滑差集 smax(d_cursor, -d_barrier, k)。
-        let k = max(source_radius * (1.1 + 0.8 * strength), 0.5);
-        let h = clamp(0.5 - 0.5 * (d_cursor + d_barrier) / k, 0.0, 1.0);
-        let d = mix(d_cursor, -d_barrier, h) + k * h * (1.0 - h);
+        // 从 data.xy / data.zw 解码两个排斥源的方向与压力，并计算各自笔刷位置。
+        let pressure_a = length(input.data.xy);
+        let dir_a = select(vec2<f32>(0.0, 0.0), input.data.xy / max(pressure_a, 0.0001), pressure_a > 0.0001);
+        let pos_a = -dir_a * brush_offset;
 
-        let aa = max(analytic_aa, 0.5);
-        let coverage = 1.0 - smoothstep(-aa, aa, d);
-        let rim_width = clamp(source_radius * 0.12, 0.5, 0.9);
-        let glow_extent = clamp(source_radius * 0.42, 1.5, 4.5);
-        let rim = 1.0 - smoothstep(rim_width, rim_width + aa * 0.65, abs(d));
-        let glow = (1.0 - smoothstep(0.0, glow_extent, d)) * (1.0 - coverage);
-        let concave = clamp(h * 1.8, 0.0, 1.0) * strength;
-        let color = mix(input.color.rgb, vec3<f32>(1.0), rim * (0.55 + 0.35 * concave));
-        let alpha = input.color.a * max(coverage, max(rim * 0.85, glow * 0.22));
-        return encode_output(vec4<f32>(color, alpha));
+        let pressure_b = length(input.data.zw);
+        let dir_b = select(vec2<f32>(0.0, 0.0), input.data.zw / max(pressure_b, 0.0001), pressure_b > 0.0001);
+        let pos_b = -dir_b * brush_offset;
+
+        // 叠加最多两个排斥源的液化位移场，通过逆向采样使像素平滑形变。
+        let warp = liquify_push(input.uv, pos_a, brush_radius, dir_a, pressure_a)
+            + liquify_push(input.uv, pos_b, brush_radius, dir_b, pressure_b);
+        let p_warped = input.uv - warp;
+        let d = length(p_warped) - 1.0;
+
+        let aa = max(analytic_aa, 0.001);
+        var coverage = 1.0 - smoothstep(-aa, aa, d);
+        if (style_frac <= 0.5) {
+            let half_stroke = max(style_frac, 0.0);
+            coverage = 1.0 - smoothstep(
+                max(half_stroke - aa, 0.0),
+                half_stroke + aa,
+                abs(d),
+            );
+        }
+        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
     }
     if (input.mode > 12.5) {
         let alpha = clamp(input.data.a, 0.0, 1.0);

@@ -612,28 +612,29 @@ fn sdf_fusion_emits_a_procedural_union_quad_with_local_centers() {
 }
 
 #[test]
-fn sdf_repulsion_emits_a_procedural_concave_quad_with_target_and_strength() {
+fn sdf_repulsion_emits_liquify_fill_and_stroke_quads_with_dual_pushes() {
     let mut font = FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
     renderer.draw_sdf_repulsion(
         Vec2::new(40.0, 30.0),
-        Vec2::new(56.0, 30.0),
         5.5,
-        8.6,
-        0.75,
-        Color32::from_rgb(0, 152, 170),
+        Vec2::new(0.6, 0.0),
+        Vec2::new(0.0, -0.4),
+        2.8,
+        0.85,
+        Some(Color32::from_rgb(18, 21, 26)),
+        Some(StrokeStyle::new(Color32::from_rgb(0, 152, 170), 2.3)),
     );
     let mesh = renderer.into_mesh();
-    assert_eq!(mesh.vertices.len(), 4);
-    assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
-    assert!(
-        mesh.vertices
-            .iter()
-            .all(|vertex| (vertex.mode - (SDF_REPULSION_MODE + 0.75)).abs() < 1.0e-5)
-    );
-    assert_eq!(mesh.vertices[0].data, [16.0, 0.0, 5.5, 8.6]);
-    assert!(mesh.vertices[0].pos.x <= 40.0 - 5.5);
-    assert!(mesh.vertices[2].pos.x >= 40.0 + 5.5);
+    assert_eq!(mesh.vertices.len(), 8);
+    assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    // packed = offset_q(17) * 100 + radius_q(28) = 1728；填充 style_frac = 0.75
+    assert!((mesh.vertices[0].mode - (SDF_REPULSION_MODE + 1728.75)).abs() < 1.0e-3);
+    assert_eq!(mesh.vertices[0].data, [0.6, 0.0, 0.0, -0.4]);
+    // 描边：half_stroke_ratio = 1.15 / 5.5
+    let expected_stroke_mode = SDF_REPULSION_MODE + 1728.0 + (2.3 * 0.5 / 5.5);
+    assert!((mesh.vertices[4].mode - expected_stroke_mode).abs() < 1.0e-3);
+    assert_eq!(mesh.vertices[4].data, [0.6, 0.0, 0.0, -0.4]);
 }
 
 #[test]

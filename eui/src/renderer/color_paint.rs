@@ -523,54 +523,83 @@ impl<'a> Renderer<'a> {
         );
     }
 
-    /// 将不兼容排斥时的游标液滴绘制为相对目标斥力场做平滑差集的解析 SDF 场。
-    /// 与 `draw_sdf_fusion`（平滑并集）数学对偶，面向目标的一侧顺着圆形轮廓平滑凹避。
+    /// 在片元着色器中以 Photoshop「向前推」液化位移场绘制发生排斥形变的圆形引脚。
+    /// `push_a` / `push_b` 编码最多两个排斥源的推挤方向与压力（向量方向为笔刷方向、长度为笔刷压力），
+    /// `brush_radius_ratio` 控制笔刷半径，`brush_offset_ratio` 控制笔刷位置（沿反推方向距圆心的半径倍数）。
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_sdf_repulsion(
         &mut self,
-        source: Vec2,
-        target: Vec2,
-        source_radius: f32,
-        barrier_radius: f32,
-        strength: f32,
-        color: Color32,
+        center: Vec2,
+        radius: f32,
+        push_a: Vec2,
+        push_b: Vec2,
+        brush_radius_ratio: f32,
+        brush_offset_ratio: f32,
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
     ) {
         if ![
-            source.x,
-            source.y,
-            target.x,
-            target.y,
-            source_radius,
-            barrier_radius,
-            strength,
+            center.x,
+            center.y,
+            radius,
+            push_a.x,
+            push_a.y,
+            push_b.x,
+            push_b.y,
+            brush_radius_ratio,
+            brush_offset_ratio,
         ]
         .into_iter()
         .all(f32::is_finite)
-            || source_radius <= 0.0
-            || color.a() == 0
+            || radius <= 0.0
         {
             return;
         }
-        let strength = strength.clamp(0.0, 1.0);
-        let barrier_radius = barrier_radius.max(0.0);
-        let glow_extent = (source_radius * 0.42).clamp(1.5, 4.5);
-        let feather = 2.0 + glow_extent;
-        let min = Vec2::splat(-source_radius - feather) + source;
-        let max = Vec2::splat(source_radius + feather) + source;
-        let rect = Rect::from_min_max(min, max);
-        self.builder.add_quad_with_attributes(
-            rect,
-            color,
-            rect.min - source,
-            rect.max - source,
-            SDF_REPULSION_MODE + strength,
-            [
-                target.x - source.x,
-                target.y - source.y,
-                source_radius,
-                barrier_radius,
-            ],
-            self.current_clip(),
+        let max_push_px = (push_a.length() + push_b.length()) * radius;
+        let stroke_pad = stroke.map_or(0.0, |s| s.width.max(0.0) * 0.5);
+        let half_extent = radius + max_push_px + stroke_pad + 3.0;
+        let rect = Rect::from_min_max(
+            center - Vec2::splat(half_extent),
+            center + Vec2::splat(half_extent),
         );
+        let uv_extent = half_extent / radius;
+        let uv_min = Vec2::splat(-uv_extent);
+        let uv_max = Vec2::splat(uv_extent);
+        let radius_q = (brush_radius_ratio * 10.0).round().clamp(5.0, 99.0);
+        let offset_q = (brush_offset_ratio * 20.0).round().clamp(0.0, 99.0);
+        let packed = offset_q * 100.0 + radius_q;
+        let data = [push_a.x, push_a.y, push_b.x, push_b.y];
+        let clip = self.current_clip();
+
+        if let Some(fill_color) = fill
+            && fill_color.a() > 0
+        {
+            self.builder.add_quad_with_attributes(
+                rect,
+                fill_color,
+                uv_min,
+                uv_max,
+                SDF_REPULSION_MODE + packed + 0.75,
+                data,
+                clip,
+            );
+        }
+        if let Some(stroke_style) = stroke
+            && stroke_style.width.is_finite()
+            && stroke_style.width > 0.0
+            && stroke_style.color.a() > 0
+        {
+            let half_stroke_ratio = (stroke_style.width * 0.5 / radius).clamp(0.02, 0.48);
+            self.builder.add_quad_with_attributes(
+                rect,
+                stroke_style.color,
+                uv_min,
+                uv_max,
+                SDF_REPULSION_MODE + packed + half_stroke_ratio,
+                data,
+                clip,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

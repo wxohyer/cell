@@ -757,8 +757,7 @@ impl ProjectController {
 
         if self.scene.asset == Some(asset) {
             self.scene.asset = None;
-            self.scene.selected_entity = None;
-            self.scene.selected_entities.clear();
+            self.scene.selection.clear();
             self.scene.snapshot = None;
             self.invalidate_scene_snapshot();
         }

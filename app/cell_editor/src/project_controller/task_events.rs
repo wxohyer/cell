@@ -969,16 +969,8 @@ impl ProjectController {
                             return outcome("场景读取期间项目版本已变化，正在重新读取…");
                         }
                         self.scene
-                            .selected_entities
-                            .retain(|entity| snapshot.scene.entities.contains_key(entity));
-                        if self
-                            .scene
-                            .selected_entity
-                            .is_some_and(|entity| !self.scene.selected_entities.contains(&entity))
-                        {
-                            self.scene.selected_entity =
-                                self.scene.selected_entities.last().copied();
-                        }
+                            .selection
+                            .retain_existing(|entity| snapshot.scene.entities.contains_key(&entity));
                         self.scene
                             .cached_snapshots
                             .insert(snapshot.scene_asset, snapshot.clone());
@@ -1161,8 +1153,8 @@ impl ProjectController {
                         if current && select_created {
                             let roots = scene_editor::created_scene_entities(&result, key.scene);
                             if !roots.is_empty() {
-                                self.scene.selected_entity = roots.first().copied();
-                                self.scene.selected_entities = roots;
+                                let primary = roots.first().copied();
+                                self.scene.selection.set_many(roots, primary);
                             }
                         }
                         self.apply_task_event(ProjectTaskEvent::CommandCompleted {

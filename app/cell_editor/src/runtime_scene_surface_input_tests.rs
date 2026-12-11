@@ -70,8 +70,8 @@ fn setup() -> (
     };
     view.borrow_mut().bind_owner(Some(owner));
     view.borrow_mut().install_camera_plan(
-        scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(Box::new(
-            scene_editor_frontend::scene_camera::EditorViewSnapshot::from_observer(
+        cell_player::scene::camera::RunCameraPlan::EditorFallback(Box::new(
+            cell_player::scene::camera::EditorViewSnapshot::from_observer(
                 OrbitCamera::default(),
                 SIZE,
             )

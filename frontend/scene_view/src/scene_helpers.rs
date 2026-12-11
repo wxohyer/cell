@@ -246,7 +246,7 @@ impl ProjectedHelpers {
         else {
             return;
         };
-        let Ok(pose) = crate::scene_camera::authored_pose(projected, size) else {
+        let Ok(pose) = cell_player::scene::camera::authored_pose(projected, size) else {
             return;
         };
         let pivot = std::array::from_fn(|axis| {
@@ -521,7 +521,7 @@ fn camera_frustum(
     size: Vec2,
     authored: &cell_3d::projection::ProjectedCamera,
 ) {
-    let Ok(pose) = crate::scene_camera::authored_pose(authored, size) else {
+    let Ok(pose) = cell_player::scene::camera::authored_pose(authored, size) else {
         return;
     };
     let aspect = f64::from(size.x) / f64::from(size.y);

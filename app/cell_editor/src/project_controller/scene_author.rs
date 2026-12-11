@@ -3,13 +3,18 @@
 use super::*;
 
 impl ProjectController {
+    pub fn scene_selection(&self) -> &scene_editor_frontend::selection::SceneSelection {
+        &self.scene.selection
+    }
+
     pub fn scene_selected_entity(&self) -> Option<SceneEntityId> {
-        self.active_scene_asset().and(self.scene.selected_entity)
+        self.active_scene_asset()
+            .and(self.scene.selection.primary())
     }
 
     pub fn scene_selected_entities(&self) -> Vec<SceneEntityId> {
         if self.active_scene_asset().is_some() {
-            self.scene.selected_entities.clone()
+            self.scene.selection.entities().to_vec()
         } else {
             Vec::new()
         }
@@ -234,14 +239,22 @@ impl ProjectController {
                 }
             },
         );
-        self.scene.selected_entity = primary;
-        self.scene.selected_entities = nodes;
+        self.scene.selection.set_many(nodes, primary);
         outcome(status)
     }
 
+    pub fn pick_scene_entity(
+        &mut self,
+        entity: SceneEntityId,
+        mode: scene_editor_frontend::selection::SelectionMode,
+    ) -> ProjectControllerOutcome {
+        let mut next = self.scene.selection.clone();
+        next.apply_pick(entity, mode);
+        self.select_scene_entities(next.entities().to_vec(), next.primary())
+    }
+
     pub fn clear_scene_selection(&mut self) -> ProjectControllerOutcome {
-        self.scene.selected_entity = None;
-        self.scene.selected_entities.clear();
+        self.scene.selection.clear();
         outcome("已清空场景选择")
     }
 

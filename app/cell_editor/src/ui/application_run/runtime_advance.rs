@@ -484,7 +484,7 @@ impl CellEditor {
                 .scenes
                 .get(&input.frozen.root)
                 .ok_or("运行根场景未准备")?;
-            let plan = scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+            let plan = cell_player::scene::camera::RunCameraPlan::from_source(
                 &scene.source.scene,
                 &scene.source.projection,
                 self.application_run_ui.scene_camera_seed,
@@ -748,11 +748,11 @@ impl CellEditor {
         if live.scene_presentation_owner != Some(owner) {
             let initialized = live.scene_presentation.arrange(live.bounds).and_then(|_| {
                 let snapshot =
-                    scene_editor_frontend::scene_execution::SceneRenderSource::render_snapshot(
+                    cell_player::scene::execution::SceneRenderSource::render_snapshot(
                         &source,
                     )
                     .ok_or("运行场景尚未就绪")?;
-                let plan = scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+                let plan = cell_player::scene::camera::RunCameraPlan::from_source(
                     &snapshot.source.scene,
                     snapshot.projection,
                     self.application_run_ui.scene_camera_seed,

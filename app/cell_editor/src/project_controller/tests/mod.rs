@@ -3566,7 +3566,7 @@ fn already_published_edit_is_consumed_after_switch_without_selecting_in_the_wron
     let result = pollster::block_on(session.apply_prepared(plan)).unwrap();
     let entity = scene_editor::created_scene_entity(&result, first).unwrap();
     controller.scene.asset = Some(second);
-    controller.scene.selected_entity = None;
+    controller.scene.selection.clear();
     controller.invalidate_scene_snapshot();
     let output = controller.apply_task_event(ProjectTaskEvent::SceneEditCompleted {
         key,

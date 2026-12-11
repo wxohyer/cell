@@ -7,7 +7,7 @@ use cell_project::{ProjectAuthorDocumentRequest, ProjectSessionHandle};
 use cell_runtime::RunState;
 use cell_storage::OperationContext;
 use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
-use scene_editor_frontend::scene_execution::SceneRenderSource;
+use cell_player::scene::execution::SceneRenderSource;
 use std::{
     sync::{Arc, mpsc},
     time::Duration,
@@ -2215,7 +2215,7 @@ fn scene_render_failure_is_visible_once_and_survives_pause_without_author_writes
 #[test]
 fn scene_behavior_preview_without_main_uses_frozen_view_even_with_other_camera_and_preserves_author()
  {
-    use scene_editor_frontend::scene_camera::{EditorViewSnapshot, RunCameraPlan};
+    use cell_player::scene::camera::{EditorViewSnapshot, RunCameraPlan};
     let (_temp, mut app, _, _) = ui_main();
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
     open(&mut app, scene);

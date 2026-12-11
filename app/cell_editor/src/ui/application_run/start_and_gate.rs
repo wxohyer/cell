@@ -214,7 +214,7 @@ impl CellEditor {
         } else {
             None
         };
-        scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+        cell_player::scene::camera::RunCameraPlan::from_source(
             &source.scene,
             &source.projection,
             seed,
@@ -320,7 +320,7 @@ impl CellEditor {
         purpose: super::ui_behavior_test::RunPurpose,
         explicit_entry: Option<blueprint_editor::NodeId>,
         debug_on_start: bool,
-        editor_view: Option<scene_editor_frontend::scene_camera::EditorViewSnapshot>,
+        editor_view: Option<cell_player::scene::camera::EditorViewSnapshot>,
     ) -> Result<(), String> {
         use crate::application_run_control::RunPurpose;
         let graph = match purpose {
@@ -542,7 +542,7 @@ impl CellEditor {
                         .scenes
                         .get(&prepared.frozen.root)
                         .ok_or("运行根场景未准备")?;
-                    scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+                    cell_player::scene::camera::RunCameraPlan::from_source(
                         &scene.source.scene,
                         &scene.source.projection,
                         editor_view,

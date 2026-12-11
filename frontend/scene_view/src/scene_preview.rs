@@ -49,7 +49,7 @@ pub struct ScenePreview {
     )>,
     picker: cell_3d::picking::PickService,
     picker_scope: Option<(db::ProjectId, db::AssetId)>,
-    effects: crate::scene_effects::SceneEffects,
+    effects: cell_player::scene::scene_effects::SceneEffects,
     gpu_budget_deferred: bool,
     gpu_prepare_warning: Option<String>,
 }
@@ -111,7 +111,7 @@ struct PresentedFrame {
     camera: StaticCamera,
     logical_size: Vec2,
     focus: [f64; 3],
-    editor_view: crate::scene_camera::EditorViewSnapshot,
+    editor_view: cell_player::scene::camera::EditorViewSnapshot,
 }
 impl PresentedFrame {
     fn map_point(self, viewport: Vec2, point: Vec2) -> Result<Vec2, String> {
@@ -135,7 +135,7 @@ struct PendingGpuScene {
     key: GpuPreparationKey,
     projection: SceneProjection,
     source: Option<Arc<SceneResourceSnapshot>>,
-    effects: crate::scene_effects::SceneEffectsFrame,
+    effects: cell_player::scene::scene_effects::SceneEffectsFrame,
 }
 /// 视图持有的 renderer、GPU 准备/接受状态及资源缓存，借用 Host 设备编码而不提交队列。
 struct PreviewGpu {
@@ -157,7 +157,7 @@ struct PreviewGpu {
     presented_source: Option<Arc<SceneResourceSnapshot>>,
     presented_projection: SceneProjection,
     presented_frame: Option<PresentedFrame>,
-    accepted_effects: crate::scene_effects::SceneEffectsFrame,
+    accepted_effects: cell_player::scene::scene_effects::SceneEffectsFrame,
     evaluation: Option<SceneEvaluationKey>,
     prepared_demand: Option<cell_3d::display::ResourceDemand>,
     version: Option<(
@@ -180,7 +180,7 @@ pub struct ParameterPreview {
 }
 impl ScenePreview {
     /// 捕获最后成功编码的完整图像，不捕获待处理导航请求。
-    pub fn capture_editor_view(&self) -> Result<crate::scene_camera::EditorViewSnapshot, String> {
+    pub fn capture_editor_view(&self) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
         self.gpu
             .as_ref()
             .and_then(|gpu| gpu.presented_frame)
@@ -192,7 +192,7 @@ impl ScenePreview {
     pub fn capture_editor_view_for(
         &self,
         source: &SceneResourceSnapshot,
-    ) -> Result<crate::scene_camera::EditorViewSnapshot, String> {
+    ) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
         let presented = self
             .gpu
             .as_ref()
@@ -602,7 +602,7 @@ impl ScenePreview {
         if self.clock_source == Some(key) && self.playback.is_some() {
             return Ok(());
         }
-        let duration = crate::scene_effects::group_duration(snapshot, self.playback_clip);
+        let duration = cell_player::scene::scene_effects::group_duration(snapshot, self.playback_clip);
         if duration <= 0. {
             return Ok(());
         }
@@ -1124,7 +1124,7 @@ impl ScenePreview {
             size,
             (environment.fade_distance * 1.2).min(1e12),
         )?;
-        let editor_view = crate::scene_camera::EditorViewSnapshot::from_presented(
+        let editor_view = cell_player::scene::camera::EditorViewSnapshot::from_presented(
             self.orbit,
             self.observing_camera,
             &display_projection,
@@ -1541,15 +1541,15 @@ fn preview_pose(
     projection: &SceneProjection,
     viewport: Vec2,
     minimum_far: f64,
-) -> Result<crate::scene_camera::ViewCameraPose, String> {
+) -> Result<cell_player::scene::camera::ViewCameraPose, String> {
     if let Some(component) = observing
         && let Some(camera) = projection.cameras.iter().find(|camera| {
             camera.component == cell_3d::projection::ProjectedComponentId::Author(component)
         })
     {
-        return crate::scene_camera::authored_pose(camera, viewport);
+        return cell_player::scene::camera::authored_pose(camera, viewport);
     }
-    crate::scene_camera::orbit_pose(orbit, viewport, minimum_far)
+    cell_player::scene::camera::orbit_pose(orbit, viewport, minimum_far)
 }
 
 // 投影父链保留 Prefab 实例身份；几何共享不代表选择相同。
@@ -1670,7 +1670,7 @@ mod animation_clip_order_tests {
 
     #[test]
     fn preview_clips_use_name_then_stable_identity_without_lesson_name_priority() {
-        let mut snapshot = crate::scene_effects::tests::fixture(false, false).snapshot;
+        let mut snapshot = crate::scene_effects_tests::fixture(false, false).snapshot;
         snapshot.scene = cell_3d::document::SceneDocument::new("Clip ordering");
         snapshot.projection = Default::default();
         snapshot.effects.clear();

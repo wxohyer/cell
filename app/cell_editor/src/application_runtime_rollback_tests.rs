@@ -12,7 +12,7 @@ use cell_3d::projection::ResourceVersion;
 use cell_3d::{document::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_runtime::{OwnerKind, RunLimits, RunSession};
-use scene_editor_frontend::scene_execution::SceneRenderSource;
+use cell_player::scene::execution::SceneRenderSource;
 use std::{collections::BTreeMap, sync::Arc};
 fn asset(key: FrozenAssetKey, kind: db::AssetKind, bytes: Vec<u8>) -> FrozenRunAsset {
     FrozenRunAsset {

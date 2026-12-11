@@ -395,7 +395,7 @@ impl EditorDocuments {
     pub(crate) fn active_scene_view_snapshot(
         &self,
         source: &scene_editor::SceneResourceSnapshot,
-    ) -> Result<scene_editor_frontend::scene_camera::EditorViewSnapshot, String> {
+    ) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
         match &self
             .records
             .get(self.active.as_ref().ok_or("当前没有场景视图")?)

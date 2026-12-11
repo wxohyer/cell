@@ -1,5 +1,5 @@
 //! 使用带动画附件和特效的微型授权快照，回归应用持有的运行状态。
-use super::*;
+use cell_player::scene::execution::*;
 use cell_3d::animation::{
     AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
 };
@@ -7,7 +7,7 @@ use cell_3d::{asset::*, document::*, effects::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use editor_resources::{scene::IntoSceneRuntimeSource, scene_effects::SceneSnapshotView};
 use scene_editor::SceneResourceSnapshot;
-use scene_view::runtime_overrides::{RuntimeSceneState, same_frozen_scene_source};
+use cell_player::scene::runtime_overrides::{RuntimeSceneState, same_frozen_scene_source};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},

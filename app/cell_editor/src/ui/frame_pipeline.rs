@@ -1232,30 +1232,11 @@ impl CellEditor {
                 match result {
                     Ok(Some(entity)) => {
                         self.inspector_owner = InspectorOwner::Editor;
-                        let mut entities = self.project_controller.scene_selected_entities();
-                        match selection {
-                            Some(eui_components::ImageViewportAction::ActivateToggle(_)) => {
-                                if let Some(index) = entities.iter().position(|id| *id == entity) {
-                                    entities.remove(index);
-                                } else {
-                                    entities.push(entity);
-                                }
-                            }
-                            Some(eui_components::ImageViewportAction::ActivateAdd(_)) => {
-                                if !entities.contains(&entity) {
-                                    entities.push(entity);
-                                }
-                            }
-                            _ => entities = vec![entity],
-                        }
+                        let mode = scene_editor_frontend::editor_controller::selection_mode_from_viewport_action(
+                            selection.as_ref(),
+                        );
                         self.editor_documents.cancel_scene_gestures();
-                        let primary = entities
-                            .contains(&entity)
-                            .then_some(entity)
-                            .or_else(|| entities.last().copied());
-                        let outcome = self
-                            .project_controller
-                            .select_scene_entities(entities, primary);
+                        let outcome = self.project_controller.pick_scene_entity(entity, mode);
                         self.apply_project_outcome(outcome);
                     }
                     Ok(None) => {

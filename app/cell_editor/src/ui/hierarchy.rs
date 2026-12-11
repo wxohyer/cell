@@ -155,16 +155,15 @@ impl CellEditor {
             if context.is_some() {
                 match kind {
                     HierarchyKind::Scene => {
-                        selected = self
-                            .project_controller
-                            .scene_selected_entity()
-                            .map(|id| id.to_string());
-                        selected_keys = self
-                            .project_controller
-                            .scene_selected_entities()
-                            .into_iter()
-                            .map(|id| id.to_string())
-                            .collect();
+                        if self.project_controller.active_scene_asset().is_some() {
+                            let selection = self.project_controller.scene_selection();
+                            selected = selection.primary().map(|id| id.to_string());
+                            selected_keys = selection
+                                .entities()
+                                .iter()
+                                .map(|id| id.to_string())
+                                .collect();
+                        }
                     }
                     HierarchyKind::Ui => {
                         selected = self

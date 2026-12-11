@@ -10,7 +10,7 @@ use eui::{
     UiEventPhase, UiFocusEventKind, UiFrame, UiInput, Widget, WidgetId, WidgetRef, WidgetSemantics,
 };
 use math::{Rect, Vec2};
-use scene_editor_frontend::scene_execution::SceneRenderSource;
+use cell_player::scene::execution::SceneRenderSource;
 use std::{any::Any, collections::BTreeMap};
 
 fn region_layout(bounds: Rect, names: &[&str]) -> BTreeMap<String, Rect> {

@@ -121,7 +121,7 @@ mod resource_package_picker;
 #[cfg(feature = "scene-demo")]
 mod scene_demo;
 #[cfg(test)]
-use scene_editor_frontend::scene_effects;
+use cell_player::scene::scene_effects;
 mod scene_file_picker;
 use scene_editor_frontend::scene_gizmo;
 use scene_editor_frontend::scene_interaction;

@@ -1,5 +1,5 @@
 //! 使用共享不可变运行夹具的 CPU 帧组合回归。
-use super::*;
+use cell_player::scene::scene_effects::*;
 use cell_3d::animation::{AnimationChannel, Interpolation, NodeAnimationTrack};
 use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -943,7 +943,7 @@ fn runtime_two_engines() -> (Fixture, SceneEntityId, SceneComponentId) {
 }
 #[test]
 fn runtime_two_animators_pause_resume_speed_seek_and_effects_share_each_phase() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let (f, b, animator_b) = runtime_two_engines();
     let source = Arc::new(f.snapshot);
     let original = source.scene.clone();
@@ -989,7 +989,7 @@ fn runtime_two_animators_pause_resume_speed_seek_and_effects_share_each_phase() 
 }
 #[test]
 fn runtime_inactive_to_active_rebuilds_model_fx_bounds_and_retains_source() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(true, true);
     f.snapshot.scene.entities.get_mut(&f.entity).unwrap().active = false;
     f.snapshot.projection = project_static_scene(
@@ -1030,7 +1030,7 @@ fn runtime_inactive_to_active_rebuilds_model_fx_bounds_and_retains_source() {
 }
 #[test]
 fn runtime_invalid_candidates_preserve_epoch_time_pose_and_fx() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let f = fixture(true, true);
     let a = ProjectedComponentId::Author(f.animator.unwrap());
     let mut run = RuntimeSceneState::new(Arc::new(f.snapshot)).unwrap();
@@ -1072,7 +1072,7 @@ fn runtime_invalid_candidates_preserve_epoch_time_pose_and_fx() {
 }
 #[test]
 fn runtime_paused_transform_and_resource_refresh_do_not_reset_phase() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let f = fixture(true, true);
     let a = ProjectedComponentId::Author(f.animator.unwrap());
     let source = Arc::new(f.snapshot);
@@ -1103,7 +1103,7 @@ fn runtime_paused_transform_and_resource_refresh_do_not_reset_phase() {
 
 #[test]
 fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(true, true);
     let prefab = version();
     let as_local = |t: &mut EffectTarget| {
@@ -1296,7 +1296,7 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
 }
 #[test]
 fn runtime_activating_invalid_inactive_animator_fails_without_mutating_any_frame() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(true, true);
     let mut ids = SystemIdGenerator;
     let bad = f
@@ -1341,7 +1341,7 @@ fn runtime_activating_invalid_inactive_animator_fails_without_mutating_any_frame
 
 #[test]
 fn runtime_scene_clock_once_effect_does_not_repeat_at_its_duration() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(false, false);
     let effect = *f.snapshot.effects.keys().next().unwrap();
     Arc::make_mut(f.snapshot.effects.get_mut(&effect).unwrap()).play_mode = PlayMode::Once;
@@ -1353,7 +1353,7 @@ fn runtime_scene_clock_once_effect_does_not_repeat_at_its_duration() {
 }
 #[test]
 fn runtime_reflected_scaled_rotated_trs_moves_draw_and_fx_anchor_in_same_frame() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let f = fixture(true, true);
     let key = ProjectedEntityId::Author(f.entity);
     let mut run = RuntimeSceneState::new(Arc::new(f.snapshot)).unwrap();
@@ -1380,7 +1380,7 @@ fn runtime_reflected_scaled_rotated_trs_moves_draw_and_fx_anchor_in_same_frame()
 
 #[test]
 fn runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author_targets() {
-    use crate::runtime_overrides::RuntimeSceneState;
+    use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(true, true);
     let as_local = |t: &mut EffectTarget| {
         let EffectTarget::Scene {

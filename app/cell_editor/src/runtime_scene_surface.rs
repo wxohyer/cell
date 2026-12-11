@@ -11,8 +11,8 @@ use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
 use render::three_d::OrbitCamera;
-use scene_editor_frontend::{
-    scene_execution::SceneRenderSource, scene_execution_view::SceneExecutionView,
+use cell_player::scene::{
+    execution::SceneRenderSource, execution_view::SceneExecutionView,
 };
 
 pub(crate) struct RuntimeScenePresentation {
@@ -91,9 +91,9 @@ impl RuntimeScenePresentation {
     }
     pub fn install_camera_plan(
         &mut self,
-        plan: scene_editor_frontend::scene_camera::RunCameraPlan,
+        plan: cell_player::scene::camera::RunCameraPlan,
     ) {
-        if let scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(seed) = &plan {
+        if let cell_player::scene::camera::RunCameraPlan::EditorFallback(seed) = &plan {
             self.observer = seed.observer();
         }
         self.view.set_camera_plan(plan);
@@ -187,7 +187,7 @@ impl RuntimeScenePresentation {
         }
         if !matches!(
             self.view.camera_plan(),
-            Some(scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(_))
+            Some(cell_player::scene::camera::RunCameraPlan::EditorFallback(_))
         ) || self.input_owner.is_none()
         {
             return false;
@@ -252,7 +252,7 @@ impl RuntimeScenePresentation {
     ) -> Result<bool, String> {
         if !matches!(
             self.view.camera_plan(),
-            Some(scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(_))
+            Some(cell_player::scene::camera::RunCameraPlan::EditorFallback(_))
         ) || self.action_owner.is_none()
             || self.action_owner != self.input_owner
         {
@@ -311,7 +311,7 @@ impl RuntimeScenePresentation {
         !self.render_failed && (self.dirty || self.view.cpu_preparation_pending())
     }
     #[cfg(test)]
-    pub fn camera_plan(&self) -> Option<&scene_editor_frontend::scene_camera::RunCameraPlan> {
+    pub fn camera_plan(&self) -> Option<&cell_player::scene::camera::RunCameraPlan> {
         self.view.camera_plan()
     }
     pub fn encode(
@@ -395,8 +395,8 @@ mod tests {
         };
         view.bind_owner(Some(lease));
         view.install_camera_plan(
-            scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(Box::new(
-                scene_editor_frontend::scene_camera::EditorViewSnapshot::from_observer(
+            cell_player::scene::camera::RunCameraPlan::EditorFallback(Box::new(
+                cell_player::scene::camera::EditorViewSnapshot::from_observer(
                     view.observer(),
                     Vec2::new(400., 300.),
                 )

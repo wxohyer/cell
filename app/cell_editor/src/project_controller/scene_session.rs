@@ -709,8 +709,7 @@ impl ProjectController {
         if !contains(key.scene, root_kind) {
             self.scene.refresh_requested = false;
             self.scene.asset = None;
-            self.scene.selected_entity = None;
-            self.scene.selected_entities.clear();
+            self.scene.selection.clear();
             self.scene.error = Some("打开的 Scene 已不存在，请明确打开另一个 Scene".into());
             return Some(scene_controller_error(
                 ProjectSessionErrorCode::NotFound,

@@ -71,7 +71,7 @@ impl ProjectController {
             key,
             revision: snapshot.project_revision,
             author_revision: snapshot.author_revision,
-            selected: self.scene.selected_entity,
+            selected: self.scene.selection.primary(),
             request,
             label: label.to_owned(),
             select_created,
@@ -98,7 +98,7 @@ impl ProjectController {
         }
         let same_basis = self.scene_request_is_current(queued.key)
             && self.scene_editor_active()
-            && self.scene.selected_entity == queued.selected
+            && self.scene.selection.primary() == queued.selected
             && self.scene.error.is_none()
             && self.scene.snapshot.as_ref().is_some_and(|s| {
                 s.project == queued.key.project

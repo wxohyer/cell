@@ -271,8 +271,7 @@ struct SceneControllerState {
     display_demand: Option<cell_3d::display::ResourceDemand>,
     asset: Option<AssetId>,
     browser_selection: Option<AssetId>,
-    selected_entity: Option<SceneEntityId>,
-    selected_entities: Vec<SceneEntityId>,
+    selection: scene_editor_frontend::selection::SceneSelection,
     selected_prefab: Option<AssetId>,
     snapshot: Option<Arc<SceneResourceSnapshot>>,
     /// One strong snapshot per open Scene document. These Arcs are the CPU-side

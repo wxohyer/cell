@@ -620,8 +620,7 @@ impl ProjectController {
         if matches!(descriptor.kind, EditorKind::Scene | EditorKind::Prefab) {
             let changed_scene = self.scene.asset != Some(id);
             if changed_scene {
-                self.scene.selected_entity = None;
-                self.scene.selected_entities.clear();
+                self.scene.selection.clear();
             }
             self.scene.asset = Some(id);
             if changed_scene {

@@ -639,8 +639,8 @@ impl ProjectController {
             let created =
                 scene_editor::created_scene_entities_from_changes(&accepted.changes, key.scene);
             if !created.is_empty() {
-                self.scene.selected_entity = created.last().copied();
-                self.scene.selected_entities = created;
+                let primary = created.last().copied();
+                self.scene.selection.set_many(created, primary);
             }
         }
         let incremental_host = blueprint

@@ -5,6 +5,7 @@ use editor_ui_shared::{
     EditorSidebarContribution,
 };
 
+pub mod editor_controller;
 pub mod effect_binding_dialog;
 pub mod effect_binding_view;
 pub mod hierarchy;
@@ -22,15 +23,16 @@ pub mod inspector_widgets;
 pub mod scene_create_menu;
 pub mod scene_display;
 pub mod scene_document_view;
-pub mod scene_execution;
-pub mod scene_execution_view;
 pub mod scene_tools;
 pub mod scene_ui;
-pub use scene_view::scene_camera::resolve_source_main_camera;
+pub mod selection;
 pub use scene_view::{
-    parametric_gizmo, scene_camera, scene_effects, scene_gizmo, scene_interaction, scene_preview,
-    scene_transform,
+    parametric_gizmo, scene_gizmo, scene_interaction, scene_preview, scene_transform,
 };
+
+#[cfg(test)]
+#[path = "scene_execution/tests.rs"]
+mod scene_execution_tests;
 
 /// 挂载到共用 Workbench 的声明式 Scene 属性面板。
 pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
@@ -63,4 +65,3 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     }),
 };
 
-pub use scene_view::runtime_overrides;

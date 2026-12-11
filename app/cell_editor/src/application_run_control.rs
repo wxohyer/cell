@@ -104,7 +104,7 @@ pub(crate) struct ApplicationRunUi {
     pub view: Option<eui::WidgetId>,
     pub graph_trial_canvas: Option<GraphTrialCanvas>,
     pub scene_preview: Option<db::AssetId>,
-    pub scene_camera_seed: Option<scene_editor_frontend::scene_camera::EditorViewSnapshot>,
+    pub scene_camera_seed: Option<cell_player::scene::camera::EditorViewSnapshot>,
     pub purpose: RunPurpose,
     pub ui_test_window: Option<eui::WidgetId>,
     pub event_once_started: Option<web_time::Instant>,

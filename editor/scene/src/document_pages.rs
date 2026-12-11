@@ -68,6 +68,7 @@ const OPERATIONS: &[&str] = &[
     "scene.camera_main_set",
     "scene.entity_rename",
     "scene.entity_active_set",
+    "scene.entities_active_set",
     "scene.transform_set",
     "scene.transforms_set",
     "scene.section_plane_set",

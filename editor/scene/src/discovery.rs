@@ -375,6 +375,25 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 )],
             ),
             op(
+                "scene.entities_active_set",
+                &["scene.document"],
+                "Set the authored active flag for multiple entities atomically in one transaction.",
+                vec![
+                    p(
+                        "scene.entities",
+                        Some(List),
+                        true,
+                        "Nonempty list of complete entity references, at most 8192",
+                    ),
+                    p(
+                        "scene.active",
+                        Some(Bool),
+                        true,
+                        "Active in Scene and Run",
+                    ),
+                ],
+            ),
+            op(
                 "scene.entity_clone",
                 entity,
                 "Clone a complete entity subtree beside its source with fresh entity, component and instance identities.",

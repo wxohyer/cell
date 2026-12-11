@@ -290,8 +290,131 @@ impl CellEditor {
                                             self.handle_scene_command("scene-pivot-cycle");
                                             handled_any = true;
                                         }
+                                        "h" if self.project_controller.can_modify_project() => {
+                                            let selected = self
+                                                .project_controller
+                                                .scene_selected_entities();
+                                            let to_hide: Vec<_> = self
+                                                .project_controller
+                                                .scene_snapshot()
+                                                .map(|snapshot| {
+                                                    selected
+                                                        .into_iter()
+                                                        .filter(|id| {
+                                                            snapshot
+                                                                .scene
+                                                                .entities
+                                                                .get(id)
+                                                                .is_some_and(|e| e.active)
+                                                        })
+                                                        .collect()
+                                                })
+                                                .unwrap_or_default();
+                                            if !to_hide.is_empty() {
+                                                let outcome =
+                                                    self.project_controller.scene_submit_edit(
+                                                        SceneEditRequest::SetEntitiesActive {
+                                                            entities: to_hide,
+                                                            active: false,
+                                                        },
+                                                        "隐藏选中对象",
+                                                        false,
+                                                    );
+                                                self.apply_project_outcome(outcome);
+                                                handled_any = true;
+                                            }
+                                        }
+                                        "a" => {
+                                            let all: Vec<_> = self
+                                                .project_controller
+                                                .scene_snapshot()
+                                                .map(|s| s.scene.entities.keys().copied().collect())
+                                                .unwrap_or_default();
+                                            if !all.is_empty() {
+                                                let primary = self
+                                                    .project_controller
+                                                    .scene_selected_entity()
+                                                    .filter(|id| all.contains(id))
+                                                    .or_else(|| all.first().copied());
+                                                let outcome = self
+                                                    .project_controller
+                                                    .select_scene_entities(all, primary);
+                                                self.apply_project_outcome(outcome);
+                                                handled_any = true;
+                                            }
+                                        }
                                         _ => {}
                                     }
+                                } else if mods.alt && !ctrl && !mods.shift {
+                                    match lower.as_str() {
+                                        "h" if self.project_controller.can_modify_project() => {
+                                            let hidden: Vec<_> = self
+                                                .project_controller
+                                                .scene_snapshot()
+                                                .map(|snapshot| {
+                                                    snapshot
+                                                        .scene
+                                                        .entities
+                                                        .values()
+                                                        .filter(|e| !e.active)
+                                                        .map(|e| e.id)
+                                                        .collect()
+                                                })
+                                                .unwrap_or_default();
+                                            if !hidden.is_empty() {
+                                                let outcome =
+                                                    self.project_controller.scene_submit_edit(
+                                                        SceneEditRequest::SetEntitiesActive {
+                                                            entities: hidden,
+                                                            active: true,
+                                                        },
+                                                        "显示全部隐藏对象",
+                                                        false,
+                                                    );
+                                                self.apply_project_outcome(outcome);
+                                                handled_any = true;
+                                            }
+                                        }
+                                        "a" => {
+                                            if !self
+                                                .project_controller
+                                                .scene_selected_entities()
+                                                .is_empty()
+                                            {
+                                                let outcome = self
+                                                    .project_controller
+                                                    .clear_scene_selection();
+                                                self.apply_project_outcome(outcome);
+                                                handled_any = true;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                } else if ctrl && !mods.alt && !mods.shift && lower == "i" {
+                                    let current =
+                                        self.project_controller.scene_selected_entities();
+                                    let inverted: Vec<_> = self
+                                        .project_controller
+                                        .scene_snapshot()
+                                        .map(|snapshot| {
+                                            snapshot
+                                                .scene
+                                                .entities
+                                                .keys()
+                                                .copied()
+                                                .filter(|id| !current.contains(id))
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    let primary = inverted.first().copied();
+                                    let outcome = if inverted.is_empty() {
+                                        self.project_controller.clear_scene_selection()
+                                    } else {
+                                        self.project_controller
+                                            .select_scene_entities(inverted, primary)
+                                    };
+                                    self.apply_project_outcome(outcome);
+                                    handled_any = true;
                                 }
                                 continue;
                             }

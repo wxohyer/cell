@@ -570,3 +570,73 @@ fn entities_reparent_atomic_batch_reorder_cross_parent_and_undo() {
         vec![e_d, e_b, e_p]
     );
 }
+
+#[test]
+fn entities_active_set_batch_hide_unhide_and_undo() {
+    let mut ids = SequenceIdGenerator::new(0x9b22);
+    let asset = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let mut doc = SceneDocument::new("Batch Active");
+    let e_a = doc.create_entity(&mut ids, None, "A").unwrap();
+    let e_b = doc.create_entity(&mut ids, None, "B").unwrap();
+    let e_c = doc.create_entity(&mut ids, None, "C").unwrap();
+
+    let bytes = a.encode(&doc).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+
+    // 批量隐藏 [A, B]
+    let hide = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(0),
+        "scene.entities_active_set",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_b))),
+                ]),
+            ),
+            ("scene.active", SemanticValue::Bool(false)),
+        ],
+    );
+    let prepared = state.prepare_action(asset, 0, &hide).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_version"], 2);
+    a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+        .unwrap();
+    let hidden = state.transition(&prepared.delta, false).unwrap();
+    let doc_hidden = a.decode(&hidden.encode()).unwrap();
+    assert!(!doc_hidden.entities[&e_a].active);
+    assert!(!doc_hidden.entities[&e_b].active);
+    assert!(doc_hidden.entities[&e_c].active);
+
+    // 单步撤销恢复全部可见
+    assert_eq!(
+        hidden.transition(&prepared.delta, true).unwrap().encode(),
+        bytes
+    );
+
+    // 批量显示 [A, B]
+    let unhide = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(1),
+        "scene.entities_active_set",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_b))),
+                ]),
+            ),
+            ("scene.active", SemanticValue::Bool(true)),
+        ],
+    );
+    let prepared2 = hidden.prepare_action(asset, 1, &unhide).unwrap().unwrap();
+    let shown = hidden.transition(&prepared2.delta, false).unwrap();
+    assert_eq!(shown.encode(), bytes);
+}

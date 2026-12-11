@@ -420,6 +420,18 @@ pub(super) fn apply_request(
                 .ok_or_else(|| invalid("Scene entity does not exist"))?
                 .active = active;
         }
+        "scene.entities_active_set" => {
+            let entities = argument_entities(request)?;
+            let active = boolean(argument(request, "scene.active")?)?;
+            for &entity in &entities {
+                if !scene.entities.contains_key(&entity) {
+                    return Err(invalid("Scene entity does not exist"));
+                }
+            }
+            for entity in entities {
+                scene.entities.get_mut(&entity).unwrap().active = active;
+            }
+        }
         "scene.entity_clone" => {
             crate::fragment::duplicate_scene_entities(
                 scene,

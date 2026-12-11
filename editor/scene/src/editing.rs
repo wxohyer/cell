@@ -201,6 +201,10 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         active: bool,
     },
+    SetEntitiesActive {
+        entities: Vec<SceneEntityId>,
+        active: bool,
+    },
     CreateEntity {
         parent: Option<SceneEntityId>,
         name: String,

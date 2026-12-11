@@ -3,20 +3,50 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cell_3d::document::{SceneComponentKind, SceneDocument, SceneEntity};
 use eui::{IconRef, TreeNode, TreeNodeIcon};
+use math::Color32;
 
 pub fn roots(document: &SceneDocument) -> Vec<TreeNode> {
-    let mut stack: Vec<_> = document.roots.iter().rev().map(|id| (*id, false)).collect();
+    let mut stack: Vec<_> = document
+        .roots
+        .iter()
+        .rev()
+        .map(|id| (*id, false, false))
+        .collect();
     let mut visited = BTreeSet::new();
     let mut built = BTreeMap::new();
-    while let Some((id, exit)) = stack.pop() {
+    while let Some((id, exit, parent_hidden)) = stack.pop() {
         let Some(entity) = document.entities.get(&id) else {
             continue;
         };
+        let own_hidden = !entity.active;
+        let effective_hidden = parent_hidden || own_hidden;
         if exit {
             let (icon, tooltip) = entity_icon(document, entity);
             let mut node = TreeNode::new(&entity.name)
                 .with_key(id.to_string())
-                .with_icon(TreeNodeIcon::reference(IconRef::from_static(icon)));
+                .with_icon(TreeNodeIcon::reference(IconRef::from_static(icon)))
+                .with_row_action(
+                    IconRef::from_static(if effective_hidden {
+                        "cell/actions/hidden"
+                    } else {
+                        "cell/actions/visibility"
+                    }),
+                    format!(
+                        "{} {}",
+                        if parent_hidden {
+                            "父节点已隐藏"
+                        } else if own_hidden {
+                            "显示"
+                        } else {
+                            "隐藏"
+                        },
+                        entity.name
+                    ),
+                    !parent_hidden,
+                );
+            if effective_hidden {
+                node.icon_color = Some(Color32::from_rgb(118, 132, 147));
+            }
             if let Some(tooltip) = tooltip {
                 node = node.with_tooltip(tooltip);
             }
@@ -27,8 +57,14 @@ pub fn roots(document: &SceneDocument) -> Vec<TreeNode> {
                 .collect();
             built.insert(id, node);
         } else if visited.insert(id) {
-            stack.push((id, true));
-            stack.extend(entity.children.iter().rev().map(|id| (*id, false)));
+            stack.push((id, true, parent_hidden));
+            stack.extend(
+                entity
+                    .children
+                    .iter()
+                    .rev()
+                    .map(|id| (*id, false, effective_hidden)),
+            );
         }
     }
     document
@@ -204,5 +240,31 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn visibility_row_action_and_dimmed_icon_track_entity_and_parent_active_state() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let mut document = SceneDocument::new("Visibility");
+        let parent = document.create_entity(&mut ids, None, "Parent").unwrap();
+        let child = document
+            .create_entity(&mut ids, Some(parent), "Child")
+            .unwrap();
+        let sibling = document.create_entity(&mut ids, None, "Sibling").unwrap();
+
+        let visible_roots = roots(&document);
+        assert!(visible_roots[0].icon_color.is_none());
+        assert!(visible_roots[0].children[0].icon_color.is_none());
+        assert!(visible_roots[1].icon_color.is_none());
+
+        document.entities.get_mut(&parent).unwrap().active = false;
+        let hidden_roots = roots(&document);
+        assert!(hidden_roots[0].icon_color.is_some());
+        assert!(hidden_roots[0].children[0].icon_color.is_some());
+        assert!(hidden_roots[1].icon_color.is_none());
+        assert!(!visible_roots[0].same_row_action(&hidden_roots[0]));
+        assert!(!visible_roots[0].children[0].same_row_action(&hidden_roots[0].children[0]));
+        assert!(visible_roots[1].same_row_action(&hidden_roots[1]));
+        let _ = (child, sibling);
     }
 }

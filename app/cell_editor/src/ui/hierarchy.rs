@@ -449,24 +449,49 @@ impl CellEditor {
                         }
                     }
                 }
-                HierarchyAction::ToggleVisibility { key, .. } => {
-                    if kind == HierarchyKind::Ui
-                        && let Ok(node) = key.parse::<ui_editor::UiNodeId>()
-                        && let Some(visible) = self
-                            .project_controller
-                            .ui_snapshot()
-                            .and_then(|s| s.document.as_ref())
-                            .and_then(|doc| doc.nodes.get(&node))
-                            .map(|n| n.visible)
-                    {
-                        let outcome = self.project_controller.ui_set_node_property(
-                            node,
-                            "visible",
-                            cell_semantics::SemanticValue::Bool(!visible),
-                        );
-                        self.apply_project_outcome(outcome);
+                HierarchyAction::ToggleVisibility { key, .. } => match kind {
+                    HierarchyKind::Scene => {
+                        if let Ok(entity) = key.parse::<cell_3d::document::SceneEntityId>()
+                            && let Some(active) = self
+                                .project_controller
+                                .scene_snapshot()
+                                .and_then(|s| s.scene.entities.get(&entity))
+                                .map(|e| e.active)
+                        {
+                            let outcome = self.project_controller.scene_submit_edit(
+                                scene_editor::SceneEditRequest::SetEntityActive {
+                                    entity,
+                                    active: !active,
+                                },
+                                if active {
+                                    "隐藏场景对象"
+                                } else {
+                                    "显示场景对象"
+                                },
+                                false,
+                            );
+                            self.apply_project_outcome(outcome);
+                        }
                     }
-                }
+                    HierarchyKind::Ui => {
+                        if let Ok(node) = key.parse::<ui_editor::UiNodeId>()
+                            && let Some(visible) = self
+                                .project_controller
+                                .ui_snapshot()
+                                .and_then(|s| s.document.as_ref())
+                                .and_then(|doc| doc.nodes.get(&node))
+                                .map(|n| n.visible)
+                        {
+                            let outcome = self.project_controller.ui_set_node_property(
+                                node,
+                                "visible",
+                                cell_semantics::SemanticValue::Bool(!visible),
+                            );
+                            self.apply_project_outcome(outcome);
+                        }
+                    }
+                    HierarchyKind::Blueprint => {}
+                },
                 HierarchyAction::TreeDrop {
                     source,
                     target,

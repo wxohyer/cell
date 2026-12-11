@@ -123,6 +123,7 @@ struct Projection {
     shown: TransformDraft,
     enabled: bool,
     read_only: [bool; 9],
+    mixed: [bool; 9],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -130,6 +131,7 @@ struct AxisValue {
     value: f64,
     enabled: bool,
     read_only: bool,
+    mixed: bool,
 }
 
 impl Projection {
@@ -140,6 +142,7 @@ impl Projection {
             value,
             enabled: self.enabled,
             read_only: self.read_only[index],
+            mixed: self.mixed[index],
         }
     }
 }
@@ -260,6 +263,7 @@ impl TransformRows {
         enabled: bool,
         read_only: bool,
         submitted: bool,
+        mixed: [bool; 9],
     ) -> Result<(), DeclarativeError> {
         self.work.reads.clear();
         self.work.writes.clear();
@@ -298,6 +302,7 @@ impl TransformRows {
             read_only: std::array::from_fn(|axis| {
                 read_only || changed_from_baseline[axis] || submitted_axes[axis]
             }),
+            mixed,
         };
         let old = self.last_projected.replace(source);
         // 先比较精确值及编辑状态，再把发生变化的轴交给投影器，避免访问未变化的控件。
@@ -310,6 +315,7 @@ impl TransformRows {
                     || old.is_some_and(|old| {
                         old.enabled != source.enabled
                             || old.read_only[index] != source.read_only[index]
+                            || old.mixed[index] != source.mixed[index]
                     })
             })
             .collect::<Vec<_>>();
@@ -423,10 +429,12 @@ fn present(
             input.value() != state.value
                 || input.is_enabled() != state.enabled
                 || input.is_read_only() != state.read_only
+                || input.is_mixed() != state.mixed
         },
         |input| {
             input.set_enabled(state.enabled);
             input.set_read_only(state.read_only);
+            input.set_mixed(state.mixed);
             input.set_value(state.value);
         },
     ) {
@@ -518,6 +526,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(rows.work.mounted, 3);
@@ -565,6 +574,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(
@@ -587,6 +597,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(rows.work, TransformInspectorWork::default());
@@ -600,6 +611,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(rows.work.removed, 3);
@@ -617,6 +629,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(rows.work, TransformInspectorWork::default());
@@ -629,6 +642,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         let reopened = rows.control_id("scene-position-x").unwrap();
@@ -652,6 +666,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         let x = rows.control_id("scene-position-x").unwrap();
@@ -668,6 +683,7 @@ mod tests {
             true,
             false,
             true,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(rows.work.reads, ["position.x"]);
@@ -687,6 +703,7 @@ mod tests {
             true,
             false,
             false,
+            [false; 9],
         )
         .unwrap();
         assert_eq!(rows.work.reads, ["position.x"]);
@@ -694,5 +711,75 @@ mod tests {
         assert!(!rows.work.structure);
         assert_eq!(rows.control_id("scene-position-x"), Some(x));
         assert_eq!(value(&scene, x), (12.5, false));
+    }
+
+    #[test]
+    fn mixed_axis_updates_only_changed_axis_without_layout() {
+        let container = eui::VBox::new();
+        let mut rows = TransformRows::new(container.id());
+        let mut scene = UiScene::from_boxed(Box::new(container));
+        let theme = Theme::default();
+        let baseline = base();
+        rows.sync(
+            &mut scene,
+            &theme,
+            Some(baseline),
+            None,
+            true,
+            true,
+            false,
+            false,
+            [false; 9],
+        )
+        .unwrap();
+        let x = rows.control_id("scene-position-x").unwrap();
+        let y = rows.control_id("scene-position-y").unwrap();
+        scene.update(math::Vec2::new(300., 400.), Default::default());
+        let mut mixed = [false; 9];
+        mixed[0] = true;
+        rows.sync(
+            &mut scene,
+            &theme,
+            Some(baseline),
+            None,
+            true,
+            true,
+            false,
+            false,
+            mixed,
+        )
+        .unwrap();
+        assert_eq!(rows.work.reads, ["position.x"]);
+        assert_eq!(rows.work.writes, ["position.x"]);
+        assert_eq!(rows.work.layout, 0);
+        let is_mixed = |scene: &UiScene, id: WidgetId| {
+            scene
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<InputNumber>()
+                        .unwrap()
+                        .is_mixed()
+                })
+                .unwrap()
+        };
+        assert!(is_mixed(&scene, x));
+        assert!(!is_mixed(&scene, y));
+
+        rows.sync(
+            &mut scene,
+            &theme,
+            Some(baseline),
+            None,
+            true,
+            true,
+            false,
+            false,
+            [false; 9],
+        )
+        .unwrap();
+        assert_eq!(rows.work.reads, ["position.x"]);
+        assert_eq!(rows.work.writes, ["position.x"]);
+        assert!(!is_mixed(&scene, x));
     }
 }

@@ -809,6 +809,7 @@ impl InputNumber {
         let event = InputNumber::update_interaction(self, interaction);
         if begin
             && !pointer_begin
+            && !self.model.mixed
             && buffer_before == self.edit.edit_buffer
             && composition_before == self.edit.composition_pending
             && value_before == self.model.value

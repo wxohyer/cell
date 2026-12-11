@@ -286,6 +286,8 @@ impl SceneUi {
                     selected
                         .and_then(|entity| s.scene.entities.get(&entity).map(|owner| owner.active))
                 }),
+                entity_active_mixed: mixed.is_some_and(|summary| summary.mixed_active),
+                mixed_axes: mixed.map_or([false; 9], |summary| summary.mixed_axes),
                 status: frame
                     .preview_error
                     .map_or_else(|| frame.scene_status.clone(), preview_failure_status),

@@ -240,10 +240,23 @@ impl InputNumber {
             text_rect.min.x = (text_rect.min.x + column).min(text_rect.max.x);
         }
         if text_rect.max.x > text_rect.min.x && text_rect.max.y > text_rect.min.y {
+            let show_mixed =
+                self.model.mixed && !self.edit.focused && !self.gesture.is_dragging();
             let display_value = if self.edit.focused {
                 self.edit.edit_buffer.clone()
+            } else if show_mixed {
+                "—".to_owned()
             } else {
                 self.format_value()
+            };
+            let display_color = if show_mixed {
+                if self.model.enabled {
+                    self.style.text_read_only
+                } else {
+                    self.style.text_disabled
+                }
+            } else {
+                text_color
             };
             let Ok(text_layout) = renderer.measure_text_with_request(
                 &display_value,
@@ -301,7 +314,7 @@ impl InputNumber {
                 }
             }
             if renderer
-                .draw_measured_text(&text_layout, text_origin, text_color)
+                .draw_measured_text(&text_layout, text_origin, display_color)
                 .is_err()
             {
                 self.geometry.text_geometry.borrow_mut().take();
@@ -310,7 +323,7 @@ impl InputNumber {
                 return;
             }
 
-            if !self.is_editing() && !self.model.suffix.is_empty() {
+            if !self.is_editing() && !show_mixed && !self.model.suffix.is_empty() {
                 let suffix_x =
                     text_origin.x + text_layout.geometry.caret(display_value.len()).min.x;
                 renderer.draw_text(

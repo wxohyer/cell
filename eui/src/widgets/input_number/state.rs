@@ -157,6 +157,7 @@ pub(super) struct InputNumberModel {
     pub(super) prefix_color: Option<Color32>,
     pub(super) suffix: String,
     pub(super) drag_to_adjust: bool,
+    pub(super) mixed: bool,
     pub(super) enabled: bool,
     pub(super) read_only: bool,
     pub(super) error: Option<String>,
@@ -320,6 +321,7 @@ impl InputNumber {
                 prefix_color: None,
                 suffix: String::new(),
                 drag_to_adjust: false,
+                mixed: false,
                 enabled: true,
                 read_only: false,
                 error: None,
@@ -488,6 +490,19 @@ impl InputNumber {
     /// 返回文本区横向拖动调值的配置。
     pub fn drag_to_adjust(&self) -> bool {
         self.model.drag_to_adjust
+    }
+
+    /// 返回当前是否处于多选混合值视觉态（非编辑时显示 `—`）。
+    pub fn is_mixed(&self) -> bool {
+        self.model.mixed
+    }
+
+    /// 静默切换多选混合值视觉态；仅影响非编辑态绘制，不改变运行值或布局。
+    pub fn set_mixed(&mut self, mixed: bool) {
+        if self.model.mixed != mixed {
+            self.model.mixed = mixed;
+            self.model.dirty = true;
+        }
     }
 
     pub(super) fn is_editing(&self) -> bool {

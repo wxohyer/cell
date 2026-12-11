@@ -164,9 +164,6 @@ impl SceneUi {
         {
             return Some(status("场景或选择已改变，请重新输入变换"));
         }
-        if draft.transform == draft.original {
-            return None;
-        }
         let selected_entities = controller.scene_selected_entities();
         let batch = if selected_entities.len() >= 2 {
             controller.scene_snapshot().map(|snapshot| {
@@ -179,9 +176,18 @@ impl SceneUi {
         } else {
             None
         };
+        let has_batch_changes = batch.as_ref().is_some_and(|items| !items.is_empty());
+        if draft.transform == draft.original && !has_batch_changes {
+            return None;
+        }
         self.presentation.mark_transform_submitted(draft);
         let result = match batch {
-            Some(transforms) if transforms.len() >= 2 => controller.scene_set_transforms(transforms),
+            Some(transforms)
+                if transforms.len() >= 2
+                    || (transforms.len() == 1 && transforms[0].0 != draft.entity) =>
+            {
+                controller.scene_set_transforms(transforms)
+            }
             _ => controller.scene_set_transform(draft.transform),
         };
         if result.error_code.is_some() || !controller.has_pending_author_operation() {

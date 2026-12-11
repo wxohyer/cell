@@ -7,6 +7,7 @@ use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
 
 use crate::blueprint_theme::BlueprintCanvasTheme;
+use crate::pin_effects::{PinEffectsTuning, PinFusionConfig};
 
 const HEADER_HEIGHT: f32 = BlueprintCanvasTheme::DEFAULT.node_header_height;
 const PIN_TOP: f32 = BlueprintCanvasTheme::DEFAULT.node_pin_top;
@@ -34,30 +35,45 @@ impl WireFusion {
 
     /// 随画布缩放自适应的屏幕空间吸附与融合感应半径；100% 缩放时保持 48 px，放大至 300%+ 时同比放大。
     pub fn range_for_scale(scale: f32) -> f32 {
+        Self::scaled_range(Self::RANGE, scale)
+    }
+
+    pub fn scaled_range(range: f32, scale: f32) -> f32 {
         if !scale.is_finite() || scale <= 0. {
-            return Self::RANGE;
+            return range;
         }
-        (Self::RANGE * scale).clamp(Self::MIN_RANGE, Self::MAX_RANGE)
+        (range * scale).clamp(Self::MIN_RANGE, Self::MAX_RANGE)
     }
 
     /// 当指针靠近兼容引脚时，返回带轻微平滑磁吸偏移的视觉端点；
     /// 连线预览与融合液滴共享此端点，避免松手瞬间跳变。
+    #[cfg(test)]
     pub fn magnetic_tip(pointer: Vec2, endpoint: Vec2, scale: f32) -> Vec2 {
+        Self::magnetic_tip_with_config(pointer, endpoint, scale, PinFusionConfig::DEFAULT)
+    }
+
+    pub fn magnetic_tip_with_config(
+        pointer: Vec2,
+        endpoint: Vec2,
+        scale: f32,
+        config: PinFusionConfig,
+    ) -> Vec2 {
         let distance = pointer.distance(endpoint);
         if !distance.is_finite() || distance <= 0.001 {
             return endpoint;
         }
-        let shape = Self::at(distance, scale);
+        let shape = Self::at_with_config(distance, scale, config);
         if shape.strength <= 0. {
             return pointer;
         }
         let smooth = shape.strength * shape.strength * (3. - 2. * shape.strength);
-        let pull = 0.28 * smooth;
+        let pull = config.magnetic_pull * smooth;
         pointer.lerp(endpoint, pull)
     }
 
     /// 当指针靠近不兼容引脚时，返回沿外推方向平滑排斥后的视觉端点；
     /// 距离越近排斥越明显，避免连线末端落到不兼容引脚上，形成清晰的“同极排斥”手感。
+    #[cfg(test)]
     pub fn repelled_tip(pointer: Vec2, endpoint: Vec2, fallback_origin: Vec2, scale: f32) -> Vec2 {
         Self::repelled_tip_multi(
             pointer,
@@ -108,20 +124,26 @@ impl WireFusion {
         pointer + total_push
     }
 
+    #[cfg(test)]
     pub fn at(distance: f32, scale: f32) -> Self {
-        let range = Self::range_for_scale(scale);
+        Self::at_with_config(distance, scale, PinFusionConfig::DEFAULT)
+    }
+
+    pub fn at_with_config(distance: f32, scale: f32, config: PinFusionConfig) -> Self {
+        let range = Self::scaled_range(config.range, scale);
         let strength = (1. - distance / range).clamp(0., 1.);
-        let t = (strength * 4.).clamp(0., 1.);
+        let t = (strength * config.growth_speed).clamp(0., 1.);
         let grow = t * t * (3. - 2. * t);
-        let cursor_radius = 5.5 * scale;
-        let base_radius = 5.5 * scale;
+        let cursor_radius = config.cursor_radius * scale;
+        let base_radius = config.target_radius * scale;
         // 光标靠近原 Pin 时吸附增量逐渐收回。
         let separation = (distance / (base_radius * 2.).max(0.001)).clamp(0., 1.);
-        let target_radius = base_radius * (1. + 0.2 * grow * separation);
+        let target_radius = base_radius * (1. + config.target_growth * grow * separation);
         // 中心重合时 smooth-min 会增加 k/4，故 k 必须随距离归零；放大画布时上限同比放开。
-        let max_softness = (48. * scale).clamp(48., Self::MAX_RANGE);
-        let softness = ((40. + 8. * strength) * scale)
-            .min(distance * 1.4)
+        let max_softness =
+            (config.softness_limit * scale).clamp(config.softness_limit, Self::MAX_RANGE);
+        let softness = ((config.softness + config.softness_boost * strength) * scale)
+            .min(distance * config.softness_distance_ratio)
             .clamp(0.1, max_softness);
         // 可见连接颈阈值控制高亮强度；释放资格使用兼容感应范围，并通过动画完成融合。
         let saddle = (distance - cursor_radius - target_radius) * 0.5 - softness * 0.25;
@@ -919,8 +941,8 @@ impl BlueprintPaint {
         scale: f32,
         data_type: PinType,
     ) {
-        Self::draw_wire_fusion_fade_with_target(
-            renderer, pointer, endpoint, compatible, scale, data_type, None, None, 1.,
+        Self::draw_wire_fusion_fade(
+            renderer, pointer, endpoint, compatible, scale, data_type, 1.,
         );
     }
 
@@ -932,11 +954,12 @@ impl BlueprintPaint {
         from_ty: PinType,
         to_ty: PinType,
         scale: f32,
+        tuning: PinEffectsTuning,
     ) {
         if !is_implicit_conversion(from_ty, to_ty) {
             return;
         }
-        let shape = WireFusion::at(pointer.distance(endpoint), scale);
+        let shape = WireFusion::at_with_config(pointer.distance(endpoint), scale, tuning.fusion);
         draw_implicit_conversion_badge(
             renderer,
             pointer.lerp(endpoint, 0.5),
@@ -948,6 +971,7 @@ impl BlueprintPaint {
     }
 
     /// 带目标类型与隐式转换提示的拖拽融合覆盖层。
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_wire_fusion_overlay_with_conversion(
         renderer: &mut Renderer<'_>,
@@ -959,7 +983,7 @@ impl BlueprintPaint {
         target_type: Option<PinType>,
         conversion: Option<(PinType, PinType)>,
     ) {
-        Self::draw_wire_fusion_fade_with_target(
+        Self::draw_wire_fusion_fade_with_tuning(
             renderer,
             pointer,
             endpoint,
@@ -969,6 +993,7 @@ impl BlueprintPaint {
             target_type,
             conversion,
             1.,
+            PinEffectsTuning::DEFAULT,
         );
     }
 
@@ -981,13 +1006,14 @@ impl BlueprintPaint {
         data_type: PinType,
         opacity: f32,
     ) {
-        Self::draw_wire_fusion_fade_with_target(
+        Self::draw_wire_fusion_fade_with_tuning(
             renderer, pointer, endpoint, compatible, scale, data_type, None, None, opacity,
+            PinEffectsTuning::DEFAULT,
         );
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw_wire_fusion_fade_with_target(
+    pub(crate) fn draw_wire_fusion_fade_with_tuning(
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
         endpoint: Vec2,
@@ -997,16 +1023,20 @@ impl BlueprintPaint {
         target_type: Option<PinType>,
         conversion: Option<(PinType, PinType)>,
         opacity: f32,
+        tuning: PinEffectsTuning,
     ) {
         let distance = pointer.distance(endpoint);
-        let shape = WireFusion::at(distance, scale);
+        let fusion = tuning.fusion;
+        let shape = WireFusion::at_with_config(distance, scale, fusion);
         let clamped_opacity = opacity.clamp(0., 1.);
         if compatible == Some(true) {
             let base_color = pin_color(data_type);
             let fusion_color = match target_type {
-                Some(target) if target != data_type => {
-                    blend_color(base_color, pin_color(target), 0.45 * shape.strength)
-                }
+                Some(target) if target != data_type => blend_color(
+                    base_color,
+                    pin_color(target),
+                    fusion.target_color_mix * shape.strength,
+                ),
                 _ => base_color,
             };
             renderer.draw_sdf_fusion(
@@ -1017,9 +1047,10 @@ impl BlueprintPaint {
                 shape.softness,
                 fusion_color.with_alpha(
                     ((if shape.connected {
-                        240.
+                        fusion.joined_alpha
                     } else {
-                        150. + 90. * shape.strength
+                        fusion.open_alpha
+                            + (fusion.joined_alpha - fusion.open_alpha) * shape.strength
                     }) * clamped_opacity) as u8,
                 ),
             );
@@ -1067,14 +1098,14 @@ impl BlueprintPaint {
                 data_type: target_type.unwrap_or(PinType::Any),
                 connected: false,
             };
-            Self::draw_wire_repulsion_overlay(
+            Self::draw_wire_repulsion_overlay_with_tuning(
                 renderer,
                 pointer,
                 &[target],
                 scale,
                 data_type,
                 clamped_opacity,
-                PinRepulsionConfig::DEFAULT,
+                tuning,
             );
         } else {
             let color = pin_color(data_type);
@@ -1100,9 +1131,28 @@ impl BlueprintPaint {
         scale: f32,
         config: PinRepulsionConfig,
     ) -> (Vec<eui::UiLiquifyBrush>, f32, f32) {
+        Self::collect_wire_repulsion_liquify_brushes_with_tuning(
+            pointer,
+            targets,
+            scale,
+            PinEffectsTuning {
+                repulsion: config,
+                ..PinEffectsTuning::DEFAULT
+            },
+        )
+    }
+
+    pub(crate) fn collect_wire_repulsion_liquify_brushes_with_tuning(
+        pointer: Vec2,
+        targets: &[RepelledTargetPin],
+        scale: f32,
+        tuning: PinEffectsTuning,
+    ) -> (Vec<eui::UiLiquifyBrush>, f32, f32) {
+        let config = tuning.repulsion;
         let base_radius = (5.5 * scale).max(0.001);
         let range = WireFusion::range_for_scale(scale);
-        let repel_range = (range * 0.72).max(config.tip_max_push * scale + base_radius);
+        let repel_range =
+            (range * tuning.repulsion_range_ratio).max(config.tip_max_push * scale + base_radius);
         let min_gap = (config.tip_max_push * scale).min(repel_range * 0.60);
         let repel_strength = |distance: f32| -> f32 {
             let raw =
@@ -1257,13 +1307,39 @@ impl BlueprintPaint {
         opacity: f32,
         config: PinRepulsionConfig,
     ) {
+        Self::draw_wire_repulsion_overlay_with_tuning(
+            renderer,
+            pointer,
+            targets,
+            scale,
+            data_type,
+            opacity,
+            PinEffectsTuning {
+                repulsion: config,
+                ..PinEffectsTuning::DEFAULT
+            },
+        );
+    }
+
+    pub(crate) fn draw_wire_repulsion_overlay_with_tuning(
+        renderer: &mut Renderer<'_>,
+        pointer: Vec2,
+        targets: &[RepelledTargetPin],
+        scale: f32,
+        data_type: PinType,
+        opacity: f32,
+        tuning: PinEffectsTuning,
+    ) {
         let clamped_opacity = opacity.clamp(0.0, 1.0);
         let base_radius = (5.5 * scale).max(0.001);
         let (brushes, max_warp, max_strength) =
-            Self::collect_wire_repulsion_liquify_brushes(pointer, targets, scale, config);
+            Self::collect_wire_repulsion_liquify_brushes_with_tuning(
+                pointer, targets, scale, tuning,
+            );
 
         let tip_color = pin_color(data_type);
-        let fill_alpha = ((28.0 + 36.0 * max_strength) * clamped_opacity).round() as u8;
+        let fill_alpha =
+            ((tuning.repulsion_fill_alpha + 36.0 * max_strength) * clamped_opacity).round() as u8;
         let stroke_alpha = ((200.0 + 55.0 * max_strength) * clamped_opacity).round() as u8;
         renderer.draw_circle(
             pointer,
@@ -1271,7 +1347,7 @@ impl BlueprintPaint {
             Some(tip_color.with_alpha(fill_alpha)),
             Some(StrokeStyle::new(
                 tip_color.with_alpha(stroke_alpha),
-                WIRE_RING_WIDTH.max(2.2) * scale,
+                tuning.repulsion_ring_width * scale,
             )),
         );
 

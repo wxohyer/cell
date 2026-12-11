@@ -21,6 +21,7 @@ pub use crate::blueprint_debug::{
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::input_intent as editor_input;
 use crate::inspector_metadata::BlueprintInspectorMetadata;
+use crate::pin_effects::{PinEffectsPreview, PinEffectsTuning};
 use blueprint_editor::inspector_schema::{
     Field, FieldEditorKind, field_editor_kind, fields, parse_field,
 };
@@ -38,7 +39,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use web_time::Instant;
 
@@ -94,6 +95,10 @@ use surface_models::{
     PendingMove, PinEndpoint, PinHover, WireCandidate, WirePaint, edge_touches_pin,
     library_field_has_override, node_move_kind,
 };
+
+#[path = "blueprint_surface/pin_effects_preview.rs"]
+mod pin_effects_preview;
+use pin_effects_preview::WireVisualPointer;
 
 const MIN_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.min_canvas_zoom;
 const MAX_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.max_canvas_zoom;
@@ -235,6 +240,7 @@ struct WidgetReferenceState {
 struct State {
     sequence_advisory: RefCell<sequence_advisory::CachedAdvisory>,
     debug_surface: DebugSurfaceState,
+    pin_effects: PinEffectsSurfaceState,
     org: OrganizationSurfaceState,
     author: AuthorProjectionState,
     selection: SelectionSurfaceState,
@@ -260,6 +266,14 @@ struct State {
     /// 右键菜单命中的可移除动态流程输出引脚（节点 ID、分支键、显示标签）。
     context_flow_pin: Option<(NodeId, u32, String)>,
     timeline_edit_requests: Vec<TimelineEditRequest>,
+}
+
+#[derive(Default)]
+struct PinEffectsSurfaceState {
+    tuning: PinEffectsTuning,
+    preview: Option<(Weak<BlueprintEditor>, PinEffectsPreview)>,
+    manual: bool,
+    epoch: u64,
 }
 
 impl State {
@@ -555,6 +569,7 @@ struct ViewCameraState {
 struct ViewInteractionState {
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
+    pin_effects_drag: Option<PinEffectsDrag>,
     deferred_drag: Option<DeferredNodeDrag>,
     queued_drags: std::collections::VecDeque<DeferredNodeDrag>,
     marquee: Option<Marquee>,
@@ -563,6 +578,18 @@ struct ViewInteractionState {
     gesture_geometry: Option<CanvasGeometry>,
     gesture_selection: Option<(Option<NodeId>, Vec<NodeId>)>,
     release_pointer_pending: bool,
+}
+
+/// 写入无关的只读 Pin 拖拽，始终绑定开始时的稳定画布投影和相机。
+struct PinEffectsDrag {
+    document: Weak<BlueprintEditor>,
+    node: NodeId,
+    pin: usize,
+    pointer: Vec2,
+    bounds: Rect,
+    origin: Vec2,
+    scale: f32,
+    scope: Option<blueprint_editor::PresentationId>,
 }
 
 /// 画布视图的内联字段编辑控件与节点右键事件菜单状态。
@@ -619,6 +646,7 @@ struct View {
     state: Rc<RefCell<State>>,
     painted: Cell<u64>,
     painted_debug: Cell<u64>,
+    painted_pin_effects: Cell<u64>,
     dirty: bool,
     node_search: NodeSearch,
     blocked_search_secondary: Option<Vec2>,

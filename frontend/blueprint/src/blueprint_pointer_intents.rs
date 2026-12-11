@@ -208,7 +208,8 @@ impl View {
     }
 
     pub(super) fn cancel_pointer_intents(&mut self, include_released: bool) {
-        if self.interaction.marquee.take().is_some() {
+        let preview = self.interaction.pin_effects_drag.take().is_some();
+        if self.interaction.marquee.take().is_some() || preview {
             self.interaction.release_pointer_pending = true;
             self.dirty = true;
         }

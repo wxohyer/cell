@@ -1,0 +1,137 @@
+use super::*;
+use crate::blueprint_paint::WireFusion;
+use crate::blueprint_surface::BlueprintViews;
+use blueprint_editor::{BlueprintEditor, NodeTemplate, PinDirection, PinType};
+use eui::UiScene;
+use math::Vec2;
+use std::sync::Arc;
+
+#[test]
+fn pin_effect_defaults_preserve_legacy_fusion_and_repulsion() {
+    let tuning = PinEffectsTuning::DEFAULT;
+    let shape = WireFusion::at_with_config(30.0, 1.0, tuning.fusion);
+    assert_eq!(shape.cursor_radius, 5.5);
+    assert!((shape.target_radius - 6.6).abs() < 0.0001);
+    assert!((shape.softness - 42.0).abs() < 0.0001);
+    assert_eq!(shape.strength, 0.375);
+    assert!(shape.connected);
+    let zoomed_out = WireFusion::at_with_config(12.0, 0.25, tuning.fusion);
+    assert_eq!(zoomed_out.strength, 0.5);
+    assert_eq!(zoomed_out.cursor_radius, 1.375);
+
+    let repulsion = tuning.repulsion;
+    assert_eq!(repulsion.cursor.brush_offset_ratio, 1.18);
+    assert_eq!(repulsion.cursor.brush_size, 260.0);
+    assert_eq!(repulsion.cursor.brush_pressure, 100.0);
+    assert_eq!(repulsion.cursor.max_push_ratio, 0.85);
+    assert_eq!(repulsion.target.brush_offset_ratio, 1.16);
+    assert_eq!(repulsion.target.brush_size, 250.0);
+    assert_eq!(repulsion.target.brush_pressure, 100.0);
+    assert_eq!(repulsion.target.max_push_ratio, 0.88);
+    assert_eq!(repulsion.tip_max_push, 13.5);
+    assert_eq!(repulsion.max_warp_ratio, 0.86);
+    assert_eq!(tuning.repulsion_range_ratio, 0.72);
+    assert_eq!(tuning.repulsion_fill_alpha, 28.0);
+    assert_eq!(tuning.repulsion_ring_width, 2.2);
+}
+
+#[test]
+fn pin_effect_parameters_clamp_finite_values_and_reject_non_finite_values() {
+    for &parameter in PinEffectParameter::ALL {
+        let mut tuning = PinEffectsTuning::DEFAULT;
+        let (min, max) = parameter.range();
+        let default = tuning.value(parameter);
+        assert!(min.is_finite() && max.is_finite() && min < max);
+        assert!((min..=max).contains(&default), "{}", parameter.label());
+        assert!(!tuning.set(parameter, default));
+
+        tuning.set(parameter, f32::MAX);
+        assert_eq!(tuning.value(parameter), max, "{}", parameter.label());
+        assert!(!tuning.set(parameter, f32::MAX));
+        assert!(tuning.set(parameter, -f32::MAX));
+        assert_eq!(tuning.value(parameter), min, "{}", parameter.label());
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!tuning.set(parameter, invalid), "{}", parameter.label());
+            assert_eq!(tuning.value(parameter), min, "{}", parameter.label());
+        }
+
+        assert!(tuning.set(parameter, max));
+        for &other in PinEffectParameter::ALL {
+            if other != parameter {
+                assert_eq!(tuning.value(other), PinEffectsTuning::DEFAULT.value(other));
+            }
+        }
+    }
+}
+
+#[test]
+fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
+    let mut graph = BlueprintEditor::new();
+    let source_node = graph.add_node(NodeTemplate::String, Vec2::new(40., 100.));
+    let target_node = graph.add_node(NodeTemplate::PrintString, Vec2::new(400., 40.));
+    let pins = graph.node(target_node).unwrap().pins();
+    let input = |data_type| {
+        pins.iter()
+            .position(|pin| pin.direction == PinDirection::Input && pin.data_type == data_type)
+            .unwrap()
+    };
+    let preview = |data_type, distance: f32| PinEffectsPreview {
+        source_node,
+        source_pin: 0,
+        target_node,
+        target_pin: input(data_type),
+        offset: Vec2::new(-distance, 0.),
+    };
+    let graph = Arc::new(graph);
+
+    let views = BlueprintViews::new();
+    views.sync(Some(Arc::clone(&graph)), None, String::new());
+    views.set_edit_context(None, true, false);
+    let mut scene = UiScene::from_boxed(views.canvas_widget());
+    let viewport = Vec2::new(900., 600.);
+    scene.update(viewport, Default::default());
+    let mut draw = |tuning| {
+        views.set_pin_effects_tuning(tuning);
+        views.invalidate_changed_views(&mut scene);
+        let mesh = scene.render(viewport);
+        let fusion = mesh
+            .vertices
+            .iter()
+            .filter(|vertex| vertex.mode < -3.5)
+            .copied()
+            .collect::<Vec<_>>();
+        (fusion, mesh.post_process.clone())
+    };
+
+    let (fusion, repulsion) = draw(PinEffectsTuning::DEFAULT);
+    assert!(fusion.is_empty() && repulsion.is_empty());
+    views.set_pin_effects_preview(Some(preview(PinType::String, 26.)));
+    let (baseline, _) = draw(PinEffectsTuning::DEFAULT);
+    assert_eq!(baseline.len(), 4);
+
+    let mut tuning = PinEffectsTuning::DEFAULT;
+    let parameter = PinEffectParameter::Softness;
+    assert!(tuning.set(parameter, parameter.range().0));
+    let (adjusted, _) = draw(tuning);
+    assert_eq!(adjusted.len(), 4);
+    assert_ne!(adjusted[0].mode, baseline[0].mode);
+    assert_eq!(draw(PinEffectsTuning::default()).0, baseline);
+
+    views.set_pin_effects_preview(Some(preview(PinType::Boolean, 16.)));
+    let (fusion, baseline) = draw(PinEffectsTuning::DEFAULT);
+    assert!(fusion.is_empty());
+    assert!(!baseline.is_empty());
+    let mut tuning = PinEffectsTuning::DEFAULT;
+    assert!(tuning.set(PinEffectParameter::MaxWarpRatio, 1.1));
+    let (_, adjusted) = draw(tuning);
+    assert!(!adjusted.is_empty());
+    assert_ne!(adjusted, baseline);
+    assert_eq!(draw(PinEffectsTuning::default()).1, baseline);
+
+    views.set_pin_effects_preview(None);
+    let (fusion, repulsion) = draw(PinEffectsTuning::DEFAULT);
+    assert!(fusion.is_empty() && repulsion.is_empty());
+    assert!(views.operation_owner_context().is_none());
+    assert!(views.take_edit_actions().is_empty());
+    assert!(graph.connections.is_empty());
+}

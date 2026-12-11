@@ -26,8 +26,11 @@ impl Widget for View {
         }
         let dirty = self.dirty
             || self.painted.get() != self.state.borrow().epoch
-            || (matches!(self.kind, Kind::Canvas)
-                && self.painted_debug.get() != self.state.borrow().debug_surface.debug.epoch)
+            || (matches!(self.kind, Kind::Canvas) && {
+                let state = self.state.borrow();
+                self.painted_debug.get() != state.debug_surface.debug.epoch
+                    || self.painted_pin_effects.get() != state.pin_effects.epoch
+            })
             || (self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid());
         if !dirty {
             return eui::WidgetInvalidation::Clean;
@@ -57,6 +60,7 @@ impl Widget for View {
         let s = self.state.borrow();
         self.painted.set(s.epoch);
         self.painted_debug.set(s.debug_surface.debug.epoch);
+        self.painted_pin_effects.set(s.pin_effects.epoch);
         r.push_clip(self.bounds);
         if matches!(self.kind, Kind::Canvas) {
             r.draw_rect(
@@ -101,40 +105,10 @@ impl Widget for View {
                     self.draw_organization_comments(r, d, origin, scale);
                     let marquee_selection = self.interaction.marquee.as_ref().map(|m| m.selection(self, d));
                     let selection = marquee_selection.as_deref().unwrap_or(&s.selection.selected_nodes);
+                    let tuning = s.pin_effects.tuning;
+                    let wire_visual = self.wire_visual_pointer(d, &s, (origin, scale));
                     let mut wire_overlay = None;
-                    let mut repelled_targets: Vec<WireCandidate> = Vec::new();
-                    let mut precomputed_wire_candidate: Option<Option<WireCandidate>> = None;
-                    if let Some(Gesture::Wire {
-                        node, pin, pointer, ..
-                    }) = &self.interaction.gesture
-                        && self.gesture_at_presented_bounds()
-                        && let Some(source) = d.node(*node)
-                        && source.pin(*pin).is_some()
-                    {
-                        let candidate =
-                            self.wire_candidate(d, source.id, *pin, *pointer, origin, scale);
-                        let mut nearby_incompatible = self.incompatible_wire_candidates(
-                            d, source.id, *pin, *pointer, origin, scale,
-                        );
-                        nearby_incompatible.truncate(2);
-                        // 只有移动中的引脚实际产生吸引融合效果（已形成融合连接颈，或周边无不兼容引脚）时，
-                        // 才放弃排斥效果；否则附近不兼容引脚照常触发液化排斥。
-                        let has_active_attraction = candidate.is_some_and(|c| {
-                            c.compatible
-                                && (crate::blueprint_paint::WireFusion::at(c.distance, scale)
-                                    .connected
-                                    || nearby_incompatible.is_empty())
-                        });
-                        let visual_candidate = if has_active_attraction {
-                            candidate
-                        } else if let Some(nearest_incompat) = nearby_incompatible.first().copied() {
-                            repelled_targets = nearby_incompatible;
-                            Some(nearest_incompat)
-                        } else {
-                            candidate
-                        };
-                        precomputed_wire_candidate = Some(visual_candidate);
-                    }
+                    let mut repelled_targets = Vec::new();
                     let release = self
                         .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
@@ -396,46 +370,49 @@ impl Widget for View {
                             }
                         }
                     }
-                    if let Some(Gesture::Wire {
-                        node, pin, pointer, ..
-                    }) = &self.interaction.gesture
-                        && self.gesture_at_presented_bounds()
-                        && let Some(source) = d.node(*node)
-                        && let Some(definition) = source.pin(*pin)
+                    if let Some(WireVisualPointer {
+                        node,
+                        pin,
+                        pointer,
+                        target,
+                    }) = wire_visual
+                        && let Some(source) = d.node(node)
+                        && let Some(definition) = source.pin(pin)
                     {
-                        let fixed = self.pin_position(source, *pin, origin, scale);
-                        let candidate = precomputed_wire_candidate.unwrap_or_else(|| {
-                            self.wire_candidate(d, source.id, *pin, *pointer, origin, scale)
-                        });
+                        let fixed = self.pin_position(source, pin, origin, scale);
+                        let (candidate, nearby_incompatible) = self.wire_visual_candidates(
+                            d,
+                            (node, pin),
+                            pointer,
+                            (origin, scale),
+                            tuning,
+                            target,
+                        );
+                        repelled_targets = nearby_incompatible;
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
-                            .unwrap_or(*pointer);
+                            .unwrap_or(pointer);
                         let visual_tip = match candidate {
                             Some(candidate) if candidate.compatible => {
-                                crate::blueprint_paint::WireFusion::magnetic_tip(
-                                    *pointer,
+                                crate::blueprint_paint::WireFusion::magnetic_tip_with_config(
+                                    pointer,
                                     candidate.position,
                                     scale,
+                                    tuning.fusion,
                                 )
                             }
-                            Some(_) if !repelled_targets.is_empty() => {
+                            Some(_) => {
                                 let endpoints: Vec<Vec2> =
                                     repelled_targets.iter().map(|c| c.position).collect();
                                 crate::blueprint_paint::WireFusion::repelled_tip_multi(
-                                    *pointer,
+                                    pointer,
                                     &endpoints,
                                     fixed,
                                     scale,
-                                    crate::blueprint_paint::PinRepulsionConfig::DEFAULT,
+                                    tuning.repulsion,
                                 )
                             }
-                            Some(candidate) => crate::blueprint_paint::WireFusion::repelled_tip(
-                                *pointer,
-                                candidate.position,
-                                fixed,
-                                scale,
-                            ),
-                            None => *pointer,
+                            None => pointer,
                         };
                         let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
@@ -449,7 +426,11 @@ impl Widget for View {
                             fixed,
                             visual_tip,
                             definition.data_type,
-                            5.5 * scale,
+                            if candidate.is_some_and(|candidate| !candidate.compatible) {
+                                5.5 * scale
+                            } else {
+                                tuning.fusion.cursor_radius * scale
+                            },
                         );
                         wire_overlay = Some((
                             visual_tip,
@@ -483,7 +464,7 @@ impl Widget for View {
                     )) = wire_overlay
                         && compatible != Some(false)
                     {
-                        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+                        BlueprintPaint::draw_wire_fusion_fade_with_tuning(
                             r,
                             pointer,
                             endpoint,
@@ -492,10 +473,12 @@ impl Widget for View {
                             data_type,
                             target_type,
                             None,
+                            1.,
+                            tuning,
                         );
                     }
                     if let Some(effect) = release {
-                        BlueprintPaint::draw_wire_fusion_fade_with_target(
+                        BlueprintPaint::draw_wire_fusion_fade_with_tuning(
                             r,
                             effect.position(),
                             effect.endpoint,
@@ -505,6 +488,7 @@ impl Widget for View {
                             Some(effect.target_type),
                             None,
                             effect.opacity(),
+                            tuning,
                         );
                     }
                     if pin_overlay_needed {
@@ -526,14 +510,8 @@ impl Widget for View {
                                 connected: connected.contains(&(target.node, target.pin)),
                             })
                             .collect();
-                        BlueprintPaint::draw_wire_repulsion_overlay(
-                            r,
-                            pointer,
-                            &targets,
-                            scale,
-                            data_type,
-                            1.0,
-                            crate::blueprint_paint::PinRepulsionConfig::DEFAULT,
+                        BlueprintPaint::draw_wire_repulsion_overlay_with_tuning(
+                            r, pointer, &targets, scale, data_type, 1.0, tuning,
                         );
                     }
                     self.draw_hovered_pins(r, d, origin, scale);
@@ -547,12 +525,7 @@ impl Widget for View {
                     )) = wire_overlay
                     {
                         BlueprintPaint::draw_wire_conversion_badge(
-                            r,
-                            pointer,
-                            endpoint,
-                            from_ty,
-                            to_ty,
-                            scale,
+                            r, pointer, endpoint, from_ty, to_ty, scale, tuning,
                         );
                     }
                     if let Some(marquee) = &self.interaction.marquee {
@@ -672,6 +645,7 @@ impl Widget for View {
             return;
         }
         self.apply_requested_zoom();
+        self.cancel_stale_pin_effects_drag();
         if self.interaction.release_pointer_pending {
             self.interaction.release_pointer_pending = false;
             ctx.set_cursor_icon(eui::CursorIcon::Default);
@@ -903,7 +877,9 @@ impl Widget for View {
                 return;
             }
             if matches!(self.kind, Kind::Canvas) {
-                if self.interaction.gesture.is_some() {
+                if self.interaction.gesture.is_some()
+                    || self.interaction.pin_effects_drag.take().is_some()
+                {
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
                 }
                 self.interaction.gesture = None;
@@ -924,6 +900,11 @@ impl Widget for View {
         let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
+        if matches!(self.kind, Kind::Canvas)
+            && self.handle_pin_effects_pointer(ctx, &pointer, &document)
+        {
+            return;
+        }
         if matches!(self.kind, Kind::Canvas)
             && !self.state.borrow().debug_surface.graph_trial
             && self
@@ -1230,10 +1211,11 @@ impl Widget for View {
                                         let to_pin = to.pin_id(tp)?;
                                         let target_type = to.pin(tp)?.data_type;
                                         let start_tip =
-                                            crate::blueprint_paint::WireFusion::magnetic_tip(
+                                            crate::blueprint_paint::WireFusion::magnetic_tip_with_config(
                                                 pointer.position,
                                                 candidate.position,
                                                 scale,
+                                                self.state.borrow().pin_effects.tuning.fusion,
                                             );
                                         self.interaction.released_fusion = Some(ReleasedFusion {
                                             context,
@@ -1658,6 +1640,7 @@ impl Widget for View {
         eui::WidgetPolicy {
             focus_policy: eui::FocusPolicy::Strong,
             escape_cancels_pointer_capture: self.interaction.marquee.is_some()
+                || self.interaction.pin_effects_drag.is_some()
                 || matches!(
                     self.interaction.gesture,
                     Some(Gesture::Node { .. } | Gesture::Wire { .. })

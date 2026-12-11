@@ -683,8 +683,8 @@ impl View {
         source_node: NodeId,
         source_pin: usize,
         pointer: Vec2,
-        origin: Vec2,
-        scale: f32,
+        (origin, scale): (Vec2, f32),
+        snap_radius: f32,
     ) -> Vec<WireCandidate> {
         if !contains(self.bounds, pointer) {
             return Vec::new();
@@ -692,7 +692,6 @@ impl View {
         let Some(source) = document.node(source_node).and_then(|n| n.pin(source_pin)) else {
             return Vec::new();
         };
-        let snap_radius = crate::blueprint_paint::WireFusion::range_for_scale(scale);
         document
             .nodes
             .iter()
@@ -769,32 +768,69 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> Option<WireCandidate> {
-        self.wire_candidates_in_range(document, source_node, source_pin, pointer, origin, scale)
-            .into_iter()
-            .min_by(|a, b| {
-                b.compatible
-                    .cmp(&a.compatible)
-                    .then_with(|| a.distance.total_cmp(&b.distance))
-            })
+        let radius = crate::blueprint_paint::WireFusion::range_for_scale(scale);
+        self.wire_candidates_in_range(
+            document,
+            source_node,
+            source_pin,
+            pointer,
+            (origin, scale),
+            radius,
+        )
+        .into_iter()
+        .min_by(|a, b| {
+            b.compatible
+                .cmp(&a.compatible)
+                .then_with(|| a.distance.total_cmp(&b.distance))
+        })
     }
 
-    /// 返回感应范围内所有不兼容目标引脚（按距离升序），供双目标排斥液化叠加使用。
-    pub(super) fn incompatible_wire_candidates(
+    /// 选择绘制目标，视觉感应范围不参与连接命令的资格判断。
+    pub(super) fn wire_visual_candidates(
         &self,
         document: &BlueprintEditor,
-        source_node: NodeId,
-        source_pin: usize,
+        source: (NodeId, usize),
         pointer: Vec2,
-        origin: Vec2,
-        scale: f32,
-    ) -> Vec<WireCandidate> {
-        let mut items: Vec<_> = self
-            .wire_candidates_in_range(document, source_node, source_pin, pointer, origin, scale)
-            .into_iter()
-            .filter(|candidate| !candidate.compatible)
-            .collect();
-        items.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-        items
+        (origin, scale): (Vec2, f32),
+        tuning: PinEffectsTuning,
+        fixed_target: Option<(NodeId, usize)>,
+    ) -> (Option<WireCandidate>, Vec<WireCandidate>) {
+        use crate::blueprint_paint::WireFusion;
+
+        let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
+        let repulsion = WireFusion::range_for_scale(scale);
+        let candidates = self.wire_candidates_in_range(
+            document,
+            source.0,
+            source.1,
+            pointer,
+            (origin, scale),
+            attraction.max(repulsion),
+        );
+        let mut compatible: Option<WireCandidate> = None;
+        let mut incompatible = Vec::new();
+        for candidate in candidates {
+            if fixed_target.is_some_and(|target| target != (candidate.node, candidate.pin)) {
+                continue;
+            }
+            if candidate.compatible && candidate.distance <= attraction {
+                if compatible.is_none_or(|current| candidate.distance < current.distance) {
+                    compatible = Some(candidate);
+                }
+            } else if !candidate.compatible && candidate.distance <= repulsion {
+                incompatible.push(candidate);
+            }
+        }
+        incompatible.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        incompatible.truncate(2);
+        if compatible.is_some_and(|candidate| {
+            incompatible.is_empty()
+                || WireFusion::at_with_config(candidate.distance, scale, tuning.fusion).connected
+        }) {
+            (compatible, Vec::new())
+        } else {
+            (incompatible.first().copied(), incompatible)
+        }
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);

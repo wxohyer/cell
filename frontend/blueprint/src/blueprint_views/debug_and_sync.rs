@@ -189,6 +189,7 @@ impl BlueprintViews {
                         return false;
                     };
                     let changed = view.interaction.gesture.is_some()
+                        || view.interaction.pin_effects_drag.is_some()
                         || view
                             .org.organization_region_draft
                             .as_ref()
@@ -381,6 +382,7 @@ impl BlueprintViews {
             s.org.selected_presentation = None;
         }
         if !same {
+            s.pin_effects.preview = None;
             s.debug_surface.debug
                 .sync_nodes(document.iter().flat_map(|d| d.nodes.iter().map(|n| n.id)));
         }

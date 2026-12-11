@@ -32,6 +32,7 @@ impl View {
             state,
             painted: Cell::new(0),
             painted_debug: Cell::new(0),
+            painted_pin_effects: Cell::new(0),
             dirty: true,
             node_search,
             blocked_search_secondary: None,

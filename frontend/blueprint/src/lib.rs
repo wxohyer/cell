@@ -33,6 +33,7 @@ pub mod member_functions;
 pub mod member_variables;
 mod node_color_preview;
 pub mod organization_view;
+pub mod pin_effects;
 pub mod slot_inspector;
 pub mod spatial_index;
 pub mod timeline_panel;

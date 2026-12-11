@@ -207,17 +207,22 @@ fn fusion_is_zoom_invariant_in_graph_units() {
 }
 
 #[test]
-fn flow_fusion_senses_twice_as_far_without_changing_data_pins() {
+fn flow_uses_original_fusion_without_changing_data_pins() {
     let base = PinEffectsTuning::DEFAULT.fusion;
     let data = base.for_pin(PinType::String);
     let flow = base.for_pin(PinType::Flow);
     assert_eq!(data, base);
-    assert_eq!(flow.range, 37.);
-    assert_eq!(flow.range, data.range * 2.);
+    assert_eq!(data.range, 18.5);
+    assert_eq!(flow.range, 48.);
+    assert_eq!(flow.magnetic_pull, 0.28);
     for zoom in [0.5, 1., 2.] {
-        let at = |d, config| WireFusion::at_with_config(d * zoom, zoom, config).strength;
-        assert_eq!(at(25., data), 0.);
-        assert!(at(25., flow) > 0.);
-        assert_eq!(at(37., flow), 0.);
+        let at = |d, config| WireFusion::at_with_config(d * zoom, zoom, config);
+        assert_eq!(at(30., data).strength, 0.);
+        let neck = at(30., flow);
+        assert!(neck.connected);
+        assert!((neck.softness / zoom - 42.).abs() < 0.0001);
+        assert!((neck.target_radius / zoom - 6.6).abs() < 0.0001);
+        assert!(!at(40., flow).connected);
+        assert_eq!(at(48., flow).strength, 0.);
     }
 }

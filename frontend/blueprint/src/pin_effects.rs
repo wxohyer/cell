@@ -49,11 +49,28 @@ pub(crate) struct PinFusionConfig {
 }
 
 impl PinFusionConfig {
-    pub(crate) fn for_pin(mut self, ty: blueprint_editor::PinType) -> Self {
+    const FLOW: Self = Self {
+        range: 48.,
+        magnetic_pull: 0.28,
+        cursor_radius: 5.5,
+        target_radius: 5.5,
+        target_growth: 0.2,
+        growth_speed: 4.,
+        softness: 40.,
+        softness_boost: 8.,
+        softness_distance_ratio: 1.4,
+        softness_limit: 48.,
+        target_color_mix: 0.45,
+        open_alpha: 150.,
+        joined_alpha: 240.,
+    };
+
+    pub(crate) fn for_pin(self, ty: blueprint_editor::PinType) -> Self {
         if ty == blueprint_editor::PinType::Flow {
-            self.range *= 2.;
+            Self::FLOW
+        } else {
+            self
         }
-        self
     }
 
     pub(crate) const DEFAULT: Self = Self {

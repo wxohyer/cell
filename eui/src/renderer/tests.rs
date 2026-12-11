@@ -612,6 +612,34 @@ fn sdf_fusion_emits_a_procedural_union_quad_with_local_centers() {
 }
 
 #[test]
+fn sdf_repulsion_emits_a_procedural_squash_quad_with_direction_and_strength() {
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    renderer.draw_sdf_repulsion(
+        Vec2::new(40.0, 30.0),
+        Vec2::new(3.0, 4.0),
+        5.5,
+        1.5,
+        0.75,
+        Color32::from_rgb(242, 96, 111),
+    );
+    let mesh = renderer.into_mesh();
+    assert_eq!(mesh.vertices.len(), 4);
+    assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|vertex| (vertex.mode - (SDF_REPULSION_MODE + 0.75)).abs() < 1.0e-5)
+    );
+    assert!((mesh.vertices[0].data[0] - 0.6).abs() < 1.0e-5);
+    assert!((mesh.vertices[0].data[1] - 0.8).abs() < 1.0e-5);
+    assert_eq!(mesh.vertices[0].data[2], 5.5);
+    assert_eq!(mesh.vertices[0].data[3], 1.5);
+    assert!(mesh.vertices[0].pos.x <= 40.0 - 5.5 * 1.2);
+    assert!(mesh.vertices[2].pos.x >= 40.0 + 5.5 * 1.2);
+}
+
+#[test]
 fn capture_and_replay_mesh() {
     let mut font = FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);

@@ -523,6 +523,56 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 将不兼容排斥时的游标圆环绘制为单侧弹性压扁、切向微鼓的解析 SDF 场。
+    /// `direction` 指向排斥源方向；背面半圆保持原始半径以便与连线末端精确衔接。
+    pub fn draw_sdf_repulsion(
+        &mut self,
+        center: Vec2,
+        direction: Vec2,
+        radius: f32,
+        stroke_width: f32,
+        strength: f32,
+        color: Color32,
+    ) {
+        if ![
+            center.x,
+            center.y,
+            direction.x,
+            direction.y,
+            radius,
+            stroke_width,
+            strength,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+            || radius <= 0.0
+            || color.a() == 0
+        {
+            return;
+        }
+        let dir_len = direction.length();
+        let axis = if dir_len > 1.0e-4 {
+            direction / dir_len
+        } else {
+            Vec2::new(1.0, 0.0)
+        };
+        let strength = strength.clamp(0.0, 1.0);
+        let stroke_width = stroke_width.max(0.5);
+        let glow_extent = (radius * 0.52).clamp(1.8, 4.5);
+        // 预留切向微鼓 (+15%)、半描边宽、受压外发光与抗锯齿留边。
+        let extent = radius * 1.2 + stroke_width * 0.5 + glow_extent + 2.0;
+        let rect = Rect::from_min_max(center - Vec2::splat(extent), center + Vec2::splat(extent));
+        self.builder.add_quad_with_attributes(
+            rect,
+            color,
+            rect.min - center,
+            rect.max - center,
+            SDF_REPULSION_MODE + strength,
+            [axis.x, axis.y, radius, stroke_width],
+            self.current_clip(),
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_nine_slice_mode(
         &mut self,

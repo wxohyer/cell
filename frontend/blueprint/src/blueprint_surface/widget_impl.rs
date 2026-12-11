@@ -364,9 +364,7 @@ impl Widget for View {
                             ),
                             None => *pointer,
                         };
-                        let target_type = candidate
-                            .filter(|candidate| candidate.compatible)
-                            .map(|candidate| candidate.data_type);
+                        let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
                             .filter(|candidate| candidate.compatible)
                             .map(|candidate| match definition.direction {

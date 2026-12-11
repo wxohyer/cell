@@ -42,6 +42,7 @@ const SDF_GLOW_MODE: f32 = 8.0;
 const SDF_FUSION_MODE: f32 = -4.0;
 const COLOR_CHECKERBOARD_MODE: f32 = 12.0;
 const COLOR_LINEAR_GRADIENT_MODE: f32 = 13.0;
+const SDF_REPULSION_MODE: f32 = 14.0;
 const COLOR_GRADIENT_MAX_STOPS: usize = 16;
 
 #[derive(Default)]

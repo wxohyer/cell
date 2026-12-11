@@ -948,87 +948,89 @@ impl BlueprintPaint {
                 );
             }
         } else if compatible == Some(false) {
-            let color = Color32::from_rgb(242, 96, 111);
+            let warning = Color32::from_rgb(242, 96, 111);
             let range = WireFusion::range_for_scale(scale);
             let min_gap = (11.5 * scale).min(range * 0.32);
             let raw_strength = ((range - distance) / (range - min_gap).max(0.001)).clamp(0., 1.);
             let repel = raw_strength * raw_strength * (3. - 2. * raw_strength);
 
-            // 不兼容目标引脚的克制红色斥力环与轻度外发光。
-            let barrier_radius = (6.6 + 1.6 * repel) * scale;
-            let barrier_rect = Rect::from_min_max(
-                endpoint - Vec2::splat(barrier_radius),
-                endpoint + Vec2::splat(barrier_radius),
-            );
+            // 方案 A：目标引脚保持原有几何不变，仅叠加克制的受压红光与贴合描边，天然无重影且兼容 Flow 胶囊。
             if repel > 0.02 {
-                Self::draw_pin_glow(
-                    renderer,
-                    barrier_rect,
-                    barrier_radius,
-                    color,
-                    scale,
-                    0.30 * repel * clamped_opacity,
-                );
-            }
-            renderer.draw_circle(
-                endpoint,
-                barrier_radius,
-                Some(color.with_alpha((18. * repel * clamped_opacity).round() as u8)),
-                Some(StrokeStyle::new(
-                    color.with_alpha(((75. + 115. * repel) * clamped_opacity).round() as u8),
-                    1.35 * scale,
-                )),
-            );
-
-            // 目标引脚朝向连线末端的柔和弧形排斥屏障。
-            let delta = pointer - endpoint;
-            if delta.length() > 0.001 && repel > 0.02 {
-                let base_angle = delta.y.atan2(delta.x);
-                let arc_radius = (9.8 + 1.6 * repel) * scale;
-                let half_span = 0.48_f32;
-                let mut arc = [Vec2::ZERO; 9];
-                for (index, point) in arc.iter_mut().enumerate() {
-                    let t = index as f32 / 8.0;
-                    let angle = base_angle - half_span + (2.0 * half_span) * t;
-                    *point = endpoint + Vec2::new(angle.cos(), angle.sin()) * arc_radius;
+                if target_type == Some(PinType::Flow) {
+                    let rect = flow_pin_rect(endpoint, scale);
+                    Self::draw_pin_glow(
+                        renderer,
+                        rect,
+                        rect.height() * 0.44,
+                        warning,
+                        scale,
+                        0.36 * repel * clamped_opacity,
+                    );
+                } else {
+                    let glow_radius = (5.8 + 0.8 * repel) * scale;
+                    let glow_rect = Rect::from_min_max(
+                        endpoint - Vec2::splat(glow_radius),
+                        endpoint + Vec2::splat(glow_radius),
+                    );
+                    Self::draw_pin_glow(
+                        renderer,
+                        glow_rect,
+                        glow_radius,
+                        warning,
+                        scale,
+                        0.36 * repel * clamped_opacity,
+                    );
+                    renderer.draw_circle(
+                        endpoint,
+                        5.5 * scale,
+                        None,
+                        Some(StrokeStyle::new(
+                            warning.with_alpha(((60. + 115. * repel) * clamped_opacity).round() as u8),
+                            (1.35 + 0.35 * repel) * scale,
+                        )),
+                    );
                 }
-                renderer.draw_polyline_aa(
-                    &arc,
-                    StrokeStyle::new(
-                        color.with_alpha(((55. + 120. * repel) * clamped_opacity).round() as u8),
-                        (1.35 + 0.35 * repel) * scale,
-                    ),
-                );
             }
 
-            // 被推开的连线末端红环与禁止叉号。
-            renderer.draw_circle(
-                pointer,
-                shape.cursor_radius,
-                Some(color.with_alpha(((20. + 24. * repel) * clamped_opacity).round() as u8)),
-                Some(StrokeStyle::new(
-                    color.with_alpha(((170. + 55. * repel) * clamped_opacity).round() as u8),
-                    WIRE_RING_WIDTH * scale,
-                )),
+            // 游标端单侧弹性压扁 + 切向微鼓 SDF 环；背面保持标准半径以贴合裁剪后的连线端点。
+            let to_target = endpoint - pointer;
+            let dir = if to_target.length() > 0.001 {
+                to_target / to_target.length()
+            } else {
+                Vec2::new(1.0, 0.0)
+            };
+            let tip_color = blend_color(
+                pin_color(data_type),
+                warning,
+                (0.30 + 0.70 * repel).clamp(0., 1.),
             );
-            if repel > 0.08 {
-                let cross = 2.2 * scale;
+            renderer.draw_sdf_repulsion(
+                pointer,
+                dir,
+                shape.cursor_radius,
+                WIRE_RING_WIDTH * scale,
+                repel,
+                tip_color.with_alpha(((185. + 55. * repel) * clamped_opacity).round() as u8),
+            );
+            if repel > 0.12 {
+                let cross = 2.1 * scale;
+                let cross_center = pointer - dir * (0.65 * repel * scale);
                 let cross_style = StrokeStyle::new(
-                    color.with_alpha((190. * repel * clamped_opacity).round() as u8),
+                    warning.with_alpha((190. * repel * clamped_opacity).round() as u8),
                     1.25 * scale,
                 );
                 renderer.draw_polyline(
                     &[
-                        pointer + Vec2::new(-cross, -cross),
-                        pointer + Vec2::new(cross, cross),
+                        cross_center + Vec2::new(-cross, -cross),
+                        cross_center + Vec2::new(cross, cross),
                     ],
                     cross_style,
                     false,
                 );
                 renderer.draw_polyline(
                     &[
-                        pointer + Vec2::new(-cross, cross),
-                        pointer + Vec2::new(cross, -cross),
+                        cross_center + Vec2::new(-cross, cross),
+                        cross_center + Vec2::new(cross, -cross),
                     ],
                     cross_style,
                     false,
@@ -2247,7 +2249,7 @@ mod tests {
         assert!((trimmed_end.distance(Vec2::new(100.0, 50.0)) - 5.5).abs() < 0.001);
         assert!(trimmed_end.x < 100.0);
 
-        // 不兼容排斥覆盖层应绘制目标斥力环、弧形屏障与末端禁止标记。
+        // 不兼容排斥覆盖层应提交游标弹性压扁 SDF 四边形与目标受压光效。
         let mut font = eui::FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
         BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
@@ -2257,13 +2259,19 @@ mod tests {
             Some(false),
             1.0,
             PinType::Integer,
-            None,
+            Some(PinType::Boolean),
             None,
         );
         let mesh = renderer.into_mesh();
+        let repulsion_quad: Vec<_> = mesh.vertices.iter().filter(|v| v.mode > 13.5).collect();
+        assert_eq!(
+            repulsion_quad.len(),
+            4,
+            "incompatible repulsion should emit one analytic SDF squash quad"
+        );
         assert!(
-            mesh.vertices.len() > 16,
-            "incompatible repulsion should emit target barrier, arc, and tip indicator"
+            repulsion_quad[0].data[0] < -0.99 && repulsion_quad[0].data[1].abs() < 0.001,
+            "repulsion axis should point from pushed cursor toward incompatible target pin"
         );
         assert!(
             mesh.vertices

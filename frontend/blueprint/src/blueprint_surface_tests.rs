@@ -324,7 +324,7 @@ mod debug_projection_tests {
     }
 
     #[test]
-    fn execution_transition_animates_wire_pulse_for_point_two_seconds() {
+    fn execution_transition_animates_wire_pulse_for_one_second() {
         let mut document = BlueprintEditor::new();
         let begin = document.add_node(
             blueprint_editor::NodeTemplate::BeginPlay,
@@ -360,12 +360,12 @@ mod debug_projection_tests {
         );
 
         let mut font = eui::FontAtlas::default();
-        view.update_frame(0.06, eui::MotionTheme::default());
+        view.update_frame(0.25, eui::MotionTheme::default());
         let mut r0 = Renderer::new(&mut font, None);
         view.render(&mut r0);
         let m0 = r0.into_mesh();
 
-        view.update_frame(0.08, eui::MotionTheme::default());
+        view.update_frame(0.35, eui::MotionTheme::default());
         let mut r1 = Renderer::new(&mut font, None);
         view.render(&mut r1);
         let m1 = r1.into_mesh();
@@ -394,8 +394,8 @@ mod debug_projection_tests {
             "连线流光应随时间沿连线路径从起点向终点推进 (x0={x0}, x1={x1})"
         );
 
-        // 超过 0.2s 后连线流光自动结束。
-        view.update_frame(0.10, eui::MotionTheme::default());
+        // 超过 1.0s 后连线流光自动结束。
+        view.update_frame(0.45, eui::MotionTheme::default());
         let mut r_done = Renderer::new(&mut font, None);
         view.render(&mut r_done);
         let m_done = r_done.into_mesh();
@@ -403,7 +403,7 @@ mod debug_projection_tests {
             !m_done.vertices.iter().any(|v| {
                 v.mode == -3. && v.color.r() == 156 && v.color.g() == 255 && v.color.b() == 224
             }),
-            "超过 0.2s 后连线流光应消失"
+            "超过 1.0s 后连线流光应消失"
         );
     }
 }

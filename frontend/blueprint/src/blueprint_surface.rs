@@ -550,7 +550,7 @@ struct ViewCameraState {
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
 }
 
-/// 调试执行从一个节点流向下一个节点时，沿连线路径走动 0.2s 的流光脉冲。
+/// 调试执行从一个节点流向下一个节点时，沿连线路径走动 1s 的流光脉冲。
 #[derive(Clone, Copy)]
 struct DebugWirePulse {
     from_node: NodeId,
@@ -559,7 +559,7 @@ struct DebugWirePulse {
 }
 
 impl DebugWirePulse {
-    const DURATION: f32 = 0.2;
+    const DURATION: f32 = 1.0;
 
     fn progress(self) -> f32 {
         (self.elapsed / Self::DURATION).clamp(0.0, 1.0)

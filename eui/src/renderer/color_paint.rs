@@ -523,52 +523,52 @@ impl<'a> Renderer<'a> {
         );
     }
 
-    /// 将不兼容排斥时的游标圆环绘制为单侧弹性压扁、切向微鼓的解析 SDF 场。
-    /// `direction` 指向排斥源方向；背面半圆保持原始半径以便与连线末端精确衔接。
+    /// 将不兼容排斥时的游标液滴绘制为相对目标斥力场做平滑差集的解析 SDF 场。
+    /// 与 `draw_sdf_fusion`（平滑并集）数学对偶，面向目标的一侧顺着圆形轮廓平滑凹避。
     pub fn draw_sdf_repulsion(
         &mut self,
-        center: Vec2,
-        direction: Vec2,
-        radius: f32,
-        stroke_width: f32,
+        source: Vec2,
+        target: Vec2,
+        source_radius: f32,
+        barrier_radius: f32,
         strength: f32,
         color: Color32,
     ) {
         if ![
-            center.x,
-            center.y,
-            direction.x,
-            direction.y,
-            radius,
-            stroke_width,
+            source.x,
+            source.y,
+            target.x,
+            target.y,
+            source_radius,
+            barrier_radius,
             strength,
         ]
         .into_iter()
         .all(f32::is_finite)
-            || radius <= 0.0
+            || source_radius <= 0.0
             || color.a() == 0
         {
             return;
         }
-        let dir_len = direction.length();
-        let axis = if dir_len > 1.0e-4 {
-            direction / dir_len
-        } else {
-            Vec2::new(1.0, 0.0)
-        };
         let strength = strength.clamp(0.0, 1.0);
-        let stroke_width = stroke_width.max(0.5);
-        let glow_extent = (radius * 0.52).clamp(1.8, 4.5);
-        // 预留切向微鼓 (+15%)、半描边宽、受压外发光与抗锯齿留边。
-        let extent = radius * 1.2 + stroke_width * 0.5 + glow_extent + 2.0;
-        let rect = Rect::from_min_max(center - Vec2::splat(extent), center + Vec2::splat(extent));
+        let barrier_radius = barrier_radius.max(0.0);
+        let glow_extent = (source_radius * 0.42).clamp(1.5, 4.5);
+        let feather = 2.0 + glow_extent;
+        let min = Vec2::splat(-source_radius - feather) + source;
+        let max = Vec2::splat(source_radius + feather) + source;
+        let rect = Rect::from_min_max(min, max);
         self.builder.add_quad_with_attributes(
             rect,
             color,
-            rect.min - center,
-            rect.max - center,
+            rect.min - source,
+            rect.max - source,
             SDF_REPULSION_MODE + strength,
-            [axis.x, axis.y, radius, stroke_width],
+            [
+                target.x - source.x,
+                target.y - source.y,
+                source_radius,
+                barrier_radius,
+            ],
             self.current_clip(),
         );
     }

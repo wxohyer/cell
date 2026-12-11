@@ -195,50 +195,26 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     // prepared-image modes (9..11), which retain their original semantics.
     if (input.mode > 13.5) {
         let strength = clamp(input.mode - 14.0, 0.0, 1.0);
-        let dir_len = length(input.data.xy);
-        let axis = select(vec2<f32>(1.0, 0.0), input.data.xy / max(dir_len, 0.0001), dir_len > 0.0001);
-        let tangent = vec2<f32>(-axis.y, axis.x);
-        let radius = max(input.data.z, 0.001);
-        let half_stroke = max(input.data.w * 0.5, 0.25);
+        let source_radius = max(input.data.z, 0.001);
+        let barrier_radius = max(input.data.w, 0.001);
+        let d_cursor = length(input.uv) - source_radius;
+        let d_barrier = length(input.uv - input.data.xy) - barrier_radius;
 
-        let u = dot(input.uv, axis);
-        let v = dot(input.uv, tangent);
-        // 背面半圆 (u <= 0) 保持标准半径，使裁切后的连线线头与环边缘严丝合缝。
-        let u_scaled = select(u, u / (1.0 - 0.18 * strength), u > 0.0);
-        let bulge = 1.0 + 0.15 * strength * exp(-abs(u) / radius);
-        let v_scaled = v / bulge;
-        let d_blob = length(vec2<f32>(u_scaled, v_scaled)) - radius;
-
-        // 接触侧通过平滑最大交集形成柔和压平面。
-        let plane_offset = radius * (1.0 - 0.30 * strength);
-        let d_plane = u - plane_offset;
-        let k_flat = max(radius * 0.46 * strength, 0.0001);
-        let h = clamp(0.5 - 0.5 * (d_plane - d_blob) / k_flat, 0.0, 1.0);
-        let d = mix(d_plane, d_blob, h) + k_flat * h * (1.0 - h);
+        // 与 draw_sdf_fusion 的平滑并集对偶：对目标斥力圆做平滑差集 smax(d_cursor, -d_barrier, k)。
+        let k = max(source_radius * (1.1 + 0.8 * strength), 0.5);
+        let h = clamp(0.5 - 0.5 * (d_cursor + d_barrier) / k, 0.0, 1.0);
+        let d = mix(d_cursor, -d_barrier, h) + k * h * (1.0 - h);
 
         let aa = max(analytic_aa, 0.5);
-        let ring = 1.0 - smoothstep(max(half_stroke - aa, 0.0), half_stroke + aa, abs(d));
-        let inside = 1.0 - smoothstep(-aa, aa, d);
-
-        let p_len = length(input.uv);
-        let p_dir = input.uv / max(p_len, 0.0001);
-        let press = smoothstep(0.22, 0.92, clamp(dot(p_dir, axis), 0.0, 1.0)) * strength;
-
-        let glow_extent = clamp(radius * 0.52, 1.8, 4.5);
-        let outer_dist = max(d - half_stroke, 0.0);
-        let press_glow = press
-            * (1.0 - smoothstep(0.0, glow_extent, outer_dist))
-            * (1.0 - ring)
-            * (1.0 - inside);
-
-        let fill_alpha = inside * (0.10 + 0.14 * strength);
-        let alpha = input.color.a * max(ring, max(fill_alpha, press_glow * 0.36));
-        let highlight_rgb = mix(
-            input.color.rgb,
-            vec3<f32>(1.0, 0.88, 0.90),
-            press * 0.62 * ring + press_glow * 0.35,
-        );
-        return encode_output(vec4<f32>(highlight_rgb, alpha));
+        let coverage = 1.0 - smoothstep(-aa, aa, d);
+        let rim_width = clamp(source_radius * 0.12, 0.5, 0.9);
+        let glow_extent = clamp(source_radius * 0.42, 1.5, 4.5);
+        let rim = 1.0 - smoothstep(rim_width, rim_width + aa * 0.65, abs(d));
+        let glow = (1.0 - smoothstep(0.0, glow_extent, d)) * (1.0 - coverage);
+        let concave = clamp(h * 1.8, 0.0, 1.0) * strength;
+        let color = mix(input.color.rgb, vec3<f32>(1.0), rim * (0.55 + 0.35 * concave));
+        let alpha = input.color.a * max(coverage, max(rim * 0.85, glow * 0.22));
+        return encode_output(vec4<f32>(color, alpha));
     }
     if (input.mode > 12.5) {
         let alpha = clamp(input.data.a, 0.0, 1.0);

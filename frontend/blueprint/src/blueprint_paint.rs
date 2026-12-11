@@ -78,7 +78,7 @@ impl WireFusion {
         };
         let strength = (1. - distance / range).clamp(0., 1.);
         let smooth = strength * strength * (3. - 2. * strength);
-        let max_push = (11.5 * scale).min(range * 0.32);
+        let max_push = (14.5 * scale).min(range * 0.36);
         pointer + dir * (max_push * smooth)
     }
 
@@ -948,94 +948,26 @@ impl BlueprintPaint {
                 );
             }
         } else if compatible == Some(false) {
-            let warning = Color32::from_rgb(242, 96, 111);
             let range = WireFusion::range_for_scale(scale);
-            let min_gap = (11.5 * scale).min(range * 0.32);
+            let min_gap = (14.5 * scale).min(range * 0.36);
             let raw_strength = ((range - distance) / (range - min_gap).max(0.001)).clamp(0., 1.);
             let repel = raw_strength * raw_strength * (3. - 2. * raw_strength);
 
-            // 方案 A：目标引脚保持原有几何不变，仅叠加克制的受压红光与贴合描边，天然无重影且兼容 Flow 胶囊。
-            if repel > 0.02 {
-                if target_type == Some(PinType::Flow) {
-                    let rect = flow_pin_rect(endpoint, scale);
-                    Self::draw_pin_glow(
-                        renderer,
-                        rect,
-                        rect.height() * 0.44,
-                        warning,
-                        scale,
-                        0.36 * repel * clamped_opacity,
-                    );
-                } else {
-                    let glow_radius = (5.8 + 0.8 * repel) * scale;
-                    let glow_rect = Rect::from_min_max(
-                        endpoint - Vec2::splat(glow_radius),
-                        endpoint + Vec2::splat(glow_radius),
-                    );
-                    Self::draw_pin_glow(
-                        renderer,
-                        glow_rect,
-                        glow_radius,
-                        warning,
-                        scale,
-                        0.36 * repel * clamped_opacity,
-                    );
-                    renderer.draw_circle(
-                        endpoint,
-                        5.5 * scale,
-                        None,
-                        Some(StrokeStyle::new(
-                            warning.with_alpha(((60. + 115. * repel) * clamped_opacity).round() as u8),
-                            (1.35 + 0.35 * repel) * scale,
-                        )),
-                    );
-                }
-            }
-
-            // 游标端单侧弹性压扁 + 切向微鼓 SDF 环；背面保持标准半径以贴合裁剪后的连线端点。
-            let to_target = endpoint - pointer;
-            let dir = if to_target.length() > 0.001 {
-                to_target / to_target.length()
+            // 方向 1（液滴弧面凹避）：游标以源引脚纯色实心液滴呈现，沿目标斥力圆轮廓平滑凹避。
+            let barrier_radius = if target_type == Some(PinType::Flow) {
+                (10.5 + 2.2 * repel) * scale
             } else {
-                Vec2::new(1.0, 0.0)
+                (8.6 + 2.2 * repel) * scale
             };
-            let tip_color = blend_color(
-                pin_color(data_type),
-                warning,
-                (0.30 + 0.70 * repel).clamp(0., 1.),
-            );
+            let tip_color = pin_color(data_type);
             renderer.draw_sdf_repulsion(
                 pointer,
-                dir,
+                endpoint,
                 shape.cursor_radius,
-                WIRE_RING_WIDTH * scale,
+                barrier_radius,
                 repel,
-                tip_color.with_alpha(((185. + 55. * repel) * clamped_opacity).round() as u8),
+                tip_color.with_alpha(((175. + 65. * repel) * clamped_opacity).round() as u8),
             );
-            if repel > 0.12 {
-                let cross = 2.1 * scale;
-                let cross_center = pointer - dir * (0.65 * repel * scale);
-                let cross_style = StrokeStyle::new(
-                    warning.with_alpha((190. * repel * clamped_opacity).round() as u8),
-                    1.25 * scale,
-                );
-                renderer.draw_polyline(
-                    &[
-                        cross_center + Vec2::new(-cross, -cross),
-                        cross_center + Vec2::new(cross, cross),
-                    ],
-                    cross_style,
-                    false,
-                );
-                renderer.draw_polyline(
-                    &[
-                        cross_center + Vec2::new(-cross, cross),
-                        cross_center + Vec2::new(cross, -cross),
-                    ],
-                    cross_style,
-                    false,
-                );
-            }
         } else {
             let color = pin_color(data_type);
             renderer.draw_circle(
@@ -2237,9 +2169,9 @@ mod tests {
         assert!(pushed.x > near.x);
         assert!((pushed.y - near.y).abs() < 0.001);
 
-        // 光标与不兼容引脚中心重合时，应稳定退回源引脚方向且无 NaN，且力度克制不过度弹远。
+        // 光标与不兼容引脚中心重合时，应稳定退回源引脚方向且无 NaN，且与目标保持安全间距。
         let centered = WireFusion::repelled_tip(endpoint, endpoint, source, 1.0);
-        assert!(centered.x < endpoint.x - 9.0 && centered.x > endpoint.x - 14.0);
+        assert!(centered.x < endpoint.x - 12.0 && centered.x > endpoint.x - 16.0);
         assert!((centered.y - endpoint.y).abs() < 0.001);
 
         // 拖拽连线末端裁剪应精准停在游标圆环边缘，不伸入圆内。
@@ -2249,7 +2181,7 @@ mod tests {
         assert!((trimmed_end.distance(Vec2::new(100.0, 50.0)) - 5.5).abs() < 0.001);
         assert!(trimmed_end.x < 100.0);
 
-        // 不兼容排斥覆盖层应提交游标弹性压扁 SDF 四边形与目标受压光效。
+        // 不兼容排斥覆盖层应提交源引脚纯色的弧面凹避 SDF 四边形，不叠加目标脏红光晕或叉号。
         let mut font = eui::FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
         BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
@@ -2263,21 +2195,23 @@ mod tests {
             None,
         );
         let mesh = renderer.into_mesh();
-        let repulsion_quad: Vec<_> = mesh.vertices.iter().filter(|v| v.mode > 13.5).collect();
         assert_eq!(
-            repulsion_quad.len(),
+            mesh.vertices.len(),
             4,
-            "incompatible repulsion should emit one analytic SDF squash quad"
+            "concave droplet repulsion should emit only one clean SDF quad"
         );
+        assert!(mesh.vertices.iter().all(|v| v.mode > 13.5));
         assert!(
-            repulsion_quad[0].data[0] < -0.99 && repulsion_quad[0].data[1].abs() < 0.001,
-            "repulsion axis should point from pushed cursor toward incompatible target pin"
+            (mesh.vertices[0].data[0] - (endpoint.x - pushed.x)).abs() < 0.001
+                && mesh.vertices[0].data[1].abs() < 0.001,
+            "repulsion target offset should point from pushed cursor to incompatible target pin"
         );
-        assert!(
-            mesh.vertices
-                .iter()
-                .any(|v| v.color.to_rgba()[..3] == Color32::from_rgb(242, 96, 111).to_rgba()[..3]),
-            "repulsion visuals should use warning red tint"
+        assert_eq!(mesh.vertices[0].data[2], 5.5);
+        assert!(mesh.vertices[0].data[3] > 8.5);
+        assert_eq!(
+            mesh.vertices[0].color.to_rgba()[..3],
+            pin_color(PinType::Integer).to_rgba()[..3],
+            "concave droplet should keep the source pin's pure color"
         );
     }
 

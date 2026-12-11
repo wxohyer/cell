@@ -457,3 +457,116 @@ fn spatial_request_budget_and_noop_cache_are_fail_closed() {
     assert!(!state.is_noop_action(asset, 1, &same, &proof).unwrap());
     assert_eq!(state.encode(), before);
 }
+
+#[test]
+fn entities_reparent_atomic_batch_reorder_cross_parent_and_undo() {
+    let mut ids = SequenceIdGenerator::new(0x9a11);
+    let asset = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let mut doc = SceneDocument::new("Batch Reparent");
+    let e_a = doc.create_entity(&mut ids, None, "A").unwrap();
+    let e_b = doc.create_entity(&mut ids, None, "B").unwrap();
+    let e_c = doc.create_entity(&mut ids, None, "C").unwrap();
+    let e_d = doc.create_entity(&mut ids, None, "D").unwrap();
+    let e_p = doc.create_entity(&mut ids, None, "P").unwrap();
+    let e_p_child = doc.create_entity(&mut ids, Some(e_p), "PChild").unwrap();
+
+    let bytes = a.encode(&doc).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+
+    // 1. Same-parent forward batch reorder: move [A, B] before P (pre-removal index 4) -> [C, D, A, B, P]
+    let forward = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(0),
+        "scene.entities_reparent",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_b))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                ]),
+            ),
+            ("scene.parent", SemanticValue::Null),
+            ("scene.index", SemanticValue::Integer(4)),
+        ],
+    );
+    let prepared = state.prepare_action(asset, 0, &forward).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_version"], 2);
+    a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+        .unwrap();
+    let after_forward = state.transition(&prepared.delta, false).unwrap();
+    let doc_forward = a.decode(&after_forward.encode()).unwrap();
+    assert_eq!(doc_forward.roots, vec![e_c, e_d, e_a, e_b, e_p]);
+    // Single-step undo restores exact original order
+    assert_eq!(
+        after_forward
+            .transition(&prepared.delta, true)
+            .unwrap()
+            .encode(),
+        bytes
+    );
+
+    // 2. Cross-parent batch move into P at index 0 (before PChild), with descendant filtering
+    let into_p = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(1),
+        "scene.entities_reparent",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_c))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                ]),
+            ),
+            (
+                "scene.parent",
+                SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_p))),
+            ),
+            ("scene.index", SemanticValue::Integer(0)),
+        ],
+    );
+    let prepared2 = after_forward
+        .prepare_action(asset, 1, &into_p)
+        .unwrap()
+        .unwrap();
+    let after_into_p = after_forward.transition(&prepared2.delta, false).unwrap();
+    let doc_into_p = a.decode(&after_into_p.encode()).unwrap();
+    assert_eq!(doc_into_p.roots, vec![e_d, e_b, e_p]);
+    assert_eq!(doc_into_p.entities[&e_p].children, vec![e_c, e_a, e_p_child]);
+    assert_eq!(doc_into_p.entities[&e_c].parent, Some(e_p));
+    assert_eq!(doc_into_p.entities[&e_a].parent, Some(e_p));
+
+    // 3. Cycle rejection is atomic: moving [D, P] into PChild fails and leaves state untouched
+    let cycle = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(2),
+        "scene.entities_reparent",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_d))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_p))),
+                ]),
+            ),
+            (
+                "scene.parent",
+                SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_p_child))),
+            ),
+            ("scene.index", SemanticValue::Integer(0)),
+        ],
+    );
+    assert!(after_into_p.prepare_action(asset, 2, &cycle).is_err());
+    assert_eq!(
+        a.decode(&after_into_p.encode()).unwrap().roots,
+        vec![e_d, e_b, e_p]
+    );
+}

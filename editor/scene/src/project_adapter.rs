@@ -39,5 +39,7 @@ use projection_and_refs::{
     argument_number, asset, author_value, boolean, component_node, entity_node, invalid, name,
     number, scene_root_node, scene_value, text, validate_reference,
 };
-pub(crate) use request_apply::{initial_transform_from_request, light_arguments};
+pub(crate) use request_apply::{
+    initial_transform_from_request, light_arguments, reparent_scene_entities,
+};
 use request_apply::apply_request;

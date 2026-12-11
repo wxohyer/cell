@@ -526,7 +526,30 @@ impl CellEditor {
     ) -> Option<ProjectControllerOutcome> {
         let source: cell_3d::document::SceneEntityId = source.parse().ok()?;
         let target: cell_3d::document::SceneEntityId = target.parse().ok()?;
+        let selected = self.project_controller.scene_selected_entities();
         let doc = &self.project_controller.scene_snapshot()?.scene;
+        if selected.len() > 1 && selected.contains(&source) {
+            let batch = scene_editor_frontend::hierarchy_intent::plan_drop_batch(
+                doc, &selected, target, placement,
+            )?;
+            if batch.sources.len() > 1 {
+                return Some(self.project_controller.scene_move_entities(
+                    batch.sources,
+                    batch.parent,
+                    batch.index,
+                ));
+            }
+            let single = batch.sources[0];
+            let intent = scene_editor_frontend::hierarchy_intent::plan_drop(
+                doc, single, target, placement,
+            )?;
+            return Some(self.project_controller.scene_move_entity(
+                intent.source,
+                intent.parent,
+                intent.index,
+                intent.reorder,
+            ));
+        }
         let intent =
             scene_editor_frontend::hierarchy_intent::plan_drop(doc, source, target, placement)?;
         Some(self.project_controller.scene_move_entity(

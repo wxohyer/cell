@@ -80,6 +80,77 @@ pub fn plan_drop(
     })
 }
 
+/// 多实体原子层级拖放的纯规划结果。
+/// `index` 为移除拖拽源之前在目标兄弟列表中的基准插入位置（与 `scene.entities_reparent` 合同一致）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SceneHierarchyBatchMove {
+    pub sources: Vec<SceneEntityId>,
+    pub parent: Option<SceneEntityId>,
+    pub index: usize,
+}
+
+fn filter_top_level_drop_sources(
+    document: &SceneDocument,
+    sources: &[SceneEntityId],
+) -> Vec<SceneEntityId> {
+    let mut unique = Vec::new();
+    for &id in sources {
+        if document.entities.contains_key(&id) && !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    // 剔除其祖先也在本次拖拽集合中的实体，避免父子节点重复移动。
+    unique
+        .iter()
+        .copied()
+        .filter(|&id| {
+            !unique
+                .iter()
+                .any(|&other| other != id && is_self_or_descendant(document, id, other))
+        })
+        .collect()
+}
+
+/// 规划多实体原子层级拖放：过滤被选中的子孙节点，若目标落在任意源子树内则整体拒绝。
+pub fn plan_drop_batch(
+    document: &SceneDocument,
+    sources: &[SceneEntityId],
+    target: SceneEntityId,
+    placement: HierarchyPlacement,
+) -> Option<SceneHierarchyBatchMove> {
+    let top_level = filter_top_level_drop_sources(document, sources);
+    if top_level.is_empty() || top_level.contains(&target) {
+        return None;
+    }
+    let parent = if placement == HierarchyPlacement::Inside {
+        Some(target)
+    } else {
+        document.entities.get(&target)?.parent
+    };
+    if parent.is_some_and(|parent_id| {
+        top_level
+            .iter()
+            .any(|&src| is_self_or_descendant(document, parent_id, src))
+    }) {
+        return None;
+    }
+    let siblings = match parent {
+        Some(id) => &document.entities.get(&id)?.children,
+        None => &document.roots,
+    };
+    let index = if placement == HierarchyPlacement::Inside {
+        siblings.len()
+    } else {
+        siblings.iter().position(|id| *id == target)?
+            + usize::from(placement == HierarchyPlacement::After)
+    };
+    Some(SceneHierarchyBatchMove {
+        sources: top_level,
+        parent,
+        index,
+    })
+}
+
 /// 过滤被选中的子孙节点，仅保留顶层拖拽源，并按顺序规划多实体层级拖放。
 /// 若目标父级落在任意拖拽源的子树内，则整体拒绝（返回空列表）。
 pub fn plan_drop_many(
@@ -88,43 +159,11 @@ pub fn plan_drop_many(
     target: SceneEntityId,
     placement: HierarchyPlacement,
 ) -> Vec<SceneHierarchyMove> {
-    let mut unique = Vec::new();
-    for &id in sources {
-        if document.entities.contains_key(&id) && !unique.contains(&id) {
-            unique.push(id);
-        }
-    }
-    // 剔除其祖先也在本次拖拽集合中的实体，避免父子节点重复移动。
-    let top_level: Vec<SceneEntityId> = unique
-        .iter()
-        .copied()
-        .filter(|&id| {
-            !unique
-                .iter()
-                .any(|&other| other != id && is_self_or_descendant(document, id, other))
-        })
-        .collect();
-    if top_level.is_empty() {
+    let Some(batch) = plan_drop_batch(document, sources, target, placement) else {
         return Vec::new();
-    }
-    let parent = if placement == HierarchyPlacement::Inside {
-        Some(target)
-    } else {
-        match document.entities.get(&target) {
-            Some(entity) => entity.parent,
-            None => return Vec::new(),
-        }
     };
-    if top_level.contains(&target)
-        || parent.is_some_and(|parent_id| {
-            top_level
-                .iter()
-                .any(|&src| is_self_or_descendant(document, parent_id, src))
-        })
-    {
-        return Vec::new();
-    }
-    top_level
+    batch
+        .sources
         .into_iter()
         .filter_map(|source| plan_drop(document, source, target, placement))
         .collect()
@@ -169,6 +208,7 @@ mod tests {
             .create_entity(&mut ids, Some(child_a1), "A1a")
             .unwrap();
         let root_b = document.create_entity(&mut ids, None, "B").unwrap();
+        let root_c = document.create_entity(&mut ids, None, "C").unwrap();
 
         // 拖到自己的直接子节点或孙节点内部/前后均须被提前拦截
         assert!(plan_drop(&document, root_a, child_a1, HierarchyPlacement::Inside).is_none());
@@ -194,7 +234,28 @@ mod tests {
         assert_eq!(many[0].source, root_a);
         assert_eq!(many[0].parent, Some(root_b));
 
+        // 批量规划：选中 [root_a, root_b] 拖到 root_c 之后，返回原始基准插入索引 3
+        let batch = plan_drop_batch(
+            &document,
+            &[root_a, child_a1, root_b],
+            root_c,
+            HierarchyPlacement::After,
+        )
+        .unwrap();
+        assert_eq!(batch.sources, vec![root_a, root_b]);
+        assert_eq!(batch.parent, None);
+        assert_eq!(batch.index, 3);
+
         // 多选拖拽到任意源的后代时整体拒绝
+        assert!(
+            plan_drop_batch(
+                &document,
+                &[root_a, root_b],
+                grandchild,
+                HierarchyPlacement::Inside
+            )
+            .is_none()
+        );
         assert!(
             plan_drop_many(
                 &document,

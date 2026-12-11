@@ -439,6 +439,16 @@ pub(super) fn apply_request(
                 .reparent(entity, parent, index)
                 .map_err(adapter_error)?;
         }
+        "scene.entities_reparent" => {
+            let entities = argument_entities(request)?;
+            let parent = match request.arguments.get(&name("scene.parent")) {
+                Some(SemanticValue::Reference(reference)) => Some(target_entity(reference)?),
+                Some(SemanticValue::Null) | None => None,
+                _ => return Err(invalid("scene.parent must be an entity reference or null")),
+            };
+            let index = argument_integer(request, "scene.index")?.max(0) as usize;
+            reparent_scene_entities(scene, &entities, parent, index)?;
+        }
         "scene.entity_reorder" => {
             scene
                 .reorder(
@@ -806,4 +816,62 @@ pub(super) fn set_asset_reference(
     asset: AssetId,
 ) -> Result<(), ProjectCommandError> {
     asset_slots::set(component, slot, asset)
+}
+
+pub(crate) fn reparent_scene_entities(
+    scene: &mut SceneDocument,
+    entities: &[SceneEntityId],
+    parent: Option<SceneEntityId>,
+    base_index: usize,
+) -> Result<(), ProjectCommandError> {
+    let roots = crate::scene_selection_roots(scene, entities)?;
+    if let Some(parent_id) = parent
+        && !scene.entities.contains_key(&parent_id)
+    {
+        return Err(invalid("target parent entity does not exist"));
+    }
+    let mut candidate = scene.clone();
+    let mut next_index = base_index;
+    for entity in roots {
+        let old_parent = candidate
+            .entity(entity)
+            .ok_or_else(|| invalid("Scene entity does not exist"))?
+            .parent;
+        let insert_at = if old_parent == parent {
+            let siblings = match parent {
+                Some(parent_id) => candidate
+                    .entity(parent_id)
+                    .map(|p| p.children.as_slice())
+                    .unwrap_or(&[]),
+                None => candidate.roots.as_slice(),
+            };
+            if siblings
+                .iter()
+                .position(|id| *id == entity)
+                .is_some_and(|old_idx| old_idx < next_index)
+            {
+                next_index.saturating_sub(1)
+            } else {
+                next_index
+            }
+        } else {
+            next_index
+        };
+        candidate
+            .reparent(entity, parent, insert_at)
+            .map_err(adapter_error)?;
+        let dest_siblings = match parent {
+            Some(parent_id) => candidate
+                .entity(parent_id)
+                .map(|p| p.children.as_slice())
+                .unwrap_or(&[]),
+            None => candidate.roots.as_slice(),
+        };
+        if let Some(actual_pos) = dest_siblings.iter().position(|id| *id == entity) {
+            next_index = actual_pos + 1;
+        }
+    }
+    candidate.validate().map_err(adapter_error)?;
+    *scene = candidate;
+    Ok(())
 }

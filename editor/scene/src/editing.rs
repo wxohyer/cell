@@ -232,6 +232,13 @@ pub enum SceneEditRequest {
         parent: Option<SceneEntityId>,
         index: usize,
     },
+    /// Atomically move multiple outermost selected subtrees to a parent or root in one transaction.
+    /// `index` is the pre-removal insertion slot in the destination sibling list.
+    ReparentEntities {
+        entities: Vec<SceneEntityId>,
+        parent: Option<SceneEntityId>,
+        index: usize,
+    },
     /// Move within the current siblings, using the same post-removal index as reparent.
     ReorderEntity {
         entity: SceneEntityId,

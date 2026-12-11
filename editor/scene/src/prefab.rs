@@ -97,6 +97,7 @@ impl PrefabProjectAdapter {
                                 | "scene.audio_listener_main_set"
                                 | "scene.entities_delete"
                                 | "scene.entities_clone"
+                                | "scene.entities_reparent"
                                 | "scene.fragment_paste"
                         ))
                     && !(is_root_entity

@@ -1051,6 +1051,51 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
                 ]),
             )
         }
+        SceneEditRequest::ReparentEntities {
+            entities,
+            parent,
+            index,
+        } => {
+            let roots = crate::scene_selection_roots(&scene, &entities).map_err(adapter_error)?;
+            let parent = match parent {
+                Some(parent) => {
+                    require_entity(&scene, parent)?;
+                    Some(parent)
+                }
+                None => None,
+            };
+            let semantic_index = hierarchy_index(index)?;
+            let mut candidate = scene.clone();
+            crate::project_adapter::reparent_scene_entities(&mut candidate, &roots, parent, index)
+                .map_err(adapter_error)?;
+            if candidate == scene {
+                return Ok(None);
+            }
+            (
+                scene_root_ref(target.scene),
+                "scene.entities_reparent",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.entities"),
+                        SemanticValue::List(
+                            roots
+                                .into_iter()
+                                .map(|id| {
+                                    SemanticValue::Reference(Box::new(entity_ref(target.scene, id)))
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        semantic_name("scene.parent"),
+                        parent.map_or(SemanticValue::Null, |parent| {
+                            SemanticValue::Reference(Box::new(entity_ref(target.scene, parent)))
+                        }),
+                    ),
+                    (semantic_name("scene.index"), semantic_index),
+                ]),
+            )
+        }
         SceneEditRequest::ReorderEntity { entity, index } => {
             require_entity(&scene, entity)?;
             let semantic_index = hierarchy_index(index)?;

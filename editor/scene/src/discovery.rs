@@ -395,6 +395,26 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 ],
             ),
             op(
+                "scene.entities_reparent",
+                &["scene.document"],
+                "Move selected outermost author subtrees to a parent or root atomically; cycles rejected.",
+                vec![
+                    p(
+                        "scene.entities",
+                        Some(List),
+                        true,
+                        "Nonempty list of complete entity references, at most 8192",
+                    ),
+                    p(
+                        "scene.parent",
+                        None,
+                        false,
+                        "Entity reference or null for root",
+                    ),
+                    index(),
+                ],
+            ),
+            op(
                 "scene.entity_reorder",
                 entity,
                 "Move to absolute sibling index.",

@@ -45,6 +45,7 @@ const OPERATIONS: &[&str] = &[
     "scene.entity_clone",
     "scene.entities_clone",
     "scene.entity_reparent",
+    "scene.entities_reparent",
     "scene.entity_reorder",
     "scene.component_add",
     "scene.component_remove",

@@ -157,7 +157,11 @@ impl CellEditor {
             .map(|live| {
                 (
                     Some(live.run.observe().run),
-                    (live.surface_visible && live.authorized).then_some(live.bounds),
+                    // The graph canvas owns the visible bounds while scene input is retired.
+                    (live.authorized
+                        && (live.surface_visible
+                            || self.application_run_ui.graph_trial_canvas_visible()))
+                    .then_some(live.bounds),
                 )
             })
             .unwrap_or((None, None));

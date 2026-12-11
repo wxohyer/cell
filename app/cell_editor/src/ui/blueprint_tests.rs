@@ -1575,3 +1575,55 @@ mod group_edit_host_tests;
 
 #[path = "blueprint_timeline_host_tests.rs"]
 mod timeline_host_tests;
+
+#[test]
+fn graph_trial_print_to_screen_uses_the_visible_canvas_without_the_scene_surface() {
+    let (_temp, mut editor, _) = fixture();
+    let begin = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|handler| handler.host_event == "blueprint.ready")
+        .unwrap()
+        .entry;
+    let print = create_node(&mut editor, NodeTemplate::PrintString);
+    property(
+        &mut editor,
+        print,
+        "blueprint.value",
+        SemanticValue::Text("screen only".into()),
+    );
+    property(
+        &mut editor,
+        print,
+        "blueprint.print_to_log",
+        SemanticValue::Bool(false),
+    );
+    connect(&mut editor, begin, 0, print);
+    editor.try_current_graph().unwrap();
+    wait_application_trial(&mut editor);
+    advance_trial(&mut editor, 0.1);
+    assert!(editor.application_run_ui.graph_trial_canvas_visible());
+    assert_eq!(message_texts(&editor), ["screen only"]);
+    let scene = editor.declarative.runtime().scene();
+    let canvas = editor.application_run_ui.view.unwrap();
+    let bounds = scene.with_widget(canvas, |w| w.bounds()).unwrap();
+    let id = editor.declarative.output().id("blueprint-messages").unwrap();
+    scene
+        .with_widget(id, |w| {
+            let host = w
+                .as_any()
+                .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                .unwrap();
+            assert_eq!(host.viewport, Some(bounds));
+        })
+        .unwrap();
+    editor.stop_application_run();
+    advance_trial(&mut editor, 0.1);
+    assert!(message_texts(&editor).is_empty());
+}

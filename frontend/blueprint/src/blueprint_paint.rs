@@ -999,7 +999,7 @@ impl BlueprintPaint {
         }
     }
 
-    /// 线条、端点和液化笔刷共用同一份相切解。
+    /// 线条、端点和液化笔刷共用同一份互斥间距计算结果。
     pub(crate) fn draw_wire_repulsion_overlay(
         renderer: &mut Renderer<'_>,
         effect: Repulsion,
@@ -2305,7 +2305,7 @@ mod tests {
             assert_eq!(brushes.len(), 1);
             let brush = brushes[0];
             let offset = if separation == 0. {
-                -6.65 * scale
+                -6.825 * scale
             } else {
                 separation * 0.5
             };

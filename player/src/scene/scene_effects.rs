@@ -253,7 +253,12 @@ impl SceneEffects {
                 .map(|(o, _)| o.retired_prefabs.clone())
                 .unwrap_or_default(),
         )?;
-        apply_draft(&mut projection, draft)?;
+        apply_draft(
+            &mut projection,
+            &snapshot.scene_snapshot().scene,
+            &snapshot.scene_snapshot().resources,
+            draft,
+        )?;
         let mut animators = BTreeMap::new();
         let mut configs = Vec::new();
         append_animators(
@@ -779,6 +784,8 @@ pub fn group_duration(snapshot: &impl SceneSnapshotView, selected: Option<Resour
 }
 fn apply_draft(
     projection: &mut SceneProjection,
+    scene: &SceneDocument,
+    resources: &SceneProjectionResources,
     draft: Option<(SceneEntityId, SceneTransform)>,
 ) -> Result<(), String> {
     let Some((entity, value)) = draft else {
@@ -813,6 +820,29 @@ fn apply_draft(
             break;
         }
     }
+    let mut affected_components = std::collections::BTreeSet::new();
+    for component in scene.components.values() {
+        if affected.contains(&ProjectedEntityId::Author(component.entity)) {
+            affected_components.insert(ProjectedComponentId::Author(component.id));
+        }
+        if let SceneComponentKind::PrefabInstance {
+            prefab, instance, ..
+        } = &component.kind
+            && let Some(prefab) = resources.prefabs.get(prefab)
+        {
+            for child in prefab.document.scene.components.values() {
+                if affected.contains(&ProjectedEntityId::Prefab {
+                    instance: *instance,
+                    entity: child.entity,
+                }) {
+                    affected_components.insert(ProjectedComponentId::Prefab {
+                        instance: *instance,
+                        component: child.id,
+                    });
+                }
+            }
+        }
+    }
     for e in &mut projection.entities {
         if affected.contains(&e.id) {
             e.world = delta * e.world;
@@ -835,6 +865,46 @@ fn apply_draft(
                     .transformed(delta)
                     .map_err(|error| error.to_string())?,
             );
+        }
+    }
+    for gaussian in &mut projection.gaussians {
+        if affected.contains(&gaussian.entity) {
+            gaussian.world = delta * gaussian.world;
+        }
+    }
+    for surface in &mut projection.ui_surfaces {
+        if affected.contains(&surface.entity) {
+            surface.world = delta * surface.world;
+        }
+        if let Some(section) = surface.section_plane
+            && affected.contains(&section.owner)
+        {
+            surface.section_plane = Some(
+                section
+                    .transformed(delta)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+    }
+    for light in &mut projection.lights {
+        let component = match &light.id {
+            ProjectedLightId::Author(component)
+            | ProjectedLightId::Effect { component, .. }
+            | ProjectedLightId::AreaSample { component, .. }
+            | ProjectedLightId::Model { component, .. } => *component,
+        };
+        if affected_components.contains(&component) {
+            light.world = delta * light.world;
+        }
+    }
+    for area_light in &mut projection.area_lights {
+        if affected.contains(&area_light.entity) {
+            area_light.world = delta * area_light.world;
+        }
+    }
+    for camera in &mut projection.cameras {
+        if affected.contains(&camera.entity) {
+            camera.world = delta * camera.world;
         }
     }
     Ok(())

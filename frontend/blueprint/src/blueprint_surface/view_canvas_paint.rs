@@ -486,10 +486,11 @@ impl View {
                     continue;
                 }
                 let position = self.node_position(n);
+                let node_size = self.node_size(n);
                 min.x = min.x.min(position.x);
                 min.y = min.y.min(position.y);
-                max.x = max.x.max(position.x + n.size.x);
-                max.y = max.y.max(position.y + n.size.y);
+                max.x = max.x.max(position.x + node_size.x);
+                max.y = max.y.max(position.y + node_size.y);
             }
             for group in d
                 .presentation

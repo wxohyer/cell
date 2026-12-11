@@ -453,9 +453,6 @@ impl Widget for AuthorView {
                     self.render_canvas_rulers(r, &s);
                     self.render_context_menu(r, &s);
                 }
-                if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
-                    draw_row(r, 2, error, false);
-                }
             }
         }
         r.pop_clip();

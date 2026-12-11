@@ -1096,6 +1096,10 @@ impl CellEditor {
                 // Expansion and local numeric edits can finish without a Project outcome.
                 // Present changed rows in this input batch, before the shell renders again.
                 self.sync_scene_inspector();
+                if self.scene_ui.submitted_transform().is_none() {
+                    self.editor_documents
+                        .preview_inspector_draft(self.scene_ui.draft_transform());
+                }
                 changed = true;
                 continue;
             }

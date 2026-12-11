@@ -281,13 +281,23 @@ impl View {
             .map(|node| node.id);
         let value = node.and_then(|id| {
             let node = document.node(id)?;
-            BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+            let painted = {
+                let state = self.state.borrow();
+                self.previewed_node(node, &state)
+            };
+            let drawn = painted.as_ref().unwrap_or(node);
+            BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
                 .filter(|rect| contains(*rect, point))
                 .map(|_| id)
         });
         let flow_add = node.and_then(|id| {
             let node = document.node(id)?;
-            BlueprintPaint::flow_add_pin_rect(node, self.node_position(node), origin, scale)
+            let painted = {
+                let state = self.state.borrow();
+                self.previewed_node(node, &state)
+            };
+            let drawn = painted.as_ref().unwrap_or(node);
+            BlueprintPaint::flow_add_pin_rect(drawn, self.node_position(node), origin, scale)
                 .filter(|rect| contains(*rect, point))
                 .map(|_| id)
         });
@@ -356,33 +366,39 @@ impl View {
                 )),
             );
         }
-        if let Some(node) = self.hover.hovered_value.and_then(|node| document.node(node))
-            && let Some(rect) =
-                BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
-        {
-            renderer.draw_rounded_rect(
-                rect,
-                (4. * scale).max(3.),
-                Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
-                Some(stroke(
-                    Color32::from_rgba_unmultiplied(142, 211, 250, 230),
-                    (1.4 * scale).max(1.),
-                )),
-            );
+        if let Some(node) = self.hover.hovered_value.and_then(|node| document.node(node)) {
+            let painted = self.previewed_node(node, state);
+            let drawn = painted.as_ref().unwrap_or(node);
+            if let Some(rect) =
+                BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
+            {
+                renderer.draw_rounded_rect(
+                    rect,
+                    (4. * scale).max(3.),
+                    Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
+                    Some(stroke(
+                        Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                        (1.4 * scale).max(1.),
+                    )),
+                );
+            }
         }
-        if let Some(node) = self.hover.hovered_flow_add.and_then(|node| document.node(node))
-            && let Some(rect) =
-                BlueprintPaint::flow_add_pin_rect(node, self.node_position(node), origin, scale)
-        {
-            renderer.draw_rounded_rect(
-                rect,
-                (4. * scale).max(3.),
-                Some(Color32::from_rgba_unmultiplied(87, 166, 221, 32)),
-                Some(stroke(
-                    Color32::from_rgba_unmultiplied(142, 211, 250, 230),
-                    (1.4 * scale).max(1.),
-                )),
-            );
+        if let Some(node) = self.hover.hovered_flow_add.and_then(|node| document.node(node)) {
+            let painted = self.previewed_node(node, state);
+            let drawn = painted.as_ref().unwrap_or(node);
+            if let Some(rect) =
+                BlueprintPaint::flow_add_pin_rect(drawn, self.node_position(node), origin, scale)
+            {
+                renderer.draw_rounded_rect(
+                    rect,
+                    (4. * scale).max(3.),
+                    Some(Color32::from_rgba_unmultiplied(87, 166, 221, 32)),
+                    Some(stroke(
+                        Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                        (1.4 * scale).max(1.),
+                    )),
+                );
+            }
         }
         // 所选节点在自己的节点绘制阶段、Pin 之前绘制亮边和外发光；
         // 此处不能再加全局边框，否则会破坏文档节点层次顺序。
@@ -423,9 +439,14 @@ impl View {
         for &index in &visible_indices {
             let node = &document.nodes[index];
             let position = self.node_position(node);
-            for pin_index in 0..node.pin_count() {
+            let painted = {
+                let state = self.state.borrow();
+                self.previewed_node(node, &state)
+            };
+            let drawn = painted.as_ref().unwrap_or(node);
+            for pin_index in 0..drawn.pin_count() {
                 if let Some(pin_bounds) =
-                    BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
+                    BlueprintPaint::pin_screen_bounds(drawn, position, pin_index, origin, scale)
                 {
                     let covered = spatial_index
                         .query_rect(pin_bounds)
@@ -439,7 +460,7 @@ impl View {
                     renderer,
                     &connected,
                     self.bounds,
-                    node,
+                    drawn,
                     position,
                     (origin, scale),
                     pin_index,
@@ -458,8 +479,13 @@ impl View {
         transform: (Vec2, f32),
     ) -> bool {
         let (origin, scale) = transform;
+        let painted = {
+            let state = self.state.borrow();
+            self.previewed_node(node, &state)
+        };
+        let drawn = painted.as_ref().unwrap_or(node);
         let Some(pin_bounds) =
-            BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
+            BlueprintPaint::pin_screen_bounds(drawn, position, pin_index, origin, scale)
         else {
             return false;
         };
@@ -518,8 +544,13 @@ impl View {
             }
             let connected = presented_edges(document, self.wire_preview(document))
                 .any(|edge| edge_touches_pin(&edge, (id, index)));
+            let painted = {
+                let state = self.state.borrow();
+                self.previewed_node(node, &state)
+            };
+            let drawn = painted.as_ref().unwrap_or(node);
             let Some(center) = BlueprintPaint::pin_screen_position(
-                node,
+                drawn,
                 self.node_position(node),
                 index,
                 origin,

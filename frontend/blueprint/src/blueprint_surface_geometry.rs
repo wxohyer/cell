@@ -104,6 +104,113 @@ impl ReleasedFusion {
     }
 }
 
+/// 双击近引脚连线删除时的 0.2s 收回消失动画（纯展示效果，不持有或重放作者命令）。
+#[derive(Clone)]
+pub(super) struct RetractingWire {
+    pub(super) context: BlueprintEditContext,
+    /// 删除瞬间的可见连线折线集合（屏幕坐标，起点为输出引脚，终点为输入引脚）。
+    pub(super) paths: Vec<Vec<Vec2>>,
+    pub(super) data_type: blueprint_editor::PinType,
+    pub(super) origin: Vec2,
+    pub(super) scale: f32,
+    pub(super) bounds: Rect,
+    /// `true` 表示从输出端（起点）收回到输入端（终点）；`false` 表示从输入端（终点）收回到输出端（起点）。
+    pub(super) retract_from_start: bool,
+    pub(super) elapsed: f32,
+}
+
+impl RetractingWire {
+    pub(super) const DURATION: f32 = 0.2;
+
+    pub(super) fn progress(&self) -> f32 {
+        let t = (self.elapsed / Self::DURATION).clamp(0.0, 1.0);
+        // 二次缓出：双击瞬间立刻响应并顺滑缩回对侧引脚。
+        1.0 - (1.0 - t).powi(2)
+    }
+
+    pub(super) fn opacity(&self) -> f32 {
+        let t = (self.elapsed / Self::DURATION).clamp(0.0, 1.0);
+        if t <= 0.7 {
+            1.0
+        } else {
+            (1.0 - (t - 0.7) / 0.3).clamp(0.0, 1.0)
+        }
+    }
+
+    /// 按当前收回进度沿折线弧长裁剪，返回仍需绘制的剩余连线段。
+    pub(super) fn retracted_paths(&self) -> Vec<Vec<Vec2>> {
+        let progress = self.progress();
+        self.paths
+            .iter()
+            .filter_map(|path| {
+                let trimmed = trim_polyline_by_fraction(path, progress, self.retract_from_start);
+                (trimmed.len() >= 2).then_some(trimmed)
+            })
+            .collect()
+    }
+}
+
+/// 沿折线弧长按比例 `progress`（0.0 ~ 1.0）从起点或终点向另一端裁剪。
+fn trim_polyline_by_fraction(points: &[Vec2], progress: f32, from_start: bool) -> Vec<Vec2> {
+    if points.len() < 2 || !progress.is_finite() || progress >= 1.0 {
+        return Vec::new();
+    }
+    if progress <= 0.0 {
+        return points.to_vec();
+    }
+    let mut total_len = 0.0_f32;
+    for pair in points.windows(2) {
+        total_len += pair[0].distance(pair[1]);
+    }
+    if total_len <= 0.001 {
+        return Vec::new();
+    }
+    if from_start {
+        let cut = total_len * progress;
+        let mut acc = 0.0_f32;
+        for i in 0..points.len() - 1 {
+            let a = points[i];
+            let b = points[i + 1];
+            let seg = a.distance(b);
+            if acc + seg >= cut {
+                let frac = if seg > 0.0001 {
+                    ((cut - acc) / seg).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let mut out = Vec::with_capacity(points.len() - i);
+                out.push(a.lerp(b, frac));
+                out.extend_from_slice(&points[i + 1..]);
+                return out;
+            }
+            acc += seg;
+        }
+        Vec::new()
+    } else {
+        let keep = total_len * (1.0 - progress);
+        let mut acc = 0.0_f32;
+        let mut out = Vec::with_capacity(points.len());
+        out.push(points[0]);
+        for i in 0..points.len() - 1 {
+            let a = points[i];
+            let b = points[i + 1];
+            let seg = a.distance(b);
+            if acc + seg >= keep {
+                let frac = if seg > 0.0001 {
+                    ((keep - acc) / seg).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                out.push(a.lerp(b, frac));
+                return out;
+            }
+            acc += seg;
+            out.push(b);
+        }
+        out
+    }
+}
+
 /// 值点击在释放时判定，使快速第二次按下仍可转为拖动。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct NodeValueClick {

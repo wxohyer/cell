@@ -1418,33 +1418,111 @@ impl View {
                         .connections
                         .iter()
                         .find(|e| e.to_node == node && e.to_pin == pin)
-                    && let Some(connection) = projection::connection_data(document, edge)
                 {
-                    let mut route = projection::route_for_edge(document, edge)
-                        .cloned()
-                        .unwrap_or(WireRoute {
-                            id: new_presentation_id(),
-                            connection,
-                            points: vec![],
-                            name: None,
-                        });
-                    if route.points.len() < blueprint_editor::organization::MAX_ROUTE_POINTS {
-                        let from = document.node(edge.from_node).unwrap();
-                        let to = document.node(edge.to_node).unwrap();
-                        let start = self.pin_position(from, edge.from_pin, origin, scale);
-                        let end = self.pin_position(to, edge.to_pin, origin, scale);
-                        let Some((start, end)) = projection::wire_endpoints(
-                            document, scope, edge, start, end, origin, scale,
-                        ) else {
-                            return false;
+                    let from = document.node(edge.from_node).unwrap();
+                    let to = document.node(edge.to_node).unwrap();
+                    let start = self.pin_position(from, edge.from_pin, origin, scale);
+                    let end = self.pin_position(to, edge.to_pin, origin, scale);
+                    let Some((start, end)) = projection::wire_endpoints(
+                        document, scope, edge, start, end, origin, scale,
+                    ) else {
+                        return false;
+                    };
+                    // 距离任一端引脚外轮廓 3 个引脚半径内双击连线，直接断开该连线并触发 0.2s 收回消失动画。
+                    let base_radius = 5.5 * scale;
+                    let endpoint_delete_radius = |pin_type: Option<blueprint_editor::PinType>| {
+                        let edge_radius = if pin_type == Some(blueprint_editor::PinType::Flow) {
+                            10.0 * scale
+                        } else {
+                            base_radius
                         };
-                        let start = (start - origin) / scale;
-                        let end = (end - origin) / scale;
-                        let point = (pointer.position - origin) / scale;
-                        route.points = projection::insert_route_point(&route, start, end, point);
-                        self.state
-                            .borrow_mut()
-                            .queue_organization(context, OrganizationOperation::PutRoute { route });
+                        edge_radius + 3.0 * base_radius
+                    };
+                    let dist_start = pointer.position.distance(start);
+                    let dist_end = pointer.position.distance(end);
+                    let near_start = dist_start
+                        <= endpoint_delete_radius(from.pin(edge.from_pin).map(|p| p.data_type));
+                    let near_end =
+                        dist_end <= endpoint_delete_radius(to.pin(edge.to_pin).map(|p| p.data_type));
+                    if near_start || near_end {
+                        self.org.last_organization_click = None;
+                        if self.editable(context)
+                            && let Some(pin_id) = to.pin_id(edge.to_pin)
+                        {
+                            let kind = BlueprintEditKind::Disconnect {
+                                node: edge.to_node,
+                                pin: pin_id,
+                            };
+                            let denied = self
+                                .state
+                                .borrow_mut()
+                                .deny_operation(operation_for_edit(&kind));
+                            if !denied {
+                                let route = projection::route_for_edge(document, edge).filter(|_| {
+                                    projection::edge_inside_scope(document, scope, edge)
+                                });
+                                let paths = projection::wire_paths(start, end, route, origin, scale);
+                                let retract_from_start = match (near_start, near_end) {
+                                    (true, true) => dist_start <= dist_end,
+                                    (true, false) => true,
+                                    (false, true) => false,
+                                    (false, false) => unreachable!(),
+                                };
+                                {
+                                    let mut state = self.state.borrow_mut();
+                                    if state.selection.selected_wire == Some((edge.to_node, pin_id))
+                                    {
+                                        state.selection.selected_wire = None;
+                                    }
+                                    state.stage_wire(context, &kind);
+                                    state.edits.push(BlueprintEditAction { context, kind });
+                                }
+                                if self.hover.hovered_wire == Some((node, pin)) {
+                                    self.hover.hovered_wire = None;
+                                }
+                                if !paths.is_empty() {
+                                    if self.interaction.retracting_wires.len() >= 16 {
+                                        self.interaction.retracting_wires.remove(0);
+                                    }
+                                    self.interaction.retracting_wires.push(RetractingWire {
+                                        context,
+                                        paths,
+                                        data_type: edge.data_type,
+                                        origin,
+                                        scale,
+                                        bounds: self.bounds,
+                                        retract_from_start,
+                                        elapsed: 0.0,
+                                    });
+                                }
+                                self.dirty = true;
+                            }
+                        }
+                        ctx.request_focus();
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                        return true;
+                    }
+                    if let Some(connection) = projection::connection_data(document, edge) {
+                        let mut route = projection::route_for_edge(document, edge)
+                            .cloned()
+                            .unwrap_or(WireRoute {
+                                id: new_presentation_id(),
+                                connection,
+                                points: vec![],
+                                name: None,
+                            });
+                        if route.points.len() < blueprint_editor::organization::MAX_ROUTE_POINTS {
+                            let start = (start - origin) / scale;
+                            let end = (end - origin) / scale;
+                            let point = (pointer.position - origin) / scale;
+                            route.points =
+                                projection::insert_route_point(&route, start, end, point);
+                            self.state.borrow_mut().queue_organization(
+                                context,
+                                OrganizationOperation::PutRoute { route },
+                            );
+                        }
                     }
                 }
                 ctx.request_focus();

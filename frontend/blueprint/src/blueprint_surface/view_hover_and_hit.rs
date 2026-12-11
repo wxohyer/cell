@@ -754,6 +754,7 @@ impl View {
         self.interaction.gesture = None;
         self.interaction.drag = None;
         self.interaction.released_fusion = None;
+        self.interaction.retracting_wires.clear();
         self.inline_editor.last_value_click = None;
         self.cancel_field();
         self.clear_hover();

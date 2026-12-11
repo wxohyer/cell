@@ -79,8 +79,8 @@ use surface_input::{BlueprintKeyAction, key_action};
 mod surface_geometry;
 pub use surface_geometry::CanvasGeometry;
 use surface_geometry::{
-    FieldLease, Gesture, NodeValueClick, PaintedCanvas, ReleasedFusion, field_editor_label,
-    sanitize_field_text,
+    FieldLease, Gesture, NodeValueClick, PaintedCanvas, ReleasedFusion, RetractingWire,
+    field_editor_label, sanitize_field_text,
 };
 
 #[path = "blueprint_surface_models.rs"]
@@ -548,6 +548,7 @@ struct ViewInteractionState {
     queued_drags: std::collections::VecDeque<DeferredNodeDrag>,
     marquee: Option<Marquee>,
     released_fusion: Option<ReleasedFusion>,
+    retracting_wires: Vec<RetractingWire>,
     gesture_geometry: Option<CanvasGeometry>,
     gesture_selection: Option<(Option<NodeId>, Vec<NodeId>)>,
     release_pointer_pending: bool,

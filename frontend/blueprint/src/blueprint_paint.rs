@@ -776,6 +776,19 @@ impl BlueprintPaint {
         Self::draw_wire_stroke(renderer, &points, data_type, 0.9);
     }
 
+    /// 使用与常规连线一致的羽化 + 核心描边绘制自定义折线（供连线收回等过渡动画复用）。
+    pub(crate) fn draw_wire_polyline(
+        renderer: &mut Renderer<'_>,
+        points: &[Vec2],
+        data_type: PinType,
+        opacity: f32,
+    ) {
+        if points.len() < 2 || opacity <= 0.001 {
+            return;
+        }
+        Self::draw_wire_stroke(renderer, points, data_type, opacity);
+    }
+
     fn draw_wire_stroke(
         renderer: &mut Renderer<'_>,
         points: &[Vec2],

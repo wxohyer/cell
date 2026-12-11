@@ -138,7 +138,12 @@ impl Widget for View {
                     let release = self
                         .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
+                    let has_retracting_wires = self
+                        .interaction.retracting_wires
+                        .iter()
+                        .any(|effect| self.retracting_wire_valid(effect));
                     let cacheable_move = (release.is_none()
+                        && !has_retracting_wires
                         && self.interaction.marquee.is_none()
                         && s.org.organization_layout.is_none()
                         && self.org.organization_region_draft.is_none()
@@ -161,6 +166,7 @@ impl Widget for View {
                         && self.interaction.deferred_drag.is_none()
                         && self.interaction.queued_drags.is_empty()
                         && release.is_none()
+                        && !has_retracting_wires
                         && self.inline_editor.field.is_none()
                         && self.render_caches.pan_cache.borrow_mut().prepare_selection_with_wires(
                             r,
@@ -265,6 +271,20 @@ impl Widget for View {
                                 1.,
                                 scale,
                             );
+                        }
+                        for effect in &self.interaction.retracting_wires {
+                            if !self.retracting_wire_valid(effect) {
+                                continue;
+                            }
+                            let opacity = effect.opacity();
+                            for path in effect.retracted_paths() {
+                                BlueprintPaint::draw_wire_polyline(
+                                    r,
+                                    &path,
+                                    effect.data_type,
+                                    opacity,
+                                );
+                            }
                         }
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
@@ -1632,6 +1652,7 @@ impl Widget for View {
             needs_frame: {
                 self.node_search.visible()
                     || self.interaction.released_fusion.is_some()
+                    || !self.interaction.retracting_wires.is_empty()
                     || self.hover.pin_hover.needs_frame()
                     || (matches!(self.kind, Kind::Canvas)
                         && self

@@ -381,6 +381,115 @@ fn wire_double_click_queues_a_real_connection_route_without_a_logic_node() {
 }
 
 #[test]
+fn wire_double_click_near_either_pin_deletes_wire_with_retract_animation() {
+    for near_start in [true, false] {
+        let (views, mut scene, _) = fixture();
+        let document = views.state.borrow().author.document.clone().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let (origin, scale) = view.transform(&document);
+        let edge = document.connections[0];
+        let start = view.pin_position(
+            document.node(edge.from_node).unwrap(),
+            edge.from_pin,
+            origin,
+            scale,
+        );
+        let end = view.pin_position(
+            document.node(edge.to_node).unwrap(),
+            edge.to_pin,
+            origin,
+            scale,
+        );
+        let points = BlueprintPaint::wire_points_at_scale(start, end, scale);
+        // 选取落在 pin 命中区（12px）之外、且距圆形外轮廓 3 个半径（4 * 5.5 * scale = 22 * scale）之内的连线点。
+        let anchor = if near_start { start } else { end };
+        let point = points
+            .iter()
+            .copied()
+            .find(|p| {
+                let d = p.distance(anchor);
+                d > 12.5 && d <= 4.0 * 5.5 * scale - 0.5
+            })
+            .expect("wire should pass through the 3-radius delete zone outside pin hit radius");
+        assert!(view.hit_pin(&document, point, origin, scale).is_none());
+        assert_eq!(
+            view.hit_wire(&document, point, origin, scale),
+            Some((edge.to_node, edge.to_pin))
+        );
+
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Down,
+        );
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Up,
+        );
+        scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap()
+            .org
+            .last_organization_click = Some((
+            OrganizationHit::Wire(edge.to_node, edge.to_pin),
+            Instant::now(),
+            point,
+        ));
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Down,
+        );
+
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        let expected_pin = document.node(edge.to_node).unwrap().pin_id(edge.to_pin).unwrap();
+        assert_eq!(
+            edits[0].kind,
+            BlueprintEditKind::Disconnect {
+                node: edge.to_node,
+                pin: expected_pin,
+            }
+        );
+
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        assert_eq!(view.interaction.retracting_wires.len(), 1);
+        assert_eq!(view.interaction.retracting_wires[0].retract_from_start, near_start);
+        assert!(view.widget_policy().needs_frame);
+
+        let motion = eui::MotionTheme::default();
+        view.update_frame(0.1, motion);
+        assert_eq!(view.interaction.retracting_wires.len(), 1);
+        let mid_paths = view.interaction.retracting_wires[0].retracted_paths();
+        assert_eq!(mid_paths.len(), 1);
+        let remaining = &mid_paths[0];
+        if near_start {
+            // 从起点向终点收回：剩余折线头部应已离开 start，尾部仍锚定在 end。
+            assert!(remaining.first().unwrap().distance(start) > 20.0);
+            assert!(remaining.last().unwrap().distance(end) < 0.5);
+        } else {
+            // 从终点向起点收回：剩余折线头部仍锚定在 start，尾部应已离开 end。
+            assert!(remaining.first().unwrap().distance(start) < 0.5);
+            assert!(remaining.last().unwrap().distance(end) > 20.0);
+        }
+
+        // 满 0.2s 后动画自动清理消失。
+        view.update_frame(0.11, motion);
+        assert!(view.interaction.retracting_wires.is_empty());
+    }
+}
+
+#[test]
 fn collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state() {
     let (views, mut scene, nodes) = fixture();
     let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();

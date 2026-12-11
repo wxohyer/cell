@@ -97,6 +97,7 @@ impl View {
             }
         }
         self.interaction.released_fusion = None;
+        self.interaction.retracting_wires.clear();
         self.render_caches.reset_on_rebind();
         self.cancel_pointer_intents(true);
         self.state = state;
@@ -152,6 +153,20 @@ impl View {
                             .iter()
                             .any(|edge| effect.matches_edge(d, edge)))
             })
+    }
+    pub(super) fn retracting_wire_valid(&self, effect: &RetractingWire) -> bool {
+        let s = self.state.borrow();
+        let same_document = s
+            .author.context
+            .or(s.author.author_context)
+            .map(|c| c.same_graph(effect.context))
+            .unwrap_or(s.author.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only);
+        same_document
+            && !s.read_only
+            && self.bounds == effect.bounds
+            && s.author.document
+                .as_ref()
+                .is_some_and(|d| self.transform(d) == (effect.origin, effect.scale))
     }
     pub(super) fn blank_canvas_point(&self, document: &Arc<BlueprintEditor>, point: Vec2) -> bool {
         let (origin, scale) = self.transform(document);

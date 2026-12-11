@@ -535,6 +535,24 @@ impl View {
             }
             self.dirty = true;
         }
+        if !self.interaction.retracting_wires.is_empty() {
+            if !theme.enabled || theme.reduced_motion {
+                self.interaction.retracting_wires.clear();
+            } else {
+                let mut active = std::mem::take(&mut self.interaction.retracting_wires);
+                active.retain_mut(|effect| {
+                    if !self.retracting_wire_valid(effect) {
+                        return false;
+                    }
+                    if delta.is_finite() && delta > 0. {
+                        effect.elapsed += delta;
+                    }
+                    effect.elapsed < RetractingWire::DURATION
+                });
+                self.interaction.retracting_wires = active;
+            }
+            self.dirty = true;
+        }
         eui::WidgetUpdate {
             layout_requested: popup_was_open && !self.node_search.visible()
                 || organization_layout_pending,

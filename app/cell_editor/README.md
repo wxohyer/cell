@@ -80,7 +80,13 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 Pin 特效调参使用独立桌面窗口和内存示例。选择「融合预览」或「排斥预览」后，画布会
 保持一条预览线，拖动滑块即可看到变化。「转换融合」展示两种兼容类型的颜色混合，
 「手动拖线」可以测试靠近和离开 Pin 的手感。
-「恢复默认」将效果参数与预览距离恢复到初始值。调参和试拖不写入蓝图工程。
+「保存预设」将全部效果参数、预览距离和预览模式写入一个本地预设，下次启动时自动加载，
+也可用「加载预设」恢复。「恢复默认」将效果参数与预览距离恢复到初始值，保留当前预览模式，
+再次保存才会替换原预设。调参和试拖不写入蓝图工程。
+
+预设保存在 Cell 用户数据目录下的 `Pin Effects Lab/preset.json`。macOS 的默认位置是
+`~/Library/Application Support/Cell/Pin Effects Lab/preset.json`。可以用
+`PIN_EFFECTS_PRESET_PATH` 指定文件位置。加载时会校验整份预设，校验通过后按滑块步进应用。
 
 ```sh
 cargo run --locked -p cell_editor --example pin_effects

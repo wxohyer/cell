@@ -95,7 +95,7 @@ impl PinEffectsTuning {
 }
 
 macro_rules! pin_parameters {
-    ($($name:ident, $group:ident, $label:literal, $min:literal, $max:literal, $step:literal, $($field:ident).+;)*) => {
+    ($($name:ident, $group:ident, $key:literal, $label:literal, $min:literal, $max:literal, $step:literal, $($field:ident).+;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum PinEffectParameter {
             $($name,)*
@@ -113,6 +113,13 @@ macro_rules! pin_parameters {
             pub const fn label(self) -> &'static str {
                 match self {
                     $(Self::$name => $label,)*
+                }
+            }
+
+            /// Stable identifier for hosts that persist a tuning preset.
+            pub const fn key(self) -> &'static str {
+                match self {
+                    $(Self::$name => $key,)*
                 }
             }
 
@@ -161,32 +168,32 @@ macro_rules! pin_parameters {
 }
 
 pin_parameters! {
-    FusionRange, Fusion, "视觉感应距离", 12., 120., 0.5, fusion.range;
-    MagneticPull, Fusion, "磁吸强度", 0., 0.85, 0.01, fusion.magnetic_pull;
-    CursorRadius, Fusion, "游标融合半径", 2., 12., 0.1, fusion.cursor_radius;
-    TargetRadius, Fusion, "目标融合半径", 2., 12., 0.1, fusion.target_radius;
-    TargetGrowth, Fusion, "目标膨胀比例", 0., 0.7, 0.01, fusion.target_growth;
-    GrowthSpeed, Fusion, "膨胀速度", 0., 8., 0.1, fusion.growth_speed;
-    Softness, Fusion, "融合基础柔度", 0., 48., 0.1, fusion.softness;
-    SoftnessBoost, Fusion, "靠近时增加柔度", 0., 48., 0.1, fusion.softness_boost;
-    SoftnessDistanceRatio, Fusion, "随距离收缩柔度", 0., 4., 0.05, fusion.softness_distance_ratio;
-    SoftnessLimit, Fusion, "柔度上限", 0.1, 48., 0.1, fusion.softness_limit;
-    TargetColorMix, Fusion, "目标类型色混合", 0., 1., 0.01, fusion.target_color_mix;
-    OpenAlpha, Fusion, "融合前不透明度", 0., 255., 1., fusion.open_alpha;
-    JoinedAlpha, Fusion, "融合后不透明度", 0., 255., 1., fusion.joined_alpha;
-    TipMaxPush, Repulsion, "游标最大偏移", 0., 24., 0.1, repulsion.tip_max_push;
-    MaxWarpRatio, Repulsion, "最大形变比例", 0., 2., 0.01, repulsion.max_warp_ratio;
-    RepulsionRangeRatio, Repulsion, "液化作用距离比例", 0.25, 1.5, 0.01, repulsion_range_ratio;
-    RepulsionFillAlpha, Repulsion, "游标填充不透明度", 0., 200., 1., repulsion_fill_alpha;
-    RepulsionRingWidth, Repulsion, "游标描边宽度", 0., 5., 0.05, repulsion_ring_width;
-    CursorBrushOffset, CursorBrush, "游标画笔偏移", 0., 2.5, 0.01, repulsion.cursor.brush_offset_ratio;
-    CursorBrushSize, CursorBrush, "游标画笔大小", 0., 300., 1., repulsion.cursor.brush_size;
-    CursorBrushPressure, CursorBrush, "游标画笔压力", 0., 100., 1., repulsion.cursor.brush_pressure;
-    CursorMaxPush, CursorBrush, "游标画笔推挤上限", 0., 2., 0.01, repulsion.cursor.max_push_ratio;
-    TargetBrushOffset, TargetBrush, "目标画笔偏移", 0., 2.5, 0.01, repulsion.target.brush_offset_ratio;
-    TargetBrushSize, TargetBrush, "目标画笔大小", 0., 300., 1., repulsion.target.brush_size;
-    TargetBrushPressure, TargetBrush, "目标画笔压力", 0., 100., 1., repulsion.target.brush_pressure;
-    TargetMaxPush, TargetBrush, "目标画笔推挤上限", 0., 2., 0.01, repulsion.target.max_push_ratio;
+    FusionRange, Fusion, "fusion_range", "视觉感应距离", 12., 120., 0.5, fusion.range;
+    MagneticPull, Fusion, "magnetic_pull", "磁吸强度", 0., 0.85, 0.01, fusion.magnetic_pull;
+    CursorRadius, Fusion, "cursor_radius", "游标融合半径", 2., 12., 0.1, fusion.cursor_radius;
+    TargetRadius, Fusion, "target_radius", "目标融合半径", 2., 12., 0.1, fusion.target_radius;
+    TargetGrowth, Fusion, "target_growth", "目标膨胀比例", 0., 0.7, 0.01, fusion.target_growth;
+    GrowthSpeed, Fusion, "growth_speed", "膨胀速度", 0., 8., 0.1, fusion.growth_speed;
+    Softness, Fusion, "softness", "融合基础柔度", 0., 48., 0.1, fusion.softness;
+    SoftnessBoost, Fusion, "softness_boost", "靠近时增加柔度", 0., 48., 0.1, fusion.softness_boost;
+    SoftnessDistanceRatio, Fusion, "softness_distance_ratio", "随距离收缩柔度", 0., 4., 0.05, fusion.softness_distance_ratio;
+    SoftnessLimit, Fusion, "softness_limit", "柔度上限", 0.1, 48., 0.1, fusion.softness_limit;
+    TargetColorMix, Fusion, "target_color_mix", "目标类型色混合", 0., 1., 0.01, fusion.target_color_mix;
+    OpenAlpha, Fusion, "open_alpha", "融合前不透明度", 0., 255., 1., fusion.open_alpha;
+    JoinedAlpha, Fusion, "joined_alpha", "融合后不透明度", 0., 255., 1., fusion.joined_alpha;
+    TipMaxPush, Repulsion, "tip_max_push", "游标最大偏移", 0., 24., 0.1, repulsion.tip_max_push;
+    MaxWarpRatio, Repulsion, "max_warp_ratio", "最大形变比例", 0., 2., 0.01, repulsion.max_warp_ratio;
+    RepulsionRangeRatio, Repulsion, "repulsion_range_ratio", "液化作用距离比例", 0.25, 1.5, 0.01, repulsion_range_ratio;
+    RepulsionFillAlpha, Repulsion, "repulsion_fill_alpha", "游标填充不透明度", 0., 200., 1., repulsion_fill_alpha;
+    RepulsionRingWidth, Repulsion, "repulsion_ring_width", "游标描边宽度", 0., 5., 0.05, repulsion_ring_width;
+    CursorBrushOffset, CursorBrush, "cursor_brush_offset", "游标画笔偏移", 0., 2.5, 0.01, repulsion.cursor.brush_offset_ratio;
+    CursorBrushSize, CursorBrush, "cursor_brush_size", "游标画笔大小", 0., 300., 1., repulsion.cursor.brush_size;
+    CursorBrushPressure, CursorBrush, "cursor_brush_pressure", "游标画笔压力", 0., 100., 1., repulsion.cursor.brush_pressure;
+    CursorMaxPush, CursorBrush, "cursor_max_push", "游标画笔推挤上限", 0., 2., 0.01, repulsion.cursor.max_push_ratio;
+    TargetBrushOffset, TargetBrush, "target_brush_offset", "目标画笔偏移", 0., 2.5, 0.01, repulsion.target.brush_offset_ratio;
+    TargetBrushSize, TargetBrush, "target_brush_size", "目标画笔大小", 0., 300., 1., repulsion.target.brush_size;
+    TargetBrushPressure, TargetBrush, "target_brush_pressure", "目标画笔压力", 0., 100., 1., repulsion.target.brush_pressure;
+    TargetMaxPush, TargetBrush, "target_max_push", "目标画笔推挤上限", 0., 2., 0.01, repulsion.target.max_push_ratio;
 }
 
 #[cfg(test)]

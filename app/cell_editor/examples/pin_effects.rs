@@ -1,29 +1,34 @@
 //! Interactive tuning of the real Blueprint Pin renderer on an in-memory sample.
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "pin_effects/preset.rs"]
+mod preset;
+
 use anyhow::Result;
 use blueprint_editor::{BlueprintEditor, NodeId, NodeTemplate, PinDirection, PinType};
 use blueprint_editor_frontend::{
     blueprint_surface::BlueprintViews,
-    pin_effects::{PinEffectGroup, PinEffectParameter, PinEffectsPreview, PinEffectsTuning},
+    pin_effects::{PinEffectGroup, PinEffectParameter, PinEffectsPreview},
 };
 use eui::{
-    Align, Button, HBox, Label, LinearSlot, SizeBox, Theme, UiAction, UiActionKind, UiActionValue,
-    UiFrame, UiRuntime, UiScene, VBox, WidgetId,
+    Align, Button, HBox, Label, LinearSlot, Message, MessageConfig, MessageKind, SizeBox, Theme,
+    UiAction, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiScene, VBox, WidgetId,
     widgets::{ScrollView, Slider},
 };
 use eui_winit::{EuiApplication, FrameOutput, WindowSpec, run_app};
 use math::Vec2;
+use preset::{DISTANCE_MAX, DISTANCE_MIN, DISTANCE_STEP, Preset, PreviewMode};
 use std::{collections::BTreeMap, sync::Arc};
 
-const PREVIEW_DISTANCE: f32 = 16.;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PreviewMode {
-    Fusion,
-    Conversion,
-    Repulsion,
-    Manual,
+impl PreviewMode {
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Fusion => "兼容 Pin · 拖动滑块观察融合",
+            Self::Conversion => "整数转字符串 · 可观察两种 Pin 颜色的混合",
+            Self::Repulsion => "不兼容 Pin · 拖动滑块观察排斥",
+            Self::Manual => "从粉色输出拖向粉色或红色输入。Esc 取消",
+        }
+    }
 }
 
 struct Sample {
@@ -43,17 +48,18 @@ struct PinEffectsLab {
     runtime: UiRuntime,
     canvas: BlueprintViews,
     sample: Sample,
-    tuning: PinEffectsTuning,
+    current: Preset,
     rows: Vec<(PinEffectParameter, SliderRow)>,
     actions: BTreeMap<WidgetId, PreviewMode>,
     reset: WidgetId,
-    distance_slider: WidgetId,
-    distance_label: WidgetId,
+    save_preset: WidgetId,
+    load_preset: WidgetId,
+    message: WidgetId,
+    distance_row: SliderRow,
     mode_label: WidgetId,
     controls_scroll: WidgetId,
     repulsion_heading: WidgetId,
-    distance: f32,
-    mode: PreviewMode,
+    focus_parameters_on_first_frame: bool,
 }
 
 fn grow() -> LinearSlot {
@@ -71,6 +77,16 @@ fn stretch() -> LinearSlot {
     }
 }
 
+fn set_label(scene: &mut UiScene, id: WidgetId, text: impl Into<String>) {
+    scene.with_widget_mut_preserving_structure(id, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .expect("label")
+            .set_text(text);
+    });
+}
+
 impl SliderRow {
     fn add(box_: &mut VBox, label: &str, min: f32, max: f32, step: f32, value: f32) -> Self {
         let caption = box_.push(Label::new(format!("{label}   {value:.2}")));
@@ -81,6 +97,22 @@ impl SliderRow {
             .add_child_with_slot(Box::new(slider), stretch())
             .expect("slider slot");
         Self { slider, caption }
+    }
+
+    fn set_value(&self, scene: &mut UiScene, label: &str, value: f32) -> f32 {
+        let value = scene
+            .with_widget_mut_preserving_structure(self.slider, |widget| {
+                let slider = widget
+                    .as_any_mut()
+                    .downcast_mut::<Slider>()
+                    .expect("slider");
+                slider.cancel_edit();
+                slider.set_value(value);
+                slider.value()
+            })
+            .expect("slider row");
+        set_label(scene, self.caption, format!("{label}   {value:.2}"));
+        value
     }
 }
 
@@ -108,38 +140,27 @@ impl PinEffectsLab {
         )
     }
 
-    fn label(&mut self, id: WidgetId, text: String) {
-        self.runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<Label>()
-                    .expect("label")
-                    .set_text(text);
-            });
-    }
-
     fn update_preview(&mut self) {
-        self.canvas.set_pin_effects_tuning(self.tuning);
+        let mode = self.current.mode;
+        self.canvas.set_pin_effects_tuning(self.current.tuning);
         self.canvas
-            .set_pin_effects_manual_preview(self.mode == PreviewMode::Manual);
-        self.canvas.set_pin_effects_preview(match self.mode {
+            .set_pin_effects_manual_preview(mode == PreviewMode::Manual);
+        self.canvas.set_pin_effects_preview(match mode {
             PreviewMode::Fusion | PreviewMode::Conversion | PreviewMode::Repulsion => {
                 Some(PinEffectsPreview {
-                    source_node: if self.mode == PreviewMode::Conversion {
+                    source_node: if mode == PreviewMode::Conversion {
                         self.sample.numeric
                     } else {
                         self.sample.source
                     },
                     source_pin: 0,
                     target_node: self.sample.target,
-                    target_pin: if self.mode == PreviewMode::Repulsion {
+                    target_pin: if mode == PreviewMode::Repulsion {
                         self.sample.boolean
                     } else {
                         self.sample.string
                     },
-                    offset: Vec2::new(-self.distance, 0.),
+                    offset: Vec2::new(-self.current.distance, 0.),
                 })
             }
             PreviewMode::Manual => None,
@@ -149,39 +170,64 @@ impl PinEffectsLab {
     }
 
     fn reset(&mut self) {
-        self.tuning = PinEffectsTuning::default();
-        self.distance = PREVIEW_DISTANCE;
+        self.apply_preset(Preset {
+            mode: self.current.mode,
+            ..Preset::default()
+        });
+    }
+
+    fn apply_preset(&mut self, mut preset: Preset) {
+        let scene = self.runtime.scene_mut();
         for (parameter, row) in &self.rows {
-            let value = self.tuning.value(*parameter);
-            let scene = self.runtime.scene_mut();
-            scene.with_widget_mut_preserving_structure(row.slider, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<Slider>()
-                    .expect("slider")
-                    .set_value(value);
-            });
-            scene.with_widget_mut_preserving_structure(row.caption, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<Label>()
-                    .expect("label")
-                    .set_text(format!("{}   {value:.2}", parameter.label()));
-            });
+            let value = row.set_value(scene, parameter.label(), preset.tuning.value(*parameter));
+            preset.tuning.set(*parameter, value);
         }
+        preset.distance = self
+            .distance_row
+            .set_value(scene, "预览距离", preset.distance);
+        set_label(scene, self.mode_label, preset.mode.hint());
+        self.current = preset;
+    }
+
+    fn feedback(&mut self, kind: MessageKind, text: impl Into<String>) {
         self.runtime
             .scene_mut()
-            .with_widget_mut_preserving_structure(self.distance_slider, |widget| {
+            .with_widget_mut_preserving_structure(self.message, |widget| {
                 widget
                     .as_any_mut()
-                    .downcast_mut::<Slider>()
-                    .expect("slider")
-                    .set_value(PREVIEW_DISTANCE);
+                    .downcast_mut::<Message>()
+                    .expect("message")
+                    .open(MessageConfig::new(text, kind));
             });
-        self.label(
-            self.distance_label,
-            format!("预览距离   {PREVIEW_DISTANCE:.2}"),
-        );
+    }
+
+    fn save_preset(&mut self) {
+        match preset::path().and_then(|path| preset::save(&path, self.current)) {
+            Ok(()) => self.feedback(MessageKind::Success, "已保存预设"),
+            Err(error) => self.feedback(MessageKind::Error, format!("保存预设失败：{error:#}")),
+        }
+    }
+
+    fn load_preset(&mut self, explicit: bool) -> bool {
+        match preset::path().and_then(|path| preset::load(&path)) {
+            Ok(Some(preset)) => {
+                self.apply_preset(preset);
+                if explicit {
+                    self.feedback(MessageKind::Success, "已加载预设");
+                }
+                true
+            }
+            Ok(None) => {
+                if explicit {
+                    self.feedback(MessageKind::Warning, "还没有保存的预设");
+                }
+                false
+            }
+            Err(error) => {
+                self.feedback(MessageKind::Error, format!("加载预设失败：{error:#}"));
+                false
+            }
+        }
     }
 
     fn show_parameters(&mut self, mode: PreviewMode) {
@@ -207,30 +253,35 @@ impl PinEffectsLab {
 
     fn action(&mut self, action: &UiAction) -> bool {
         match action.kind {
+            UiActionKind::Activated if action.source == self.save_preset => {
+                self.save_preset();
+                return true;
+            }
+            UiActionKind::Activated if action.source == self.load_preset => {
+                if !self.load_preset(true) {
+                    return true;
+                }
+                self.show_parameters(self.current.mode);
+            }
             UiActionKind::Activated if action.source == self.reset => self.reset(),
             UiActionKind::Activated => {
                 let Some(&mode) = self.actions.get(&action.source) else {
                     return false;
                 };
-                self.mode = mode;
-                let text = match mode {
-                    PreviewMode::Fusion => "兼容 Pin · 拖动滑块观察融合",
-                    PreviewMode::Conversion => "整数转字符串 · 可观察两种 Pin 颜色的混合",
-                    PreviewMode::Repulsion => "不兼容 Pin · 拖动滑块观察排斥",
-                    PreviewMode::Manual => "从粉色输出拖向粉色或红色输入。Esc 取消",
-                };
-                self.label(self.mode_label, text.into());
+                self.current.mode = mode;
+                set_label(self.runtime.scene_mut(), self.mode_label, mode.hint());
                 self.show_parameters(mode);
             }
             UiActionKind::ValueChanged | UiActionKind::EditCancelled => {
                 let UiActionValue::Number(value) = action.value else {
                     return false;
                 };
-                if action.source == self.distance_slider {
-                    self.distance = value as f32;
-                    self.label(
-                        self.distance_label,
-                        format!("预览距离   {:.2}", self.distance),
+                if action.source == self.distance_row.slider {
+                    self.current.distance = value as f32;
+                    set_label(
+                        self.runtime.scene_mut(),
+                        self.distance_row.caption,
+                        format!("预览距离   {:.2}", self.current.distance),
                     );
                 } else {
                     let Some((parameter, row)) = self
@@ -242,13 +293,14 @@ impl PinEffectsLab {
                     };
                     let parameter = *parameter;
                     let caption = row.caption;
-                    self.tuning.set(parameter, value as f32);
-                    self.label(
+                    self.current.tuning.set(parameter, value as f32);
+                    set_label(
+                        self.runtime.scene_mut(),
                         caption,
                         format!(
                             "{}   {:.2}",
                             parameter.label(),
-                            self.tuning.value(parameter)
+                            self.current.tuning.value(parameter)
                         ),
                     );
                 }
@@ -262,7 +314,7 @@ impl PinEffectsLab {
 
 impl EuiApplication for PinEffectsLab {
     fn init() -> Self {
-        let tuning = PinEffectsTuning::default();
+        let current = Preset::default();
         let mut root = VBox::new();
         root.set_padding(Vec2::splat(12.));
         root.set_spacing(10.);
@@ -275,12 +327,21 @@ impl EuiApplication for PinEffectsLab {
             (bar.push(Button::new("手动拖线")), PreviewMode::Manual),
         ]);
         let reset = bar.push(Button::new("恢复默认"));
+        let save_preset = bar.push(Button::new("保存预设"));
+        let load_preset = bar.push(Button::new("加载预设"));
         root.push(bar);
-        let mode_label = root.push(Label::new("兼容 Pin · 拖动滑块观察融合"));
+        let mode_label = root.push(Label::new(current.mode.hint()));
 
         let mut panel_body = VBox::new();
         panel_body.set_spacing(6.);
-        let distance = SliderRow::add(&mut panel_body, "预览距离", 0., 100., 0.5, PREVIEW_DISTANCE);
+        let distance_row = SliderRow::add(
+            &mut panel_body,
+            "预览距离",
+            DISTANCE_MIN,
+            DISTANCE_MAX,
+            DISTANCE_STEP,
+            current.distance,
+        );
         let mut controls = VBox::new();
         controls.set_spacing(6.);
         let mut rows = Vec::new();
@@ -302,7 +363,7 @@ impl EuiApplication for PinEffectsLab {
                 min,
                 max,
                 parameter.step(),
-                tuning.value(parameter),
+                current.tuning.value(parameter),
             );
             rows.push((parameter, row));
         }
@@ -328,6 +389,9 @@ impl EuiApplication for PinEffectsLab {
             .expect("parameter panel slot");
         root.add_child_with_slot(Box::new(body), grow())
             .expect("content slot");
+        let mut messages = Message::new();
+        messages.set_max_count(1);
+        let message = root.push(messages);
         let mut scene = UiScene::new(root);
         scene.set_theme(Theme::dark()).expect("dark theme");
         let mut icons = cell_icons::IconRegistry::default();
@@ -339,18 +403,20 @@ impl EuiApplication for PinEffectsLab {
             runtime: UiRuntime::new(scene),
             canvas,
             sample,
-            tuning,
+            current,
             rows,
             actions,
             reset,
-            distance_slider: distance.slider,
-            distance_label: distance.caption,
+            save_preset,
+            load_preset,
+            message,
+            distance_row,
             mode_label,
             controls_scroll,
             repulsion_heading: repulsion_heading.expect("repulsion parameters"),
-            distance: PREVIEW_DISTANCE,
-            mode: PreviewMode::Fusion,
+            focus_parameters_on_first_frame: false,
         };
+        app.focus_parameters_on_first_frame = app.load_preset(false);
         app.update_preview();
         app
     }
@@ -363,7 +429,10 @@ impl EuiApplication for PinEffectsLab {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.focus_parameters_on_first_frame);
+        if changed {
+            self.show_parameters(self.current.mode);
+        }
         for action in &frame.actions {
             changed |= self.action(action);
         }

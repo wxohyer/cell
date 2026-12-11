@@ -4,7 +4,7 @@ use super::*;
 use drag_and_math::{normalize_quaternion, quaternion_product};
 use eui_components::{ViewportTransformAxis as Axis, ViewportTransformKind as Kind};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Lock {
     #[default]
     Free,

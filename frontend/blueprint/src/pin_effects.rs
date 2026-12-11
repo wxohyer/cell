@@ -48,19 +48,19 @@ pub(crate) struct PinFusionConfig {
 
 impl PinFusionConfig {
     pub(crate) const DEFAULT: Self = Self {
-        range: 48.,
-        magnetic_pull: 0.28,
+        range: 18.5,
+        magnetic_pull: 0.2,
         cursor_radius: 5.5,
         target_radius: 5.5,
-        target_growth: 0.2,
-        growth_speed: 4.,
-        softness: 40.,
-        softness_boost: 8.,
-        softness_distance_ratio: 1.4,
-        softness_limit: 48.,
-        target_color_mix: 0.45,
-        open_alpha: 150.,
-        joined_alpha: 240.,
+        target_growth: 0.14,
+        growth_speed: 3.8,
+        softness: 16.9,
+        softness_boost: 7.5,
+        softness_distance_ratio: 1.2,
+        softness_limit: 12.8,
+        target_color_mix: 0.58,
+        open_alpha: 150.0,
+        joined_alpha: 240.0,
     };
 }
 
@@ -70,7 +70,7 @@ pub(crate) struct PinRepulsionConfig {
     pub(crate) range: f32,
     /// 线头与互斥目标外轮廓的最小间距（图坐标逻辑像素）。
     pub(crate) min_gap: f32,
-    /// 期望笔刷半径，绘制时按线头大小平滑限制实际范围。
+    /// 期望笔刷半径，绘制时按配置上限平滑限制实际范围。
     pub(crate) brush_size: f32,
     /// 实际笔刷半径平滑趋近的上限（图坐标逻辑像素）。
     pub(crate) brush_limit: f32,
@@ -84,14 +84,14 @@ pub(crate) struct PinRepulsionConfig {
 
 impl PinRepulsionConfig {
     const DEFAULT: Self = Self {
-        range: 32.,
-        min_gap: 0.5,
-        brush_size: 24.,
-        brush_limit: 26. / 3., // 原线头外径 13 的 2/3。
-        brush_pressure: 65.,
-        fusion_pressure: 70.,
-        coefficient: 0.12,
-        iterations: 8.,
+        range: 20.0,
+        min_gap: 0.1,
+        brush_size: 38.0,
+        brush_limit: 15.083334,
+        brush_pressure: 67.0,
+        fusion_pressure: 74.0,
+        coefficient: 0.77,
+        iterations: 2.0,
     };
 }
 

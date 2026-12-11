@@ -308,7 +308,10 @@ mod tests {
         update(&mut runtime, &mut input);
         assert!(runtime.scene().has_active_pointer_capture());
 
-        let range = crate::blueprint_paint::WireFusion::range_for_scale(scale);
+        let mut tuning = PinEffectsTuning::DEFAULT;
+        tuning.set(PinEffectParameter::RepulsionRange, 32.);
+        views.set_pin_effects_tuning(tuning);
+        let range = tuning.value(PinEffectParameter::RepulsionRange) * scale;
         for (nearest, other) in [(*flow, *boolean), (*boolean, *flow)] {
             let pointer = nearest - Vec2::new(18. * scale, 0.);
             assert!(pointer.distance(other) < range);
@@ -328,7 +331,7 @@ mod tests {
             assert!(flow_gap >= 7.059);
             assert!(center.distance(*boolean) >= 6.649 * scale);
             assert!(center.distance(pointer) >= 6.499 * scale);
-            assert!((8.0..8.2).contains(&(brushes[0].radius / scale)));
+            assert!((14.0..14.1).contains(&(brushes[0].radius / scale)));
             assert_eq!(visual_pointer(&runtime, &graph), Some(pointer));
 
             views.set_pin_effects_repulsion_guide(true);
@@ -442,6 +445,10 @@ mod tests {
         // The closer Boolean pin must not steal a connected String droplet.
         let mut sample = |ratio| {
             let mut tuning = PinEffectsTuning::DEFAULT;
+            tuning.set(PinEffectParameter::FusionRange, 48.);
+            tuning.set(PinEffectParameter::Softness, 40.);
+            tuning.set(PinEffectParameter::SoftnessLimit, 48.);
+            tuning.set(PinEffectParameter::SoftnessDistanceRatio, 1.4);
             tuning.set(PinEffectParameter::RepulsionFusionPressure, ratio);
             views.set_pin_effects_tuning(tuning);
             views.invalidate_changed_views(runtime.scene_mut());

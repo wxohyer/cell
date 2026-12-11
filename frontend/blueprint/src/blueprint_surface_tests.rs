@@ -2104,7 +2104,7 @@ mod tests {
         );
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
         assert_eq!(views.node_drag_cursor(&scene), Some(eui::CursorIcon::Hidden));
-        let near_target = target + Vec2::new(20., 0.);
+        let near_target = target + Vec2::new(14. * geometry.scale, 0.);
         pointer_event(&mut scene, near_target, PointerEventKind::Move, false);
         assert_eq!(views.node_drag_cursor(&scene), Some(eui::CursorIcon::Hidden));
         assert!(

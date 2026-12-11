@@ -293,8 +293,12 @@ mod tests {
             distance: 18.5,
             ..Preset::default()
         };
-        expected.tuning.set(PinEffectParameter::FusionRange, 52.);
-        expected.tuning.set(PinEffectParameter::MagneticPull, 0.36);
+        for &parameter in PinEffectParameter::ALL {
+            if parameter.group() == PinEffectGroup::Fusion {
+                let value = v1["parameters"][parameter.key()].as_f64().unwrap();
+                expected.tuning.set(parameter, value as f32);
+            }
+        }
         assert_eq!(migrated, expected);
         assert_eq!(fs::read(&path).unwrap(), original);
 
@@ -306,16 +310,16 @@ mod tests {
         save(&path, migrated).unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["version"], 2);
-        assert_eq!(saved["parameters"]["repulsion_range"], 32.);
-        assert_eq!(saved["parameters"]["repulsion_brush_size"], 24.);
-        assert_eq!(saved["parameters"]["repulsion_brush_pressure"], 65.);
-        assert_eq!(saved["parameters"]["repulsion_fusion_pressure"], 70.);
-        assert_eq!(saved["parameters"]["repulsion_iterations"], 8.);
+        assert_eq!(saved["parameters"]["repulsion_range"], 20.);
+        assert_eq!(saved["parameters"]["repulsion_brush_size"], 38.);
+        assert_eq!(saved["parameters"]["repulsion_brush_pressure"], 67.);
+        assert_eq!(saved["parameters"]["repulsion_fusion_pressure"], 74.);
+        assert_eq!(saved["parameters"]["repulsion_iterations"], 2.);
         assert!(
             (saved["parameters"]["repulsion_coefficient"]
                 .as_f64()
                 .unwrap()
-                - 0.12)
+                - 0.77)
                 .abs()
                 < 1e-6
         );
@@ -354,7 +358,7 @@ mod tests {
             loaded
                 .tuning
                 .value(PinEffectParameter::RepulsionFusionPressure),
-            70.
+            74.
         );
     }
 
@@ -364,7 +368,7 @@ mod tests {
         let mut file = PresetFile::from(Preset::default());
         file.parameters.remove(limit.key());
         let mut preset = Preset::try_from(file).unwrap();
-        assert_eq!(preset.tuning.value(limit), 26. / 3.);
+        assert_eq!(preset.tuning.value(limit), 15.083334);
         preset.tuning.set(limit, 12.5);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("limit.json");
@@ -378,7 +382,7 @@ mod tests {
         let mut file = PresetFile::from(Preset::default());
         file.parameters.remove(gap.key());
         let mut preset = Preset::try_from(file).unwrap();
-        assert_eq!(preset.tuning.value(gap), 0.5);
+        assert_eq!(preset.tuning.value(gap), 0.1);
         for value in [0., 1.25] {
             preset.tuning.set(gap, value);
             assert_eq!(Preset::try_from(PresetFile::from(preset)).unwrap(), preset);

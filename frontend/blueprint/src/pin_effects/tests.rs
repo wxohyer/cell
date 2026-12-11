@@ -9,11 +9,11 @@ use std::sync::Arc;
 #[test]
 fn pin_effect_defaults_preserve_fusion_and_expose_repulsion_controls() {
     let tuning = PinEffectsTuning::DEFAULT;
-    let shape = WireFusion::at_with_config(30.0, 1.0, tuning.fusion);
+    let shape = WireFusion::at_with_config(12.0, 1.0, tuning.fusion);
     assert_eq!(shape.cursor_radius, 5.5);
-    assert!((shape.target_radius - 6.6).abs() < 0.0001);
-    assert!((shape.softness - 42.0).abs() < 0.0001);
-    assert_eq!(shape.strength, 0.375);
+    assert!((shape.target_radius - 6.27).abs() < 0.0001);
+    assert!((shape.softness - 12.8).abs() < 0.0001);
+    assert_eq!(shape.strength, 1. - 12. / 18.5);
     assert!(shape.connected);
     let zoomed_out = WireFusion::at_with_config(12.0, 0.25, tuning.fusion);
     assert_eq!(zoomed_out.strength, 0.);
@@ -28,14 +28,14 @@ fn pin_effect_defaults_preserve_fusion_and_expose_repulsion_controls() {
     assert_eq!(
         repulsion,
         [
-            ("repulsion_range", 32.0),
-            ("repulsion_min_gap", 0.5),
-            ("repulsion_brush_size", 24.0),
-            ("repulsion_brush_limit", 26. / 3.),
-            ("repulsion_brush_pressure", 65.0),
-            ("repulsion_fusion_pressure", 70.0),
-            ("repulsion_coefficient", 0.12),
-            ("repulsion_iterations", 8.0),
+            ("repulsion_range", 20.0),
+            ("repulsion_min_gap", 0.1),
+            ("repulsion_brush_size", 38.0),
+            ("repulsion_brush_limit", 15.083334),
+            ("repulsion_brush_pressure", 67.0),
+            ("repulsion_fusion_pressure", 74.0),
+            ("repulsion_coefficient", 0.77),
+            ("repulsion_iterations", 2.0),
         ]
     );
     assert_eq!(PinEffectParameter::RepulsionRange.range(), (20.0, 80.0));
@@ -115,11 +115,11 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
             .filter(|v| v.mode == -1. && v.color == math::Color32::from_rgb(18, 21, 26))
             .count()
     };
-    let outside = marker_vertices(49.);
-    assert!(!WireFusion::at(48., 1.).connected);
-    assert_eq!(marker_vertices(48.), outside - 8);
-    assert_eq!(marker_vertices(40.), outside - 8);
-    assert_eq!(marker_vertices(49.), outside);
+    let outside = marker_vertices(19.);
+    assert!(!WireFusion::at(18.5, 1.).connected);
+    assert_eq!(marker_vertices(18.5), outside - 8);
+    assert_eq!(marker_vertices(16.), outside - 8);
+    assert_eq!(marker_vertices(19.), outside);
     views.set_pin_effects_preview(None);
     let mut draw = |tuning| {
         views.set_pin_effects_tuning(tuning);
@@ -136,7 +136,7 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
 
     let (fusion, repulsion) = draw(PinEffectsTuning::DEFAULT);
     assert!(fusion.is_empty() && repulsion.is_empty());
-    views.set_pin_effects_preview(Some(preview(PinType::String, 26.)));
+    views.set_pin_effects_preview(Some(preview(PinType::String, 14.)));
     let (baseline, _) = draw(PinEffectsTuning::DEFAULT);
     assert_eq!(baseline.len(), 4);
 

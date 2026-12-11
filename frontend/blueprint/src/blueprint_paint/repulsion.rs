@@ -264,12 +264,12 @@ mod tests {
                 PinEffectsTuning::DEFAULT.repulsion,
             )
         };
-        assert_eq!(solve(32.).strength, 0.);
-        assert!(solve(30.).strength < solve(20.).strength);
-        assert!(solve(20.).strength < solve(13.).strength);
+        assert_eq!(solve(20.).strength, 0.);
+        assert!(solve(19.).strength < solve(16.).strength);
+        assert!(solve(16.).strength < solve(13.).strength);
         assert_eq!(solve(1.).strength, 1.);
-        assert!((solve(1.).tip.x - 13.65).abs() < 0.001);
-        assert!((solve(1.).center.x - 6.825).abs() < 0.001);
+        assert!((solve(1.).tip.x - 13.25).abs() < 0.001);
+        assert!((solve(1.).center.x - 6.65).abs() < 0.001);
     }
 
     #[test]
@@ -300,7 +300,7 @@ mod tests {
                 PinEffectsTuning::DEFAULT.repulsion,
             );
             for pin in [a, b] {
-                assert!((p.tip.distance(pin.0) - 13.65 * scale).abs() < 0.001);
+                assert!((p.tip.distance(pin.0) - 13.25 * scale).abs() < 0.001);
             }
             assert!((p.center.y - 12. * scale).abs() < 0.001);
             // The geometric incenter is inside the cursor in this narrow gap.
@@ -310,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn repulsion_flow_keeps_half_unit_clearance_in_every_direction_and_keeps_brush_outside() {
+    fn repulsion_flow_keeps_default_clearance_in_every_direction_and_keeps_brush_outside() {
         for scale in [0.25, 1., 3.] {
             let origin = Vec2::new(400., 250.);
             for i in 0..720 {
@@ -328,7 +328,7 @@ mod tests {
                         let v = (p - origin) / scale;
                         (v.x.abs() - 3.84).max(0.).hypot((v.y.abs() - 0.84).max(0.)) - 7.06
                     };
-                    assert!((gap(effect.tip) - gap(pointer).max(7.0)).abs() < 0.001);
+                    assert!((gap(effect.tip) - gap(pointer).max(6.6)).abs() < 0.001);
                     assert!(effect.strength > 0.);
                     assert!(gap(effect.center) >= -0.001);
                     assert!(effect.center.distance(effect.tip) / scale >= 6.499);
@@ -348,7 +348,10 @@ mod tests {
                 a,
                 Some(b),
                 1.,
-                PinEffectsTuning::DEFAULT.repulsion,
+                PinRepulsionConfig {
+                    range: 32.,
+                    ..PinEffectsTuning::DEFAULT.repulsion
+                },
                 markers.iter().copied(),
                 None,
             )
@@ -380,7 +383,7 @@ mod tests {
             assert!(p.center.distance(p.tip) >= 6.499);
             for (pos, kind) in [a, b] {
                 let marker = Contact::marker(pos, kind, 1., false, false);
-                assert!((marker.gap(p.tip) - 7.0).abs() < 0.001);
+                assert!((marker.gap(p.tip) - 6.6).abs() < 0.001);
                 assert!(marker.gap(p.center) >= -0.001);
             }
         }

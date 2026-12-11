@@ -2196,18 +2196,15 @@ mod tests {
     }
 
     #[test]
-    fn fusion_stretches_to_thirty_pixels_and_target_grows_only_to_twenty_percent() {
-        let near = WireFusion::at(30., 1.);
-        assert!(
-            near.connected,
-            "longer neck should already connect at 30 px"
-        );
-        assert!(!WireFusion::at(40., 1.).connected);
-        for i in (0..=48).rev() {
-            let shape = WireFusion::at(i as f32, 1.);
-            assert!(shape.target_radius <= 5.5 * 1.2);
+    fn default_fusion_joins_at_close_range_and_limits_growth_to_fourteen_percent() {
+        let near = WireFusion::at(12., 1.);
+        assert!(near.connected);
+        assert!(!WireFusion::at(18.5, 1.).connected);
+        for i in 0..=37 {
+            let shape = WireFusion::at(i as f32 * 0.5, 1.);
+            assert!(shape.target_radius <= 5.5 * 1.14);
         }
-        assert!((near.target_radius / 5.5 - 1.2).abs() < 0.0001);
+        assert!((near.target_radius / 5.5 - 1.14).abs() < 0.0001);
     }
 
     #[test]
@@ -2222,7 +2219,7 @@ mod tests {
         let far = endpoint + Vec2::new(48.0, 0.0);
         assert_eq!(WireFusion::magnetic_tip(far, endpoint, 1.0), far);
 
-        let mid = endpoint + Vec2::new(20.0, 0.0);
+        let mid = endpoint + Vec2::new(10.0, 0.0);
         let pulled = WireFusion::magnetic_tip(mid, endpoint, 1.0);
         assert!(pulled.x < mid.x && pulled.x > endpoint.x);
         assert_eq!(pulled.y, endpoint.y);
@@ -2311,19 +2308,16 @@ mod tests {
             assert_eq!(brushes.len(), 1);
             let brush = brushes[0];
             let offset = if separation == 0. {
-                -6.825 * scale
+                -6.65 * scale
             } else {
                 separation * 0.5
             };
             assert!(brush.pos.distance(endpoint + Vec2::new(offset, 0.)) < 0.001);
-            // 接触时笔刷覆盖相向边缘，但不能碰到上下极点和背面。
-            let outer = 6.65 * scale;
-            let distance = brush.pos.distance(endpoint);
-            assert!(brush.radius > distance - outer);
-            assert!(brush.radius < distance.hypot(outer));
-            assert!(brush.pressure > 0. && brush.pressure <= 0.65);
-            assert_eq!(brush.coefficient, 0.12);
-            assert_eq!(brush.iterations, 8);
+            // 用户设定的平滑上限应限制实际半径。
+            assert!((brush.radius / scale - 38. / (38_f32 / 15.083334).hypot(1.)).abs() < 0.001);
+            assert!(brush.pressure > 0. && brush.pressure <= 0.67);
+            assert_eq!(brush.coefficient, 0.77);
+            assert_eq!(brush.iterations, 2);
         }
     }
 

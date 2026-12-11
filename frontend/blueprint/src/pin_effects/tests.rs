@@ -16,7 +16,7 @@ fn pin_effect_defaults_preserve_fusion_and_expose_repulsion_controls() {
     assert_eq!(shape.strength, 0.375);
     assert!(shape.connected);
     let zoomed_out = WireFusion::at_with_config(12.0, 0.25, tuning.fusion);
-    assert_eq!(zoomed_out.strength, 0.5);
+    assert_eq!(zoomed_out.strength, 0.);
     assert_eq!(zoomed_out.cursor_radius, 1.375);
 
     let repulsion: Vec<_> = PinEffectParameter::ALL
@@ -145,4 +145,43 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
     assert!(views.operation_owner_context().is_none());
     assert!(views.take_edit_actions().is_empty());
     assert!(graph.connections.is_empty());
+}
+
+#[test]
+fn fusion_is_zoom_invariant_in_graph_units() {
+    let mut font = eui::FontAtlas::default();
+    for range in [12., 48., 120.] {
+        let mut config = PinEffectsTuning::DEFAULT.fusion;
+        config.range = range;
+        for distance in [0., 6., 12., 24., 30., 31., 32., 40., 48., 60., 120.] {
+            let reference = WireFusion::at_with_config(distance, 1., config);
+            let point = Vec2::new(distance, 0.);
+            let expected_tip = WireFusion::magnetic_tip_with_config(point, Vec2::ZERO, 1., config);
+            for scale in [0.005, 0.1, 0.25, 0.5, 1., 2., 3., 8., 160.] {
+                let actual = WireFusion::at_with_config(distance * scale, scale, config);
+                assert_eq!(
+                    distance * scale <= WireFusion::scaled_range(range, scale),
+                    distance <= range
+                );
+                assert_eq!(actual.connected, reference.connected);
+                assert!((actual.strength - reference.strength).abs() < 0.00001);
+                assert!((actual.target_radius / scale - reference.target_radius).abs() < 0.0001);
+                let tip =
+                    WireFusion::magnetic_tip_with_config(point * scale, Vec2::ZERO, scale, config);
+                assert!((tip / scale).distance(expected_tip) < 0.0001);
+                let mut renderer = eui::Renderer::new(&mut font, None);
+                renderer.draw_sdf_fusion(
+                    point * scale,
+                    Vec2::ZERO,
+                    actual.cursor_radius,
+                    actual.target_radius,
+                    actual.softness,
+                    math::Color32::white(),
+                );
+                let mesh = renderer.into_mesh();
+                let encoded_softness = -mesh.vertices[0].mode - 4.;
+                assert!((encoded_softness / scale - reference.softness).abs() < 0.0001);
+            }
+        }
+    }
 }

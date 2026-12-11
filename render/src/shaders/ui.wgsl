@@ -167,7 +167,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     // Fusion edges also need neighboring fragments. Compute their distance and
     // footprint before clipping or selecting a per-primitive paint mode; Dawn
     // rejects derivatives in either of those potentially divergent branches.
-    let fusion_softness = max(-input.mode - 4.0, 0.1);
+    let fusion_softness = max(-input.mode - 4.0, 0.0001);
     let fusion_source = length(input.uv) - max(input.data.z, 0.0);
     let fusion_target = length(input.uv - input.data.xy) - max(input.data.w, 0.0);
     let fusion_blend = clamp(0.5 + 0.5 * (fusion_target - fusion_source) / fusion_softness, 0.0, 1.0);

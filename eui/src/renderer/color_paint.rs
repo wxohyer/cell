@@ -493,7 +493,8 @@ impl<'a> Renderer<'a> {
         }
         let source_radius = source_radius.max(0.0);
         let target_radius = target_radius.max(0.0);
-        let softness = softness.clamp(0.1, 48.0);
+        // The caller already transformed softness into screen units.
+        let softness = softness.clamp(0.0001, 8192.0);
         let glow_extent = (source_radius.min(target_radius) * 0.42).clamp(1.5, 4.5);
         // 平滑并集最多使每个圆盘向外扩展 k/4；
         // 还需为高亮边缘和有色外发光留出空间。

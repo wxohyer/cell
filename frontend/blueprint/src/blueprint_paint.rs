@@ -35,10 +35,8 @@ pub(crate) struct WireFusion {
 }
 impl WireFusion {
     pub const RANGE: f32 = 48.;
-    pub const MIN_RANGE: f32 = 24.;
-    pub const MAX_RANGE: f32 = 240.;
 
-    /// 随画布缩放自适应的屏幕空间吸附与融合感应半径；100% 缩放时保持 48 px，放大至 300%+ 时同比放大。
+    /// 感应距离以图坐标计，屏幕半径与画布同比缩放。
     pub fn range_for_scale(scale: f32) -> f32 {
         Self::scaled_range(Self::RANGE, scale)
     }
@@ -47,7 +45,7 @@ impl WireFusion {
         if !scale.is_finite() || scale <= 0. {
             return range;
         }
-        (range * scale).clamp(Self::MIN_RANGE, Self::MAX_RANGE)
+        range * scale
     }
 
     /// 当指针靠近兼容引脚时，返回带轻微平滑磁吸偏移的视觉端点；
@@ -64,7 +62,7 @@ impl WireFusion {
         config: PinFusionConfig,
     ) -> Vec2 {
         let distance = pointer.distance(endpoint);
-        if !distance.is_finite() || distance <= 0.001 {
+        if !distance.is_finite() || distance <= 0.001 * scale {
             return endpoint;
         }
         let shape = Self::at_with_config(distance, scale, config);
@@ -82,27 +80,28 @@ impl WireFusion {
     }
 
     pub fn at_with_config(distance: f32, scale: f32, config: PinFusionConfig) -> Self {
-        let range = Self::scaled_range(config.range, scale);
+        // Keep magnetic pull, smooth union and the neck threshold in graph units.
+        let scale = if scale.is_finite() && scale > 0. { scale } else { 1. };
+        let distance = distance / scale;
+        let range = config.range;
         let strength = (1. - distance / range).clamp(0., 1.);
         let t = (strength * config.growth_speed).clamp(0., 1.);
         let grow = t * t * (3. - 2. * t);
-        let cursor_radius = config.cursor_radius * scale;
-        let base_radius = config.target_radius * scale;
+        let cursor_radius = config.cursor_radius;
+        let base_radius = config.target_radius;
         // 光标靠近原 Pin 时吸附增量逐渐收回。
         let separation = (distance / (base_radius * 2.).max(0.001)).clamp(0., 1.);
         let target_radius = base_radius * (1. + config.target_growth * grow * separation);
-        // 中心重合时 smooth-min 会增加 k/4，故 k 必须随距离归零；放大画布时上限同比放开。
-        let max_softness =
-            (config.softness_limit * scale).clamp(config.softness_limit, Self::MAX_RANGE);
-        let softness = ((config.softness + config.softness_boost * strength) * scale)
+        // 中心重合时 smooth-min 会增加 k/4，故 k 必须随距离收缩。
+        let softness = (config.softness + config.softness_boost * strength)
             .min(distance * config.softness_distance_ratio)
-            .clamp(0.1, max_softness);
+            .clamp(0.1, config.softness_limit);
         // 可见连接颈阈值控制高亮强度；释放资格使用兼容感应范围，并通过动画完成融合。
         let saddle = (distance - cursor_radius - target_radius) * 0.5 - softness * 0.25;
         Self {
-            cursor_radius,
-            target_radius,
-            softness,
+            cursor_radius: cursor_radius * scale,
+            target_radius: target_radius * scale,
+            softness: softness * scale,
             strength,
             connected: distance.is_finite() && distance <= range && saddle <= -1.,
         }
@@ -2185,7 +2184,7 @@ mod tests {
             assert_eq!(shape.target_radius, 5.5 * scale);
             // 相同圆盘中心重合时，GPU 场半径为 r + k/4。
             let actual_radius = shape.target_radius + shape.softness * 0.25;
-            assert!((actual_radius - 5.5 * scale).abs() < 0.03);
+            assert!((actual_radius / scale - 5.5).abs() < 0.03);
             assert!(shape.connected);
         }
     }
@@ -2209,7 +2208,7 @@ mod tests {
     fn fusion_range_adapts_to_zoom_and_magnetic_tip_pulls_smoothly() {
         assert_eq!(WireFusion::range_for_scale(1.0), 48.0);
         assert_eq!(WireFusion::range_for_scale(0.5), 24.0);
-        assert_eq!(WireFusion::range_for_scale(0.2), 24.0);
+        assert_eq!(WireFusion::range_for_scale(0.2), 9.6);
         assert_eq!(WireFusion::range_for_scale(2.0), 96.0);
         assert_eq!(WireFusion::range_for_scale(3.0), 144.0);
 

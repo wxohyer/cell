@@ -322,6 +322,7 @@ impl View {
         document: &BlueprintEditor,
         origin: Vec2,
         scale: f32,
+        skip_pins: Option<&BTreeSet<(NodeId, usize)>>,
     ) {
         let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
@@ -352,6 +353,9 @@ impl View {
             let node = &document.nodes[index];
             let position = self.node_position(node);
             for pin_index in 0..node.pin_count() {
+                if skip_pins.is_some_and(|set| set.contains(&(node.id, pin_index))) {
+                    continue;
+                }
                 if let Some(pin_bounds) =
                     BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
                 {
@@ -570,7 +574,7 @@ impl View {
         cache.hit(point - origin, preview)
     }
 
-    pub(super) fn wire_candidate(
+    fn wire_candidates_in_range(
         &self,
         document: &BlueprintEditor,
         source_node: NodeId,
@@ -578,11 +582,13 @@ impl View {
         pointer: Vec2,
         origin: Vec2,
         scale: f32,
-    ) -> Option<WireCandidate> {
+    ) -> Vec<WireCandidate> {
         if !contains(self.bounds, pointer) {
-            return None;
+            return Vec::new();
         }
-        let source = document.node(source_node)?.pin(source_pin)?;
+        let Some(source) = document.node(source_node).and_then(|n| n.pin(source_pin)) else {
+            return Vec::new();
+        };
         let snap_radius = crate::blueprint_paint::WireFusion::range_for_scale(scale);
         document
             .nodes
@@ -648,11 +654,44 @@ impl View {
                     })
                 })
             })
+            .collect()
+    }
+
+    pub(super) fn wire_candidate(
+        &self,
+        document: &BlueprintEditor,
+        source_node: NodeId,
+        source_pin: usize,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<WireCandidate> {
+        self.wire_candidates_in_range(document, source_node, source_pin, pointer, origin, scale)
+            .into_iter()
             .min_by(|a, b| {
                 b.compatible
                     .cmp(&a.compatible)
                     .then_with(|| a.distance.total_cmp(&b.distance))
             })
+    }
+
+    /// 返回感应范围内所有不兼容目标引脚（按距离升序），供双目标排斥液化叠加使用。
+    pub(super) fn incompatible_wire_candidates(
+        &self,
+        document: &BlueprintEditor,
+        source_node: NodeId,
+        source_pin: usize,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Vec<WireCandidate> {
+        let mut items: Vec<_> = self
+            .wire_candidates_in_range(document, source_node, source_pin, pointer, origin, scale)
+            .into_iter()
+            .filter(|candidate| !candidate.compatible)
+            .collect();
+        items.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        items
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);

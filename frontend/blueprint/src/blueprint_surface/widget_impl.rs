@@ -102,6 +102,30 @@ impl Widget for View {
                     let marquee_selection = self.interaction.marquee.as_ref().map(|m| m.selection(self, d));
                     let selection = marquee_selection.as_deref().unwrap_or(&s.selection.selected_nodes);
                     let mut wire_overlay = None;
+                    let mut repelled_targets: Vec<WireCandidate> = Vec::new();
+                    let mut skip_repelled_pins: BTreeSet<(NodeId, usize)> = BTreeSet::new();
+                    let mut precomputed_wire_candidate: Option<Option<WireCandidate>> = None;
+                    if let Some(Gesture::Wire {
+                        node, pin, pointer, ..
+                    }) = &self.interaction.gesture
+                        && self.gesture_at_presented_bounds()
+                        && let Some(source) = d.node(*node)
+                        && source.pin(*pin).is_some()
+                    {
+                        let candidate =
+                            self.wire_candidate(d, source.id, *pin, *pointer, origin, scale);
+                        if candidate.is_some_and(|c| !c.compatible) {
+                            repelled_targets = self.incompatible_wire_candidates(
+                                d, source.id, *pin, *pointer, origin, scale,
+                            );
+                            for target in &repelled_targets {
+                                skip_repelled_pins.insert((target.node, target.pin));
+                            }
+                        }
+                        precomputed_wire_candidate = Some(candidate);
+                    }
+                    let skip_pins_opt =
+                        (!skip_repelled_pins.is_empty()).then_some(&skip_repelled_pins);
                     let release = self
                         .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
@@ -233,7 +257,15 @@ impl Widget for View {
                                 scale,
                             );
                         }
-                        self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
+                        self.draw_nodes_skipping_pins(
+                            r,
+                            d,
+                            selection,
+                            origin,
+                            scale,
+                            0..d.nodes.len(),
+                            skip_pins_opt,
+                        );
                     }
                     self.draw_organization_groups(r, d, origin, scale);
                     // 动态调试绘制不进入 NodeSlice 或平移/移动 Mesh。
@@ -343,8 +375,9 @@ impl Widget for View {
                         && let Some(definition) = source.pin(*pin)
                     {
                         let fixed = self.pin_position(source, *pin, origin, scale);
-                        let candidate =
-                            self.wire_candidate(d, source.id, *pin, *pointer, origin, scale);
+                        let candidate = precomputed_wire_candidate.unwrap_or_else(|| {
+                            self.wire_candidate(d, source.id, *pin, *pointer, origin, scale)
+                        });
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(*pointer);
@@ -354,6 +387,17 @@ impl Widget for View {
                                     *pointer,
                                     candidate.position,
                                     scale,
+                                )
+                            }
+                            Some(_) if !repelled_targets.is_empty() => {
+                                let endpoints: Vec<Vec2> =
+                                    repelled_targets.iter().map(|c| c.position).collect();
+                                crate::blueprint_paint::WireFusion::repelled_tip_multi(
+                                    *pointer,
+                                    &endpoints,
+                                    fixed,
+                                    scale,
+                                    crate::blueprint_paint::PinRepulsionConfig::DEFAULT,
                                 )
                             }
                             Some(candidate) => crate::blueprint_paint::WireFusion::repelled_tip(
@@ -408,6 +452,7 @@ impl Widget for View {
                         target_type,
                         _,
                     )) = wire_overlay
+                        && compatible != Some(false)
                     {
                         BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
                             r,
@@ -434,7 +479,33 @@ impl Widget for View {
                         );
                     }
                     if pin_overlay_needed {
-                        self.draw_pin_overlay(r, d, origin, scale);
+                        self.draw_pin_overlay(r, d, origin, scale, skip_pins_opt);
+                    }
+                    if let Some((pointer, _, Some(false), data_type, _, _)) = wire_overlay
+                        && !repelled_targets.is_empty()
+                    {
+                        let connected: BTreeSet<_> = presented_edges(d, self.wire_preview(d))
+                            .flat_map(|edge| {
+                                [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)]
+                            })
+                            .collect();
+                        let targets: Vec<_> = repelled_targets
+                            .iter()
+                            .map(|target| crate::blueprint_paint::RepelledTargetPin {
+                                position: target.position,
+                                data_type: target.data_type,
+                                connected: connected.contains(&(target.node, target.pin)),
+                            })
+                            .collect();
+                        BlueprintPaint::draw_wire_repulsion_overlay(
+                            r,
+                            pointer,
+                            &targets,
+                            scale,
+                            data_type,
+                            1.0,
+                            crate::blueprint_paint::PinRepulsionConfig::DEFAULT,
+                        );
                     }
                     self.draw_hovered_pins(r, d, origin, scale);
                     if let Some((

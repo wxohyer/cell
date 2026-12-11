@@ -236,6 +236,10 @@ impl CellEditor {
                                 handled_any = true;
                             }
                         }
+                        UiInputKey::Tab if mods.shift && !ctrl && !mods.alt => {
+                            self.handle_scene_command("scene-snap-toggle");
+                            handled_any = true;
+                        }
                         UiInputKey::Enter if self.editor_documents.scene_curve_modal_active() => {
                             if let Some(outcome) = self
                                 .editor_documents
@@ -276,6 +280,19 @@ impl CellEditor {
                                 continue;
                             }
                             if self.editor_documents.scene_curve_control_mode().is_none() {
+                                if !ctrl && !mods.alt && !mods.shift {
+                                    match lower.as_str() {
+                                        "," => {
+                                            self.handle_scene_command("scene-space-toggle");
+                                            handled_any = true;
+                                        }
+                                        "." => {
+                                            self.handle_scene_command("scene-pivot-cycle");
+                                            handled_any = true;
+                                        }
+                                        _ => {}
+                                    }
+                                }
                                 continue;
                             }
                             if self.editor_documents.scene_curve_modal_active() {

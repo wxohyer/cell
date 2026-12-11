@@ -247,6 +247,34 @@ pub fn sync_scene_document_view(
                 .unwrap()
                 .set_transform_state(frame.active, preview.interaction.tool());
         });
+    for (command, label) in [
+        (
+            "scene-space-toggle",
+            format!("坐标系：{}", preview.interaction.space().label()),
+        ),
+        (
+            "scene-pivot-cycle",
+            format!("枢轴：{}", preview.interaction.pivot().label()),
+        ),
+        (
+            "scene-snap-toggle",
+            if preview.interaction.snap().enabled {
+                "吸附：开".to_owned()
+            } else {
+                "吸附：关".to_owned()
+            },
+        ),
+    ] {
+        if let Some((button, _)) = commands.iter().find(|(_, cmd)| *cmd == command) {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*button, |widget| {
+                    let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                    button.set_label(label);
+                    button.set_enabled(frame.active);
+                });
+        }
+    }
 }
 
 impl SceneViewParts {
@@ -264,6 +292,9 @@ impl SceneViewParts {
             "scene-create",
             "scene-place",
             "scene-fit",
+            "scene-space-toggle",
+            "scene-pivot-cycle",
+            "scene-snap-toggle",
             "scene-display-fast",
             "scene-display-preview",
             "scene-refresh",
@@ -459,7 +490,7 @@ mod tests {
         assert_ne!(first.root.id(), second.root.id());
         assert_ne!(first.ids.viewport, second.ids.viewport);
         assert_ne!(first.toolbar, second.toolbar);
-        assert_eq!(first.commands.len(), 29);
+        assert_eq!(first.commands.len(), 32);
         for (id, command) in [
             (first.ids.display_toggle, "scene-display-toggle"),
             (first.ids.display_reset, "scene-display-reset"),
@@ -515,7 +546,79 @@ mod tests {
             assert_eq!(first.command_for(&action), Some(current));
             assert_eq!(second.command_for(&action), None);
         }
+        for current in [
+            "scene-space-toggle",
+            "scene-pivot-cycle",
+            "scene-snap-toggle",
+        ] {
+            let id = first
+                .toolbar_template
+                .id(current)
+                .expect("transform mode toolbar command remains mounted");
+            let action = eui::UiAction::new(id, eui::UiActionKind::Activated);
+            assert_eq!(first.command_for(&action), Some(current));
+            assert_eq!(second.command_for(&action), None);
+        }
         assert_ne!(first.ids.viewport, second.ids.viewport);
         assert_ne!(first.toolbar, second.toolbar);
+    }
+
+    #[test]
+    fn sync_updates_space_pivot_and_snap_toolbar_labels() {
+        let (root, mut doc) = SceneDocumentView::new_with_theme(&Theme::dark());
+        let root_slot = Rc::new(RefCell::new(Some(root)));
+        let mut factories = WidgetFactoryRegistry::new();
+        let mut descriptor = WidgetDescriptor::custom("SceneDocHost");
+        descriptor.child_policy = WidgetChildPolicy::None;
+        factories
+            .register_composite_descriptor(descriptor, move |_, _, _| {
+                Ok(root_slot.borrow_mut().take().unwrap())
+            })
+            .unwrap();
+        let mut ui = DeclarativeUi::new_with_theme(
+            "<SceneDocHost/>",
+            "",
+            &factories,
+            Default::default(),
+            Theme::dark(),
+            eui::font::FontAtlas::default(),
+        )
+        .unwrap();
+        let label_of = |ui: &DeclarativeUi, doc: &SceneDocumentView, cmd: &str| {
+            let id = doc
+                .commands
+                .iter()
+                .find(|(_, c)| *c == cmd)
+                .map(|(id, _)| *id)
+                .unwrap();
+            ui.runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    let b = w.as_any().downcast_ref::<eui::Button>().unwrap();
+                    (b.label().to_owned(), b.is_enabled())
+                })
+                .unwrap()
+        };
+        let make_frame = |active| SceneViewFrame {
+            active,
+            current: None,
+            selected: None,
+            busy: false,
+            writable: true,
+            preview_blocked: false,
+            has_error: false,
+        };
+        doc.sync(&mut ui, make_frame(true));
+        assert_eq!(label_of(&ui, &doc, "scene-space-toggle"), ("坐标系：局部".into(), true));
+        assert_eq!(label_of(&ui, &doc, "scene-pivot-cycle"), ("枢轴：中位点".into(), true));
+        assert_eq!(label_of(&ui, &doc, "scene-snap-toggle"), ("吸附：关".into(), true));
+
+        doc.preview.interaction.toggle_space();
+        doc.preview.interaction.cycle_pivot();
+        doc.preview.interaction.toggle_snap();
+        doc.sync(&mut ui, make_frame(false));
+        assert_eq!(label_of(&ui, &doc, "scene-space-toggle"), ("坐标系：世界".into(), false));
+        assert_eq!(label_of(&ui, &doc, "scene-pivot-cycle"), ("枢轴：活动对象".into(), false));
+        assert_eq!(label_of(&ui, &doc, "scene-snap-toggle"), ("吸附：开".into(), false));
     }
 }

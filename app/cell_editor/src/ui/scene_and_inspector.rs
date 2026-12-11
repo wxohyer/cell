@@ -605,21 +605,81 @@ impl CellEditor {
             | "scene-tool-scale"
             | "scene-tool-universal" => {
                 use crate::scene_gizmo::Tool;
+                let space_label = self.editor_documents.scene_space().label();
                 let (tool, hint) = match command {
-                    "scene-tool-rotate" => (Tool::Rotate, "旋转 · 局部坐标：拖动轴环，松开提交"),
-                    "scene-tool-scale" => {
-                        (Tool::Scale, "缩放 · 局部坐标：拖动轴端或中心方块，松开提交")
-                    }
-                    "scene-tool-universal" => {
-                        (Tool::Universal, "通用变换 · 箭头平移、轴环旋转、方块缩放")
-                    }
-                    _ => (Tool::Move, "平移 · 局部坐标：拖动箭头或平面方块，松开提交"),
+                    "scene-tool-rotate" => (
+                        Tool::Rotate,
+                        format!("旋转 · {space_label}：拖动轴环，松开提交"),
+                    ),
+                    "scene-tool-scale" => (
+                        Tool::Scale,
+                        "缩放 · 局部坐标：拖动轴端或中心方块，松开提交".to_string(),
+                    ),
+                    "scene-tool-universal" => (
+                        Tool::Universal,
+                        format!("通用变换 · {space_label}：箭头平移、轴环旋转、方块缩放"),
+                    ),
+                    _ => (
+                        Tool::Move,
+                        format!("平移 · {space_label}：拖动箭头或平面方块，松开提交"),
+                    ),
                 };
                 self.editor_documents.set_scene_tool(tool);
                 if let Some(ids) = self.editor_documents.active_scene_ids() {
-                    self.declarative.runtime_mut().scene_mut().request_focus(ids.viewport);
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(ids.viewport);
                 }
                 crate::scene_ui::status(hint)
+            }
+            "scene-space-toggle" => {
+                let msg = self.editor_documents.toggle_scene_space().map_or_else(
+                    || "当前没有活动场景视图".to_string(),
+                    |space| format!("坐标系已切换为：{}", space.label()),
+                );
+                if let Some(ids) = self.editor_documents.active_scene_ids() {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(ids.viewport);
+                }
+                crate::scene_ui::status(msg)
+            }
+            "scene-pivot-cycle" => {
+                let msg = self.editor_documents.cycle_scene_pivot().map_or_else(
+                    || "当前没有活动场景视图".to_string(),
+                    |pivot| format!("变换枢轴已切换为：{}", pivot.label()),
+                );
+                if let Some(ids) = self.editor_documents.active_scene_ids() {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(ids.viewport);
+                }
+                crate::scene_ui::status(msg)
+            }
+            "scene-snap-toggle" => {
+                let msg = self.editor_documents.toggle_scene_snap().map_or_else(
+                    || "当前没有活动场景视图".to_string(),
+                    |(enabled, cfg)| {
+                        if enabled {
+                            format!(
+                                "吸附已开启（平移 {:.2}m / 旋转 {:.0}° / 缩放 {:.2}）",
+                                cfg.translate_step, cfg.rotate_step_deg, cfg.scale_step
+                            )
+                        } else {
+                            "吸附已关闭".to_string()
+                        }
+                    },
+                );
+                if let Some(ids) = self.editor_documents.active_scene_ids() {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(ids.viewport);
+                }
+                crate::scene_ui::status(msg)
             }
             "scene-tools-reset" => {
                 if let Some(id) = self

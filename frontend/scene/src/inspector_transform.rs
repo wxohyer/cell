@@ -109,6 +109,119 @@ impl TransformDraft {
     }
 }
 
+/// 多选实体的 Transform 与 Active 混合值汇总，仅供属性面板展示与批量提交。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MixedTransformSummary {
+    pub count: usize,
+    pub mixed_axes: [bool; 9],
+    pub mixed_active: bool,
+}
+
+impl MixedTransformSummary {
+    pub fn from_selection(
+        scene: &cell_3d::document::SceneDocument,
+        selected: &[SceneEntityId],
+    ) -> Option<Self> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut items = Vec::new();
+        for &entity in selected {
+            if !seen.insert(entity) {
+                continue;
+            }
+            let Some(node) = scene.entities.get(&entity) else {
+                continue;
+            };
+            let Some(transform) = scene.transform(entity) else {
+                continue;
+            };
+            let euler = math::core::quaternion_to_euler_xyz_f64(transform.rotation)
+                .unwrap_or([0.; 3])
+                .map(f64::to_degrees);
+            let axes = [
+                transform.translation[0],
+                transform.translation[1],
+                transform.translation[2],
+                euler[0],
+                euler[1],
+                euler[2],
+                transform.scale[0],
+                transform.scale[1],
+                transform.scale[2],
+            ];
+            items.push((axes, node.active));
+        }
+        if items.len() < 2 {
+            return None;
+        }
+        let (first_axes, first_active) = items[0];
+        let mut mixed_axes = [false; 9];
+        let mut mixed_active = false;
+        for &(axes, active) in &items[1..] {
+            for i in 0..9 {
+                if (axes[i] - first_axes[i]).abs() > 1e-5 {
+                    mixed_axes[i] = true;
+                }
+            }
+            if active != first_active {
+                mixed_active = true;
+            }
+        }
+        Some(Self {
+            count: items.len(),
+            mixed_axes,
+            mixed_active,
+        })
+    }
+
+    pub fn has_mixed_axes(&self) -> bool {
+        self.mixed_axes.iter().any(|&m| m)
+    }
+}
+
+/// 将确认后的 TransformDraft 中实际修改过的轴应用到所有选中实体，
+/// 未修改的轴保持各实体原值不变。
+pub fn apply_transform_draft_to_selection(
+    scene: &cell_3d::document::SceneDocument,
+    selected: &[SceneEntityId],
+    draft: TransformDraft,
+) -> Vec<(SceneEntityId, SceneTransform)> {
+    let changed = draft.original_axes_different();
+    if !changed.iter().any(|&c| c) {
+        return Vec::new();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for &entity in selected {
+        if !seen.insert(entity) {
+            continue;
+        }
+        let Some(&current) = scene.transform(entity) else {
+            continue;
+        };
+        let mut entity_draft = TransformDraft::new(draft.version, entity, current);
+        for (axis, &is_changed) in changed.iter().enumerate() {
+            if is_changed {
+                entity_draft.set_value(axis, draft.value(axis));
+            }
+        }
+        let finite = entity_draft
+            .transform
+            .translation
+            .iter()
+            .all(|v| v.is_finite())
+            && entity_draft
+                .transform
+                .rotation
+                .iter()
+                .all(|v| v.is_finite())
+            && entity_draft.transform.scale.iter().all(|v| v.is_finite());
+        if finite && entity_draft.transform != current {
+            out.push((entity, entity_draft.transform));
+        }
+    }
+    out
+}
+
 /// 每视图的 Transform 交互状态。已接受变换与修订仍来自唯一 ProjectSession；
 /// 此处只持有未确认草稿及临时显示覆盖。
 #[derive(Default)]
@@ -458,5 +571,78 @@ mod tests {
         state.update_axis(0, 3.);
         state.cancel_axis(0);
         assert!(state.take_confirmed().is_none());
+    }
+
+    #[test]
+    fn mixed_transform_summary_detects_mixed_axes_and_active() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let mut scene = cell_3d::document::SceneDocument::new("mixed");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        let b = scene.create_entity(&mut ids, None, "B").unwrap();
+        scene
+            .set_transform(
+                a,
+                SceneTransform {
+                    translation: [1., 2., 3.],
+                    scale: [1., 1., 1.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .set_transform(
+                b,
+                SceneTransform {
+                    translation: [5., 2., 3.],
+                    scale: [1., 2., 1.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene.entities.get_mut(&b).unwrap().active = false;
+
+        assert!(MixedTransformSummary::from_selection(&scene, &[a]).is_none());
+        let summary = MixedTransformSummary::from_selection(&scene, &[a, b, a]).unwrap();
+        assert_eq!(summary.count, 2);
+        assert!(summary.mixed_axes[0]);
+        assert!(!summary.mixed_axes[1]);
+        assert!(!summary.mixed_axes[2]);
+        assert!(!summary.mixed_axes[6]);
+        assert!(summary.mixed_axes[7]);
+        assert!(!summary.mixed_axes[8]);
+        assert!(summary.has_mixed_axes());
+        assert!(summary.mixed_active);
+    }
+
+    #[test]
+    fn apply_transform_draft_to_selection_updates_only_changed_axes() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let mut scene = cell_3d::document::SceneDocument::new("batch");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        let b = scene.create_entity(&mut ids, None, "B").unwrap();
+        let ta = SceneTransform {
+            translation: [1., 2., 3.],
+            scale: [1., 1., 1.],
+            ..Default::default()
+        };
+        let tb = SceneTransform {
+            translation: [10., 20., 30.],
+            scale: [2., 3., 4.],
+            ..Default::default()
+        };
+        scene.set_transform(a, ta).unwrap();
+        scene.set_transform(b, tb).unwrap();
+
+        let version = (ids.generate(), ids.generate(), ProjectRevision::new(1), 1);
+        let mut draft = TransformDraft::new(version, a, ta);
+        draft.set_value(0, 7.);
+        let batch = apply_transform_draft_to_selection(&scene, &[a, b], draft);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].0, a);
+        assert_eq!(batch[0].1.translation, [7., 2., 3.]);
+        assert_eq!(batch[0].1.scale, [1., 1., 1.]);
+        assert_eq!(batch[1].0, b);
+        assert_eq!(batch[1].1.translation, [7., 20., 30.]);
+        assert_eq!(batch[1].1.scale, [2., 3., 4.]);
     }
 }

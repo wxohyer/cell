@@ -187,6 +187,9 @@ impl SceneInteraction {
             }
         }
     }
+    pub fn selected_entities(&self) -> &[SceneEntityId] {
+        &self.selected_entities
+    }
     pub fn set_shift_down(&mut self, shift: bool) {
         self.shift_down = shift;
     }

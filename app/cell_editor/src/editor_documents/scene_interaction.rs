@@ -160,6 +160,31 @@ impl EditorDocuments {
             preview.interaction.set_tool(tool);
         }
     }
+    pub fn scene_space(&self) -> crate::scene_gizmo::Space {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.surface.scene())
+            .map_or(crate::scene_gizmo::Space::Local, |view| {
+                view.preview.interaction.space()
+            })
+    }
+    pub fn toggle_scene_space(&mut self) -> Option<crate::scene_gizmo::Space> {
+        let record = self.records.get_mut(self.active.as_ref()?)?;
+        let SceneDocumentView { preview, .. } = record.surface.scene_mut()?;
+        Some(preview.interaction.toggle_space())
+    }
+    pub fn cycle_scene_pivot(&mut self) -> Option<crate::scene_gizmo::PivotMode> {
+        let record = self.records.get_mut(self.active.as_ref()?)?;
+        let SceneDocumentView { preview, .. } = record.surface.scene_mut()?;
+        Some(preview.interaction.cycle_pivot())
+    }
+    pub fn toggle_scene_snap(&mut self) -> Option<(bool, crate::scene_gizmo::SnapConfig)> {
+        let record = self.records.get_mut(self.active.as_ref()?)?;
+        let SceneDocumentView { preview, .. } = record.surface.scene_mut()?;
+        let enabled = preview.interaction.toggle_snap();
+        Some((enabled, preview.interaction.snap()))
+    }
     pub fn scene_gizmo_hint(&self) -> Option<String> {
         let record = self.records.get(self.active.as_ref()?)?;
         if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
@@ -771,16 +796,24 @@ impl EditorDocuments {
                         }
                         Navigation::FrameSelection => {
                             preview.stop_camera_view();
-                            snapshot
-                                .zip(selected)
-                                .map_or(Ok(()), |(snapshot, selected)| {
-                                    frame_scene_selection(
-                                        &mut preview.orbit,
-                                        snapshot,
-                                        size,
-                                        selected,
-                                    )
-                                })
+                            let selected_list: Vec<SceneEntityId> =
+                                if !preview.interaction.selected_entities().is_empty() {
+                                    preview.interaction.selected_entities().to_vec()
+                                } else {
+                                    selected.into_iter().collect()
+                                };
+                            if let Some(snapshot) = snapshot
+                                && !selected_list.is_empty()
+                            {
+                                frame_scene_selection(
+                                    &mut preview.orbit,
+                                    snapshot,
+                                    size,
+                                    &selected_list,
+                                )
+                            } else {
+                                Ok(())
+                            }
                         }
                         Navigation::ToggleCamera => {
                             if preview.observing_camera().is_some() {
@@ -954,28 +987,48 @@ fn frame_scene_selection(
     orbit: &mut render::three_d::OrbitCamera,
     snapshot: &scene_editor::SceneResourceSnapshot,
     size: Vec2,
-    selected: SceneEntityId,
+    selected: &[SceneEntityId],
 ) -> Result<(), String> {
-    let target = ProjectedEntityId::Author(selected);
-    let bounds = snapshot
-        .projection
-        .subtree_bounds(target, &snapshot.resources)
-        .map_err(|error| error.to_string())?
-        .or_else(|| {
-            // 相机、灯光或空节点没有网格，聚焦它的原点并保留合理的观察距离。
-            let object = snapshot
-                .projection
-                .entities
-                .iter()
-                .find(|entity| entity.id == target)?;
-            let center = object.world.columns()[3];
-            let radius = (orbit.distance() * 0.15).max(0.05);
-            Some(cell_3d::projection::WorldBounds {
-                min: center.map(|v| v - radius),
-                max: center.map(|v| v + radius),
-            })
-        });
-    if let Some(bounds) = bounds {
+    let mut merged: Option<cell_3d::projection::WorldBounds> = None;
+    for &entity_id in selected {
+        let target = ProjectedEntityId::Author(entity_id);
+        let bounds = snapshot
+            .projection
+            .subtree_bounds(target, &snapshot.resources)
+            .map_err(|error| error.to_string())?
+            .or_else(|| {
+                // 相机、灯光或空节点没有网格，聚焦它的原点并保留合理的观察距离。
+                let object = snapshot
+                    .projection
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == target)?;
+                let center = object.world.columns()[3];
+                let radius = (orbit.distance() * 0.15).max(0.05);
+                Some(cell_3d::projection::WorldBounds {
+                    min: center.map(|v| v - radius),
+                    max: center.map(|v| v + radius),
+                })
+            });
+        if let Some(b) = bounds {
+            merged = Some(match merged {
+                None => b,
+                Some(acc) => cell_3d::projection::WorldBounds {
+                    min: [
+                        acc.min[0].min(b.min[0]),
+                        acc.min[1].min(b.min[1]),
+                        acc.min[2].min(b.min[2]),
+                    ],
+                    max: [
+                        acc.max[0].max(b.max[0]),
+                        acc.max[1].max(b.max[1]),
+                        acc.max[2].max(b.max[2]),
+                    ],
+                },
+            });
+        }
+    }
+    if let Some(bounds) = merged {
         orbit
             .fit(Some(bounds), size)
             .map_err(|error| error.to_string())?;

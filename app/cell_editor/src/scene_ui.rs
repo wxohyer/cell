@@ -47,6 +47,7 @@ impl SceneUi {
             .set_audio_options(controller.scene_audio_options().unwrap_or_default());
         self.presentation
             .set_surface_sources(controller.scene_surface_sources().unwrap_or_default());
+        let selected_entities = controller.scene_selected_entities();
         self.presentation.sync(
             ui,
             SceneUiFrame {
@@ -55,6 +56,7 @@ impl SceneUi {
                 project: controller.current_project_id(),
                 scene_asset: controller.active_scene_asset(),
                 selected: controller.scene_selected_entity(),
+                selected_entities: &selected_entities,
                 has_scene_error: controller.scene_error().is_some(),
                 edit_ready: controller.scene_edit_ready(),
                 pending_author: controller.has_pending_author_operation(),
@@ -165,8 +167,23 @@ impl SceneUi {
         if draft.transform == draft.original {
             return None;
         }
+        let selected_entities = controller.scene_selected_entities();
+        let batch = if selected_entities.len() >= 2 {
+            controller.scene_snapshot().map(|snapshot| {
+                scene_editor_frontend::inspector_transform::apply_transform_draft_to_selection(
+                    &snapshot.scene,
+                    &selected_entities,
+                    draft,
+                )
+            })
+        } else {
+            None
+        };
         self.presentation.mark_transform_submitted(draft);
-        let result = controller.scene_set_transform(draft.transform);
+        let result = match batch {
+            Some(transforms) if transforms.len() >= 2 => controller.scene_set_transforms(transforms),
+            _ => controller.scene_set_transform(draft.transform),
+        };
         if result.error_code.is_some() || !controller.has_pending_author_operation() {
             self.presentation.reject_submitted_transform();
         }

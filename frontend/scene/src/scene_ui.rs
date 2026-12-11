@@ -29,6 +29,7 @@ pub struct SceneUiFrame<'a> {
     pub project: Option<ProjectId>,
     pub scene_asset: Option<AssetId>,
     pub selected: Option<SceneEntityId>,
+    pub selected_entities: &'a [SceneEntityId],
     pub has_scene_error: bool,
     pub edit_ready: bool,
     pub pending_author: bool,
@@ -230,9 +231,26 @@ impl SceneUi {
         {
             self.widgets.retire_transform_edit(ui, axis);
         }
+        let mixed = snapshot.and_then(|s| {
+            crate::inspector_transform::MixedTransformSummary::from_selection(
+                &s.scene,
+                frame.selected_entities,
+            )
+        });
         let name = snapshot
             .and_then(|snapshot| selected.and_then(|id| snapshot.scene.entities.get(&id)))
-            .map(|entity| entity.name.clone())
+            .map(|entity| {
+                if let Some(mixed) = mixed {
+                    let suffix = if mixed.has_mixed_axes() || mixed.mixed_active {
+                        " · 含混合值"
+                    } else {
+                        ""
+                    };
+                    format!("{} 个对象（主：{}）{suffix}", mixed.count, entity.name)
+                } else {
+                    entity.name.clone()
+                }
+            })
             .unwrap_or_else(|| "请选择场景对象".into());
         self.widgets.sync(
             ui,

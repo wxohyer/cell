@@ -68,6 +68,8 @@ impl PinFusionConfig {
 pub(crate) struct PinRepulsionConfig {
     /// 不兼容 Pin 的感应半径（图坐标逻辑像素）。
     pub(crate) range: f32,
+    /// 线头与互斥目标外轮廓的最小间距（图坐标逻辑像素）。
+    pub(crate) min_gap: f32,
     /// 笔刷半径（图坐标逻辑像素）。
     pub(crate) brush_size: f32,
     /// 画笔压力（百分比）。
@@ -81,6 +83,7 @@ pub(crate) struct PinRepulsionConfig {
 impl PinRepulsionConfig {
     const DEFAULT: Self = Self {
         range: 32.,
+        min_gap: 0.5,
         brush_size: 24.,
         brush_pressure: 65.,
         fusion_pressure: 70.,
@@ -202,6 +205,7 @@ pin_parameters! {
     OpenAlpha, Fusion, "open_alpha", "融合前不透明度", 0., 255., 1., fusion.open_alpha;
     JoinedAlpha, Fusion, "joined_alpha", "融合后不透明度", 0., 255., 1., fusion.joined_alpha;
     RepulsionRange, Repulsion, "repulsion_range", "感应距离", 20., 80., 0.5, repulsion.range;
+    RepulsionMinGap, Repulsion, "repulsion_min_gap", "最小间距", 0., 2., 0.05, repulsion.min_gap;
     RepulsionBrushSize, Repulsion, "repulsion_brush_size", "画笔大小", 0., 300., 1., repulsion.brush_size;
     RepulsionBrushPressure, Repulsion, "repulsion_brush_pressure", "画笔压力", 0., 100., 1., repulsion.brush_pressure;
     RepulsionFusionPressure, Repulsion, "repulsion_fusion_pressure", "融合时排斥压力比例 (%)", 0., 100., 1., repulsion.fusion_pressure;

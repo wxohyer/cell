@@ -2360,6 +2360,7 @@ mod tests {
         for &parameter in PinEffectParameter::ALL.iter().filter(|parameter| {
             parameter.group() == crate::pin_effects::PinEffectGroup::Repulsion
                 && **parameter != PinEffectParameter::RepulsionRange
+                && **parameter != PinEffectParameter::RepulsionMinGap
                 && **parameter != PinEffectParameter::RepulsionFusionPressure
         }) {
             let mut tuning = PinEffectsTuning::DEFAULT;

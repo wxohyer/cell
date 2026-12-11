@@ -117,10 +117,12 @@ impl TryFrom<PresetFile> for Preset {
                 continue;
             }
             let key = parameter.key();
-            // V2 的排斥感应距离和融合时排斥压力比例缺失时采用默认值。
+            // 旧版 V2 预设缺少后续新增的参数时沿用默认值。
             if matches!(
                 parameter,
-                PinEffectParameter::RepulsionRange | PinEffectParameter::RepulsionFusionPressure
+                PinEffectParameter::RepulsionRange
+                    | PinEffectParameter::RepulsionMinGap
+                    | PinEffectParameter::RepulsionFusionPressure
             ) && !file.parameters.contains_key(key)
             {
                 continue;
@@ -353,6 +355,19 @@ mod tests {
                 .value(PinEffectParameter::RepulsionFusionPressure),
             70.
         );
+    }
+
+    #[test]
+    fn min_gap_defaults_only_when_absent_and_preserves_zero() {
+        let gap = PinEffectParameter::RepulsionMinGap;
+        let mut file = PresetFile::from(Preset::default());
+        file.parameters.remove(gap.key());
+        let mut preset = Preset::try_from(file).unwrap();
+        assert_eq!(preset.tuning.value(gap), 0.5);
+        for value in [0., 1.25] {
+            preset.tuning.set(gap, value);
+            assert_eq!(Preset::try_from(PresetFile::from(preset)).unwrap(), preset);
+        }
     }
 
     #[test]

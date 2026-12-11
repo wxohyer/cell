@@ -183,7 +183,7 @@ impl Repulsion {
         let tip_radius =
             (fusion_radius.unwrap_or(REPULSION_TIP_RADIUS) + WIRE_RING_WIDTH * 0.5) * scale;
         let expand = |pin: Contact| Contact {
-            radius: pin.radius + tip_radius + 0.5 * scale,
+            radius: pin.radius + tip_radius + config.min_gap * scale,
             ..pin
         };
         let a = expand(first);
@@ -270,6 +270,21 @@ mod tests {
         assert_eq!(solve(1.).strength, 1.);
         assert!((solve(1.).tip.x - 13.65).abs() < 0.001);
         assert!((solve(1.).center.x - 6.825).abs() < 0.001);
+    }
+
+    #[test]
+    fn repulsion_gap_includes_tangency_at_all_scales() {
+        for scale in [0.25, 1., 3.] {
+            for min_gap in [0., 0.5, 2.] {
+                let mut config = PinEffectsTuning::DEFAULT.repulsion;
+                config.min_gap = min_gap;
+                for ty in [PinType::Boolean, PinType::Flow] {
+                    let pin = Contact::marker(Vec2::ZERO, ty, scale, false, false);
+                    let effect = Repulsion::new(Vec2::ZERO, (pin.pos, ty), None, scale, config);
+                    assert!((pin.gap(effect.tip) / scale - 6.5 - min_gap).abs() < 0.001);
+                }
+            }
+        }
     }
 
     #[test]

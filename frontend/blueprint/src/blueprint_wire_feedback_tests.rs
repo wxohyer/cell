@@ -788,7 +788,7 @@ fn pending_flow_merge_keeps_existing_incoming_and_only_replaces_source_output() 
 }
 
 #[test]
-fn fused_data_pin_is_solid_only_in_the_overlay_and_hover_pass() {
+fn fused_data_pin_skips_marker_in_overlay_and_hover_pass() {
     let mut f = fixture(false);
     let (_, end) = endpoints(&f);
     let target = (f.to, 0);
@@ -809,16 +809,9 @@ fn fused_data_pin_is_solid_only_in_the_overlay_and_hover_pass() {
                 renderer.into_mesh().vertices
             };
             let hollow = draw(None);
-            let solid = draw(Some(target));
-            let changed: Vec<_> = hollow
-                .iter()
-                .zip(&solid)
-                .filter(|(a, b)| a.color != b.color)
-                .collect();
-            assert_eq!(changed.len(), 4);
-            assert!(changed.iter().all(|(a, b)| {
-                a.color == math::Color32::from_rgb(18, 21, 26) && a.pos == b.pos
-            }));
+            let fused = draw(Some(target));
+            assert!(fused.len() < hollow.len());
+            assert!(fused.iter().all(|v| hollow.contains(v)));
             assert_eq!(draw(None), hollow);
         }
     });

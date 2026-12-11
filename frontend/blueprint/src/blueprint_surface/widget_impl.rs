@@ -108,16 +108,30 @@ impl Widget for View {
                     let tuning = s.pin_effects.tuning;
                     let wire_visual = self.wire_visual_pointer(d, &s, (origin, scale));
                     let mut wire_overlay = None;
-                    let mut fused_pin = None;
+                    // The SDF owns the target silhouette, including its interior.
+                    let wire_visual = wire_visual.map(|WireVisualPointer { node, pin, pointer, target }| {
+                        let visual = self.wire_visual_candidate(
+                            d, (node, pin), pointer, (origin, scale), tuning, target,
+                        );
+                        (node, pin, pointer, visual)
+                    });
+                    let fused_pin = wire_visual.as_ref()
+                        .and_then(|(_, _, _, (candidate, _, _))| candidate.as_ref())
+                        .filter(|c| c.compatible && c.data_type != blueprint_editor::PinType::Flow)
+                        .map(|c| (c.node, c.pin));
                     let mut repulsion = None;
                     let release = self
                         .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
+                    let fused_pin = fused_pin.or_else(|| {
+                        let effect = release.filter(|e| e.target_type != blueprint_editor::PinType::Flow)?;
+                        Some((effect.node, d.node(effect.node)?.pin_index(effect.pin)?))
+                    });
                     let has_retracting_wires = self
                         .interaction.retracting_wires
                         .iter()
                         .any(|effect| self.retracting_wire_valid(effect));
-                    let cacheable_move = (release.is_none()
+                    let cacheable_move = (fused_pin.is_none() && release.is_none()
                         && !has_retracting_wires
                         && self.interaction.marquee.is_none()
                         && s.org.organization_layout.is_none()
@@ -127,7 +141,7 @@ impl Widget for View {
                     .flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
-                    } else if !crate::organization_view::organization_active(d)
+                    } else if fused_pin.is_none() && !crate::organization_view::organization_active(d)
                         && s.org.organization_layout.is_none()
                         && self.org.organization_region_draft.is_none()
                         && self.org.organization_point_draft.is_none()
@@ -261,7 +275,10 @@ impl Widget for View {
                                 );
                             }
                         }
-                        self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
+                        let skipped = fused_pin.map(|pin| std::collections::BTreeSet::from([pin]));
+                        self.draw_nodes_skipping_pins(
+                            r, d, selection, origin, scale, 0..d.nodes.len(), skipped.as_ref(),
+                        );
                     }
                     self.draw_organization_groups(r, d, origin, scale);
                     // 动态调试绘制不进入 NodeSlice 或平移/移动 Mesh。
@@ -371,33 +388,14 @@ impl Widget for View {
                             }
                         }
                     }
-                    if let Some(WireVisualPointer {
-                        node,
-                        pin,
-                        pointer,
-                        target,
-                    }) = wire_visual
+                    if let Some((node, pin, pointer, (candidate, visual_tip, effect))) = wire_visual
                         && let Some(source) = d.node(node)
                         && let Some(definition) = source.pin(pin)
                     {
                         let fixed = self.pin_position(source, pin, origin, scale);
-                        let (candidate, visual_tip, effect) = self.wire_visual_candidate(
-                            d,
-                            (node, pin),
-                            pointer,
-                            (origin, scale),
-                            tuning,
-                            target,
-                        );
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(pointer);
-                        if let Some(c) = candidate
-                            && c.compatible
-                            && c.data_type != blueprint_editor::PinType::Flow
-                        {
-                            fused_pin = Some((c.node, c.pin));
-                        }
                         repulsion = effect;
                         let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
@@ -463,12 +461,6 @@ impl Widget for View {
                         );
                     }
                     if let Some(effect) = release {
-                        if effect.target_type != blueprint_editor::PinType::Flow
-                            && let Some(index) =
-                                d.node(effect.node).and_then(|n| n.pin_index(effect.pin))
-                        {
-                            fused_pin = Some((effect.node, index));
-                        }
                         BlueprintPaint::draw_wire_fusion_fade_with_tuning(
                             r,
                             effect.position(),

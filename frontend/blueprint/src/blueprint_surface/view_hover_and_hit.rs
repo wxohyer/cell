@@ -412,11 +412,9 @@ impl View {
         scale: f32,
         fused_pin: Option<(NodeId, usize)>,
     ) {
-        let mut connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
+        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
-        // Fill the sensed target before the SDF neck joins, without editing the graph.
-        connected.extend(fused_pin);
         let scope = self.state.borrow().org.group_scope;
         let cull_margin = (24.0 * scale).max(16.0);
         let expanded_viewport = Rect::from_min_max(
@@ -448,6 +446,9 @@ impl View {
             };
             let drawn = painted.as_ref().unwrap_or(node);
             for pin_index in 0..drawn.pin_count() {
+                if fused_pin == Some((node.id, pin_index)) {
+                    continue;
+                }
                 if let Some(pin_bounds) =
                     BlueprintPaint::pin_screen_bounds(drawn, position, pin_index, origin, scale)
                 {
@@ -541,6 +542,9 @@ impl View {
         let Some(index) = node.pin_index(pin_id) else {
             return;
         };
+        if fused_pin == Some((id, index)) {
+            return;
+        }
         let Some(pin) = node.pin(index) else { return };
         let scope = self.state.borrow().org.group_scope;
         if crate::organization_view::node_visible(document, scope, id) {
@@ -554,9 +558,8 @@ impl View {
             ) {
                 return;
             }
-            let connected = fused_pin == Some((id, index))
-                || presented_edges(document, self.wire_preview(document))
-                    .any(|edge| edge_touches_pin(&edge, (id, index)));
+            let connected = presented_edges(document, self.wire_preview(document))
+                .any(|edge| edge_touches_pin(&edge, (id, index)));
             let painted = {
                 let state = self.state.borrow();
                 self.previewed_node(node, &state)

@@ -184,16 +184,16 @@ impl PinRepulsionConfig {
             brush_offset_ratio: 1.30,
             brush_size: 300.0,
             brush_pressure: 100.0,
-            max_push_ratio: 0.92,
+            max_push_ratio: 0.90,
         },
         target: PinLiquifyParams {
             brush_offset_ratio: 1.24,
             brush_size: 290.0,
             brush_pressure: 100.0,
-            max_push_ratio: 0.94,
+            max_push_ratio: 0.92,
         },
-        tip_max_push: 11.5,
-        max_warp_ratio: 0.92,
+        tip_max_push: 14.5,
+        max_warp_ratio: 0.90,
     };
 }
 
@@ -1105,12 +1105,22 @@ impl BlueprintPaint {
             }
         };
 
+        let max_warp = (config.max_warp_ratio * base_radius).max(0.001);
         let max_pairs = render::MAX_LIQUIFY_BRUSHES / 2;
         let active_targets = &targets[..targets.len().min(max_pairs)];
         let mut brushes = Vec::with_capacity(active_targets.len() * 2);
         let mut max_strength = 0.0_f32;
         let target_radius_ratio = config.target.brush_radius_ratio();
         let cursor_radius_ratio = config.cursor.brush_radius_ratio();
+
+        // 与 `ui_liquify.wgsl` 保持完全一致的 smoothstep 衰减函数。
+        let liquify_falloff = |d: f32, r: f32| -> f32 {
+            if r <= 0.0001 {
+                return 0.0;
+            }
+            let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
 
         for target in active_targets {
             let delta = pointer - target.position;
@@ -1142,7 +1152,56 @@ impl BlueprintPaint {
             let cursor_radius = (cursor_radius_ratio * base_radius)
                 .min((distance * 0.52).max(cursor_edge * 1.10));
 
-            let target_pressure = config.target.push_magnitude(strength) * base_radius;
+            // 单笔刷 smoothstep 最大斜率为 1.5/R，限制 P <= 0.64*R 保证无自身折叠（diffeomorphism）。
+            let mut target_pressure =
+                (config.target.push_magnitude(strength) * base_radius).min(0.64 * target_radius);
+            let mut cursor_pressure =
+                (config.cursor.push_magnitude(strength) * base_radius).min(0.64 * cursor_radius);
+
+            // 沿游标中心 (x=0) 到目标中心 (x=distance) 的 1D 轴精确校验逆向采样点 q(x) = x - warp(x)：
+            // 防止近距离两笔刷斜率叠加导致中缝像素跨过中线采到对面引脚描边（产生红/蓝幽灵圆点）。
+            let c_cursor = cursor_offset;
+            let c_target = distance - target_offset;
+            let stroke_margin = 1.35 * scale;
+            let safe_cursor_outer = (cursor_edge + stroke_margin).min(mid_from_cursor);
+            let safe_target_outer = (distance - target_edge - stroke_margin).max(mid_from_cursor);
+            let eval_q = |x: f32, p_cur: f32, p_tgt: f32| -> f32 {
+                let raw = p_tgt * liquify_falloff(x - c_target, target_radius)
+                    - p_cur * liquify_falloff(x - c_cursor, cursor_radius);
+                let warp = max_warp * (raw / max_warp).tanh();
+                x - warp
+            };
+            let is_safe = |k: f32| -> bool {
+                let p_cur = cursor_pressure * k;
+                let p_tgt = target_pressure * k;
+                for i in 0..=8 {
+                    let t = i as f32 / 8.0;
+                    let x_cur = mid_from_cursor * t;
+                    if eval_q(x_cur, p_cur, p_tgt) > safe_target_outer {
+                        return false;
+                    }
+                    let x_tgt = mid_from_cursor + (distance - mid_from_cursor) * t;
+                    if eval_q(x_tgt, p_cur, p_tgt) < safe_cursor_outer {
+                        return false;
+                    }
+                }
+                true
+            };
+            if !is_safe(1.0) {
+                let mut lo = 0.0_f32;
+                let mut hi = 1.0_f32;
+                for _ in 0..8 {
+                    let mid_k = 0.5 * (lo + hi);
+                    if is_safe(mid_k) {
+                        lo = mid_k;
+                    } else {
+                        hi = mid_k;
+                    }
+                }
+                cursor_pressure *= lo;
+                target_pressure *= lo;
+            }
+
             if target_pressure > 0.0001 {
                 brushes.push(eui::UiLiquifyBrush {
                     pos: target.position + away_from_target * target_offset,
@@ -1152,7 +1211,6 @@ impl BlueprintPaint {
                 });
             }
 
-            let cursor_pressure = config.cursor.push_magnitude(strength) * base_radius;
             if cursor_pressure > 0.0001 {
                 brushes.push(eui::UiLiquifyBrush {
                     pos: pointer + away_from_cursor * cursor_offset,
@@ -1163,7 +1221,6 @@ impl BlueprintPaint {
             }
         }
 
-        let max_warp = config.max_warp_ratio * base_radius;
         (brushes, max_warp, max_strength)
     }
 
@@ -2509,6 +2566,49 @@ mod tests {
         // Flow 胶囊目标笔刷按椭圆边缘半径自适应，半径大于同参数的圆形目标笔刷。
         assert!(dual_liquify.brushes[0].radius > dual_liquify.brushes[2].radius);
         assert!((dual_liquify.max_warp - 0.82 * 5.5).abs() < 0.001);
+
+        // 3. 近距离零串扰回归：即使紧贴到极限外推距离，任一侧像素的逆向采样点 q(x) 均不得跨入对面引脚描边（杜绝红/蓝幽灵点）。
+        for dist in [14.5_f32, 16.0, 20.0] {
+            let target_pos = Vec2::new(dist, 0.0);
+            let (brushes, max_warp, _) = BlueprintPaint::collect_wire_repulsion_liquify_brushes(
+                Vec2::ZERO,
+                &[RepelledTargetPin {
+                    position: target_pos,
+                    data_type: PinType::Color,
+                    connected: false,
+                }],
+                1.0,
+                PinRepulsionConfig::DEFAULT,
+            );
+            assert_eq!(brushes.len(), 2);
+            let mid_x = dist * 0.5;
+            let cursor_outer = 5.5 + 1.35;
+            let target_outer = dist - cursor_outer;
+            let falloff = |d: f32, r: f32| -> f32 {
+                let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            for i in 0..=32 {
+                let x = dist * (i as f32 / 32.0);
+                let raw: f32 = brushes
+                    .iter()
+                    .map(|b| b.dir.x * b.pressure * falloff(x - b.pos.x, b.radius))
+                    .sum();
+                let warp = max_warp * (raw / max_warp).tanh();
+                let q = x - warp;
+                if x <= mid_x {
+                    assert!(
+                        q <= target_outer + 0.05,
+                        "dist={dist}, x={x}: 游标侧采样点 q={q} 跨入目标引脚描边 ({target_outer})"
+                    );
+                } else {
+                    assert!(
+                        q >= cursor_outer - 0.05,
+                        "dist={dist}, x={x}: 目标侧采样点 q={q} 跨入游标引脚描边 ({cursor_outer})"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

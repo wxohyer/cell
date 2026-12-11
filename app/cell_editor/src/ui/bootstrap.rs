@@ -327,6 +327,9 @@ impl CellEditor {
             particle_workbench: particle_workbench::ParticleWorkbenchDock::new(),
             hierarchy_views,
             hierarchy_sources: [None; 3],
+            hierarchy_tree_cache: [None; 3],
+            #[cfg(test)]
+            hierarchy_tree_rebuilds: [0; 3],
             blueprint_palette,
             blueprint_maximize_project: None,
             blueprint_navigation: Default::default(),

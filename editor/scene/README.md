@@ -52,7 +52,7 @@ RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB �
 原引用集合，`source_set` 和新增跨资产依赖本阶段未开放。未绑定 source 的配方
 是合法可保存作者正文，实际渲染仍须绑定来源。普通创建、编辑和 Native 的实际
 交付结果由本轮全局验收记录分别列出，源码入口不代替运行证明。
-完整范围、默认项目与 Native 门见[资源创建与基础编辑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/resource-creation-basic-editing.md)。
+完整范围、默认项目与 Native 门见 [资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)。
 
 ## 按文档打开的工程
 
@@ -143,9 +143,7 @@ Snapshot 始终投影有效默认值；canonical 正文仍在精确中性时省�
 `material.texture_binding_add/set/remove` 编辑完整七用途绑定；Add 由 Project 分配新 LocalId，
 Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only 关系根读取实际 Texture 描述并验证授权。
 完整目标、完整正反 Diff、无变化与保存重开复用同一 Project 路径，
-[纹理后端证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-texture-author-actions/README.md)不代表纹理 GUI。
-[作者合同](../../docs/architecture/material-authoring-actions.md)记录已实现操作与后续 Inspector／HDR 范围；
-[无窗口项目证据](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/material-pbr-author-actions/README.md)不代表 GUI 或画面验收。
+[作者合同](../../docs/architecture/material-authoring-actions.md)记录已实现操作与后续 Inspector／HDR 范围；后端合同测试不代表 GUI 或画面验收。
 
 `material.definition_set` 通过 `MaterialDefinitionEdit` 一次确认完整 PBR 基础参数、扩展、
 Alpha、双面与至多七个完整纹理绑定。DTO 是 Command 输入，不是新持久格式。保留绑定必须保留
@@ -287,19 +285,16 @@ Scene scalar 回显保留 Core image 的完整作者游标和已有资源 Arc，
 [布料光泽作者合同](docs/material-sheen-authoring.md)说明 Sheen 的完整 Definition、Diff、
 Draft/Apply、来源转换与历史保存边界。
 
-## Scene Animator 函数对象作者边界（B2b，待集成验收）
+## Scene Animator 函数对象作者边界
 
-新增上下文复用正式 `behavior.binding_create(local_target)` 与 `behavior.local_bind` 的完整
-ComponentRef；不持久化运行句柄。Scene owning Adapter 校验 LibraryCall 的实际组件类别，
-Animator context 只能绑定同一 Scene 的真实 Animator，普通组件/Entity 拒绝；首版 Prefab 的
-Animator LibraryCall（包括未配置占位）明确拒绝，既有普通 Prefab Animator Host 能力不受此限制。
+`behavior.binding_create(local_target)` 与 `behavior.local_bind` 复用完整 `ComponentRef`，
+不持久化运行句柄。Scene owning Adapter 校验 `LibraryCall` 的实际组件类别，
+Animator context 只能绑定同一 Scene 的真实 Animator，普通组件/Entity 拒绝；Prefab 的
+Animator `LibraryCall`（包括未配置占位）明确拒绝，普通 Prefab Animator Host 能力不受此限制。
 
-`library_binding_context(&SceneDocument, is_prefab)` 只投影已校验 slot 的绑定类别，供原 Inspector
-metadata 使用；不读取 Widget、不更改作者正文。稀疏编辑冻结同一 owning Scene 的类别索引，
-准备、确认、inverse 与同选验证遵守相同类别守卫，保存和重开仍由 ProjectSession/原 codec 管理。
-作者测试使用空 clips 仅核验正式绑定与事务，不声称 Animator 可播放；真实 Model/Clip 与运行验收
-另由 App 集成覆盖。测试新增的 SDK dev-dependency 仅复用正式契约 digest，避免在测试平行实现摘要，
-不增加生产依赖边或升级第三方版本。本分支 Cargo 与实际 Native/Web 结果待集成测试中心执行。
+`library_binding_context(&SceneDocument, is_prefab)` 只投影已校验 slot 的绑定类别，供 Inspector
+metadata 使用，不读取 Widget、不更改作者正文。稀疏编辑冻结同一 owning Scene 的类别索引，
+准备、确认、inverse 与同选验证遵守相同类别守卫，保存和重开由 ProjectSession 与领域 codec 管理。
 
 ## 共享资源与运行边界
 
@@ -321,10 +316,8 @@ Project 适配器继续执行原 Session 授权及 generation 检查，缓存命
 唯一的 Scene runtime Host、相机/动画执行和呈现适配位于
 [`cell_player`](../../player/docs/scene-runtime.md)；App 组合平台设备与窗口策略。
 
-这些源码边界和合同测试不代表完整平台验收。实际 Native/Web 运行、音频设备、真实窗口
-交互、独立分发以及性能/体积门分别记录在
-[实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)，不能由编译或
-纯快照测试推导 P4 已完成。
+这些源码边界和合同测试独立于平台验收；实际 Native/Web 运行、音频设备、真实窗口
+交互、独立分发以及性能/体积门另行验证。
 
 ## 关闭项目 typed delta 准入
 

@@ -20,64 +20,10 @@ pub(crate) fn scene_exact_resources(
     };
 
     for component in scene.components.values_mut() {
-        crate::parametric_editing::map_surface(&mut component.kind, |surface| {
-            if let Some(value) = &mut surface.material {
-                remap(value)?;
-            }
-            Ok(())
-        })?;
-        use cell_3d::document::SceneComponentKind as C;
-        match &mut component.kind {
-            C::UiSurface(surface) => {
-                if let Some(mut source) = surface.source {
-                    let source_asset = source.asset;
-                    remap(&mut source)?;
-                    surface.source = Some(source);
-                    if source_asset != source.asset {
-                        surface.remap_copied_node(source.asset);
-                    }
-                }
-            }
-            C::AudioSource(source) => {
-                if let Some(clip) = &mut source.clip {
-                    remap(clip)?;
-                }
-            }
-            C::MeshRenderer {
-                material_bindings, ..
-            } => {
-                for binding in material_bindings {
-                    if let Some(value) = &mut binding.material {
-                        remap(value)?;
-                    }
-                }
-            }
-            C::PrefabInstance {
-                material_bindings, ..
-            } => {
-                for binding in material_bindings {
-                    if let Some(value) = &mut binding.material {
-                        remap(value)?;
-                    }
-                }
-            }
-            C::Effect(effect) => {
-                remap(&mut effect.effect)?;
-                for map in &mut effect.clip_phase_maps {
-                    remap(&mut map.clip)?;
-                }
-                let mut result = Ok(());
-                effect.visit_targets_mut(|target| {
-                    if let Some(node) = target.model_node_mut()
-                        && let Err(error) = remap(&mut node.model)
-                    {
-                        result = Err(error);
-                    }
-                });
-                result?;
-            }
-            _ => {}
-        }
+        cell_3d::document::resource_refs::visit_component_exact_asset_refs_mut(
+            &mut component.kind,
+            remap,
+        )?;
     }
     Ok(())
 }

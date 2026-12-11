@@ -105,6 +105,33 @@ impl CellEditor {
             }
         }
     }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HierarchyTreeCacheKey {
+    context: HierarchyContext,
+    tree_id: eui::WidgetId,
+    snapshot_ptr: usize,
+    writable: bool,
+}
+
+impl CellEditor {
+    fn hierarchy_snapshot_ptr(&self, kind: HierarchyKind) -> Option<usize> {
+        match kind {
+            HierarchyKind::Scene => self
+                .project_controller
+                .scene_snapshot()
+                .map(|s| std::sync::Arc::as_ptr(&s.runtime) as usize),
+            HierarchyKind::Ui => self
+                .project_controller
+                .ui_snapshot()
+                .and_then(|s| s.document.as_ref())
+                .map(|document| std::ptr::from_ref(document) as usize),
+            HierarchyKind::Blueprint => self
+                .project_controller
+                .blueprint_snapshot()
+                .map(|s| std::ptr::from_ref(&s.document) as usize),
+        }
+    }
+
     pub(super) fn sync_hierarchy_trees(&mut self) {
         #[cfg(feature = "allocation-diagnostics")]
         let _hierarchy_phase =
@@ -118,17 +145,14 @@ impl CellEditor {
         .enumerate()
         {
             let context = self.hierarchy_context(kind);
-            let mut roots = None;
+            let writable = context.is_some()
+                && !self.project_controller.has_pending_operation()
+                && self.project_controller.can_modify_project();
             let mut selected = None;
             let mut selected_keys = Vec::new();
-            if let Some(context) = context {
-                self.hierarchy_sources[index] = Some((context.project, context.asset));
+            if context.is_some() {
                 match kind {
                     HierarchyKind::Scene => {
-                        roots = self
-                            .project_controller
-                            .scene_snapshot()
-                            .map(|s| scene_editor_frontend::hierarchy::roots(&s.scene));
                         selected = self
                             .project_controller
                             .scene_selected_entity()
@@ -139,6 +163,59 @@ impl CellEditor {
                             .into_iter()
                             .map(|id| id.to_string())
                             .collect();
+                    }
+                    HierarchyKind::Ui => {
+                        selected = self
+                            .project_controller
+                            .ui_selected_node()
+                            .map(|id| id.to_string());
+                        selected_keys = self
+                            .project_controller
+                            .ui_selected_nodes()
+                            .iter()
+                            .map(|id| id.to_string())
+                            .collect();
+                    }
+                    HierarchyKind::Blueprint => {
+                        selected = self
+                            .project_controller
+                            .blueprint_selected_node()
+                            .map(|id| id.to_string());
+                        selected_keys = self
+                            .project_controller
+                            .blueprint_selected_nodes()
+                            .into_iter()
+                            .map(|id| id.to_string())
+                            .collect();
+                    }
+                }
+            }
+            let cache_key = context.and_then(|context| {
+                Some(HierarchyTreeCacheKey {
+                    context,
+                    tree_id: self.hierarchy_views.tree_id(kind)?,
+                    snapshot_ptr: self.hierarchy_snapshot_ptr(kind)?,
+                    writable,
+                })
+            });
+            if cache_key.is_some() && self.hierarchy_tree_cache[index] == cache_key {
+                self.hierarchy_views.set_selection(
+                    self.declarative.runtime_mut().scene_mut(),
+                    kind,
+                    &selected_keys,
+                    selected.as_deref(),
+                );
+                continue;
+            }
+            let mut roots = None;
+            if let Some(context) = context {
+                self.hierarchy_sources[index] = Some((context.project, context.asset));
+                match kind {
+                    HierarchyKind::Scene => {
+                        roots = self
+                            .project_controller
+                            .scene_snapshot()
+                            .map(|s| scene_editor_frontend::hierarchy::roots(&s.scene));
                     }
                     HierarchyKind::Ui => {
                         roots = self
@@ -152,32 +229,12 @@ impl CellEditor {
                                 );
                                 ui_editor_frontend::hierarchy::roots(document)
                             });
-                        selected = self
-                            .project_controller
-                            .ui_selected_node()
-                            .map(|id| id.to_string());
-                        selected_keys = self
-                            .project_controller
-                            .ui_selected_nodes()
-                            .iter()
-                            .map(|id| id.to_string())
-                            .collect();
                     }
                     HierarchyKind::Blueprint => {
                         roots = self
                             .project_controller
                             .blueprint_snapshot()
                             .map(|s| blueprint_editor_frontend::hierarchy::roots(&s.document));
-                        selected = self
-                            .project_controller
-                            .blueprint_selected_node()
-                            .map(|id| id.to_string());
-                        selected_keys = self
-                            .project_controller
-                            .blueprint_selected_nodes()
-                            .into_iter()
-                            .map(|id| id.to_string())
-                            .collect();
                     }
                 }
             }
@@ -207,9 +264,6 @@ impl CellEditor {
                         .to_vec()
                 });
             }
-            let writable = context.is_some()
-                && !self.project_controller.has_pending_operation()
-                && self.project_controller.can_modify_project();
             let paste_targets = {
                 #[cfg(feature = "allocation-diagnostics")]
                 let _keys_phase = crate::allocation_diagnostics::stage(
@@ -236,6 +290,11 @@ impl CellEditor {
                 &selected_keys,
                 selected.as_deref(),
             );
+            self.hierarchy_tree_cache[index] = cache_key;
+            #[cfg(test)]
+            {
+                self.hierarchy_tree_rebuilds[index] += 1;
+            }
         }
         self.sync_ui_control_reference_tools();
     }

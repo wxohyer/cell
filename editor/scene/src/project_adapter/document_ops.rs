@@ -230,12 +230,26 @@ impl SceneProjectAdapter {
                     }
                 }
                 SceneComponentKind::Transform(_)
+                | SceneComponentKind::UiSurface(_)
+                | SceneComponentKind::AudioSource(_)
+                | SceneComponentKind::AudioListener(_)
+                | SceneComponentKind::PlaneMesh(_)
+                | SceneComponentKind::CubeMesh(_)
+                | SceneComponentKind::CircleMesh(_)
+                | SceneComponentKind::UvSphereMesh(_)
+                | SceneComponentKind::CylinderMesh(_)
+                | SceneComponentKind::ConeMesh(_)
+                | SceneComponentKind::TorusMesh(_)
+                | SceneComponentKind::GridMesh(_)
+                | SceneComponentKind::Curve(_)
                 | SceneComponentKind::Camera { .. }
+                | SceneComponentKind::OrbitCameraController(_)
+                | SceneComponentKind::PlanarMoveCameraController(_)
+                | SceneComponentKind::FlyCameraController(_)
                 | SceneComponentKind::PointLight(_)
                 | SceneComponentKind::DirectionalLight(_)
                 | SceneComponentKind::SpotLight(_)
                 | SceneComponentKind::AreaLight(_) => {}
-                _ => {}
             }
             components.insert(component.id, component);
         }

@@ -361,6 +361,9 @@ pub struct CellEditor {
     particle_workbench: particle_workbench::ParticleWorkbenchDock,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
+    hierarchy_tree_cache: [Option<hierarchy::HierarchyTreeCacheKey>; 3],
+    #[cfg(test)]
+    hierarchy_tree_rebuilds: [u64; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
     run_output: crate::run_output::RunOutputPanel,
     blueprint_maximize_project: Option<(db::ProjectId, db::AssetId)>,

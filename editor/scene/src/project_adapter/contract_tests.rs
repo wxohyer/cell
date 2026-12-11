@@ -590,3 +590,71 @@ fn inconsistent_parent_and_component_links_fail_without_mutation() {
     scene.components.get_mut(&component).unwrap().id = ids.generate();
     assert!(scene.validate().is_err());
 }
+
+#[test]
+fn ui_surface_and_audio_source_references_remap_during_scene_duplicate() {
+    let mut ids = SequenceIdGenerator::new(850);
+    let source_scene = ids.generate::<AssetId>();
+    let destination_scene = ids.generate::<AssetId>();
+    let old_ui = ids.generate::<AssetId>();
+    let new_ui = ids.generate::<AssetId>();
+    let old_audio = ids.generate::<AssetId>();
+    let new_audio = ids.generate::<AssetId>();
+    let source_node = ids.generate();
+    let adapter = SceneProjectAdapter::new();
+    let mut scene = SceneDocument::new("media");
+    let entity = scene.create_entity(&mut ids, None, "PanelAndSpeaker").unwrap();
+    let mut ui_surface = cell_3d::ui_surface::UiSurface::default();
+    ui_surface.source = Some(cell_3d::asset::AssetRef {
+        asset: old_ui,
+        revision: None,
+    });
+    ui_surface.node = Some(source_node);
+    scene
+        .add_component(&mut ids, entity, SceneComponentKind::UiSurface(ui_surface))
+        .unwrap();
+    let mut audio_source = cell_3d::audio::AudioSource::default();
+    audio_source.clip = Some(cell_3d::asset::AssetRef {
+        asset: old_audio,
+        revision: None,
+    });
+    scene
+        .add_component(
+            &mut ids,
+            entity,
+            SceneComponentKind::AudioSource(audio_source),
+        )
+        .unwrap();
+
+    let copied = adapter
+        .duplicate_document_with_identities(
+            source_scene,
+            destination_scene,
+            &adapter.encode(&scene).unwrap(),
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: BTreeMap::from([(old_ui, new_ui), (old_audio, new_audio)]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let copied = adapter.decode(&copied).unwrap();
+
+    let mut expected_ui = cell_3d::ui_surface::UiSurface::default();
+    expected_ui.source = Some(cell_3d::asset::AssetRef {
+        asset: new_ui,
+        revision: None,
+    });
+    expected_ui.node = Some(source_node);
+    expected_ui.remap_copied_node(new_ui);
+
+    assert!(copied.components.values().any(|component| matches!(
+        &component.kind,
+        SceneComponentKind::UiSurface(surface)
+            if surface.source == expected_ui.source && surface.node == expected_ui.node
+    )));
+    assert!(copied.components.values().any(|component| matches!(
+        &component.kind,
+        SceneComponentKind::AudioSource(source)
+            if source.clip == Some(cell_3d::asset::AssetRef { asset: new_audio, revision: None })
+    )));
+}

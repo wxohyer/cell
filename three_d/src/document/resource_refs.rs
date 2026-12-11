@@ -67,7 +67,27 @@ pub fn scene_base_references(scene: &SceneDocument) -> Vec<SceneResourceReferenc
                     _ => None,
                 }));
             }
-            _ => {}
+            C::Transform(_)
+            | C::AudioSource(_)
+            | C::AudioListener(_)
+            | C::Effect(_)
+            | C::PlaneMesh(_)
+            | C::CubeMesh(_)
+            | C::CircleMesh(_)
+            | C::UvSphereMesh(_)
+            | C::CylinderMesh(_)
+            | C::ConeMesh(_)
+            | C::TorusMesh(_)
+            | C::GridMesh(_)
+            | C::Curve(_)
+            | C::Camera { .. }
+            | C::OrbitCameraController(_)
+            | C::PlanarMoveCameraController(_)
+            | C::FlyCameraController(_)
+            | C::PointLight(_)
+            | C::DirectionalLight(_)
+            | C::SpotLight(_)
+            | C::AreaLight(_) => {}
         }
     }
     refs
@@ -107,7 +127,32 @@ pub fn scene_material_references(scene: &SceneDocument) -> Vec<SceneResourceRefe
                     }
                 }
             }
-            _ => {}
+            C::Transform(_)
+            | C::UiSurface(_)
+            | C::AudioSource(_)
+            | C::AudioListener(_)
+            | C::Effect(_)
+            | C::PlaneMesh(_)
+            | C::CubeMesh(_)
+            | C::CircleMesh(_)
+            | C::UvSphereMesh(_)
+            | C::CylinderMesh(_)
+            | C::ConeMesh(_)
+            | C::TorusMesh(_)
+            | C::GridMesh(_)
+            | C::Curve(_)
+            | C::SkinnedMeshRenderer { .. }
+            | C::GaussianRenderer { .. }
+            | C::Animator { .. }
+            | C::Camera { .. }
+            | C::OrbitCameraController(_)
+            | C::PlanarMoveCameraController(_)
+            | C::FlyCameraController(_)
+            | C::PointLight(_)
+            | C::DirectionalLight(_)
+            | C::SpotLight(_)
+            | C::AreaLight(_)
+            | C::Custom { .. } => {}
         }
     }
     refs
@@ -153,4 +198,102 @@ pub fn scene_runtime_references(scene: &SceneDocument) -> Vec<SceneResourceRefer
     refs.extend(scene_effect_references(scene));
     refs.extend(scene_audio_references(scene));
     refs
+}
+
+/// Visits every exact `AssetRef` stored inside a `SceneComponentKind` exhaustively.
+/// When a `UiSurface` source asset is rewritten to a different asset ID, its copied node ID
+/// is remapped to stay bound to the destination UI document.
+pub fn visit_component_exact_asset_refs_mut<E>(
+    kind: &mut C,
+    mut visit: impl FnMut(&mut AssetRef) -> Result<(), E>,
+) -> Result<(), E> {
+    match kind {
+        C::PlaneMesh(_)
+        | C::CubeMesh(_)
+        | C::CircleMesh(_)
+        | C::UvSphereMesh(_)
+        | C::CylinderMesh(_)
+        | C::ConeMesh(_)
+        | C::TorusMesh(_)
+        | C::GridMesh(_) => {
+            if let Some(mut mesh) = crate::parametric::ParametricMesh::from_component(kind) {
+                if let Some(material) = &mut mesh.surface_mut().material {
+                    visit(material)?;
+                }
+                *kind = mesh.into_component();
+            }
+        }
+        C::Curve(_) => {
+            if let Some(mut curve) = crate::parametric::ParametricCurve::from_component(kind) {
+                if let Some(material) = &mut curve.surface_mut().material {
+                    visit(material)?;
+                }
+                *kind = curve.into_component();
+            }
+        }
+        C::UiSurface(surface) => {
+            if let Some(mut source) = surface.source {
+                let source_asset = source.asset;
+                visit(&mut source)?;
+                surface.source = Some(source);
+                if source_asset != source.asset {
+                    surface.remap_copied_node(source.asset);
+                }
+            }
+        }
+        C::AudioSource(source) => {
+            if let Some(clip) = &mut source.clip {
+                visit(clip)?;
+            }
+        }
+        C::MeshRenderer {
+            material_bindings, ..
+        } => {
+            for binding in material_bindings {
+                if let Some(material) = &mut binding.material {
+                    visit(material)?;
+                }
+            }
+        }
+        C::PrefabInstance {
+            material_bindings, ..
+        } => {
+            for binding in material_bindings {
+                if let Some(material) = &mut binding.material {
+                    visit(material)?;
+                }
+            }
+        }
+        C::Effect(effect) => {
+            visit(&mut effect.effect)?;
+            for map in &mut effect.clip_phase_maps {
+                visit(&mut map.clip)?;
+            }
+            let mut result = Ok(());
+            effect.visit_targets_mut(|target| {
+                if result.is_ok()
+                    && let Some(node) = target.model_node_mut()
+                    && let Err(error) = visit(&mut node.model)
+                {
+                    result = Err(error);
+                }
+            });
+            result?;
+        }
+        C::Transform(_)
+        | C::AudioListener(_)
+        | C::SkinnedMeshRenderer { .. }
+        | C::GaussianRenderer { .. }
+        | C::Animator { .. }
+        | C::Camera { .. }
+        | C::OrbitCameraController(_)
+        | C::PlanarMoveCameraController(_)
+        | C::FlyCameraController(_)
+        | C::PointLight(_)
+        | C::DirectionalLight(_)
+        | C::SpotLight(_)
+        | C::AreaLight(_)
+        | C::Custom { .. } => {}
+    }
+    Ok(())
 }

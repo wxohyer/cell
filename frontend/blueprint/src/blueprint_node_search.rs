@@ -204,7 +204,7 @@ impl NodeSearch {
             .filter(|candidate| candidate.matches(&self.query))
             .collect();
         let registry = blueprint_editor::BlueprintNodeRegistry::new();
-        let function_graph = self.state.borrow().document.as_ref().is_some_and(|d| {
+        let function_graph = self.state.borrow().author.document.as_ref().is_some_and(|d| {
             d.nodes
                 .iter()
                 .any(|n| n.template == NodeTemplate::FunctionEntry)
@@ -330,7 +330,7 @@ impl NodeSearch {
             return;
         };
         let mut s = self.state.borrow_mut();
-        if s.geometry != Some(geometry) || self.admission != s.node_search_admission() {
+        if s.viewport.geometry != Some(geometry) || self.admission != s.node_search_admission() {
             drop(s);
             self.close();
             return;
@@ -339,7 +339,7 @@ impl NodeSearch {
         if let Some(reason) = s.operation_reason(operation_for_edit(&kind)) {
             s.ui_feedback.push(reason.clone());
             s.operation_feedback = Some((Some(geometry.context), reason));
-        } else if s.context == Some(geometry.context) && !s.read_only && !s.busy {
+        } else if s.author.context == Some(geometry.context) && !s.read_only && !s.busy {
             s.edits.push(BlueprintEditAction {
                 context: geometry.context,
                 kind,
@@ -772,7 +772,7 @@ mod tests {
         let (views, mut scene) = fixture();
         let (context, graph) = {
             let state = views.state.borrow();
-            (state.context.unwrap(), state.document.clone().unwrap())
+            (state.author.context.unwrap(), state.author.document.clone().unwrap())
         };
         let GraphTarget::Definition {
             definition,
@@ -891,10 +891,10 @@ mod tests {
             .as_any_mut()
             .downcast_mut::<View>()
             .unwrap()
-            .pan += Vec2::new(20., 0.);
+            .camera.pan += Vec2::new(20., 0.);
         scene.update(SIZE, Default::default());
         assert!(!views.node_search_open());
-        let context = views.state.borrow().context;
+        let context = views.state.borrow().author.context;
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
             pending: false,
             context,
@@ -998,8 +998,8 @@ mod tests {
     #[test]
     fn node_search_unknown_operations_are_blocked_without_retiring_accepted_preview() {
         let (views, mut scene) = fixture();
-        let context = views.state.borrow().context.unwrap();
-        let graph = views.state.borrow().document.clone().unwrap();
+        let context = views.state.borrow().author.context.unwrap();
+        let graph = views.state.borrow().author.document.clone().unwrap();
         let node = graph.nodes[0].id;
         let kind = BlueprintEditKind::Move {
             node,
@@ -1009,7 +1009,7 @@ mod tests {
             let mut state = views.state.borrow_mut();
             let mut pending = PendingMove::from_kind(context, &kind).unwrap();
             pending.accepted = true;
-            state.pending_move = Some(pending);
+            state.pending.pending_move = Some(pending);
             state.edits.push(BlueprintEditAction {
                 context,
                 kind: BlueprintEditKind::Clone {
@@ -1024,7 +1024,7 @@ mod tests {
             ..Default::default()
         });
         assert!(views.take_edit_actions().is_empty());
-        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        assert!(views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
         assert!(views.operation_feedback().unwrap().contains("不支持"));
         scene.update(SIZE, Default::default());
     }
@@ -1130,17 +1130,17 @@ mod tests {
     #[test]
     fn node_search_feedback_uses_exact_effective_owner_through_temporary_invalidation() {
         let (views, _scene) = fixture();
-        let owner = views.state.borrow().context.unwrap();
+        let owner = views.state.borrow().author.context.unwrap();
         views.set_operation_feedback(Some(owner), Some("操作失败，请刷新后重试".into()));
         {
             let mut state = views.state.borrow_mut();
-            state.context = None;
-            state.author_context = Some(owner);
+            state.author.context = None;
+            state.author.author_context = Some(owner);
         }
         assert!(views.operation_feedback().is_some());
         let mut newer = owner;
         newer.document_revision += 1;
-        views.state.borrow_mut().context = Some(newer);
+        views.state.borrow_mut().author.context = Some(newer);
         assert!(views.operation_feedback().is_none());
         views.set_operation_feedback(Some(newer), Some("当前图操作失败".into()));
         assert!(views.operation_feedback().is_some());

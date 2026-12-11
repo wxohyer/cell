@@ -118,14 +118,18 @@ fn disconnect_icon_rect(point: Vec2) -> Rect {
     Rect::from_min_max(point - Vec2::splat(half), point + Vec2::splat(half))
 }
 
-/// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。
+/// 蓝图调试投影、断点菜单租约与试运行标志。
 #[derive(Default)]
-struct State {
-    sequence_advisory: RefCell<sequence_advisory::CachedAdvisory>,
+struct DebugSurfaceState {
     debug: DebugProjection,
     debug_menu: Option<DebugMenuLease>,
     debug_canvas: Option<WidgetId>,
     graph_trial: bool,
+}
+
+/// 蓝图组织（分组/注释）属性草稿、布局草稿与作用域状态。
+#[derive(Default)]
+struct OrganizationSurfaceState {
     organization_properties: Option<OrganizationPropertiesDraft>,
     organization_properties_generation: u64,
     organization_properties_lease: Option<OrganizationPropertiesLease>,
@@ -137,52 +141,65 @@ struct State {
     selected_presentation: Option<blueprint_editor::PresentationId>,
     organization_controls: Option<OrganizationControlLease>,
     organization_menu: Option<OrganizationMenuLease>,
-    document: Option<Arc<BlueprintEditor>>,
-    author_source: Option<std::sync::Weak<BlueprintEditor>>,
-    author_cursor: Option<cell_project::ProjectEditCursor>,
-    author_root: Option<cell_project::ProjectDocumentRootId>,
+}
+
+/// 蓝图节点与连线选择状态及待上报的选择动作队列。
+#[derive(Default)]
+struct SelectionSurfaceState {
     selected: Option<NodeId>,
     selected_nodes: Vec<NodeId>,
     selected_wire: Option<(NodeId, BlueprintPinId)>,
     actions: Vec<Option<NodeId>>,
     selection_actions: Vec<(Vec<NodeId>, Option<NodeId>)>,
-    status: String,
-    availability: Option<crate::blueprint_availability::BlueprintAvailability>,
-    inspector_draft_grants: Option<(BlueprintEditContext, InspectorEditability)>,
-    operation_feedback: Option<(Option<BlueprintEditContext>, String)>,
-    ui_feedback: Vec<String>,
-    node_search_open: bool,
-    epoch: u64,
+}
+
+/// 蓝图作者文档投影、上下文、回执与修订同步状态。
+#[derive(Default)]
+struct AuthorProjectionState {
+    document: Option<Arc<BlueprintEditor>>,
+    author_source: Option<std::sync::Weak<BlueprintEditor>>,
+    author_cursor: Option<cell_project::ProjectEditCursor>,
+    author_root: Option<cell_project::ProjectDocumentRootId>,
     context: Option<BlueprintEditContext>,
     graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     author_context: Option<BlueprintEditContext>,
+    applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
+    rejected_generation: u64,
+    cleared_edits_generation: u64,
+    pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
+    presentation_suspended: bool,
+    presentation_invalid: bool,
+}
+
+/// 蓝图检查器元数据、校验、图标与节点检查器投影状态。
+#[derive(Default)]
+struct InspectorSurfaceState {
+    inspector_draft_grants: Option<(BlueprintEditContext, InspectorEditability)>,
     inspector_metadata: Option<BlueprintInspectorMetadata>,
     input_event_icons: BTreeMap<NodeId, eui::IconRef>,
     inspector_validation: Option<InspectorValidation>,
     inspector_metadata_epoch: u64,
     inspector_values_receipt: Option<BlueprintAppliedReceipt>,
     node_inspector: node_inspector_domain::NodeInspectorProjection,
-    applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
-    rejected_generation: u64,
-    cleared_edits_generation: u64,
-    pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
-    read_only: bool,
-    busy: bool,
-    presentation_suspended: bool,
-    presentation_invalid: bool,
-    edits: Vec<BlueprintEditAction>,
+    inspector_title_widget: Option<WidgetId>,
+}
+
+/// 蓝图画布视口几何、网格背景、缩放请求与滚轮/断线光标状态。
+#[derive(Default)]
+struct ViewportSurfaceState {
     geometry: Option<CanvasGeometry>,
     requested_zoom: Option<CanvasZoomRequest>,
     painted_canvas: Option<PaintedCanvas>,
     geometry_lease: u64,
-    view_ids: Vec<WidgetId>,
-    canvas_ids: BTreeSet<WidgetId>,
-    document_lifetime: bool,
     grid: BlueprintGrid,
     suppress_wheel: bool,
     pan_inertia_active: bool,
-    input_actions: BlueprintInputActions,
     disconnect_cursor: Option<Vec2>,
+}
+
+/// 蓝图待确认的乐观编辑反馈（节点移动、字段编辑、连线草稿）。
+#[derive(Default)]
+struct PendingEditState {
     pending_move: Option<PendingMove>,
     pending_field: Option<PendingField>,
     field_view_generation: u64,
@@ -191,16 +208,47 @@ struct State {
     pending_wire: Option<PendingWire>,
     field_select: Option<(WidgetId, FieldLease)>,
     field_checkbox: Option<(WidgetId, FieldLease)>,
-    inspector_title_widget: Option<WidgetId>,
-    event_once_menu: Option<EventOnceMenuLease>,
-    event_once_requests: Vec<EventOnceRequest>,
-    /// 右键菜单命中的可移除动态流程输出引脚（节点 ID、分支键、显示标签）。
-    context_flow_pin: Option<(NodeId, u32, String)>,
+}
+
+/// 蓝图控件引用节点的能力、标签与 Getter 请求状态。
+#[derive(Default)]
+struct WidgetReferenceState {
     widget_reference_context: Option<BlueprintEditContext>,
     widget_reference_capabilities: std::collections::BTreeMap<NodeId, (bool, bool)>,
     widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
     widget_reference_label_context: Option<BlueprintEditContext>,
     widget_getter_requests: Vec<WidgetGetterRequest>,
+}
+
+/// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。
+#[derive(Default)]
+struct State {
+    sequence_advisory: RefCell<sequence_advisory::CachedAdvisory>,
+    debug_surface: DebugSurfaceState,
+    org: OrganizationSurfaceState,
+    author: AuthorProjectionState,
+    selection: SelectionSurfaceState,
+    inspector: InspectorSurfaceState,
+    viewport: ViewportSurfaceState,
+    pending: PendingEditState,
+    widget_refs: WidgetReferenceState,
+    status: String,
+    availability: Option<crate::blueprint_availability::BlueprintAvailability>,
+    operation_feedback: Option<(Option<BlueprintEditContext>, String)>,
+    ui_feedback: Vec<String>,
+    node_search_open: bool,
+    epoch: u64,
+    read_only: bool,
+    busy: bool,
+    edits: Vec<BlueprintEditAction>,
+    view_ids: Vec<WidgetId>,
+    canvas_ids: BTreeSet<WidgetId>,
+    document_lifetime: bool,
+    input_actions: BlueprintInputActions,
+    event_once_menu: Option<EventOnceMenuLease>,
+    event_once_requests: Vec<EventOnceRequest>,
+    /// 右键菜单命中的可移除动态流程输出引脚（节点 ID、分支键、显示标签）。
+    context_flow_pin: Option<(NodeId, u32, String)>,
     timeline_edit_requests: Vec<TimelineEditRequest>,
 }
 
@@ -208,7 +256,7 @@ impl State {
     /// 选择拥有未提交手势，不拥有已接受命令；已接受展示保留到作者交付或终态拒绝。
     fn cancel_unsubmitted_move(&mut self) {
         let Some(pending) = self
-            .pending_move
+            .pending.pending_move
             .as_ref()
             .filter(|pending| !pending.accepted)
         else {
@@ -216,12 +264,12 @@ impl State {
         };
         // 取消预览时不得留下稍后分派的动作；此处不取消其它动作种类或身份。
         self.edits.retain(|action| !pending.matches(action));
-        self.pending_move = None;
+        self.pending.pending_move = None;
     }
 
     fn cancel_queued_canvas_move(&mut self) {
         let Some(pending) = self
-            .pending_move
+            .pending.pending_move
             .as_ref()
             .filter(|pending| !pending.accepted)
         else {
@@ -229,7 +277,7 @@ impl State {
         };
         let queued = self.edits.iter().any(|action| {
             pending.matches(action)
-                && !self.pending_field.as_ref().is_some_and(|field| {
+                && !self.pending.pending_field.as_ref().is_some_and(|field| {
                     field.lease.context == action.context
                         && field_feedback::same_field_edit(&field.kind, &action.kind)
                 })
@@ -240,8 +288,8 @@ impl State {
     }
 
     fn select_target(&mut self, target: Option<NodeId>, intent: editor_input::SelectionIntent) {
-        self.selected_wire = None;
-        let mut nodes = self.selected_nodes.clone();
+        self.selection.selected_wire = None;
+        let mut nodes = self.selection.selected_nodes.clone();
         match (target, intent) {
             (Some(node), editor_input::SelectionIntent::Toggle) => {
                 if nodes.contains(&node) {
@@ -262,37 +310,37 @@ impl State {
         let primary = target
             .filter(|id| nodes.contains(id))
             .or_else(|| nodes.last().copied());
-        if self.selected != primary || self.selected_nodes != nodes {
-            self.field_view_generation = self.field_view_generation.wrapping_add(1);
-            self.pending_field = None;
+        if self.selection.selected != primary || self.selection.selected_nodes != nodes {
+            self.pending.field_view_generation = self.pending.field_view_generation.wrapping_add(1);
+            self.pending.pending_field = None;
             self.cancel_unsubmitted_move();
-            self.field_select = None;
-            self.selected = primary;
-            self.selected_nodes = nodes.clone();
+            self.pending.field_select = None;
+            self.selection.selected = primary;
+            self.selection.selected_nodes = nodes.clone();
             self.epoch = self.epoch.wrapping_add(1);
         }
         if intent == editor_input::SelectionIntent::Replace {
             // 本批输入中，后续替换选择覆盖较早的修饰键点击。
-            self.selection_actions.clear();
+            self.selection.selection_actions.clear();
             // 只有最终替换选择属于本帧展示；重放较早选择会使更新且已捕获的拖动失效。
-            self.actions.clear();
-            self.actions.push(primary);
+            self.selection.actions.clear();
+            self.selection.actions.push(primary);
         } else {
-            self.selection_actions.push((nodes, primary));
+            self.selection.selection_actions.push((nodes, primary));
         }
     }
     fn qualified_inspector_metadata(&self) -> Option<&BlueprintInspectorMetadata> {
-        self.inspector_metadata.as_ref().filter(|metadata| {
-            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
+        self.inspector.inspector_metadata.as_ref().filter(|metadata| {
+            Some(metadata.context) == self.author.context && Some(metadata.context) == self.author.author_context
         })
     }
     fn input_event_icons(&self) -> Option<&BTreeMap<NodeId, eui::IconRef>> {
         // Author icons follow the inspector lease. A frozen canvas supplies
         // its icons directly from the already authorized definition.
-        if self.inspector_metadata.is_some() {
+        if self.inspector.inspector_metadata.is_some() {
             self.qualified_inspector_metadata()?;
         }
-        (!self.input_event_icons.is_empty()).then_some(&self.input_event_icons)
+        (!self.inspector.input_event_icons.is_empty()).then_some(&self.inspector.input_event_icons)
     }
 
     fn input_event_icon(&self, node: NodeId) -> Option<&eui::IconRef> {
@@ -371,14 +419,14 @@ impl State {
         context: BlueprintEditContext,
         node: NodeId,
     ) -> InspectorEditability {
-        let editable = !self.presentation_suspended
-            && self.author_context == Some(context)
-            && self.selected_nodes.as_slice() == [node]
+        let editable = !self.author.presentation_suspended
+            && self.author.author_context == Some(context)
+            && self.selection.selected_nodes.as_slice() == [node]
             && !self.read_only
             && !self.busy
-            && self.pending_field.is_none()
-            && self.pending_wire.is_none()
-            && self.pending_move.is_none();
+            && self.pending.pending_field.is_none()
+            && self.pending.pending_wire.is_none()
+            && self.pending.pending_move.is_none();
         InspectorEditability::for_operations(|op| editable && self.operation_reason(op).is_none())
     }
 
@@ -396,7 +444,7 @@ impl State {
             .map(|(index, choice)| BlueprintInspectorChoice {
                 key: format!(
                     "declaration/{}/{}/{}/{}",
-                    self.inspector_metadata_epoch,
+                    self.inspector.inspector_metadata_epoch,
                     node.id,
                     field.key(),
                     index
@@ -409,23 +457,23 @@ impl State {
 
     fn clear_queued_edits(&mut self) {
         if !self.edits.is_empty() {
-            self.cleared_edits_generation = self.cleared_edits_generation.wrapping_add(1);
+            self.author.cleared_edits_generation = self.author.cleared_edits_generation.wrapping_add(1);
         }
         self.edits.clear();
-        if self.pending_wire.as_ref().is_some_and(|p| !p.accepted) {
-            self.pending_wire = None;
+        if self.pending.pending_wire.as_ref().is_some_and(|p| !p.accepted) {
+            self.pending.pending_wire = None;
             self.epoch = self.epoch.wrapping_add(1);
         }
-        if self.pending_field.as_ref().is_some_and(|p| !p.accepted) {
-            self.pending_field = None;
+        if self.pending.pending_field.as_ref().is_some_and(|p| !p.accepted) {
+            self.pending.pending_field = None;
             self.epoch = self.epoch.wrapping_add(1);
         }
         if self
-            .pending_move
+            .pending.pending_move
             .as_ref()
             .is_some_and(|pending| !pending.accepted)
         {
-            self.pending_move = None;
+            self.pending.pending_move = None;
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
@@ -434,7 +482,7 @@ impl State {
 impl State {
     fn operation_reason(&self, operation: &str) -> Option<String> {
         if let Some(availability) = &self.availability {
-            availability.reason(self.context, operation)
+            availability.reason(self.author.context, operation)
         } else {
             // 独立宿主保留原合同；正式 Host 构造时显式投影 Default(未知/拒绝)，不借输入标志推断权限。
             None
@@ -444,14 +492,14 @@ impl State {
         self.operation_feedback
             .as_ref()
             .filter(|(context, _)| {
-                context.is_none() || *context == self.context.or(self.author_context)
+                context.is_none() || *context == self.author.context.or(self.author.author_context)
             })
             .map(|(_, message)| message.as_str())
     }
     fn deny_operation(&mut self, operation: &str) -> bool {
         if let Some(reason) = self.operation_reason(operation) {
             self.ui_feedback.push(reason.clone());
-            self.operation_feedback = Some((self.context, reason));
+            self.operation_feedback = Some((self.author.context, reason));
             self.epoch = self.epoch.wrapping_add(1);
             true
         } else {
@@ -467,26 +515,21 @@ enum Kind {
     Canvas,
     Hierarchy,
 }
-/// 真实蓝图画布 Widget，持有局部输入草稿、组织控件、相机与绘制缓存，投影共享 State。
-struct View {
+/// 画布视图局部的组织控件、右键菜单与草稿状态。
+struct ViewOrganizationState {
     organization_properties_controls: Option<OrganizationPropertiesControls>,
     organization_controls: OrganizationControls,
     organization_menu: eui::ContextMenu,
-    node_search: NodeSearch,
-    blocked_search_secondary: Option<Vec2>,
     presented_group_scope: Option<blueprint_editor::PresentationId>,
     last_organization_click: Option<(OrganizationHit, Instant, Vec2)>,
     organization_secondary_start: Option<(Vec2, BlueprintEditContext)>,
     organization_point_draft: Option<OrganizationPointDraft>,
     organization_region_draft: Option<OrganizationRegionDraft>,
     presented_layout_generation: u64,
-    id: WidgetId,
-    bounds: Rect,
-    kind: Kind,
-    state: Rc<RefCell<State>>,
-    painted: Cell<u64>,
-    painted_debug: Cell<u64>,
-    dirty: bool,
+}
+
+/// 画布视图的相机平移、惯性、缩放与分图导航记忆。
+struct ViewCameraState {
     scroll: f32,
     pan: Vec2,
     pan_inertia: math::PanInertia,
@@ -495,6 +538,11 @@ struct View {
     graph_navigation:
         std::collections::BTreeMap<crate::blueprint_actions::BlueprintGraphViewKey, (Vec2, f32)>,
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
+}
+
+/// 画布视图的指针手势、拖拽排队、框选与连线释放融合状态。
+#[derive(Default)]
+struct ViewInteractionState {
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
     deferred_drag: Option<DeferredNodeDrag>,
@@ -504,6 +552,10 @@ struct View {
     gesture_geometry: Option<CanvasGeometry>,
     gesture_selection: Option<(Option<NodeId>, Vec<NodeId>)>,
     release_pointer_pending: bool,
+}
+
+/// 画布视图的内联字段编辑控件与节点右键事件菜单状态。
+struct ViewInlineEditorState {
     field_input: eui::TextInput,
     field_select: eui::Select,
     field_checkbox: eui::Checkbox,
@@ -514,18 +566,57 @@ struct View {
     field_selection: Vec<NodeId>,
     field_error: Option<String>,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
+}
+
+/// 画布视图的悬停命中状态。
+#[derive(Default)]
+struct ViewHoverState {
     hovered_node: Option<NodeId>,
     hovered_value: Option<NodeId>,
     hovered_flow_add: Option<NodeId>,
     hovered_pin: Option<(NodeId, usize)>,
     hovered_wire: Option<(NodeId, usize)>,
     pin_hover: PinHover,
+}
+
+/// 画布视图的绘制与命中缓存集合（保持各 RefCell 独立可借用，避免 GPU 编码阶段与平移网格缓存借用冲突）。
+#[derive(Default)]
+struct ViewRenderCaches {
     canvas_cache: RefCell<CanvasPaintCache>,
     pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
     wire_hit_cache: RefCell<wire_hit_cache::WireHitCache>,
     pan_gpu: RefCell<crate::blueprint_pan_gpu::PanGpu>,
     cache_presented: Cell<bool>,
     gpu_presented: Cell<bool>,
+}
+
+impl ViewRenderCaches {
+    fn reset_on_rebind(&mut self) {
+        *self.pan_cache.get_mut() = Default::default();
+        *self.wire_hit_cache.get_mut() = Default::default();
+        *self.pan_gpu.get_mut() = Default::default();
+        self.cache_presented.set(false);
+        self.gpu_presented.set(false);
+    }
+}
+
+/// 真实蓝图画布 Widget，持有局部输入草稿、组织控件、相机与绘制缓存，投影共享 State。
+struct View {
+    id: WidgetId,
+    bounds: Rect,
+    kind: Kind,
+    state: Rc<RefCell<State>>,
+    painted: Cell<u64>,
+    painted_debug: Cell<u64>,
+    dirty: bool,
+    node_search: NodeSearch,
+    blocked_search_secondary: Option<Vec2>,
+    org: ViewOrganizationState,
+    camera: ViewCameraState,
+    interaction: ViewInteractionState,
+    inline_editor: ViewInlineEditorState,
+    hover: ViewHoverState,
+    render_caches: ViewRenderCaches,
 }
 // 侧栏观察者可能比作者标签页存活更久；仅真实画布持有保留图投影，多个分屏画布共享此所有权。
 impl Drop for View {
@@ -546,8 +637,8 @@ impl Drop for View {
                 document_lifetime: true,
                 ..State::default()
             };
-        } else if state.debug_canvas == Some(self.id) {
-            state.debug_canvas = state.canvas_ids.iter().next().copied();
+        } else if state.debug_surface.debug_canvas == Some(self.id) {
+            state.debug_surface.debug_canvas = state.canvas_ids.iter().next().copied();
         }
     }
 }

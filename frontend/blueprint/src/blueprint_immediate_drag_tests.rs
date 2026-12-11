@@ -55,8 +55,8 @@ fn value_press_click_and_double_click_keep_field_semantics() {
         .as_any()
         .downcast_ref::<View>()
         .unwrap();
-    assert!(matches!(view.gesture, Some(Gesture::Node { node: id, .. }) if id==node));
-    assert!(view.field.is_none());
+    assert!(matches!(view.interaction.gesture, Some(Gesture::Node { node: id, .. }) if id==node));
+    assert!(view.inline_editor.field.is_none());
     input.pointer_moved(start + Vec2::new(1., 1.));
     input.primary_released();
     frame(&mut runtime, &mut input);
@@ -68,7 +68,7 @@ fn value_press_click_and_double_click_keep_field_semantics() {
             w.as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap()
-                .last_value_click = Some((node, Instant::now(), start));
+                .inline_editor.last_value_click = Some((node, Instant::now(), start));
         });
     input.pointer_moved(start);
     input.primary_pressed();
@@ -79,8 +79,8 @@ fn value_press_click_and_double_click_keep_field_semantics() {
         .as_any()
         .downcast_ref::<View>()
         .unwrap();
-    assert!(matches!(view.gesture, Some(Gesture::Node { node: id, .. }) if id==node));
-    assert!(view.field.is_none());
+    assert!(matches!(view.interaction.gesture, Some(Gesture::Node { node: id, .. }) if id==node));
+    assert!(view.inline_editor.field.is_none());
     input.primary_released();
     frame(&mut runtime, &mut input);
     let view = runtime
@@ -90,10 +90,10 @@ fn value_press_click_and_double_click_keep_field_semantics() {
         .downcast_ref::<View>()
         .unwrap();
     assert!(
-        view.field
+        view.inline_editor.field
             .is_some_and(|f| f.node == node && f.field == Field::Value)
     );
-    assert!(view.gesture.is_none());
+    assert!(view.interaction.gesture.is_none());
     assert!(views.take_edit_actions().is_empty());
 }
 
@@ -130,7 +130,7 @@ fn value_drag_is_not_remembered_as_a_double_click() {
             .downcast_ref::<View>()
             .unwrap();
         assert!(
-            view.last_value_click.is_none(),
+            view.inline_editor.last_value_click.is_none(),
             "a drag must not prime double-click field activation"
         );
         if include_move {
@@ -149,7 +149,7 @@ fn value_drag_cancellation_keeps_the_author_and_command_queue_unchanged() {
     for cancel in 0..5 {
         let (views, mut runtime, document, node) = fixture();
         let start = point(&views, &document, node);
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         let mut input = UiInputCollector::default();
         input.pointer_moved(start);
         input.primary_pressed();
@@ -174,7 +174,7 @@ fn value_drag_cancellation_keeps_the_author_and_command_queue_unchanged() {
             views.take_edit_actions().is_empty(),
             "cancel route {cancel}"
         );
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
         assert_eq!(document.node(node).unwrap().position, Vec2::new(40., 40.));
     }
 }
@@ -198,7 +198,7 @@ fn value_drag_at_small_zoom_does_not_turn_into_wire_drag() {
             .downcast_ref::<View>()
             .unwrap();
         assert!(
-            matches!(view.gesture, Some(Gesture::Node { node: id, .. }) if id == node),
+            matches!(view.interaction.gesture, Some(Gesture::Node { node: id, .. }) if id == node),
             "value region must retain node-drag priority over expanded pin hit targets: zoom={zoom}"
         );
         let end = start + Vec2::new(30., 20.);

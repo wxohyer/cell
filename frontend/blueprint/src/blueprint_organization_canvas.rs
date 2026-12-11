@@ -29,10 +29,10 @@ pub(super) struct OrganizationControls {
 }
 impl OrganizationControls {
     fn is_needed(state: &State) -> bool {
-        (state.context.is_some() || state.read_only && state.group_scope.is_some())
+        (state.author.context.is_some() || state.read_only && state.org.group_scope.is_some())
             && !state.busy
-            && state.organization_properties.is_none()
-            && (state.organization_layout.is_some() || state.group_scope.is_some())
+            && state.org.organization_properties.is_none()
+            && (state.org.organization_layout.is_some() || state.org.group_scope.is_some())
     }
     pub(super) fn new(context: Option<BlueprintEditContext>, theme: &eui::Theme) -> Self {
         let mut template = CONTROLS.with(|t| {
@@ -81,8 +81,8 @@ impl OrganizationControls {
         );
     }
     pub(super) fn sync(&mut self, state: &State) {
-        let preview = state.organization_layout.is_some();
-        let group = state.group_scope.is_some();
+        let preview = state.org.organization_layout.is_some();
+        let group = state.org.group_scope.is_some();
         self.visible = Self::is_needed(state);
         let can_confirm =
             !state.read_only && state.operation_reason("blueprint.organize").is_none();
@@ -179,17 +179,17 @@ impl State {
         context: BlueprintEditContext,
         operation: OrganizationOperation,
     ) -> bool {
-        if self.context != Some(context)
+        if self.author.context != Some(context)
             || self.read_only
             || self.busy
-            || self.pending_move.is_some()
-            || self.pending_field.is_some()
-            || self.pending_wire.is_some()
-            || self.organization_point_draft
-            || self.organization_region_active
-            || self.organization_properties.is_some()
+            || self.pending.pending_move.is_some()
+            || self.pending.pending_field.is_some()
+            || self.pending.pending_wire.is_some()
+            || self.org.organization_point_draft
+            || self.org.organization_region_active
+            || self.org.organization_properties.is_some()
             || !self.edits.is_empty()
-            || self.document.is_none()
+            || self.author.document.is_none()
         {
             return false;
         }
@@ -219,7 +219,7 @@ impl State {
         context: BlueprintEditContext,
         intent: OrganizationIntent,
     ) -> bool {
-        if self.context != Some(context) || self.busy {
+        if self.author.context != Some(context) || self.busy {
             return false;
         }
         if self.organization_intent_denial(&intent).is_some() {
@@ -239,9 +239,9 @@ impl State {
                 pure,
             } => {
                 if self.read_only
-                    || self.pending_move.is_some()
-                    || self.pending_field.is_some()
-                    || self.pending_wire.is_some()
+                    || self.pending.pending_move.is_some()
+                    || self.pending.pending_field.is_some()
+                    || self.pending.pending_wire.is_some()
                     || !self.edits.is_empty()
                     || nodes.is_empty()
                     || name.as_deref().is_some_and(|label| {
@@ -265,15 +265,15 @@ impl State {
             }
             OrganizationIntent::RemoveFlowPin { node, key } => {
                 if self.read_only
-                    || self.pending_move.is_some()
-                    || self.pending_field.is_some()
-                    || self.pending_wire.is_some()
+                    || self.pending.pending_move.is_some()
+                    || self.pending.pending_field.is_some()
+                    || self.pending.pending_wire.is_some()
                     || !self.edits.is_empty()
                 {
                     return false;
                 }
                 let Some(kind) = self
-                    .document
+                    .author.document
                     .as_ref()
                     .and_then(|document| document.node(node))
                     .and_then(|target| parse_field(target, Field::FlowRemove(key), "activate").ok())
@@ -285,20 +285,20 @@ impl State {
                 true
             }
             OrganizationIntent::Enter(id) => {
-                if !self.document.as_ref().is_some_and(|d| {
+                if !self.author.document.as_ref().is_some_and(|d| {
                     d.presentation
                         .groups
                         .get(&id)
-                        .is_some_and(|g| g.parent == self.group_scope)
+                        .is_some_and(|g| g.parent == self.org.group_scope)
                 }) {
                     return false;
                 }
                 self.cancel_layout_preview();
-                self.group_scope = Some(id);
-                self.selected_presentation = None;
+                self.org.group_scope = Some(id);
+                self.org.selected_presentation = None;
                 self.select_target(None, editor_input::SelectionIntent::Replace);
-                self.geometry = None;
-                self.organization_controls = None;
+                self.viewport.geometry = None;
+                self.org.organization_controls = None;
                 self.epoch = self.epoch.wrapping_add(1);
                 true
             }
@@ -308,18 +308,18 @@ impl State {
 
     fn leave_group(&mut self) -> bool {
         let Some(group) = self
-            .group_scope
-            .and_then(|id| self.document.as_ref()?.presentation.groups.get(&id))
+            .org.group_scope
+            .and_then(|id| self.author.document.as_ref()?.presentation.groups.get(&id))
         else {
             return false;
         };
         let parent = group.parent;
         self.cancel_layout_preview();
-        self.group_scope = parent;
-        self.selected_presentation = None;
+        self.org.group_scope = parent;
+        self.org.selected_presentation = None;
         self.select_target(None, editor_input::SelectionIntent::Replace);
-        self.geometry = None;
-        self.organization_controls = None;
+        self.viewport.geometry = None;
+        self.org.organization_controls = None;
         self.epoch = self.epoch.wrapping_add(1);
         true
     }
@@ -355,7 +355,7 @@ impl BlueprintViews {
             .queue_organization(context, operation)
     }
     pub fn organization_scope(&self) -> Option<PresentationId> {
-        self.state.borrow().group_scope
+        self.state.borrow().org.group_scope
     }
     pub fn enter_organization_group(
         &self,
@@ -373,11 +373,11 @@ impl BlueprintViews {
     }
     pub fn organization_breadcrumbs(&self) -> Vec<(PresentationId, String)> {
         let state = self.state.borrow();
-        let Some(document) = &state.document else {
+        let Some(document) = &state.author.document else {
             return vec![];
         };
         let mut result = vec![];
-        let mut scope = state.group_scope;
+        let mut scope = state.org.group_scope;
         while let Some(id) = scope {
             if result.len() >= 64 {
                 break;
@@ -396,29 +396,29 @@ impl BlueprintViews {
             return true;
         }
         let mut state = self.state.borrow_mut();
-        if state.organization_properties.is_some() {
+        if state.org.organization_properties.is_some() {
             return state
-                .organization_controls
+                .org.organization_controls
                 .as_ref()
                 .is_some_and(|lease| lease.ids.values().any(|id| *id == action.source))
                 || state
-                    .organization_menu
+                    .org.organization_menu
                     .as_ref()
                     .is_some_and(|lease| lease.menu == action.source);
         }
         if let Some(lease) = state
-            .organization_menu
+            .org.organization_menu
             .clone()
             .filter(|l| l.menu == action.source)
         {
             let combined = state
-                .debug_menu
+                .debug_surface.debug_menu
                 .is_some_and(|menu| menu.menu == action.source)
                 || state
                     .event_once_menu
                     .is_some_and(|menu| menu.menu == action.source);
             if action.kind == UiActionKind::Dismissed {
-                state.organization_menu = None;
+                state.org.organization_menu = None;
                 state.context_flow_pin = None;
                 return !combined;
             }
@@ -432,52 +432,52 @@ impl BlueprintViews {
             else {
                 return false;
             };
-            state.organization_menu = None;
+            state.org.organization_menu = None;
             state.context_flow_pin = None;
             let Some((_, intent)) = lease.items.into_iter().find(|(item, _)| item == id) else {
                 return !combined;
             };
-            if state.geometry == Some(lease.geometry)
-                && state.context == Some(lease.context)
-                && state.group_scope == lease.scope
+            if state.viewport.geometry == Some(lease.geometry)
+                && state.author.context == Some(lease.context)
+                && state.org.group_scope == lease.scope
             {
                 state.apply_organization_intent(lease.context, intent);
             }
             if combined {
                 state.event_once_menu = None;
-                if state.debug_menu.take().is_some() {
-                    state.debug.epoch = state.debug.epoch.wrapping_add(1);
+                if state.debug_surface.debug_menu.take().is_some() {
+                    state.debug_surface.debug.epoch = state.debug_surface.debug.epoch.wrapping_add(1);
                 }
             }
             state.epoch = state.epoch.wrapping_add(1);
             return true;
         }
-        let Some(lease) = state.organization_controls.clone() else {
+        let Some(lease) = state.org.organization_controls.clone() else {
             return false;
         };
         let Some((&key, _)) = lease.ids.iter().find(|(_, id)| **id == action.source) else {
             return false;
         };
         if let Some(geometry) = lease.geometry {
-            if state.context != Some(geometry.context) || state.geometry != Some(geometry) {
+            if state.author.context != Some(geometry.context) || state.viewport.geometry != Some(geometry) {
                 return false;
             }
-        } else if key != "org-back" || !state.read_only || state.context.is_some() {
+        } else if key != "org-back" || !state.read_only || state.author.context.is_some() {
             return false;
         }
-        if state.group_scope != lease.scope || action.kind != UiActionKind::Activated || state.busy {
+        if state.org.group_scope != lease.scope || action.kind != UiActionKind::Activated || state.busy {
             return false;
         }
         match key {
             "org-layout-confirm"
-                if lease.layout_generation == state.organization_layout_generation
+                if lease.layout_generation == state.org.organization_layout_generation
                     && state.operation_reason("blueprint.organize").is_none() =>
             {
                 state.confirm_layout_preview();
             }
             "org-layout-cancel"
-                if lease.layout_generation == state.organization_layout_generation
-                    && state.organization_layout.is_some() =>
+                if lease.layout_generation == state.org.organization_layout_generation
+                    && state.org.organization_layout.is_some() =>
             {
                 state.cancel_layout_preview();
             }
@@ -525,31 +525,31 @@ impl View {
             return false;
         }
         let state = self.state.borrow();
-        self.presented_group_scope != state.group_scope
-            || self.presented_layout_generation != state.organization_layout_generation
-            || self.organization_controls.visible != OrganizationControls::is_needed(&state)
+        self.org.presented_group_scope != state.org.group_scope
+            || self.org.presented_layout_generation != state.org.organization_layout_generation
+            || self.org.organization_controls.visible != OrganizationControls::is_needed(&state)
             || self
-                .organization_properties_controls
+                .org.organization_properties_controls
                 .as_ref()
                 .map(|controls| controls.generation)
                 != state
-                    .organization_properties
+                    .org.organization_properties
                     .as_ref()
                     .map(|draft| draft.generation)
     }
 
     pub(super) fn cancel_organization_point(&mut self) {
-        if self.organization_point_draft.take().is_some() {
-            self.state.borrow_mut().organization_point_draft = false;
-            self.release_pointer_pending = true;
+        if self.org.organization_point_draft.take().is_some() {
+            self.state.borrow_mut().org.organization_point_draft = false;
+            self.interaction.release_pointer_pending = true;
             self.dirty = true;
         }
     }
     pub(super) fn retire_stale_organization_point(&mut self) {
-        let stale = self.organization_point_draft.as_ref().is_some_and(|draft| {
+        let stale = self.org.organization_point_draft.as_ref().is_some_and(|draft| {
             let state = self.state.borrow();
-            state.context != Some(draft.context)
-                || state.geometry != Some(draft.geometry)
+            state.author.context != Some(draft.context)
+                || state.viewport.geometry != Some(draft.geometry)
                 || state.read_only
                 || state.busy
         });
@@ -563,10 +563,10 @@ impl View {
         pointer: &editor_input::PointerIntent,
         document: &Arc<BlueprintEditor>,
     ) -> bool {
-        if self.organization_point_draft.is_some() {
+        if self.org.organization_point_draft.is_some() {
             match pointer.phase {
                 editor_input::PointerPhase::Update => {
-                    let draft = self.organization_point_draft.as_mut().unwrap();
+                    let draft = self.org.organization_point_draft.as_mut().unwrap();
                     if let Some(point) = draft.geometry.screen_to_document(pointer.position)
                         && point.x.abs() <= 10_000_000.
                         && point.y.abs() <= 10_000_000.
@@ -579,9 +579,9 @@ impl View {
                     return true;
                 }
                 editor_input::PointerPhase::End => {
-                    let draft = self.organization_point_draft.take().unwrap();
+                    let draft = self.org.organization_point_draft.take().unwrap();
                     let mut state = self.state.borrow_mut();
-                    state.organization_point_draft = false;
+                    state.org.organization_point_draft = false;
                     if draft.route.points[draft.index] != draft.original {
                         state.queue_organization(
                             draft.context,
@@ -606,15 +606,15 @@ impl View {
         }
         if pointer.phase != editor_input::PointerPhase::Begin
             || pointer.button != eui::PointerButton::Primary
-            || self.gesture.is_some()
-            || self.field.is_some()
+            || self.interaction.gesture.is_some()
+            || self.inline_editor.field.is_some()
         {
             return false;
         }
         let context = self
             .state
             .borrow()
-            .context
+            .author.context
             .filter(|context| self.editable(*context));
         let Some(context) = context else {
             return false;
@@ -622,7 +622,7 @@ impl View {
         let Some(geometry) = self.capture_gesture_geometry(context) else {
             return false;
         };
-        let scope = self.state.borrow().group_scope;
+        let scope = self.state.borrow().org.group_scope;
         let target = document
             .presentation
             .routes
@@ -658,14 +658,14 @@ impl View {
         let Some((route, index, original)) = target else {
             return false;
         };
-        self.organization_point_draft = Some(OrganizationPointDraft {
+        self.org.organization_point_draft = Some(OrganizationPointDraft {
             context,
             geometry,
             route,
             index,
             original,
         });
-        self.state.borrow_mut().organization_point_draft = true;
+        self.state.borrow_mut().org.organization_point_draft = true;
         ctx.capture_pointer();
         ctx.request_focus();
         ctx.request_paint();
@@ -688,7 +688,7 @@ impl View {
         let end = self.pin_position(to, edge.to_pin, origin, scale);
         if let Some((start, end)) = projection::wire_endpoints(
             document,
-            self.state.borrow().group_scope,
+            self.state.borrow().org.group_scope,
             edge,
             start,
             end,
@@ -712,7 +712,7 @@ impl View {
         pointer: &editor_input::PointerIntent,
         document: &Arc<BlueprintEditor>,
     ) -> bool {
-        let Some((start, context)) = self.organization_secondary_start else {
+        let Some((start, context)) = self.org.organization_secondary_start else {
             return false;
         };
         if pointer.phase == editor_input::PointerPhase::Update
@@ -721,9 +721,9 @@ impl View {
                 pointer.phase,
                 editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave
             )
-            || self.state.borrow().context != Some(context)
+            || self.state.borrow().author.context != Some(context)
         {
-            self.organization_secondary_start = None;
+            self.org.organization_secondary_start = None;
             return false;
         }
         if pointer.phase != editor_input::PointerPhase::End
@@ -731,12 +731,12 @@ impl View {
         {
             return false;
         }
-        self.organization_secondary_start = None;
+        self.org.organization_secondary_start = None;
         if pointer.position.distance(start) > 4. {
             return false;
         }
-        self.drag = None;
-        self.gesture = None;
+        self.interaction.drag = None;
+        self.interaction.gesture = None;
         ctx.release_pointer();
         let (origin, scale) = self.transform(document);
         let target = document
@@ -744,7 +744,7 @@ impl View {
             .groups
             .values()
             .find(|g| {
-                g.parent == self.state.borrow().group_scope
+                g.parent == self.state.borrow().org.group_scope
                     && contains(projection::group_rect(g, origin, scale), start)
             })
             .map(|g| g.id)
@@ -755,7 +755,7 @@ impl View {
                     .values()
                     .rev()
                     .filter(|c| {
-                        projection::comment_visible(document, self.state.borrow().group_scope, c)
+                        projection::comment_visible(document, self.state.borrow().org.group_scope, c)
                     })
                     .find(|c| {
                         let p = origin + Vec2::new(c.position[0], c.position[1]) * scale;
@@ -776,7 +776,7 @@ impl View {
             return self.open_node_search(start, ctx);
         }
         if let Some(id) = target {
-            self.state.borrow_mut().selected_presentation = Some(id);
+            self.state.borrow_mut().org.selected_presentation = Some(id);
         }
         let wire = self
             .hit_wire(document, start, origin, scale)
@@ -787,7 +787,7 @@ impl View {
                     .map(|pin| (node, pin))
             });
         if let Some(wire) = wire {
-            self.state.borrow_mut().selected_wire = Some(wire);
+            self.state.borrow_mut().selection.selected_wire = Some(wire);
         }
         let flow_pin = self
             .hit_pin(document, start, origin, scale)
@@ -799,7 +799,7 @@ impl View {
         self.state.borrow_mut().context_flow_pin = flow_pin;
         if self.open_organization_menu(start) {
             ctx.request_layout();
-            ctx.request_focus_for(self.organization_menu.id());
+            ctx.request_focus_for(self.org.organization_menu.id());
             ctx.stop_propagation();
             return true;
         }
@@ -811,43 +811,43 @@ impl View {
             return;
         }
         let state = self.state.borrow();
-        let scope_changed = self.presented_group_scope != state.group_scope;
+        let scope_changed = self.org.presented_group_scope != state.org.group_scope;
         if scope_changed {
-            self.presented_group_scope = state.group_scope;
-            self.fitted.set(None);
-            self.pan = Vec2::ZERO;
-            self.zoom = 1.;
-            self.hovered_node = None;
-            self.hovered_value = None;
-            self.hovered_flow_add = None;
-            self.hovered_pin = None;
-            self.hovered_wire = None;
-            self.pin_hover = Default::default();
-            self.gesture = None;
-            self.deferred_drag = None;
-            self.queued_drags.clear();
-            self.marquee = None;
-            *self.wire_hit_cache.get_mut() = Default::default();
-            self.last_organization_click = None;
+            self.org.presented_group_scope = state.org.group_scope;
+            self.camera.fitted.set(None);
+            self.camera.pan = Vec2::ZERO;
+            self.camera.zoom = 1.;
+            self.hover.hovered_node = None;
+            self.hover.hovered_value = None;
+            self.hover.hovered_flow_add = None;
+            self.hover.hovered_pin = None;
+            self.hover.hovered_wire = None;
+            self.hover.pin_hover = Default::default();
+            self.interaction.gesture = None;
+            self.interaction.deferred_drag = None;
+            self.interaction.queued_drags.clear();
+            self.interaction.marquee = None;
+            *self.render_caches.wire_hit_cache.get_mut() = Default::default();
+            self.org.last_organization_click = None;
         }
         let view_key = state
-            .context
+            .author.context
             .map(BlueprintEditContext::view_key)
-            .or(state.graph_owner);
-        if self.organization_controls.view_key != view_key
-            || (scope_changed && state.read_only && state.context.is_none())
+            .or(state.author.graph_owner);
+        if self.org.organization_controls.view_key != view_key
+            || (scope_changed && state.read_only && state.author.context.is_none())
         {
-            self.organization_controls =
-                OrganizationControls::new(state.context, &self.event_once_theme);
+            self.org.organization_controls =
+                OrganizationControls::new(state.author.context, &self.inline_editor.event_once_theme);
         }
-        self.organization_controls.context = state.context;
-        self.organization_controls.view_key = view_key;
-        if self.presented_layout_generation != state.organization_layout_generation {
-            self.presented_layout_generation = state.organization_layout_generation;
-            self.fitted.set(None);
+        self.org.organization_controls.context = state.author.context;
+        self.org.organization_controls.view_key = view_key;
+        if self.org.presented_layout_generation != state.org.organization_layout_generation {
+            self.org.presented_layout_generation = state.org.organization_layout_generation;
+            self.camera.fitted.set(None);
         }
-        self.organization_controls.sync(&state);
-        self.organization_controls.arrange(self.bounds);
+        self.org.organization_controls.sync(&state);
+        self.org.organization_controls.arrange(self.bounds);
         drop(state);
         self.sync_organization_properties_controls();
     }
@@ -856,45 +856,45 @@ impl View {
             return;
         }
         let mut state = self.state.borrow_mut();
-        let geometry = state.geometry.filter(|geometry| {
+        let geometry = state.viewport.geometry.filter(|geometry| {
             geometry.widget == self.id
-                && Some(geometry.context) == self.organization_controls.context
+                && Some(geometry.context) == self.org.organization_controls.context
         });
-        let frozen_group = state.read_only && state.context.is_none() && state.group_scope.is_some();
-        let visible = self.organization_controls.visible && (geometry.is_some() || frozen_group);
-        state.organization_controls = visible.then(|| {
+        let frozen_group = state.read_only && state.author.context.is_none() && state.org.group_scope.is_some();
+        let visible = self.org.organization_controls.visible && (geometry.is_some() || frozen_group);
+        state.org.organization_controls = visible.then(|| {
             let mut ids = std::collections::BTreeMap::new();
             let mut add = |key| {
-                if let Some(id) = self.organization_controls.template.id(key) {
+                if let Some(id) = self.org.organization_controls.template.id(key) {
                     ids.insert(key, id);
                 }
             };
-            if geometry.is_some() && state.organization_layout.is_some() {
+            if geometry.is_some() && state.org.organization_layout.is_some() {
                 add("org-layout-confirm");
                 add("org-layout-cancel");
             }
-            if state.group_scope.is_some() {
+            if state.org.group_scope.is_some() {
                 add("org-back");
             }
             OrganizationControlLease {
-                scope: state.group_scope,
+                scope: state.org.group_scope,
                 geometry,
-                layout_generation: state.organization_layout_generation,
+                layout_generation: state.org.organization_layout_generation,
                 ids,
             }
         });
     }
     pub(super) fn organization_menu_valid(&self) -> bool {
         let state = self.state.borrow();
-        state.organization_menu.as_ref().is_some_and(|lease| {
-            state.context == Some(lease.context)
-                && state.group_scope == lease.scope
-                && state.geometry == Some(lease.geometry)
+        state.org.organization_menu.as_ref().is_some_and(|lease| {
+            state.author.context == Some(lease.context)
+                && state.org.group_scope == lease.scope
+                && state.viewport.geometry == Some(lease.geometry)
                 && !state.busy
         })
     }
     fn organization_menu_items(state: &State) -> Vec<(eui::MenuItem, OrganizationIntent)> {
-        let Some(document) = state.document.as_ref() else {
+        let Some(document) = state.author.document.as_ref() else {
             return vec![];
         };
         let mut items = vec![];
@@ -943,11 +943,11 @@ impl View {
                 },
             );
         }
-        if let Some(id) = state.group_scope
+        if let Some(id) = state.org.group_scope
             && let Some(group) = document.presentation.groups.get(&id)
         {
             for node in document.nodes.iter().filter(|node| {
-                group.members.contains(&node.id) && state.selected_nodes.contains(&node.id)
+                group.members.contains(&node.id) && state.selection.selected_nodes.contains(&node.id)
             }) {
                 for index in 0..node.pin_count() {
                     let (Some(pin), Some(identity)) = (node.pin(index), node.pin_id(index)) else {
@@ -985,7 +985,7 @@ impl View {
             }
         }
         for (label, nodes) in [
-            ("预览整理选区", state.selected_nodes.clone()),
+            ("预览整理选区", state.selection.selected_nodes.clone()),
             ("预览整理整个图", vec![]),
         ] {
             add(
@@ -1008,9 +1008,9 @@ impl View {
         ] {
             add(
                 label,
-                writable && state.selected_nodes.len() >= 2,
+                writable && state.selection.selected_nodes.len() >= 2,
                 OrganizationIntent::Edit(OrganizationOperation::Align {
-                    nodes: state.selected_nodes.clone(),
+                    nodes: state.selection.selected_nodes.clone(),
                     alignment,
                 }),
             );
@@ -1021,18 +1021,18 @@ impl View {
         ] {
             add(
                 label,
-                writable && state.selected_nodes.len() >= 3,
+                writable && state.selection.selected_nodes.len() >= 3,
                 OrganizationIntent::Edit(OrganizationOperation::Distribute {
-                    nodes: state.selected_nodes.clone(),
+                    nodes: state.selection.selected_nodes.clone(),
                     axis,
                 }),
             );
         }
         let extraction = projection::extraction_nodes(
             document,
-            state.group_scope,
-            &state.selected_nodes,
-            state.selected_presentation,
+            state.org.group_scope,
+            &state.selection.selected_nodes,
+            state.org.selected_presentation,
         );
         for (label, task, pure) in [
             ("抽取纯函数", false, true),
@@ -1050,7 +1050,7 @@ impl View {
                 },
             );
         }
-        if let Some((position, size)) = selection_bounds(document, &state.selected_nodes) {
+        if let Some((position, size)) = selection_bounds(document, &state.selection.selected_nodes) {
             add(
                 "为选区添加注释",
                 writable,
@@ -1061,7 +1061,7 @@ impl View {
                         position,
                         size,
                         color: [0.22, 0.43, 0.58, 0.18],
-                        members: state.selected_nodes.clone(),
+                        members: state.selection.selected_nodes.clone(),
                     },
                 }),
             );
@@ -1072,8 +1072,8 @@ impl View {
                     group: CollapsedGroup {
                         id: new_presentation_id(),
                         title: "区块".into(),
-                        members: state.selected_nodes.clone(),
-                        parent: state.group_scope,
+                        members: state.selection.selected_nodes.clone(),
+                        parent: state.org.group_scope,
                         position,
                         size: [240., 110.],
                     },
@@ -1081,11 +1081,11 @@ impl View {
             );
         }
         if let Some(id) = state
-            .selected_presentation
-            .or(state.group_scope)
+            .org.selected_presentation
+            .or(state.org.group_scope)
             .filter(|id| document.presentation.groups.contains_key(id))
         {
-            if Some(id) != state.group_scope {
+            if Some(id) != state.org.group_scope {
                 add("进入区块", true, OrganizationIntent::Enter(id));
             }
             add("区块属性", writable, OrganizationIntent::Properties(id));
@@ -1096,7 +1096,7 @@ impl View {
             );
         }
         if let Some(id) = state
-            .selected_presentation
+            .org.selected_presentation
             .filter(|id| document.presentation.comments.contains_key(id))
         {
             add("注释属性", writable, OrganizationIntent::Properties(id));
@@ -1106,7 +1106,7 @@ impl View {
                 OrganizationIntent::Edit(OrganizationOperation::RemoveComment { id }),
             );
         }
-        if let Some(edge) = selected_edge(document, state.selected_wire)
+        if let Some(edge) = selected_edge(document, state.selection.selected_wire)
             && let Some(connection) = projection::connection_data(document, edge)
         {
             let existing = projection::route_for_edge(document, edge);
@@ -1125,17 +1125,17 @@ impl View {
                 );
             }
         }
-        if state.group_scope.is_some() {
+        if state.org.group_scope.is_some() {
             add("返回上层", true, OrganizationIntent::Leave);
         }
         items
     }
     pub(super) fn add_organization_to_node_menu(&mut self) {
         let mut state = self.state.borrow_mut();
-        let Some(geometry) = state.geometry.filter(|geometry| {
+        let Some(geometry) = state.viewport.geometry.filter(|geometry| {
             geometry.widget == self.id
                 && geometry.bounds == self.bounds
-                && state.context == Some(geometry.context)
+                && state.author.context == Some(geometry.context)
                 && !state.busy
         }) else {
             return;
@@ -1150,12 +1150,12 @@ impl View {
         if menu_items.is_empty() {
             return;
         }
-        let menu = self.event_once_menu.id();
-        self.event_once_menu
+        let menu = self.inline_editor.event_once_menu.id();
+        self.inline_editor.event_once_menu
             .add_item(eui::MenuItem::new("图组织").with_children(menu_items));
-        state.organization_menu = Some(OrganizationMenuLease {
+        state.org.organization_menu = Some(OrganizationMenuLease {
             context: geometry.context,
-            scope: state.group_scope,
+            scope: state.org.group_scope,
             geometry,
             menu,
             items,
@@ -1164,36 +1164,36 @@ impl View {
 
     pub(super) fn open_organization_menu(&mut self, position: Vec2) -> bool {
         let state = self.state.borrow();
-        let Some(geometry) = state.geometry.filter(|g| g.widget == self.id) else {
+        let Some(geometry) = state.viewport.geometry.filter(|g| g.widget == self.id) else {
             return false;
         };
         if state.busy
-            || self.gesture.is_some()
-            || self.drag.is_some()
-            || self.marquee.is_some()
-            || self.field.is_some()
+            || self.interaction.gesture.is_some()
+            || self.interaction.drag.is_some()
+            || self.interaction.marquee.is_some()
+            || self.inline_editor.field.is_some()
         {
             return false;
         }
-        self.organization_menu = eui::ContextMenu::themed();
-        self.organization_menu.apply_theme(&self.event_once_theme);
+        self.org.organization_menu = eui::ContextMenu::themed();
+        self.org.organization_menu.apply_theme(&self.inline_editor.event_once_theme);
         let items = Self::organization_menu_items(&state)
             .into_iter()
-            .map(|(item, intent)| (self.organization_menu.add_item(item), intent))
+            .map(|(item, intent)| (self.org.organization_menu.add_item(item), intent))
             .collect();
-        if !self.organization_menu.open_at(position, self.bounds) {
+        if !self.org.organization_menu.open_at(position, self.bounds) {
             drop(state);
-            self.state.borrow_mut().organization_menu = None;
+            self.state.borrow_mut().org.organization_menu = None;
             self.dirty = true;
             return false;
         }
-        let scope = state.group_scope;
+        let scope = state.org.group_scope;
         drop(state);
-        self.state.borrow_mut().organization_menu = Some(OrganizationMenuLease {
+        self.state.borrow_mut().org.organization_menu = Some(OrganizationMenuLease {
             context: geometry.context,
             scope,
             geometry,
-            menu: self.organization_menu.id(),
+            menu: self.org.organization_menu.id(),
             items,
         });
         self.dirty = true;
@@ -1207,7 +1207,7 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> Option<(PresentationId, Option<projection::CommentResizeEdges>)> {
-        let scope = self.state.borrow().group_scope;
+        let scope = self.state.borrow().org.group_scope;
         document
             .presentation
             .comments
@@ -1235,18 +1235,18 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        if self.state.borrow().disconnect_cursor.is_some() {
+        if self.state.borrow().viewport.disconnect_cursor.is_some() {
             ctx.set_cursor_icon(eui::CursorIcon::Hidden);
             return;
         }
         let can_edit = {
             let state = self.state.borrow();
-            state.organization_layout.is_none()
-                && !state.organization_point_draft
-                && state.organization_properties.is_none()
-                && state.context.is_some_and(|context| self.editable(context))
+            state.org.organization_layout.is_none()
+                && !state.org.organization_point_draft
+                && state.org.organization_properties.is_none()
+                && state.author.context.is_some_and(|context| self.editable(context))
         };
-        let scope = self.state.borrow().group_scope;
+        let scope = self.state.borrow().org.group_scope;
         let foreground = self.hit_pin(document, point, origin, scale).is_some()
             || document.nodes.iter().any(|node| {
                 projection::node_visible(document, scope, node.id)
@@ -1289,7 +1289,7 @@ impl View {
             return false;
         }
         let (origin, scale) = self.transform(document);
-        let scope = self.state.borrow().group_scope;
+        let scope = self.state.borrow().org.group_scope;
         // 边界 socket 是真实 Pin 的别名，沿用普通连线意图处理。
         if self
             .hit_pin(document, pointer.position, origin, scale)
@@ -1321,19 +1321,19 @@ impl View {
         if let Some(id) = group {
             let hit = OrganizationHit::Group(id);
             let double = self
-                .last_organization_click
+                .org.last_organization_click
                 .is_some_and(|(last, at, point)| {
                     last == hit
                         && at.elapsed().as_millis() <= 450
                         && point.distance(pointer.position) <= 8.
                 });
-            self.last_organization_click = Some((hit, Instant::now(), pointer.position));
+            self.org.last_organization_click = Some((hit, Instant::now(), pointer.position));
             let mut state = self.state.borrow_mut();
-            if let Some(context) = state.context {
+            if let Some(context) = state.author.context {
                 if double {
                     state.apply_organization_intent(context, OrganizationIntent::Enter(id));
                 } else {
-                    state.selected_presentation = Some(id);
+                    state.org.selected_presentation = Some(id);
                     state.select_target(None, editor_input::SelectionIntent::Replace);
                     state.epoch = state.epoch.wrapping_add(1);
                 }
@@ -1343,7 +1343,7 @@ impl View {
                 self.begin_group_region(id, pointer.position, document);
             }
             if self
-                .organization_region_draft
+                .org.organization_region_draft
                 .as_ref()
                 .is_some_and(|draft| !draft.submitted)
             {
@@ -1369,7 +1369,7 @@ impl View {
             && let Some((id, edges)) =
                 self.comment_chrome_hit(document, pointer.position, origin, scale)
         {
-            self.last_organization_click = None;
+            self.org.last_organization_click = None;
             let comment = document
                 .presentation
                 .comments
@@ -1377,7 +1377,7 @@ impl View {
                 .expect("comment hit belongs to this document");
             let mut state = self.state.borrow_mut();
             state.select_target(None, editor_input::SelectionIntent::Replace);
-            state.selected_presentation = Some(id);
+            state.org.selected_presentation = Some(id);
             state.epoch = state.epoch.wrapping_add(1);
             drop(state);
             if let Some(edges) = edges {
@@ -1386,7 +1386,7 @@ impl View {
                 self.begin_comment_region(comment, pointer.position, document);
             }
             if self
-                .organization_region_draft
+                .org.organization_region_draft
                 .as_ref()
                 .is_some_and(|draft| !draft.submitted)
             {
@@ -1404,15 +1404,15 @@ impl View {
         {
             let hit = OrganizationHit::Wire(node, pin);
             let double = self
-                .last_organization_click
+                .org.last_organization_click
                 .is_some_and(|(last, at, point)| {
                     last == hit
                         && at.elapsed().as_millis() <= 450
                         && point.distance(pointer.position) <= 8.
                 });
-            self.last_organization_click = Some((hit, Instant::now(), pointer.position));
+            self.org.last_organization_click = Some((hit, Instant::now(), pointer.position));
             if double {
-                let context = self.state.borrow().context;
+                let context = self.state.borrow().author.context;
                 if let Some(context) = context
                     && let Some(edge) = document
                         .connections
@@ -1453,8 +1453,8 @@ impl View {
                 return true;
             }
         } else {
-            self.last_organization_click = None;
-            self.state.borrow_mut().selected_presentation = None;
+            self.org.last_organization_click = None;
+            self.state.borrow_mut().org.selected_presentation = None;
         }
         false
     }
@@ -1467,7 +1467,7 @@ impl View {
     ) {
         let state = self.state.borrow();
         for original in document.presentation.comments.values() {
-            if !projection::comment_visible(document, state.group_scope, original) {
+            if !projection::comment_visible(document, state.org.group_scope, original) {
                 continue;
             }
             let comment = self.organization_comment_preview(original);
@@ -1481,7 +1481,7 @@ impl View {
             let c = comment
                 .color
                 .map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
-            let selected = state.selected_presentation == Some(comment.id);
+            let selected = state.org.selected_presentation == Some(comment.id);
             let header_alpha = c[3].saturating_add(45);
             let luminance =
                 (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.;
@@ -1592,7 +1592,7 @@ impl View {
             .presentation
             .groups
             .values()
-            .filter(|g| g.parent == state.group_scope)
+            .filter(|g| g.parent == state.org.group_scope)
         {
             let preview = self.organization_group_preview(group);
             let group = &preview;
@@ -1605,7 +1605,7 @@ impl View {
                 7. * scale,
                 Some(Color32::from_rgb(37, 52, 64)),
                 Some(stroke(
-                    if state.selected_presentation == Some(group.id) {
+                    if state.org.selected_presentation == Some(group.id) {
                         Color32::white()
                     } else {
                         Color32::from_rgb(102, 164, 184)
@@ -1668,7 +1668,7 @@ impl View {
                 }
             }
         }
-        if let Some(id) = state.group_scope {
+        if let Some(id) = state.org.group_scope {
             if let Some(group) = document.presentation.groups.get(&id) {
                 for output in [false, true] {
                     let rect = projection::interface_rect(document, group, output, origin, scale);

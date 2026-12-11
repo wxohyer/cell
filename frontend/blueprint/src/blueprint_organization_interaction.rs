@@ -44,19 +44,19 @@ impl State {
         context: BlueprintEditContext,
         mut operation: OrganizationOperation,
     ) -> bool {
-        if self.context != Some(context)
+        if self.author.context != Some(context)
             || self.busy
-            || self.organization_region_active
-            || self.organization_point_draft
-            || self.organization_properties.is_some()
+            || self.org.organization_region_active
+            || self.org.organization_point_draft
+            || self.org.organization_properties.is_some()
         {
             return false;
         }
-        let Some(document) = &self.document else {
+        let Some(document) = &self.author.document else {
             return false;
         };
         if let OrganizationOperation::AutoArrange { nodes, .. } = &mut operation
-            && let Some(scope) = self.group_scope
+            && let Some(scope) = self.org.group_scope
         {
             let Some(members) = projection::group_members(document, scope) else {
                 return false;
@@ -76,9 +76,9 @@ impl State {
             });
         match result {
             Ok(presentation) => {
-                self.organization_layout = Some(OrganizationLayoutDraft {
+                self.org.organization_layout = Some(OrganizationLayoutDraft {
                     context,
-                    scope: self.group_scope,
+                    scope: self.org.group_scope,
                     operation,
                     basis: document.clone(),
                     positions: presentation
@@ -92,8 +92,8 @@ impl State {
                         .map(|(id, g)| (id, g.position))
                         .collect(),
                 });
-                self.organization_layout_generation =
-                    self.organization_layout_generation.wrapping_add(1);
+                self.org.organization_layout_generation =
+                    self.org.organization_layout_generation.wrapping_add(1);
                 self.epoch = self.epoch.wrapping_add(1);
                 true
             }
@@ -104,21 +104,21 @@ impl State {
         }
     }
     pub(crate) fn cancel_layout_preview(&mut self) {
-        if self.organization_layout.take().is_none() {
+        if self.org.organization_layout.take().is_none() {
             return;
         }
-        self.organization_layout_generation = self.organization_layout_generation.wrapping_add(1);
+        self.org.organization_layout_generation = self.org.organization_layout_generation.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
     }
     pub(crate) fn confirm_layout_preview(&mut self) -> bool {
-        let Some(preview) = self.organization_layout.take() else {
+        let Some(preview) = self.org.organization_layout.take() else {
             return false;
         };
         if !self.queue_organization(preview.context, preview.operation.clone()) {
-            self.organization_layout = Some(preview);
+            self.org.organization_layout = Some(preview);
             return false;
         }
-        self.organization_layout_generation = self.organization_layout_generation.wrapping_add(1);
+        self.org.organization_layout_generation = self.org.organization_layout_generation.wrapping_add(1);
         true
     }
     pub(crate) fn refresh_layout_basis(
@@ -126,16 +126,16 @@ impl State {
         context: BlueprintEditContext,
         document: &Arc<BlueprintEditor>,
     ) {
-        let keep = self.organization_layout.as_ref().is_some_and(|draft| {
+        let keep = self.org.organization_layout.as_ref().is_some_and(|draft| {
             draft.context == context
-                && draft.scope == self.group_scope
+                && draft.scope == self.org.group_scope
                 && crate::organization_view::same_geometry(&draft.basis, document)
         });
         if keep {
-            let draft = self.organization_layout.as_mut().unwrap();
+            let draft = self.org.organization_layout.as_mut().unwrap();
             draft.context = context;
             draft.basis = document.clone();
-        } else if self.organization_layout.is_some() {
+        } else if self.org.organization_layout.is_some() {
             self.cancel_layout_preview();
         }
     }
@@ -166,21 +166,21 @@ impl BlueprintViews {
 impl View {
     #[cfg(test)]
     pub(crate) fn organization_region_geometry_for_test(&self) -> Option<CanvasGeometry> {
-        self.organization_region_draft
+        self.org.organization_region_draft
             .as_ref()
             .map(|draft| draft.geometry)
     }
     pub(crate) fn organization_node_position(&self, node: NodeId) -> Option<Vec2> {
-        if let Some(draft) = &self.organization_region_draft
+        if let Some(draft) = &self.org.organization_region_draft
             && let Some(position) = draft.members.get(&node)
         {
             return Some(*position + draft.delta);
         }
         let state = self.state.borrow();
         state
-            .organization_layout
+            .org.organization_layout
             .as_ref()
-            .filter(|draft| state.context == Some(draft.context))
+            .filter(|draft| state.author.context == Some(draft.context))
             .and_then(|draft| draft.positions.get(&node))
             .copied()
     }
@@ -188,7 +188,7 @@ impl View {
         &self,
         _document: &BlueprintEditor,
     ) -> BTreeMap<PresentationId, [f32; 2]> {
-        if let Some(draft) = &self.organization_region_draft {
+        if let Some(draft) = &self.org.organization_region_draft {
             if let Some(groups) = &draft.final_groups {
                 return groups.clone();
             }
@@ -205,12 +205,12 @@ impl View {
         }
         self.state
             .borrow()
-            .organization_layout
+            .org.organization_layout
             .as_ref()
             .map_or_else(Default::default, |draft| draft.groups.clone())
     }
     pub(crate) fn presented_comment(&self, comment: &CommentBox) -> [f32; 2] {
-        if let Some(draft) = &self.organization_region_draft
+        if let Some(draft) = &self.org.organization_region_draft
             && matches!(draft.target, RegionTarget::Comment(id) if id == comment.id)
         {
             return draft.final_target.unwrap_or_else(|| {
@@ -229,7 +229,7 @@ impl View {
         comment.position
     }
     pub(crate) fn presented_comment_size(&self, comment: &CommentBox) -> Option<[f32; 2]> {
-        let draft = self.organization_region_draft.as_ref()?;
+        let draft = self.org.organization_region_draft.as_ref()?;
         if !matches!(draft.target, RegionTarget::Comment(id) if id == comment.id) {
             return None;
         }
@@ -242,37 +242,37 @@ impl View {
     }
     pub(crate) fn cancel_organization_region(&mut self, including_submitted: bool) {
         if self
-            .organization_region_draft
+            .org.organization_region_draft
             .as_ref()
             .is_some_and(|draft| including_submitted || !draft.submitted)
         {
-            self.organization_region_draft = None;
-            self.state.borrow_mut().organization_region_active = false;
-            self.release_pointer_pending = true;
+            self.org.organization_region_draft = None;
+            self.state.borrow_mut().org.organization_region_active = false;
+            self.interaction.release_pointer_pending = true;
             self.dirty = true;
         }
     }
     pub(crate) fn retire_stale_organization_region(&mut self) {
         let stale = self
-            .organization_region_draft
+            .org.organization_region_draft
             .as_mut()
             .is_some_and(|draft| {
                 let state = self.state.borrow();
                 if !draft.submitted {
-                    return state.context != Some(draft.context)
-                        || state.geometry != Some(draft.geometry)
+                    return state.author.context != Some(draft.context)
+                        || state.viewport.geometry != Some(draft.geometry)
                         || state.busy
                         || state.read_only;
                 }
                 if state.read_only
-                    || state.rejected_generation != draft.rejected_generation
+                    || state.author.rejected_generation != draft.rejected_generation
                     || state
-                        .context
+                        .author.context
                         .is_some_and(|ctx| !ctx.same_graph(draft.context))
                 {
                     return true;
                 }
-                if let Some((action, accepted)) = &state.pointer_submission_ack
+                if let Some((action, accepted)) = &state.author.pointer_submission_ack
                     && draft.action.as_ref().is_some_and(|queued| {
                         queued.context == action.context && queued.kind == action.kind
                     })
@@ -284,11 +284,11 @@ impl View {
                 }
                 // 排队不等于 Session 已接受；取消的队列项不可能产生交付。
                 if !draft.accepted
-                    && state.cleared_edits_generation != draft.cleared_edits_generation
+                    && state.author.cleared_edits_generation != draft.cleared_edits_generation
                 {
                     return true;
                 }
-                let Some(document) = state.document.as_ref() else {
+                let Some(document) = state.author.document.as_ref() else {
                     return true;
                 };
                 let target = match draft.target {
@@ -304,7 +304,7 @@ impl View {
                 };
                 // 无关修订不能退役仍在等待结果的位置预览。
                 state
-                    .author_context
+                    .author.author_context
                     .is_some_and(|ctx| ctx != draft.context && ctx.same_graph(draft.context))
                     && Some(target) == draft.final_target
                     && draft.final_size.is_none_or(|size| match draft.target {
@@ -344,7 +344,7 @@ impl View {
         let context = self
             .state
             .borrow()
-            .context
+            .author.context
             .filter(|context| self.editable(*context));
         let Some(context) = context else {
             return;
@@ -375,10 +375,10 @@ impl View {
             .filter_map(|id| document.node(*id).map(|node| (*id, node.position)))
             .collect();
         let state = self.state.borrow();
-        let rejected_generation = state.rejected_generation;
-        let cleared_edits_generation = state.cleared_edits_generation;
+        let rejected_generation = state.author.rejected_generation;
+        let cleared_edits_generation = state.author.cleared_edits_generation;
         drop(state);
-        self.organization_region_draft = Some(OrganizationRegionDraft {
+        self.org.organization_region_draft = Some(OrganizationRegionDraft {
             target,
             context,
             geometry,
@@ -397,8 +397,8 @@ impl View {
             submitted: false,
             rejected_generation,
         });
-        self.state.borrow_mut().organization_region_active = true;
-        self.organization_secondary_start = None;
+        self.state.borrow_mut().org.organization_region_active = true;
+        self.org.organization_secondary_start = None;
         self.clear_hover();
     }
     pub(crate) fn begin_group_region(
@@ -432,7 +432,7 @@ impl View {
         document: &BlueprintEditor,
     ) {
         self.begin_region(RegionTarget::Comment(comment.id), &[], point, document);
-        if let Some(draft) = self.organization_region_draft.as_mut().filter(|draft| {
+        if let Some(draft) = self.org.organization_region_draft.as_mut().filter(|draft| {
             !draft.submitted
                 && matches!(draft.target, RegionTarget::Comment(id) if id == comment.id)
         }) {
@@ -446,7 +446,7 @@ impl View {
         document: &Arc<BlueprintEditor>,
     ) -> bool {
         if self
-            .organization_region_draft
+            .org.organization_region_draft
             .as_ref()
             .is_some_and(|draft| !draft.submitted)
         {
@@ -459,7 +459,7 @@ impl View {
             }
             match pointer.phase {
                 editor_input::PointerPhase::Update => {
-                    let draft = self.organization_region_draft.as_mut().unwrap();
+                    let draft = self.org.organization_region_draft.as_mut().unwrap();
                     if pointer.position.x.is_finite() && pointer.position.y.is_finite() {
                         draft.delta = (pointer.position - draft.down) / draft.geometry.scale;
                         self.dirty = true;
@@ -475,12 +475,12 @@ impl View {
                     return true;
                 }
                 editor_input::PointerPhase::End => {
-                    let mut draft = self.organization_region_draft.take().unwrap();
+                    let mut draft = self.org.organization_region_draft.take().unwrap();
                     draft.delta = (pointer.position - draft.down) / draft.geometry.scale;
                     let mut state = self.state.borrow_mut();
-                    state.organization_region_active = false;
+                    state.org.organization_region_active = false;
                     if pointer.position.distance(draft.down) >= 4.
-                        && state.context == Some(draft.context)
+                        && state.author.context == Some(draft.context)
                         && !state.read_only
                         && !state.busy
                         && draft.delta.x.is_finite()
@@ -592,7 +592,7 @@ impl View {
                             };
                         if queued {
                             // 重试可能具有相同上下文和参数；旧确认回执不能决定本次新手势。
-                            state.pointer_submission_ack = None;
+                            state.author.pointer_submission_ack = None;
                             draft.submitted = true;
                             draft.action = Some(action);
                         }
@@ -600,7 +600,7 @@ impl View {
                     }
                     drop(state);
                     if draft.submitted {
-                        self.organization_region_draft = Some(draft);
+                        self.org.organization_region_draft = Some(draft);
                     }
                     self.dirty = true;
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
@@ -620,7 +620,7 @@ impl View {
                 _ => return true,
             }
         }
-        if self.state.borrow().organization_layout.is_some()
+        if self.state.borrow().org.organization_layout.is_some()
             && pointer.phase == editor_input::PointerPhase::Begin
         {
             ctx.stop_propagation();

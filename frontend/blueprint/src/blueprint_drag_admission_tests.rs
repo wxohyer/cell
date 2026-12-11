@@ -90,17 +90,17 @@ fn drag_admission_receipt_before_down_does_not_require_a_paint_frame() {
                 if !all_in_one_frame {
                     frame(&mut runtime, &mut input);
                     assert!(
-                        view(&runtime).gesture.is_some(),
+                        view(&runtime).interaction.gesture.is_some(),
                         "receipt-before-down lost the captured node drag"
                     );
                 }
                 input.pointer_moved(start + Vec2::new(64., 32.));
                 frame(&mut runtime, &mut input);
                 assert!(
-                    view(&runtime).gesture.is_some(),
+                    view(&runtime).interaction.gesture.is_some(),
                     "receipt-before-down lost the captured node drag"
                 );
-                assert_eq!(views.state.borrow().selected, Some(node));
+                assert_eq!(views.state.borrow().selection.selected, Some(node));
                 assert_eq!(
                     view(&runtime).node_position(graph.node(node).unwrap()),
                     original + Vec2::new(64., 32.) / g.scale
@@ -141,7 +141,7 @@ fn drag_admission_same_revision_reread_does_not_cancel_a_live_drag() {
     input.pointer_moved(start + Vec2::new(64., 32.));
     frame(&mut runtime, &mut input);
     assert!(
-        view(&runtime).gesture.is_some(),
+        view(&runtime).interaction.gesture.is_some(),
         "same-author reread discarded an unchanged screen-space camera"
     );
     input.primary_released();
@@ -170,7 +170,7 @@ fn drag_admission_real_revision_change_still_cancels_existing_draft() {
     input.primary_released();
     frame(&mut runtime, &mut input);
     assert!(views.take_edit_actions().is_empty());
-    assert!(view(&runtime).gesture.is_none());
+    assert!(view(&runtime).interaction.gesture.is_none());
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
         assert!(view(&runtime).capture_gesture_geometry(next).is_none());
         assert!(views.take_edit_actions().is_empty());
         if changed_owner {
-            assert!(views.state.borrow().painted_canvas.is_none());
+            assert!(views.state.borrow().viewport.painted_canvas.is_none());
         }
         let mut input = UiInputCollector::default();
         input.pointer_moved(start);
@@ -208,7 +208,7 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
         if changed_owner {
             // UiRuntime 在分派内容输入前准备脏 CPU 绘制；新所属来源已呈现，允许接入一次拖动。
             assert_eq!(
-                views.state.borrow().painted_canvas.unwrap().context,
+                views.state.borrow().viewport.painted_canvas.unwrap().context,
                 Some(next)
             );
             assert!(matches!(edits.as_slice(), [BlueprintEditAction {
@@ -221,7 +221,7 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
             // 绘制不能代替尚未交付的作者修订。
             assert!(edits.is_empty());
         }
-        assert!(view(&runtime).gesture.is_none());
+        assert!(view(&runtime).interaction.gesture.is_none());
     }
 }
 

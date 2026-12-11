@@ -150,26 +150,26 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        if self.deferred_drag.is_some() || self.field.is_some() || self.queued_drags.len() >= 32 {
+        if self.interaction.deferred_drag.is_some() || self.inline_editor.field.is_some() || self.interaction.queued_drags.len() >= 32 {
             return;
         }
         let state = self.state.borrow();
         if state.read_only
             || !(state.busy
-                || state.pending_move.is_some()
-                || state.pending_field.is_some()
-                || state.pending_wire.is_some()
-                || !self.queued_drags.is_empty())
+                || state.pending.pending_move.is_some()
+                || state.pending.pending_field.is_some()
+                || state.pending.pending_wire.is_some()
+                || !self.interaction.queued_drags.is_empty())
         {
             return;
         }
-        let Some(source) = state.author_context.or(state.context) else {
+        let Some(source) = state.author.author_context.or(state.author.context) else {
             return;
         };
-        let Some(painted) = state.painted_canvas else {
+        let Some(painted) = state.viewport.painted_canvas else {
             return;
         };
-        if state.context.is_some_and(|c| !same_owner(c, source))
+        if state.author.context.is_some_and(|c| !same_owner(c, source))
             || !painted.context.is_some_and(|c| same_owner(c, source))
             || painted.bounds != self.bounds
             || painted.widget != self.id
@@ -184,11 +184,11 @@ impl View {
         // 包含已释放的本地意图，但不改变作者图。
         expected.position = self.node_position(node);
         let others = state
-            .document
+            .author.document
             .as_ref()
             .map(|d| self.drag_others(node.id, d))
             .unwrap_or_default();
-        self.deferred_drag = Some(DeferredNodeDrag {
+        self.interaction.deferred_drag = Some(DeferredNodeDrag {
             expected,
             others,
             source,
@@ -199,25 +199,25 @@ impl View {
             origin,
             scale,
             bounds: self.bounds,
-            rejected_generation: state.rejected_generation,
+            rejected_generation: state.author.rejected_generation,
             released: false,
             dragging: false,
         });
-        self.last_value_click = None;
+        self.inline_editor.last_value_click = None;
         self.dirty = true;
     }
 
     pub(super) fn cancel_pointer_intents(&mut self, include_released: bool) {
-        if self.marquee.take().is_some() {
-            self.release_pointer_pending = true;
+        if self.interaction.marquee.take().is_some() {
+            self.interaction.release_pointer_pending = true;
             self.dirty = true;
         }
-        if include_released && !self.queued_drags.is_empty() {
+        if include_released && !self.interaction.queued_drags.is_empty() {
             let mut s = self.state.borrow_mut();
             // 进入 UI 分派队列不等于 ProjectSession 已接受；只取消匹配的未接受动作，已接受写入仍须完成。
-            if s.pending_move.as_ref().is_some_and(|pending| {
+            if s.pending.pending_move.as_ref().is_some_and(|pending| {
                 !pending.accepted
-                    && self.queued_drags.iter().any(|d| {
+                    && self.interaction.queued_drags.iter().any(|d| {
                         d.dispatched == Some(pending.context)
                             && pending.matches(&BlueprintEditAction {
                                 context: pending.context,
@@ -227,24 +227,24 @@ impl View {
             }) {
                 s.cancel_unsubmitted_move();
             }
-            self.queued_drags.clear();
+            self.interaction.queued_drags.clear();
             self.dirty = true;
             s.epoch = s.epoch.wrapping_add(1);
         }
         if self
-            .deferred_drag
+            .interaction.deferred_drag
             .as_ref()
             .is_some_and(|d| include_released || !d.released)
         {
-            self.release_pointer_pending |=
-                self.deferred_drag.as_ref().is_some_and(|d| !d.released);
-            self.deferred_drag = None;
+            self.interaction.release_pointer_pending |=
+                self.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released);
+            self.interaction.deferred_drag = None;
             self.dirty = true;
         }
     }
 
     pub(super) fn reconcile_pointer_intents(&mut self) {
-        if self.deferred_drag.is_none()
+        if self.interaction.deferred_drag.is_none()
             && let Some(Gesture::Node {
                 context,
                 node,
@@ -256,12 +256,12 @@ impl View {
                 scale,
                 dragging,
                 ..
-            }) = self.gesture.clone()
+            }) = self.interaction.gesture.clone()
         {
             let s = self.state.borrow();
-            let camera_ok = self.gesture_geometry.is_some_and(|g| {
+            let camera_ok = self.interaction.gesture_geometry.is_some_and(|g| {
                 g.bounds == self.bounds
-                    && s.painted_canvas.is_some_and(|p| {
+                    && s.viewport.painted_canvas.is_some_and(|p| {
                         p.widget == g.widget
                             && p.bounds == g.bounds
                             && p.origin == g.origin
@@ -269,30 +269,30 @@ impl View {
                     })
             });
             let selection_ok = self
-                .gesture_selection
+                .interaction.gesture_selection
                 .as_ref()
-                .is_none_or(|(p, n)| s.selected == *p && s.selected_nodes == *n);
+                .is_none_or(|(p, n)| s.selection.selected == *p && s.selection.selected_nodes == *n);
             let writer_blocked = s.busy
-                || s.pending_move.is_some()
-                || s.pending_field.is_some()
-                || s.pending_wire.is_some();
+                || s.pending.pending_move.is_some()
+                || s.pending.pending_field.is_some()
+                || s.pending.pending_wire.is_some();
             if writer_blocked
                 && !s.read_only
-                && s.context == Some(context)
+                && s.author.context == Some(context)
                 && camera_ok
                 && selection_ok
-                && let Some(mut expected) = s.document.as_ref().and_then(|d| d.node(node)).cloned()
+                && let Some(mut expected) = s.author.document.as_ref().and_then(|d| d.node(node)).cloned()
             {
                 expected.position = start;
                 let others = others
                     .into_iter()
                     .filter_map(|(id, start)| {
-                        let mut node = s.document.as_ref()?.node(id)?.clone();
+                        let mut node = s.author.document.as_ref()?.node(id)?.clone();
                         node.position = start;
                         Some((id, node))
                     })
                     .collect();
-                self.deferred_drag = Some(DeferredNodeDrag {
+                self.interaction.deferred_drag = Some(DeferredNodeDrag {
                     expected,
                     others,
                     source: context,
@@ -303,34 +303,34 @@ impl View {
                     origin,
                     scale,
                     bounds: self.bounds,
-                    rejected_generation: s.rejected_generation,
+                    rejected_generation: s.author.rejected_generation,
                     released: false,
                     dragging,
                 });
-                self.gesture = None;
-                self.gesture_geometry = None;
+                self.interaction.gesture = None;
+                self.interaction.gesture_geometry = None;
                 self.dirty = true;
             }
         }
-        if self.marquee.as_ref().is_some_and(|m| {
+        if self.interaction.marquee.as_ref().is_some_and(|m| {
             let s = self.state.borrow();
-            !s.document
+            !s.author.document
                 .as_ref()
                 .is_some_and(|d| self.transform(d) == (m.origin, m.scale))
                 || self.bounds != m.bounds
                 || !s
-                    .author_context
-                    .or(s.context)
+                    .author.author_context
+                    .or(s.author.context)
                     .is_some_and(|c| same_owner(c, m.source))
         }) {
             self.cancel_pointer_intents(false);
         }
         // 释放后的意图保留到分派器确认；升级到队列与 process_frame 之间启动的读取任务可能清除未接受编辑。
-        let acknowledgement = self.queued_drags.front().and_then(|d| {
+        let acknowledgement = self.interaction.queued_drags.front().and_then(|d| {
             let context = d.dispatched?;
             self.state
                 .borrow()
-                .pointer_submission_ack
+                .author.pointer_submission_ack
                 .as_ref()
                 .and_then(|(action, accepted)| {
                     (action.context == context && d.matches_action(action)).then_some(*accepted)
@@ -341,55 +341,55 @@ impl View {
                 self.reject_pointer_queue("后续拖动提交被明确拒绝");
                 return;
             }
-            self.queued_drags.pop_front();
+            self.interaction.queued_drags.pop_front();
             self.dirty = true;
             let mut s = self.state.borrow_mut();
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if self.deferred_drag.is_none() && self.queued_drags.is_empty() {
+        if self.interaction.deferred_drag.is_none() && self.interaction.queued_drags.is_empty() {
             return;
         }
         let s = self.state.borrow();
-        let owner = s.author_context.or(s.context);
+        let owner = s.author.author_context.or(s.author.context);
         let invalid_owner = self
-            .deferred_drag
+            .interaction.deferred_drag
             .iter()
-            .chain(self.queued_drags.iter())
+            .chain(self.interaction.queued_drags.iter())
             .any(|d| {
                 s.read_only
-                    || !s.document.as_ref().is_some_and(|graph| {
+                    || !s.author.document.as_ref().is_some_and(|graph| {
                         graph.node(d.expected.id).is_some()
                             && d.others.keys().all(|id| graph.node(*id).is_some())
                     })
-                    || s.context.is_some_and(|c| !same_owner(c, d.source))
+                    || s.author.context.is_some_and(|c| !same_owner(c, d.source))
                     || !owner.is_some_and(|c| same_owner(c, d.source))
-                    || s.rejected_generation != d.rejected_generation
+                    || s.author.rejected_generation != d.rejected_generation
             });
         if invalid_owner {
             drop(s);
             self.cancel_pointer_intents(true);
             return;
         }
-        let cancel_held = self.deferred_drag.as_ref().is_some_and(|d| {
-            s.selected != Some(d.expected.id)
-                || s.selected_nodes.len() != d.others.len() + 1
+        let cancel_held = self.interaction.deferred_drag.as_ref().is_some_and(|d| {
+            s.selection.selected != Some(d.expected.id)
+                || s.selection.selected_nodes.len() != d.others.len() + 1
                 || !s
-                    .selected_nodes
+                    .selection.selected_nodes
                     .iter()
                     .all(|id| *id == d.expected.id || d.others.contains_key(id))
                 || self.bounds != d.bounds
                 || !s
-                    .document
+                    .author.document
                     .as_ref()
                     .is_some_and(|doc| self.transform(doc) == (d.origin, d.scale))
         });
-        let context = s.context;
-        let delivered = context.is_some() && s.author_context.is_none_or(|a| Some(a) == context);
-        let receipt = s.applied_receipt;
+        let context = s.author.context;
+        let delivered = context.is_some() && s.author.author_context.is_none_or(|a| Some(a) == context);
+        let receipt = s.author.applied_receipt;
         let blocked = s.busy
-            || s.pending_move.is_some()
-            || s.pending_field.is_some()
-            || s.pending_wire.is_some();
+            || s.pending.pending_move.is_some()
+            || s.pending.pending_field.is_some()
+            || s.pending.pending_wire.is_some();
         drop(s);
         if cancel_held {
             self.cancel_pointer_intents(false);
@@ -400,9 +400,9 @@ impl View {
         // 逐条跟随精确本地前驱回执并保留原来源供诊断；这些仍是指针意图，不是重新设置版本基线的写入。
         let mut unexplained = false;
         for d in self
-            .deferred_drag
+            .interaction.deferred_drag
             .iter_mut()
-            .chain(self.queued_drags.iter_mut())
+            .chain(self.interaction.queued_drags.iter_mut())
         {
             if context != d.validated {
                 if receipt.is_some_and(|r| r.before == d.validated && r.after == context) {
@@ -419,7 +419,7 @@ impl View {
         if blocked {
             return;
         }
-        if let Some(front) = self.queued_drags.front_mut()
+        if let Some(front) = self.interaction.queued_drags.front_mut()
             && let Some(context) = front.dispatched
         {
             let queued = self
@@ -434,10 +434,10 @@ impl View {
             front.dispatched = None;
         }
         // 较早释放的拖动优先取得下一个处理位置；前次 Applied 作者状态安装前不得写入，目标比较包含所有节点字段。
-        let Some(waiting) = self.queued_drags.front().or(self.deferred_drag.as_ref()) else {
+        let Some(waiting) = self.interaction.queued_drags.front().or(self.interaction.deferred_drag.as_ref()) else {
             return;
         };
-        let matched = self.state.borrow().document.as_ref().is_some_and(|d| {
+        let matched = self.state.borrow().author.document.as_ref().is_some_and(|d| {
             d.node(waiting.expected.id)
                 .is_some_and(|n| same_node(n, &waiting.expected))
                 && waiting
@@ -458,11 +458,11 @@ impl View {
             return;
         }
         let waiting = if waiting.released {
-            let front = self.queued_drags.front_mut().unwrap();
+            let front = self.interaction.queued_drags.front_mut().unwrap();
             front.dispatched = Some(context);
             front.clone()
         } else {
-            self.deferred_drag.take().unwrap()
+            self.interaction.deferred_drag.take().unwrap()
         };
         let position = waiting.position();
         let node = waiting.expected.id;
@@ -471,12 +471,12 @@ impl View {
             if position != waiting.expected.position {
                 let mut s = self.state.borrow_mut();
                 let kind = waiting.kind();
-                s.pending_move = PendingMove::from_kind(context, &kind);
+                s.pending.pending_move = PendingMove::from_kind(context, &kind);
                 s.edits.push(BlueprintEditAction { context, kind });
                 s.epoch = s.epoch.wrapping_add(1);
             }
         } else {
-            self.gesture = Some(Gesture::Node {
+            self.interaction.gesture = Some(Gesture::Node {
                 context,
                 node,
                 start: waiting.expected.position,
@@ -492,9 +492,9 @@ impl View {
                 dragging: waiting.dragging,
                 value_click: None,
             });
-            self.gesture_geometry = geometry;
+            self.interaction.gesture_geometry = geometry;
             let s = self.state.borrow();
-            self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
+            self.interaction.gesture_selection = Some((s.selection.selected, s.selection.selected_nodes.clone()));
         }
         self.dirty = true;
     }
@@ -516,25 +516,25 @@ impl View {
         scale: f32,
     ) {
         let s = self.state.borrow();
-        let Some(source) = s.author_context.or(s.context) else {
+        let Some(source) = s.author.author_context.or(s.author.context) else {
             return;
         };
-        self.marquee = Some(Marquee {
+        self.interaction.marquee = Some(Marquee {
             source,
             down,
             current: down,
             bounds: self.bounds,
             origin,
             scale,
-            initial: s.selected_nodes.clone(),
-            primary: s.selected,
+            initial: s.selection.selected_nodes.clone(),
+            primary: s.selection.selected,
             intent,
         });
         drop(s);
-        self.gesture = None;
-        self.drag = None;
-        self.last_value_click = None;
-        self.pan_inertia.cancel();
+        self.interaction.gesture = None;
+        self.interaction.drag = None;
+        self.inline_editor.last_value_click = None;
+        self.camera.pan_inertia.cancel();
         self.clear_hover();
         self.dirty = true;
         ctx.capture_pointer();
@@ -549,19 +549,19 @@ impl View {
         ctx: &mut EventContext<'_>,
         pointer: &PointerIntent,
     ) -> bool {
-        if self.marquee.is_some() {
+        if self.interaction.marquee.is_some() {
             match pointer.phase {
                 PointerPhase::Update | PointerPhase::End => {
                     if pointer.position.x.is_finite() && pointer.position.y.is_finite() {
-                        let m = self.marquee.as_mut().unwrap();
+                        let m = self.interaction.marquee.as_mut().unwrap();
                         m.current = Vec2::new(
                             pointer.position.x.clamp(m.bounds.min.x, m.bounds.max.x),
                             pointer.position.y.clamp(m.bounds.min.y, m.bounds.max.y),
                         );
                     }
                     if pointer.phase == PointerPhase::End {
-                        let m = self.marquee.take().unwrap();
-                        let document = self.state.borrow().document.clone();
+                        let m = self.interaction.marquee.take().unwrap();
+                        let document = self.state.borrow().author.document.clone();
                         if let Some(document) = document {
                             let nodes = m.selection(self, &document);
                             let primary = m
@@ -570,13 +570,13 @@ impl View {
                                 .or_else(|| nodes.last().copied());
                             let mut s = self.state.borrow_mut();
                             s.cancel_unsubmitted_move();
-                            s.selected = primary;
-                            s.selected_nodes = nodes.clone();
-                            s.selected_wire = None;
-                            s.pending_field = None;
-                            s.actions.clear();
-                            s.selection_actions.clear();
-                            s.selection_actions.push((nodes, primary));
+                            s.selection.selected = primary;
+                            s.selection.selected_nodes = nodes.clone();
+                            s.selection.selected_wire = None;
+                            s.pending.pending_field = None;
+                            s.selection.actions.clear();
+                            s.selection.selection_actions.clear();
+                            s.selection.selection_actions.push((nodes, primary));
                             s.epoch = s.epoch.wrapping_add(1);
                         }
                         ctx.release_pointer();
@@ -599,16 +599,16 @@ impl View {
                 _ => return false,
             }
         }
-        if self.deferred_drag.as_ref().is_some_and(|d| !d.released) {
+        if self.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released) {
             match pointer.phase {
                 PointerPhase::Update | PointerPhase::End => {
-                    let waiting = self.deferred_drag.as_mut().unwrap();
+                    let waiting = self.interaction.deferred_drag.as_mut().unwrap();
                     waiting.update(pointer.position);
                     if pointer.phase == PointerPhase::End {
-                        let mut waiting = self.deferred_drag.take().unwrap();
+                        let mut waiting = self.interaction.deferred_drag.take().unwrap();
                         waiting.released = true;
                         if waiting.dragging && waiting.position() != waiting.expected.position {
-                            self.queued_drags.push_back(waiting);
+                            self.interaction.queued_drags.push_back(waiting);
                             let mut s = self.state.borrow_mut();
                             s.epoch = s.epoch.wrapping_add(1);
                         }

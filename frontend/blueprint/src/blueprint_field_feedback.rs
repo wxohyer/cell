@@ -105,16 +105,16 @@ impl State {
     ) {
         // 最多保留一次提交，以原身份和类型化参数关联；不隐式换基线、重试、并行写入或复制作者正文。
         if let Some(pending) = PendingMove::from_kind(lease.context, &kind) {
-            self.pending_move = Some(pending);
+            self.pending.pending_move = Some(pending);
         }
-        self.pending_field = Some(PendingField {
+        self.pending.pending_field = Some(PendingField {
             lease,
             kind: kind.clone(),
             value,
             accepted: false,
             terminal_accepted: false,
-            view_generation: self.field_view_generation,
-            draft_generation: self.field_draft_generation,
+            view_generation: self.pending.field_view_generation,
+            draft_generation: self.pending.field_draft_generation,
             submission: None,
         });
         self.edits.push(BlueprintEditAction {

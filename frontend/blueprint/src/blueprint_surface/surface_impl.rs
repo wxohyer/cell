@@ -23,7 +23,7 @@ impl eui::BoundedSemanticsWidget for View {
                 .map(str::to_owned),
             read_only: {
                 let s = self.state.borrow();
-                s.read_only || s.busy || s.context.is_none()
+                s.read_only || s.busy || s.author.context.is_none()
             },
             ..Default::default()
         }
@@ -39,13 +39,13 @@ impl eui::WidgetSurface for View {
         }
         self.sync_organization_controls();
         self.arrange_field();
-        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+        if self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
         if matches!(self.kind, Kind::Canvas)
-            && let Some(d) = &self.state.borrow().document
+            && let Some(d) = &self.state.borrow().author.document
             && d.nodes
                 .iter()
                 .any(|n| n.template == blueprint_editor::NodeTemplate::BeginPlay)
@@ -58,7 +58,7 @@ impl eui::WidgetSurface for View {
                 Rect::from_min_max(min, min + size),
             );
         }
-        if let Some(point) = self.state.borrow().disconnect_cursor {
+        if let Some(point) = self.state.borrow().viewport.disconnect_cursor {
             collector.request(
                 &cell_icons::builtin::editor::PIN_DISCONNECT,
                 disconnect_icon_rect(point),
@@ -72,24 +72,24 @@ impl eui::WidgetSurface for View {
         visitor(&self.node_search);
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties(visitor);
-            self.organization_controls.visit(visitor);
-            visitor(&self.organization_menu);
-            visitor(&self.field_input);
-            visitor(&self.field_select);
-            visitor(&self.field_checkbox);
-            visitor(&self.event_once_menu);
+            self.org.organization_controls.visit(visitor);
+            visitor(&self.org.organization_menu);
+            visitor(&self.inline_editor.field_input);
+            visitor(&self.inline_editor.field_select);
+            visitor(&self.inline_editor.field_checkbox);
+            visitor(&self.inline_editor.event_once_menu);
         }
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.node_search);
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties_mut(visitor);
-            self.organization_controls.visit_mut(visitor);
-            visitor(&mut self.organization_menu);
-            visitor(&mut self.field_input);
-            visitor(&mut self.field_select);
-            visitor(&mut self.field_checkbox);
-            visitor(&mut self.event_once_menu);
+            self.org.organization_controls.visit_mut(visitor);
+            visitor(&mut self.org.organization_menu);
+            visitor(&mut self.inline_editor.field_input);
+            visitor(&mut self.inline_editor.field_select);
+            visitor(&mut self.inline_editor.field_checkbox);
+            visitor(&mut self.inline_editor.event_once_menu);
         }
     }
 }

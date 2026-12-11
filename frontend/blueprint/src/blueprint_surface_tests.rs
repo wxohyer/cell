@@ -50,7 +50,7 @@ mod debug_projection_tests {
             })
         );
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
-        let lease = views.state.borrow().debug_menu.unwrap();
+        let lease = views.state.borrow().debug_surface.debug_menu.unwrap();
         assert!(lease.valid(&views.state.borrow()));
         choose(&views, lease, lease.toggle_or_remove);
         assert_eq!(
@@ -103,7 +103,7 @@ mod debug_projection_tests {
     fn stale_menu_and_missing_nodes_cannot_enqueue() {
         let (views, mut view, node, context) = fixture();
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
-        let lease = views.state.borrow().debug_menu.unwrap();
+        let lease = views.state.borrow().debug_surface.debug_menu.unwrap();
         views.set_debug_context(Some(BlueprintDebugContext {
             config_generation: context.config_generation + 1,
             ..context
@@ -111,7 +111,7 @@ mod debug_projection_tests {
         choose(&views, lease, lease.toggle_or_remove);
         assert!(views.take_debug_request().is_none());
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
-        let lease = views.state.borrow().debug_menu.unwrap();
+        let lease = views.state.borrow().debug_surface.debug_menu.unwrap();
         views.sync(
             Some(Arc::new(BlueprintEditor::new())),
             Some(node),
@@ -136,12 +136,12 @@ mod debug_projection_tests {
             current: true,
         };
         views.set_debug_markers(vec![marker]);
-        let debug_epoch = views.state.borrow().debug.epoch;
+        let debug_epoch = views.state.borrow().debug_surface.debug.epoch;
         views.set_debug_markers(vec![marker]);
-        assert_eq!(views.state.borrow().debug.epoch, debug_epoch);
+        assert_eq!(views.state.borrow().debug_surface.debug.epoch, debug_epoch);
         assert_eq!(views.state.borrow().epoch, epoch);
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
-        let lease = views.state.borrow().debug_menu.unwrap();
+        let lease = views.state.borrow().debug_surface.debug_menu.unwrap();
         assert!(!lease.remove);
         assert!(lease.enabled.is_none());
         views.set_debug_markers(vec![BlueprintBreakpointMarker {
@@ -150,7 +150,7 @@ mod debug_projection_tests {
         }]);
         assert!(!view.event_once_menu_valid());
         assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
-        let lease = views.state.borrow().debug_menu.unwrap();
+        let lease = views.state.borrow().debug_surface.debug_menu.unwrap();
         assert!(lease.remove);
         let (item, enabled) = lease.enabled.unwrap();
         assert!(enabled);
@@ -172,7 +172,7 @@ mod debug_projection_tests {
             .with_widget(id, |widget| {
                 let view = widget.as_any().downcast_ref::<View>().unwrap();
                 let state = view.state.borrow();
-                let document = state.document.as_ref().unwrap();
+                let document = state.author.document.as_ref().unwrap();
                 let (origin, scale) = view.transform(document);
                 let rect = view.node_rect(document.node(node).unwrap(), origin, scale);
                 let top = view.bounds.min.y;
@@ -211,21 +211,21 @@ mod tests {
     #[test]
     fn run_gate_observes_inline_text_and_ime_without_treating_focus_or_pending_as_drafts() {
         let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         {
             let view = scene
                 .root_mut()
                 .as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap();
-            view.field = Some(FieldLease {
+            view.inline_editor.field = Some(FieldLease {
                 context,
                 node,
                 field: Field::Title,
             });
-            view.field_input
+            view.inline_editor.field_input
                 .set_text(graph.node(node).unwrap().title.clone());
-            view.field_input.set_enabled(true);
+            view.inline_editor.field_input.set_enabled(true);
         }
         assert!(!views.has_unconfirmed_draft(&scene));
         {
@@ -234,7 +234,7 @@ mod tests {
                 .as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap();
-            view.field_input.update_interaction(eui::EventState {
+            view.inline_editor.field_input.update_interaction(eui::EventState {
                 focus: true,
                 text_edit: Some(eui::TextEditState {
                     preedit: Some("拼音".into()),
@@ -253,12 +253,12 @@ mod tests {
                 .as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap();
-            view.field = Some(FieldLease {
+            view.inline_editor.field = Some(FieldLease {
                 context,
                 node,
                 field: Field::Title,
             });
-            view.field_input.set_text("Changed");
+            view.inline_editor.field_input.set_text("Changed");
         }
         assert!(views.has_unconfirmed_draft(&scene));
         {
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn graph_identity_switch_retires_submitted_overlays_zoom_and_old_receipts() {
         let (views, mut scene, graph, node, second) = editable_fixture(Kind::Canvas);
-        let mut a = views.state.borrow().context.unwrap();
+        let mut a = views.state.borrow().author.context.unwrap();
         a.graph = graph_target(11);
         views.set_edit_context(Some(a), false, false);
         views.sync_author_snapshot(graph.clone(), a, Some(node), "a".into());
@@ -310,9 +310,9 @@ mod tests {
         let field_kind = parse_field(graph.node(node).unwrap(), Field::Title, "draft").unwrap();
         {
             let mut state = views.state.borrow_mut();
-            state.pending_move = PendingMove::from_kind(a, &move_kind);
-            state.pending_move.as_mut().unwrap().accepted = true;
-            state.pending_field = Some(PendingField {
+            state.pending.pending_move = PendingMove::from_kind(a, &move_kind);
+            state.pending.pending_move.as_mut().unwrap().accepted = true;
+            state.pending.pending_field = Some(PendingField {
                 lease: FieldLease {
                     context: a,
                     node,
@@ -328,7 +328,7 @@ mod tests {
             });
             let output = graph.node(node).unwrap().pin_id(0).unwrap();
             let input = graph.node(second).unwrap().pin_id(0).unwrap();
-            state.pending_wire = Some(PendingWire {
+            state.pending.pending_wire = Some(PendingWire {
                 context: a,
                 kind: BlueprintEditKind::Connect {
                     from_node: node,
@@ -361,14 +361,14 @@ mod tests {
                 ..a
             },
         }));
-        assert!(views.state.borrow().applied_receipt.is_none());
-        assert!(views.state.borrow().pending_move.is_none());
-        assert!(views.state.borrow().pending_field.is_none());
-        assert!(views.state.borrow().pending_wire.is_none());
-        assert!(views.state.borrow().pointer_submission_ack.is_none());
-        assert!(views.state.borrow().requested_zoom.is_none());
-        assert!(views.state.borrow().painted_canvas.is_none());
-        assert_eq!(views.state.borrow().author_context, Some(b));
+        assert!(views.state.borrow().author.applied_receipt.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_field.is_none());
+        assert!(views.state.borrow().pending.pending_wire.is_none());
+        assert!(views.state.borrow().author.pointer_submission_ack.is_none());
+        assert!(views.state.borrow().viewport.requested_zoom.is_none());
+        assert!(views.state.borrow().viewport.painted_canvas.is_none());
+        assert_eq!(views.state.borrow().author.author_context, Some(b));
         views.invalidate_changed_views(&mut scene);
         scene.update(Vec2::new(800., 600.), Default::default());
         scene
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn graph_identity_switch_cancels_pointer_and_restores_independent_navigation() {
         let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);
-        let mut a = views.state.borrow().context.unwrap();
+        let mut a = views.state.borrow().author.context.unwrap();
         a.graph = graph_target(13);
         views.set_edit_context(Some(a), false, false);
         views.sync_author_snapshot(graph.clone(), a, Some(node), "a".into());
@@ -395,8 +395,8 @@ mod tests {
         scene.update(Vec2::new(800., 600.), Default::default());
         scene.with_widget_mut(scene.root().id(), |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-            view.pan = Vec2::new(25., 18.);
-            view.zoom = 1.7;
+            view.camera.pan = Vec2::new(25., 18.);
+            view.camera.zoom = 1.7;
             view.publish_geometry();
         });
         let geometry = views.canvas_geometry().unwrap();
@@ -423,14 +423,14 @@ mod tests {
         );
         assert!(views.take_edit_actions().is_empty());
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        assert_eq!((view.pan, view.zoom), (Vec2::ZERO, 1.));
-        assert!(view.gesture.is_none());
+        assert_eq!((view.camera.pan, view.camera.zoom), (Vec2::ZERO, 1.));
+        assert!(view.interaction.gesture.is_none());
         views.set_edit_context(Some(a), false, false);
         views.sync_author_snapshot(graph, a, Some(node), "a".into());
         views.invalidate_changed_views(&mut scene);
         scene.update(Vec2::new(800., 600.), Default::default());
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        assert_eq!((view.pan, view.zoom), (Vec2::new(25., 18.), 1.7));
+        assert_eq!((view.camera.pan, view.camera.zoom), (Vec2::new(25., 18.), 1.7));
     }
     #[test]
     fn wire_culling_includes_the_visible_feather_at_viewport_edges() {
@@ -636,8 +636,8 @@ mod tests {
         assert!(views.has_active_interaction(&scene));
         scene.with_widget_mut(scene.root().id(), |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-            assert_eq!(view.field.unwrap().field, Field::Title);
-            view.field_input.set_text("Renamed node");
+            assert_eq!(view.inline_editor.field.unwrap().field, Field::Title);
+            view.inline_editor.field_input.set_text("Renamed node");
         });
         key_event(&mut scene, eui::UiKey::Enter);
         let edits = views.take_edit_actions();
@@ -731,13 +731,13 @@ mod tests {
                         w.as_any_mut()
                             .downcast_mut::<View>()
                             .unwrap()
-                            .released_fusion
+                            .interaction.released_fusion
                             .as_mut()
                             .unwrap()
                             .elapsed = elapsed;
                     });
                     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-                    let effect = view.released_fusion.unwrap();
+                    let effect = view.interaction.released_fusion.unwrap();
                     assert!(view.released_fusion_valid(effect));
                     let (start, end) = effect.wire_ends();
                     assert_eq!(if reverse { start } else { end }, effect.position());
@@ -897,7 +897,7 @@ mod tests {
         assert!(committed.move_node(first, position));
         let committed = Arc::new(committed);
         views.sync_author_snapshot(committed.clone(), next, Some(first), "applied".into());
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
         assert_presented_position(&scene, &committed, first, position);
         // Undo 发布包含原坐标的新修订。
         next.document_revision += 1;
@@ -938,9 +938,9 @@ mod tests {
         );
         assert_presented_position(scene, graph, node, final_position);
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        assert!(view.gesture.is_none());
-        assert!(view.gesture_geometry.is_none());
-        assert!(view.drag.is_none());
+        assert!(view.interaction.gesture.is_none());
+        assert!(view.interaction.gesture_geometry.is_none());
+        assert!(view.interaction.drag.is_none());
         assert_eq!(graph.node(node).unwrap().position, original);
         pointer_event(scene, end, PointerEventKind::Up, false);
         assert!(views.take_edit_actions().is_empty());
@@ -969,7 +969,7 @@ mod tests {
             views.sync_author_snapshot(graph.clone(), action.context, Some(first), "failed".into());
             assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
         }
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
         assert!(views.take_edit_actions().is_empty());
     }
 
@@ -985,9 +985,9 @@ mod tests {
             },
         };
         views.move_submission_result(&other, false);
-        assert!(views.state.borrow().pending_move.is_some());
+        assert!(views.state.borrow().pending.pending_move.is_some());
         views.move_submission_result(&action, false);
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
         assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
     }
 
@@ -1009,7 +1009,7 @@ mod tests {
                 }
                 _ => views.set_edit_context(Some(context), true, true),
             }
-            assert!(views.state.borrow().pending_move.is_none());
+            assert!(views.state.borrow().pending.pending_move.is_none());
             views.set_edit_context(Some(action.context), false, false);
             views.sync_author_snapshot(graph.clone(), action.context, Some(first), "return".into());
             assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
@@ -1020,7 +1020,7 @@ mod tests {
     #[test]
     fn connected_wire_endpoint_and_node_rect_follow_frozen_release_position() {
         let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         let mut connected = graph.as_ref().clone();
         connected.connect(first, 0, second, 0).unwrap();
         let graph = Arc::new(connected);
@@ -1084,7 +1084,7 @@ mod tests {
             let action = {
                 let s = views.state.borrow();
                 assert_eq!(s.edits.len(), 1);
-                assert!(!s.pending_move.as_ref().unwrap().accepted);
+                assert!(!s.pending.pending_move.as_ref().unwrap().accepted);
                 s.edits[0].clone()
             };
             let mut next = action.context;
@@ -1106,7 +1106,7 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(views.take_edit_actions().is_empty(), "{change}");
-            assert!(views.state.borrow().pending_move.is_none(), "{change}");
+            assert!(views.state.borrow().pending.pending_move.is_none(), "{change}");
             // 队列失效后到达的确认回执不能复活该队列项。
             views.move_submission_result(&action, true);
             views.set_edit_context(Some(action.context), false, false);
@@ -1116,10 +1116,10 @@ mod tests {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let action = release_move(&views, &mut scene, &graph, first);
         views.set_edit_context(None, false, true);
-        assert!(!views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        assert!(!views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
         views.move_submission_result(&action, true);
         views.set_edit_context(Some(action.context), false, false);
-        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        assert!(views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
         let BlueprintEditKind::Move { position, .. } = action.kind else {
             panic!()
         };
@@ -1134,7 +1134,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .gesture
+                .interaction.gesture
                 .is_none()
         );
         pointer_event(
@@ -1153,7 +1153,7 @@ mod tests {
             position + Vec2::new(40., 20.) / geometry.scale,
         );
         assert_eq!(
-            views.state.borrow().pending_move.as_ref().unwrap().position,
+            views.state.borrow().pending.pending_move.as_ref().unwrap().position,
             position
         );
         assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
@@ -1165,13 +1165,13 @@ mod tests {
             Ok(false)
         );
         assert!(views.take_edit_actions().is_empty());
-        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        assert!(views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
     }
 
     #[test]
     fn busy_canvas_does_not_cancel_a_queued_inspector_position_confirmation() {
         let (views, _, graph, node, _) = editable_fixture(Kind::Canvas);
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         views.sync_author_snapshot(graph.clone(), context, Some(node), "ready".into());
         assert_eq!(
             views.submit_inspector_field(context, node, Field::X, "56".into()),
@@ -1212,7 +1212,7 @@ mod tests {
                 pointer_event(&mut scene, start, PointerEventKind::Cancel, false);
             }
             pointer_event(&mut scene, start, PointerEventKind::Up, false);
-            assert!(views.state.borrow().pending_move.is_none());
+            assert!(views.state.borrow().pending.pending_move.is_none());
             assert!(views.take_edit_actions().is_empty());
             assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
         }
@@ -1239,7 +1239,7 @@ mod tests {
             graph.node(first).unwrap().position
         );
         assert_eq!(
-            view.canvas_cache.borrow().rebuilds,
+            view.render_caches.canvas_cache.borrow().rebuilds,
             1,
             "the ordinary UI drag path must capture the static canvas once"
         );
@@ -1317,7 +1317,7 @@ mod tests {
             + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
         scene.with_widget_mut(geometry.widget, |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-            view.gesture = Some(Gesture::Node {
+            view.interaction.gesture = Some(Gesture::Node {
                 context: geometry.context,
                 node: first,
                 start: graph.node(first).unwrap().position,
@@ -1329,7 +1329,7 @@ mod tests {
                 dragging: false,
                 value_click: None,
             });
-            view.gesture_geometry = Some(geometry);
+            view.interaction.gesture_geometry = Some(geometry);
             view.dirty = true;
         });
         let mut font = eui::FontAtlas::default();
@@ -1340,7 +1340,7 @@ mod tests {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .canvas_cache
+            .render_caches.canvas_cache
             .borrow();
         assert_eq!(first_cache.rebuilds, 1);
         assert!(!first_cache.static_wires.is_empty());
@@ -1353,7 +1353,7 @@ mod tests {
         ] {
             scene.with_widget_mut(geometry.widget, |widget| {
                 let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-                let Some(Gesture::Node { position, .. }) = &mut view.gesture else {
+                let Some(Gesture::Node { position, .. }) = &mut view.interaction.gesture else {
                     panic!("node Draft must remain active");
                 };
                 *position = graph.node(first).unwrap().position + delta / geometry.scale;
@@ -1367,7 +1367,7 @@ mod tests {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .canvas_cache
+            .render_caches.canvas_cache
             .borrow();
         assert_eq!(
             cache.rebuilds, 1,
@@ -1422,7 +1422,7 @@ mod tests {
         assert_eq!(edits.len(), 1);
         assert!(matches!(edits[0].kind,BlueprintEditKind::Delete { node } if node==first));
         assert!(graph.node(first).is_some());
-        let before = views.state.borrow().context.unwrap();
+        let before = views.state.borrow().author.context.unwrap();
         views.sync_author_snapshot(graph.clone(), before, Some(first), "ready".into());
         assert!(views.inspector_snapshot().unwrap().editable);
         let mut context = before;
@@ -1446,7 +1446,7 @@ mod tests {
             view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
             let _measurement_transform = view.transform(&graph);
             assert_eq!(views.canvas_geometry(), Some(original));
-            assert!(view.gesture.is_some());
+            assert!(view.interaction.gesture.is_some());
             view.arrange_in_slot(original.bounds);
             view.publish_geometry(); // 与最终绘制开始时使用同一调用。
         });
@@ -1490,7 +1490,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .gesture
+                .interaction.gesture
                 .is_none()
         );
     }
@@ -1562,9 +1562,9 @@ mod tests {
         let mut large = (*original).clone();
         assert!(large.move_node(second, Vec2::new(20000., 10000.)));
         let large = Arc::new(large);
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         views.sync_author_snapshot(large.clone(), context, Some(first), String::new());
-        let display = views.state.borrow().document.clone().unwrap();
+        let display = views.state.borrow().author.document.clone().unwrap();
         assert!(!Arc::ptr_eq(&display, &large));
         views.fit_canvas(&mut scene);
         present_zoom(&views, &mut scene);
@@ -1595,10 +1595,10 @@ mod tests {
         assert!((after.origin + anchor * after.scale - center).length() < 0.01);
         assert_eq!(views.requested_zoom_factor(), None);
         assert!(Arc::ptr_eq(
-            views.state.borrow().document.as_ref().unwrap(),
+            views.state.borrow().author.document.as_ref().unwrap(),
             &display
         ));
-        assert_eq!(views.state.borrow().context, Some(context));
+        assert_eq!(views.state.borrow().author.context, Some(context));
         assert_eq!(
             large.node(first).unwrap().position,
             original.node(first).unwrap().position
@@ -1669,7 +1669,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .gesture
+                .interaction.gesture
                 .is_none()
         );
         assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
@@ -1704,7 +1704,7 @@ mod tests {
         assert_eq!(views.state.borrow().epoch, epoch);
         assert!(!scene.root().is_dirty());
         assert!(views.set_zoom_factor(3.));
-        let mut context = views.state.borrow().context.unwrap();
+        let mut context = views.state.borrow().author.context.unwrap();
         context.document_revision += 1;
         views.set_edit_context(Some(context), false, false);
         present_zoom(&views, &mut scene);
@@ -1719,7 +1719,7 @@ mod tests {
         let size = Vec2::new(800., 600.);
         scene.render(size);
         let before = views.zoom_factor();
-        let context = views.state.borrow().context;
+        let context = views.state.borrow().author.context;
         assert!(views.set_zoom_factor(1.75));
         assert_eq!(views.requested_zoom_factor(), Some(1.75));
         assert!(scene.root().needs_frame());
@@ -1739,9 +1739,9 @@ mod tests {
         scene.render(size);
         assert!((views.zoom_factor() - 2.).abs() < 0.0001);
         assert_eq!(views.requested_zoom_factor(), None);
-        assert_eq!(views.state.borrow().context, context);
+        assert_eq!(views.state.borrow().author.context, context);
         assert!(Arc::ptr_eq(
-            views.state.borrow().document.as_ref().unwrap(),
+            views.state.borrow().author.document.as_ref().unwrap(),
             &graph
         ));
         assert!(views.take_edit_actions().is_empty());
@@ -1763,11 +1763,11 @@ mod tests {
         assert_eq!(scale, geometry.scale);
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
-        assert!(views.state.borrow().suppress_wheel);
+        assert!(views.state.borrow().viewport.suppress_wheel);
         let mut context = geometry.context;
         context.project_revision = cell_project::ProjectRevision::new(2);
         views.set_edit_context(Some(context), false, false);
-        assert!(!views.state.borrow().suppress_wheel);
+        assert!(!views.state.borrow().viewport.suppress_wheel);
         scene.with_widget_mut(geometry.widget, |widget| {
             widget.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO))
         });
@@ -1787,7 +1787,7 @@ mod tests {
                         .as_any_mut()
                         .downcast_mut::<View>()
                         .unwrap()
-                        .pan_inertia
+                        .camera.pan_inertia
                         .push(Vec2::new(10., 5.), 1. / 60.);
                 });
             }
@@ -1817,13 +1817,13 @@ mod tests {
             true
         ));
         scene.update(size, Default::default());
-        let before = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        let before = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
         views.tick_pan_inertia(&mut scene, 0.);
         assert!(views.pan_inertia_active());
         assert!(!scene.update(size, Default::default()).mesh_changed);
         views.tick_pan_inertia(&mut scene, 1. / 60.);
         let frame = scene.update(size, Default::default());
-        let after = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        let after = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
         assert!(after.x > before.x && after.y < before.y);
         assert!(frame.mesh_changed);
         assert_eq!(frame.timings.layout_passes, 0);
@@ -1846,9 +1846,9 @@ mod tests {
         let point = Vec2::new(200., 200.);
         let pan = Vec2::new(18., -24.);
         assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
-        let direct = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        let direct = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
         views.tick_pan_inertia(&mut scene, 1. / 60.);
-        let after_release = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        let after_release = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
         assert!(after_release.x > direct.x && after_release.y < direct.y);
     }
     #[test]
@@ -1952,7 +1952,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .gesture,
+                .interaction.gesture,
             Some(Gesture::Wire { pin: 2, .. })
         ));
         let mut font = eui::FontAtlas::default();
@@ -2064,31 +2064,31 @@ mod tests {
         assert!(graph.connections.is_empty());
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         let effect = view
-            .released_fusion
+            .interaction.released_fusion
             .expect("release feedback must survive pointer Up");
         assert_eq!(effect.position(), end);
         assert!(view.needs_frame());
         scene.with_widget_mut(g.widget, |w| {
             let view = w.as_any_mut().downcast_mut::<View>().unwrap();
             view.update_frame(0.11, eui::MotionTheme::default());
-            let effect = view.released_fusion.unwrap();
+            let effect = view.interaction.released_fusion.unwrap();
             assert!(effect.position().distance(destination) < end.distance(destination));
             assert_eq!(effect.opacity(), 1.);
             view.update_frame(0.11, eui::MotionTheme::default());
-            let effect = view.released_fusion.unwrap();
+            let effect = view.interaction.released_fusion.unwrap();
             assert_eq!(effect.position(), destination);
             assert_eq!(effect.opacity(), 1., "must finish merging before fading");
             view.update_frame(0.15, eui::MotionTheme::default());
-            assert!(view.released_fusion.is_none());
+            assert!(view.interaction.released_fusion.is_none());
             assert!(!view.needs_frame());
-            view.released_fusion = Some(effect);
+            view.interaction.released_fusion = Some(effect);
             view.update_frame(0., eui::MotionTheme::disabled());
-            assert!(view.released_fusion.is_none());
-            view.released_fusion = Some(effect);
-            view.state.borrow_mut().context = None;
+            assert!(view.interaction.released_fusion.is_none());
+            view.interaction.released_fusion = Some(effect);
+            view.state.borrow_mut().author.context = None;
             view.update_frame(0., eui::MotionTheme::default());
             assert!(
-                view.released_fusion.is_none(),
+                view.interaction.released_fusion.is_none(),
                 "old document feedback must not return"
             );
         });
@@ -2129,14 +2129,14 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .gesture
+                .interaction.gesture
                 .is_none()
         );
     }
     #[test]
     fn inactive_canvas_keeps_painted_grid_geometry_without_an_edit_lease() {
         let (views, scene, _, _, _) = editable_fixture(Kind::Canvas);
-        let painted = views.state.borrow().painted_canvas.unwrap();
+        let painted = views.state.borrow().viewport.painted_canvas.unwrap();
         views.set_edit_context(None, true, false);
         assert!(views.canvas_geometry().is_none());
         scene
@@ -2145,7 +2145,7 @@ mod tests {
             .downcast_ref::<View>()
             .unwrap()
             .publish_geometry();
-        assert_eq!(views.state.borrow().painted_canvas, Some(painted));
+        assert_eq!(views.state.borrow().viewport.painted_canvas, Some(painted));
         assert!(
             views
                 .canvas_hit((painted.bounds.min + painted.bounds.max) * 0.5)
@@ -2195,7 +2195,7 @@ mod tests {
             0.12,
         )
         .unwrap();
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         let field_id = scene
             .with_widget_mut(geometry.widget, |widget| {
                 let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
@@ -2208,12 +2208,12 @@ mod tests {
                     "1".into(),
                     anchor,
                 );
-                assert_eq!(view.field_input.bounds().width(), 184.);
-                assert_eq!(view.field_input.bounds().height(), 32.);
-                view.field_input.set_text("2.5.7x");
+                assert_eq!(view.inline_editor.field_input.bounds().width(), 184.);
+                assert_eq!(view.inline_editor.field_input.bounds().height(), 32.);
+                view.inline_editor.field_input.set_text("2.5.7x");
                 view.validate_field_draft();
-                assert_eq!(view.field_input.text(), "2.57");
-                assert!(view.field_error.is_some());
+                assert_eq!(view.inline_editor.field_input.text(), "2.57");
+                assert!(view.inline_editor.field_error.is_some());
                 id
             })
             .unwrap();
@@ -2257,7 +2257,7 @@ mod tests {
             geometry.scale,
         )
         .unwrap();
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         let field_id = scene
             .with_widget_mut(geometry.widget, |widget| {
                 let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
@@ -2270,7 +2270,7 @@ mod tests {
                     "1".into(),
                     anchor,
                 );
-                assert_eq!(view.field_input.bounds().size(), Vec2::new(184., 32.));
+                assert_eq!(view.inline_editor.field_input.bounds().size(), Vec2::new(184., 32.));
                 id
             })
             .unwrap();
@@ -2313,7 +2313,7 @@ mod tests {
         views.set_edit_context(Some(edit_context()), false, false);
         let mut view = View::new(Kind::Canvas, views.state.clone());
         view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.)));
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         let focus = view.activate_field(
             FieldLease {
                 context,
@@ -2323,8 +2323,8 @@ mod tests {
             "0.1, 0.2, 0.3, 0.4".into(),
             Rect::from_min_max(Vec2::new(80., 80.), Vec2::new(100., 84.)),
         );
-        assert_eq!(focus, view.field_input.id());
-        assert_eq!(view.field_input.text(), "0.1, 0.2, 0.3, 0.4");
+        assert_eq!(focus, view.inline_editor.field_input.id());
+        assert_eq!(view.inline_editor.field_input.text(), "0.1, 0.2, 0.3, 0.4");
     }
 
     #[test]
@@ -2372,7 +2372,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .hovered_node,
+                .hover.hovered_node,
             Some(value)
         );
         let pin = scene
@@ -2393,7 +2393,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .hovered_pin,
+                .hover.hovered_pin,
             Some((value, 0))
         );
         let destination = scene
@@ -2415,7 +2415,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .hovered_wire,
+                .hover.hovered_wire,
             Some((add, 0))
         );
         let wire_point = points[points.len() / 2];
@@ -2438,10 +2438,10 @@ mod tests {
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         assert_eq!(
             (
-                view.hovered_node,
-                view.hovered_value,
-                view.hovered_pin,
-                view.hovered_wire,
+                view.hover.hovered_node,
+                view.hover.hovered_value,
+                view.hover.hovered_pin,
+                view.hover.hovered_wire,
             ),
             (None, None, None, None)
         );
@@ -2549,7 +2549,7 @@ mod tests {
         .unwrap();
         let point = (value_rect.min + value_rect.max) * 0.5;
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
-        assert_eq!(views.state.borrow().selected, Some(first));
+        assert_eq!(views.state.borrow().selection.selected, Some(first));
         pointer_event(&mut scene, point, PointerEventKind::Up, false);
         // 确定性场景测试在重建文字资源时可能超过真实双击间隔；保留首击，并在配置间隔内模拟第二击。
         scene.with_widget_mut(geometry.widget, |widget| {
@@ -2557,7 +2557,7 @@ mod tests {
                 .as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap()
-                .last_value_click = Some((first, Instant::now(), point));
+                .inline_editor.last_value_click = Some((first, Instant::now(), point));
         });
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
         pointer_event(&mut scene, point, PointerEventKind::Up, false);
@@ -2567,7 +2567,7 @@ mod tests {
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .field
+                .inline_editor.field
                 .is_some()
         );
         scene.update(Vec2::new(800., 600.), Default::default());
@@ -2576,7 +2576,7 @@ mod tests {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .field_input
+            .inline_editor.field_input
             .id();
         assert_eq!(scene.focused_widget(), Some(input));
         scene.update_with_event(
@@ -2647,13 +2647,13 @@ mod tests {
                 .as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap()
-                .last_value_click = Some((id, Instant::now(), point));
+                .inline_editor.last_value_click = Some((id, Instant::now(), point));
         });
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
         pointer_event(&mut scene, point, PointerEventKind::Up, false);
         scene.update(size, Default::default());
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        assert_eq!(view.field.unwrap().field, Field::PrintText);
+        assert_eq!(view.inline_editor.field.unwrap().field, Field::PrintText);
         let key = BlueprintPaint::pin_screen_position(
             node,
             node.position,
@@ -2662,9 +2662,9 @@ mod tests {
             geometry.scale,
         )
         .unwrap();
-        assert!(view.field_input.bounds().min.y > key.y);
-        assert!(view.field_input.bounds().min.y <= value.max.y);
-        assert_eq!(scene.focused_widget(), Some(view.field_input.id()));
+        assert!(view.inline_editor.field_input.bounds().min.y > key.y);
+        assert!(view.inline_editor.field_input.bounds().min.y <= value.max.y);
+        assert_eq!(scene.focused_widget(), Some(view.inline_editor.field_input.id()));
         assert!(views.take_edit_actions().is_empty());
         scene.update_with_event(
             size,
@@ -2716,15 +2716,15 @@ mod tests {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .field_checkbox
+            .inline_editor.field_checkbox
             .id();
         let (checkbox_enabled, select_enabled, checkbox_checked, checkbox_point) = {
             let view = scene.root().as_any().downcast_ref::<View>().unwrap();
             (
-                view.field_checkbox.is_enabled(),
-                view.field_select.is_enabled(),
-                view.field_checkbox.is_checked(),
-                view.field_checkbox.bounds().min + Vec2::splat(8.),
+                view.inline_editor.field_checkbox.is_enabled(),
+                view.inline_editor.field_select.is_enabled(),
+                view.inline_editor.field_checkbox.is_checked(),
+                view.inline_editor.field_checkbox.bounds().min + Vec2::splat(8.),
             )
         };
         assert!(checkbox_enabled);
@@ -2798,20 +2798,20 @@ mod tests {
         let mut graph = BlueprintEditor::new();
         let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         views.sync(Some(Arc::new(graph)), Some(node), "loaded".into());
-        views.state.borrow_mut().actions.push(Some(node));
+        views.state.borrow_mut().selection.actions.push(Some(node));
         views.sync(Some(Arc::new(BlueprintEditor::new())), None, "empty".into());
         assert!(views.take_actions().is_empty());
         assert!(
             views
                 .state
                 .borrow()
-                .document
+                .author.document
                 .as_ref()
                 .unwrap()
                 .nodes
                 .is_empty()
         );
-        assert_eq!(views.state.borrow().selected, None);
+        assert_eq!(views.state.borrow().selection.selected, None);
     }
     #[test]
     fn canvas_fits_off_origin_author_nodes_without_mutating_positions() {
@@ -2868,23 +2868,23 @@ mod tests {
         let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         let graph = Arc::new(graph);
         b.sync(Some(graph.clone()), Some(node), String::new());
-        a.state.borrow_mut().actions.push(None);
-        b.state.borrow_mut().actions.push(Some(node));
+        a.state.borrow_mut().selection.actions.push(None);
+        b.state.borrow_mut().selection.actions.push(Some(node));
         let mut sidebar = View::new(Kind::Hierarchy, a.state.clone());
-        sidebar.scroll = 100.;
+        sidebar.camera.scroll = 100.;
         sidebar.rebind(b.state.clone());
         assert!(Rc::ptr_eq(&sidebar.state, &b.state));
-        assert_eq!(sidebar.scroll, 0.);
+        assert_eq!(sidebar.camera.scroll, 0.);
         assert!(a.take_actions().is_empty());
         assert!(b.take_actions().is_empty());
         assert!(Arc::ptr_eq(
-            b.state.borrow().document.as_ref().unwrap(),
+            b.state.borrow().author.document.as_ref().unwrap(),
             &graph
         ));
-        assert_eq!(b.state.borrow().selected, Some(node));
-        sidebar.scroll = 28.;
+        assert_eq!(b.state.borrow().selection.selected, Some(node));
+        sidebar.camera.scroll = 28.;
         sidebar.rebind(b.state.clone());
-        assert_eq!(sidebar.scroll, 28.);
+        assert_eq!(sidebar.camera.scroll, 28.);
     }
 }
 
@@ -2946,10 +2946,10 @@ mod canvas_lifecycle_tests {
         embedded.sync(Some(source), None, "embedded".into());
         let second = View::new(Kind::Canvas, shared.state.clone());
         drop(first);
-        assert!(shared.state.borrow().document.is_some());
+        assert!(shared.state.borrow().author.document.is_some());
         drop(second);
         assert!(
-            embedded.state.borrow().document.is_some(),
+            embedded.state.borrow().author.document.is_some(),
             "closing standalone split views must not retire the embedded frontend"
         );
         assert!(weak.upgrade().is_some());
@@ -2970,7 +2970,7 @@ mod canvas_lifecycle_tests {
         assert!(old.upgrade().is_none());
         let canvas = View::new(Kind::Canvas, views.state.clone());
         assert!(
-            views.state.borrow().document.is_none(),
+            views.state.borrow().author.document.is_none(),
             "recreation cannot restore retired authority"
         );
         let source = Arc::new(BlueprintEditor::new());

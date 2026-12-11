@@ -4,8 +4,8 @@ use super::*;
 
 impl Widget for View {
     fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.event_once_theme = *theme;
-        self.event_once_menu.apply_theme(theme);
+        self.inline_editor.event_once_theme = *theme;
+        self.inline_editor.event_once_menu.apply_theme(theme);
         self.node_search.apply_theme(theme);
     }
     fn id(&self) -> WidgetId {
@@ -27,12 +27,12 @@ impl Widget for View {
         let dirty = self.dirty
             || self.painted.get() != self.state.borrow().epoch
             || (matches!(self.kind, Kind::Canvas)
-                && self.painted_debug.get() != self.state.borrow().debug.epoch)
-            || (self.event_once_menu.is_visible() && !self.event_once_menu_valid());
+                && self.painted_debug.get() != self.state.borrow().debug_surface.debug.epoch)
+            || (self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid());
         if !dirty {
             return eui::WidgetInvalidation::Clean;
         }
-        if matches!(self.kind, Kind::Canvas) && self.field.is_none() {
+        if matches!(self.kind, Kind::Canvas) && self.inline_editor.field.is_none() {
             eui::WidgetInvalidation::Paint
         } else {
             eui::WidgetInvalidation::Layout
@@ -52,11 +52,11 @@ impl Widget for View {
         self.publish_geometry();
         self.publish_organization_controls();
         self.publish_organization_properties_controls();
-        self.cache_presented.set(false);
-        self.gpu_presented.set(false);
+        self.render_caches.cache_presented.set(false);
+        self.render_caches.gpu_presented.set(false);
         let s = self.state.borrow();
         self.painted.set(s.epoch);
-        self.painted_debug.set(s.debug.epoch);
+        self.painted_debug.set(s.debug_surface.debug.epoch);
         r.push_clip(self.bounds);
         if matches!(self.kind, Kind::Canvas) {
             r.draw_rect(
@@ -64,7 +64,7 @@ impl Widget for View {
                 Some(crate::blueprint_paint::grid_style().background),
                 None,
             );
-            r.draw_external_image(s.grid.image, self.bounds, Color32::white());
+            r.draw_external_image(s.viewport.grid.image, self.bounds, Color32::white());
         } else {
             r.draw_rect(self.bounds, Some(Color32::from_rgb(24, 27, 33)), None);
         }
@@ -72,18 +72,18 @@ impl Widget for View {
         if !matches!(self.kind, Kind::Canvas) {
             text(r, p + Vec2::new(14., 12.), &s.status, 12.);
         }
-        if let Some(d) = &s.document {
+        if let Some(d) = &s.author.document {
             match self.kind {
                 Kind::Hierarchy => {
                     for (i, n) in d.nodes.iter().enumerate() {
-                        let y = 42. + i as f32 * 28. - self.scroll;
+                        let y = 42. + i as f32 * 28. - self.camera.scroll;
                         if y < 39. {
                             continue;
                         }
                         if p.y + y > self.bounds.max.y {
                             break;
                         }
-                        if s.selected_nodes.contains(&n.id) {
+                        if s.selection.selected_nodes.contains(&n.id) {
                             r.draw_rect(
                                 Rect::from_min_max(
                                     p + Vec2::new(4., y - 3.),
@@ -99,37 +99,37 @@ impl Widget for View {
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
                     self.draw_organization_comments(r, d, origin, scale);
-                    let marquee_selection = self.marquee.as_ref().map(|m| m.selection(self, d));
-                    let selection = marquee_selection.as_deref().unwrap_or(&s.selected_nodes);
+                    let marquee_selection = self.interaction.marquee.as_ref().map(|m| m.selection(self, d));
+                    let selection = marquee_selection.as_deref().unwrap_or(&s.selection.selected_nodes);
                     let mut wire_overlay = None;
                     let release = self
-                        .released_fusion
+                        .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
                     let cacheable_move = (release.is_none()
-                        && self.marquee.is_none()
-                        && s.organization_layout.is_none()
-                        && self.organization_region_draft.is_none()
+                        && self.interaction.marquee.is_none()
+                        && s.org.organization_layout.is_none()
+                        && self.org.organization_region_draft.is_none()
                         && !crate::organization_view::organization_active(d))
                     .then(|| self.transient_node(&s))
                     .flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
                     } else if !crate::organization_view::organization_active(d)
-                        && s.organization_layout.is_none()
-                        && self.organization_region_draft.is_none()
-                        && self.organization_point_draft.is_none()
-                        && (self.gesture.is_none()
+                        && s.org.organization_layout.is_none()
+                        && self.org.organization_region_draft.is_none()
+                        && self.org.organization_point_draft.is_none()
+                        && (self.interaction.gesture.is_none()
                             || matches!(
-                                self.gesture,
+                                self.interaction.gesture,
                                 Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
                             ))
-                        && s.pending_field.is_none()
-                        && s.pending_move.is_none()
-                        && self.deferred_drag.is_none()
-                        && self.queued_drags.is_empty()
+                        && s.pending.pending_field.is_none()
+                        && s.pending.pending_move.is_none()
+                        && self.interaction.deferred_drag.is_none()
+                        && self.interaction.queued_drags.is_empty()
                         && release.is_none()
-                        && self.field.is_none()
-                        && self.pan_cache.borrow_mut().prepare_selection_with_wires(
+                        && self.inline_editor.field.is_none()
+                        && self.render_caches.pan_cache.borrow_mut().prepare_selection_with_wires(
                             r,
                             d,
                             // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
@@ -140,9 +140,9 @@ impl Widget for View {
                             s.input_event_icons(),
                         )
                     {
-                        self.cache_presented.set(true);
-                        if self.pin_hover.has_connected_wire(d, self.wire_preview(d)) {
-                            if !self.pan_cache.borrow().paint_with_wire_overlay(
+                        self.render_caches.cache_presented.set(true);
+                        if self.hover.pin_hover.has_connected_wire(d, self.wire_preview(d)) {
+                            if !self.render_caches.pan_cache.borrow().paint_with_wire_overlay(
                                 r,
                                 d,
                                 self.bounds,
@@ -158,7 +158,7 @@ impl Widget for View {
                                     )
                                 },
                             ) {
-                                self.cache_presented.set(false);
+                                self.render_caches.cache_presented.set(false);
                                 self.draw_connections(
                                     r,
                                     d,
@@ -178,22 +178,22 @@ impl Widget for View {
                                 self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                             }
                         } else if self
-                            .pan_gpu
+                            .render_caches.pan_gpu
                             .borrow()
-                            .ready_for(self.pan_cache.borrow().mesh())
+                            .ready_for(self.render_caches.pan_cache.borrow().mesh())
                         {
                             // Host 先将此不可变 Mesh 绘入已有网格目标，再组合 Workbench；不移动顶点。
-                            self.gpu_presented.set(true);
+                            self.render_caches.gpu_presented.set(true);
                         } else {
                             // 无窗口绘制和首个 GPU 帧保留 CPU 路径。
                             if r.draw_mesh_translated_clipped(
-                                self.pan_cache.borrow().mesh(),
+                                self.render_caches.pan_cache.borrow().mesh(),
                                 self.bounds,
                                 origin,
                             )
                             .is_err()
                             {
-                                self.cache_presented.set(false);
+                                self.render_caches.cache_presented.set(false);
                                 self.draw_connections(
                                     r,
                                     d,
@@ -237,8 +237,8 @@ impl Widget for View {
                     }
                     self.draw_organization_groups(r, d, origin, scale);
                     // 动态调试绘制不进入 NodeSlice 或平移/移动 Mesh。
-                    if let Some(node) = s.debug.last_executed.and_then(|id| d.node(id))
-                        && crate::organization_view::node_visible(d, s.group_scope, node.id)
+                    if let Some(node) = s.debug_surface.debug.last_executed.and_then(|id| d.node(id))
+                        && crate::organization_view::node_visible(d, s.org.group_scope, node.id)
                     {
                         let rect = self.node_rect(node, origin, scale);
                         if rects_overlap(rect, self.bounds) {
@@ -249,11 +249,11 @@ impl Widget for View {
                             );
                         }
                     }
-                    for marker in s.debug.markers.values() {
+                    for marker in s.debug_surface.debug.markers.values() {
                         let Some(node) = d.node(marker.node) else {
                             continue;
                         };
-                        if !crate::organization_view::node_visible(d, s.group_scope, node.id) {
+                        if !crate::organization_view::node_visible(d, s.org.group_scope, node.id) {
                             continue;
                         }
                         let rect = self.node_rect(node, origin, scale);
@@ -299,14 +299,14 @@ impl Widget for View {
                             );
                         }
                     }
-                    if s.widget_reference_label_context.is_some()
-                        && s.widget_reference_label_context == s.context.or(s.author_context)
+                    if s.widget_refs.widget_reference_label_context.is_some()
+                        && s.widget_refs.widget_reference_label_context == s.author.context.or(s.author.author_context)
                     {
                         for node in &d.nodes {
-                            if !crate::organization_view::node_visible(d, s.group_scope, node.id) {
+                            if !crate::organization_view::node_visible(d, s.org.group_scope, node.id) {
                                 continue;
                             }
-                            if let Some((label, missing)) = s.widget_reference_labels.get(&node.id)
+                            if let Some((label, missing)) = s.widget_refs.widget_reference_labels.get(&node.id)
                             {
                                 let rect = self.node_rect(node, origin, scale);
                                 if !rects_overlap(rect, self.bounds) {
@@ -337,7 +337,7 @@ impl Widget for View {
                     }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
-                    }) = &self.gesture
+                    }) = &self.interaction.gesture
                         && self.gesture_at_presented_bounds()
                         && let Some(source) = d.node(*node)
                         && let Some(definition) = source.pin(*pin)
@@ -358,15 +358,15 @@ impl Widget for View {
                         ));
                     }
                     let pin_overlay_needed = release.is_some()
-                        || s.selected_wire.is_some()
-                        || self.hovered_wire.is_some()
+                        || s.selection.selected_wire.is_some()
+                        || self.hover.hovered_wire.is_some()
                         || wire_overlay.is_some()
-                        || self.hovered_node.is_some()
-                        || !s.selected_nodes.is_empty();
+                        || self.hover.hovered_node.is_some()
+                        || !s.selection.selected_nodes.is_empty();
                     self.draw_interaction_feedback(r, d, &s, origin, scale);
-                    if let Some(field) = self.field
-                        && self.field_inline.is_some()
-                        && s.context == Some(field.context)
+                    if let Some(field) = self.inline_editor.field
+                        && self.inline_editor.field_inline.is_some()
+                        && s.author.context == Some(field.context)
                     {
                         self.render_inline_field(r);
                     }
@@ -390,7 +390,7 @@ impl Widget for View {
                         self.draw_pin_overlay(r, d, origin, scale);
                     }
                     self.draw_hovered_pins(r, d, origin, scale);
-                    if let Some(marquee) = &self.marquee {
+                    if let Some(marquee) = &self.interaction.marquee {
                         r.draw_rect(
                             marquee.rect(),
                             Some(Color32::from_rgba_unmultiplied(65, 142, 220, 36)),
@@ -401,7 +401,7 @@ impl Widget for View {
             }
         }
         if matches!(self.kind, Kind::Canvas)
-            && let Some(point) = s.disconnect_cursor
+            && let Some(point) = s.viewport.disconnect_cursor
         {
             r.draw_icon(
                 &cell_icons::builtin::editor::PIN_DISCONNECT,
@@ -414,12 +414,12 @@ impl Widget for View {
                 r.draw_icon(&icon, rect, tint);
             }
         } else {
-            self.organization_controls.render(r);
+            self.org.organization_controls.render(r);
             self.draw_organization_properties_controls(r);
         }
         if matches!(self.kind, Kind::Canvas)
             && let Some(error) = s.current_operation_error().or_else(|| {
-                s.sequence_advisory.borrow_mut().message(s.document.as_ref()?, s.selected?)
+                s.sequence_advisory.borrow_mut().message(s.author.document.as_ref()?, s.selection.selected?)
             })
         {
             let box_rect = Rect::from_min_max(
@@ -443,27 +443,27 @@ impl Widget for View {
         }
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties(visitor);
-            self.organization_controls.visit(visitor);
-            if self.organization_menu.is_visible() && self.organization_menu_valid() {
-                visitor(&self.organization_menu);
+            self.org.organization_controls.visit(visitor);
+            if self.org.organization_menu.is_visible() && self.organization_menu_valid() {
+                visitor(&self.org.organization_menu);
             }
         }
-        if self.event_once_menu.is_visible() && self.event_once_menu_valid() {
-            visitor(&self.event_once_menu);
+        if self.inline_editor.event_once_menu.is_visible() && self.event_once_menu_valid() {
+            visitor(&self.inline_editor.event_once_menu);
         }
-        if self.field.is_some() {
+        if self.inline_editor.field.is_some() {
             if self
-                .field
+                .inline_editor.field
                 .is_some_and(|field| self.field_uses_select(field))
             {
-                visitor(&self.field_select);
+                visitor(&self.inline_editor.field_select);
             } else if self
-                .field
+                .inline_editor.field
                 .is_some_and(|field| self.field_uses_checkbox(field))
             {
-                visitor(&self.field_checkbox);
+                visitor(&self.inline_editor.field_checkbox);
             } else {
-                visitor(&self.field_input);
+                visitor(&self.inline_editor.field_input);
             }
         }
     }
@@ -473,27 +473,27 @@ impl Widget for View {
         }
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties_mut(visitor);
-            self.organization_controls.visit_mut(visitor);
-            if self.organization_menu.is_visible() && self.organization_menu_valid() {
-                visitor(&mut self.organization_menu);
+            self.org.organization_controls.visit_mut(visitor);
+            if self.org.organization_menu.is_visible() && self.organization_menu_valid() {
+                visitor(&mut self.org.organization_menu);
             }
         }
-        if self.event_once_menu.is_visible() && self.event_once_menu_valid() {
-            visitor(&mut self.event_once_menu);
+        if self.inline_editor.event_once_menu.is_visible() && self.event_once_menu_valid() {
+            visitor(&mut self.inline_editor.event_once_menu);
         }
-        if self.field.is_some() {
+        if self.inline_editor.field.is_some() {
             if self
-                .field
+                .inline_editor.field
                 .is_some_and(|field| self.field_uses_select(field))
             {
-                visitor(&mut self.field_select);
+                visitor(&mut self.inline_editor.field_select);
             } else if self
-                .field
+                .inline_editor.field
                 .is_some_and(|field| self.field_uses_checkbox(field))
             {
-                visitor(&mut self.field_checkbox);
+                visitor(&mut self.inline_editor.field_checkbox);
             } else {
-                visitor(&mut self.field_input);
+                visitor(&mut self.inline_editor.field_input);
             }
         }
     }
@@ -507,12 +507,12 @@ impl Widget for View {
             return;
         }
         self.apply_requested_zoom();
-        if self.release_pointer_pending {
-            self.release_pointer_pending = false;
+        if self.interaction.release_pointer_pending {
+            self.interaction.release_pointer_pending = false;
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
         }
-        let was_gesture = self.gesture.is_some();
+        let was_gesture = self.interaction.gesture.is_some();
         if self.organization_layout_pending() {
             ctx.request_layout();
         }
@@ -521,7 +521,7 @@ impl Widget for View {
             return;
         }
         // 属性只形成本地草稿；子控件保持原事件路径，背景手势不能提交无关作者命令。
-        if self.state.borrow().organization_properties.is_some() {
+        if self.state.borrow().org.organization_properties.is_some() {
             if editor_input::is_key_event(event)
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel)
             {
@@ -534,25 +534,25 @@ impl Widget for View {
                 return;
             }
         }
-        if ctx.target() == self.event_once_menu.id() || ctx.target() == self.organization_menu.id()
+        if ctx.target() == self.inline_editor.event_once_menu.id() || ctx.target() == self.org.organization_menu.id()
         {
             return;
         }
-        if self.gesture.is_some() && !self.gesture_at_presented_bounds() {
-            self.gesture = None;
+        if self.interaction.gesture.is_some() && !self.gesture_at_presented_bounds() {
+            self.interaction.gesture = None;
             self.dirty = true;
         }
-        if was_gesture && self.gesture.is_none() {
+        if was_gesture && self.interaction.gesture.is_none() {
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
             ctx.request_paint();
         }
-        if ctx.target() == self.field_input.id() {
+        if ctx.target() == self.inline_editor.field_input.id() {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
                 if !self.commit_field() {
-                    ctx.request_focus_for(self.field_input.id());
+                    ctx.request_focus_for(self.inline_editor.field_input.id());
                 } else {
                     self.cancel_field();
                 }
@@ -567,7 +567,7 @@ impl Widget for View {
             if ctx.phase() != UiEventPhase::Capture {
                 return;
             }
-            if self.field.is_none() {
+            if self.inline_editor.field.is_none() {
                 ctx.stop_propagation();
                 return;
             }
@@ -588,7 +588,7 @@ impl Widget for View {
             }
             return;
         }
-        if ctx.target() == self.field_select.id() {
+        if ctx.target() == self.inline_editor.field_select.id() {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
@@ -597,7 +597,7 @@ impl Widget for View {
             }
             return;
         }
-        if ctx.target() == self.field_checkbox.id() {
+        if ctx.target() == self.inline_editor.field_checkbox.id() {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
@@ -612,9 +612,9 @@ impl Widget for View {
         if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out) {
             // 字段是活动子节点；焦点从画布移到字段也会向此组合控件发送 Out，
             // 后续焦点离开字段时，取消由字段自己的处理器负责。
-            if self.field.is_some()
-                || self.event_once_menu.is_visible()
-                || self.organization_menu.is_visible()
+            if self.inline_editor.field.is_some()
+                || self.inline_editor.event_once_menu.is_visible()
+                || self.org.organization_menu.is_visible()
                 || self.node_search.visible()
             {
                 return;
@@ -622,20 +622,20 @@ impl Widget for View {
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             self.cancel_organization_point();
             self.cancel_pointer_intents(false);
-            self.gesture = None;
-            self.drag = None;
+            self.interaction.gesture = None;
+            self.interaction.drag = None;
             self.cancel_field();
             ctx.release_pointer();
             ctx.request_paint();
             return;
         }
-        let document = self.state.borrow().document.clone();
+        let document = self.state.borrow().author.document.clone();
         let Some(document) = document else {
             return;
         };
         if editor_input::is_key_event(event) {
             if matches!(self.kind, Kind::Canvas)
-                && self.state.borrow().organization_layout.is_some()
+                && self.state.borrow().org.organization_layout.is_some()
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
             {
                 let mut state = self.state.borrow_mut();
@@ -652,8 +652,8 @@ impl Widget for View {
                 self.cancel_organization_point();
                 self.cancel_organization_region(false);
                 self.state.borrow_mut().cancel_layout_preview();
-                self.gesture = None;
-                self.drag = None;
+                self.interaction.gesture = None;
+                self.interaction.drag = None;
                 self.cancel_field();
                 ctx.release_pointer();
                 ctx.request_layout();
@@ -667,12 +667,12 @@ impl Widget for View {
                 let mut s = self.state.borrow_mut();
                 if !s.read_only
                     && !s.busy
-                    && s.pending_move.is_none()
-                    && s.pending_field.is_none()
-                    && s.pending_wire.is_none()
-                    && let (Some(context), Some(_)) = (s.context, s.selected)
+                    && s.pending.pending_move.is_none()
+                    && s.pending.pending_field.is_none()
+                    && s.pending.pending_wire.is_none()
+                    && let (Some(context), Some(_)) = (s.author.context, s.selection.selected)
                 {
-                    let nodes = s.selected_nodes.clone();
+                    let nodes = s.selection.selected_nodes.clone();
                     s.edits.push(BlueprintEditAction {
                         context,
                         kind: if nodes.len() == 1 {
@@ -694,7 +694,7 @@ impl Widget for View {
                 let current = document
                     .nodes
                     .iter()
-                    .position(|n| Some(n.id) == s.selected)
+                    .position(|n| Some(n.id) == s.selection.selected)
                     .unwrap_or(0);
                 let index = if key_action(&s, event, BlueprintKeyAction::NavigateUp) {
                     current.saturating_sub(1)
@@ -707,18 +707,18 @@ impl Widget for View {
                 } else {
                     return;
                 };
-                if s.selected != Some(document.nodes[index].id)
-                    || s.selected_nodes.as_slice() != [document.nodes[index].id]
+                if s.selection.selected != Some(document.nodes[index].id)
+                    || s.selection.selected_nodes.as_slice() != [document.nodes[index].id]
                 {
                     s.cancel_unsubmitted_move();
                 }
-                s.selected = Some(document.nodes[index].id);
-                s.selected_nodes = vec![document.nodes[index].id];
-                s.selection_actions.clear();
-                let selected = s.selected;
-                s.actions.push(selected);
+                s.selection.selected = Some(document.nodes[index].id);
+                s.selection.selected_nodes = vec![document.nodes[index].id];
+                s.selection.selection_actions.clear();
+                let selected = s.selection.selected;
+                s.selection.actions.push(selected);
                 s.epoch = s.epoch.wrapping_add(1);
-                self.scroll = (index as f32 * 28. - (self.bounds.height() - 72.).max(0.)).max(0.);
+                self.camera.scroll = (index as f32 * 28. - (self.bounds.height() - 72.).max(0.)).max(0.);
                 ctx.request_paint();
                 ctx.stop_propagation();
                 return;
@@ -726,24 +726,24 @@ impl Widget for View {
         }
         if let Some(wheel) = editor_input::wheel(event) {
             self.cancel_organization_point();
-            self.organization_menu.set_visible(false);
+            self.org.organization_menu.set_visible(false);
             {
                 let mut state = self.state.borrow_mut();
-                state.organization_menu = None;
+                state.org.organization_menu = None;
                 state.context_flow_pin = None;
             }
             self.close_event_once_menu();
-            if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
+            if matches!(self.kind, Kind::Canvas) && self.state.borrow().viewport.suppress_wheel {
                 ctx.stop_propagation();
                 return;
             }
             if matches!(self.kind, Kind::Canvas) {
-                self.gesture = None;
-                self.drag = None;
+                self.interaction.gesture = None;
+                self.interaction.drag = None;
                 ctx.release_pointer();
                 self.zoom_at(wheel.position, wheel.delta.y, &document);
             } else {
-                self.scroll = (self.scroll - wheel.delta.y).clamp(
+                self.camera.scroll = (self.camera.scroll - wheel.delta.y).clamp(
                     0.,
                     (document.nodes.len() as f32 * 28. - self.bounds.height() + 110.).max(0.),
                 );
@@ -757,9 +757,9 @@ impl Widget for View {
             return;
         };
         if matches!(self.kind, Kind::Canvas)
-            && !self.state.borrow().graph_trial
+            && !self.state.borrow().debug_surface.graph_trial
             && self
-                .organization_region_draft
+                .org.organization_region_draft
                 .as_ref()
                 .is_none_or(|draft| draft.submitted)
             && let Some(position) = editor_input::context_request_position(&pointer)
@@ -772,24 +772,24 @@ impl Widget for View {
                 .find(|node| {
                     crate::organization_view::node_visible(
                         &document,
-                        self.state.borrow().group_scope,
+                        self.state.borrow().org.group_scope,
                         node.id,
                     ) && contains(self.node_rect(node, origin, scale), position)
                 })
                 .filter(|node| {
-                    self.state.borrow().debug.context.is_some()
+                    self.state.borrow().debug_surface.debug.context.is_some()
                         || matches!(
                             node.template,
                             blueprint_editor::NodeTemplate::BeginPlay
                                 | blueprint_editor::NodeTemplate::InputEvent
                         )
                         || (node.template == blueprint_editor::NodeTemplate::GetBinding
-                            && self.state.borrow().widget_reference_context
-                                == self.state.borrow().context
+                            && self.state.borrow().widget_refs.widget_reference_context
+                                == self.state.borrow().author.context
                             && self
                                 .state
                                 .borrow()
-                                .widget_reference_capabilities
+                                .widget_refs.widget_reference_capabilities
                                 .contains_key(&node.id))
                 })
                 .map(|node| node.id);
@@ -804,7 +804,7 @@ impl Widget for View {
                 self.state.borrow_mut().context_flow_pin = flow_pin;
                 if self.open_event_once_menu(node, position) {
                     ctx.request_layout();
-                    ctx.request_focus_for(self.event_once_menu.id());
+                    ctx.request_focus_for(self.inline_editor.event_once_menu.id());
                     ctx.stop_propagation();
                     return;
                 }
@@ -814,13 +814,13 @@ impl Widget for View {
                 && !self.state.borrow().can_open_node_search()
             {
                 self.blocked_search_secondary = Some(position);
-                self.organization_secondary_start = None;
+                self.org.organization_secondary_start = None;
             } else {
                 self.blocked_search_secondary = None;
-                self.organization_secondary_start = self
+                self.org.organization_secondary_start = self
                     .state
                     .borrow()
-                    .context
+                    .author.context
                     .map(|context| (position, context));
             }
         }
@@ -836,7 +836,7 @@ impl Widget for View {
                     && pointer.button == eui::PointerButton::Secondary
                 {
                     self.blocked_search_secondary = None;
-                    self.drag = None;
+                    self.interaction.drag = None;
                     ctx.release_pointer();
                     self.state.borrow_mut().deny_operation(NODE_CREATE);
                     ctx.request_paint();
@@ -859,8 +859,8 @@ impl Widget for View {
             match pointer.phase {
                 editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave => {
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
-                    self.gesture = None;
-                    self.drag = None;
+                    self.interaction.gesture = None;
+                    self.interaction.drag = None;
                     self.clear_hover();
                     self.dirty = true;
                     ctx.release_pointer();
@@ -869,20 +869,20 @@ impl Widget for View {
                     return;
                 }
                 editor_input::PointerPhase::Update => {
-                    if let Some(previous) = self.drag {
-                        self.drag = Some(pointer.position);
-                        self.pan += pointer.position - previous;
+                    if let Some(previous) = self.interaction.drag {
+                        self.interaction.drag = Some(pointer.position);
+                        self.camera.pan += pointer.position - previous;
                         self.clear_hover();
                         self.dirty = true;
                         ctx.request_paint();
                         ctx.stop_propagation();
                         return;
                     }
-                    self.drag = None;
-                    if matches!(self.gesture, Some(Gesture::Node { .. })) {
+                    self.interaction.drag = None;
+                    if matches!(self.interaction.gesture, Some(Gesture::Node { .. })) {
                         ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                     }
-                    if let Some(gesture) = &mut self.gesture {
+                    if let Some(gesture) = &mut self.interaction.gesture {
                         match gesture {
                             Gesture::Node {
                                 start,
@@ -897,7 +897,7 @@ impl Widget for View {
                                 if *dragging {
                                     // 移动优先于点击/编辑，即使指针回到原处。
                                     *value_click = None;
-                                    self.last_value_click = None;
+                                    self.inline_editor.last_value_click = None;
                                     *position = *start + (pointer.position - *down) / *scale;
                                 }
                             }
@@ -907,9 +907,9 @@ impl Widget for View {
                         self.dirty = true;
                         ctx.request_paint();
                         ctx.stop_propagation();
-                    } else if self.field.is_none() {
+                    } else if self.inline_editor.field.is_none() {
                         let (origin, scale) = self.transform(&document);
-                        if self.gesture.is_none() {
+                        if self.interaction.gesture.is_none() {
                             self.update_organization_cursor(
                                 ctx,
                                 &document,
@@ -925,14 +925,14 @@ impl Widget for View {
                     return;
                 }
                 editor_input::PointerPhase::End => {
-                    if self.drag.take().is_some() {
+                    if self.interaction.drag.take().is_some() {
                         ctx.release_pointer();
                         ctx.stop_propagation();
                         return;
                     }
-                    if let Some(gesture) = self.gesture.take() {
+                    if let Some(gesture) = self.interaction.gesture.take() {
                         ctx.set_cursor_icon(eui::CursorIcon::Default);
-                        self.gesture_geometry = None;
+                        self.interaction.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
                             let kind = match gesture {
@@ -949,7 +949,7 @@ impl Widget for View {
                                     let delta = pointer.position - down;
                                     let position = start + delta / scale;
                                     if dragging || delta.length_squared() >= 16. {
-                                        self.last_value_click = None;
+                                        self.inline_editor.last_value_click = None;
                                         (position != start
                                             && position.x.is_finite()
                                             && position.y.is_finite())
@@ -991,7 +991,7 @@ impl Widget for View {
                                                     }
                                                 }
                                             } else {
-                                                self.last_value_click =
+                                                self.inline_editor.last_value_click =
                                                     Some((node, Instant::now(), down));
                                             }
                                         }
@@ -1038,7 +1038,7 @@ impl Widget for View {
                                         if !wire_feedback::pin_types_compatible(
                                             self.state
                                                 .borrow()
-                                                .inspector_metadata
+                                                .inspector.inspector_metadata
                                                 .as_ref()
                                                 .map(|metadata| metadata.definition.as_ref()),
                                             to.pin(tp)?.data_type,
@@ -1058,7 +1058,7 @@ impl Widget for View {
                                         }
                                         let from_pin = from.pin_id(fp)?;
                                         let to_pin = to.pin_id(tp)?;
-                                        self.released_fusion = Some(ReleasedFusion {
+                                        self.interaction.released_fusion = Some(ReleasedFusion {
                                             context,
                                             node: other,
                                             pin: second.pin_id(other_pin)?,
@@ -1117,8 +1117,8 @@ impl Widget for View {
                                 }
                                 if let Some(pending) = PendingMove::from_kind(context, &kind) {
                                     // 没有 Update 时，End 也可以携带全部位移。
-                                    self.last_value_click = None;
-                                    s.pending_move = Some(pending);
+                                    self.inline_editor.last_value_click = None;
+                                    s.pending.pending_move = Some(pending);
                                 }
                                 s.stage_wire(context, &kind);
                                 s.edits.push(BlueprintEditAction { context, kind });
@@ -1129,7 +1129,7 @@ impl Widget for View {
                         ctx.request_paint();
                         ctx.stop_propagation();
                     }
-                    if self.gesture.is_none() && self.field.is_none() {
+                    if self.interaction.gesture.is_none() && self.inline_editor.field.is_none() {
                         let (origin, scale) = self.transform(&document);
                         self.update_hover(&document, pointer.position, origin, scale);
                     }
@@ -1144,8 +1144,8 @@ impl Widget for View {
         if self.organization_pointer_begin(ctx, &pointer, &document) {
             return;
         }
-        self.released_fusion = None;
-        self.pan_inertia.cancel();
+        self.interaction.released_fusion = None;
+        self.camera.pan_inertia.cancel();
         if matches!(self.kind, Kind::Canvas)
             && self
                 .state
@@ -1160,22 +1160,22 @@ impl Widget for View {
             )
         {
             let (origin, scale) = self.transform(&document);
-            let context = self.state.borrow().context.filter(|c| self.editable(*c));
+            let context = self.state.borrow().author.context.filter(|c| self.editable(*c));
             if let Some(context) = context
                 && let Some(geometry) = self.capture_gesture_geometry(context)
             {
-                self.gesture = self
+                self.interaction.gesture = self
                     .hit_pin(&document, pointer.position, origin, scale)
                     .map(|(node, pin)| Gesture::Disconnect { context, node, pin })
                     .or_else(|| {
                         self.hit_wire(&document, pointer.position, origin, scale)
                             .map(|(node, pin)| Gesture::DisconnectWire { context, node, pin })
                     });
-                if self.gesture.is_some() {
+                if self.interaction.gesture.is_some() {
                     self.clear_hover();
-                    self.gesture_geometry = Some(geometry);
+                    self.interaction.gesture_geometry = Some(geometry);
                     let s = self.state.borrow();
-                    self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
+                    self.interaction.gesture_selection = Some((s.selection.selected, s.selection.selected_nodes.clone()));
                     self.dirty = true;
                     ctx.request_paint();
                     ctx.capture_pointer();
@@ -1186,8 +1186,8 @@ impl Widget for View {
             }
         }
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
-            self.drag = Some(pointer.position);
-            self.gesture = None;
+            self.interaction.drag = Some(pointer.position);
+            self.interaction.gesture = None;
             ctx.capture_pointer();
             ctx.request_focus();
             ctx.stop_propagation();
@@ -1228,8 +1228,8 @@ impl Widget for View {
             self.state
                 .borrow_mut()
                 .select_target(target, selection_intent);
-            self.gesture = None;
-            self.drag = None;
+            self.interaction.gesture = None;
+            self.interaction.drag = None;
             ctx.request_focus();
             ctx.request_paint();
             ctx.stop_propagation();
@@ -1237,7 +1237,7 @@ impl Widget for View {
         }
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
-            let scope = self.state.borrow().group_scope;
+            let scope = self.state.borrow().org.group_scope;
             if let Some(node) = document
                 .nodes
                 .iter()
@@ -1252,7 +1252,7 @@ impl Widget for View {
                 })
             {
                 let node_id = node.id;
-                let context = self.state.borrow().context.filter(|c| self.editable(*c));
+                let context = self.state.borrow().author.context.filter(|c| self.editable(*c));
                 if let Some(context) = context
                     && let Ok(kind) = parse_field(node, Field::FlowAdd, "activate")
                 {
@@ -1267,8 +1267,8 @@ impl Widget for View {
                         .borrow_mut()
                         .select_target(Some(node_id), editor_input::SelectionIntent::Replace);
                 }
-                self.gesture = None;
-                self.drag = None;
+                self.interaction.gesture = None;
+                self.interaction.drag = None;
                 self.dirty = true;
                 ctx.request_focus();
                 ctx.request_paint();
@@ -1278,7 +1278,7 @@ impl Widget for View {
         }
         let mut value_target = None;
         let mut value_click = None;
-        let previous_value_click = self.last_value_click.take();
+        let previous_value_click = self.inline_editor.last_value_click.take();
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
             if let Some((node, value_rect)) = document
@@ -1300,7 +1300,7 @@ impl Widget for View {
                 value_target = Some(node);
                 value_click = Some(NodeValueClick {
                     anchor: value_rect,
-                    double_click: self.state.borrow().selected == Some(node)
+                    double_click: self.state.borrow().selection.selected == Some(node)
                         && previous_value_click.is_some_and(|(last, at, point)| {
                             last == node
                                 && Instant::now().duration_since(at).as_millis() <= 450
@@ -1318,12 +1318,12 @@ impl Widget for View {
                 && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
             {
                 let mut state = self.state.borrow_mut();
-                state.selected_wire = Some((node, pin));
-                state.selected = None;
-                state.selected_nodes.clear();
-                state.actions.clear();
-                state.actions.push(None);
-                state.selection_actions.clear();
+                state.selection.selected_wire = Some((node, pin));
+                state.selection.selected = None;
+                state.selection.selected_nodes.clear();
+                state.selection.actions.clear();
+                state.selection.actions.push(None);
+                state.selection.selection_actions.clear();
                 state.epoch = state.epoch.wrapping_add(1);
                 drop(state);
                 self.dirty = true;
@@ -1355,26 +1355,26 @@ impl Widget for View {
                     });
                 let context = {
                     let s = self.state.borrow();
-                    s.context.filter(|_| {
+                    s.author.context.filter(|_| {
                         !s.read_only
                             && !s.busy
-                            && s.pending_move.is_none()
-                            && s.pending_field.is_none()
-                            && s.pending_wire.is_none()
+                            && s.pending.pending_move.is_none()
+                            && s.pending.pending_field.is_none()
+                            && s.pending.pending_wire.is_none()
                     })
                 };
                 if let Some(context) = context
-                    && self.queued_drags.is_empty()
+                    && self.interaction.queued_drags.is_empty()
                     && let Some(geometry) = self.capture_gesture_geometry(context)
                 {
-                    self.gesture_geometry = Some(geometry);
+                    self.interaction.gesture_geometry = Some(geometry);
                     if let Some((node, pin)) = hit_pin.filter(|_| {
                         self.state
                             .borrow()
                             .operation_reason("blueprint.pin_connect")
                             .is_none()
                     }) {
-                        self.gesture = Some(Gesture::Wire {
+                        self.interaction.gesture = Some(Gesture::Wire {
                             context,
                             node,
                             pin,
@@ -1390,7 +1390,7 @@ impl Widget for View {
                                 .is_none()
                         })
                     {
-                        self.gesture = Some(Gesture::Node {
+                        self.interaction.gesture = Some(Gesture::Node {
                             context,
                             node: node.id,
                             start: node.position,
@@ -1408,14 +1408,14 @@ impl Widget for View {
                         });
                     }
                 }
-                if self.gesture.is_none()
+                if self.interaction.gesture.is_none()
                     && hit_pin.is_none()
                     && let Some(node) = selected.and_then(|id| document.node(id))
                 {
                     self.begin_deferred_drag(node, pointer.position, origin, scale);
                 }
-                if self.gesture.is_some()
-                    || self.deferred_drag.as_ref().is_some_and(|d| !d.released)
+                if self.interaction.gesture.is_some()
+                    || self.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released)
                 {
                     self.clear_hover();
                     ctx.capture_pointer();
@@ -1424,14 +1424,14 @@ impl Widget for View {
                     let state = self.state.borrow();
                     log::debug!(target: "cell_editor::blueprint_drag",
                         "press not armed: node={:?} busy={} readonly={} pending_move={} pending_field={} pending_wire={} command_context={:?} author_context={:?} painted_camera={:?}",
-                        selected, state.busy, state.read_only, state.pending_move.is_some(),
-                        state.pending_field.is_some(), state.pending_wire.is_some(), state.context,
-                        state.author_context, state.painted_canvas);
+                        selected, state.busy, state.read_only, state.pending.pending_move.is_some(),
+                        state.pending.pending_field.is_some(), state.pending.pending_wire.is_some(), state.author.context,
+                        state.author.author_context, state.viewport.painted_canvas);
                 }
                 selected
             }
             Kind::Hierarchy => {
-                let y = pointer.position.y - self.bounds.min.y - 39. + self.scroll;
+                let y = pointer.position.y - self.bounds.min.y - 39. + self.camera.scroll;
                 if y < 0. {
                     return;
                 }
@@ -1442,21 +1442,21 @@ impl Widget for View {
             let mut s = self.state.borrow_mut();
             if matches!(self.kind, Kind::Canvas)
                 && selected
-                    .is_some_and(|id| s.selected_nodes.len() > 1 && s.selected_nodes.contains(&id))
+                    .is_some_and(|id| s.selection.selected_nodes.len() > 1 && s.selection.selected_nodes.contains(&id))
             {
-                s.actions.clear();
-                s.selection_actions.clear();
+                s.selection.actions.clear();
+                s.selection.selection_actions.clear();
                 s.select_target(selected, editor_input::SelectionIntent::Add);
             } else {
                 s.select_target(selected, editor_input::SelectionIntent::Replace);
             }
         }
-        if self.gesture.is_some() {
+        if self.interaction.gesture.is_some() {
             let s = self.state.borrow();
-            self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
+            self.interaction.gesture_selection = Some((s.selection.selected, s.selection.selected_nodes.clone()));
         }
-        if matches!(self.gesture, Some(Gesture::Node { .. }))
-            || self.deferred_drag.as_ref().is_some_and(|d| !d.released)
+        if matches!(self.interaction.gesture, Some(Gesture::Node { .. }))
+            || self.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released)
         {
             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
         }
@@ -1467,25 +1467,25 @@ impl Widget for View {
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
             focus_policy: eui::FocusPolicy::Strong,
-            escape_cancels_pointer_capture: self.marquee.is_some()
+            escape_cancels_pointer_capture: self.interaction.marquee.is_some()
                 || matches!(
-                    self.gesture,
+                    self.interaction.gesture,
                     Some(Gesture::Node { .. } | Gesture::Wire { .. })
                 )
                 || self
-                    .deferred_drag
+                    .interaction.deferred_drag
                     .as_ref()
                     .is_some_and(|drag| !drag.released),
             layout_support: eui::layout::LayoutSupport::Slot,
             needs_frame: {
                 self.node_search.visible()
-                    || self.released_fusion.is_some()
-                    || self.pin_hover.needs_frame()
+                    || self.interaction.released_fusion.is_some()
+                    || self.hover.pin_hover.needs_frame()
                     || (matches!(self.kind, Kind::Canvas)
                         && self
                             .state
                             .borrow()
-                            .requested_zoom
+                            .viewport.requested_zoom
                             .is_some_and(|request| request.geometry.widget == self.id))
             },
             ..eui::WidgetPolicy::DEFAULT

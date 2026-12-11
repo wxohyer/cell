@@ -79,7 +79,7 @@ fn library_wire_draft_and_drag_preview_share_definition_source_compatibility() {
             .compatible
     );
     views.state.borrow_mut().stage_wire(context, &intent);
-    assert!(views.state.borrow().pending_wire.is_some());
+    assert!(views.state.borrow().pending.pending_wire.is_some());
     assert_eq!(
         graph.connections, before,
         "preview is not a second connection authority"
@@ -232,7 +232,7 @@ fn deliver(f: &mut Fixture, graph: BlueprintEditor) {
         .views
         .state
         .borrow()
-        .pending_wire
+        .pending.pending_wire
         .as_ref()
         .unwrap()
         .context;
@@ -245,7 +245,7 @@ fn deliver(f: &mut Fixture, graph: BlueprintEditor) {
     f.views.set_edit_context(Some(c), false, false);
     f.views
         .sync_author_snapshot(f.graph.clone(), c, Some(f.from), "confirmed".into());
-    assert!(f.views.state.borrow().pending_wire.is_none());
+    assert!(f.views.state.borrow().pending.pending_wire.is_none());
 }
 fn visible(f: &Fixture) -> Vec<blueprint_editor::BlueprintConnection> {
     presented_edges(&f.graph, view(f).wire_preview(&f.graph)).collect()
@@ -254,7 +254,7 @@ fn visible(f: &Fixture) -> Vec<blueprint_editor::BlueprintConnection> {
 fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
     let v = view(f);
     let (origin, scale) = v.transform(&f.graph);
-    let release = v.released_fusion.filter(|e| v.released_fusion_valid(*e));
+    let release = v.interaction.released_fusion.filter(|e| v.released_fusion_valid(*e));
     let mut actual = Renderer::new(font, None);
     v.draw_connections(
         &mut actual,
@@ -358,8 +358,8 @@ fn reduced_motion_pan_and_resize_retire_decoration_not_the_connection() {
     assert!(!view(&f).needs_frame());
     assert_single_body(&f, &mut font);
     edit_view(&mut f, |v| {
-        v.pan += Vec2::new(9., 3.);
-        v.zoom = 0.85;
+        v.camera.pan += Vec2::new(9., 3.);
+        v.camera.zoom = 0.85;
         v.bounds.max += Vec2::new(25., 15.);
     });
     assert_single_body(&f, &mut font);
@@ -380,7 +380,7 @@ fn failed_connect_retires_body_and_glow_but_unrelated_rejection_does_not() {
     assert_eq!(visible(&f).len(), 1);
     f.views.move_submission_result(&action, false);
     assert!(visible(&f).is_empty());
-    assert!(!view(&f).released_fusion_valid(view(&f).released_fusion.unwrap()));
+    assert!(!view(&f).released_fusion_valid(view(&f).interaction.released_fusion.unwrap()));
 }
 #[test]
 fn pending_wire_survives_selection_but_not_foreign_document_or_read_only() {
@@ -443,7 +443,7 @@ fn disconnect_remains_hidden_until_confirmed_and_never_resubmits_on_frames() {
 fn failed_keyboard_disconnect_restores_wire_and_hit_target() {
     let f = fixture(true);
     let point = wire_point(&f);
-    f.views.state.borrow_mut().selected_wire =
+    f.views.state.borrow_mut().selection.selected_wire =
         Some((f.to, f.graph.node(f.to).unwrap().pin_id(0).unwrap()));
     let action = f.views.selected_wire_delete_action().unwrap();
     f.views.move_submission_result(&action, true);
@@ -514,19 +514,19 @@ fn busy_status_repaint_does_not_rebuild_static_geometry() {
         let mut r = Renderer::new(&mut font, None);
         view(&f).render(&mut r);
     }
-    let before = view(&f).pan_cache.borrow().rebuilds;
-    let c = f.views.state.borrow().context.unwrap();
-    let display = f.views.state.borrow().document.clone().unwrap();
+    let before = view(&f).render_caches.pan_cache.borrow().rebuilds;
+    let c = f.views.state.borrow().author.context.unwrap();
+    let display = f.views.state.borrow().author.document.clone().unwrap();
     f.views.set_edit_context(Some(c), false, true);
     f.views
         .sync_author_snapshot(f.graph.clone(), c, Some(f.from), "waiting on IO".into());
     assert!(Arc::ptr_eq(
-        f.views.state.borrow().document.as_ref().unwrap(),
+        f.views.state.borrow().author.document.as_ref().unwrap(),
         &display
     ));
     let mut r = Renderer::new(&mut font, None);
     view(&f).render(&mut r);
-    assert_eq!(view(&f).pan_cache.borrow().rebuilds, before);
+    assert_eq!(view(&f).render_caches.pan_cache.borrow().rebuilds, before);
 }
 #[test]
 fn warm_wire_hit_uses_retained_samples_and_pan_does_not_rebuild() {
@@ -590,16 +590,16 @@ fn clear_hover_clears_every_overlay_even_when_node_hover_is_present() {
     let from = f.from;
     let to = f.to;
     edit_view(&mut f, |v| {
-        v.hovered_node = Some(from);
-        v.hovered_value = Some(from);
-        v.hovered_pin = Some((from, 0));
-        v.hovered_wire = Some((to, 0));
+        v.hover.hovered_node = Some(from);
+        v.hover.hovered_value = Some(from);
+        v.hover.hovered_pin = Some((from, 0));
+        v.hover.hovered_wire = Some((to, 0));
         assert!(v.clear_hover());
         assert!(
-            v.hovered_node.is_none()
-                && v.hovered_value.is_none()
-                && v.hovered_pin.is_none()
-                && v.hovered_wire.is_none()
+            v.hover.hovered_node.is_none()
+                && v.hover.hovered_value.is_none()
+                && v.hover.hovered_pin.is_none()
+                && v.hover.hovered_wire.is_none()
         );
     });
 }
@@ -612,7 +612,7 @@ fn pin_hover_animates_and_only_highlights_presented_incident_wires() {
     let fanout = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(430., 245.));
     graph.connect(other, 0, f.to, 1).unwrap();
     graph.connect(f.from, 0, fanout, 0).unwrap();
-    let context = f.views.state.borrow().context.unwrap();
+    let context = f.views.state.borrow().author.context.unwrap();
     let graph = Arc::new(graph);
     f.views
         .sync_author_snapshot(graph.clone(), context, Some(f.from), "hover-test".into());
@@ -627,9 +627,9 @@ fn pin_hover_animates_and_only_highlights_presented_incident_wires() {
         assert!(v.update_hover(&graph, start, origin, scale));
         assert!(v.needs_frame());
         v.update_frame(0.02, theme);
-        let strength = v.pin_hover.strength(graph.node(from).unwrap(), 0);
+        let strength = v.hover.pin_hover.strength(graph.node(from).unwrap(), 0);
         assert!(strength > 0. && strength < 1.);
-        assert!(v.pin_hover.has_connected_wire(&graph, None));
+        assert!(v.hover.pin_hover.has_connected_wire(&graph, None));
 
         let mut actual = Renderer::new(&mut font, None);
         v.draw_connections(
@@ -666,20 +666,20 @@ fn pin_hover_animates_and_only_highlights_presented_incident_wires() {
         assert_eq!(actual.vertices, expected.vertices);
 
         v.update_frame(0.10, theme);
-        assert_eq!(v.pin_hover.strength(graph.node(from).unwrap(), 0), 1.);
+        assert_eq!(v.hover.pin_hover.strength(graph.node(from).unwrap(), 0), 1.);
         assert!(!v.needs_frame());
         v.clear_hover();
         v.update_frame(0.02, theme);
-        let fading = v.pin_hover.strength(graph.node(from).unwrap(), 0);
+        let fading = v.hover.pin_hover.strength(graph.node(from).unwrap(), 0);
         assert!(fading > 0. && fading < 1.);
         v.update_frame(0.10, theme);
-        assert!(!v.pin_hover.has_connected_wire(&graph, None));
+        assert!(!v.hover.pin_hover.has_connected_wire(&graph, None));
         assert!(!v.needs_frame());
 
         assert!(v.update_hover(&graph, end, origin, scale));
         v.update_frame(0., eui::MotionTheme::disabled());
-        assert_eq!(v.pin_hover.strength(graph.node(to).unwrap(), 0), 1.);
-        assert!(v.pin_hover.has_connected_wire(&graph, None));
+        assert_eq!(v.hover.pin_hover.strength(graph.node(to).unwrap(), 0), 1.);
+        assert!(v.hover.pin_hover.has_connected_wire(&graph, None));
         assert!(!v.needs_frame());
     });
     assert!(f.views.take_edit_actions().is_empty());
@@ -696,9 +696,9 @@ fn unconnected_pin_glow_does_not_require_the_wire_overlay() {
         let (origin, scale) = v.transform(&graph);
         assert!(v.update_hover(&graph, start, origin, scale));
         v.update_frame(0.03, eui::MotionTheme::default());
-        let strength = v.pin_hover.strength(graph.node(from).unwrap(), 0);
+        let strength = v.hover.pin_hover.strength(graph.node(from).unwrap(), 0);
         assert!(strength > 0. && strength < 1.);
-        assert!(!v.pin_hover.has_connected_wire(&graph, None));
+        assert!(!v.hover.pin_hover.has_connected_wire(&graph, None));
         let mut renderer = Renderer::new(&mut font, None);
         v.draw_hovered_pins(&mut renderer, &graph, origin, scale);
         let shadow_alpha = (185. * strength).round() as u8;
@@ -743,7 +743,7 @@ fn memoized_hit_cannot_survive_a_disconnect_projection_or_a_new_snapshot() {
 fn switching_graph_under_same_owner_retires_released_fusion_and_late_ack() {
     let mut f = fixture(false);
     let action = connect(&mut f);
-    assert!(view(&f).released_fusion.is_some());
+    assert!(view(&f).interaction.released_fusion.is_some());
     let next = BlueprintEditContext {
         graph: blueprint_editor::GraphTarget::Definition {
             definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
@@ -752,13 +752,13 @@ fn switching_graph_under_same_owner_retires_released_fusion_and_late_ack() {
         ..action.context
     };
     f.views.set_edit_context(Some(next), false, false);
-    assert!(!view(&f).released_fusion_valid(view(&f).released_fusion.unwrap()));
+    assert!(!view(&f).released_fusion_valid(view(&f).interaction.released_fusion.unwrap()));
     f.views.move_submission_result(&action, true);
-    assert!(f.views.state.borrow().pending_wire.is_none());
+    assert!(f.views.state.borrow().pending.pending_wire.is_none());
     edit_view(&mut f, |view| {
         view.update_frame(0., eui::MotionTheme::default());
     });
-    assert!(view(&f).released_fusion.is_none());
+    assert!(view(&f).interaction.released_fusion.is_none());
     assert!(f.graph.connections.is_empty());
 }
 

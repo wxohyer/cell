@@ -4,7 +4,7 @@ use super::*;
 
 impl BlueprintViews {
     pub fn begin_navigation_frame(&self) {
-        self.state.borrow_mut().suppress_wheel = false;
+        self.state.borrow_mut().viewport.suppress_wheel = false;
     }
 
     pub fn tick_pan_inertia(&self, scene: &mut eui::UiScene, delta_seconds: f32) {
@@ -14,7 +14,7 @@ impl BlueprintViews {
             let has_inertia = scene
                 .with_widget(id, |widget| {
                     widget.as_any().downcast_ref::<View>().is_some_and(|view| {
-                        matches!(view.kind, Kind::Canvas) && view.pan_inertia.is_active()
+                        matches!(view.kind, Kind::Canvas) && view.camera.pan_inertia.is_active()
                     })
                 })
                 .unwrap_or(false);
@@ -27,49 +27,49 @@ impl BlueprintViews {
             }
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-                let delta = view.pan_inertia.advance(delta_seconds);
+                let delta = view.camera.pan_inertia.advance(delta_seconds);
                 if delta != Vec2::ZERO {
-                    view.pan += delta;
+                    view.camera.pan += delta;
                     view.clear_hover();
                     view.dirty = true;
                 }
-                active |= view.pan_inertia.is_active();
+                active |= view.camera.pan_inertia.is_active();
             });
         }
-        self.state.borrow_mut().pan_inertia_active = active;
+        self.state.borrow_mut().viewport.pan_inertia_active = active;
     }
 
     pub fn pan_inertia_active(&self) -> bool {
-        self.state.borrow().pan_inertia_active
+        self.state.borrow().viewport.pan_inertia_active
     }
     pub fn pan_counters_for_test(&self, scene: &eui::UiScene) -> (u64, u64, u64) {
-        let Some(geometry) = self.state.borrow().painted_canvas else {
+        let Some(geometry) = self.state.borrow().viewport.painted_canvas else {
             return (0, 0, 0);
         };
         scene
             .with_widget(geometry.widget, |widget| {
                 let view = widget.as_any().downcast_ref::<View>().unwrap();
-                let cache = view.pan_cache.borrow();
-                (cache.rebuilds, cache.hits, view.pan_gpu.borrow().uploads)
+                let cache = view.render_caches.pan_cache.borrow();
+                (cache.rebuilds, cache.hits, view.render_caches.pan_gpu.borrow().uploads)
             })
             .unwrap_or_default()
     }
     pub fn reset_pan_gpu_for_test(&self, scene: &mut eui::UiScene) {
-        let Some(geometry) = self.state.borrow().painted_canvas else {
+        let Some(geometry) = self.state.borrow().viewport.painted_canvas else {
             return;
         };
         scene.with_widget_mut_preserving_structure(geometry.widget, |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-            *view.pan_gpu.get_mut() = Default::default();
+            *view.render_caches.pan_gpu.get_mut() = Default::default();
             view.dirty = true;
         });
     }
     pub fn pan_gpu_stats_for_test(&self, scene: &eui::UiScene) -> Option<render::UiRenderStats> {
-        let geometry = self.state.borrow().painted_canvas?;
+        let geometry = self.state.borrow().viewport.painted_canvas?;
         scene
             .with_widget(geometry.widget, |widget| {
                 let view = widget.as_any().downcast_ref::<View>().unwrap();
-                let gpu = view.pan_gpu.borrow();
+                let gpu = view.render_caches.pan_gpu.borrow();
                 gpu.ready()
                     .then(|| gpu.renderer().current_frame_stats(false))
             })
@@ -78,19 +78,19 @@ impl BlueprintViews {
     /// 提供指针前，由 Host 先解析可见性与浮层路由。
     pub fn update_disconnect_cursor(&self, point: Option<Vec2>) -> Option<eui::CursorIcon> {
         let mut s = self.state.borrow_mut();
-        let before = s.disconnect_cursor;
-        s.disconnect_cursor = point.filter(|_| {
+        let before = s.viewport.disconnect_cursor;
+        s.viewport.disconnect_cursor = point.filter(|_| {
             s.input_actions.disconnect
                 && (!s.input_actions.author_shortcuts_managed
                     || s.input_actions.disconnect_modifiers.is_some())
-                && s.context.is_some()
+                && s.author.context.is_some()
                 && !s.read_only
                 && !s.busy
         });
-        if before != s.disconnect_cursor {
+        if before != s.viewport.disconnect_cursor {
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.disconnect_cursor.is_some() {
+        if s.viewport.disconnect_cursor.is_some() {
             Some(eui::CursorIcon::Hidden)
         } else if before.is_some() {
             Some(eui::CursorIcon::Default)
@@ -111,7 +111,7 @@ impl BlueprintViews {
     pub fn zoom_factor(&self) -> f32 {
         self.state
             .borrow()
-            .painted_canvas
+            .viewport.painted_canvas
             .map_or(1., |geometry| geometry.scale)
     }
 
@@ -119,7 +119,7 @@ impl BlueprintViews {
     pub fn requested_zoom_factor(&self) -> Option<f32> {
         self.state
             .borrow()
-            .requested_zoom
+            .viewport.requested_zoom
             .map(|request| request.factor)
     }
 
@@ -130,7 +130,7 @@ impl BlueprintViews {
             return false;
         }
         let mut state = self.state.borrow_mut();
-        let Some(geometry) = state.geometry else {
+        let Some(geometry) = state.viewport.geometry else {
             return false;
         };
         if geometry.bounds.width() <= 0. || geometry.bounds.height() <= 0. {
@@ -138,12 +138,12 @@ impl BlueprintViews {
         }
         let factor = factor.clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
         let current = state
-            .requested_zoom
+            .viewport.requested_zoom
             .map_or(geometry.scale, |request| request.factor);
         if (current - factor).abs() <= f32::EPSILON {
             return false;
         }
-        state.requested_zoom = Some(CanvasZoomRequest { geometry, factor });
+        state.viewport.requested_zoom = Some(CanvasZoomRequest { geometry, factor });
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
@@ -181,10 +181,10 @@ impl BlueprintViews {
             .or_else(|| {
                 let state = self.state.borrow();
                 state
-                    .painted_canvas
+                    .viewport.painted_canvas
                     .filter(|g| {
                         state.read_only
-                            && state.context.is_none()
+                            && state.author.context.is_none()
                             && g.bounds.width() > 0.
                             && g.bounds.height() > 0.
                             && contains(g.bounds, point)
@@ -217,29 +217,29 @@ impl BlueprintViews {
                 if !matches!(view.kind, Kind::Canvas) || view.bounds != bounds {
                     return false;
                 }
-                let Some(document) = view.state.borrow().document.clone() else {
+                let Some(document) = view.state.borrow().author.document.clone() else {
                     return false;
                 };
                 view.apply_requested_zoom();
                 view.cancel_pointer_intents(false);
-                view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
-                view.gesture = None;
-                view.drag = None;
+                view.interaction.release_pointer_pending |= view.interaction.gesture.is_some() || view.interaction.drag.is_some();
+                view.interaction.gesture = None;
+                view.interaction.drag = None;
                 view.clear_hover();
                 view.zoom_by(point, zoom_factor, &document);
-                view.pan += pan;
+                view.camera.pan += pan;
                 if pan != Vec2::ZERO {
-                    view.pan_inertia.push(pan, 1. / 60.);
+                    view.camera.pan_inertia.push(pan, 1. / 60.);
                 }
                 view.dirty = true;
                 if suppress_wheel {
-                    view.state.borrow_mut().suppress_wheel = true;
+                    view.state.borrow_mut().viewport.suppress_wheel = true;
                 }
                 true
             })
             .unwrap_or(false);
         if moved && pan != Vec2::ZERO {
-            self.state.borrow_mut().pan_inertia_active = true;
+            self.state.borrow_mut().viewport.pan_inertia_active = true;
         }
         moved
     }
@@ -264,7 +264,7 @@ impl BlueprintViews {
         }
     }
     pub fn fit_canvas(&self, scene: &mut eui::UiScene) {
-        self.state.borrow_mut().requested_zoom = None;
+        self.state.borrow_mut().viewport.requested_zoom = None;
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
             scene.with_widget_mut_preserving_structure(id, |widget| {
@@ -272,15 +272,15 @@ impl BlueprintViews {
                     && matches!(view.kind, Kind::Canvas)
                 {
                     view.cancel_pointer_intents(false);
-                    view.pan = Vec2::ZERO;
-                    view.zoom = 1.;
-                    view.fitted.set(None);
-                    view.gesture = None;
-                    view.drag = None;
+                    view.camera.pan = Vec2::ZERO;
+                    view.camera.zoom = 1.;
+                    view.camera.fitted.set(None);
+                    view.interaction.gesture = None;
+                    view.interaction.drag = None;
                     view.clear_hover();
-                    view.pan_inertia.cancel();
+                    view.camera.pan_inertia.cancel();
                     view.dirty = true;
-                    view.state.borrow_mut().geometry = None;
+                    view.state.borrow_mut().viewport.geometry = None;
                 }
             });
         }
@@ -289,7 +289,7 @@ impl BlueprintViews {
     pub fn focus_node(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
         let (document, ids) = {
             let s = self.state.borrow();
-            (s.document.clone(), s.view_ids.clone())
+            (s.author.document.clone(), s.view_ids.clone())
         };
         let Some(document) = document else {
             return false;
@@ -312,9 +312,9 @@ impl BlueprintViews {
                     return;
                 }
                 view.cancel_pointer_intents(false);
-                view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
-                view.gesture = None;
-                view.drag = None;
+                view.interaction.release_pointer_pending |= view.interaction.gesture.is_some() || view.interaction.drag.is_some();
+                view.interaction.gesture = None;
+                view.interaction.drag = None;
                 view.clear_hover();
                 let mut scope = None;
                 for _ in 0..64 {
@@ -325,31 +325,31 @@ impl BlueprintViews {
                     };
                     scope = Some(group.id);
                 }
-                view.state.borrow_mut().group_scope = scope;
+                view.state.borrow_mut().org.group_scope = scope;
                 view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
                 let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
-                view.pan += visible_center - (origin + center * scale);
+                view.camera.pan += visible_center - (origin + center * scale);
                 view.dirty = true;
                 focused = true;
             });
         }
         if focused {
             let mut s = self.state.borrow_mut();
-            if s.selected != Some(node) || s.selected_nodes.as_slice() != [node] {
+            if s.selection.selected != Some(node) || s.selection.selected_nodes.as_slice() != [node] {
                 s.cancel_unsubmitted_move();
             }
-            s.selected = Some(node);
-            s.selected_nodes = vec![node];
-            s.selection_actions.clear();
-            s.actions.push(Some(node));
-            s.geometry = None;
+            s.selection.selected = Some(node);
+            s.selection.selected_nodes = vec![node];
+            s.selection.selection_actions.clear();
+            s.selection.actions.push(Some(node));
+            s.viewport.geometry = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
         focused
     }
     pub fn grid_image(&self) -> eui::ExternalImageId {
-        self.state.borrow().grid.image
+        self.state.borrow().viewport.grid.image
     }
 
     pub fn encode_grid(
@@ -357,7 +357,7 @@ impl BlueprintViews {
         scene: &eui::UiScene,
         frame: &mut crate::blueprint_paint::BlueprintGpuFrame<'_, '_>,
     ) -> Result<bool, String> {
-        let Some(geometry) = self.state.borrow().painted_canvas else {
+        let Some(geometry) = self.state.borrow().viewport.painted_canvas else {
             return Ok(false);
         };
         fn visible(widget: &dyn Widget, id: WidgetId) -> bool {
@@ -387,14 +387,14 @@ impl BlueprintViews {
                     .as_any()
                     .downcast_ref::<View>()
                     .ok_or("蓝图视图已变化")?;
-                let mut gpu = view.pan_gpu.borrow_mut();
+                let mut gpu = view.render_caches.pan_gpu.borrow_mut();
                 let result = (|| {
-                    if view.cache_presented.get() {
+                    if view.render_caches.cache_presented.get() {
                         let outcome = gpu.prepare(
                             frame.context,
                             &font,
                             &images,
-                            view.pan_cache.borrow().mesh(),
+                            view.render_caches.pan_cache.borrow().mesh(),
                             geometry.bounds.size(),
                             geometry.origin - geometry.bounds.min,
                         )?;
@@ -404,32 +404,32 @@ impl BlueprintViews {
                             render::core::frame_resources::RendererPreparationOutcome::Deferred(_)
                         ) {
                             gpu.invalidate();
-                            view.gpu_presented.set(false);
+                            view.render_caches.gpu_presented.set(false);
                             let mut state = self.state.borrow_mut();
-                            frame.images.unregister(state.grid.image);
+                            frame.images.unregister(state.viewport.grid.image);
                             state.epoch = state.epoch.wrapping_add(1);
                             return Ok(());
                         }
-                        if view.gpu_presented.get() {
+                        if view.render_caches.gpu_presented.get() {
                             gpu.renderer()
                                 .pin_frame(frame.pins)
                                 .map_err(|error| error.to_string())?;
                         }
                     }
-                    self.state.borrow_mut().grid.encode_with_mesh(
+                    self.state.borrow_mut().viewport.grid.encode_with_mesh(
                         frame,
                         geometry.bounds,
                         geometry.origin,
                         geometry.scale,
-                        view.gpu_presented.get().then(|| gpu.renderer()),
+                        view.render_caches.gpu_presented.get().then(|| gpu.renderer()),
                     )
                 })();
                 if result.is_err() {
                     // 目标或图集失败时，不能把旧节点留在网格目标内，影响下一帧 CPU 回退。
                     gpu.invalidate();
-                    view.gpu_presented.set(false);
+                    view.render_caches.gpu_presented.set(false);
                     let mut state = self.state.borrow_mut();
-                    frame.images.unregister(state.grid.image);
+                    frame.images.unregister(state.viewport.grid.image);
                     state.epoch = state.epoch.wrapping_add(1);
                 }
                 result
@@ -447,23 +447,23 @@ impl BlueprintViews {
                 if state.deny_operation(op) {
                     // 尚未交给 Host 的本地候选才退役；已提交回执不在此队列中。
                     if state
-                        .pending_move
+                        .pending.pending_move
                         .as_ref()
                         .is_some_and(|p| !p.accepted && p.matches(edit))
                     {
-                        state.pending_move = None;
+                        state.pending.pending_move = None;
                     }
-                    if state.pending_wire.as_ref().is_some_and(|p| {
+                    if state.pending.pending_wire.as_ref().is_some_and(|p| {
                         !p.accepted && p.context == edit.context && p.kind == edit.kind
                     }) {
-                        state.pending_wire = None;
+                        state.pending.pending_wire = None;
                     }
-                    if state.pending_field.as_ref().is_some_and(|p| {
+                    if state.pending.pending_field.as_ref().is_some_and(|p| {
                         !p.accepted
                             && p.lease.context == edit.context
                             && field_feedback::same_field_edit(&p.kind, &edit.kind)
                     }) {
-                        state.pending_field = None;
+                        state.pending.pending_field = None;
                     }
                     false
                 } else {
@@ -476,7 +476,7 @@ impl BlueprintViews {
         std::mem::take(&mut self.state.borrow_mut().event_once_requests)
     }
     pub fn take_widget_getter_requests(&self) -> Vec<WidgetGetterRequest> {
-        std::mem::take(&mut self.state.borrow_mut().widget_getter_requests)
+        std::mem::take(&mut self.state.borrow_mut().widget_refs.widget_getter_requests)
     }
     pub fn request_timeline_editor(&self, context: BlueprintEditContext, node: NodeId) {
         let mut state = self.state.borrow_mut();
@@ -495,11 +495,11 @@ impl BlueprintViews {
         node: NodeId,
     ) -> Option<(BlueprintEditContext, String, String, bool)> {
         let state = self.state.borrow();
-        let context = state.context.or(state.author_context)?;
+        let context = state.author.context.or(state.author.author_context)?;
         if context.view_key() != graph {
             return None;
         }
-        let target = state.document.as_ref()?.node(node)?;
+        let target = state.author.document.as_ref()?.node(node)?;
         if target.template != blueprint_editor::NodeTemplate::Timeline {
             return None;
         }
@@ -517,7 +517,7 @@ impl BlueprintViews {
         Some((context, target.title.clone(), serialized, read_only))
     }
     pub fn has_pending_widget_getter_requests(&self) -> bool {
-        !self.state.borrow().widget_getter_requests.is_empty()
+        !self.state.borrow().widget_refs.widget_getter_requests.is_empty()
     }
     pub fn set_widget_reference_capabilities(
         &self,
@@ -525,13 +525,13 @@ impl BlueprintViews {
         capabilities: std::collections::BTreeMap<NodeId, (bool, bool)>,
     ) {
         let mut state = self.state.borrow_mut();
-        if state.widget_reference_context != context
-            || state.widget_reference_capabilities != capabilities
+        if state.widget_refs.widget_reference_context != context
+            || state.widget_refs.widget_reference_capabilities != capabilities
         {
             state.event_once_menu = None;
-            state.widget_getter_requests.clear();
-            state.widget_reference_context = context;
-            state.widget_reference_capabilities = capabilities;
+            state.widget_refs.widget_getter_requests.clear();
+            state.widget_refs.widget_reference_context = context;
+            state.widget_refs.widget_reference_capabilities = capabilities;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -542,23 +542,23 @@ impl BlueprintViews {
         labels: std::collections::BTreeMap<NodeId, (String, bool)>,
     ) {
         let mut state = self.state.borrow_mut();
-        let labels = if context.is_some() && state.context.or(state.author_context) == context {
+        let labels = if context.is_some() && state.author.context.or(state.author.author_context) == context {
             labels
         } else {
             Default::default()
         };
-        if state.widget_reference_labels != labels
-            || state.widget_reference_label_context != context
+        if state.widget_refs.widget_reference_labels != labels
+            || state.widget_refs.widget_reference_label_context != context
         {
-            state.widget_reference_labels = labels;
-            state.widget_reference_label_context = context;
+            state.widget_refs.widget_reference_labels = labels;
+            state.widget_refs.widget_reference_label_context = context;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
     /// Host 隐藏逻辑表面时调用，不改变作者状态。
     pub fn retire_event_once_menu(&self) {
         let mut state = self.state.borrow_mut();
-        let debug_menu = state.debug_menu.take().is_some();
+        let debug_menu = state.debug_surface.debug_menu.take().is_some();
         if state.event_once_menu.take().is_some() || debug_menu {
             state.epoch = state.epoch.wrapping_add(1);
         }
@@ -569,7 +569,7 @@ impl BlueprintViews {
             return true;
         }
         let mut s = self.state.borrow_mut();
-        if let Some(lease) = s.debug_menu.filter(|lease| lease.menu == action.source) {
+        if let Some(lease) = s.debug_surface.debug_menu.filter(|lease| lease.menu == action.source) {
             let selected = match &action.value {
                 UiActionValue::Selection {
                     key: Some(UiSelectionKey::StableId(id)),
@@ -593,20 +593,20 @@ impl BlueprintViews {
             });
             if let Some(debug_action) = debug_action {
                 if lease.valid(&s) {
-                    s.debug.enqueue(BlueprintDebugRequest {
+                    s.debug_surface.debug.enqueue(BlueprintDebugRequest {
                         context: lease.context,
                         node: lease.node,
                         action: debug_action,
                     });
                 }
-                s.debug_menu = None;
+                s.debug_surface.debug_menu = None;
                 s.event_once_menu = None;
-                s.debug.epoch = s.debug.epoch.wrapping_add(1);
+                s.debug_surface.debug.epoch = s.debug_surface.debug.epoch.wrapping_add(1);
                 return true;
             }
             if action.kind == UiActionKind::Dismissed || selected.is_some() {
-                s.debug_menu = None;
-                s.debug.epoch = s.debug.epoch.wrapping_add(1);
+                s.debug_surface.debug_menu = None;
+                s.debug_surface.debug.epoch = s.debug_surface.debug.epoch.wrapping_add(1);
                 if s.event_once_menu.is_none() {
                     return true;
                 }
@@ -627,7 +627,7 @@ impl BlueprintViews {
                         if *id == lease.item);
                 if selected
                     && lease.valid(&s)
-                    && s.document.as_ref().is_some_and(|document| {
+                    && s.author.document.as_ref().is_some_and(|document| {
                         document.node(lease.request.node).is_some_and(|node| {
                             matches!(
                                 node.template,
@@ -652,7 +652,7 @@ impl BlueprintViews {
                         _ => None,
                     };
                     if let Some(operation) = operation {
-                        s.widget_getter_requests.push(WidgetGetterRequest {
+                        s.widget_refs.widget_getter_requests.push(WidgetGetterRequest {
                             context: lease.request.context,
                             node: lease.request.node,
                             operation,
@@ -673,13 +673,13 @@ impl BlueprintViews {
                     ..
                 },
             ) => {
-                let Some((source, lease)) = s.field_select else {
+                let Some((source, lease)) = s.pending.field_select else {
                     return false;
                 };
                 (source, lease, value.clone())
             }
             (UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
-                let Some((source, lease)) = s.field_checkbox else {
+                let Some((source, lease)) = s.pending.field_checkbox else {
                     return false;
                 };
                 (source, lease, value.to_string())
@@ -687,23 +687,23 @@ impl BlueprintViews {
             _ => return false,
         };
         if source != action.source
-            || s.context != Some(lease.context)
+            || s.author.context != Some(lease.context)
             || s.read_only
             || s.busy
-            || s.pending_field.is_some()
-            || s.pending_wire.is_some()
+            || s.pending.pending_field.is_some()
+            || s.pending.pending_wire.is_some()
         {
             return false;
         }
         let Some(node) = s
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(lease.node))
         else {
             if action.kind == UiActionKind::SelectionChanged {
-                s.field_select = None;
+                s.pending.field_select = None;
             } else {
-                s.field_checkbox = None;
+                s.pending.field_checkbox = None;
             }
             return true;
         };
@@ -713,9 +713,9 @@ impl BlueprintViews {
                     s.queue_field(lease, value, kind);
                 }
                 if action.kind == UiActionKind::SelectionChanged {
-                    s.field_select = None;
+                    s.pending.field_select = None;
                 } else {
-                    s.field_checkbox = None;
+                    s.pending.field_checkbox = None;
                 }
             }
             Err(_) => return false,
@@ -725,13 +725,13 @@ impl BlueprintViews {
     pub fn canvas_hit(&self, point: Vec2) -> Option<CanvasGeometry> {
         self.state
             .borrow()
-            .geometry
+            .viewport.geometry
             .filter(|g| g.screen_to_document(point).is_some())
     }
     pub fn canvas_geometry(&self) -> Option<CanvasGeometry> {
-        self.state.borrow().geometry
+        self.state.borrow().viewport.geometry
     }
     pub fn take_actions(&self) -> Vec<Option<NodeId>> {
-        std::mem::take(&mut self.state.borrow_mut().actions)
+        std::mem::take(&mut self.state.borrow_mut().selection.actions)
     }
 }

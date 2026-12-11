@@ -141,22 +141,22 @@ impl State {
         selected: Option<NodeId>,
     ) {
         let change = self
-            .node_inspector
-            .compare(selected, self.document.as_deref(), next);
-        self.node_inspector.advance(selected, change);
+            .inspector.node_inspector
+            .compare(selected, self.author.document.as_deref(), next);
+        self.inspector.node_inspector.advance(selected, change);
     }
 
     fn qualified_inspector_target(&self) -> Option<(BlueprintEditContext, &BlueprintNode)> {
-        let context = self.context?;
-        if self.presentation_suspended
-            || self.presentation_invalid
-            || self.author_context != Some(context)
+        let context = self.author.context?;
+        if self.author.presentation_suspended
+            || self.author.presentation_invalid
+            || self.author.author_context != Some(context)
         {
             return None;
         }
         let node = self
-            .node_inspector
-            .find(self.document.as_deref()?, self.selected?)?;
+            .inspector.node_inspector
+            .find(self.author.document.as_deref()?, self.selection.selected?)?;
         Some((context, node))
     }
 }
@@ -183,7 +183,7 @@ impl BlueprintViews {
                 .or_else(|| crate::blueprint_paint::flow_control_icon(node.template)),
             editability: state.inspector_editability(context, node.id),
             pending: state
-                .pending_field
+                .pending.pending_field
                 .as_ref()
                 .filter(|pending| pending.lease.node == node.id)
                 .map(|pending| (pending.lease.field, pending.value.clone())),
@@ -200,9 +200,9 @@ impl BlueprintViews {
             owner: Rc::downgrade(&self.state),
             node: node.id,
             context,
-            view: state.field_view_generation,
-            projection: state.node_inspector.generation,
-            metadata: state.inspector_metadata_epoch,
+            view: state.pending.field_view_generation,
+            projection: state.inspector.node_inspector.generation,
+            metadata: state.inspector.inspector_metadata_epoch,
             key_event: state.inspector_key_event(node),
         };
         let previous = previous.filter(|old| {
@@ -217,7 +217,7 @@ impl BlueprintViews {
         let change = match previous {
             Some(old) if old.projection == cursor.projection => NodeInspectorChange::Context,
             Some(old) if old.projection.checked_add(1) == Some(cursor.projection) => state
-                .node_inspector
+                .inspector.node_inspector
                 .last
                 .as_ref()
                 .filter(|(id, _)| *id == node.id)

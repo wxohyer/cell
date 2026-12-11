@@ -139,12 +139,12 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
             view.set_edit_context(Some(change.after), false, false);
             assert!(view.apply_author_content_receipt(&change, &source));
             let state = view.state.borrow();
-            let shown = state.document.as_ref().unwrap();
+            let shown = state.author.document.as_ref().unwrap();
             for patch in &change.nodes {
                 assert!(patch.matches_after(shown.node(patch.id).unwrap()));
             }
-            assert_eq!(state.author_cursor, Some(change.to));
-            assert_eq!(state.author_root, Some(change.root));
+            assert_eq!(state.author.author_cursor, Some(change.to));
+            assert_eq!(state.author.author_root, Some(change.root));
         }
         assert!(
             views[0].apply_author_content_receipt(&change, &source),
@@ -212,7 +212,7 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
         view.set_edit_context(Some(content.after), false, false);
         assert!(view.apply_author_content_receipt(&content, &source));
         let state = view.state.borrow();
-        let shown = state.document.as_ref().unwrap();
+        let shown = state.author.document.as_ref().unwrap();
         assert_eq!(
             shown.node(title_node).unwrap().position,
             Vec2::new(333., 222.)
@@ -247,7 +247,7 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
 
     // 旧展示的强引用读者会阻止修改，旧映像保持精确不变。
     let before = content.after;
-    let retained = views[0].state.borrow().document.as_ref().unwrap().clone();
+    let retained = views[0].state.borrow().author.document.as_ref().unwrap().clone();
     let next = receipt(
         &source,
         before,
@@ -268,7 +268,7 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
         views[0]
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .node(title_node)
@@ -284,8 +284,8 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
     let unrelated = Arc::new(BlueprintEditor::new());
     wrong_source.before_source = Arc::downgrade(&unrelated);
     assert!(!views[0].apply_author_content_receipt(&wrong_source, &source));
-    assert_eq!(views[0].state.borrow().author_cursor, Some(cursor(5)));
-    assert_eq!(views[0].state.borrow().author_root, Some(root(5)));
+    assert_eq!(views[0].state.borrow().author.author_cursor, Some(cursor(5)));
+    assert_eq!(views[0].state.borrow().author.author_root, Some(root(5)));
     assert!(
         views[0].apply_author_content_receipt(&next, &source),
         "valid edge remains consumable after stale failures"
@@ -294,7 +294,7 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
         views[0]
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .node(title_node)

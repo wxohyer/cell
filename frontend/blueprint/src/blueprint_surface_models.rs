@@ -69,25 +69,25 @@ pub(super) struct DebugMenuLease {
 
 impl DebugMenuLease {
     pub(super) fn valid(self, state: &State) -> bool {
-        self.epoch == state.debug.epoch
-            && state.debug.accepts(self.context, self.node)
-            && state.document.as_ref().is_some_and(|document| {
-                crate::organization_view::node_visible(document, state.group_scope, self.node)
+        self.epoch == state.debug_surface.debug.epoch
+            && state.debug_surface.debug.accepts(self.context, self.node)
+            && state.author.document.as_ref().is_some_and(|document| {
+                crate::organization_view::node_visible(document, state.org.group_scope, self.node)
             })
     }
 }
 
 impl EventOnceMenuLease {
     pub(super) fn valid(self, state: &State) -> bool {
-        state.context == Some(self.request.context)
+        state.author.context == Some(self.request.context)
             && !state.busy
-            && state.geometry == Some(self.geometry)
-            && state.document.as_ref().is_some_and(|document| {
+            && state.viewport.geometry == Some(self.geometry)
+            && state.author.document.as_ref().is_some_and(|document| {
                 document.node(self.request.node).is_some_and(|node| {
                     node.template == blueprint_editor::NodeTemplate::BeginPlay
                         || (node.template == blueprint_editor::NodeTemplate::GetBinding
-                            && state.widget_reference_context == Some(self.request.context)
-                            && state.widget_reference_capabilities.contains_key(&node.id))
+                            && state.widget_refs.widget_reference_context == Some(self.request.context)
+                            && state.widget_refs.widget_reference_capabilities.contains_key(&node.id))
                 })
             })
     }

@@ -95,7 +95,7 @@ fn marquee_regression_blank_primary_selects_instead_of_panning() {
     let n = graph.node(a).unwrap();
     let start = g.origin + (n.position - Vec2::splat(18.)) * g.scale;
     let end = g.origin + (n.position + n.size + Vec2::splat(12.)) * g.scale;
-    let pan = view(&runtime).pan;
+    let pan = view(&runtime).camera.pan;
     let mut input = UiInputCollector::default();
     input.pointer_moved(start);
     input.primary_pressed();
@@ -103,13 +103,13 @@ fn marquee_regression_blank_primary_selects_instead_of_panning() {
     input.pointer_moved(end);
     frame(&mut runtime, &mut input);
     assert_eq!(
-        view(&runtime).pan,
+        view(&runtime).camera.pan,
         pan,
         "blank primary drag panned instead of selecting"
     );
     input.primary_released();
     frame(&mut runtime, &mut input);
-    assert_eq!(views.state.borrow().selected_nodes, vec![a]);
+    assert_eq!(views.state.borrow().selection.selected_nodes, vec![a]);
     assert_eq!(views.take_selection_actions().len(), 1);
     assert!(views.take_edit_actions().is_empty());
 }
@@ -134,7 +134,7 @@ fn deliver(
         after,
     }));
     views.set_edit_context(Some(after), false, false);
-    let selected = views.state.borrow().selected;
+    let selected = views.state.borrow().selection.selected;
     views.sync_author_snapshot(g.clone(), after, selected, "applied".into());
     views.invalidate_changed_views(runtime.scene_mut());
     (g, after)
@@ -155,7 +155,7 @@ fn drag(
         input.primary_released();
     }
     frame(runtime, &mut input);
-    assert_eq!(views.state.borrow().selected, Some(node));
+    assert_eq!(views.state.borrow().selection.selected, Some(node));
 }
 #[test]
 fn local_receipt_revalidates_held_drag_without_requiring_another_down() {
@@ -168,7 +168,7 @@ fn local_receipt_revalidates_held_drag_without_requiring_another_down() {
                 position: Vec2::new(100., 70.),
             },
         };
-        views.state.borrow_mut().pending_move = Some(PendingMove {
+        views.state.borrow_mut().pending.pending_move = Some(PendingMove {
             context,
             node: a,
             position: Vec2::new(100., 70.),
@@ -193,7 +193,7 @@ fn local_receipt_revalidates_held_drag_without_requiring_another_down() {
             a,
             Vec2::new(100., 70.),
         );
-        assert!(matches!(view(&runtime).gesture,Some(Gesture::Node{context:c,..}) if c==after));
+        assert!(matches!(view(&runtime).interaction.gesture,Some(Gesture::Node{context:c,..}) if c==after));
         assert_eq!(
             view(&runtime).node_position(g.node(target).unwrap()),
             displayed
@@ -217,7 +217,7 @@ fn rapid_released_drags_are_fifo_and_same_node_uses_visible_predecessor_position
     drag(&views, &mut runtime, &graph, a, true);
     drag(&views, &mut runtime, &graph, b, true);
     drag(&views, &mut runtime, &graph, a, true);
-    assert_eq!(view(&runtime).queued_drags.len(), 3);
+    assert_eq!(view(&runtime).interaction.queued_drags.len(), 3);
     let target_final = view(&runtime).node_position(graph.node(a).unwrap());
     views.set_edit_context(Some(context), false, false);
     views.invalidate_changed_views(runtime.scene_mut());
@@ -234,7 +234,7 @@ fn rapid_released_drags_are_fifo_and_same_node_uses_visible_predecessor_position
         (graph, context) = deliver(&views, &mut runtime, &graph, context, node, position);
     }
     assert_eq!(graph.node(a).unwrap().position, target_final);
-    assert!(view(&runtime).queued_drags.is_empty());
+    assert!(view(&runtime).interaction.queued_drags.is_empty());
     assert!(views.take_edit_actions().is_empty());
 }
 #[test]
@@ -243,7 +243,7 @@ fn queued_drag_rejects_unexplained_revision_changed_target_failure_or_permission
         let (views, mut runtime, graph, a, _, context) = fixture();
         views.set_edit_context(Some(context), false, true);
         drag(&views, &mut runtime, &graph, a, true);
-        assert!(!view(&runtime).queued_drags.is_empty());
+        assert!(!view(&runtime).interaction.queued_drags.is_empty());
         match cause {
             0 => {
                 let mut next = context;
@@ -270,7 +270,7 @@ fn queued_drag_rejects_unexplained_revision_changed_target_failure_or_permission
             _ => views.sync(None, None, "closed".into()),
         }
         views.invalidate_changed_views(runtime.scene_mut());
-        assert!(view(&runtime).queued_drags.is_empty());
+        assert!(view(&runtime).interaction.queued_drags.is_empty());
         assert!(views.take_edit_actions().is_empty());
     }
 }
@@ -305,11 +305,11 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
                 Some(eui::CursorIcon::Crosshair)
             );
             // 预览不能改变选择权威或排队作者命令。
-            assert_eq!(views.state.borrow().selected_nodes, vec![b]);
+            assert_eq!(views.state.borrow().selection.selected_nodes, vec![b]);
             assert!(views.take_edit_actions().is_empty());
             input.primary_released();
             frame(&mut runtime, &mut input);
-            let selected = views.state.borrow().selected_nodes.clone();
+            let selected = views.state.borrow().selection.selected_nodes.clone();
             assert_eq!(selected.contains(&a), intent != 2);
             assert_eq!(selected.contains(&b), intent != 0);
             assert_eq!(views.node_drag_cursor(runtime.scene()), None);
@@ -324,13 +324,13 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
     input.pointer_moved(g.bounds.max - Vec2::splat(4.));
     frame(&mut runtime, &mut input);
     assert!(
-        view(&runtime).marquee.is_some(),
+        view(&runtime).interaction.marquee.is_some(),
         "cancel must retire a real captured marquee"
     );
     input.focus_lost();
     frame(&mut runtime, &mut input);
-    assert_eq!(views.state.borrow().selected, Some(a));
-    assert!(view(&runtime).marquee.is_none());
+    assert_eq!(views.state.borrow().selection.selected, Some(a));
+    assert!(view(&runtime).interaction.marquee.is_none());
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(graph.nodes.len(), 2);
 }
@@ -351,7 +351,7 @@ fn marquee_ctrl_or_command_only_removes_selected_nodes() {
         input.primary_pressed();
         input.pointer_moved(end);
         frame(&mut runtime, &mut input);
-        assert_eq!(views.state.borrow().selected_nodes, vec![a]);
+        assert_eq!(views.state.borrow().selection.selected_nodes, vec![a]);
 
         input.primary_released();
         frame(&mut runtime, &mut input);
@@ -362,7 +362,7 @@ fn marquee_ctrl_or_command_only_removes_selected_nodes() {
         input.primary_pressed();
         input.primary_released();
         frame(&mut runtime, &mut input);
-        assert_eq!(views.state.borrow().selected_nodes, vec![b]);
+        assert_eq!(views.state.borrow().selection.selected_nodes, vec![b]);
     }
 }
 
@@ -394,7 +394,7 @@ fn escape_cancels_captured_marquee_before_release() {
             input.primary_pressed();
             input.pointer_moved(end);
             frame(&mut runtime, &mut input);
-            assert!(view(&runtime).marquee.is_some());
+            assert!(view(&runtime).interaction.marquee.is_some());
 
             input.key_input(input::UiInputKey::Escape, true, false);
             input.key_input(input::UiInputKey::Escape, false, false);
@@ -402,7 +402,7 @@ fn escape_cancels_captured_marquee_before_release() {
                 input.primary_released();
             }
             let output = frame(&mut runtime, &mut input);
-            assert!(view(&runtime).marquee.is_none());
+            assert!(view(&runtime).interaction.marquee.is_none());
             assert!(output.ui_events.iter().any(|record| matches!(
                 &record.event.kind,
                 UiEventKind::Pointer(pointer) if pointer.kind == eui::PointerEventKind::Cancel
@@ -412,8 +412,8 @@ fn escape_cancels_captured_marquee_before_release() {
                 frame(&mut runtime, &mut input);
             }
 
-            assert_eq!(views.state.borrow().selected_nodes, selected);
-            assert_eq!(views.state.borrow().selected, primary);
+            assert_eq!(views.state.borrow().selection.selected_nodes, selected);
+            assert_eq!(views.state.borrow().selection.selected, primary);
             assert!(views.take_selection_actions().is_empty());
             assert!(views.take_actions().is_empty());
             assert!(views.take_edit_actions().is_empty());
@@ -463,8 +463,8 @@ fn escape_after_promotion_cancels_only_the_unaccepted_dispatch() {
         }),
     );
     assert!(views.take_edit_actions().is_empty());
-    assert!(views.state.borrow().pending_move.is_none());
-    assert!(view(&runtime).queued_drags.is_empty());
+    assert!(views.state.borrow().pending.pending_move.is_none());
+    assert!(view(&runtime).interaction.queued_drags.is_empty());
     assert_eq!(
         view(&runtime).node_position(graph.node(a).unwrap()),
         graph.node(a).unwrap().position

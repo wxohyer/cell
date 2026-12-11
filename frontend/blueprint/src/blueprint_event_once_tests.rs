@@ -35,7 +35,7 @@ fn fixture() -> (BlueprintViews, eui::UiScene, NodeId, NodeId) {
 fn point(scene: &eui::UiScene, node: NodeId) -> Vec2 {
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
     let state = view.state.borrow();
-    let graph = state.document.as_ref().unwrap();
+    let graph = state.author.document.as_ref().unwrap();
     let (origin, scale) = view.transform(graph);
     let bounds = view.node_rect(graph.node(node).unwrap(), origin, scale);
     (bounds.min + bounds.max) * 0.5
@@ -66,7 +66,7 @@ fn activate_menu(scene: &mut eui::UiScene, views: &BlueprintViews) {
         .as_any()
         .downcast_ref::<View>()
         .unwrap()
-        .event_once_menu
+        .inline_editor.event_once_menu
         .item_bounds(0)
         .unwrap();
     let position = (bounds.min + bounds.max) * 0.5;
@@ -96,7 +96,7 @@ fn activate_menu(scene: &mut eui::UiScene, views: &BlueprintViews) {
 #[test]
 fn event_once_real_context_menu_emits_one_readonly_intent() {
     let (views, mut scene, event, _) = fixture();
-    let before = views.state.borrow().document.clone().unwrap();
+    let before = views.state.borrow().author.document.clone().unwrap();
     let position = point(&scene, event);
     pointer(
         &mut scene,
@@ -111,7 +111,7 @@ fn event_once_real_context_menu_emits_one_readonly_intent() {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .event_once_menu
+            .inline_editor.event_once_menu
             .items()[0]
             .label,
         "触发此事件一次"
@@ -120,7 +120,7 @@ fn event_once_real_context_menu_emits_one_readonly_intent() {
     assert_eq!(
         views.take_event_once_requests(),
         vec![EventOnceRequest {
-            context: views.state.borrow().context.unwrap(),
+            context: views.state.borrow().author.context.unwrap(),
             node: event
         }]
     );
@@ -129,7 +129,7 @@ fn event_once_real_context_menu_emits_one_readonly_intent() {
     assert!(views.take_actions().is_empty());
     assert!(Arc::ptr_eq(
         &before,
-        views.state.borrow().document.as_ref().unwrap()
+        views.state.borrow().author.document.as_ref().unwrap()
     ));
 }
 
@@ -183,7 +183,7 @@ fn event_once_preserves_secondary_ordinary_and_blank_panning() {
             _ => point(&scene, event),
         };
         let button = eui::PointerButton::Secondary;
-        let before = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        let before = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
         pointer(&mut scene, position, button, eui::PointerEventKind::Down);
         pointer(
             &mut scene,
@@ -198,8 +198,8 @@ fn event_once_preserves_secondary_ordinary_and_blank_panning() {
             eui::PointerEventKind::Up,
         );
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        assert!(!view.event_once_menu.is_visible());
-        assert_eq!(view.pan, before + Vec2::new(15., 10.));
+        assert!(!view.inline_editor.event_once_menu.is_visible());
+        assert_eq!(view.camera.pan, before + Vec2::new(15., 10.));
         assert!(views.take_event_once_requests().is_empty());
         assert!(views.take_edit_actions().is_empty());
     }
@@ -281,7 +281,7 @@ fn widget_reference_node_menu_emits_getters_with_frozen_context_and_no_author_ed
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .event_once_menu
+            .inline_editor.event_once_menu
             .item_bounds(index)
             .unwrap();
         let position = (bounds.min + bounds.max) * 0.5;
@@ -313,7 +313,7 @@ fn widget_reference_node_menu_emits_getters_with_frozen_context_and_no_author_ed
         assert!(views.take_edit_actions().is_empty());
         assert!(Arc::ptr_eq(
             &graph,
-            views.state.borrow().document.as_ref().unwrap()
+            views.state.borrow().author.document.as_ref().unwrap()
         ));
     }
 }

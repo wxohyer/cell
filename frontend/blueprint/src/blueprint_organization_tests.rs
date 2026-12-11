@@ -78,8 +78,8 @@ fn control_bounds(widget: &dyn Widget, id: WidgetId) -> Option<Rect> {
 }
 fn activate(scene: &mut eui::UiScene, views: &BlueprintViews, key: &str) {
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-    let id = view.organization_controls.template.id(key).unwrap();
-    let bounds = control_bounds(&*view.organization_controls.root, id).unwrap();
+    let id = view.org.organization_controls.template.id(key).unwrap();
+    let bounds = control_bounds(&*view.org.organization_controls.root, id).unwrap();
     let point = (bounds.min + bounds.max) * 0.5;
     pointer(
         scene,
@@ -109,17 +109,17 @@ fn activate(scene: &mut eui::UiScene, views: &BlueprintViews, key: &str) {
 fn layout_controls_are_only_present_for_a_preview_and_queue_one_organization() {
     let (views, mut scene, nodes) = fixture();
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-    assert!(!view.organization_controls.visible);
-    assert!(views.state.borrow().organization_controls.is_none());
+    assert!(!view.org.organization_controls.visible);
+    assert!(views.state.borrow().org.organization_controls.is_none());
     let before = views
         .state
         .borrow()
-        .document
+        .author.document
         .as_ref()
         .unwrap()
         .to_graph_data()
         .unwrap();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     {
         let mut state = views.state.borrow_mut();
         state.availability = Some(crate::blueprint_availability::BlueprintAvailability {
@@ -141,7 +141,7 @@ fn layout_controls_are_only_present_for_a_preview_and_queue_one_organization() {
     scene.render(Vec2::new(1000., 700.));
     activate(&mut scene, &views, "org-layout-cancel");
     assert!(views.take_edit_actions().is_empty());
-    assert!(views.state.borrow().organization_layout.is_none());
+    assert!(views.state.borrow().org.organization_layout.is_none());
 
     views.state.borrow_mut().availability = None;
     assert!(views.preview_auto_arrange(context, nodes.clone(), OrganizationAxis::Horizontal));
@@ -165,7 +165,7 @@ fn layout_controls_are_only_present_for_a_preview_and_queue_one_organization() {
         views
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .to_graph_data()
@@ -178,7 +178,7 @@ fn layout_controls_are_only_present_for_a_preview_and_queue_one_organization() {
 fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
     let (views, mut scene, nodes) = fixture();
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-    let document = views.state.borrow().document.clone().unwrap();
+    let document = views.state.borrow().author.document.clone().unwrap();
     let (origin, scale) = view.transform(&document);
     let rect = view.node_rect(document.node(nodes[1]).unwrap(), origin, scale);
     let target = (rect.min + rect.max) * 0.5;
@@ -197,7 +197,7 @@ fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
     let lease = views
         .state
         .borrow()
-        .organization_menu
+        .org.organization_menu
         .clone()
         .expect("real secondary menu");
     // 菜单也包含本地预览项；选择实际语义编辑，不能假设它仍处于新增预览项之前的第零位。
@@ -231,7 +231,7 @@ fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
             }
         }
     );
-    let mut next = views.state.borrow().context.unwrap();
+    let mut next = views.state.borrow().author.context.unwrap();
     next.document_revision += 1;
     views.set_edit_context(Some(next), false, false);
     views.handle_action(&action);
@@ -241,7 +241,7 @@ fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
 #[test]
 fn node_context_menu_keeps_breakpoints_and_exposes_organization() {
     let (views, mut scene, nodes) = fixture();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     views.set_debug_context(Some(BlueprintDebugContext {
         project: context.project,
         asset: context.asset,
@@ -256,7 +256,7 @@ fn node_context_menu_keeps_breakpoints_and_exposes_organization() {
         .with_widget_mut(widget, |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
             assert!(view.open_event_once_menu(nodes[0], Vec2::new(400., 200.)));
-            let items = view.event_once_menu.items();
+            let items = view.inline_editor.event_once_menu.items();
             let breakpoint = items.iter().find(|item| item.label == "添加断点").unwrap();
             let organize = items
                 .iter()
@@ -267,7 +267,7 @@ fn node_context_menu_keeps_breakpoints_and_exposes_organization() {
                 .find(|item| item.label == "左对齐")
                 .unwrap();
             assert!(organize.enabled);
-            (view.event_once_menu.id(), breakpoint.id, organize.id)
+            (view.inline_editor.event_once_menu.id(), breakpoint.id, organize.id)
         })
         .unwrap();
     let select = |menu, item| {
@@ -302,8 +302,8 @@ fn node_context_menu_keeps_breakpoints_and_exposes_organization() {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
             assert!(view.open_event_once_menu(nodes[0], Vec2::new(400., 200.)));
             (
-                view.event_once_menu.id(),
-                view.event_once_menu.items()[0].id,
+                view.inline_editor.event_once_menu.id(),
+                view.inline_editor.event_once_menu.items()[0].id,
             )
         })
         .unwrap();
@@ -315,7 +315,7 @@ fn node_context_menu_keeps_breakpoints_and_exposes_organization() {
 #[test]
 fn wire_double_click_queues_a_real_connection_route_without_a_logic_node() {
     let (views, mut scene, _) = fixture();
-    let document = views.state.borrow().document.clone().unwrap();
+    let document = views.state.borrow().author.document.clone().unwrap();
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
     let (origin, scale) = view.transform(&document);
     let edge = &document.connections[0];
@@ -350,7 +350,7 @@ fn wire_double_click_queues_a_real_connection_route_without_a_logic_node() {
         .as_any_mut()
         .downcast_mut::<View>()
         .unwrap()
-        .last_organization_click = Some((
+        .org.last_organization_click = Some((
         OrganizationHit::Wire(edge.to_node, edge.to_pin),
         Instant::now(),
         point,
@@ -375,7 +375,7 @@ fn wire_double_click_queues_a_real_connection_route_without_a_logic_node() {
     );
     assert_eq!(route.points.len(), 1);
     assert_eq!(
-        views.state.borrow().document.as_ref().unwrap().nodes.len(),
+        views.state.borrow().author.document.as_ref().unwrap().nodes.len(),
         3
     );
 }
@@ -383,7 +383,7 @@ fn wire_double_click_queues_a_real_connection_route_without_a_logic_node() {
 #[test]
 fn collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state() {
     let (views, mut scene, nodes) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let id = new_presentation_id();
     blueprint_editor::organization::apply_organization(
         &mut document,
@@ -399,7 +399,7 @@ fn collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state() {
         },
     )
     .unwrap();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     let document = Arc::new(document);
     views.sync_author_snapshot(document.clone(), context, None, "test".into());
     assert!(!projection::node_visible(&document, None, nodes[0]));
@@ -423,7 +423,7 @@ fn collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state() {
 #[test]
 fn frozen_canvas_returns_from_nested_breakpoint_groups_without_an_author_edit() {
     let (author, _, nodes) = fixture();
-    let mut document = (**author.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**author.state.borrow().author.document.as_ref().unwrap()).clone();
     let outer = new_presentation_id();
     let inner = new_presentation_id();
     for (id, parent, members) in [
@@ -457,7 +457,7 @@ fn frozen_canvas_returns_from_nested_breakpoint_groups_without_an_author_edit() 
     scene.render(size);
     assert_eq!(views.organization_scope(), Some(inner));
     assert!(views.canvas_geometry().is_none());
-    let old_back = views.state.borrow().organization_controls.as_ref().unwrap().ids["org-back"];
+    let old_back = views.state.borrow().org.organization_controls.as_ref().unwrap().ids["org-back"];
     activate(&mut scene, &views, "org-back");
     assert_eq!(views.organization_scope(), Some(outer));
 
@@ -468,13 +468,13 @@ fn frozen_canvas_returns_from_nested_breakpoint_groups_without_an_author_edit() 
     activate(&mut scene, &views, "org-back");
     assert_eq!(views.organization_scope(), None);
     assert!(views.take_edit_actions().is_empty());
-    assert!(Arc::ptr_eq(views.state.borrow().document.as_ref().unwrap(), &document));
+    assert!(Arc::ptr_eq(views.state.borrow().author.document.as_ref().unwrap(), &document));
 }
 
 #[test]
 fn route_paint_hit_cache_and_named_tunnel_use_the_same_visible_paths() {
     let (views, _, _) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let edge: BlueprintConnection = document.connections[0];
     let route = WireRoute {
         id: new_presentation_id(),
@@ -517,7 +517,7 @@ fn extraction_menu_queues_the_shared_graph_scoped_contract() {
         .downcast_mut::<View>()
         .unwrap();
     assert!(view.open_organization_menu(Vec2::new(650., 500.)));
-    let lease = views.state.borrow().organization_menu.clone().unwrap();
+    let lease = views.state.borrow().org.organization_menu.clone().unwrap();
     let (index, (item, _)) = lease
         .items
         .iter()
@@ -550,7 +550,7 @@ fn extraction_menu_queues_the_shared_graph_scoped_contract() {
 #[test]
 fn named_route_double_click_adds_a_point_without_unnaming_or_reidentifying() {
     let (views, mut scene, _) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let edge = document.connections[0];
     let route = WireRoute {
         id: new_presentation_id(),
@@ -559,7 +559,7 @@ fn named_route_double_click_adds_a_point_without_unnaming_or_reidentifying() {
         name: Some("StablePair".into()),
     };
     document.presentation.routes.insert(route.id, route.clone());
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     let document = Arc::new(document);
     views.sync_author_snapshot(document.clone(), context, None, "named source".into());
     scene.update(Vec2::new(1000., 700.), Default::default());
@@ -574,7 +574,7 @@ fn named_route_double_click_adds_a_point_without_unnaming_or_reidentifying() {
         .as_any_mut()
         .downcast_mut::<View>()
         .unwrap()
-        .last_organization_click = Some((
+        .org.last_organization_click = Some((
         OrganizationHit::Wire(edge.to_node, edge.to_pin),
         Instant::now(),
         point,
@@ -610,7 +610,7 @@ fn named_route_double_click_adds_a_point_without_unnaming_or_reidentifying() {
     );
     assert_eq!(document.presentation.routes[&route.id], route);
     assert_eq!(
-        views.state.borrow().document.as_ref().unwrap().connections,
+        views.state.borrow().author.document.as_ref().unwrap().connections,
         document.connections
     );
 }
@@ -618,7 +618,7 @@ fn named_route_double_click_adds_a_point_without_unnaming_or_reidentifying() {
 #[test]
 fn selected_group_context_menu_extracts_members_and_old_group_scope_menu_is_rejected() {
     let (views, mut scene, nodes) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let id = new_presentation_id();
     blueprint_editor::organization::apply_organization(
         &mut document,
@@ -634,10 +634,10 @@ fn selected_group_context_menu_extracts_members_and_old_group_scope_menu_is_reje
         },
     )
     .unwrap();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     views.sync_author_snapshot(Arc::new(document), context, None, "group source".into());
-    views.state.borrow_mut().selected_nodes.clear();
-    views.state.borrow_mut().selected_presentation = Some(id);
+    views.state.borrow_mut().selection.selected_nodes.clear();
+    views.state.borrow_mut().org.selected_presentation = Some(id);
     views.invalidate_changed_views(&mut scene);
     scene.update(Vec2::new(1000., 700.), Default::default());
     scene.render(Vec2::new(1000., 700.));
@@ -658,7 +658,7 @@ fn selected_group_context_menu_extracts_members_and_old_group_scope_menu_is_reje
             .unwrap()
             .open_organization_menu(Vec2::new(650., 500.))
     );
-    let lease = views.state.borrow().organization_menu.clone().unwrap();
+    let lease = views.state.borrow().org.organization_menu.clone().unwrap();
     let (index, (item, intent)) = lease
         .items
         .iter()
@@ -686,7 +686,7 @@ fn selected_group_context_menu_extracts_members_and_old_group_scope_menu_is_reje
             .unwrap()
             .open_organization_menu(Vec2::new(650., 500.))
     );
-    let lease = views.state.borrow().organization_menu.clone().unwrap();
+    let lease = views.state.borrow().org.organization_menu.clone().unwrap();
     let (index, (item, _)) = lease
         .items
         .iter()
@@ -707,7 +707,7 @@ fn selected_group_context_menu_extracts_members_and_old_group_scope_menu_is_reje
 #[test]
 fn readonly_busy_and_stale_context_cannot_queue_author_organization() {
     let (views, _, nodes) = fixture();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     let operation = OrganizationOperation::Align {
         nodes,
         alignment: Alignment::Left,
@@ -726,7 +726,7 @@ fn readonly_busy_and_stale_context_cannot_queue_author_organization() {
 #[test]
 fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation() {
     let (views, mut scene, _) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let edge = document.connections[0];
     let route = WireRoute {
         id: new_presentation_id(),
@@ -735,7 +735,7 @@ fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation()
         name: None,
     };
     document.presentation.routes.insert(route.id, route.clone());
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     views.sync_author_snapshot(Arc::new(document), context, None, "test".into());
     scene.update(Vec2::new(1000., 700.), Default::default());
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
@@ -760,7 +760,7 @@ fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation()
         views
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .presentation
@@ -817,32 +817,32 @@ fn secondary_drag_keeps_pan_and_does_not_open_the_organization_menu() {
         eui::PointerButton::Secondary,
         eui::PointerEventKind::Up,
     );
-    assert!(views.state.borrow().organization_menu.is_none());
+    assert!(views.state.borrow().org.organization_menu.is_none());
     assert!(views.take_edit_actions().is_empty());
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-    assert_eq!(view.pan, Vec2::new(-40., -30.));
+    assert_eq!(view.camera.pan, Vec2::new(-40., -30.));
 }
 
 #[test]
 fn auto_arrange_preview_cancel_and_confirm_do_not_write_before_one_command() {
     let (views, _, nodes) = fixture();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     let before = views
         .state
         .borrow()
-        .document
+        .author.document
         .as_ref()
         .unwrap()
         .to_graph_data()
         .unwrap();
     assert!(views.preview_auto_arrange(context, nodes, OrganizationAxis::Horizontal));
-    assert!(views.state.borrow().organization_layout.is_some());
+    assert!(views.state.borrow().org.organization_layout.is_some());
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(
         views
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .to_graph_data()
@@ -858,7 +858,7 @@ fn auto_arrange_preview_cancel_and_confirm_do_not_write_before_one_command() {
         views
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .to_graph_data()
@@ -870,7 +870,7 @@ fn auto_arrange_preview_cancel_and_confirm_do_not_write_before_one_command() {
 #[test]
 fn wire_geometry_cache_reuses_scalar_delivery_and_updates_only_incident_curve() {
     let (views, _, _) = fixture();
-    let document = views.state.borrow().document.clone().unwrap();
+    let document = views.state.borrow().author.document.clone().unwrap();
     let mut cache = wire_hit_cache::WireHitCache::default();
     assert!(cache.prepare_scope(&document, 1., None, None));
     let initial = (cache.builds, cache.curves_rebuilt);
@@ -1002,7 +1002,7 @@ fn crossing_wire_reaches_input_anchor_and_shape_scales_with_canvas() {
 #[test]
 fn internal_pin_menu_queues_one_exposure_and_rejects_stale_lease() {
     let (views, mut scene, nodes) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let group = new_presentation_id();
     blueprint_editor::organization::apply_organization(
         &mut document,
@@ -1018,7 +1018,7 @@ fn internal_pin_menu_queues_one_exposure_and_rejects_stale_lease() {
         },
     )
     .unwrap();
-    let context = views.state.borrow().context.unwrap();
+    let context = views.state.borrow().author.context.unwrap();
     views.sync_author_snapshot(Arc::new(document), context, None, "menu".into());
     assert!(views.enter_organization_group(context, group));
     views.set_selections(&[nodes[1]], Some(nodes[1]));
@@ -1034,7 +1034,7 @@ fn internal_pin_menu_queues_one_exposure_and_rejects_stale_lease() {
         view.publish_geometry();
         assert!(view.open_organization_menu(Vec2::new(650., 500.)));
     }
-    let lease = views.state.borrow().organization_menu.clone().unwrap();
+    let lease = views.state.borrow().org.organization_menu.clone().unwrap();
     let (index, (item, _)) = lease
         .items
         .iter()
@@ -1123,7 +1123,7 @@ fn comment_drag_fixture(
     BlueprintEditContext,
 ) {
     let (views, mut scene, nodes) = fixture();
-    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     let comment = CommentBox {
         id: new_presentation_id(),
         title: "delayed comment".into(),
@@ -1143,7 +1143,7 @@ fn comment_drag_fixture(
         },
     )
     .unwrap();
-    let mut context = views.state.borrow().context.unwrap();
+    let mut context = views.state.borrow().author.context.unwrap();
     context.graph = crate::test_support::current_graph(&document);
     views.set_edit_context(Some(context), false, false);
     let document = Arc::new(document);
@@ -1178,20 +1178,20 @@ fn drag_comment(
         eui::PointerButton::Primary,
         eui::PointerEventKind::Down,
     );
-    let author = views.state.borrow().document.as_ref().unwrap().clone();
+    let author = views.state.borrow().author.document.as_ref().unwrap().clone();
     let view = scene
         .root_mut()
         .as_any_mut()
         .downcast_mut::<View>()
         .unwrap();
-    view.gesture = None;
-    view.marquee = None;
+    view.interaction.gesture = None;
+    view.interaction.marquee = None;
     view.publish_geometry();
-    if view.organization_region_draft.is_none() {
+    if view.org.organization_region_draft.is_none() {
         view.begin_comment_region(comment, down, &author);
     }
     assert!(
-        view.organization_region_draft.is_some(),
+        view.org.organization_region_draft.is_some(),
         "semantic comment begin must capture painted geometry"
     );
     let gesture_scale = view.organization_region_geometry_for_test().unwrap().scale;
@@ -1260,7 +1260,7 @@ fn comment_release_retains_final_pose_through_busy_missing_context_and_exact_aut
             views
                 .state
                 .borrow()
-                .document
+                .author.document
                 .as_ref()
                 .unwrap()
                 .to_graph_data()
@@ -1303,7 +1303,7 @@ fn comment_release_retains_final_pose_through_busy_missing_context_and_exact_aut
                 .as_any()
                 .downcast_ref::<View>()
                 .unwrap()
-                .organization_region_draft
+                .org.organization_region_draft
                 .is_some(),
             "empty comments must not retire by vacuous member equality"
         );
@@ -1327,7 +1327,7 @@ fn comment_release_retains_final_pose_through_busy_missing_context_and_exact_aut
         for _ in 0..3 {
             comment_idle(&mut scene, &views);
             let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-            assert!(view.organization_region_draft.is_none());
+            assert!(view.org.organization_region_draft.is_none());
             assert_eq!(
                 view.presented_comment(&delivered.presentation.comments[&comment.id]),
                 delivered.presentation.comments[&comment.id].position
@@ -1380,7 +1380,7 @@ fn comment_submission_rejection_is_exact_and_cross_graph_or_cancel_never_write_a
         }
         comment_idle(&mut scene, &views);
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        assert!(view.organization_region_draft.is_none());
+        assert!(view.org.organization_region_draft.is_none());
         assert_eq!(view.presented_comment(&comment), comment.position);
         assert!(views.take_edit_actions().is_empty());
         if mode == "reject" {
@@ -1400,7 +1400,7 @@ fn comment_submission_rejection_is_exact_and_cross_graph_or_cancel_never_write_a
                         .as_any()
                         .downcast_ref::<View>()
                         .unwrap()
-                        .organization_region_draft
+                        .org.organization_region_draft
                         .is_some(),
                     "a stale identical rejection must not cancel a fresh submission"
                 );
@@ -1412,7 +1412,7 @@ fn comment_submission_rejection_is_exact_and_cross_graph_or_cancel_never_write_a
             views
                 .state
                 .borrow()
-                .document
+                .author.document
                 .as_ref()
                 .unwrap()
                 .to_graph_data()
@@ -1425,7 +1425,7 @@ fn comment_submission_rejection_is_exact_and_cross_graph_or_cancel_never_write_a
 #[test]
 fn fractional_group_region_handoff_uses_the_author_reducers_exact_final_coordinates() {
     let (views, mut scene, nodes) = fixture();
-    let mut author = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let mut author = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
     for (index, id) in nodes[..2].iter().enumerate() {
         author
             .nodes
@@ -1449,7 +1449,7 @@ fn fractional_group_region_handoff_uses_the_author_reducers_exact_final_coordina
         },
     )
     .unwrap();
-    let mut context = views.state.borrow().context.unwrap();
+    let mut context = views.state.borrow().author.context.unwrap();
     context.graph = crate::test_support::current_graph(&author);
     views.set_edit_context(Some(context), false, false);
     views.sync_author_snapshot(
@@ -1472,8 +1472,8 @@ fn fractional_group_region_handoff_uses_the_author_reducers_exact_final_coordina
             .as_any_mut()
             .downcast_mut::<View>()
             .unwrap();
-        view.gesture = None;
-        view.marquee = None;
+        view.interaction.gesture = None;
+        view.interaction.marquee = None;
         view.publish_geometry();
         view.begin_group_region(id, down, &author);
         view.organization_region_geometry_for_test()
@@ -1556,7 +1556,7 @@ fn fractional_group_region_handoff_uses_the_author_reducers_exact_final_coordina
         comment_idle(&mut scene, &views);
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         assert!(
-            view.organization_region_draft.is_none(),
+            view.org.organization_region_draft.is_none(),
             "floating-point reducer output must retire the exact accepted overlay"
         );
         assert!(
@@ -1604,7 +1604,7 @@ fn canvas_flow_add_pin_button_and_secondary_remove_pin_queue_unified_property_ed
     // 1. 直接点击节点右下角的「+ 添加引脚」按钮，应通过统一的 blueprint.flow_outputs 命令入队。
     let add_point = {
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        let doc = views.state.borrow().document.clone().unwrap();
+        let doc = views.state.borrow().author.document.clone().unwrap();
         let node = doc.node(switch).unwrap();
         let (origin, scale) = view.transform(&doc);
         let rect = BlueprintPaint::flow_add_pin_rect(node, node.position, origin, scale)
@@ -1643,7 +1643,7 @@ fn canvas_flow_add_pin_button_and_secondary_remove_pin_queue_unified_property_ed
     // 2. 右键点击 Sequence 的动态输出引脚，应展示「移除引脚」菜单项并在选择后入队 remove 命令。
     let (pin_point, expected_key) = {
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        let doc = views.state.borrow().document.clone().unwrap();
+        let doc = views.state.borrow().author.document.clone().unwrap();
         let node = doc.node(sequence).unwrap();
         let (origin, scale) = view.transform(&doc);
         let (pin_index, (key, _)) = (0..node.pin_count())
@@ -1668,7 +1668,7 @@ fn canvas_flow_add_pin_button_and_secondary_remove_pin_queue_unified_property_ed
     let lease = views
         .state
         .borrow()
-        .organization_menu
+        .org.organization_menu
         .clone()
         .expect("右键动态输出引脚应打开上下文菜单");
     let (index, (item, _)) = lease

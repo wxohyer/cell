@@ -159,7 +159,7 @@ impl State {
         id: PresentationId,
     ) -> bool {
         let Some(object) = self
-            .document
+            .author.document
             .as_ref()
             .and_then(|doc| PropertyObject::current(doc, id))
         else {
@@ -179,20 +179,20 @@ impl State {
         context: BlueprintEditContext,
         object: PropertyObject,
     ) -> bool {
-        if self.context != Some(context)
+        if self.author.context != Some(context)
             || self.read_only
             || self.busy
             || self.operation_reason("blueprint.organize").is_some()
-            || self.organization_region_active
-            || self.organization_properties.is_some()
-            || self.organization_point_draft
-            || self.organization_layout.is_some()
-            || self.pending_move.is_some()
-            || self.pending_field.is_some()
-            || self.pending_wire.is_some()
+            || self.org.organization_region_active
+            || self.org.organization_properties.is_some()
+            || self.org.organization_point_draft
+            || self.org.organization_layout.is_some()
+            || self.pending.pending_move.is_some()
+            || self.pending.pending_field.is_some()
+            || self.pending.pending_wire.is_some()
             || !self.edits.is_empty()
             || self
-                .document
+                .author.document
                 .as_ref()
                 .is_none_or(|doc| !object.is_current(doc))
         {
@@ -204,33 +204,33 @@ impl State {
             _ => [0.; 4],
         }
         .map(|value| value.to_string());
-        self.organization_properties_generation =
-            self.organization_properties_generation.wrapping_add(1);
-        self.organization_properties = Some(OrganizationPropertiesDraft {
+        self.org.organization_properties_generation =
+            self.org.organization_properties_generation.wrapping_add(1);
+        self.org.organization_properties = Some(OrganizationPropertiesDraft {
             context,
             name: object.name().to_owned(),
             baseline: object,
             size,
             rgba,
             error: None,
-            generation: self.organization_properties_generation,
+            generation: self.org.organization_properties_generation,
         });
-        self.organization_properties_lease = None;
+        self.org.organization_properties_lease = None;
         self.epoch = self.epoch.wrapping_add(1);
         true
     }
     pub(crate) fn cancel_organization_properties(&mut self) {
-        if self.organization_properties.take().is_some() {
+        if self.org.organization_properties.take().is_some() {
             self.epoch = self.epoch.wrapping_add(1);
         }
-        self.organization_properties_lease = None;
+        self.org.organization_properties_lease = None;
     }
     pub(crate) fn refresh_organization_properties(
         &mut self,
         context: BlueprintEditContext,
         document: &Arc<BlueprintEditor>,
     ) {
-        let Some(draft) = &mut self.organization_properties else {
+        let Some(draft) = &mut self.org.organization_properties else {
             return;
         };
         if !draft.context.same_graph(context) {
@@ -244,14 +244,14 @@ impl State {
         }
     }
     pub(crate) fn confirm_organization_properties(&mut self) -> Result<bool, String> {
-        let Some(mut draft) = self.organization_properties.take() else {
+        let Some(mut draft) = self.org.organization_properties.take() else {
             return Ok(false);
         };
         let result = (|| {
-            if self.context != Some(draft.context) || self.read_only || self.busy {
+            if self.author.context != Some(draft.context) || self.read_only || self.busy {
                 return Err("作者租约已变化或当前不可编辑；草稿尚未提交".to_owned());
             }
-            let document = self.document.as_ref().ok_or("作者图不可用")?;
+            let document = self.author.document.as_ref().ok_or("作者图不可用")?;
             if !draft.baseline.is_current(document) {
                 return Err("目标已修改或删除；请取消后重新选择".to_owned());
             }
@@ -272,13 +272,13 @@ impl State {
         })();
         match result {
             Ok(changed) => {
-                self.organization_properties_lease = None;
+                self.org.organization_properties_lease = None;
                 self.epoch = self.epoch.wrapping_add(1);
                 Ok(changed)
             }
             Err(error) => {
                 draft.error = Some(error.clone());
-                self.organization_properties = Some(draft);
+                self.org.organization_properties = Some(draft);
                 self.epoch = self.epoch.wrapping_add(1);
                 Err(error)
             }
@@ -304,13 +304,13 @@ impl BlueprintViews {
     }
     pub(crate) fn handle_organization_properties_action(&self, action: &UiAction) -> bool {
         let mut state = self.state.borrow_mut();
-        let Some(lease) = state.organization_properties_lease.clone() else {
+        let Some(lease) = state.org.organization_properties_lease.clone() else {
             return false;
         };
         let Some((&key, _)) = lease.ids.iter().find(|(_, id)| **id == action.source) else {
             return false;
         };
-        if !state.organization_properties.as_ref().is_some_and(|draft| {
+        if !state.org.organization_properties.as_ref().is_some_and(|draft| {
             draft.generation == lease.generation
                 && draft.baseline.id() == lease.id
                 && draft.context == lease.context
@@ -321,7 +321,7 @@ impl BlueprintViews {
             state.cancel_organization_properties();
             return true;
         }
-        if state.context != Some(lease.context) || state.read_only || state.busy {
+        if state.author.context != Some(lease.context) || state.read_only || state.busy {
             return true;
         }
         if key == "org-props-apply" && action.kind == UiActionKind::Activated {
@@ -331,7 +331,7 @@ impl BlueprintViews {
         if action.kind != UiActionKind::ValueChanged {
             return false;
         }
-        let draft = state.organization_properties.as_mut().unwrap();
+        let draft = state.org.organization_properties.as_mut().unwrap();
         if let UiActionValue::Text(text) = &action.value {
             if key == "org-props-name" {
                 draft.name.clone_from(text);
@@ -379,10 +379,10 @@ impl OrganizationPropertiesControls {
         }
     }
     fn sync(&mut self, state: &State, bounds: Rect) {
-        let Some(draft) = &state.organization_properties else {
+        let Some(draft) = &state.org.organization_properties else {
             return;
         };
-        let editable = state.context == Some(draft.context) && !state.read_only && !state.busy;
+        let editable = state.author.context == Some(draft.context) && !state.read_only && !state.busy;
         fn visit(
             widget: &mut dyn Widget,
             form: &TemplateInstance,
@@ -477,21 +477,21 @@ impl OrganizationPropertiesControls {
 impl View {
     pub(crate) fn sync_organization_properties_controls(&mut self) {
         let state = self.state.borrow();
-        let Some(draft) = &state.organization_properties else {
-            self.organization_properties_controls = None;
+        let Some(draft) = &state.org.organization_properties else {
+            self.org.organization_properties_controls = None;
             return;
         };
         if self
-            .organization_properties_controls
+            .org.organization_properties_controls
             .as_ref()
             .is_none_or(|controls| controls.generation != draft.generation)
         {
-            self.organization_properties_controls = Some(OrganizationPropertiesControls::new(
+            self.org.organization_properties_controls = Some(OrganizationPropertiesControls::new(
                 draft,
-                &self.event_once_theme,
+                &self.inline_editor.event_once_theme,
             ));
         }
-        self.organization_properties_controls
+        self.org.organization_properties_controls
             .as_mut()
             .unwrap()
             .sync(&state, self.bounds);
@@ -501,11 +501,11 @@ impl View {
             return;
         }
         let mut state = self.state.borrow_mut();
-        state.organization_properties_lease = self
-            .organization_properties_controls
+        state.org.organization_properties_lease = self
+            .org.organization_properties_controls
             .as_ref()
             .and_then(|controls| {
-                let draft = state.organization_properties.as_ref()?;
+                let draft = state.org.organization_properties.as_ref()?;
                 if controls.generation != draft.generation {
                     return None;
                 }
@@ -532,7 +532,7 @@ impl View {
             });
     }
     pub(crate) fn draw_organization_properties_controls(&self, renderer: &mut Renderer) {
-        if let Some(controls) = &self.organization_properties_controls {
+        if let Some(controls) = &self.org.organization_properties_controls {
             renderer.draw_rounded_rect(
                 controls.root.bounds(),
                 8.,
@@ -543,7 +543,7 @@ impl View {
         }
     }
     pub(crate) fn visit_organization_properties(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if let Some(controls) = &self.organization_properties_controls {
+        if let Some(controls) = &self.org.organization_properties_controls {
             visitor(&*controls.root);
         }
     }
@@ -551,7 +551,7 @@ impl View {
         &mut self,
         visitor: &mut dyn FnMut(&mut dyn Widget),
     ) {
-        if let Some(controls) = &mut self.organization_properties_controls {
+        if let Some(controls) = &mut self.org.organization_properties_controls {
             visitor(&mut *controls.root);
         }
     }
@@ -559,7 +559,7 @@ impl View {
         let mut preview = self
             .state
             .borrow()
-            .organization_properties
+            .org.organization_properties
             .as_ref()
             .filter(|draft| draft.baseline.id() == comment.id)
             .and_then(|draft| draft.candidate().ok())
@@ -576,7 +576,7 @@ impl View {
     pub(crate) fn organization_group_preview(&self, group: &CollapsedGroup) -> CollapsedGroup {
         self.state
             .borrow()
-            .organization_properties
+            .org.organization_properties
             .as_ref()
             .filter(|draft| draft.baseline.id() == group.id)
             .and_then(|draft| draft.candidate().ok())
@@ -591,7 +591,7 @@ impl View {
     ) -> std::collections::BTreeMap<PresentationId, [f32; 2]> {
         self.state
             .borrow()
-            .organization_properties
+            .org.organization_properties
             .as_ref()
             .and_then(|draft| draft.candidate().ok())
             .and_then(|candidate| match candidate {

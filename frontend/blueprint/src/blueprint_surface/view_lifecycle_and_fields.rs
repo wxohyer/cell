@@ -19,26 +19,13 @@ impl View {
         state.borrow_mut().view_ids.push(id);
         if matches!(kind, Kind::Canvas) {
             let mut shared = state.borrow_mut();
-            shared.debug_canvas = Some(id);
+            shared.debug_surface.debug_canvas = Some(id);
             shared.canvas_ids.insert(id);
         }
-        let graph_view_key = state.borrow().context.map(BlueprintEditContext::view_key);
-        let organization_context = state.borrow().context;
+        let graph_view_key = state.borrow().author.context.map(BlueprintEditContext::view_key);
+        let organization_context = state.borrow().author.context;
+        let node_search = NodeSearch::new(state.clone());
         Self {
-            organization_properties_controls: None,
-            organization_controls: OrganizationControls::new(
-                organization_context,
-                &eui::Theme::default(),
-            ),
-            organization_menu: eui::ContextMenu::themed(),
-            node_search: NodeSearch::new(state.clone()),
-            blocked_search_secondary: None,
-            presented_group_scope: None,
-            last_organization_click: None,
-            organization_secondary_start: None,
-            organization_point_draft: None,
-            organization_region_draft: None,
-            presented_layout_generation: 0,
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
@@ -46,44 +33,46 @@ impl View {
             painted: Cell::new(0),
             painted_debug: Cell::new(0),
             dirty: true,
-            scroll: 0.,
-            pan: Vec2::ZERO,
-            pan_inertia: math::PanInertia::default(),
-            zoom: 1.,
-            graph_view_key,
-            graph_navigation: Default::default(),
-            fitted: std::cell::Cell::new(None),
-            drag: None,
-            gesture: None,
-            deferred_drag: None,
-            queued_drags: Default::default(),
-            marquee: None,
-            released_fusion: None,
-            gesture_geometry: None,
-            gesture_selection: None,
-            release_pointer_pending: false,
-            field_input,
-            field_select,
-            field_checkbox,
-            event_once_menu,
-            event_once_theme: eui::Theme::default(),
-            field: None,
-            field_inline: None,
-            field_selection: Vec::new(),
-            field_error: None,
-            last_value_click: None,
-            hovered_node: None,
-            hovered_value: None,
-            hovered_flow_add: None,
-            hovered_pin: None,
-            hovered_wire: None,
-            pin_hover: PinHover::default(),
-            canvas_cache: RefCell::new(CanvasPaintCache::default()),
-            pan_cache: Default::default(),
-            wire_hit_cache: Default::default(),
-            pan_gpu: Default::default(),
-            cache_presented: Cell::new(false),
-            gpu_presented: Cell::new(false),
+            node_search,
+            blocked_search_secondary: None,
+            org: ViewOrganizationState {
+                organization_properties_controls: None,
+                organization_controls: OrganizationControls::new(
+                    organization_context,
+                    &eui::Theme::default(),
+                ),
+                organization_menu: eui::ContextMenu::themed(),
+                presented_group_scope: None,
+                last_organization_click: None,
+                organization_secondary_start: None,
+                organization_point_draft: None,
+                organization_region_draft: None,
+                presented_layout_generation: 0,
+            },
+            camera: ViewCameraState {
+                scroll: 0.,
+                pan: Vec2::ZERO,
+                pan_inertia: math::PanInertia::default(),
+                zoom: 1.,
+                graph_view_key,
+                graph_navigation: Default::default(),
+                fitted: std::cell::Cell::new(None),
+            },
+            interaction: ViewInteractionState::default(),
+            inline_editor: ViewInlineEditorState {
+                field_input,
+                field_select,
+                field_checkbox,
+                event_once_menu,
+                event_once_theme: eui::Theme::default(),
+                field: None,
+                field_inline: None,
+                field_selection: Vec::new(),
+                field_error: None,
+                last_value_click: None,
+            },
+            hover: ViewHoverState::default(),
+            render_caches: ViewRenderCaches::default(),
         }
     }
     pub(super) fn rebind(&mut self, state: Rc<RefCell<State>>) {
@@ -93,57 +82,53 @@ impl View {
         self.close_event_once_menu();
         {
             let mut old = self.state.borrow_mut();
-            old.actions.clear();
-            old.selection_actions.clear();
+            old.selection.actions.clear();
+            old.selection.selection_actions.clear();
             old.clear_queued_edits();
             old.view_ids.retain(|id| *id != self.id);
         }
         {
             let mut new = state.borrow_mut();
-            new.actions.clear();
-            new.selection_actions.clear();
+            new.selection.actions.clear();
+            new.selection.selection_actions.clear();
             new.clear_queued_edits();
             if !new.view_ids.contains(&self.id) {
                 new.view_ids.push(self.id);
             }
         }
-        self.released_fusion = None;
-        *self.pan_cache.get_mut() = Default::default();
-        *self.wire_hit_cache.get_mut() = Default::default();
-        *self.pan_gpu.get_mut() = Default::default();
-        self.cache_presented.set(false);
-        self.gpu_presented.set(false);
+        self.interaction.released_fusion = None;
+        self.render_caches.reset_on_rebind();
         self.cancel_pointer_intents(true);
         self.state = state;
-        self.graph_view_key = None;
-        self.graph_navigation.clear();
-        self.scroll = 0.;
-        self.drag = None;
-        self.gesture = None;
+        self.camera.graph_view_key = None;
+        self.camera.graph_navigation.clear();
+        self.camera.scroll = 0.;
+        self.interaction.drag = None;
+        self.interaction.gesture = None;
         self.clear_hover();
-        self.pin_hover = PinHover::default();
+        self.hover.pin_hover = PinHover::default();
         self.cancel_field();
         self.dirty = true;
     }
     pub(super) fn released_fusion_valid(&self, effect: ReleasedFusion) -> bool {
         let s = self.state.borrow();
         let same_document = s
-            .context
-            .or(s.author_context)
+            .author.context
+            .or(s.author.author_context)
             .map(|c| c.same_graph(effect.context))
-            .unwrap_or(s.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only);
-        let backed = s.pending_wire.as_ref().is_some_and(|pending| {
+            .unwrap_or(s.author.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only);
+        let backed = s.pending.pending_wire.as_ref().is_some_and(|pending| {
             pending.context == effect.context
                 && matches!(&pending.kind, BlueprintEditKind::Connect { from_node, from_pin, to_node, to_pin }
                     if (*from_node, *from_pin, *to_node, *to_pin) == effect.edge)
-        }) || s.document.as_ref().is_some_and(|d| {
+        }) || s.author.document.as_ref().is_some_and(|d| {
             d.connections.iter().any(|edge| effect.matches_edge(d, edge))
         });
         same_document
             && !s.read_only
             && backed
             && self.bounds == effect.bounds
-            && s.document.as_ref().is_some_and(|d| {
+            && s.author.document.as_ref().is_some_and(|d| {
                 d.node(effect.node).is_some_and(|n| {
                     n.pin_index(effect.pin).is_some_and(|pin| {
                         self.pin_position(n, pin, effect.origin, effect.scale) == effect.endpoint
@@ -161,7 +146,7 @@ impl View {
                     })
                 } && self.transform(d) == (effect.origin, effect.scale)
                     && (s
-                        .context
+                        .author.context
                         .is_none_or(|c| c.document_revision == effect.context.document_revision)
                         || d.connections
                             .iter()
@@ -202,12 +187,12 @@ impl View {
             ctx.stop_propagation();
             return true;
         }
-        let context = self.state.borrow().context;
+        let context = self.state.borrow().author.context;
         let Some(geometry) = context.and_then(|c| self.capture_gesture_geometry(c)) else {
             return false;
         };
         self.close_event_once_menu();
-        self.organization_menu.set_visible(false);
+        self.org.organization_menu.set_visible(false);
         self.cancel_field();
         self.node_search.open(geometry, point);
         ctx.request_layout();
@@ -217,53 +202,53 @@ impl View {
     }
     pub(super) fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
-        s.context == Some(context)
+        s.author.context == Some(context)
             && s.availability
                 .as_ref()
                 .is_none_or(|a| a.context == Some(context) && a.blocked_reason.is_none())
             && !s.read_only
             && !s.busy
-            && s.pending_move.is_none()
-            && s.pending_field.is_none()
-            && s.pending_wire.is_none()
+            && s.pending.pending_move.is_none()
+            && s.pending.pending_field.is_none()
+            && s.pending.pending_wire.is_none()
     }
     pub(super) fn cancel_field(&mut self) {
         if self
             .state
             .borrow()
-            .field_select
-            .is_some_and(|(source, _)| source == self.field_select.id())
+            .pending.field_select
+            .is_some_and(|(source, _)| source == self.inline_editor.field_select.id())
         {
-            self.state.borrow_mut().field_select = None;
+            self.state.borrow_mut().pending.field_select = None;
         }
         if self
             .state
             .borrow()
-            .field_checkbox
-            .is_some_and(|(source, _)| source == self.field_checkbox.id())
+            .pending.field_checkbox
+            .is_some_and(|(source, _)| source == self.inline_editor.field_checkbox.id())
         {
-            self.state.borrow_mut().field_checkbox = None;
+            self.state.borrow_mut().pending.field_checkbox = None;
         }
-        self.field = None;
-        self.field_inline = None;
-        self.field_input
+        self.inline_editor.field = None;
+        self.inline_editor.field_inline = None;
+        self.inline_editor.field_input
             .update_interaction(eui::EventState::default());
-        self.field_input.set_enabled(false);
-        self.field_input.set_text("");
-        self.field_input.clear_error();
-        self.field_input.style_mut().min_size = Vec2::new(20., 24.);
-        self.field_input.layout(self.bounds.min, Vec2::ZERO);
-        self.field_select.set_enabled(false);
-        self.field_select.set_open(false);
-        self.field_select.layout(self.bounds.min, Vec2::ZERO);
-        self.field_checkbox.set_enabled(false);
-        self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor.field_input.set_enabled(false);
+        self.inline_editor.field_input.set_text("");
+        self.inline_editor.field_input.clear_error();
+        self.inline_editor.field_input.style_mut().min_size = Vec2::new(20., 24.);
+        self.inline_editor.field_input.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor.field_select.set_enabled(false);
+        self.inline_editor.field_select.set_open(false);
+        self.inline_editor.field_select.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor.field_checkbox.set_enabled(false);
+        self.inline_editor.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
         self.dirty = true;
     }
     pub(super) fn field_kind(&self, field: FieldLease) -> Option<FieldEditorKind> {
         let s = self.state.borrow();
         let node = s
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(field.node))?;
         Some(field_editor_kind(node, field.field))
@@ -276,7 +261,7 @@ impl View {
         self.field_kind(field) == Some(FieldEditorKind::Boolean)
     }
     pub(super) fn gesture_valid(&self) -> bool {
-        let Some(gesture) = &self.gesture else {
+        let Some(gesture) = &self.interaction.gesture else {
             return false;
         };
         if !self.editable(gesture.context()) {
@@ -284,18 +269,18 @@ impl View {
         }
         let state = self.state.borrow();
         if self
-            .gesture_selection
+            .interaction.gesture_selection
             .as_ref()
             .is_some_and(|(primary, nodes)| {
-                state.selected != *primary || state.selected_nodes != *nodes
+                state.selection.selected != *primary || state.selection.selected_nodes != *nodes
             })
         {
             return false;
         }
         // 发布使作者几何租约在下一绘制前退役，但屏幕相机仍有效；
         // 不能把租约交接当成真实平移/缩放，上方已校验原作者上下文。
-        self.gesture_geometry.is_some_and(|frozen| {
-            state.painted_canvas.is_some_and(|painted| {
+        self.interaction.gesture_geometry.is_some_and(|frozen| {
+            state.viewport.painted_canvas.is_some_and(|painted| {
                 painted.widget == frozen.widget
                     && painted.bounds == frozen.bounds
                     && painted.origin == frozen.origin
@@ -316,7 +301,7 @@ impl View {
             return None;
         }
         let state = self.state.borrow();
-        let painted = state.painted_canvas?;
+        let painted = state.viewport.painted_canvas?;
         let owner = painted.context?;
         if painted.widget != self.id
             || painted.bounds != self.bounds
@@ -327,16 +312,16 @@ impl View {
             return None;
         }
         // 单独的命令上下文不能证明作者图已经到达。
-        let delivered = match state.author_context {
+        let delivered = match state.author.author_context {
             Some(author) => author == context,
             None => state
-                .geometry
+                .viewport.geometry
                 .is_some_and(|geometry| geometry.context == context),
         };
         if !delivered {
             return None;
         }
-        let document = state.document.as_ref()?;
+        let document = state.author.document.as_ref()?;
         if self.transform(document) != (painted.origin, painted.scale) {
             return None;
         }
@@ -346,13 +331,13 @@ impl View {
             origin: painted.origin,
             scale: painted.scale,
             context,
-            lease: state.geometry_lease,
+            lease: state.viewport.geometry_lease,
         })
     }
     pub(super) fn gesture_at_presented_bounds(&self) -> bool {
         self.gesture_valid()
             && self
-                .gesture_geometry
+                .interaction.gesture_geometry
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     pub(super) fn cancel_stale(&mut self) {
@@ -374,81 +359,81 @@ impl View {
         self.retire_stale_organization_point();
         self.retire_stale_organization_region();
         self.sync_organization_controls();
-        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+        if self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
         self.reconcile_pointer_intents();
-        if self.gesture.is_some() && !self.gesture_valid() {
+        if self.interaction.gesture.is_some() && !self.gesture_valid() {
             let state = self.state.borrow();
             log::debug!(target: "cell_editor::blueprint_drag",
                 "cancel captured gesture: author_context={:?} busy={} readonly={} selection={:?} frozen_camera={:?} painted_camera={:?}",
-                state.context, state.busy, state.read_only, state.selected,
-                self.gesture_geometry, state.painted_canvas);
+                state.author.context, state.busy, state.read_only, state.selection.selected,
+                self.interaction.gesture_geometry, state.viewport.painted_canvas);
             drop(state);
-            self.gesture = None;
+            self.interaction.gesture = None;
             self.dirty = true;
         }
-        if self.field.is_some_and(|f| {
+        if self.inline_editor.field.is_some_and(|f| {
             !self.editable(f.context)
-                || self.state.borrow().selected != Some(f.node)
-                || self.state.borrow().selected_nodes != self.field_selection
+                || self.state.borrow().selection.selected != Some(f.node)
+                || self.state.borrow().selection.selected_nodes != self.inline_editor.field_selection
                 || (self.field_uses_select(f)
                     && !self
                         .state
                         .borrow()
-                        .field_select
-                        .is_some_and(|(source, _)| source == self.field_select.id()))
+                        .pending.field_select
+                        .is_some_and(|(source, _)| source == self.inline_editor.field_select.id()))
                 || (self.field_uses_checkbox(f)
                     && !self
                         .state
                         .borrow()
-                        .field_checkbox
-                        .is_some_and(|(source, _)| source == self.field_checkbox.id()))
+                        .pending.field_checkbox
+                        .is_some_and(|(source, _)| source == self.inline_editor.field_checkbox.id()))
         }) {
             self.cancel_field();
         }
     }
     pub(super) fn event_once_menu_valid(&self) -> bool {
         let state = self.state.borrow();
-        if let Some(lease) = state.debug_menu {
+        if let Some(lease) = state.debug_surface.debug_menu {
             // 组合菜单作为一份租约整体失效，包括其中的作者项。
-            return lease.menu == self.event_once_menu.id()
+            return lease.menu == self.inline_editor.event_once_menu.id()
                 && lease.valid(&state)
                 && lease.bounds == self.bounds
-                && state.document.as_ref().is_some_and(|document| {
+                && state.author.document.as_ref().is_some_and(|document| {
                     self.transform(document) == (lease.origin, lease.scale)
                 });
         }
         state.event_once_menu.is_some_and(|lease| {
-            lease.menu == self.event_once_menu.id()
+            lease.menu == self.inline_editor.event_once_menu.id()
                 && lease.geometry.bounds == self.bounds
                 && lease.valid(&state)
-                && state.document.as_ref().is_some_and(|document| {
+                && state.author.document.as_ref().is_some_and(|document| {
                     self.transform(document) == (lease.geometry.origin, lease.geometry.scale)
                 })
         })
     }
     pub(super) fn close_event_once_menu(&mut self) {
-        self.event_once_menu.set_visible(false);
+        self.inline_editor.event_once_menu.set_visible(false);
         let mut state = self.state.borrow_mut();
         if state
-            .organization_menu
+            .org.organization_menu
             .as_ref()
-            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+            .is_some_and(|lease| lease.menu == self.inline_editor.event_once_menu.id())
         {
-            state.organization_menu = None;
+            state.org.organization_menu = None;
             state.context_flow_pin = None;
         }
         if state
-            .debug_menu
-            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+            .debug_surface.debug_menu
+            .is_some_and(|lease| lease.menu == self.inline_editor.event_once_menu.id())
         {
-            state.debug_menu = None;
-            state.debug.epoch = state.debug.epoch.wrapping_add(1);
+            state.debug_surface.debug_menu = None;
+            state.debug_surface.debug.epoch = state.debug_surface.debug.epoch.wrapping_add(1);
         }
         if state
             .event_once_menu
-            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+            .is_some_and(|lease| lease.menu == self.inline_editor.event_once_menu.id())
         {
             state.event_once_menu = None;
             state.epoch = state.epoch.wrapping_add(1);
@@ -458,19 +443,19 @@ impl View {
     pub(super) fn open_event_once_menu(&mut self, node: NodeId, position: Vec2) -> bool {
         let (geometry, debug_context, origin, scale) = {
             let state = self.state.borrow();
-            let Some(document) = state.document.as_ref() else {
+            let Some(document) = state.author.document.as_ref() else {
                 return false;
             };
             let Some(real_node) = document.node(node) else {
                 return false;
             };
-            if !crate::organization_view::node_visible(document, state.group_scope, node) {
+            if !crate::organization_view::node_visible(document, state.org.group_scope, node) {
                 return false;
             }
             let (origin, scale) = self.transform(document);
-            let geometry = state.geometry.filter(|geometry| {
+            let geometry = state.viewport.geometry.filter(|geometry| {
                 !state.busy
-                    && state.context == Some(geometry.context)
+                    && state.author.context == Some(geometry.context)
                     && geometry.widget == self.id
                     && geometry.bounds == self.bounds
                     && (geometry.origin, geometry.scale) == (origin, scale)
@@ -479,29 +464,29 @@ impl View {
                         blueprint_editor::NodeTemplate::BeginPlay
                             | blueprint_editor::NodeTemplate::InputEvent
                     ) || (real_node.template == blueprint_editor::NodeTemplate::GetBinding
-                        && state.widget_reference_context == state.context
-                        && state.widget_reference_capabilities.contains_key(&node)))
+                        && state.widget_refs.widget_reference_context == state.author.context
+                        && state.widget_refs.widget_reference_capabilities.contains_key(&node)))
             });
-            (geometry, state.debug.context, origin, scale)
+            (geometry, state.debug_surface.debug.context, origin, scale)
         };
         if (geometry.is_none() && debug_context.is_none())
-            || self.field.is_some()
-            || self.gesture.is_some()
-            || self.drag.is_some()
-            || self.marquee.is_some()
+            || self.inline_editor.field.is_some()
+            || self.interaction.gesture.is_some()
+            || self.interaction.drag.is_some()
+            || self.interaction.marquee.is_some()
         {
             return false;
         }
-        self.pan_inertia.cancel();
+        self.camera.pan_inertia.cancel();
         // 每次打开使用新 ID，使先前打开的迟到动作失效，即使节点相同。
-        self.event_once_menu = eui::ContextMenu::themed();
-        self.event_once_menu.apply_theme(&self.event_once_theme);
+        self.inline_editor.event_once_menu = eui::ContextMenu::themed();
+        self.inline_editor.event_once_menu.apply_theme(&self.inline_editor.event_once_theme);
         let (item, get_value, get_text) = if geometry.is_none() {
             (eui::MenuItemId::new_v4(), None, None)
         } else if let Some(label) = self
             .state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(node))
             .and_then(|node| match node.template {
@@ -511,7 +496,7 @@ impl View {
             })
         {
             (
-                self.event_once_menu.add_item(eui::MenuItem::new(label)),
+                self.inline_editor.event_once_menu.add_item(eui::MenuItem::new(label)),
                 None,
                 None,
             )
@@ -519,7 +504,7 @@ impl View {
             let (value, text) = self
                 .state
                 .borrow()
-                .widget_reference_capabilities
+                .widget_refs.widget_reference_capabilities
                 .get(&node)
                 .copied()
                 .unwrap_or_default();
@@ -530,7 +515,7 @@ impl View {
             if self
                 .state
                 .borrow()
-                .widget_reference_labels
+                .widget_refs.widget_reference_labels
                 .get(&node)
                 .is_some_and(|(_, missing)| *missing)
             {
@@ -539,19 +524,19 @@ impl View {
             }
             (
                 eui::MenuItemId::new_v4(),
-                value.then_some(self.event_once_menu.add_item(value_item)),
-                text.then_some(self.event_once_menu.add_item(text_item)),
+                value.then_some(self.inline_editor.event_once_menu.add_item(value_item)),
+                text.then_some(self.inline_editor.event_once_menu.add_item(text_item)),
             )
         };
         let debug_menu = debug_context.map(|context| {
             let state = self.state.borrow();
             let marker = state
-                .debug
+                .debug_surface.debug
                 .markers
                 .get(&node)
                 .filter(|marker| marker.configured);
             let toggle_or_remove =
-                self.event_once_menu
+                self.inline_editor.event_once_menu
                     .add_item(eui::MenuItem::new(if marker.is_some() {
                         "移除断点"
                     } else {
@@ -559,7 +544,7 @@ impl View {
                     }));
             let enabled = marker.map(|marker| {
                 (
-                    self.event_once_menu
+                    self.inline_editor.event_once_menu
                         .add_item(eui::MenuItem::new(if marker.enabled {
                             "禁用断点"
                         } else {
@@ -571,8 +556,8 @@ impl View {
             DebugMenuLease {
                 context,
                 node,
-                epoch: state.debug.epoch,
-                menu: self.event_once_menu.id(),
+                epoch: state.debug_surface.debug.epoch,
+                menu: self.inline_editor.event_once_menu.id(),
                 toggle_or_remove,
                 enabled,
                 remove: marker.is_some(),
@@ -582,24 +567,24 @@ impl View {
             }
         });
         self.add_organization_to_node_menu();
-        if !self.event_once_menu.open_at(position, self.bounds) {
+        if !self.inline_editor.event_once_menu.open_at(position, self.bounds) {
             let mut state = self.state.borrow_mut();
-            state.organization_menu = None;
-            state.debug_menu = None;
+            state.org.organization_menu = None;
+            state.debug_surface.debug_menu = None;
             state.event_once_menu = None;
             state.epoch = state.epoch.wrapping_add(1);
             self.dirty = true;
             return false;
         }
         let mut state = self.state.borrow_mut();
-        state.debug_menu = debug_menu;
+        state.debug_surface.debug_menu = debug_menu;
         state.event_once_menu = geometry.map(|geometry| EventOnceMenuLease {
             request: EventOnceRequest {
                 context: geometry.context,
                 node,
             },
             geometry,
-            menu: self.event_once_menu.id(),
+            menu: self.inline_editor.event_once_menu.id(),
             item,
             get_value,
             get_text,
@@ -609,7 +594,7 @@ impl View {
         true
     }
     pub(super) fn arrange_field(&mut self) {
-        if let (Some(anchor), Some(field)) = (self.field_inline, self.field) {
+        if let (Some(anchor), Some(field)) = (self.inline_editor.field_inline, self.inline_editor.field) {
             // 打印文本在原行编辑。其它节点继续使用固定屏幕尺寸的浮层。
             let in_place = field.field == Field::PrintText;
             let width = if in_place {
@@ -647,16 +632,16 @@ impl View {
             min.x = min.x.clamp(min_x, max_x);
             min.y = min.y.clamp(min_y, max_y);
             let rect = Rect::from_min_max(min, min + Vec2::new(width, height));
-            self.field_input.style_mut().min_size = rect.size();
-            self.field_input.layout(rect.min, rect.size());
-            self.field_select.set_available_bounds(self.bounds);
-            self.field_select.layout(rect.min, rect.size());
-            self.field_checkbox.layout(rect.min, rect.size());
+            self.inline_editor.field_input.style_mut().min_size = rect.size();
+            self.inline_editor.field_input.layout(rect.min, rect.size());
+            self.inline_editor.field_select.set_available_bounds(self.bounds);
+            self.inline_editor.field_select.layout(rect.min, rect.size());
+            self.inline_editor.field_checkbox.layout(rect.min, rect.size());
             return;
         }
-        self.field_input.layout(self.bounds.min, Vec2::ZERO);
-        self.field_select.layout(self.bounds.min, Vec2::ZERO);
-        self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor.field_input.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor.field_select.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
     }
     pub(super) fn begin_field_at(
         &mut self,
@@ -685,58 +670,58 @@ impl View {
     ) -> WidgetId {
         self.cancel_field();
         self.clear_hover();
-        self.field = Some(lease);
-        self.field_selection = self.state.borrow().selected_nodes.clone();
-        self.field_inline = Some(anchor);
-        self.field_error = None;
-        self.field_input.clear_error();
+        self.inline_editor.field = Some(lease);
+        self.inline_editor.field_selection = self.state.borrow().selection.selected_nodes.clone();
+        self.inline_editor.field_inline = Some(anchor);
+        self.inline_editor.field_error = None;
+        self.inline_editor.field_input.clear_error();
         let label = self
             .field_kind(lease)
             .map(field_editor_label)
             .unwrap_or("值");
-        self.field_input.set_placeholder(format!("输入{label}"));
+        self.inline_editor.field_input.set_placeholder(format!("输入{label}"));
         if self.field_uses_select(lease) {
             let state = self.state.borrow();
             let options = state
-                .document
+                .author.document
                 .as_ref()
                 .and_then(|document| document.node(lease.node))
                 .map(|node| state.inspector_choices(node, lease.field))
                 .unwrap_or_default();
-            self.field_select.set_option_items(
+            self.inline_editor.field_select.set_option_items(
                 options
                     .into_iter()
                     .map(|c| eui::SelectOption::new(c.key, c.label))
                     .collect(),
             );
-            self.field_select.set_value(Some(&value));
+            self.inline_editor.field_select.set_value(Some(&value));
             drop(state);
-            self.field_select.set_enabled(true);
-            self.state.borrow_mut().field_select = Some((self.field_select.id(), lease));
+            self.inline_editor.field_select.set_enabled(true);
+            self.state.borrow_mut().pending.field_select = Some((self.inline_editor.field_select.id(), lease));
         } else if self.field_uses_checkbox(lease) {
             let checked = matches!(
                 value.trim().to_ascii_lowercase().as_str(),
                 "true" | "1" | "是"
             );
-            self.field_checkbox.set_checked(checked);
-            self.field_checkbox.set_enabled(true);
-            self.state.borrow_mut().field_checkbox = Some((self.field_checkbox.id(), lease));
+            self.inline_editor.field_checkbox.set_checked(checked);
+            self.inline_editor.field_checkbox.set_enabled(true);
+            self.state.borrow_mut().pending.field_checkbox = Some((self.inline_editor.field_checkbox.id(), lease));
         } else {
-            self.field_input.set_text(value);
-            self.field_input.select_all();
-            self.field_input.set_enabled(true);
+            self.inline_editor.field_input.set_text(value);
+            self.inline_editor.field_input.select_all();
+            self.inline_editor.field_input.set_enabled(true);
         }
         self.arrange_field();
         if self.field_uses_select(lease) {
-            self.field_select.id()
+            self.inline_editor.field_select.id()
         } else if self.field_uses_checkbox(lease) {
-            self.field_checkbox.id()
+            self.inline_editor.field_checkbox.id()
         } else {
-            self.field_input.id()
+            self.inline_editor.field_input.id()
         }
     }
     pub(super) fn commit_field(&mut self) -> bool {
-        let Some(field) = self.field else {
+        let Some(field) = self.inline_editor.field else {
             return true;
         };
         if !self.editable(field.context) {
@@ -745,12 +730,12 @@ impl View {
         }
         let result = {
             let s = self.state.borrow();
-            s.document
+            s.author.document
                 .as_ref()
                 .and_then(|d| d.node(field.node))
                 .ok_or_else(|| "节点已变化".to_owned())
                 .and_then(|node| {
-                    parse_field(node, field.field, self.field_input.text()).map(|kind| {
+                    parse_field(node, field.field, self.inline_editor.field_input.text()).map(|kind| {
                         let unchanged = field_feedback::unchanged(node, field.field, &kind);
                         (kind, unchanged)
                     })
@@ -770,21 +755,21 @@ impl View {
                 if !unchanged {
                     self.state.borrow_mut().queue_field(
                         field,
-                        self.field_input.text().to_owned(),
+                        self.inline_editor.field_input.text().to_owned(),
                         kind,
                     );
                 }
                 // 关闭画布浮层，已提交反馈继续由共享状态持有。
                 self.cancel_field();
-                self.field_error = None;
-                self.field_input.clear_error();
+                self.inline_editor.field_error = None;
+                self.inline_editor.field_input.clear_error();
                 self.dirty = true;
                 true
             }
             Err(error) => {
-                self.field_error = Some(error);
-                self.field_input
-                    .set_error(self.field_error.clone().unwrap_or_default());
+                self.inline_editor.field_error = Some(error);
+                self.inline_editor.field_input
+                    .set_error(self.inline_editor.field_error.clone().unwrap_or_default());
                 self.dirty = true;
                 false
             }
@@ -792,72 +777,72 @@ impl View {
     }
 
     pub(super) fn validate_field_draft(&mut self) {
-        let Some(field) = self.field else {
+        let Some(field) = self.inline_editor.field else {
             return;
         };
         let Some(kind) = self.field_kind(field) else {
             return;
         };
         if matches!(kind, FieldEditorKind::Text | FieldEditorKind::Choice) {
-            self.field_error = None;
-            self.field_input.clear_error();
+            self.inline_editor.field_error = None;
+            self.inline_editor.field_input.clear_error();
             return;
         }
-        let source = self.field_input.text().to_owned();
+        let source = self.inline_editor.field_input.text().to_owned();
         let filtered = sanitize_field_text(kind, &source);
         if filtered != source {
-            self.field_input.set_text(filtered.clone());
-            self.field_error = Some(match kind {
+            self.inline_editor.field_input.set_text(filtered.clone());
+            self.inline_editor.field_error = Some(match kind {
                 FieldEditorKind::Integer => "数字及开头负号".into(),
                 FieldEditorKind::Decimal => "数字、负号及一个小数点".into(),
                 FieldEditorKind::NumericList => "用逗号分隔数值".into(),
                 FieldEditorKind::Color => "RGBA 0–1".into(),
                 _ => String::new(),
             });
-            self.field_input
-                .set_error(self.field_error.clone().unwrap_or_default());
+            self.inline_editor.field_input
+                .set_error(self.inline_editor.field_error.clone().unwrap_or_default());
             self.dirty = true;
             return;
         }
         let valid = {
             let state = self.state.borrow();
             state
-                .document
+                .author.document
                 .as_ref()
                 .and_then(|document| document.node(field.node))
                 .is_some_and(|node| parse_field(node, field.field, &filtered).is_ok())
         };
-        self.field_error = (!valid).then(|| match kind {
+        self.inline_editor.field_error = (!valid).then(|| match kind {
             FieldEditorKind::Integer => "请输入有效整数".into(),
             FieldEditorKind::Decimal => "请输入有效浮点数".into(),
             FieldEditorKind::NumericList => "数值数量或范围无效".into(),
             FieldEditorKind::Color => "请输入 RGBA 0–1 的有限颜色值".into(),
             _ => "输入无效".into(),
         });
-        if let Some(error) = &self.field_error {
-            self.field_input.set_error(error.clone());
+        if let Some(error) = &self.inline_editor.field_error {
+            self.inline_editor.field_input.set_error(error.clone());
         } else {
-            self.field_input.clear_error();
+            self.inline_editor.field_input.clear_error();
         }
         self.dirty = true;
     }
 
     pub(super) fn render_inline_field(&self, renderer: &mut Renderer) {
-        let Some(field) = self.field.filter(|_| self.field_inline.is_some()) else {
+        let Some(field) = self.inline_editor.field.filter(|_| self.inline_editor.field_inline.is_some()) else {
             return;
         };
         if field.field == Field::PrintText {
-            renderer.render_widget(&self.field_input);
+            renderer.render_widget(&self.inline_editor.field_input);
             return;
         }
         let uses_select = self.field_uses_select(field);
         let uses_checkbox = self.field_uses_checkbox(field);
         let input = if uses_select {
-            self.field_select.bounds()
+            self.inline_editor.field_select.bounds()
         } else if uses_checkbox {
-            self.field_checkbox.bounds()
+            self.inline_editor.field_checkbox.bounds()
         } else {
-            self.field_input.bounds()
+            self.inline_editor.field_input.bounds()
         };
         let popup = Rect::from_min_max(
             input.min - Vec2::new(8., 25.),
@@ -880,7 +865,7 @@ impl View {
             .map(field_editor_label)
             .unwrap_or("输入");
         text(renderer, popup.min + Vec2::new(8., 6.), label, 11.);
-        if self.field_error.is_none() {
+        if self.inline_editor.field_error.is_none() {
             renderer.draw_text(
                 popup.min + Vec2::new(8., popup.height() - 18.),
                 "Enter 确认 · 失焦保存 · Esc 取消",
@@ -890,11 +875,11 @@ impl View {
             );
         }
         if uses_select {
-            renderer.render_widget(&self.field_select);
+            renderer.render_widget(&self.inline_editor.field_select);
         } else if uses_checkbox {
-            renderer.render_widget(&self.field_checkbox);
+            renderer.render_widget(&self.inline_editor.field_checkbox);
         } else {
-            renderer.render_widget(&self.field_input);
+            renderer.render_widget(&self.inline_editor.field_input);
         }
     }
 }

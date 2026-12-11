@@ -124,25 +124,25 @@ impl PendingWire {
 }
 impl State {
     pub(super) fn stage_wire(&mut self, context: BlueprintEditContext, kind: &BlueprintEditKind) {
-        if self.pending_wire.is_none()
-            && self.context == Some(context)
+        if self.pending.pending_wire.is_none()
+            && self.author.context == Some(context)
             && !self.read_only
             && !self.busy
             && self
-                .document
+                .author.document
                 .as_ref()
                 .and_then(|d| {
                     WirePreview::resolve(
                         d,
                         kind,
-                        self.inspector_metadata
+                        self.inspector.inspector_metadata
                             .as_ref()
                             .map(|metadata| metadata.definition.as_ref()),
                     )
                 })
                 .is_some()
         {
-            self.pending_wire = Some(PendingWire {
+            self.pending.pending_wire = Some(PendingWire {
                 context,
                 kind: kind.clone(),
                 accepted: false,
@@ -152,18 +152,18 @@ impl State {
     }
     pub(super) fn wire_submission_result(&mut self, action: &BlueprintEditAction, accepted: bool) {
         // 键盘与菜单断开操作和指针确认使用同一反馈路径。
-        if accepted && self.pending_wire.is_none() {
+        if accepted && self.pending.pending_wire.is_none() {
             self.stage_wire(action.context, &action.kind);
         }
         if self
-            .pending_wire
+            .pending.pending_wire
             .as_ref()
             .is_some_and(|p| p.matches(action))
         {
             if accepted {
-                self.pending_wire.as_mut().unwrap().accepted = true;
+                self.pending.pending_wire.as_mut().unwrap().accepted = true;
             } else {
-                self.pending_wire = None;
+                self.pending.pending_wire = None;
                 self.epoch = self.epoch.wrapping_add(1);
             }
         }
@@ -171,19 +171,19 @@ impl State {
 }
 impl View {
     pub(super) fn wire_preview(&self, document: &BlueprintEditor) -> Option<WirePreview> {
-        if let Some(pending) = &self.state.borrow().pending_wire {
+        if let Some(pending) = &self.state.borrow().pending.pending_wire {
             let state = self.state.borrow();
             return WirePreview::resolve(
                 document,
                 &pending.kind,
                 state
-                    .inspector_metadata
+                    .inspector.inspector_metadata
                     .as_ref()
                     .map(|metadata| metadata.definition.as_ref()),
             );
         }
         // 按下反馈可逆，不能发布作者编辑；既有捕获手势仍核验所属来源、选择、几何及释放目标。
-        match self.gesture.as_ref()? {
+        match self.interaction.gesture.as_ref()? {
             Gesture::Disconnect { node, pin, .. } | Gesture::DisconnectWire { node, pin, .. }
                 if self.gesture_at_presented_bounds() =>
             {

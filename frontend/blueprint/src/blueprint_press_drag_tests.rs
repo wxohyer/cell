@@ -32,7 +32,7 @@ fn fixture(
         false,
     );
     let mut canvas = View::new(Kind::Canvas, views.state.clone());
-    canvas.zoom = zoom;
+    canvas.camera.zoom = zoom;
     let mut runtime = eui::UiRuntime::new(eui::UiScene::new(canvas));
     runtime.update(SIZE);
     (views, runtime, graph, node)
@@ -68,7 +68,7 @@ fn fresh_first_click(runtime: &mut eui::UiRuntime, node: NodeId, point: Vec2) {
             w.as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap()
-                .last_value_click = Some((node, Instant::now(), point));
+                .inline_editor.last_value_click = Some((node, Instant::now(), point));
         });
 }
 
@@ -98,7 +98,7 @@ fn immediate_press_drag_event_batch_matrix() {
                     input.primary_pressed();
                     if batch >= 2 {
                         frame(&mut runtime, &mut input);
-                        assert_eq!(views.state.borrow().selected, Some(node));
+                        assert_eq!(views.state.borrow().selection.selected, Some(node));
                     }
                     if batch == 3 {
                         for _ in 0..4 {
@@ -130,9 +130,9 @@ fn immediate_press_drag_event_batch_matrix() {
                         original,
                         "draft cannot mutate author"
                     );
-                    assert!(view(&runtime).gesture.is_none());
+                    assert!(view(&runtime).interaction.gesture.is_none());
                     assert!(
-                        view(&runtime).field.is_none(),
+                        view(&runtime).inline_editor.field.is_none(),
                         "drag must not activate value editor"
                     );
                     input.primary_released();
@@ -155,10 +155,10 @@ fn value_single_click_selects_without_command_or_editor() {
     let (views, mut runtime, graph, node) = fixture(false, 1.);
     let point = value_point(&views, &graph, node);
     click(&mut runtime, &mut UiInputCollector::default(), point);
-    assert_eq!(views.state.borrow().selected, Some(node));
+    assert_eq!(views.state.borrow().selection.selected, Some(node));
     assert!(views.take_edit_actions().is_empty());
-    assert!(view(&runtime).field.is_none());
-    assert!(view(&runtime).gesture.is_none());
+    assert!(view(&runtime).inline_editor.field.is_none());
+    assert!(view(&runtime).interaction.gesture.is_none());
 }
 
 #[test]
@@ -172,10 +172,10 @@ fn quick_second_value_press_can_drag_instead_of_opening_editor() {
     input.primary_pressed();
     frame(&mut runtime, &mut input);
     assert!(
-        view(&runtime).field.is_none(),
+        view(&runtime).inline_editor.field.is_none(),
         "second Down must not preempt a potential drag"
     );
-    assert!(view(&runtime).gesture.is_some());
+    assert!(view(&runtime).interaction.gesture.is_some());
     input.pointer_moved(point + Vec2::new(50., 20.));
     input.primary_released();
     frame(&mut runtime, &mut input);
@@ -184,9 +184,9 @@ fn quick_second_value_press_can_drag_instead_of_opening_editor() {
         kind: BlueprintEditKind::Move { node: id, position }, ..
     }] if *id == node && (*position - graph.node(node).unwrap().position - Vec2::new(50.,20.) / g.scale).length() < 0.01)
     );
-    assert!(view(&runtime).field.is_none());
+    assert!(view(&runtime).inline_editor.field.is_none());
     assert!(
-        view(&runtime).last_value_click.is_none(),
+        view(&runtime).inline_editor.last_value_click.is_none(),
         "drags cannot prime double-click"
     );
 }
@@ -202,10 +202,10 @@ fn double_value_release_opens_editor_without_a_timer_or_extra_frame() {
     input.primary_released();
     frame(&mut runtime, &mut input);
     let view = view(&runtime);
-    assert!(view.field.is_some());
+    assert!(view.inline_editor.field.is_some());
     assert_eq!(
         runtime.scene().focused_widget(),
-        Some(view.field_input.id())
+        Some(view.inline_editor.field_input.id())
     );
     assert!(views.take_edit_actions().is_empty());
 }
@@ -227,8 +227,8 @@ fn value_drag_out_and_back_is_not_a_click_or_a_noop_command() {
         views.take_edit_actions().is_empty(),
         "same final position is not a modification"
     );
-    assert!(view(&runtime).field.is_none());
-    assert!(view(&runtime).last_value_click.is_none());
+    assert!(view(&runtime).inline_editor.field.is_none());
+    assert!(view(&runtime).inline_editor.last_value_click.is_none());
 }
 
 #[test]
@@ -236,14 +236,14 @@ fn value_drag_cancel_and_stale_lease_never_commit() {
     for invalidation in 0..4 {
         let (views, mut runtime, graph, node) = fixture(true, 1.);
         let point = value_point(&views, &graph, node);
-        let context = views.state.borrow().context.unwrap();
+        let context = views.state.borrow().author.context.unwrap();
         let mut input = UiInputCollector::default();
         input.pointer_moved(point);
         input.primary_pressed();
         frame(&mut runtime, &mut input);
         input.pointer_moved(point + Vec2::new(50., 20.));
         frame(&mut runtime, &mut input);
-        assert!(view(&runtime).gesture.is_some());
+        assert!(view(&runtime).interaction.gesture.is_some());
         match invalidation {
             0 => {
                 input.focus_lost();
@@ -263,9 +263,9 @@ fn value_drag_cancel_and_stale_lease_never_commit() {
         input.primary_released();
         frame(&mut runtime, &mut input);
         assert!(views.take_edit_actions().is_empty());
-        assert!(views.state.borrow().pending_move.is_none());
-        assert!(view(&runtime).field.is_none());
-        assert!(view(&runtime).gesture.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
+        assert!(view(&runtime).inline_editor.field.is_none());
+        assert!(view(&runtime).interaction.gesture.is_none());
     }
 }
 
@@ -402,7 +402,7 @@ fn assert_wire_replacement_drag(start_direction: PinDirection) {
         input.pointer_moved(destination);
         frame(&mut runtime, &mut input);
         assert!(
-            matches!(view(&runtime).gesture, Some(Gesture::Wire { node, pin: 0, .. }) if node == start_node)
+            matches!(view(&runtime).interaction.gesture, Some(Gesture::Wire { node, pin: 0, .. }) if node == start_node)
         );
         assert!(views.take_edit_actions().is_empty());
         assert!(view(&runtime).wire_preview(&graph).is_none());
@@ -419,10 +419,10 @@ fn assert_wire_replacement_drag(start_direction: PinDirection) {
                 UiEventKind::Pointer(pointer) if pointer.kind == eui::PointerEventKind::Cancel
             )));
         }
-        assert!(view(&runtime).gesture.is_none());
+        assert!(view(&runtime).interaction.gesture.is_none());
         assert!(views.take_edit_actions().is_empty(), "case {case}");
         assert_eq!(graph.connections, [original_wire]);
-        assert!(views.state.borrow().pending_wire.is_none());
+        assert!(views.state.borrow().pending.pending_wire.is_none());
         if case == 2 {
             assert_eq!(
                 views.take_ui_feedback(),
@@ -500,16 +500,16 @@ fn dragging_an_existing_wire_in_either_direction_ends_without_an_edit() {
         events.pointer_moved(to);
         frame(&mut runtime, &mut events);
         assert!(matches!(
-            view(&runtime).gesture,
+            view(&runtime).interaction.gesture,
             Some(Gesture::Wire { node, pin: 0, .. }) if node == start
         ));
         assert!(views.take_edit_actions().is_empty());
 
         events.primary_released();
         frame(&mut runtime, &mut events);
-        assert!(view(&runtime).gesture.is_none());
-        assert!(view(&runtime).released_fusion.is_none());
-        assert!(views.state.borrow().pending_wire.is_none());
+        assert!(view(&runtime).interaction.gesture.is_none());
+        assert!(view(&runtime).interaction.released_fusion.is_none());
+        assert!(views.state.borrow().pending.pending_wire.is_none());
         assert!(views.take_edit_actions().is_empty());
         assert!(views.take_ui_feedback().is_empty());
         assert_eq!(

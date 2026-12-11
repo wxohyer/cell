@@ -74,7 +74,7 @@ fn release_move(
     pointer(scene, start + Vec2::new(60., 30.), PointerEventKind::Up);
     let state = views.state.borrow();
     assert_eq!(state.edits.len(), 1);
-    assert!(!state.pending_move.as_ref().unwrap().accepted);
+    assert!(!state.pending.pending_move.as_ref().unwrap().accepted);
     state.edits[0].clone()
 }
 
@@ -122,7 +122,7 @@ fn select_other(
             }
         }
         "sync" => {
-            let document = views.state.borrow().document.clone();
+            let document = views.state.borrow().author.document.clone();
             views.sync(document, Some(other), "selection".into());
         }
         "selections" => views.set_selections(&[other], Some(other)),
@@ -138,7 +138,7 @@ fn select_other(
         _ => unreachable!(),
     }
     assert_eq!(
-        views.state.borrow().selected,
+        views.state.borrow().selection.selected,
         if route == "clear" { None } else { Some(other) },
         "selection route {route}"
     );
@@ -190,13 +190,13 @@ fn accepted_move_survives_all_selection_routes() {
             views
                 .state
                 .borrow()
-                .pending_move
+                .pending.pending_move
                 .as_ref()
                 .is_some_and(|p| p.accepted),
             "accepted move lost after {route} selection"
         );
-        let selected = views.state.borrow().selected;
-        let selected_nodes = views.state.borrow().selected_nodes.clone();
+        let selected = views.state.borrow().selection.selected;
+        let selected_nodes = views.state.borrow().selection.selected_nodes.clone();
         // 延迟旧作者快照并重放真实 Host 顺序；重绘或相机变化不能把新选择解释成回退。
         for _ in 0..4 {
             views.set_edit_context(Some(action.context), false, true);
@@ -219,8 +219,8 @@ fn accepted_move_survives_all_selection_routes() {
         views.sync_author_snapshot(committed.clone(), next, selected, "applied".into());
         views.set_selections(&selected_nodes, selected);
         scene.update(SIZE, Default::default());
-        assert!(views.state.borrow().pending_move.is_none());
-        assert_eq!(views.state.borrow().selected, selected);
+        assert!(views.state.borrow().pending.pending_move.is_none());
+        assert_eq!(views.state.borrow().selection.selected, selected);
         assert_pose(&scene, &committed, first, second, position);
         assert!(views.take_edit_actions().is_empty());
     }
@@ -233,7 +233,7 @@ fn unaccepted_move_and_its_queued_action_retire_on_selection_change() {
         let action = release_move(&views, &mut scene, &graph, first);
         select_other(route, &views, &mut scene, &graph, second);
         assert!(
-            views.state.borrow().pending_move.is_none(),
+            views.state.borrow().pending.pending_move.is_none(),
             "queued move survived {route}"
         );
         assert!(
@@ -276,7 +276,7 @@ fn accepted_move_rejection_after_selection_does_not_resurrect() {
     let action = release_move(&views, &mut scene, &graph, first);
     accept(&views, &action);
     views.set_selections(&[second], Some(second));
-    assert!(views.state.borrow().pending_move.is_some());
+    assert!(views.state.borrow().pending.pending_move.is_some());
     views.reject_submitted_move();
     for _ in 0..4 {
         views.set_edit_context(Some(action.context), false, false);
@@ -294,8 +294,8 @@ fn accepted_move_rejection_after_selection_does_not_resurrect() {
             second,
             graph.node(first).unwrap().position,
         );
-        assert!(views.state.borrow().pending_move.is_none());
-        assert_eq!(views.state.borrow().selected, Some(second));
+        assert!(views.state.borrow().pending.pending_move.is_none());
+        assert_eq!(views.state.borrow().selection.selected, Some(second));
         assert!(views.take_edit_actions().is_empty());
     }
 }
@@ -320,10 +320,10 @@ fn accepted_move_still_retires_when_document_or_permission_is_lost() {
             }
             _ => views.set_edit_context(Some(next), true, true),
         }
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
         assert!(views.take_edit_actions().is_empty());
         views.move_submission_result(&action, true);
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
     }
 }
 
@@ -359,7 +359,7 @@ fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .gesture
+            .interaction.gesture
             .is_none()
     );
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
@@ -369,9 +369,9 @@ fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
         graph.node(second).unwrap().position + Vec2::new(40., 20.) / scale
     );
     assert_eq!(
-        views.state.borrow().pending_move.as_ref().unwrap().node,
+        views.state.borrow().pending.pending_move.as_ref().unwrap().node,
         first
     );
-    assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+    assert!(views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
     assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
 }

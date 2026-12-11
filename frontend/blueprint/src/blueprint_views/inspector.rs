@@ -31,27 +31,27 @@ impl BlueprintViews {
     pub fn sync_input_event_icons(&self, definition: &blueprint_editor::BlueprintDefinition) {
         let icons = input_event_icons(definition);
         let mut state = self.state.borrow_mut();
-        if state.input_event_icons != icons {
-            state.input_event_icons = icons;
+        if state.inspector.input_event_icons != icons {
+            state.inspector.input_event_icons = icons;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
 
     pub fn inspector_identity(&self) -> Option<(BlueprintEditContext, NodeId)> {
         let s = self.state.borrow();
-        let context = s.context?;
-        let node = s.selected?;
-        if s.author_context != Some(context) || s.selected_nodes.as_slice() != [node] {
+        let context = s.author.context?;
+        let node = s.selection.selected?;
+        if s.author.author_context != Some(context) || s.selection.selected_nodes.as_slice() != [node] {
             return None;
         }
-        s.document.as_ref()?.node(node)?;
+        s.author.document.as_ref()?.node(node)?;
         Some((context, node))
     }
 
     /// 推进本地输入代次，作者状态和原命令身份仍归项目会话。
     pub(crate) fn advance_inspector_draft(&self) {
         let mut s = self.state.borrow_mut();
-        s.field_draft_generation = s.field_draft_generation.wrapping_add(1);
+        s.pending.field_draft_generation = s.pending.field_draft_generation.wrapping_add(1);
     }
 
     /// 分派后将控制器已生成的请求 ID 关联到原字段提交。
@@ -63,7 +63,7 @@ impl BlueprintViews {
         author_generation: u64,
     ) {
         let mut s = self.state.borrow_mut();
-        if let Some(pending) = &mut s.pending_field
+        if let Some(pending) = &mut s.pending.pending_field
             && pending.lease.context == action.context
             && field_feedback::same_field_edit(&pending.kind, &action.kind)
         {
@@ -80,10 +80,10 @@ impl BlueprintViews {
         accepted: bool,
     ) {
         let mut s = self.state.borrow_mut();
-        let Some(pending) = s.pending_field.as_ref() else {
+        let Some(pending) = s.pending.pending_field.as_ref() else {
             return;
         };
-        if pending.view_generation != s.field_view_generation
+        if pending.view_generation != s.pending.field_view_generation
             || !pending.submission.is_some_and(|(id, binding, view)| {
                 id == request && binding == binding_generation && view == author_generation
             })
@@ -91,17 +91,17 @@ impl BlueprintViews {
             return;
         }
         if accepted {
-            let pending = s.pending_field.as_mut().unwrap();
+            let pending = s.pending.pending_field.as_mut().unwrap();
             pending.accepted = true;
             pending.terminal_accepted = true;
         } else {
-            s.pending_field = None;
+            s.pending.pending_field = None;
         }
         s.epoch = s.epoch.wrapping_add(1);
     }
 
     pub(crate) fn inspector_draft_generation(&self) -> u64 {
-        self.state.borrow().field_draft_generation
+        self.state.borrow().pending.field_draft_generation
     }
 
     pub(crate) fn inspector_acknowledged_successor(
@@ -109,14 +109,14 @@ impl BlueprintViews {
         before: BlueprintEditContext,
     ) -> Option<BlueprintEditContext> {
         let s = self.state.borrow();
-        if s.presentation_suspended {
+        if s.author.presentation_suspended {
             return None;
         }
-        let (receipt, view, generation) = s.field_ack?;
+        let (receipt, view, generation) = s.pending.field_ack?;
         (receipt.before == before
-            && Some(receipt.after) == s.author_context
-            && view == s.field_view_generation
-            && generation < s.field_draft_generation)
+            && Some(receipt.after) == s.author.author_context
+            && view == s.pending.field_view_generation
+            && generation < s.pending.field_draft_generation)
             .then_some(receipt.after)
     }
 
@@ -129,10 +129,10 @@ impl BlueprintViews {
         let state = self.state.borrow();
         !state.read_only
             && state
-                .context
+                .author.context
                 .is_some_and(|current| current.same_graph(context))
-            && state.selected == Some(node)
-            && state.selected_nodes.as_slice() == [node]
+            && state.selection.selected == Some(node)
+            && state.selection.selected_nodes.as_slice() == [node]
     }
     pub(crate) fn inspector_draft_editability(
         &self,
@@ -141,9 +141,9 @@ impl BlueprintViews {
     ) -> InspectorEditability {
         let s = self.state.borrow();
         let editable = !s.read_only
-            && s.context.is_some_and(|current| current.same_graph(context))
-            && s.selected == Some(node)
-            && s.selected_nodes.as_slice() == [node];
+            && s.author.context.is_some_and(|current| current.same_graph(context))
+            && s.selection.selected == Some(node)
+            && s.selection.selected_nodes.as_slice() == [node];
         if !editable {
             return InspectorEditability::default();
         }
@@ -153,7 +153,7 @@ impl BlueprintViews {
         {
             // 保留同一图最近确认的草稿能力；提交仍核对当前能力及版本。
             return s
-                .inspector_draft_grants
+                .inspector.inspector_draft_grants
                 .filter(|(previous, _)| previous.same_graph(context))
                 .map(|(_, grants)| grants)
                 .unwrap_or_default();
@@ -164,12 +164,12 @@ impl BlueprintViews {
     /// 构造完整字段和选项投影，供结构挂载及显式查询使用。值刷新经选中节点游标读取可见字段。
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
         let s = self.state.borrow();
-        if s.presentation_suspended {
+        if s.author.presentation_suspended {
             return None;
         }
-        let context = s.context?;
-        let node = s.selected?;
-        let author = s.document.as_ref()?.node(node)?;
+        let context = s.author.context?;
+        let node = s.selection.selected?;
+        let author = s.author.document.as_ref()?.node(node)?;
         let fields = s.inspector_fields(author);
         let choices = fields
             .iter()
@@ -188,7 +188,7 @@ impl BlueprintViews {
             fields,
             choices,
             pending: s
-                .pending_field
+                .pending.pending_field
                 .as_ref()
                 .filter(|pending| pending.lease.node == node)
                 .map(|pending| (pending.lease.field, pending.value.clone())),
@@ -222,13 +222,13 @@ impl BlueprintViews {
         let mut state = self.state.borrow_mut();
         if metadata
             .as_ref()
-            .is_some_and(|metadata| Some(metadata.context) != state.context)
+            .is_some_and(|metadata| Some(metadata.context) != state.author.context)
         {
             return Ok(false);
         }
         // 只有不可变声明分配及所属来源/操作目录/绑定作用域完全相同，才复用已完成校验；
         // Host 仍须为当前根提供新授权上下文。
-        if let (Some(proof), Some(new)) = (&state.inspector_validation, &metadata) {
+        if let (Some(proof), Some(new)) = (&state.inspector.inspector_validation, &metadata) {
             let GraphTarget::Definition { definition, graph } = new.context.graph;
             if proof.context.project == new.context.project
                 && proof.context.asset == new.context.asset
@@ -243,27 +243,27 @@ impl BlueprintViews {
                     .any(|candidate| candidate.id == graph)
             {
                 let changed_graph = state
-                    .inspector_metadata
+                    .inspector.inspector_metadata
                     .as_ref()
                     .is_none_or(|old| old.context.graph != new.context.graph);
-                state.inspector_metadata = metadata;
+                state.inspector.inspector_metadata = metadata;
                 if changed_graph {
-                    state.inspector_metadata_epoch =
-                        state.inspector_metadata_epoch.saturating_add(1);
+                    state.inspector.inspector_metadata_epoch =
+                        state.inspector.inspector_metadata_epoch.saturating_add(1);
                     state.epoch = state.epoch.wrapping_add(1);
                 }
                 return Ok(true);
             }
         }
-        if state.inspector_metadata.is_none() && metadata.is_none() {
+        if state.inspector.inspector_metadata.is_none() && metadata.is_none() {
             return Ok(true);
         }
         let preserve_choice_keys = state
-            .inspector_metadata
+            .inspector.inspector_metadata
             .as_ref()
             .zip(metadata.as_ref())
             .is_some_and(|(before, after)| {
-                state.inspector_values_receipt
+                state.inspector.inspector_values_receipt
                     == Some(BlueprintAppliedReceipt {
                         before: before.context,
                         after: after.context,
@@ -282,7 +282,7 @@ impl BlueprintViews {
             })
             .transpose()?;
         if let Some(metadata) = &metadata {
-            state.inspector_validation = Some(InspectorValidation {
+            state.inspector.inspector_validation = Some(InspectorValidation {
                 context: metadata.context,
                 definition: Arc::downgrade(&metadata.definition),
                 host_specs: metadata.host_specs.clone(),
@@ -290,19 +290,19 @@ impl BlueprintViews {
             });
         }
         let next_epoch = if preserve_choice_keys {
-            state.inspector_metadata_epoch
+            state.inspector.inspector_metadata_epoch
         } else {
             state
-                .inspector_metadata_epoch
+                .inspector.inspector_metadata_epoch
                 .checked_add(1)
                 .ok_or_else(|| "属性选项租约已耗尽".to_owned())?
         };
-        state.input_event_icons = metadata
+        state.inspector.input_event_icons = metadata
             .as_ref()
             .map(|metadata| input_event_icons(&metadata.definition))
             .unwrap_or_default();
-        state.inspector_metadata = metadata;
-        state.inspector_metadata_epoch = next_epoch;
+        state.inspector.inspector_metadata = metadata;
+        state.inspector.inspector_metadata_epoch = next_epoch;
         state.epoch = state.epoch.wrapping_add(1);
         Ok(true)
     }
@@ -316,15 +316,15 @@ impl BlueprintViews {
         key: String,
     ) -> Result<bool, String> {
         let mut state = self.state.borrow_mut();
-        if state.context != Some(context)
-            || state.author_context != Some(context)
-            || state.selected != Some(node)
-            || state.selected_nodes.as_slice() != [node]
+        if state.author.context != Some(context)
+            || state.author.author_context != Some(context)
+            || state.selection.selected != Some(node)
+            || state.selection.selected_nodes.as_slice() != [node]
             || state.read_only
             || state.busy
-            || state.pending_field.is_some()
-            || state.pending_wire.is_some()
-            || state.pending_move.is_some()
+            || state.pending.pending_field.is_some()
+            || state.pending.pending_wire.is_some()
+            || state.pending.pending_move.is_some()
         {
             return Ok(false);
         }
@@ -333,7 +333,7 @@ impl BlueprintViews {
             return Err(state.operation_reason(operation).unwrap());
         }
         let author = state
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(node))
             .ok_or_else(|| "节点已失效".to_owned())?;
@@ -342,7 +342,7 @@ impl BlueprintViews {
             return Ok(false);
         };
         let context_metadata = state
-            .inspector_metadata
+            .inspector.inspector_metadata
             .as_ref()
             .filter(|metadata| metadata.context == context)
             .ok_or_else(|| "需要当前授权的作者声明上下文".to_owned())?
@@ -372,12 +372,12 @@ impl BlueprintViews {
     }
 
     pub fn set_inspector_title_widget(&self, id: Option<WidgetId>) {
-        self.state.borrow_mut().inspector_title_widget = id;
+        self.state.borrow_mut().inspector.inspector_title_widget = id;
     }
 
     pub(crate) fn inspector_confirmation_pending(&self) -> bool {
         let s = self.state.borrow();
-        s.busy || s.pending_field.is_some() || s.pending_wire.is_some() || s.pending_move.is_some()
+        s.busy || s.pending.pending_field.is_some() || s.pending.pending_wire.is_some() || s.pending.pending_move.is_some()
     }
 
     pub fn submit_inspector_field(
@@ -388,20 +388,20 @@ impl BlueprintViews {
         value: String,
     ) -> Result<bool, String> {
         let mut s = self.state.borrow_mut();
-        if s.context != Some(context)
-            || s.author_context != Some(context)
-            || s.selected != Some(node)
-            || s.selected_nodes.as_slice() != [node]
+        if s.author.context != Some(context)
+            || s.author.author_context != Some(context)
+            || s.selection.selected != Some(node)
+            || s.selection.selected_nodes.as_slice() != [node]
             || s.read_only
             || s.busy
-            || s.pending_field.is_some()
-            || s.pending_wire.is_some()
-            || s.pending_move.is_some()
+            || s.pending.pending_field.is_some()
+            || s.pending.pending_wire.is_some()
+            || s.pending.pending_move.is_some()
         {
             return Ok(false);
         }
         let author = s
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(node))
             .ok_or_else(|| "节点已失效".to_owned())?;
@@ -417,7 +417,7 @@ impl BlueprintViews {
             return Ok(false);
         }
         let declaration_context = s
-            .inspector_metadata
+            .inspector.inspector_metadata
             .as_ref()
             .filter(|metadata| metadata.context == context)
             .map(|metadata| metadata.declaration_context());
@@ -467,20 +467,20 @@ impl BlueprintViews {
         String,
     > {
         let state = self.state.borrow();
-        if state.context != Some(context)
-            || state.author_context != Some(context)
-            || state.selected != Some(node)
-            || state.selected_nodes.as_slice() != [node]
+        if state.author.context != Some(context)
+            || state.author.author_context != Some(context)
+            || state.selection.selected != Some(node)
+            || state.selection.selected_nodes.as_slice() != [node]
         {
             return Err("字段来源已变化，原草稿仍可取消".into());
         }
         let author = state
-            .document
+            .author.document
             .as_ref()
             .and_then(|d| d.node(node))
             .ok_or("节点已失效")?;
         let metadata = state
-            .inspector_metadata
+            .inspector.inspector_metadata
             .as_ref()
             .filter(|m| m.context == context)
             .ok_or("完整库声明尚未载入")?;
@@ -500,15 +500,15 @@ impl BlueprintViews {
         value: blueprint_editor::AuthorValue,
     ) -> Result<Option<blueprint_editor::AuthorValue>, String> {
         let mut state = self.state.borrow_mut();
-        if state.context != Some(context)
-            || state.author_context != Some(context)
-            || state.selected != Some(node)
-            || state.selected_nodes.as_slice() != [node]
+        if state.author.context != Some(context)
+            || state.author.author_context != Some(context)
+            || state.selection.selected != Some(node)
+            || state.selection.selected_nodes.as_slice() != [node]
             || state.read_only
             || state.busy
-            || state.pending_field.is_some()
-            || state.pending_wire.is_some()
-            || state.pending_move.is_some()
+            || state.pending.pending_field.is_some()
+            || state.pending.pending_wire.is_some()
+            || state.pending.pending_move.is_some()
         {
             return Ok(None);
         }
@@ -516,7 +516,7 @@ impl BlueprintViews {
             return Err(state.operation_reason("blueprint.property_set").unwrap());
         }
         let author = state
-            .document
+            .author.document
             .as_ref()
             .and_then(|d| d.node(node))
             .ok_or("节点已失效")?;
@@ -527,7 +527,7 @@ impl BlueprintViews {
             return Ok(None);
         }
         let metadata = state
-            .inspector_metadata
+            .inspector.inspector_metadata
             .as_ref()
             .filter(|m| m.context == context)
             .ok_or("完整库声明尚未载入")?;
@@ -577,11 +577,11 @@ impl BlueprintViews {
         field: Field,
     ) -> bool {
         let state = self.state.borrow();
-        if state.context != Some(context) || state.author_context != Some(context) {
+        if state.author.context != Some(context) || state.author.author_context != Some(context) {
             return false;
         }
         state
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(node))
             .is_some_and(|node| library_field_has_override(node, field))
@@ -595,20 +595,20 @@ impl BlueprintViews {
         field: Field,
     ) -> Result<bool, String> {
         let mut state = self.state.borrow_mut();
-        if state.context != Some(context)
-            || state.author_context != Some(context)
-            || state.selected != Some(node)
-            || state.selected_nodes.as_slice() != [node]
+        if state.author.context != Some(context)
+            || state.author.author_context != Some(context)
+            || state.selection.selected != Some(node)
+            || state.selection.selected_nodes.as_slice() != [node]
             || state.read_only
             || state.busy
-            || state.pending_field.is_some()
-            || state.pending_wire.is_some()
-            || state.pending_move.is_some()
+            || state.pending.pending_field.is_some()
+            || state.pending.pending_wire.is_some()
+            || state.pending.pending_move.is_some()
         {
             return Ok(false);
         }
         let author = state
-            .document
+            .author.document
             .as_ref()
             .and_then(|document| document.node(node))
             .ok_or_else(|| "节点已失效".to_owned())?;
@@ -622,7 +622,7 @@ impl BlueprintViews {
             return Ok(false);
         };
         let metadata = state
-            .inspector_metadata
+            .inspector.inspector_metadata
             .as_ref()
             .filter(|metadata| metadata.context == context)
             .ok_or_else(|| "函数库声明已失效".to_owned())?;

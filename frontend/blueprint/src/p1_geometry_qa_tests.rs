@@ -110,7 +110,7 @@ fn independent_geometry_move_undo_redo_preserves_two_owned_caches_and_exact_opti
             view.set_edit_context(Some(change.after), false, false);
             assert!(view.apply_author_geometry_receipt(&change, &source));
             let state = view.state.borrow();
-            let shown = state.document.as_ref().unwrap();
+            let shown = state.author.document.as_ref().unwrap();
             assert_eq!(shown.node(node).unwrap().position, position);
             assert_eq!(
                 shown.presentation.nodes.get(&node),
@@ -134,11 +134,11 @@ fn independent_geometry_move_undo_redo_preserves_two_owned_caches_and_exact_opti
     for view in &views {
         view.set_edit_context(Some(current), false, false);
         view.sync_author_snapshot(source.clone(), current, Some(node), String::new());
-        assert_eq!(view.state.borrow().author_context, Some(current));
+        assert_eq!(view.state.borrow().author.author_context, Some(current));
         assert_eq!(
             view.state
                 .borrow()
-                .document
+                .author.document
                 .as_ref()
                 .unwrap()
                 .node(node)
@@ -174,7 +174,7 @@ fn retained_old_display_and_stale_owner_receipts_are_rejected_without_mutation()
     let view = BlueprintViews::new();
     view.set_edit_context(Some(before), false, false);
     view.sync_author_snapshot(source.clone(), before, Some(node), String::new());
-    let old = view.state.borrow().document.as_ref().unwrap().clone();
+    let old = view.state.borrow().author.document.as_ref().unwrap().clone();
     let old_position = old.node(node).unwrap().position;
     let change = receipt(&source, node, before, Vec2::new(99., 88.), None);
     patch_host(&mut source, &change);
@@ -187,7 +187,7 @@ fn retained_old_display_and_stale_owner_receipts_are_rejected_without_mutation()
     assert_eq!(
         view.state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .node(node)
@@ -202,7 +202,7 @@ fn retained_old_display_and_stale_owner_receipts_are_rejected_without_mutation()
     assert_eq!(
         view.state
             .borrow()
-            .document
+            .author.document
             .as_ref()
             .unwrap()
             .node(node)

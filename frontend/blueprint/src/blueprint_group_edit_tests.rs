@@ -75,7 +75,7 @@ fn marquee_pair(
         views
             .state
             .borrow()
-            .selected_nodes
+            .selection.selected_nodes
             .iter()
             .copied()
             .collect::<BTreeSet<_>>(),
@@ -115,7 +115,7 @@ fn marquee_pair_moves_every_member_without_collapsing_selection() {
         Some(eui::CursorIcon::Grabbing)
     );
     assert_eq!(
-        views.state.borrow().selected_nodes.len(),
+        views.state.borrow().selection.selected_nodes.len(),
         2,
         "member Down collapsed marquee selection"
     );
@@ -150,7 +150,7 @@ fn deliver(
         after,
     }));
     views.set_edit_context(Some(after), false, false);
-    let selected = views.state.borrow().selected;
+    let selected = views.state.borrow().selection.selected;
     let next = Arc::new(next);
     views.sync_author_snapshot(next.clone(), after, selected, "applied".into());
     views.invalidate_changed_views(runtime.scene_mut());
@@ -182,9 +182,9 @@ fn group_release_is_one_action_and_all_pending_positions_survive_selection_chang
             check_pose(&runtime, &graph, ids, Vec2::new(60., 30.) / g.scale);
         }
         let (new, _) = deliver(&views, &mut runtime, &graph, &actions[0]);
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
         check_pose(&runtime, &new, ids, Vec2::ZERO);
-        assert_eq!(views.state.borrow().selected, Some(ids[2]));
+        assert_eq!(views.state.borrow().selection.selected, Some(ids[2]));
         assert!(views.take_edit_actions().is_empty());
     }
 }
@@ -201,10 +201,10 @@ fn busy_group_drags_queue_as_atomic_sets_and_keep_relative_offsets() {
         input.pointer_moved(start + Vec2::new(48., 24.));
         input.primary_released();
         frame(&mut runtime, &mut input);
-        assert_eq!(views.state.borrow().selected_nodes.len(), 2);
+        assert_eq!(views.state.borrow().selection.selected_nodes.len(), 2);
         assert!(views.take_edit_actions().is_empty());
     }
-    assert_eq!(view(&runtime).queued_drags.len(), 3);
+    assert_eq!(view(&runtime).interaction.queued_drags.len(), 3);
     let final_a = view(&runtime).node_position(graph.node(ids[0]).unwrap());
     let final_b = view(&runtime).node_position(graph.node(ids[1]).unwrap());
     views.set_edit_context(Some(context), false, false);
@@ -218,7 +218,7 @@ fn busy_group_drags_queue_as_atomic_sets_and_keep_relative_offsets() {
     }
     assert!((graph.node(ids[0]).unwrap().position - final_a).length() < 0.001);
     assert!((graph.node(ids[1]).unwrap().position - final_b).length() < 0.001);
-    assert!(view(&runtime).queued_drags.is_empty());
+    assert!(view(&runtime).interaction.queued_drags.is_empty());
 }
 #[test]
 fn changed_group_member_rejects_whole_waiting_group() {
@@ -243,7 +243,7 @@ fn changed_group_member_rejects_whole_waiting_group() {
     views.set_edit_context(Some(after), false, false);
     views.sync_author_snapshot(Arc::new(changed), after, Some(ids[0]), "changed".into());
     views.invalidate_changed_views(runtime.scene_mut());
-    assert!(view(&runtime).queued_drags.is_empty());
+    assert!(view(&runtime).interaction.queued_drags.is_empty());
     assert!(views.take_edit_actions().is_empty());
     assert!(views.state.borrow().status.contains("取消"));
 }
@@ -266,6 +266,6 @@ fn group_noop_and_cancel_do_not_write() {
         }
         frame(&mut runtime, &mut input);
         assert!(views.take_edit_actions().is_empty());
-        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending.pending_move.is_none());
     }
 }

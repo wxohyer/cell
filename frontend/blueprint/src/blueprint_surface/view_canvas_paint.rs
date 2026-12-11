@@ -5,7 +5,7 @@ use super::*;
 impl View {
     pub(super) fn transient_nodes(&self, state: &State) -> BTreeSet<NodeId> {
         let mut ids = BTreeSet::new();
-        for drag in self.deferred_drag.iter().chain(self.queued_drags.iter()) {
+        for drag in self.interaction.deferred_drag.iter().chain(self.interaction.queued_drags.iter()) {
             ids.insert(drag.expected.id);
             ids.extend(drag.others.keys().copied());
         }
@@ -14,14 +14,14 @@ impl View {
             node,
             others,
             ..
-        }) = self.gesture.as_ref()
+        }) = self.interaction.gesture.as_ref()
             && self.editable(*context)
             && self.gesture_at_presented_bounds()
         {
             ids.insert(*node);
             ids.extend(others.keys().copied());
         }
-        if let Some(pending) = &state.pending_move {
+        if let Some(pending) = &state.pending.pending_move {
             ids.insert(pending.node);
             ids.extend(pending.others.keys().copied());
         }
@@ -58,7 +58,7 @@ impl View {
         skip: Option<ReleasedFusion>,
         paint: WirePaint,
     ) {
-        if paint == WirePaint::PinHover && !self.pin_hover.is_visible() {
+        if paint == WirePaint::PinHover && !self.hover.pin_hover.is_visible() {
             return;
         }
         let (origin, scale) = transform;
@@ -82,9 +82,9 @@ impl View {
                 continue;
             };
             let hover = if paint == WirePaint::PinHover {
-                self.pin_hover
+                self.hover.pin_hover
                     .strength(from, connection.from_pin)
-                    .max(self.pin_hover.strength(to, connection.to_pin))
+                    .max(self.hover.pin_hover.strength(to, connection.to_pin))
             } else {
                 0.
             };
@@ -95,7 +95,7 @@ impl View {
             let end = self.pin_position(to, connection.to_pin, origin, scale);
             let Some((start, end)) = crate::organization_view::wire_endpoints_with_geometry(
                 document,
-                self.state.borrow().group_scope,
+                self.state.borrow().org.group_scope,
                 &connection,
                 (start, end),
                 (origin, scale),
@@ -105,7 +105,7 @@ impl View {
                 continue;
             };
             let route = self
-                .organization_point_draft
+                .org.organization_point_draft
                 .as_ref()
                 .map(|draft| &draft.route)
                 .filter(|route| {
@@ -116,7 +116,7 @@ impl View {
             let route = route.filter(|_| {
                 crate::organization_view::edge_inside_scope(
                     document,
-                    self.state.borrow().group_scope,
+                    self.state.borrow().org.group_scope,
                     &connection,
                 )
             });
@@ -160,7 +160,7 @@ impl View {
         for node in &document.nodes[range] {
             if !crate::organization_view::node_visible(
                 document,
-                self.state.borrow().group_scope,
+                self.state.borrow().org.group_scope,
                 node.id,
             ) {
                 continue;
@@ -171,7 +171,7 @@ impl View {
             let position = self.node_position(node);
             let state = self.state.borrow();
             let pending = state
-                .pending_field
+                .pending.pending_field
                 .as_ref()
                 .filter(|p| p.lease.node == node.id);
             let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
@@ -218,7 +218,7 @@ impl View {
             bounds: self.bounds,
             origin,
             scale,
-            selected: state.selected,
+            selected: state.selection.selected,
             moving,
         };
         let moving_index = document
@@ -226,7 +226,7 @@ impl View {
             .iter()
             .position(|node| node.id == moving)
             .expect("moving Draft must reference a visible Blueprint node");
-        let mut cache = self.canvas_cache.borrow_mut();
+        let mut cache = self.render_caches.canvas_cache.borrow_mut();
         let reusable = cache.key == Some(key)
             && renderer.mesh_is_reusable(&cache.static_wires)
             && renderer.mesh_is_reusable(&cache.nodes_before_moving)
@@ -247,7 +247,7 @@ impl View {
             self.draw_nodes(
                 renderer,
                 document,
-                &state.selected_nodes,
+                &state.selection.selected_nodes,
                 origin,
                 scale,
                 0..moving_index,
@@ -258,7 +258,7 @@ impl View {
             self.draw_nodes(
                 renderer,
                 document,
-                &state.selected_nodes,
+                &state.selection.selected_nodes,
                 origin,
                 scale,
                 (moving_index + 1)..document.nodes.len(),
@@ -303,7 +303,7 @@ impl View {
             document,
             self.bounds,
             node,
-            state.selected_nodes.contains(&node.id),
+            state.selection.selected_nodes.contains(&node.id),
             self.node_position(node),
             (origin, scale),
             state.input_event_icon(node.id),
@@ -316,11 +316,11 @@ impl View {
     pub(super) fn icons(&self, s: &State) -> Vec<(eui::IconRef, Rect, Color32)> {
         let mut icons = Vec::new();
         let p = self.bounds.min;
-        if let Some(d) = &s.document {
+        if let Some(d) = &s.author.document {
             let (origin, scale) = self.transform(d);
             for (i, n) in d.nodes.iter().enumerate() {
                 if matches!(self.kind, Kind::Canvas)
-                    && !crate::organization_view::node_visible(d, s.group_scope, n.id)
+                    && !crate::organization_view::node_visible(d, s.org.group_scope, n.id)
                 {
                     continue;
                 }
@@ -354,7 +354,7 @@ impl View {
                         16. * scale,
                     ),
                     Kind::Hierarchy => {
-                        let y = 42. + i as f32 * 28. - self.scroll;
+                        let y = 42. + i as f32 * 28. - self.camera.scroll;
                         if y < 39. || p.y + y > self.bounds.max.y {
                             continue;
                         }
@@ -392,19 +392,19 @@ impl View {
                 scale,
                 ..
             },
-        ) = &self.gesture
+        ) = &self.interaction.gesture
             && self.editable(*context)
             && self.gesture_at_presented_bounds()
         {
             return (*origin, *scale);
         }
         let size = self.bounds.size();
-        if let Some((origin, scale, fitted_size)) = self.fitted.get()
+        if let Some((origin, scale, fitted_size)) = self.camera.fitted.get()
             && size == fitted_size
         {
             return (
-                self.bounds.min + origin * self.zoom + self.pan,
-                scale * self.zoom,
+                self.bounds.min + origin * self.camera.zoom + self.camera.pan,
+                scale * self.camera.zoom,
             );
         }
         let (origin, scale) = if d.nodes.is_empty() {
@@ -413,7 +413,7 @@ impl View {
             let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
             let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
             for n in &d.nodes {
-                if !crate::organization_view::node_visible(d, self.state.borrow().group_scope, n.id)
+                if !crate::organization_view::node_visible(d, self.state.borrow().org.group_scope, n.id)
                 {
                     continue;
                 }
@@ -427,7 +427,7 @@ impl View {
                 .presentation
                 .groups
                 .values()
-                .filter(|g| g.parent == self.state.borrow().group_scope)
+                .filter(|g| g.parent == self.state.borrow().org.group_scope)
             {
                 min.x = min.x.min(group.position[0]);
                 min.y = min.y.min(group.position[1]);
@@ -439,7 +439,7 @@ impl View {
                     || c.members.iter().any(|id| {
                         crate::organization_view::node_visible(
                             d,
-                            self.state.borrow().group_scope,
+                            self.state.borrow().org.group_scope,
                             *id,
                         )
                     })
@@ -456,7 +456,7 @@ impl View {
             if let Some(group) = self
                 .state
                 .borrow()
-                .group_scope
+                .org.group_scope
                 .and_then(|id| d.presentation.groups.get(&id))
             {
                 for output in [false, true] {
@@ -476,14 +476,14 @@ impl View {
             (Vec2::new(32., top) - min * scale, scale)
         };
         (
-            self.bounds.min + origin * self.zoom + self.pan,
-            scale * self.zoom,
+            self.bounds.min + origin * self.camera.zoom + self.camera.pan,
+            scale * self.camera.zoom,
         )
     }
     pub(super) fn node_rect(&self, n: &BlueprintNode, origin: Vec2, scale: f32) -> Rect {
         if matches!(self.kind, Kind::Canvas)
-            && self.state.borrow().document.as_ref().is_some_and(|d| {
-                !crate::organization_view::node_visible(d, self.state.borrow().group_scope, n.id)
+            && self.state.borrow().author.document.as_ref().is_some_and(|d| {
+                !crate::organization_view::node_visible(d, self.state.borrow().org.group_scope, n.id)
             })
         {
             return Rect::from_min_max(Vec2::splat(1e20), Vec2::splat(1e20));
@@ -504,17 +504,17 @@ impl View {
         let popup_was_open = self.node_search.visible();
         let organization_layout_pending = self.organization_layout_pending();
         self.cancel_stale();
-        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+        if self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
         self.apply_requested_zoom();
-        self.dirty |= self.pin_hover.update(delta, theme);
-        if let Some(mut effect) = self.released_fusion {
+        self.dirty |= self.hover.pin_hover.update(delta, theme);
+        if let Some(mut effect) = self.interaction.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
-                self.released_fusion = None;
+                self.interaction.released_fusion = None;
             } else if delta.is_finite() && delta > 0. {
                 effect.elapsed += delta;
-                self.released_fusion = (effect.elapsed
+                self.interaction.released_fusion = (effect.elapsed
                     < ReleasedFusion::MERGE + ReleasedFusion::HOLD + ReleasedFusion::FADE)
                     .then_some(effect);
             }

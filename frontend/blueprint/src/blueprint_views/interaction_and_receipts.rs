@@ -5,7 +5,7 @@ use super::*;
 impl BlueprintViews {
     pub fn clear_wire_selection(&self) {
         let mut state = self.state.borrow_mut();
-        if state.selected_wire.take().is_some() {
+        if state.selection.selected_wire.take().is_some() {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -13,17 +13,17 @@ impl BlueprintViews {
     pub fn selected_wire_delete_action(&self) -> Option<BlueprintEditAction> {
         let state = self.state.borrow();
         let context = state
-            .context
-            .filter(|_| !state.read_only && !state.busy && state.pending_wire.is_none())?;
-        let (node, pin) = state.selected_wire?;
-        state.document.as_ref()?.node(node)?.pin_index(pin)?;
+            .author.context
+            .filter(|_| !state.read_only && !state.busy && state.pending.pending_wire.is_none())?;
+        let (node, pin) = state.selection.selected_wire?;
+        state.author.document.as_ref()?.node(node)?.pin_index(pin)?;
         Some(BlueprintEditAction {
             context,
             kind: BlueprintEditKind::Disconnect { node, pin },
         })
     }
     pub fn take_selection_actions(&self) -> Vec<(Vec<NodeId>, Option<NodeId>)> {
-        std::mem::take(&mut self.state.borrow_mut().selection_actions)
+        std::mem::take(&mut self.state.borrow_mut().selection.selection_actions)
     }
     pub fn set_applied_receipt(
         &self,
@@ -33,11 +33,11 @@ impl BlueprintViews {
         let mut state = self.state.borrow_mut();
         let receipt = receipt.filter(|receipt| {
             state
-                .graph_owner
+                .author.graph_owner
                 .is_none_or(|owner| owner == receipt.after.view_key())
         });
-        if state.applied_receipt != receipt {
-            state.applied_receipt = receipt;
+        if state.author.applied_receipt != receipt {
+            state.author.applied_receipt = receipt;
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -50,12 +50,12 @@ impl BlueprintViews {
                     if !matches!(view.kind, Kind::Canvas) {
                         return None;
                     }
-                    if view.marquee.is_some() {
+                    if view.interaction.marquee.is_some() {
                         return Some(eui::CursorIcon::Crosshair);
                     }
-                    ((matches!(view.gesture, Some(Gesture::Node { .. }))
+                    ((matches!(view.interaction.gesture, Some(Gesture::Node { .. }))
                         && view.gesture_at_presented_bounds())
-                        || view.deferred_drag.as_ref().is_some_and(|d| !d.released))
+                        || view.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released))
                     .then_some(eui::CursorIcon::Grabbing)
                 })
                 .flatten()
@@ -69,7 +69,7 @@ impl BlueprintViews {
     ) -> bool {
         let (geometry, context) = {
             let state = self.state.borrow();
-            (state.geometry, state.context)
+            (state.viewport.geometry, state.author.context)
         };
         let Some(geometry) = geometry.filter(|geometry| Some(geometry.context) == context) else {
             return true;
@@ -83,26 +83,26 @@ impl BlueprintViews {
                     return true;
                 }
                 let state = self.state.borrow();
-                view.gesture.is_some()
-                    || view.organization_point_draft.is_some()
+                view.interaction.gesture.is_some()
+                    || view.org.organization_point_draft.is_some()
                     || view
-                        .organization_region_draft
+                        .org.organization_region_draft
                         .as_ref()
                         .is_some_and(|draft| !draft.submitted)
-                    || state.organization_layout.is_some()
-                    || state.organization_properties.is_some()
-                    || state.pending_move.is_some()
-                    || state.pending_field.is_some()
-                    || state.pending_wire.is_some()
+                    || state.org.organization_layout.is_some()
+                    || state.org.organization_properties.is_some()
+                    || state.pending.pending_move.is_some()
+                    || state.pending.pending_field.is_some()
+                    || state.pending.pending_wire.is_some()
                     || !state.edits.is_empty()
-                    || !state.actions.is_empty()
-                    || !state.selection_actions.is_empty()
-                    || view.drag.is_some()
-                    || view.field.is_some()
-                    || view.marquee.is_some()
-                    || !view.queued_drags.is_empty()
+                    || !state.selection.actions.is_empty()
+                    || !state.selection.selection_actions.is_empty()
+                    || view.interaction.drag.is_some()
+                    || view.inline_editor.field.is_some()
+                    || view.interaction.marquee.is_some()
+                    || !view.interaction.queued_drags.is_empty()
                     || view
-                        .deferred_drag
+                        .interaction.deferred_drag
                         .as_ref()
                         .is_some_and(|draft| !draft.released)
             })
@@ -114,19 +114,19 @@ impl BlueprintViews {
             scene
                 .with_widget(*id, |widget| {
                     widget.as_any().downcast_ref::<View>().is_some_and(|view| {
-                        view.gesture.is_some()
-                            || view.organization_point_draft.is_some()
+                        view.interaction.gesture.is_some()
+                            || view.org.organization_point_draft.is_some()
                             || view
-                                .organization_region_draft
+                                .org.organization_region_draft
                                 .as_ref()
                                 .is_some_and(|draft| !draft.submitted)
-                            || view.state.borrow().organization_layout.is_some()
-                            || view.state.borrow().organization_properties.is_some()
-                            || view.drag.is_some()
-                            || view.field.is_some()
-                            || view.marquee.is_some()
-                            || !view.queued_drags.is_empty()
-                            || view.deferred_drag.as_ref().is_some_and(|d| !d.released)
+                            || view.state.borrow().org.organization_layout.is_some()
+                            || view.state.borrow().org.organization_properties.is_some()
+                            || view.interaction.drag.is_some()
+                            || view.inline_editor.field.is_some()
+                            || view.interaction.marquee.is_some()
+                            || !view.interaction.queued_drags.is_empty()
+                            || view.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released)
                     })
                 })
                 .unwrap_or(false)
@@ -138,16 +138,16 @@ impl BlueprintViews {
             let s = self.state.borrow();
             if s.read_only
                 || s.busy
-                || (s.pending_move.is_some()
-                    || s.pending_field.is_some()
-                    || s.pending_wire.is_some())
+                || (s.pending.pending_move.is_some()
+                    || s.pending.pending_field.is_some()
+                    || s.pending.pending_wire.is_some())
             {
                 return false;
             }
-            let (Some(context), Some(node)) = (s.context, s.selected) else {
+            let (Some(context), Some(node)) = (s.author.context, s.selection.selected) else {
                 return false;
             };
-            let Some(node) = s.document.as_ref().and_then(|document| document.node(node)) else {
+            let Some(node) = s.author.document.as_ref().and_then(|document| document.node(node)) else {
                 return false;
             };
             (
@@ -158,7 +158,7 @@ impl BlueprintViews {
                     field: Field::Title,
                 },
                 node.title.clone(),
-                s.inspector_title_widget,
+                s.inspector.inspector_title_widget,
             )
         };
         if let Some(id) = declared_title
@@ -189,7 +189,7 @@ impl BlueprintViews {
                     }
                     let inline = {
                         let s = view.state.borrow();
-                        let document = s.document.as_ref()?;
+                        let document = s.author.document.as_ref()?;
                         let node = document.node(lease.node)?;
                         let (origin, scale) = view.transform(document);
                         let rect = view.node_rect(node, origin, scale);
@@ -199,9 +199,9 @@ impl BlueprintViews {
                         );
                         contains(view.bounds, (rect.min + rect.max) * 0.5).then_some(rect)?
                     };
-                    view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
-                    view.gesture = None;
-                    view.drag = None;
+                    view.interaction.release_pointer_pending |= view.interaction.gesture.is_some() || view.interaction.drag.is_some();
+                    view.interaction.gesture = None;
+                    view.interaction.drag = None;
                     Some(view.activate_field(lease, title.clone(), inline))
                 })
                 .flatten();
@@ -225,58 +225,58 @@ impl BlueprintViews {
         let retained = {
             let state = self.state.borrow();
             state
-                .author_context
+                .author.author_context
                 .is_some_and(|old| old.same_graph(context))
-                && state.author_source.as_ref().is_some_and(|source| {
+                && state.author.author_source.as_ref().is_some_and(|source| {
                     std::sync::Weak::ptr_eq(source, &Arc::downgrade(&document))
                 })
         };
         let display = if retained {
-            self.state.borrow().document.clone()
+            self.state.borrow().author.document.clone()
         } else {
             Some(Arc::new(document.as_ref().clone()))
         };
         self.sync(display, selected, status);
         let mut s = self.state.borrow_mut();
-        s.author_source = Some(Arc::downgrade(&document));
+        s.author.author_source = Some(Arc::downgrade(&document));
         s.refresh_layout_basis(context, &document);
         s.refresh_organization_properties(context, &document);
-        s.author_context = Some(context);
+        s.author.author_context = Some(context);
         // 新权威图原子替换预览；仅 Busy/上下文变化不能退役预览，只有图交付或关联拒绝才可以。
-        if s.pending_wire
+        if s.pending.pending_wire
             .as_ref()
             .is_some_and(|p| p.context != context)
         {
-            s.pending_wire = None;
+            s.pending.pending_wire = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if let Some(pending) = s.pending_field.as_ref()
+        if let Some(pending) = s.pending.pending_field.as_ref()
             && pending.terminal_accepted
-            && pending.view_generation == s.field_view_generation
-            && s.applied_receipt
+            && pending.view_generation == s.pending.field_view_generation
+            && s.author.applied_receipt
                 == Some(BlueprintAppliedReceipt {
                     before: pending.lease.context,
                     after: context,
                 })
         {
-            s.field_ack = Some((
-                s.applied_receipt.unwrap(),
+            s.pending.field_ack = Some((
+                s.author.applied_receipt.unwrap(),
                 pending.view_generation,
                 pending.draft_generation,
             ));
         }
-        if s.pending_field
+        if s.pending.pending_field
             .as_ref()
             .is_some_and(|p| p.lease.context != context)
         {
-            s.pending_field = None;
+            s.pending.pending_field = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.pending_move
+        if s.pending.pending_move
             .as_ref()
             .is_some_and(|pending| pending.context != context)
         {
-            s.pending_move = None;
+            s.pending.pending_move = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
@@ -288,8 +288,8 @@ impl BlueprintViews {
         )>,
     ) {
         let mut state = self.state.borrow_mut();
-        state.author_cursor = source.map(|value| value.0);
-        state.author_root = source.map(|value| value.1);
+        state.author.author_cursor = source.map(|value| value.0);
+        state.author.author_root = source.map(|value| value.1);
     }
 
     /// 只修补此视图的可丢弃缓存；旧不可变展示租约会阻止修改并要求单独冷投影，不能克隆整图伪装热补丁成功。
@@ -299,7 +299,7 @@ impl BlueprintViews {
         source: &Arc<BlueprintEditor>,
     ) -> bool {
         let mut state = self.state.borrow_mut();
-        if state.context != Some(receipt.after) {
+        if state.author.context != Some(receipt.after) {
             return false;
         }
         // Undo 可复用作者修订；记录身份前，将完整 k 项后像与真实当前来源比较。
@@ -314,29 +314,29 @@ impl BlueprintViews {
         {
             return false;
         }
-        if state.author_context == Some(receipt.after) {
+        if state.author.author_context == Some(receipt.after) {
             return state
-                .author_source
+                .author.author_source
                 .as_ref()
                 .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(source)))
-                && state.author_cursor == Some(receipt.to)
-                && state.author_root == Some(receipt.root);
+                && state.author.author_cursor == Some(receipt.to)
+                && state.author.author_root == Some(receipt.root);
         }
         if !state
-            .author_source
+            .author.author_source
             .as_ref()
             .is_some_and(|old| std::sync::Weak::ptr_eq(old, &receipt.before_source))
             || state
-                .author_cursor
+                .author.author_cursor
                 .is_some_and(|cursor| cursor != receipt.from)
         {
             return false;
         }
-        if state.author_context != Some(receipt.before) || !receipt.before.same_graph(receipt.after)
+        if state.author.author_context != Some(receipt.before) || !receipt.before.same_graph(receipt.after)
         {
             return false;
         }
-        let Some(mut display) = state.document.take() else {
+        let Some(mut display) = state.author.document.take() else {
             return false;
         };
         let mut node_ids = BTreeSet::new();
@@ -354,7 +354,7 @@ impl BlueprintViews {
             || ((!receipt.nodes.is_empty() || !receipt.groups.is_empty())
                 && Arc::strong_count(&display) != 1)
         {
-            state.document = Some(display);
+            state.author.document = Some(display);
             return false;
         }
         if !receipt.nodes.is_empty() || !receipt.groups.is_empty() {
@@ -379,17 +379,17 @@ impl BlueprintViews {
                     .insert(patch.id, patch.after.clone());
             }
         }
-        let selected = state.selected;
-        state.node_inspector.accept_geometry(selected, receipt);
-        state.document = Some(display);
-        state.inspector_values_receipt = Some(BlueprintAppliedReceipt {
+        let selected = state.selection.selected;
+        state.inspector.node_inspector.accept_geometry(selected, receipt);
+        state.author.document = Some(display);
+        state.inspector.inspector_values_receipt = Some(BlueprintAppliedReceipt {
             before: receipt.before,
             after: receipt.after,
         });
-        state.author_context = Some(receipt.after);
-        state.author_source = Some(Arc::downgrade(source));
-        state.author_cursor = Some(receipt.to);
-        state.author_root = Some(receipt.root);
+        state.author.author_context = Some(receipt.after);
+        state.author.author_source = Some(Arc::downgrade(source));
+        state.author.author_cursor = Some(receipt.to);
+        state.author.author_root = Some(receipt.root);
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
@@ -401,7 +401,7 @@ impl BlueprintViews {
     ) -> bool {
         let mut state = self.state.borrow_mut();
         let mut ids = BTreeSet::new();
-        if state.context != Some(receipt.after)
+        if state.author.context != Some(receipt.after)
             || !receipt.before.same_graph(receipt.after)
             || receipt.nodes.is_empty()
             || !receipt.nodes.iter().all(|patch| {
@@ -413,28 +413,28 @@ impl BlueprintViews {
         {
             return false;
         }
-        if state.author_context == Some(receipt.after) {
+        if state.author.author_context == Some(receipt.after) {
             return state
-                .author_source
+                .author.author_source
                 .as_ref()
                 .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(source)))
-                && state.author_cursor == Some(receipt.to)
-                && state.author_root == Some(receipt.root);
+                && state.author.author_cursor == Some(receipt.to)
+                && state.author.author_root == Some(receipt.root);
         }
         if !state
-            .author_source
+            .author.author_source
             .as_ref()
             .is_some_and(|old| std::sync::Weak::ptr_eq(old, &receipt.before_source))
             || state
-                .author_cursor
+                .author.author_cursor
                 .is_some_and(|cursor| cursor != receipt.from)
         {
             return false;
         }
-        if state.author_context != Some(receipt.before) {
+        if state.author.author_context != Some(receipt.before) {
             return false;
         }
-        let Some(mut display) = state.document.take() else {
+        let Some(mut display) = state.author.document.take() else {
             return false;
         };
         if Arc::strong_count(&display) != 1
@@ -444,27 +444,27 @@ impl BlueprintViews {
                     .is_some_and(|node| patch.matches_before(node))
             })
         {
-            state.document = Some(display);
+            state.author.document = Some(display);
             return false;
         }
-        let selected = state.selected;
+        let selected = state.selection.selected;
         state
-            .node_inspector
+            .inspector.node_inspector
             .accept_content(selected, &display, source);
         let graph = Arc::make_mut(&mut display);
         for patch in &receipt.nodes {
             patch.apply(graph.node_mut(patch.id).expect("checked node"));
         }
-        state.document = Some(display);
-        state.author_source = Some(Arc::downgrade(source));
-        state.author_cursor = Some(receipt.to);
-        state.author_root = Some(receipt.root);
-        state.inspector_values_receipt = Some(BlueprintAppliedReceipt {
+        state.author.document = Some(display);
+        state.author.author_source = Some(Arc::downgrade(source));
+        state.author.author_cursor = Some(receipt.to);
+        state.author.author_root = Some(receipt.root);
+        state.inspector.inspector_values_receipt = Some(BlueprintAppliedReceipt {
             before: receipt.before,
             after: receipt.after,
         });
-        state.author_context = Some(receipt.after);
-        state.geometry = None;
+        state.author.author_context = Some(receipt.after);
+        state.viewport.geometry = None;
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
@@ -480,56 +480,56 @@ impl BlueprintViews {
 
     pub(super) fn reject_submitted_edits(&self, preserve_field: bool) {
         let mut s = self.state.borrow_mut();
-        s.rejected_generation = s.rejected_generation.wrapping_add(1);
+        s.author.rejected_generation = s.author.rejected_generation.wrapping_add(1);
         s.epoch = s.epoch.wrapping_add(1);
-        if s.pending_wire.take().is_some() {
+        if s.pending.pending_wire.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if !preserve_field && s.pending_field.take().is_some() {
+        if !preserve_field && s.pending.pending_field.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.pending_move.take().is_some() {
+        if s.pending.pending_move.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
     pub fn submitted_move_for_test(&self) -> Option<(NodeId, Vec2)> {
         self.state
             .borrow()
-            .pending_move
+            .pending.pending_move
             .as_ref()
             .map(|pending| (pending.node, pending.position))
     }
     /// 分派确认独立于 Busy 状态及图交付。
     pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
         let mut s = self.state.borrow_mut();
-        if s.context
-            .or(s.author_context)
+        if s.author.context
+            .or(s.author.author_context)
             .is_some_and(|current| !current.same_graph(action.context))
         {
             return;
         }
-        s.pointer_submission_ack = Some((action.clone(), accepted));
+        s.author.pointer_submission_ack = Some((action.clone(), accepted));
         s.epoch = s.epoch.wrapping_add(1);
         s.wire_submission_result(action, accepted);
-        if s.pending_field.as_ref().is_some_and(|p| {
+        if s.pending.pending_field.as_ref().is_some_and(|p| {
             p.lease.context == action.context
                 && field_feedback::same_field_edit(&p.kind, &action.kind)
         }) {
             if accepted {
-                s.pending_field.as_mut().unwrap().accepted = true;
+                s.pending.pending_field.as_mut().unwrap().accepted = true;
             } else {
-                s.pending_field = None;
+                s.pending.pending_field = None;
                 s.epoch = s.epoch.wrapping_add(1);
             }
         }
-        if s.pending_move
+        if s.pending.pending_move
             .as_ref()
             .is_some_and(|pending| pending.matches(action))
         {
             if accepted {
-                s.pending_move.as_mut().unwrap().accepted = true;
+                s.pending.pending_move.as_mut().unwrap().accepted = true;
             } else {
-                s.pending_move = None;
+                s.pending.pending_move = None;
                 s.epoch = s.epoch.wrapping_add(1);
             }
         }
@@ -542,21 +542,21 @@ impl BlueprintViews {
         busy: bool,
     ) {
         use crate::blueprint_actions::BlueprintPresentationState as P;
-        let retain_existing = !read_only && self.state.borrow().context.is_some();
+        let retain_existing = !read_only && self.state.borrow().author.context.is_some();
         match presentation {
             P::Qualified(context) => self.set_edit_context(Some(context), read_only, busy),
             P::Invalid => {
                 self.set_edit_context(None, read_only, busy);
                 let mut state = self.state.borrow_mut();
-                state.author_context = None;
-                state.presentation_invalid = true;
+                state.author.author_context = None;
+                state.author.presentation_invalid = true;
             }
             P::BusySuspended if retain_existing => {
                 let mut state = self.state.borrow_mut();
-                state.presentation_invalid = false;
-                if !state.presentation_suspended || !state.busy {
+                state.author.presentation_invalid = false;
+                if !state.author.presentation_suspended || !state.busy {
                     state.cancel_queued_canvas_move();
-                    state.presentation_suspended = true;
+                    state.author.presentation_suspended = true;
                     state.busy = true;
                     state.epoch = state.epoch.wrapping_add(1);
                 }
@@ -564,16 +564,16 @@ impl BlueprintViews {
             P::BusySuspended => {
                 self.set_edit_context(None, read_only, true);
                 let mut state = self.state.borrow_mut();
-                state.author_context = None;
-                state.presentation_invalid = true;
+                state.author.author_context = None;
+                state.author.presentation_invalid = true;
             }
         }
     }
     pub fn presentation_suspended(&self) -> bool {
-        self.state.borrow().presentation_suspended
+        self.state.borrow().author.presentation_suspended
     }
     pub(crate) fn presentation_invalid(&self) -> bool {
-        self.state.borrow().presentation_invalid
+        self.state.borrow().author.presentation_invalid
     }
 
     pub fn set_edit_context(
@@ -585,85 +585,85 @@ impl BlueprintViews {
         let mut s = self.state.borrow_mut();
         // Only moves still in the view's queue lose their admission with the old lease.
         // Once handed off, the Host still owns the result.
-        if busy || read_only || s.context != context {
+        if busy || read_only || s.author.context != context {
             s.cancel_queued_canvas_move();
         }
-        s.presentation_invalid = false;
-        if s.presentation_suspended {
-            s.presentation_suspended = false;
+        s.author.presentation_invalid = false;
+        if s.author.presentation_suspended {
+            s.author.presentation_suspended = false;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if context.is_some_and(|next| s.graph_owner.is_some_and(|old| next.view_key() != old)) {
-            s.field_view_generation = s.field_view_generation.wrapping_add(1);
+        if context.is_some_and(|next| s.author.graph_owner.is_some_and(|old| next.view_key() != old)) {
+            s.pending.field_view_generation = s.pending.field_view_generation.wrapping_add(1);
             s.cancel_organization_properties();
-            s.group_scope = None;
-            s.selected_presentation = None;
-            s.organization_controls = None;
-            s.organization_menu = None;
-            if s.author_context
+            s.org.group_scope = None;
+            s.org.selected_presentation = None;
+            s.org.organization_controls = None;
+            s.org.organization_menu = None;
+            if s.author.author_context
                 .is_some_and(|author| context.is_none_or(|next| !author.same_graph(next)))
             {
-                s.author_context = None;
+                s.author.author_context = None;
             }
-            s.painted_canvas = None;
-            s.requested_zoom = None;
-            s.applied_receipt = None;
-            s.pointer_submission_ack = None;
-            s.field_select = None;
-            s.field_checkbox = None;
-            s.selected_wire = None;
+            s.viewport.painted_canvas = None;
+            s.viewport.requested_zoom = None;
+            s.author.applied_receipt = None;
+            s.author.pointer_submission_ack = None;
+            s.pending.field_select = None;
+            s.pending.field_checkbox = None;
+            s.selection.selected_wire = None;
         }
         if let Some(context) = context {
-            s.graph_owner = Some(context.view_key());
+            s.author.graph_owner = Some(context.view_key());
         }
         // Busy 和暂时缺失的命令上下文使输入租约失效，不清除已提交编辑的展示。
         // 非活动文档 Host 显式传入 read_only；不同身份始终退役覆盖。
         if (read_only
-            || s.pending_move.as_ref().is_some_and(|pending| {
+            || s.pending.pending_move.as_ref().is_some_and(|pending| {
                 context.is_some_and(|current| !current.same_graph(pending.context))
             }))
-            && s.pending_move.take().is_some()
+            && s.pending.pending_move.take().is_some()
         {
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.pending_field.as_ref().is_some_and(|p| {
+        if s.pending.pending_field.as_ref().is_some_and(|p| {
             read_only
-                || s.selected != Some(p.lease.node)
+                || s.selection.selected != Some(p.lease.node)
                 || context.is_some_and(|c| !c.same_graph(p.lease.context))
         }) {
-            s.pending_field = None;
+            s.pending.pending_field = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.pending_wire
+        if s.pending.pending_wire
             .as_ref()
             .is_some_and(|p| read_only || context.is_some_and(|c| !c.same_graph(p.context)))
         {
-            s.pending_wire = None;
+            s.pending.pending_wire = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.context != context || s.read_only != read_only || s.busy != busy {
+        if s.author.context != context || s.read_only != read_only || s.busy != busy {
             if read_only
-                || s.context
+                || s.author.context
                     .zip(context)
                     .is_some_and(|(old, next)| !old.same_graph(next))
             {
                 s.clear_queued_edits();
             }
-            s.suppress_wheel = false;
-            if s.context != context {
-                s.selection_actions.clear();
-                s.geometry = None;
+            s.viewport.suppress_wheel = false;
+            if s.author.context != context {
+                s.selection.selection_actions.clear();
+                s.viewport.geometry = None;
             }
-            s.context = context;
-            if s.inspector_metadata.as_ref().is_some_and(|metadata| {
+            s.author.context = context;
+            if s.inspector.inspector_metadata.as_ref().is_some_and(|metadata| {
                 context.is_none_or(|next| !metadata.context.same_graph(next))
             }) {
-                s.inspector_metadata = None;
-                s.input_event_icons.clear();
-                s.inspector_metadata_epoch = s.inspector_metadata_epoch.saturating_add(1);
+                s.inspector.inspector_metadata = None;
+                s.inspector.input_event_icons.clear();
+                s.inspector.inspector_metadata_epoch = s.inspector.inspector_metadata_epoch.saturating_add(1);
             }
             if context.is_none() || read_only || busy {
-                s.disconnect_cursor = None;
+                s.viewport.disconnect_cursor = None;
             }
             s.read_only = read_only;
             s.busy = busy;

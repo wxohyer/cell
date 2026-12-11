@@ -245,22 +245,6 @@ impl BlueprintWorkingDefinition {
         }))
     }
 
-    pub(crate) fn materialize_program(&self) -> Option<BlueprintProgramDocument> {
-        let Document::Program(program) = &self.state.base.document else {
-            return None;
-        };
-        Some(BlueprintProgramDocument::new(
-            BehaviorAttachment {
-                slot_id: program.attachment.slot_id,
-                source: BehaviorSource::Inline {
-                    definition: Box::new(self.materialize()),
-                },
-                slot: program.attachment.slot.clone(),
-            },
-            program.main_graph,
-        ))
-    }
-
     /// Explicit full typed snapshot for compilation/export. This clones the
     /// complete definition; warm projection delivery should use graph leases.
     pub fn materialize(&self) -> BlueprintDefinition {
@@ -621,4 +605,3 @@ pub fn project_incremental_targets(
     }
     (semantic && !targets.is_empty()).then(|| targets.into_iter().collect())
 }
-

@@ -23,6 +23,7 @@ mod project_explorer;
 mod side_bar_host;
 mod stat_overlay;
 mod theme;
+pub mod variable_inspector;
 mod view_grid;
 mod view_navigation;
 mod viewport_tools;
@@ -74,6 +75,12 @@ pub use side_bar_host::{
     SideBarView, SideBarViewAxis, SideBarViewPlacement,
 };
 pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};
+pub use variable_inspector::{
+    VariableInspector, VariableInspectorAction, VariableInspectorChildren,
+    VariableInspectorContext, VariableInspectorContextKind, VariableInspectorModelError,
+    VariableInspectorPage, VariableInspectorReadError, VariableInspectorRequest,
+    VariableInspectorRow, VariableInspectorValue,
+};
 pub use view_grid::{
     ViewDropDirection, ViewGridRestoreError, ViewGroupState, ViewLayoutState, ViewSplitAxis,
     ViewSplitState, ViewTransferKind, ViewTransferRequest, WorkbenchSplitView,

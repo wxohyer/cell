@@ -2,10 +2,11 @@
 //! selected author document. Durable roots and all writes belong to Project.
 
 use crate::{
-    BehaviorSource, BlueprintProgramDocument, BlueprintWorkingGraph, DefinitionLimits, GraphData,
-    GraphDefinition, GraphId, GraphPresentation, GraphTarget, INPUT_EVENT_CREATE_ACTION,
-    KEY_EVENT_SET_MODIFIERS_ACTION, NodeData, NodeId, NodePresentation, parse_graph_target,
-    parse_node_target, parse_pin_target,
+    BehaviorSource, BlueprintProgramDocument, BlueprintWorkingGraph, DefinitionLimits, ExportId,
+    GraphData, GraphDefinition, GraphId, GraphPresentation, GraphTarget, INPUT_EVENT_CREATE_ACTION,
+    KEY_EVENT_SET_MODIFIERS_ACTION, NoLocalTarget, NodeData, NodeId, NodePresentation, VariableId,
+    attachment_working::AttachmentWorking,
+    parse_graph_target, parse_node_target, parse_pin_target,
     program_adapter::incremental::{self, BlueprintWorkingDefinition},
     standalone_host::PreparedProgramHost,
 };
@@ -39,6 +40,11 @@ const ROWS_PER_GROUP: usize = 32;
 const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
+    "behavior.function_create",
+    "behavior.interface_delete",
+    "behavior.variable_create",
+    "behavior.variable_set",
+    "behavior.variable_delete",
     "blueprint.node_create",
     INPUT_EVENT_CREATE_ACTION,
     "blueprint.key_event_create",
@@ -53,6 +59,10 @@ const OPERATIONS: &[&str] = &[
     "blueprint.pin_disconnect",
     "blueprint.library_error_mode",
 ];
+
+pub(crate) fn supports_operation(operation: &str) -> bool {
+    OPERATIONS.contains(&operation)
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,13 +84,29 @@ type OwnedNodeRow = NodeRow<NodeData, Option<NodePresentation>>;
 type BorrowedNodeRow<'a> = NodeRow<&'a NodeData, Option<&'a NodePresentation>>;
 
 struct Working {
-    inner: Arc<dyn ProjectDomainWorkingState>,
+    attachment: AttachmentWorking<NoLocalTarget>,
+    original_slot_bytes: usize,
     next_ordinals: Arc<BTreeMap<GraphId, u32>>,
+}
+
+impl Working {
+    fn definition(&self) -> &BlueprintWorkingDefinition {
+        self.attachment
+            .working_definition()
+            .expect("inline Program")
+    }
+
+    fn materialize_program(&self) -> BlueprintProgramDocument {
+        BlueprintProgramDocument::new(
+            self.attachment.materialize(),
+            self.definition().main_graph().expect("Program main graph"),
+        )
+    }
 }
 
 impl ProjectDomainWorkingState for Working {
     fn schema(&self) -> &str {
-        self.inner.schema()
+        self.definition().paged_program_state().schema()
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -88,15 +114,22 @@ impl ProjectDomainWorkingState for Working {
     }
 
     fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
-        self.inner.component(schema)
+        if schema == self.schema() {
+            return Some(self.definition());
+        }
+        None
     }
 
     fn encoded_size_upper_bound(&self) -> usize {
-        self.inner.encoded_size_upper_bound()
+        self.definition()
+            .paged_program_state()
+            .encoded_size_upper_bound()
+            .saturating_sub(self.original_slot_bytes)
+            .saturating_add(self.attachment.slot_encoded_upper() as usize)
     }
 
     fn encode(&self) -> Vec<u8> {
-        self.inner.encode()
+        serde_json::to_vec_pretty(&self.materialize_program()).expect("validated current Program")
     }
 
     fn prepare_action(
@@ -119,14 +152,14 @@ impl ProjectDomainWorkingState for Working {
     }
 
     fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
-        self.inner.referenced_assets()
+        self.definition().paged_program_state().referenced_assets()
     }
 }
 
 pub(crate) fn schema(mut schema: ProjectDomainSchema) -> ProjectDomainSchema {
     schema
         .operations
-        .retain(|op| OPERATIONS.contains(&op.action.operation.as_str()));
+        .retain(|op| supports_operation(op.action.operation.as_str()));
     schema
 }
 
@@ -153,9 +186,12 @@ pub(crate) fn query(
     }
     let size = root.encoded_size_upper_bound() as u64;
     budget_sink.reserve(size * 8, size * 6, size * 4)?;
-    let doc = definition(root, asset)?
-        .materialize_program()
+    let root = root
+        .as_any()
+        .and_then(|root| root.downcast_ref::<Working>())
+        .filter(|root| root.attachment.asset() == asset)
         .ok_or_else(|| invalid("selected Program document is missing"))?;
+    let doc = root.materialize_program();
     let mut snapshot = crate::program_adapter::query_document_with_host(
         project,
         asset,
@@ -166,10 +202,23 @@ pub(crate) fn query(
     )?;
     for node in &mut snapshot.nodes {
         node.affordances.retain(|action| {
-            profile
-                .operations
-                .iter()
-                .any(|entry| entry.action.operation == action.operation)
+            if action.operation.as_str() != "behavior.interface_delete" {
+                return supports_operation(action.operation.as_str());
+            }
+            let definition = root.definition();
+            crate::behavior::member_id(
+                &node.reference,
+                asset.into_raw(),
+                definition.id(),
+                "interfaces",
+            )
+            .ok()
+            .and_then(|id| definition.interface(id))
+            .is_some_and(|row| {
+                row.kind == crate::InterfaceKind::Function
+                    && row.visibility == crate::InterfaceVisibility::Private
+                    && row.graph.is_some()
+            })
         });
     }
     cell_project::filter_domain_snapshot(&mut snapshot, query)?;
@@ -290,28 +339,38 @@ pub(crate) fn open(
         mut program,
         graph_order,
     } = decode_shell(asset, shell)?;
-    let BehaviorSource::Inline { definition } = &mut program.attachment.source else {
+    let BehaviorSource::Inline { definition: inline } = &mut program.attachment.source else {
         return Err(invalid("Program shell is missing its inline definition"));
     };
     let limits = DefinitionLimits::default();
-    if !definition.graphs.is_empty() || graph_order.len() > limits.graphs {
+    if !inline.graphs.is_empty() || graph_order.len() > limits.graphs {
         return Err(invalid("invalid Program shell graph inventory"));
     }
     let (graphs, next_ordinals) = decode_graph_pages_with_order(asset, graph_order, groups)?;
-    definition.graphs = graphs;
+    inline.graphs = graphs;
     let bytes = crate::program_document::encode_program_with_host(&program, &host(&environment))?;
     let bytes = Arc::new(bytes.into_boxed_slice().into_vec());
     environment.require_record_construction_plan()?;
+    let slot_id = program.attachment.slot_id;
+    let slot = program.attachment.slot.clone();
     let inner = incremental::open_validated_program(
         asset,
         bytes.as_slice(),
         program,
         environment,
         Some(bytes.clone()),
+        true,
     )?
     .ok_or_else(|| invalid("paged Program working root is missing"))?;
+    let attachment = AttachmentWorking::from_inline(
+        slot_id,
+        definition(inner.as_ref(), asset)?,
+        slot,
+        |local| match *local {},
+    )?;
     Ok(Arc::new(Working {
-        inner,
+        original_slot_bytes: attachment.slot_exact_bytes() as usize,
+        attachment,
         next_ordinals: Arc::new(next_ordinals),
     }))
 }
@@ -416,116 +475,249 @@ pub(crate) fn prepare(
     request: &SemanticActionRequest,
     context: &ProjectDomainPrepareContext,
 ) -> Result<ProjectDocumentPageChanges> {
-    if !OPERATIONS.contains(&request.operation.as_str()) {
+    if !supports_operation(request.operation.as_str()) {
         return Err(unsupported("operation has no paged Program producer"));
     }
     let root = source
         .as_any()
         .and_then(|root| root.downcast_ref::<Working>())
         .ok_or_else(|| invalid("selected Program working root is missing"))?;
-    let current = definition(root.inner.as_ref(), asset)?;
-    let (result, candidate) = current
-        .prepare_paged_action(revision, request, context)?
-        .ok_or_else(|| unsupported("action has no local Program effect"))?;
-    if result.diff.changes.is_empty()
-        && result.reverse_diff.changes.is_empty()
-        && root
-            .inner
-            .is_noop_action(asset, revision, request, &result)?
-    {
-        return Ok(ProjectDocumentPageChanges {
-            candidate: source.clone(),
-            result,
-            splices: Vec::new(),
+    let current = definition(root, asset)?;
+    if matches!(
+        request.operation.as_str(),
+        "behavior.function_create" | "behavior.interface_delete"
+    ) {
+        return prepare_function(root, &current, revision, pages, request, context);
+    }
+    let variable_edit = matches!(
+        request.operation.as_str(),
+        "behavior.variable_create" | "behavior.variable_set" | "behavior.variable_delete"
+    );
+    let (result, attachment) = if variable_edit {
+        let (result, attachment) =
+            current.prepare_paged_variable(&root.attachment, revision, request, context)?;
+        if result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty() {
+            return Ok(noop(source, result));
+        }
+        (result, attachment)
+    } else {
+        let current_state = current.paged_program_state();
+        let (result, candidate) = current
+            .prepare_paged_action(revision, request, context)?
+            .ok_or_else(|| unsupported("action has no local Program effect"))?;
+        if result.diff.changes.is_empty()
+            && result.reverse_diff.changes.is_empty()
+            && current_state.is_noop_action(asset, revision, request, &result)?
+        {
+            return Ok(noop(source, result));
+        }
+        let inner = match candidate {
+            Some(candidate) => candidate,
+            None => current_state.transition(&result.delta, false)?,
+        };
+        let attachment = root
+            .attachment
+            .with_definition(definition(inner.as_ref(), asset)?)?;
+        (result, attachment)
+    };
+    let next = attachment.working_definition().expect("inline Program");
+    let footprint = effect(asset, current.id(), request, &result.diff, variable_edit)?;
+    let mut splices = Vec::new();
+    if footprint.event_declarations || footprint.variable.is_some() {
+        edit_shell(
+            asset,
+            pages,
+            &root.attachment,
+            &attachment,
+            &footprint,
+            &mut splices,
+        )?;
+    }
+    let mut next_ordinals = Arc::clone(&root.next_ordinals);
+    let mut edited_nodes = Vec::new();
+    for (target, footprint) in footprint.graphs {
+        let before = current
+            .graph(target)
+            .ok_or_else(|| invalid("Program edit graph is missing"))?;
+        let after = next
+            .graph(target)
+            .ok_or_else(|| invalid("prepared Program graph is missing"))?;
+        if footprint.topology {
+            edit_graph(asset, pages, Some(&before), Some(&after), &mut splices)?;
+        }
+        let GraphTarget::Definition { graph, .. } = target;
+        let ordinal = *root
+            .next_ordinals
+            .get(&graph)
+            .ok_or_else(|| invalid("Program graph order is missing"))?;
+        let appended = after.node_count() == before.node_count() + 1;
+        if appended {
+            let next_ordinal = ordinal
+                .checked_add(1)
+                .ok_or_else(|| budget("Program node order exhausted"))?;
+            Arc::make_mut(&mut next_ordinals).insert(graph, next_ordinal);
+        }
+        let nodes = footprint
+            .nodes
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    (appended && before.node(id).is_none()).then_some(ordinal),
+                )
+            })
+            .collect();
+        edited_nodes.push(GraphNodeEdits {
+            graph,
+            before: Some(before),
+            after: Some(after),
+            nodes,
         });
     }
-    let inner = match candidate {
-        Some(candidate) => candidate,
-        None => root.inner.transition(&result.delta, false)?,
-    };
-    let next = definition(inner.as_ref(), asset)?;
-    let (target, footprint) = effect(asset, request, &result.diff)?;
-    let before = current
-        .graph(target)
-        .ok_or_else(|| invalid("Program edit graph is missing"))?;
-    let after = next
-        .graph(target)
-        .ok_or_else(|| invalid("prepared Program graph is missing"))?;
-    let GraphTarget::Definition { graph, .. } = target;
-    let mut splices = Vec::new();
-    if footprint.event_declarations {
-        edit_event_declarations(asset, pages, &current, &next, &mut splices)?;
-    }
-    if footprint.topology
-        || matches!(
-            request.operation.as_str(),
-            "blueprint.node_delete" | "blueprint.nodes_delete"
-        )
-    {
-        let key = graph.to_bytes();
-        let start = pages
-            .groups
-            .partition_point(|group| (group.role, group.last) < (GRAPH, key));
-        let old = pages
-            .groups
-            .get(start)
-            .filter(|group| (group.role, group.first, group.last) == (GRAPH, key, key))
-            .ok_or_else(|| invalid("Program edit graph topology page is missing"))?;
-        if graph_group(asset, &before)?.chunks != old.chunks {
-            return Err(invalid("Program graph topology differs from author state"));
-        }
-        let edited = graph_group(asset, &after)?;
-        if edited.chunks != old.chunks {
-            splices.push(ProjectDocumentPageSplice {
-                start,
-                remove: 1,
-                insert: vec![edited],
-            });
-        }
-    }
-    let ordinal = *root
-        .next_ordinals
-        .get(&graph)
-        .ok_or_else(|| invalid("Program graph order is missing"))?;
-    let next_ordinal = if after.node_count() > before.node_count() {
-        ordinal
-            .checked_add(1)
-            .ok_or_else(|| budget("Program node order exhausted"))?
-    } else {
-        ordinal
-    };
-    edit_nodes(
-        asset,
-        pages,
-        &before,
-        &after,
-        (footprint.nodes, ordinal),
-        &mut splices,
-    )?;
+    edit_nodes(asset, pages, &edited_nodes, &mut splices)?;
     if splices.is_empty() {
         if !result.diff.changes.is_empty() || !result.reverse_diff.changes.is_empty() {
             return Err(invalid(
                 "Program semantic effect has no changed author pages",
             ));
         }
-        return Ok(ProjectDocumentPageChanges {
-            candidate: source.clone(),
-            result,
-            splices,
-        });
+        return Ok(noop(source, result));
     }
-    let mut next_ordinals = Arc::clone(&root.next_ordinals);
-    if next_ordinal != ordinal {
-        Arc::make_mut(&mut next_ordinals).insert(graph, next_ordinal);
+    let candidate = Arc::new(Working {
+        attachment,
+        original_slot_bytes: root.original_slot_bytes,
+        next_ordinals,
+    });
+    if candidate.encoded_size_upper_bound() > MAX_BODY {
+        return Err(budget("Program exceeds its byte limit"));
     }
     Ok(ProjectDocumentPageChanges {
-        candidate: Arc::new(Working {
-            inner,
-            next_ordinals,
-        }),
+        candidate,
         result,
         splices,
     })
+}
+
+fn prepare_function(
+    root: &Working,
+    current: &BlueprintWorkingDefinition,
+    revision: u64,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+    context: &ProjectDomainPrepareContext,
+) -> Result<ProjectDocumentPageChanges> {
+    let asset = current.asset();
+    let (result, attachment, interface, graph) =
+        current.prepare_paged_function(&root.attachment, revision, request, context)?;
+    let next = attachment.working_definition().expect("inline Program");
+    let target = GraphTarget::Definition {
+        definition: current.id(),
+        graph,
+    };
+    let before = current.graph(target);
+    let after = next.graph(target);
+    let mut next_ordinals = Arc::clone(&root.next_ordinals);
+    let nodes = match (&before, &after) {
+        (None, Some(created)) => {
+            Arc::make_mut(&mut next_ordinals).insert(graph, created.node_count() as u32);
+            created
+                .nodes()
+                .enumerate()
+                .map(|(ordinal, node)| (node.id, Some(ordinal as u32)))
+                .collect()
+        }
+        (Some(removed), None) => {
+            Arc::make_mut(&mut next_ordinals).remove(&graph);
+            removed.nodes().map(|node| (node.id, None)).collect()
+        }
+        _ => {
+            return Err(invalid(
+                "Program function edit must add or remove its graph",
+            ));
+        }
+    };
+    let mut splices = Vec::new();
+    edit_shell(
+        asset,
+        pages,
+        &root.attachment,
+        &attachment,
+        &Effect {
+            interface: Some(interface),
+            ..Effect::default()
+        },
+        &mut splices,
+    )?;
+    edit_graph(asset, pages, before.as_ref(), after.as_ref(), &mut splices)?;
+    edit_nodes(
+        asset,
+        pages,
+        &[GraphNodeEdits {
+            graph,
+            before,
+            after,
+            nodes,
+        }],
+        &mut splices,
+    )?;
+    let candidate = Arc::new(Working {
+        attachment,
+        original_slot_bytes: root.original_slot_bytes,
+        next_ordinals,
+    });
+    if candidate.encoded_size_upper_bound() > MAX_BODY {
+        return Err(budget("Program exceeds its byte limit"));
+    }
+    Ok(ProjectDocumentPageChanges {
+        candidate,
+        result,
+        splices,
+    })
+}
+
+fn noop(
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    result: cell_project::ProjectDomainDeltaResult,
+) -> ProjectDocumentPageChanges {
+    ProjectDocumentPageChanges {
+        candidate: source.clone(),
+        result,
+        splices: Vec::new(),
+    }
+}
+
+fn edit_graph(
+    asset: AssetId,
+    pages: &ProjectDocumentPages,
+    before: Option<&BlueprintWorkingGraph>,
+    after: Option<&BlueprintWorkingGraph>,
+    splices: &mut Vec<ProjectDocumentPageSplice>,
+) -> Result<()> {
+    let GraphTarget::Definition { graph, .. } = before
+        .or(after)
+        .ok_or_else(|| invalid("Program topology edit needs a graph"))?
+        .target();
+    let key = graph.to_bytes();
+    let start = pages
+        .groups
+        .partition_point(|group| (group.role, group.last) < (GRAPH, key));
+    let old = pages
+        .groups
+        .get(start)
+        .filter(|group| (group.role, group.first, group.last) == (GRAPH, key, key));
+    let prior = before.map(|graph| graph_group(asset, graph)).transpose()?;
+    if prior.as_ref().map(|group| &group.chunks) != old.map(|group| &group.chunks) {
+        return Err(invalid("Program graph topology differs from author state"));
+    }
+    let edited = after.map(|graph| graph_group(asset, graph)).transpose()?;
+    if edited.as_ref().map(|group| &group.chunks) != old.map(|group| &group.chunks) {
+        splices.push(ProjectDocumentPageSplice {
+            start,
+            remove: usize::from(old.is_some()),
+            insert: edited.into_iter().collect(),
+        });
+    }
+    Ok(())
 }
 
 fn definition(
@@ -537,91 +729,141 @@ fn definition(
         .ok_or_else(|| invalid("selected Program Definition identity differs"))
 }
 
+#[derive(Default)]
 struct Effect {
+    graphs: BTreeMap<GraphTarget, GraphEffect>,
+    event_declarations: bool,
+    variable: Option<VariableId>,
+    interface: Option<ExportId>,
+}
+
+#[derive(Default)]
+struct GraphEffect {
     nodes: BTreeSet<NodeId>,
     topology: bool,
-    event_declarations: bool,
 }
 
 fn effect(
     asset: AssetId,
+    definition: crate::DefinitionId,
     request: &SemanticActionRequest,
     diff: &cell_semantics::SemanticDiff,
-) -> Result<(GraphTarget, Effect)> {
-    let (owner, target) = parse_graph_target(&request.target)
-        .or_else(|| parse_node_target(&request.target).map(|(owner, graph, _)| (owner, graph)))
-        .or_else(|| parse_pin_target(&request.target).map(|(owner, graph, _, _)| (owner, graph)))
-        .filter(|(owner, _)| *owner == asset.into_raw())
-        .ok_or_else(|| invalid("paged Program action needs a complete graph identity"))?;
-    let mut nodes = BTreeSet::new();
-    let mut topology = false;
-    let mut event_declarations = false;
+    variable_edit: bool,
+) -> Result<Effect> {
+    let owner = asset.into_raw();
+    let mut effect = Effect::default();
+    let scope = if variable_edit {
+        None
+    } else {
+        let (_, target) = parse_graph_target(&request.target)
+            .or_else(|| parse_node_target(&request.target).map(|(owner, graph, _)| (owner, graph)))
+            .or_else(|| {
+                parse_pin_target(&request.target).map(|(owner, graph, _, _)| (owner, graph))
+            })
+            .filter(|(candidate, _)| *candidate == owner)
+            .ok_or_else(|| invalid("paged Program action needs a complete graph identity"))?;
+        effect.graphs.entry(target).or_default().topology = matches!(
+            request.operation.as_str(),
+            "blueprint.node_delete" | "blueprint.nodes_delete"
+        );
+        Some(target)
+    };
     for change in &diff.changes {
-        let reference = match change {
-            SemanticChange::NodeAdded { node } => &node.reference,
-            SemanticChange::NodeRemoved { target } => target,
-            SemanticChange::NodeUpdated { after, .. } => &after.reference,
-            SemanticChange::NodeEnabledChanged { target, .. } => target,
+        let (reference, topology) = match change {
+            SemanticChange::NodeAdded { node } => (&node.reference, false),
+            SemanticChange::NodeRemoved { target } => (target, false),
+            SemanticChange::NodeUpdated { after, .. } => (&after.reference, false),
+            SemanticChange::NodeEnabledChanged { target, .. } => (target, false),
             SemanticChange::PropertyChanged {
                 target, property, ..
-            } => {
-                if property.as_str() == "behavior.group_presentation" {
-                    topology = true;
-                }
-                target
-            }
+            } => (target, property.as_str() == "behavior.group_presentation"),
             SemanticChange::RelationAdded { relation }
             | SemanticChange::RelationRemoved { relation } => {
-                for reference in [&relation.source, &relation.target] {
-                    if let Some(id) = effect_node(reference, owner, target) {
-                        nodes.insert(id);
-                    }
-                }
-                &relation.source
+                let connection = relation.kind.as_str() == "blueprint.connected_to";
+                effect.note_graph_ref(&relation.target, owner, definition, scope, connection)?;
+                (&relation.source, connection)
             }
         };
-        if let Some(id) = effect_node(reference, owner, target) {
-            nodes.insert(id);
-        }
-        topology |= matches!(
-            reference.kind.as_str(),
-            "blueprint.connection_record"
-                | "blueprint.wire_route_record"
-                | "blueprint.group_pins_record"
-        );
-        event_declarations |= matches!(
+        effect.note_graph_ref(reference, owner, definition, scope, topology)?;
+        effect.event_declarations |= matches!(
             reference.kind.as_str(),
             "blueprint.event" | "blueprint.handler"
         );
+        if reference.kind.as_str() == "blueprint.variable" {
+            let id = crate::behavior::member_id(reference, owner, definition, "variables")?;
+            if !variable_edit || effect.variable.is_some_and(|previous| previous != id) {
+                return Err(invalid(
+                    "Program variable effect differs from request scope",
+                ));
+            }
+            effect.variable = Some(id);
+        }
     }
-    Ok((
-        target,
-        Effect {
-            nodes,
-            topology,
-            event_declarations,
-        },
-    ))
+    if variable_edit && effect.variable.is_none() {
+        return Err(invalid(
+            "Program variable edit is missing its declaration effect",
+        ));
+    }
+    Ok(effect)
 }
 
-fn effect_node(
-    reference: &SemanticRef,
-    owner: cell_id::CellId,
-    target: GraphTarget,
-) -> Option<NodeId> {
-    parse_node_target(reference)
-        .or_else(|| parse_pin_target(reference).map(|(owner, graph, id, _)| (owner, graph, id)))
-        .filter(|(candidate_owner, candidate_target, _)| {
-            (*candidate_owner, *candidate_target) == (owner, target)
-        })
-        .map(|(_, _, id)| id)
+impl Effect {
+    fn note_graph_ref(
+        &mut self,
+        reference: &SemanticRef,
+        owner: cell_id::CellId,
+        definition: crate::DefinitionId,
+        scope: Option<GraphTarget>,
+        topology: bool,
+    ) -> Result<()> {
+        use crate::graph_address::{
+            parse_connection_record_target, parse_group_pins_record_target,
+            parse_wire_route_record_target,
+        };
+        let affected = parse_node_target(reference)
+            .or_else(|| parse_pin_target(reference).map(|(owner, graph, id, _)| (owner, graph, id)))
+            .map(|(owner, graph, id)| (owner, graph, Some(id), topology))
+            .or_else(|| {
+                parse_graph_target(reference).map(|(owner, graph)| (owner, graph, None, topology))
+            })
+            .or_else(|| {
+                parse_connection_record_target(reference)
+                    .map(|(owner, graph, _)| (owner, graph, None, true))
+            })
+            .or_else(|| {
+                parse_wire_route_record_target(reference)
+                    .map(|(owner, graph, _)| (owner, graph, None, true))
+            })
+            .or_else(|| {
+                parse_group_pins_record_target(reference)
+                    .map(|(owner, graph, _)| (owner, graph, None, true))
+            });
+        let Some((candidate, target, node, topology)) = affected else {
+            return Ok(());
+        };
+        let GraphTarget::Definition {
+            definition: graph_definition,
+            ..
+        } = target;
+        if candidate != owner
+            || graph_definition != definition
+            || scope.is_some_and(|scope| scope != target)
+        {
+            return Err(invalid("Program graph effect has foreign identity"));
+        }
+        let graph = self.graphs.entry(target).or_default();
+        graph.nodes.extend(node);
+        graph.topology |= topology;
+        Ok(())
+    }
 }
 
-fn edit_event_declarations(
+fn edit_shell(
     asset: AssetId,
     pages: &ProjectDocumentPages,
-    before: &BlueprintWorkingDefinition,
-    after: &BlueprintWorkingDefinition,
+    before: &AttachmentWorking<NoLocalTarget>,
+    after: &AttachmentWorking<NoLocalTarget>,
+    footprint: &Effect,
     splices: &mut Vec<ProjectDocumentPageSplice>,
 ) -> Result<()> {
     let old = pages
@@ -629,82 +871,179 @@ fn edit_event_declarations(
         .first()
         .ok_or_else(|| invalid("Program shell missing"))?;
     let mut shell = decode_shell(asset, old)?;
+    let current = before.working_definition().expect("inline Program");
+    let next = after.working_definition().expect("inline Program");
     let definition = shell
         .program
         .attachment
         .inline_definition_mut()
         .ok_or_else(|| invalid("Program shell is missing its inline definition"))?;
-    if definition.id != before.id()
-        || definition.main_event_graph != before.main_event_graph()
-        || !definition.events.iter().eq(before.events())
-        || !definition.handlers.iter().eq(before.handlers())
-    {
+    if definition.id != current.id() {
         return Err(invalid(
-            "Program shell declarations differ from author state",
+            "Program shell definition differs from author state",
         ));
     }
-    if definition.main_event_graph == after.main_event_graph()
-        && definition.events.iter().eq(after.events())
-        && definition.handlers.iter().eq(after.handlers())
-    {
-        return Ok(());
+    if footprint.event_declarations {
+        if definition.main_event_graph != current.main_event_graph()
+            || !definition.events.iter().eq(current.events())
+            || !definition.handlers.iter().eq(current.handlers())
+        {
+            return Err(invalid(
+                "Program shell declarations differ from author state",
+            ));
+        }
+        definition.main_event_graph = next.main_event_graph();
+        definition.events = next.events().cloned().collect();
+        definition.handlers = next.handlers().cloned().collect();
     }
-    definition.main_event_graph = after.main_event_graph();
-    definition.events = after.events().cloned().collect();
-    definition.handlers = after.handlers().cloned().collect();
-    splices.push(ProjectDocumentPageSplice {
-        start: 0,
-        remove: 1,
-        insert: vec![group(asset, SHELL, UNKEYED, UNKEYED, &shell)?],
-    });
+    if let Some(id) = footprint.interface {
+        if !definition.interfaces.iter().eq(current.interfaces_iter())
+            || !shell
+                .graph_order
+                .iter()
+                .copied()
+                .eq(current.graph_targets().map(|target| {
+                    let GraphTarget::Definition { graph, .. } = target;
+                    graph
+                }))
+        {
+            return Err(invalid(
+                "Program shell callable inventory differs from author state",
+            ));
+        }
+        match (
+            definition.interfaces.iter().position(|row| row.id == id),
+            next.interface(id),
+        ) {
+            (None, Some(row)) => definition.interfaces.push(row.clone()),
+            (Some(index), None) => {
+                definition.interfaces.remove(index);
+            }
+            _ => return Err(invalid("Program function shell membership differs")),
+        }
+        shell.graph_order = next
+            .graph_targets()
+            .map(|target| {
+                let GraphTarget::Definition { graph, .. } = target;
+                graph
+            })
+            .collect();
+    }
+    if let Some(id) = footprint.variable {
+        if definition.variables.len() != current.variables_iter().len() {
+            return Err(invalid(
+                "Program shell variable inventory differs from author state",
+            ));
+        }
+        let index = definition.variables.iter().position(|row| row.id == id);
+        let before_row = index.map(|index| &definition.variables[index]);
+        if !same(&before_row, &current.variable(id))? {
+            return Err(invalid("Program shell variable differs from author state"));
+        }
+        match (index, next.variable(id)) {
+            (Some(index), Some(row)) => definition.variables[index] = row.clone(),
+            (Some(index), None) => {
+                definition.variables.remove(index);
+            }
+            (None, Some(row)) => definition.variables.push(row.clone()),
+            (None, None) => return Err(invalid("Program shell change has no variable")),
+        }
+        if !definition
+            .variables
+            .iter()
+            .map(|row| row.id)
+            .eq(next.variables_iter().map(|row| row.id))
+        {
+            return Err(invalid(
+                "Program shell variable order differs from author state",
+            ));
+        }
+        let values = &mut shell.program.attachment.slot.initial_values;
+        if !same(&values.get(&id), &before.initial_value(id))? {
+            return Err(invalid(
+                "Program shell Slot value differs from author state",
+            ));
+        }
+        match after.initial_value(id) {
+            Some(value) => {
+                values.insert(id, value.clone());
+            }
+            None => {
+                values.remove(&id);
+            }
+        }
+    }
+    let edited = group(asset, SHELL, UNKEYED, UNKEYED, &shell)?;
+    if edited.chunks != old.chunks {
+        splices.push(ProjectDocumentPageSplice {
+            start: 0,
+            remove: 1,
+            insert: vec![edited],
+        });
+    }
     Ok(())
+}
+
+struct GraphNodeEdits {
+    graph: GraphId,
+    before: Option<BlueprintWorkingGraph>,
+    after: Option<BlueprintWorkingGraph>,
+    /// New rows carry the authored order ordinal.
+    nodes: BTreeMap<NodeId, Option<u32>>,
 }
 
 fn edit_nodes(
     asset: AssetId,
     pages: &ProjectDocumentPages,
-    before: &BlueprintWorkingGraph,
-    after: &BlueprintWorkingGraph,
-    (touched, ordinal): (BTreeSet<NodeId>, u32),
+    edits: &[GraphNodeEdits],
     splices: &mut Vec<ProjectDocumentPageSplice>,
 ) -> Result<()> {
-    let mut by_group = BTreeMap::<usize, Vec<NodeId>>::new();
-    for id in touched {
-        let key = id.to_bytes();
-        let upper = pages
-            .groups
-            .partition_point(|page| (page.role, page.last) < (NODE, key));
-        let index = pages
-            .groups
-            .get(upper)
-            .filter(|page| page.role == NODE && page.first <= key)
-            .map(|_| upper)
-            .or_else(|| {
-                upper
-                    .checked_sub(1)
-                    .filter(|index| pages.groups[*index].role == NODE)
-            })
-            .or_else(|| {
-                pages
-                    .groups
-                    .get(upper)
-                    .filter(|page| page.role == NODE)
-                    .map(|_| upper)
-            });
-        by_group.entry(index.unwrap_or(upper)).or_default().push(id);
+    let mut by_group = BTreeMap::<usize, Vec<(NodeId, Option<u32>, &GraphNodeEdits)>>::new();
+    for edit in edits {
+        for (&id, &ordinal) in &edit.nodes {
+            let key = id.to_bytes();
+            let upper = pages
+                .groups
+                .partition_point(|page| (page.role, page.last) < (NODE, key));
+            let index = pages
+                .groups
+                .get(upper)
+                .filter(|page| page.role == NODE && page.first <= key)
+                .map(|_| upper)
+                .or_else(|| {
+                    upper
+                        .checked_sub(1)
+                        .filter(|index| pages.groups[*index].role == NODE)
+                })
+                .or_else(|| {
+                    pages
+                        .groups
+                        .get(upper)
+                        .filter(|page| page.role == NODE)
+                        .map(|_| upper)
+                });
+            by_group
+                .entry(index.unwrap_or(upper))
+                .or_default()
+                .push((id, ordinal, edit));
+        }
     }
-    let GraphTarget::Definition { graph, .. } = before.target();
-    for (start, ids) in by_group {
+    // A stable NodeId page can contain rows owned by several graphs.
+    for (start, edits) in by_group {
         let prior = pages.groups.get(start).filter(|group| group.role == NODE);
         let mut rows: Vec<OwnedNodeRow> = prior
             .map(|page| decode_nodes(asset, page))
             .transpose()?
             .unwrap_or_default();
         let mut changed = false;
-        for id in ids {
-            let original = before.node(id);
-            let candidate = after.node(id);
-            let new_presentation = after.node_presentation_override(id);
+        for (id, ordinal, edit) in edits {
+            let graph = edit.graph;
+            let original = edit.before.as_ref().and_then(|graph| graph.node(id));
+            let candidate = edit.after.as_ref().and_then(|graph| graph.node(id));
+            let new_presentation = edit
+                .after
+                .as_ref()
+                .and_then(|graph| graph.node_presentation_override(id));
             match rows.binary_search_by_key(&id, |row| row.node.id) {
                 Ok(index) => {
                     let row = &mut rows[index];
@@ -712,7 +1051,10 @@ fn edit_nodes(
                         || !same(&Some(&row.node), &original)?
                         || !same(
                             &row.presentation.as_ref(),
-                            &before.node_presentation_override(id),
+                            &edit
+                                .before
+                                .as_ref()
+                                .and_then(|graph| graph.node_presentation_override(id)),
                         )?
                     {
                         return Err(invalid("Program page node differs from author state"));
@@ -734,9 +1076,11 @@ fn edit_nodes(
                     }
                 }
                 Err(index) => {
-                    if original.is_some() || after.node_count() != before.node_count() + 1 {
+                    if original.is_some() {
                         return Err(invalid("unexpected Program page membership change"));
                     }
+                    let ordinal =
+                        ordinal.ok_or_else(|| invalid("Program page insertion order missing"))?;
                     let candidate =
                         candidate.ok_or_else(|| invalid("Program effect node is missing"))?;
                     rows.insert(

@@ -16,6 +16,7 @@
 - [蓝图节点视觉系统 v1](states/blueprint-node-visual-system-v1.svg)（`review`）
 - [蓝图节点视觉规格 v1](states/blueprint-node-visual-system-v1.md)
 - [Cell Blueprint 工作台 v1](screens/workspace-interface-v1.md)（编辑、调试与 Agent）
+- [蓝图变量查看器与成员管理 v1](screens/variable-inspector-v1.md)（断点变量、成员声明、函数与虚拟树表，`draft`）
 - [Cell Blueprint 程序图标 v1](branding/README.md)（`review`）
 
 ## 实现映射

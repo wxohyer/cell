@@ -1,7 +1,7 @@
 <VBox spacing="6" width="220" height="62">
   <TextInput id="row-name" width="220" height="26"/>
   <HBox spacing="4" height="26">
-    <Select id="row-type" width="80" height="26"/>
+    <Select id="row-type" height="26"/>
     <Button id="row-up" text="上移" width="40" height="26"/>
     <Button id="row-down" text="下移" width="40" height="26"/>
     <Button id="row-remove" text="移除" width="40" height="26"/>

@@ -1,0 +1,24 @@
+<OverlayPanel>
+  <VBox padding="12" spacing="8" slot-align-x="stretch" slot-align-y="stretch">
+    <HBox spacing="8" slot-cross-align="stretch">
+      <Label text="蓝图成员" slot-grow="1"/>
+      <Button id="member-add" text="添加变量" icon-ref="cell/actions/add" disabled="true"/>
+      <Button id="member-edit" text="编辑" disabled="true"/>
+      <Button id="member-remove" text="删除…" danger="true" disabled="true"/>
+    </HBox>
+    <TextInput id="member-search" placeholder="搜索变量名称或类型" slot-cross-align="stretch"/>
+    <MemberVariablesGrid id="member-grid" slot-grow="1" slot-cross-align="stretch"/>
+    <Label id="member-panel-status" text="打开蓝图后查看其成员变量" slot-cross-align="stretch"/>
+  </VBox>
+  <Modal id="member-modal" open="false" dismiss-on-background="false">
+    <Frame frame-role="window" padding="16">
+      <SizeBox width="460">
+        <VBox padding="0" spacing="12">
+          <Label id="member-dialog-title"/>
+          <OverlayPanel id="member-dialog-content" slot-grow="1" slot-cross-align="stretch"/>
+        </VBox>
+      </SizeBox>
+    </Frame>
+  </Modal>
+  <Message id="member-feedback" max-count="2" top="12"/>
+</OverlayPanel>

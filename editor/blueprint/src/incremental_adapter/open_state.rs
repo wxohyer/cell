@@ -48,7 +48,7 @@ pub(super) fn open_program_source(
             registry: environment.registry(),
         },
     )?;
-    open_validated_program(asset, bytes, document, environment, original)
+    open_validated_program(asset, bytes, document, environment, original, false)
 }
 
 pub(crate) fn open_validated_program(
@@ -57,6 +57,7 @@ pub(crate) fn open_validated_program(
     document: BlueprintProgramDocument,
     environment: Arc<node_budget::domain_environment::PreparedEnvironment>,
     original: Option<Arc<Vec<u8>>>,
+    paged: bool,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     if document.attachment.inline_definition().is_none() {
         return Ok(None);
@@ -71,7 +72,7 @@ pub(crate) fn open_validated_program(
     references.extend(public_interface::definition_referenced_assets(
         document.attachment.inline_definition().unwrap(),
     ));
-    open_with_original(
+    open_root_with_shape(
         asset,
         bytes,
         Document::Program(document),
@@ -79,8 +80,13 @@ pub(crate) fn open_validated_program(
         PROGRAM_SCHEMA,
         Some(environment),
         original,
+        Some(if paged {
+            node_budget::OpeningRoot::PagedProgram
+        } else {
+            node_budget::OpeningRoot::Program
+        }),
     )
-    .map(Some)
+    .map(|root| Some(root as Arc<dyn ProjectDomainWorkingState>))
 }
 pub(crate) fn open_library(
     asset: AssetId,
@@ -146,7 +152,6 @@ pub(super) fn open_root(
     environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
     original: Option<Arc<Vec<u8>>>,
 ) -> Result<Arc<Working>, ProjectCommandError> {
-    let definition = document.definition();
     let opening_root = match document {
         Document::Program(_) => Some(node_budget::OpeningRoot::Program),
         Document::Definition(_) if environment.is_some() => {
@@ -154,6 +159,31 @@ pub(super) fn open_root(
         }
         _ => None,
     };
+    open_root_with_shape(
+        asset,
+        bytes,
+        document,
+        references,
+        schema,
+        environment,
+        original,
+        opening_root,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_root_with_shape(
+    asset: AssetId,
+    bytes: &[u8],
+    document: Document,
+    references: Vec<ProjectDomainAssetReference>,
+    schema: &'static str,
+    environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
+    original: Option<Arc<Vec<u8>>>,
+    opening_root: Option<node_budget::OpeningRoot>,
+) -> Result<Arc<Working>, ProjectCommandError> {
+    let definition = document.definition();
+    let definition_headers = opening_root.is_some_and(node_budget::OpeningRoot::has_headers);
     let indexed = opening_root.is_some();
     let opening = opening_root
         .map(|root| {
@@ -243,7 +273,7 @@ pub(super) fn open_root(
     let node_indexes = if indexed {
         Some(node_insert::NodeIndexes::cold_for(
             definition,
-            matches!(opening_root, Some(node_budget::OpeningRoot::Definition)),
+            definition_headers,
         )?)
     } else {
         None
@@ -315,14 +345,13 @@ pub(super) fn open_root(
     } else {
         (node_budget::CreateProfiles::default(), 0, 0, 0)
     };
-    let headers = matches!(opening_root, Some(node_budget::OpeningRoot::Definition))
+    let headers = definition_headers
         .then(|| definition_headers::Headers::cold(definition))
         .transpose()?;
     let mut opened = Working {
         library_epoch: None,
-        witness_shapes: headers
-            .as_ref()
-            .map(|_| definition_record_witness::WitnessRowShapes::cold(definition).map(Arc::new))
+        witness_shapes: matches!(opening_root, Some(node_budget::OpeningRoot::Definition))
+            .then(|| definition_record_witness::WitnessRowShapes::cold(definition).map(Arc::new))
             .transpose()?,
         headers,
         current_members,

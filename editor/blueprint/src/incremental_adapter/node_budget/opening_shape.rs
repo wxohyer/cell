@@ -557,7 +557,13 @@ pub(in super::super) fn opening_bound_after_reservation(
 #[derive(Clone, Copy)]
 pub(in super::super) enum OpeningRoot {
     Program,
+    PagedProgram,
     Definition,
+}
+impl OpeningRoot {
+    pub(in super::super) fn has_headers(self) -> bool {
+        matches!(self, Self::PagedProgram | Self::Definition)
+    }
 }
 #[cfg(test)]
 pub(in super::super) fn opening_analysis(
@@ -597,7 +603,7 @@ pub(in super::super) fn opening_analysis_for(
         points_array: false,
         current_members: false,
         place: match root {
-            OpeningRoot::Program => CurrentPlace::Program,
+            OpeningRoot::Program | OpeningRoot::PagedProgram => CurrentPlace::Program,
             OpeningRoot::Definition => CurrentPlace::Definition,
         },
     }
@@ -617,25 +623,26 @@ pub(in super::super) fn opening_analysis_for(
             .ok_or_else(|| invalid("signature raw scanner scratch overflow"))?,
     })?;
     let signature_counts = match root {
-        OpeningRoot::Program => {
+        OpeningRoot::Program | OpeningRoot::PagedProgram => {
             signature_cache_budget::raw_program_counts_after_scan_reservation(bytes)?
         }
         OpeningRoot::Definition => {
             signature_cache_budget::raw_definition_counts_after_scan_reservation(bytes)?
         }
     };
-    let headers = match root {
-        OpeningRoot::Definition => {
-            signature_counts.header_opening_cost(shape.nominal_keys, shape.strings)?
-        }
-        OpeningRoot::Program => Default::default(),
+    let headers = if root.has_headers() {
+        signature_counts.header_opening_cost(shape.nominal_keys, shape.strings)?
+    } else {
+        Default::default()
     };
     let signature_cache =
         signature_cache_budget::cache_upper(signature_counts, environment.signature_sources())?;
     let raw_rows = crate::node_row_raw::scan_node_row_shapes(
         bytes,
         match root {
-            OpeningRoot::Program => crate::node_row_raw::RowRawRoot::Program,
+            OpeningRoot::Program | OpeningRoot::PagedProgram => {
+                crate::node_row_raw::RowRawRoot::Program
+            }
             OpeningRoot::Definition => crate::node_row_raw::RowRawRoot::Definition,
         },
         environment.record_schemas(),
@@ -858,4 +865,3 @@ pub(in super::super) fn opening_analysis_for(
         row_credit,
     ))
 }
-

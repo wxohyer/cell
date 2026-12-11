@@ -306,9 +306,8 @@ impl BlueprintAuthorForm {
         definition: impl Into<Arc<BlueprintDefinition>>,
         theme: &Theme,
     ) -> (WidgetRef, Self) {
-        let (_, mut form) = Self::new_declaration(context, definition, theme);
-        form.functions_page = true;
-        form.refresh_choices();
+        let (root, mut form) =
+            Self::new_form(context, definition.into(), FormLayout::Functions, theme);
         if let Some(interface) = form.definition.interfaces.iter().find(|interface| {
             interface.graph.is_some()
                 && interface.graph == context.graph
@@ -338,7 +337,6 @@ impl BlueprintAuthorForm {
             form.select_member(&selection)
                 .expect("current graph interface came from this definition");
         }
-        let root = form.rebuild(theme);
         (root, form)
     }
     /// 无关画布修改保留已挂载控件；过期草稿不自动换基线。仅声明变化需要原重建/安装路径时返回 true。
@@ -482,8 +480,49 @@ impl BlueprintAuthorForm {
         definition: impl Into<Arc<BlueprintDefinition>>,
         theme: &Theme,
     ) -> (WidgetRef, Self) {
-        let definition = definition.into();
-        let mut template = FORM.with(|p| {
+        Self::new_form(context, definition.into(), FormLayout::Declaration, theme)
+    }
+    pub fn new_variables(
+        context: DeclarationContext,
+        definition: impl Into<Arc<BlueprintDefinition>>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        Self::new_form(context, definition.into(), FormLayout::Variables, theme)
+    }
+    pub(crate) fn new_member_variable(
+        selection: &AuthorMemberSelection,
+        definition: Arc<BlueprintDefinition>,
+        theme: &Theme,
+    ) -> Result<(WidgetRef, Self), String> {
+        if selection.context.definition != definition.id {
+            return Err("声明所属定义已改变".into());
+        }
+        let (root, mut form) = Self::new_form(
+            selection.context,
+            definition,
+            FormLayout::MemberVariable,
+            theme,
+        );
+        form.select_member(selection)?;
+        Ok((root, form))
+    }
+    pub(crate) fn new_member_function(
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        let (root, mut form) =
+            Self::new_form(context, definition, FormLayout::MemberFunction, theme);
+        form.draft.visibility = InterfaceVisibility::Private;
+        (root, form)
+    }
+    fn new_form(
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+        layout: FormLayout,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        let mut template = layout.template().with(|p| {
             p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
                 .expect("members build")
         });
@@ -491,7 +530,7 @@ impl BlueprintAuthorForm {
         let mut value = Self {
             context,
             definition,
-            category: MemberCategory::Function,
+            category: layout.categories()[0],
             draft: Draft::default(),
             dirty: false,
             submitted: None,
@@ -500,40 +539,7 @@ impl BlueprintAuthorForm {
             rows: vec![],
             types: vec![],
             choices: vec![],
-            variables_page: false,
-            functions_page: false,
-            member_tree: vec![],
-            complex: None,
-            complex_error: None,
-        };
-        value.refresh_choices();
-        (root, value)
-    }
-    pub fn new_variables(
-        context: DeclarationContext,
-        definition: impl Into<Arc<BlueprintDefinition>>,
-        theme: &Theme,
-    ) -> (WidgetRef, Self) {
-        let definition = definition.into();
-        let mut template = VARIABLES.with(|p| {
-            p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
-                .expect("variables build")
-        });
-        let root = template.take_root();
-        let mut value = Self {
-            context,
-            definition,
-            category: MemberCategory::Variable,
-            draft: Draft::default(),
-            dirty: false,
-            submitted: None,
-            selected: 0,
-            template,
-            rows: vec![],
-            types: vec![],
-            choices: vec![],
-            variables_page: true,
-            functions_page: false,
+            layout,
             member_tree: vec![],
             complex: None,
             complex_error: None,
@@ -542,17 +548,7 @@ impl BlueprintAuthorForm {
         (root, value)
     }
     pub(super) fn categories(&self) -> &'static [MemberCategory] {
-        if self.functions_page {
-            &[MemberCategory::Function, MemberCategory::Task]
-        } else if self.variables_page {
-            &[
-                MemberCategory::Variable,
-                MemberCategory::Local,
-                MemberCategory::Function,
-            ]
-        } else {
-            &MemberCategory::ALL
-        }
+        self.layout.categories()
     }
     pub(super) fn default_types(&self) -> Result<crate::slot_inspector::SlotTypes, String> {
         crate::slot_inspector::SlotTypes::from_definition(&self.definition)

@@ -61,3 +61,12 @@ cargo run --locked -p widgets --example descriptions
 
 [Descriptions 示例](examples/descriptions.rs)使用正式工厂、Input、Theme 和 Host，验证三尺寸、
 横纵、边框、容器响应式及 Extra/content 真实按钮。库消费者只需开启 `eui/descriptions`。
+
+## TreeGrid 窄界面验收
+
+```bash
+cargo run --locked -p widgets --example tree_grid
+```
+
+[TreeGrid 示例](examples/tree_grid.rs)包含带字段的局部变量和 10 万条实例变量。试用方向键、Home、
+End 和指针检查分组折叠、焦点、固定表头及滚动。窗口进程在终端输出带稳定行 ID 的动作。

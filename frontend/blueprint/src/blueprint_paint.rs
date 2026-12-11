@@ -88,6 +88,19 @@ impl BlueprintPaint {
         matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
     }
 
+    pub(crate) fn boundary_icon(rect: Rect, output: bool, scale: f32) -> (eui::IconRef, Rect) {
+        let icon = if output {
+            cell_icons::builtin::editor::OUTPUT
+        } else {
+            cell_icons::builtin::editor::FUNCTION
+        };
+        let min = rect.min + Vec2::new(12.0, 11.0) * scale;
+        (
+            icon,
+            Rect::from_min_max(min, min + Vec2::splat(18.0 * scale)),
+        )
+    }
+
     /// 小尺寸历史卡片保留原作者尺寸，只收敛展示标题与端口行距。
     pub(crate) fn interface_header_height(height: f32) -> f32 {
         Self::INTERFACE_HEADER_HEIGHT.min((height.max(0.0) - 36.0).max(0.0))
@@ -311,17 +324,8 @@ impl BlueprintPaint {
         } else {
             Color32::from_rgb(151, 151, 164)
         };
-        let icon_min = rect.min + Vec2::new(12.0, 11.0) * scale;
-        let icon = if output {
-            cell_icons::builtin::editor::OUTPUT
-        } else {
-            cell_icons::builtin::editor::FUNCTION
-        };
-        renderer.draw_icon(
-            &icon,
-            Rect::from_min_max(icon_min, icon_min + Vec2::splat(18.0 * scale)),
-            foreground,
-        );
+        let (icon, icon_rect) = Self::boundary_icon(rect, output, scale);
+        renderer.draw_icon(&icon, icon_rect, foreground);
         let text_left = rect.min.x + 40.0 * scale;
         let text_right = (rect.max.x - 12.0 * scale).max(text_left);
         renderer.push_clip(Rect::from_min_max(

@@ -27,8 +27,11 @@
 | [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按工作台、项目、资产、图、节点和字段身份挂载属性行，管理输入草稿、租约和确认反馈 |
 | [`node_inspector_domain`](src/node_inspector_domain.rs) | `NodeInspectorFrame`、`NodeInspectorCursor` | 从已交付作者投影定位选中节点，按来源、代次和字段分发变化 |
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
+| [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 可独立挂载的蓝图成员变量树表。使用宿主投影的能力及版本，复用声明表单并提交一次作者意图 |
+| [`member_functions`](src/member_functions.rs) | `MemberFunctionsPanel` | 可独立挂载的函数树表、签名草稿、精确图导航与删除确认 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
 | [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
+| [`variable_inspection`](src/variable_inspection.rs) | `BlueprintVariableInspection` | 向独立变量查看器提供已授权调用帧、实例成员、Pin 与故障快照的展示投影 |
 | [`blueprint_debug`](src/blueprint_debug.rs) | `BlueprintDebugContext`、`BlueprintDebugRequest`、`BlueprintBreakpointMarker` | 精确冻结源码上的断点意图及标记，不进入作者历史 |
 | [`blueprint_messages`](src/blueprint_messages.rs) | `BlueprintMessages` | 将 Host 已授权的运行输出投影为消息 |
 | [`geometry_receipt`](src/geometry_receipt.rs)、[`content_receipt`](src/content_receipt.rs) | `BlueprintGeometryReceipt`、`BlueprintContentReceipt` | 校验来源连续性后更新局部展示；失败回退重新投影，不重发已接受命令 |
@@ -137,6 +140,8 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 ### 声明、库类型与控件引用
 
 - 函数/任务使用唯一入口与返回节点表达签名；声明表单管理接口，普通节点库不直接新增这两个节点。
+- 独立函数面板按名称与签名筛选，展开函数查看输入与返回值。选中函数后使用「打开实现图」或按 Enter，宿主按当前作者上下文和 `GraphId` 导航。
+- 新建函数复用声明草稿，输入名称、类型及返回值后确认一次。高级选项提供纯度与可见性，初始可见性为私有。删除前展示实现图和本地引用，宿主命令校验完整依赖并返回拒绝原因；作者投影更新后刷新行。项目或图切换会关闭旧草稿，同一来源的旧版本草稿可取消。
 - 库字段保留完整导入身份、`FieldId` / `VariantId` 和真实签名；Record/List/Enum/Color/Vector 使用有界嵌套表单，不改写为本地类型或 JSON 文本。
 - 已连线输入的属性值是断线后的 fallback，不是上游运行值；重置只移除显式覆盖，不制造缺省零值。标量和复合字段均只在重置按钮发出 `Activated` 时请求一次重置：按下不提交，移出按钮后松开不提交；在按钮内完成点击、键盘 Enter 或 Space 确认与辅助技术激活使用同一入口。
 - 对象绑定与公开 Number 属性选择器使用已授权目录和不透明选择键；业务错误模式沿既有作者意图确认，不由前端创建运行端口。

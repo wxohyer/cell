@@ -77,6 +77,38 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 
 ## 源码与验证
 
+变量查看器可以在独立窗口验收。示例使用真实的 `RunSession` 执行内存蓝图，在嵌套函数内命中
+断点。窗口提供切换帧、步过、继续和重新启动另一个实例的入口。变量值通过运行时只读查询，
+成员通过同一暂停租约分页。
+
+```sh
+cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example variable_inspector
+```
+
+[独立变量查看器示例](examples/variable_inspector.rs)
+
+成员变量的独立验收窗口使用真实 v3 工程。它创建 `Main.bp` 和 `Other.bp`，支持新增、
+修改和删除、切换文档、撤销、重做和保存重开。`Main.bp` 中的 `Speed` 已有读取节点引用，
+可以用它核对确认框中的引用位置，以及删除失败时的提示与历史。引用列表较长时可以滚动，
+确认和取消按钮留在底部。macOS 默认将验收工程放在
+`/Volumes/App/codex/blueprint-variable-viewer/member-variables`，可用
+`CELL_MEMBER_VARIABLES_QA_ROOT` 指定其他工作目录。
+
+```sh
+cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example member_variables
+```
+
+[独立成员变量示例](examples/member_variables.rs)
+
+同一验收示例也可打开独立函数管理界面。签名表单可滚动，「创建」和「取消」保留在底部。
+切换实现图时，预览自动适配画布以显示完整正文和连线。主图中已有 `SampleFunction`
+的调用，可用它验证删除保护，再点「删除示例调用」验证后续删除。撤销、重做、保存和重开
+由真实 v3 工程处理。
+
+```sh
+cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example member_variables -- --functions
+```
+
 | 入口 | 职责 |
 | --- | --- |
 | [应用入口](src/lib.rs)、[Workbench](src/ui.rs)、[文档标签](src/editor_documents.rs) | Host、工作台、文档投影与平台适配组合。 |

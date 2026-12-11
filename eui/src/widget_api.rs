@@ -57,6 +57,10 @@ pub use crate::widgets::{
     WidgetUpdate, WidgetVisibility, WrapBox,
 };
 pub use crate::widgets::{BoundedSemanticsWidget, ClipboardWidget, OverlayWidget};
+pub use crate::widgets::{
+    TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow, TreeGridRowId,
+    TreeGridStyle,
+};
 
 #[cfg(feature = "math-formula")]
 pub use crate::formula::MathStyle;

@@ -328,6 +328,23 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 TreeNode 的 `enabled` 仅限制该项，展开后的启用子项仍可通过指针、键盘和辅助技术操作；
 真实控件 owner 或结构祖先禁用仍统一阻断输入。
 
+## TreeGrid
+
+`TreeGrid` 为有界视口中的树形表格。调用方提供列标题和宽度，以及带稳定 ID 的行和父 ID。
+第一列绘制层级缩进及展开箭头；其它列按各自边界裁剪。行数据由一棵保留式 Widget 绘制，
+表头固定在正文上方，滚动时只访问与可见裁剪相交的数据行。宿主可用 `set_columns`
+针对较窄的容器调整列宽，保留当前行与交互状态。
+
+`set_rows` 在校验身份和父子关系之后替换数据。调用方可用相同的 ID 保留现有展开与选择。
+`with_children(true)` 可提前标记尚未收到子项的分支，宿主可在收到 `Expanded` 后加载
+下一批数据。点击或键盘操作通过标准 `UiAction` 发出，并携带行 ID。应用可以据此查询
+数据、切换面板或打开菜单。
+
+视口内的行通过 EUI 的 Tree / TreeItem 语义提供列名、值、选中与展开状态，
+以包含控件身份的稳定行 ID 路由辅助动作。
+
+实际窗口示例见 [TreeGrid 验收](../../examples/eui/widgets/README.md#treegrid-窄界面验收)。
+
 ## TabView 页面宿主模式
 
 `TabView` 的 `Tab` 可声明稳定 `key`，通过 `selected-key` 选择页面。设置

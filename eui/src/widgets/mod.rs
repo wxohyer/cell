@@ -64,6 +64,7 @@ pub mod text_input;
 pub mod time_picker;
 pub mod tooltip;
 pub mod tree;
+pub mod tree_grid;
 pub mod typography;
 mod visual;
 pub mod widget;
@@ -197,6 +198,10 @@ pub use time_picker::{
 };
 pub use tree::{
     TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle,
+};
+pub use tree_grid::{
+    TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow, TreeGridRowId,
+    TreeGridStyle,
 };
 pub use typography::{
     Typography, TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,

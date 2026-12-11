@@ -9,6 +9,13 @@ use blueprint_definition::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "program_functions.rs"]
+mod program_functions;
+
+const MAX_DECLARATION_EDITS: usize = 16_384;
+#[path = "program_variables.rs"]
+mod program_variables;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum DeclKey {
@@ -210,7 +217,7 @@ fn same_collection(a: DeclKey, b: DeclKey) -> bool {
 }
 impl Payload {
     pub(super) fn shape(&self, owner: AssetId) -> Result<(), ProjectCommandError> {
-        if self.owner != owner || self.edits.len() > 16_384 {
+        if self.owner != owner || self.edits.len() > MAX_DECLARATION_EDITS {
             return Err(invalid("invalid Definition record owner/count"));
         }
         for e in &self.edits {

@@ -1,0 +1,340 @@
+//! 树表键盘导航、指针确认与滚动条交互。
+
+use math::{Rect, Vec2};
+
+use crate::{
+    CursorIcon, EventContext, FocusOrigin, PointerButton, PointerEvent, PointerEventKind, UiAction,
+    UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey,
+    UiKeyEvent, WidgetSurface,
+};
+
+use super::{RowState, TreeGrid, TreeGridRowId, contains};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct RowHit {
+    pub(super) id: TreeGridRowId,
+    pub(super) disclosure: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Press {
+    Row(RowHit),
+    Scrollbar { grab_offset: f32 },
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Scrollbar {
+    pub(super) track: Rect,
+    pub(super) thumb: Rect,
+}
+
+impl TreeGrid {
+    pub(super) fn handle_grid_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if !self.enabled || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Focus(focus) => {
+                self.focused = focus.kind == UiFocusEventKind::In;
+                self.focus_visible = self.focused && ctx.is_focus_visible();
+                if self.focused {
+                    let id = self
+                        .active
+                        .or(self.selected)
+                        .or_else(|| self.first_viewport_row());
+                    self.set_active(id);
+                    if focus.origin != FocusOrigin::Pointer
+                        && let Some(position) = id.and_then(|id| self.rows.position(id))
+                    {
+                        self.reveal(position);
+                    }
+                } else {
+                    self.press = None;
+                }
+                ctx.request_paint();
+            }
+            UiEventKind::Pointer(pointer) => self.handle_pointer(ctx, *pointer),
+            UiEventKind::Key(key) if ctx.is_focused() => self.handle_key(ctx, *key),
+            UiEventKind::Wheel(wheel) if ctx.is_focused() && wheel.delta.y != 0.0 => {
+                self.handle_scroll(wheel.delta);
+                ctx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_key(&mut self, ctx: &mut EventContext<'_>, key: UiKeyEvent) {
+        if !matches!(
+            key.key,
+            UiKey::ArrowUp
+                | UiKey::ArrowDown
+                | UiKey::Home
+                | UiKey::End
+                | UiKey::PageUp
+                | UiKey::PageDown
+                | UiKey::ArrowLeft
+                | UiKey::ArrowRight
+                | UiKey::Enter
+        ) {
+            return;
+        }
+        ctx.stop_propagation();
+        if !self.focus_visible {
+            self.focus_visible = true;
+            self.request_paint();
+        }
+        let Some(position) = self
+            .active
+            .or_else(|| self.first_viewport_row())
+            .and_then(|id| self.rows.position(id))
+        else {
+            return;
+        };
+        let row = self
+            .rows
+            .at(position)
+            .expect("active row has a visible position");
+        let id = row.data.id;
+        let last = self.visible_row_count() - 1;
+        let page = (self.body_bounds().height() / self.style.row_height)
+            .floor()
+            .max(1.0) as usize;
+        let destination = match key.key {
+            UiKey::ArrowUp => position.saturating_sub(1),
+            UiKey::ArrowDown => (position + 1).min(last),
+            UiKey::Home => 0,
+            UiKey::End => last,
+            UiKey::PageUp => position.saturating_sub(page),
+            UiKey::PageDown => position.saturating_add(page).min(last),
+            UiKey::ArrowLeft if row.is_branch() && row.data.expanded => {
+                self.reveal(position);
+                self.toggle(ctx, id, false);
+                return;
+            }
+            UiKey::ArrowLeft => {
+                let Some(parent) = row.data.parent.and_then(|id| self.rows.position(id)) else {
+                    return;
+                };
+                parent
+            }
+            UiKey::ArrowRight if row.is_branch() && !row.data.expanded => {
+                self.reveal(position);
+                self.toggle(ctx, id, true);
+                return;
+            }
+            UiKey::ArrowRight => {
+                let Some(child) = row.children.first() else {
+                    return;
+                };
+                self.rows.entries[*child]
+                    .visible_position
+                    .unwrap_or(position)
+            }
+            UiKey::Enter => {
+                self.emit_selection(ctx, id);
+                if key.repeat_count <= 1 {
+                    ctx.emit_action_value(UiActionKind::Activated, self.row_action_value(id));
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(row) = self.rows.at(destination) {
+            self.emit_selection(ctx, row.data.id);
+        }
+    }
+
+    fn handle_pointer(&mut self, ctx: &mut EventContext<'_>, pointer: PointerEvent) {
+        let point = pointer.position;
+        match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Move => {
+                if pointer.kind == PointerEventKind::Enter {
+                    self.pointer_inside = true;
+                }
+                if let Some(Press::Scrollbar { grab_offset }) = self.press {
+                    self.drag_scrollbar(point.y, grab_offset);
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                } else if self.pointer_inside {
+                    self.set_hover(self.row_hit(point));
+                    if self.hover.is_some_and(|hit| hit.disclosure)
+                        || self
+                            .scrollbar()
+                            .is_some_and(|bar| contains(bar.track, point))
+                    {
+                        ctx.set_cursor_icon(CursorIcon::Pointer);
+                    }
+                }
+            }
+            PointerEventKind::Leave => {
+                // 边界事件也反映祖先裁剪和覆盖层。捕获后的释放仍可送达，
+                // 因而不能仅凭自身矩形确认。
+                self.pointer_inside = false;
+                self.set_hover(None);
+            }
+            PointerEventKind::Cancel => {
+                self.press = None;
+                self.set_hover(None);
+                ctx.release_pointer();
+                self.request_paint();
+            }
+            PointerEventKind::Down if pointer.button == PointerButton::Primary => {
+                self.pointer_inside = true;
+                if let Some(bar) = self.scrollbar().filter(|bar| contains(bar.track, point)) {
+                    let grab_offset = if contains(bar.thumb, point) {
+                        point.y - bar.thumb.min.y
+                    } else {
+                        bar.thumb.height() * 0.5
+                    };
+                    self.press = Some(Press::Scrollbar { grab_offset });
+                    self.drag_scrollbar(point.y, grab_offset);
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                } else if let Some(hit) = self.row_hit(point) {
+                    self.press = Some(Press::Row(hit));
+                } else {
+                    return;
+                }
+                ctx.capture_pointer();
+                self.request_paint();
+            }
+            PointerEventKind::Up if pointer.button == PointerButton::Primary => {
+                let press = self.press.take();
+                ctx.release_pointer();
+                if press.is_some() {
+                    self.request_paint();
+                }
+                match press {
+                    Some(Press::Scrollbar { grab_offset }) => {
+                        self.drag_scrollbar(point.y, grab_offset)
+                    }
+                    Some(Press::Row(hit))
+                        if self.pointer_inside && Some(hit) == self.row_hit(point) =>
+                    {
+                        if hit.disclosure {
+                            if let Some(expanded) = self.is_expanded(hit.id) {
+                                self.toggle(ctx, hit.id, !expanded);
+                            }
+                        } else {
+                            self.emit_selection(ctx, hit.id);
+                        }
+                        ctx.request_focus();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_hover(&mut self, hover: Option<RowHit>) {
+        if self.hover != hover {
+            self.hover = hover;
+            self.request_paint();
+        }
+    }
+
+    fn row_hit(&self, point: Vec2) -> Option<RowHit> {
+        let viewport = self.row_viewport();
+        if !contains(viewport, point) {
+            return None;
+        }
+        let position = ((point.y - viewport.min.y + self.offset) / self.style.row_height) as usize;
+        let row = self.rows.at(position)?;
+        Some(RowHit {
+            id: row.data.id,
+            disclosure: row.is_branch()
+                && self
+                    .disclosure_bounds(row, self.row_rect(position))
+                    .is_some_and(|bounds| contains(bounds, point)),
+        })
+    }
+
+    pub(super) fn disclosure_bounds(&self, row: &RowState, row_rect: Rect) -> Option<Rect> {
+        let width = self.columns.first()?.width.min(row_rect.width());
+        if width <= 0.0 {
+            return None;
+        }
+        let size = self.style.row_height.min(16.0).min(width);
+        let limit = (width - size - self.style.cell_padding).max(0.0);
+        let indent = (row.depth as f32 * self.style.indent).min(limit * 0.5);
+        let left = row_rect.min.x + indent + self.style.cell_padding.min(limit);
+        Some(Rect::from_min_max(
+            Vec2::new(left, row_rect.min.y),
+            Vec2::new(left + size, row_rect.max.y),
+        ))
+    }
+
+    pub(super) fn scrollbar(&self) -> Option<Scrollbar> {
+        let body = self.body_bounds();
+        let max = self.max_scroll_offset();
+        if max <= 0.0 || body.height() <= 0.0 || body.width() <= 0.0 {
+            return None;
+        }
+        let track = Rect::from_min_max(Vec2::new(self.row_viewport().max.x, body.min.y), body.max);
+        let thumb_height = (track.height() * track.height() / self.content_height())
+            .max((track.height() * 0.5).min(24.0));
+        let y = track.min.y + (self.offset / max) * (track.height() - thumb_height);
+        Some(Scrollbar {
+            track,
+            thumb: Rect::from_min_max(
+                Vec2::new(track.min.x, y),
+                Vec2::new(track.max.x, y + thumb_height),
+            ),
+        })
+    }
+
+    fn drag_scrollbar(&mut self, y: f32, grab_offset: f32) {
+        if let Some(bar) = self.scrollbar() {
+            let travel = bar.track.height() - bar.thumb.height();
+            if travel > 0.0 {
+                self.set_scroll_offset(
+                    (y - bar.track.min.y - grab_offset) / travel * self.max_scroll_offset(),
+                );
+            }
+        }
+    }
+
+    fn emit_selection(&mut self, ctx: &mut EventContext<'_>, id: TreeGridRowId) {
+        if self.set_selected(Some(id)) {
+            ctx.emit_action_value(UiActionKind::SelectionChanged, self.row_action_value(id));
+        }
+    }
+
+    fn toggle(&mut self, ctx: &mut EventContext<'_>, id: TreeGridRowId, expanded: bool) {
+        for action in self.expansion_actions(id, expanded) {
+            ctx.emit_action_value(action.kind, action.value);
+        }
+    }
+
+    pub(super) fn expansion_actions(&mut self, id: TreeGridRowId, expanded: bool) -> Vec<UiAction> {
+        let selected = self.selected;
+        if !self.set_expanded(id, expanded) {
+            return Vec::new();
+        }
+        let kind = if expanded {
+            UiActionKind::Expanded
+        } else {
+            UiActionKind::Collapsed
+        };
+        let mut actions = vec![UiAction::new(self.id, kind).with_value(self.row_action_value(id))];
+        if self.selected != selected
+            && let Some(id) = self.selected
+        {
+            actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(self.row_action_value(id)),
+            );
+        }
+        actions
+    }
+
+    pub(super) fn row_action_value(&self, id: TreeGridRowId) -> UiActionValue {
+        UiActionValue::Item {
+            index: self
+                .rows
+                .position(id)
+                .expect("only visible rows emit actions"),
+            id,
+            key: None,
+        }
+    }
+}

@@ -7,18 +7,18 @@
 
 ## 盘点口径
 
-维护基线为 `02c6d583` 加 Descriptions（2026-10-28），交叉核对
+维护基线为 `02c6d583` 加 Descriptions 与 TreeGrid，交叉核对
 [`widgets`](../src/widgets/mod.rs)、[`layout`](../src/layout/mod.rs) 和
 [`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry/mod.rs)。
 
 | 口径 | 数量 | 说明 |
 | --- | ---: | --- |
-| 公开控件／布局入口 | **62** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
-| 对应公开 Widget 实现块 | **61** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
-| 默认公开控件／布局入口 | **52** | 全集 62 项中有 10 项可选（9 个 feature）；不包含其关闭的实现 |
+| 公开控件／布局入口 | **63** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
+| 对应公开 Widget 实现块 | **62** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
+| 默认公开控件／布局入口 | **53** | 全集 63 项中有 10 项可选（9 个 feature）；不包含其关闭的实现 |
 | 内置声明式注册标签 | 默认 **51**；全开 **62** | 全集含 59 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
-| 未作为独立工厂注册的公开入口 | **3** | ExternalImage 为 Rust-only；SplitterPanel、DescriptionItem 在 XML 中由各自容器专用解析 |
-| 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 62 项 |
+| 未作为独立工厂注册的公开入口 | **4** | ExternalImage、TreeGrid 为 Rust-only；SplitterPanel、DescriptionItem 在 XML 中由各自容器专用解析 |
+| 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 63 项 |
 
 `Frame` 是绘制装饰数据；XML `<Frame>` 构建 FrameContainer，不能再算一个 Widget。
 DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel 的标签别名。
@@ -72,7 +72,7 @@ Draft 和一次 Project Command；EditCancelled 取消当前草稿。各控件�
 Submitted 与编辑确认分开：InputNumber 的有效显式 Enter 才产生业务 Submitted；
 拖动释放、普通失焦和语义 SetValue 不能冒充 Enter。
 
-## 导航、列表与属性展示（10）
+## 导航、列表与属性展示（11）
 
 | 功能与边界 | 核心 Rust 类型／源码 | XML 标签；绑定 | 相关文档 |
 | --- | --- | --- | --- |
@@ -82,6 +82,7 @@ Submitted 与编辑确认分开：InputNumber 的有效显式 Enter 才产生业
 | click、hover、manual 触发的命令菜单 | [Dropdown](../src/widgets/dropdown.rs) | `Dropdown`；— | [Dropdown](components.md#dropdown) |
 | 稳定 key、顺序单选与辅助文字 | [ListView](../src/widgets/list.rs)、ListItem | `ListView`；—；ListItem 为数据 | [ListView](components.md#listview) |
 | 层级节点、展开／选择、图标和上下文请求 | [TreeView](../src/widgets/tree.rs)、TreeNode | `TreeView`；—；TreeNode 为递归数据 | [TreeView](components.md#treeview) |
+| 固定表头、树形分组与纵向虚拟滚动 | [TreeGrid](../src/widgets/tree_grid.rs)、TreeGridColumn、TreeGridRow | Rust API | [TreeGrid](components.md#treegrid) |
 | 保状态页面；稳定 key、隐藏页签栏、溢出滚动和移动 | [TabView](../src/widgets/tab.rs)、TabPage | `TabView`；—；Tab 为内容包装器 | [TabView](components.md#tabview-页面宿主模式) |
 | 只读字段描述、跨列与富内容；可选 descriptions | [Descriptions / DescriptionItem](../src/widgets/descriptions.rs)（两个 Widget 入口，Item 由容器持有） | `Descriptions`；字段内容／Extra 为真实控件 | [Descriptions](descriptions.md) |
 | 通用分类属性展示；搜索、过滤、默认值、收藏、选择锁定 | [Inspector](../src/widgets/inspector.rs)、InspectorProperty、InspectorCategory | `Inspector` / `DetailsPanel`；— | [Inspector](components.md#inspector--detailspanel) |
@@ -146,7 +147,7 @@ Scene 统一负责浮层次序、命中、关闭与焦点；应用消费 Action 
 | TabView | `Tab` | TabPage 数据及一个内容 Widget |
 | Collapse | `CollapseItem`、`HeaderExtra`、`Content` | 正文与标题附加内容；HeaderExtra 的 start 为必填预留宽度 |
 | DockPanel | `Top`、`Bottom`、`Left`、`Right`、`Center` | 停靠区域及一个内容 Widget |
-| Splitter | `SplitterPanel` | 配置和一个内容；Rust SplitterPanel 已在 62 项计一次 |
+| Splitter | `SplitterPanel` | 配置和一个内容；Rust SplitterPanel 已在 63 项计一次 |
 | ApplicationLayerHost | `Content`、`GlobalOverlays` | 根内容与浮层区域；Content 恰好一个 Widget |
 
 内部 [ColorField](../src/widgets/color_picker/fields.rs)、

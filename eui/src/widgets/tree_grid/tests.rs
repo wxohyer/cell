@@ -1,0 +1,443 @@
+use super::{TreeGrid, TreeGridColumn, TreeGridError, TreeGridRow, TreeGridRowId, TreeGridStyle};
+use crate::widgets::ScrollView;
+use crate::{
+    FontAtlas, PointerEventKind, Renderer, UiActionKind, UiActionValue, UiEventKind, UiEventPhase,
+    UiFrame, UiRuntime, UiScene,
+};
+use input::{UiInputCollector, UiInputKey};
+use math::{Rect, Vec2};
+
+const VIEWPORT: Vec2 = Vec2::new(360.0, 164.0);
+
+fn id(number: u128) -> TreeGridRowId {
+    TreeGridRowId::from_u128(number)
+}
+
+fn member(number: u128, name: &str) -> TreeGridRow {
+    TreeGridRow::new(id(number), [name, "Float = 12"])
+}
+
+fn mount(rows: Vec<TreeGridRow>) -> (UiRuntime, UiInputCollector) {
+    let mut grid = TreeGrid::new(vec![
+        TreeGridColumn::new("Name", 180.0),
+        TreeGridColumn::new("Value", 140.0),
+    ]);
+    grid.set_rows(rows).unwrap();
+    (
+        UiRuntime::new(UiScene::new(grid)),
+        UiInputCollector::default(),
+    )
+}
+
+fn grid(runtime: &UiRuntime) -> &TreeGrid {
+    runtime.scene().root().as_any().downcast_ref().unwrap()
+}
+
+fn change_grid(runtime: &mut UiRuntime, change: impl FnOnce(&mut TreeGrid)) {
+    let widget = runtime.scene().root().id();
+    runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(widget, |widget| {
+            change(widget.as_any_mut().downcast_mut().unwrap());
+        })
+        .unwrap();
+}
+
+fn update(runtime: &mut UiRuntime, input: &mut UiInputCollector) -> UiFrame {
+    runtime.update_with_input(VIEWPORT, &input.next_frame_with_delta(None, 0.0))
+}
+
+fn center(rect: Rect) -> Vec2 {
+    (rect.min + rect.max) * 0.5
+}
+
+fn click(runtime: &mut UiRuntime, input: &mut UiInputCollector, position: Vec2) -> UiFrame {
+    input.pointer_moved(position);
+    input.primary_pressed();
+    input.primary_released();
+    update(runtime, input)
+}
+
+fn key(runtime: &mut UiRuntime, input: &mut UiInputCollector, key: UiInputKey) -> UiFrame {
+    input.key_input(key.clone(), true, false);
+    input.key_input(key, false, false);
+    update(runtime, input)
+}
+
+fn action_rows(frame: &UiFrame, kind: UiActionKind) -> Vec<TreeGridRowId> {
+    frame
+        .actions
+        .iter()
+        .filter(|action| action.kind == kind)
+        .map(|action| match &action.value {
+            UiActionValue::Item { id, .. } => *id,
+            value => panic!("expected stable row identity, got {value:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn hundred_thousand_rows_paint_only_viewport_work_across_wheel_scroll() {
+    const ROWS: u128 = 100_000;
+    let (mut runtime, mut input) = mount(
+        std::iter::once(member(1, "Members").with_expanded(true))
+            .chain((2..=ROWS).map(|number| member(number, "Sample").with_parent(id(1))))
+            .collect(),
+    );
+    update(&mut runtime, &mut input);
+    let tree = grid(&runtime);
+    let revision = tree.visible_index_revision();
+    let body = tree.body_bounds();
+    let row_height = tree.row_bounds(id(2)).unwrap().height();
+    let max_scroll = tree.max_scroll_offset();
+    let viewport_rows = (body.height() / row_height).ceil() as usize;
+    let mut previous_offset = 0.0;
+
+    for (label, expected_row, target_offset) in [
+        ("first", 1, 0.0),
+        ("middle", ROWS / 2, max_scroll * 0.5),
+        ("last", ROWS, max_scroll),
+    ] {
+        if target_offset > 0.0 {
+            input.pointer_moved(center(body));
+            input.scroll(Vec2::new(0.0, target_offset - previous_offset));
+            let frame = update(&mut runtime, &mut input);
+            assert!(frame.wheel_consumed, "{label}");
+            assert!(frame.mesh_changed, "{label}");
+            assert_eq!(frame.timings.layout_passes, 0, "{label}");
+        }
+        let tree = grid(&runtime);
+        let stats = tree.paint_stats();
+        eprintln!(
+            "{label}: visited={}, laid_out_cells={}, mounted_rows={}",
+            stats.visited_rows, stats.laid_out_cells, stats.mounted_rows
+        );
+        assert_eq!(tree.visible_row_count(), ROWS as usize, "{label}");
+        assert_eq!(tree.visible_index_revision(), revision, "{label}");
+        assert_eq!(tree.body_bounds(), body, "{label}");
+        assert_eq!(tree.scroll_offset(), target_offset, "{label}");
+        assert!(tree.row_bounds(id(expected_row)).is_some(), "{label}");
+        assert!(
+            (viewport_rows.saturating_sub(1)..=viewport_rows + 5).contains(&stats.visited_rows),
+            "{label}"
+        );
+        assert!(
+            (viewport_rows..=stats.visited_rows * 2).contains(&stats.laid_out_cells),
+            "{label}"
+        );
+        assert_eq!(stats.mounted_rows, 0, "{label}");
+        runtime.scene().root().visit_children(&mut |child| {
+            panic!("{label}: unexpected mounted child {}", child.type_name())
+        });
+        previous_offset = target_offset;
+    }
+    assert!(grid(&runtime).row_bounds(id(1)).is_none());
+}
+
+#[test]
+fn tree_navigation_and_collapse_restore_visible_focus_and_clamp_scroll() {
+    let (mut runtime, mut input) = mount(
+        std::iter::once(member(1, "Members"))
+            .chain((2..=35).map(|number| member(number, "Sample").with_parent(id(1))))
+            .collect(),
+    );
+    update(&mut runtime, &mut input);
+    let root = center(grid(&runtime).row_bounds(id(1)).unwrap());
+    let clicked = click(&mut runtime, &mut input, root);
+    assert_eq!(
+        action_rows(&clicked, UiActionKind::SelectionChanged),
+        [id(1)]
+    );
+    assert_eq!(grid(&runtime).focused_row(), Some(id(1)));
+
+    let opened = key(&mut runtime, &mut input, UiInputKey::ArrowRight);
+    assert_eq!(action_rows(&opened, UiActionKind::Expanded), [id(1)]);
+    assert_eq!(grid(&runtime).visible_row_count(), 35);
+    key(&mut runtime, &mut input, UiInputKey::ArrowDown);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(2)));
+    key(&mut runtime, &mut input, UiInputKey::ArrowLeft);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(1)));
+    let closed = key(&mut runtime, &mut input, UiInputKey::ArrowLeft);
+    assert_eq!(action_rows(&closed, UiActionKind::Collapsed), [id(1)]);
+    assert_eq!(grid(&runtime).visible_row_count(), 1);
+    key(&mut runtime, &mut input, UiInputKey::ArrowRight);
+    key(&mut runtime, &mut input, UiInputKey::ArrowRight);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(2)));
+    key(&mut runtime, &mut input, UiInputKey::End);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(35)));
+    assert!(grid(&runtime).row_bounds(id(35)).is_some());
+    assert!(grid(&runtime).scroll_offset() > 0.0);
+
+    change_grid(&mut runtime, |tree| {
+        assert!(tree.set_expanded(id(1), false))
+    });
+    update(&mut runtime, &mut input);
+    let tree = grid(&runtime);
+    assert_eq!(tree.visible_row_count(), 1);
+    assert_eq!(tree.focused_row(), Some(id(1)));
+    assert_eq!(tree.scroll_offset(), 0.0);
+    assert_eq!(tree.max_scroll_offset(), 0.0);
+    let activated = key(&mut runtime, &mut input, UiInputKey::Enter);
+    assert_eq!(action_rows(&activated, UiActionKind::Activated), [id(1)]);
+}
+
+#[test]
+fn pointer_hits_body_rows_without_selecting_the_fixed_header() {
+    let (mut runtime, mut input) = mount((1..=25).map(|number| member(number, "Sample")).collect());
+    update(&mut runtime, &mut input);
+    let first_row = grid(&runtime).row_bounds(id(1)).unwrap();
+    let header = Vec2::new(center(first_row).x, first_row.min.y - 1.0);
+    let first_click = click(&mut runtime, &mut input, center(first_row));
+    assert_eq!(
+        action_rows(&first_click, UiActionKind::SelectionChanged),
+        [id(1)]
+    );
+    assert_eq!(
+        runtime.scene().focused_widget(),
+        Some(runtime.scene().root().id())
+    );
+
+    input.scroll(Vec2::new(0.0, first_row.height()));
+    assert!(update(&mut runtime, &mut input).wheel_consumed);
+    let header_click = click(&mut runtime, &mut input, header);
+    assert!(action_rows(&header_click, UiActionKind::SelectionChanged).is_empty());
+    assert_eq!(grid(&runtime).selected(), Some(id(1)));
+    let second_click = click(&mut runtime, &mut input, center(first_row));
+    assert_eq!(
+        action_rows(&second_click, UiActionKind::SelectionChanged),
+        [id(2)]
+    );
+    assert_eq!(grid(&runtime).selected(), Some(id(2)));
+}
+
+#[test]
+fn focusing_with_pointer_selects_the_row_under_it_in_an_unfocused_scrolled_grid() {
+    let (mut runtime, mut input) = mount((1..=25).map(|number| member(number, "Sample")).collect());
+    update(&mut runtime, &mut input);
+    let first = grid(&runtime).row_bounds(id(1)).unwrap();
+    let point = Vec2::new(center(first).x, first.min.y + first.height() * 0.25);
+    let offset = first.height() * 0.75 + 1.0;
+    input.pointer_moved(point);
+    input.scroll(Vec2::new(0.0, offset));
+    assert!(update(&mut runtime, &mut input).wheel_consumed);
+    assert!(runtime.scene().focused_widget().is_none());
+    let second = grid(&runtime).row_bounds(id(2)).unwrap();
+    assert!(point.y > second.min.y && point.y < second.max.y);
+
+    let clicked = click(&mut runtime, &mut input, point);
+    assert_eq!(
+        action_rows(&clicked, UiActionKind::SelectionChanged),
+        [id(2)]
+    );
+    assert_eq!(grid(&runtime).scroll_offset(), offset);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(2)));
+}
+
+#[test]
+fn captured_pointer_release_in_the_same_row_outside_ancestor_clip_does_not_select_it() {
+    let mut child = TreeGrid::with_style(
+        vec![TreeGridColumn::new("Name", 180.0)],
+        TreeGridStyle {
+            header_height: 28.0,
+            row_height: 24.0,
+            ..TreeGridStyle::default()
+        },
+    );
+    child
+        .set_rows((1..=25).map(|number| member(number, "Sample")).collect())
+        .unwrap();
+    let mut scroll = ScrollView::with_content(Box::new(child));
+    scroll.set_padding(Vec2::splat(4.0));
+    scroll.set_allow_horizontal_scroll(false);
+    let mut runtime = UiRuntime::new(UiScene::new(scroll));
+    let mut input = UiInputCollector::default();
+    update(&mut runtime, &mut input);
+
+    let scroll = runtime
+        .scene()
+        .root()
+        .as_any()
+        .downcast_ref::<ScrollView>()
+        .unwrap();
+    let child = scroll.content().unwrap();
+    let child_id = child.id();
+    let grid = child.as_any().downcast_ref::<TreeGrid>().unwrap();
+    let clip = scroll.viewport_rect();
+    let row = grid.row_bounds(id(6)).unwrap();
+    let inside = Vec2::new(center(row).x, clip.max.y - 2.0);
+    let outside = Vec2::new(inside.x, clip.max.y + 2.0);
+    assert!(inside.y > row.min.y && outside.y < row.max.y);
+
+    input.pointer_moved(inside);
+    input.primary_pressed();
+    let pressed = update(&mut runtime, &mut input);
+    assert!(action_rows(&pressed, UiActionKind::SelectionChanged).is_empty());
+    input.pointer_moved(outside);
+    input.primary_released();
+    let released = update(&mut runtime, &mut input);
+    assert!(released.ui_events.iter().any(|record| {
+        record.widget == child_id
+            && record.phase == UiEventPhase::Target
+            && matches!(&record.event.kind, UiEventKind::Pointer(event) if event.kind == PointerEventKind::Up)
+    }));
+    assert!(action_rows(&released, UiActionKind::SelectionChanged).is_empty());
+    let clicked = click(&mut runtime, &mut input, inside);
+    assert_eq!(
+        action_rows(&clicked, UiActionKind::SelectionChanged),
+        [id(6)]
+    );
+}
+
+#[test]
+fn replacing_reordered_and_renamed_rows_preserves_selection_and_focus_by_id() {
+    let (mut runtime, mut input) = mount(vec![
+        member(1, "First"),
+        member(2, "Second"),
+        member(3, "Third"),
+    ]);
+    update(&mut runtime, &mut input);
+    let second_row = center(grid(&runtime).row_bounds(id(2)).unwrap());
+    click(&mut runtime, &mut input, second_row);
+
+    change_grid(&mut runtime, |tree| {
+        tree.set_rows(vec![
+            member(3, "Third"),
+            member(1, "First"),
+            member(2, "Renamed"),
+        ])
+        .unwrap();
+    });
+    update(&mut runtime, &mut input);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(2)));
+    assert_eq!(grid(&runtime).selected(), Some(id(2)));
+    assert_ne!(
+        center(grid(&runtime).row_bounds(id(2)).unwrap()),
+        second_row
+    );
+    let activated = key(&mut runtime, &mut input, UiInputKey::Enter);
+    assert_eq!(action_rows(&activated, UiActionKind::Activated), [id(2)]);
+}
+
+#[test]
+fn loading_children_keeps_the_lazy_branch_expanded() {
+    let (mut runtime, mut input) = mount(vec![member(1, "Members").with_children(true)]);
+    update(&mut runtime, &mut input);
+    let tree = grid(&runtime);
+    let row = tree.rows.get(id(1)).unwrap();
+    let bounds = tree.row_bounds(id(1)).unwrap();
+    let disclosure = center(tree.disclosure_bounds(row, bounds).unwrap());
+    let expanded = click(&mut runtime, &mut input, disclosure);
+    assert_eq!(action_rows(&expanded, UiActionKind::Expanded), [id(1)]);
+    assert!(action_rows(&expanded, UiActionKind::SelectionChanged).is_empty());
+    assert_eq!(grid(&runtime).visible_row_count(), 1);
+
+    change_grid(&mut runtime, |tree| {
+        tree.set_rows(vec![
+            member(1, "Members"),
+            member(2, "Loaded").with_parent(id(1)),
+        ])
+        .unwrap();
+    });
+    update(&mut runtime, &mut input);
+    assert_eq!(grid(&runtime).visible_row_count(), 2);
+    assert!(grid(&runtime).row_bounds(id(2)).is_some());
+    assert_eq!(grid(&runtime).focused_row(), Some(id(1)));
+    key(&mut runtime, &mut input, UiInputKey::ArrowRight);
+    assert_eq!(grid(&runtime).focused_row(), Some(id(2)));
+}
+
+#[test]
+fn invalid_replacement_preserves_the_current_tree_and_interaction_state() {
+    let (mut runtime, mut input) = mount(vec![member(1, "First"), member(2, "Second")]);
+    update(&mut runtime, &mut input);
+    let row = grid(&runtime).row_bounds(id(2)).unwrap();
+    click(&mut runtime, &mut input, center(row));
+    let revision = grid(&runtime).visible_index_revision();
+
+    let duplicate = vec![member(10, "Duplicate"), member(10, "Duplicate")];
+    let cycle = vec![
+        member(10, "Root"),
+        member(11, "Cycle A").with_parent(id(12)),
+        member(12, "Cycle B").with_parent(id(11)),
+    ];
+    for (invalid, expected) in [
+        (duplicate, TreeGridError::DuplicateId(id(10))),
+        (cycle, TreeGridError::ParentCycle(id(11))),
+    ] {
+        change_grid(&mut runtime, |tree| {
+            assert_eq!(tree.set_rows(invalid), Err(expected))
+        });
+        update(&mut runtime, &mut input);
+        let tree = grid(&runtime);
+        assert_eq!(tree.visible_index_revision(), revision);
+        assert_eq!(tree.visible_row_count(), 2);
+        assert_eq!(tree.focused_row(), Some(id(2)));
+        assert_eq!(tree.selected(), Some(id(2)));
+        assert_eq!(tree.row_bounds(id(2)), Some(row));
+    }
+}
+
+#[test]
+fn fractional_scroll_paints_body_glyphs_clipped_below_unchanged_header() {
+    let (mut runtime, mut input) = mount((1..=25).map(|number| member(number, "Sample")).collect());
+    let first = update(&mut runtime, &mut input);
+    let bounds = grid(&runtime).body_bounds();
+    let row = grid(&runtime).row_bounds(id(1)).unwrap();
+    let first_body_glyph = first
+        .mesh
+        .glyphs
+        .iter()
+        .find(|glyph| glyph.min.y >= row.min.y && glyph.max.y <= row.max.y)
+        .unwrap();
+    let offset = (first_body_glyph.min.y + first_body_glyph.max.y) * 0.5 - bounds.min.y;
+    input.pointer_moved(center(bounds));
+    input.scroll(Vec2::new(0.0, offset));
+    let scrolled = update(&mut runtime, &mut input);
+    let header_glyphs = |frame: &UiFrame| {
+        frame
+            .mesh
+            .glyphs
+            .iter()
+            .filter(|glyph| glyph.clip_min.y < bounds.min.y && glyph.max.y <= bounds.min.y)
+            .map(|glyph| (glyph.min, glyph.max, glyph.clip_min, glyph.clip_max))
+            .collect::<Vec<_>>()
+    };
+
+    let header = header_glyphs(&first);
+    assert!(!header.is_empty());
+    assert_eq!(header, header_glyphs(&scrolled));
+    let body_glyphs = scrolled
+        .mesh
+        .glyphs
+        .iter()
+        .filter(|glyph| glyph.max.y > bounds.min.y);
+    assert!(body_glyphs.clone().any(|glyph| glyph.min.y < bounds.min.y));
+    for glyph in body_glyphs {
+        assert!(glyph.clip_min.y >= bounds.min.y);
+        assert!(glyph.clip_max.y <= bounds.max.y);
+    }
+}
+
+#[test]
+fn ancestor_clip_bounds_row_visits_and_text_paint() {
+    let (mut runtime, mut input) = mount((1..=25).map(|number| member(number, "Sample")).collect());
+    update(&mut runtime, &mut input);
+    let tree = grid(&runtime);
+    let row = tree.row_bounds(id(4)).unwrap();
+    let ancestor = Rect::from_min_max(
+        Vec2::new(row.min.x + 12.0, row.min.y + 1.0),
+        Vec2::new(row.max.x - 12.0, row.max.y - 1.0),
+    );
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    renderer.push_clip(ancestor);
+    renderer.render_widget(runtime.scene().root());
+    let mesh = renderer.into_mesh();
+
+    assert_eq!(tree.paint_stats().visited_rows, 1);
+    assert!(!mesh.glyphs.is_empty());
+    for glyph in mesh.glyphs {
+        assert!(glyph.clip_min.x >= ancestor.min.x && glyph.clip_max.x <= ancestor.max.x);
+        assert!(glyph.clip_min.y >= ancestor.min.y && glyph.clip_max.y <= ancestor.max.y);
+    }
+}

@@ -155,6 +155,21 @@ impl Builder<'_> {
                 graph: g,
             })
             .ok_or_else(|| invalid("current graph missing"))?;
+        let record_count = self.edits.len()
+            + 1
+            + graph.node_count()
+            + graph.connection_count()
+            + graph.local_count()
+            + graph.comments().len()
+            + graph.groups_iter().len()
+            + graph.group_pins().len()
+            + graph.routes_iter().len();
+        if record_count > MAX_DECLARATION_EDITS {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "graph deletion exceeds the declaration record limit",
+            ));
+        }
         for (id, _) in graph.routes_iter() {
             self.remove(DeclKey::Route(g, id))?;
         }
@@ -183,6 +198,30 @@ impl Builder<'_> {
             self.remove(DeclKey::Local(g, l.id))?;
         }
         self.remove(DeclKey::Graph(g))
+    }
+
+    pub(super) fn remove_function(
+        &mut self,
+        function: &InterfaceDeclaration,
+        graph: GraphId,
+    ) -> Result<(), ProjectCommandError> {
+        let key = DeclKey::Interface(function.id);
+        let users = self
+            .working
+            .indexes()
+            .declaration_users
+            .as_ref()
+            .ok_or_else(|| invalid("current declaration users missing"))?;
+        if let Some(users) = users.refs(key)
+            && let Some(((caller_graph, caller_node), _)) =
+                users.iter().find(|((owner, _), _)| *owner != graph)
+        {
+            return Err(invalid(format!(
+                "函数仍被调用，图 {caller_graph} 中的节点 {caller_node} 引用了它"
+            )));
+        }
+        self.remove(key)?;
+        self.remove_graph(graph)
     }
 }
 fn local_target(

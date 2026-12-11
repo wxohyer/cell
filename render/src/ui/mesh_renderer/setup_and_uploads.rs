@@ -262,6 +262,7 @@ impl UiMeshRenderer {
                 _ => ResourceBudgetError::WrongDomain,
             })?,
             retained_layer: RetainedUiLayer::new(device, format),
+            post_process: UiPostProcessStack::new(),
             mesh_content_revision: 0,
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
@@ -461,6 +462,7 @@ impl UiMeshRenderer {
             }
         }
         self.retained_layer.pin_active_segments(pins)?;
+        self.post_process.pin_frame(pins)?;
         Ok(())
     }
 
@@ -820,7 +822,9 @@ impl UiMeshRenderer {
         if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return Err(ResourceBudgetError::WrongDomain);
         }
+        self.post_process.sync_from_mesh(&mesh.post_process);
         if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
+            self.post_process.clear_mesh_effects();
             self.draw_images.clear();
             self.vector_errors.clear();
             if let Some(vectors) = &mut self.vectors {

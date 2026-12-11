@@ -9,5 +9,7 @@ pub use paint::{
 };
 
 pub mod paint_image;
+pub mod post_process;
 pub mod svg;
 pub mod vector_cache;
+pub use post_process::{UiLiquifyBrush, UiLiquifyEffect, UiPostProcessEffect, UiPostProcessStack};

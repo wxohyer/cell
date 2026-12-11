@@ -79,6 +79,9 @@ mod widget_api;
 pub mod widgets;
 
 pub use cell_graphics::paint_image::ExternalImageId;
+pub use cell_graphics::post_process::{
+    UiLiquifyBrush, UiLiquifyEffect, UiPostProcessEffect, UiPostProcessStack,
+};
 /// 声明式 UI 的常用入口。
 pub use declarative::{
     AuthoringLeaf, BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage,

@@ -117,6 +117,47 @@ impl UiMeshRenderer {
         self.retained_layer.stats()
     }
 
+    /// 全局全屏后处理栈开关（默认开启；无活跃效果时零开销直出）。
+    pub fn set_post_process_enabled(&mut self, enabled: bool) {
+        self.post_process.set_enabled(enabled);
+    }
+
+    pub fn post_process_enabled(&self) -> bool {
+        self.post_process.enabled()
+    }
+
+    pub fn post_process_stats(&self) -> UiPostProcessStats {
+        self.post_process.stats()
+    }
+
+    /// 注册自定义全屏后处理 Pass（类 Unity URP `ScriptableRenderPass` 顺序串联）。
+    pub fn register_post_process_pass(&mut self, pass: Box<dyn UiPostProcessPass>) {
+        self.post_process.register_pass(pass);
+    }
+
+    /// 为本帧准备全屏后处理离屏 RT 与活跃 Pass 的 Uniform/BindGroup。
+    ///
+    /// 无活跃后处理效果时直接返回 `Ok(false)`，零分配、零额外 RenderPass。
+    pub fn prepare_post_process(
+        &mut self,
+        ctx: &RenderContext,
+        pins: &mut FramePins,
+        physical_size: (u32, u32),
+    ) -> Result<bool, ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if self.debug_mode != UiDebugMode::Normal {
+            return Ok(false);
+        }
+        let frame = UiPostProcessFrameInfo {
+            logical_size: self.logical_size,
+            physical_size,
+            target_format: self.target_format,
+        };
+        self.post_process.prepare(ctx, &self.scope, pins, frame)
+    }
+
     /// Prepare the whole-window retained UI layer for the upcoming swapchain pass.
     ///
     /// - Frame 0 after any UI change: draws directly (zero extra pass during resize/drag).
@@ -285,11 +326,17 @@ impl UiMeshRenderer {
         clear_color: Color,
         grid: Option<&UiGridRenderer>,
     ) {
+        let post_process_target = if self.debug_mode == UiDebugMode::Normal {
+            self.post_process.scene_target_view()
+        } else {
+            None
+        };
+        let ui_target_view = post_process_target.unwrap_or(view);
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("render.ui.pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view,
+                    view: ui_target_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -327,6 +374,9 @@ impl UiMeshRenderer {
                     }
                 }
             }
+        }
+        if post_process_target.is_some() {
+            self.post_process.encode_chain(encoder, view);
         }
     }
 

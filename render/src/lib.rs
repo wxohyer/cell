@@ -30,3 +30,7 @@ pub use input::{
 };
 pub use ui::grid::{UiGridRenderer, UiGridState, UiGridStyle};
 pub use ui::mesh_renderer::{UiDebugMode, UiMeshRenderer, UiRenderStats};
+pub use ui::post_process::{
+    FullscreenTarget, MAX_LIQUIFY_BRUSHES, UiLiquifyPass, UiPostProcessFrameInfo,
+    UiPostProcessPass, UiPostProcessStack, UiPostProcessStats,
+};

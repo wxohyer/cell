@@ -251,6 +251,8 @@ pub struct UiMesh {
     /// None denotes manually authored, unversioned sampling coordinates.
     pub font_mapping: Option<TextureMapping>,
     pub image_mapping: Option<TextureMapping>,
+    /// 本帧激活的全屏后处理效果栈（为空时渲染后端零开销直出）。
+    pub post_process: crate::post_process::UiPostProcessStack,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -262,6 +264,7 @@ pub struct UiMeshCheckpoint {
     primitives: usize,
     draw_ranges: usize,
     last_draw_range: Option<UiDrawRange>,
+    post_process_effects: usize,
 }
 
 impl UiMesh {
@@ -288,6 +291,7 @@ impl UiMesh {
             primitives: self.primitives.len(),
             draw_ranges: self.draw_ranges.len(),
             last_draw_range: self.draw_ranges.last().copied(),
+            post_process_effects: self.post_process.effects.len(),
         }
     }
 
@@ -302,9 +306,13 @@ impl UiMesh {
         {
             *last = saved;
         }
+        self.post_process
+            .effects
+            .truncate(checkpoint.post_process_effects);
     }
 
     pub fn append(&mut self, mesh: &UiMesh) {
+        self.post_process.merge(&mesh.post_process);
         if mesh.is_empty() {
             return;
         }

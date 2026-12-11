@@ -422,7 +422,8 @@ impl BlueprintViews {
                         geometry.origin,
                         geometry.scale,
                         view.render_caches.gpu_presented.get().then(|| gpu.renderer()),
-                    )
+                    )?;
+                    Ok(())
                 })();
                 if result.is_err() {
                     // 目标或图集失败时，不能把旧节点留在网格目标内，影响下一帧 CPU 回退。

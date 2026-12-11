@@ -1,6 +1,7 @@
 //! UI 网格渲染器门面：定义 GPU 顶点/统一缓冲结构、管线创建与渲染器状态，并聚合初始化上传、图像表面与帧通道子模块。
 
 use super::external_image::{ExternalImageEncoding, ExternalImageRegistry, ExternalImageTarget};
+use super::post_process::{UiPostProcessFrameInfo, UiPostProcessPass, UiPostProcessStack, UiPostProcessStats};
 use super::resources::UiResourceScope;
 use super::retained_layer::{
     MAX_RETAINED_SEGMENTS, RetainedCompositeStep, RetainedSegmentPlan, RetainedUiKey,
@@ -554,6 +555,7 @@ pub struct UiMeshRenderer {
     external_images: ExternalImageRegistry,
     surface_targets: UiTargetPool,
     retained_layer: RetainedUiLayer,
+    post_process: UiPostProcessStack,
     mesh_content_revision: u64,
     vector_errors: Vec<String>,
     ui_shader: wgpu::ShaderModule,

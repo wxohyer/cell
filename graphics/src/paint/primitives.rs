@@ -484,6 +484,7 @@ impl UiMeshBuilder {
             draw_ranges: split_draw_ranges,
             font_mapping: self.mesh.font_mapping,
             image_mapping: self.mesh.image_mapping,
+            post_process: Default::default(),
         };
         self.mesh.compact_paint_images();
         result.compact_paint_images();
@@ -591,4 +592,17 @@ impl UiMeshBuilder {
         self.mesh.append(mesh);
     }
 
+    /// 追加全屏后处理效果到当前帧网格。
+    pub fn push_post_process_effect(&mut self, effect: crate::post_process::UiPostProcessEffect) {
+        self.mesh.post_process.push_effect(effect);
+    }
+
+    /// 追加单个屏幕空间 4 参液化笔刷到全局后处理栈。
+    pub fn push_liquify_brush(
+        &mut self,
+        brush: crate::post_process::UiLiquifyBrush,
+        max_warp: f32,
+    ) {
+        self.mesh.post_process.push_liquify_brush(brush, max_warp);
+    }
 }

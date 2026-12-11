@@ -11,9 +11,9 @@ use std::sync::{
 };
 
 #[derive(Clone)]
-pub(crate) struct UiResourceScope {
-    pub domain: Arc<DeviceResources>,
-    pub consumer: ConsumerLease,
+pub struct UiResourceScope {
+    pub(crate) domain: Arc<DeviceResources>,
+    pub(crate) consumer: ConsumerLease,
 }
 impl std::fmt::Debug for UiResourceScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

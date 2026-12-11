@@ -697,6 +697,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     "retained UI layer deferred to direct paint: {error}"
                 );
             }
+            if let Err(error) = self.renderer.prepare_post_process(
+                context,
+                &mut pins,
+                physical_size,
+            ) {
+                log::debug!(
+                    target: "cell_ui_surface",
+                    "UI post-process deferred to direct paint: {error}"
+                );
+            }
             let view = output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1042,6 +1052,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             log::debug!(
                 target: "cell_ui_surface",
                 "offscreen screenshot retained UI layer deferred to direct paint: {error}"
+            );
+        }
+        if let Err(error) = self.renderer.prepare_post_process(
+            context,
+            &mut pins,
+            physical_size,
+        ) {
+            log::debug!(
+                target: "cell_ui_surface",
+                "offscreen screenshot UI post-process deferred to direct paint: {error}"
             );
         }
         let Some(pending) = self.encode_screenshot_capture(req, &mut encoder, physical_size) else {

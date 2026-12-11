@@ -293,4 +293,14 @@ impl<'a> Renderer<'a> {
         self.builder
             .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
+
+    /// 向全局全屏后处理栈提交一个后处理效果（如液化、辉光等）。
+    pub fn push_post_process_effect(&mut self, effect: cell_graphics::UiPostProcessEffect) {
+        self.builder.push_post_process_effect(effect);
+    }
+
+    /// 向全局全屏液化后处理 Pass 提交单个屏幕逻辑坐标 4 参液化笔刷。
+    pub fn push_liquify_brush(&mut self, brush: cell_graphics::UiLiquifyBrush, max_warp: f32) {
+        self.builder.push_liquify_brush(brush, max_warp);
+    }
 }

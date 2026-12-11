@@ -521,6 +521,9 @@ impl EditorDocuments {
                     None
                 };
                 preview.interaction.configure_frame(owner, busy);
+                preview
+                    .interaction
+                    .configure_selection(&controller.scene_selected_entities());
                 preview.interaction.configure_readonly_curve_view(
                     current.filter(|_| !blocked && !controller.scene_write_access() && !busy),
                     controller.scene_selected_entity(),
@@ -571,14 +574,31 @@ impl EditorDocuments {
                 };
                 return Some(match result {
                     Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
-                        let outcome = controller.scene_confirm_viewport_transform(lease, value);
+                        let outcome = if let Some((multi_lease, transforms)) =
+                            preview.interaction.take_multi_transform_commit()
+                            && multi_lease == lease
+                        {
+                            controller.scene_confirm_viewport_transforms(lease, transforms)
+                        } else {
+                            controller.scene_confirm_viewport_transform(lease, value)
+                        };
                         if outcome.error_code.is_some() || !controller.has_pending_operation() {
                             preview.interaction.reject_submission();
                         }
                         outcome
                     }
                     Ok(_) => {
-                        if let Some((lease, component, kind)) =
+                        if let Some((lease, transforms)) =
+                            preview.interaction.take_multi_transform_commit()
+                            && preview.interaction.owner == Some(lease)
+                        {
+                            let outcome =
+                                controller.scene_confirm_viewport_transforms(lease, transforms);
+                            if outcome.error_code.is_some() || !controller.has_pending_operation() {
+                                preview.interaction.reject_submission();
+                            }
+                            outcome
+                        } else if let Some((lease, component, kind)) =
                             preview.interaction.take_parameter_commit()
                         {
                             if preview.interaction.owner != Some(lease) {

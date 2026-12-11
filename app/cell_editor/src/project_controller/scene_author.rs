@@ -362,6 +362,29 @@ impl ProjectController {
         )
     }
 
+    /// 原子批量更新多个选中实体的局部变换（单次历史记录）。
+    pub fn scene_set_transforms(
+        &mut self,
+        transforms: Vec<(SceneEntityId, cell_3d::document::SceneTransform)>,
+    ) -> ProjectControllerOutcome {
+        if transforms.is_empty() {
+            return outcome("没有可提交的实体变换");
+        }
+        for (_, transform) in &transforms {
+            if let Err(error) = transform.validate() {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    format!("变换无效：{error}"),
+                );
+            }
+        }
+        self.execute_scene_edit(
+            SceneEditRequest::SetTransforms { transforms },
+            "批量设置实体变换",
+            false,
+        )
+    }
+
     pub(crate) fn scene_confirm_viewport_transform(
         &mut self,
         lease: crate::scene_interaction::Lease,
@@ -380,6 +403,25 @@ impl ProjectController {
             );
         }
         self.scene_set_transform(transform)
+    }
+
+    pub(crate) fn scene_confirm_viewport_transforms(
+        &mut self,
+        lease: crate::scene_interaction::Lease,
+        transforms: Vec<(SceneEntityId, cell_3d::document::SceneTransform)>,
+    ) -> ProjectControllerOutcome {
+        let valid = self.scene_selected_entity() == Some(lease.entity)
+            && self.active_scene_asset() == Some(lease.asset)
+            && self.scene_snapshot().is_some_and(|snapshot| {
+                crate::scene_interaction::Lease::new(snapshot, lease.entity) == lease
+            });
+        if !valid || self.has_pending_author_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "变换开始时的对象或版本已变化，请重新操作",
+            );
+        }
+        self.scene_set_transforms(transforms)
     }
 
     #[cfg(test)]

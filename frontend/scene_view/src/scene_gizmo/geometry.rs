@@ -33,6 +33,7 @@ impl Geometry {
         if !length.is_finite() || length <= 1e-12 {
             return Err("视口尺度不可解".into());
         }
+        let local_basis = [basis[0], basis[1], basis[2]];
         Ok(Self {
             entity,
             original,
@@ -41,9 +42,12 @@ impl Geometry {
             projection,
             pivot,
             axes,
+            local_axes: axes,
             length,
             tool: Tool::Move,
-            basis: [basis[0], basis[1], basis[2]],
+            space: Space::Local,
+            basis: local_basis,
+            local_basis,
             forward: camera.forward,
             relative_draws: Arc::new(OnceLock::new()),
         })
@@ -52,6 +56,44 @@ impl Geometry {
     pub(crate) fn with_tool(mut self, tool: Tool) -> Self {
         self.tool = tool;
         self
+    }
+
+    pub(crate) fn with_space(mut self, space: Space) -> Self {
+        self.space = space;
+        self.apply_space();
+        self
+    }
+
+    /// 将 Gizmo 枢轴重定位到指定世界点（用于多选中位点枢轴），并按新深度重算 90px 尺度。
+    pub(crate) fn with_pivot_world(mut self, pivot_world: V3, camera: StaticCamera) -> Self {
+        let pivot = sub(pivot_world, camera.origin);
+        if finite(pivot) {
+            self.pivot = pivot;
+            if let Some((pixel, depth)) = self.projection.project(pivot)
+                && let Ok(step) = self
+                    .projection
+                    .unproject(Vec2::new(pixel.x, pixel.y + AXIS_PIXELS as f32), depth)
+            {
+                let length = norm(sub(step, pivot));
+                if length.is_finite() && length > 1e-12 {
+                    self.length = length;
+                }
+            }
+        }
+        self
+    }
+
+    fn apply_space(&mut self) {
+        match self.space {
+            Space::Local => {
+                self.axes = self.local_axes;
+                self.basis = self.local_basis;
+            }
+            Space::World => {
+                self.axes = WORLD_AXES;
+                self.basis = WORLD_AXES;
+            }
+        }
     }
 
     /// 局部参数手柄使用的完整作者仿射基底，包含带符号缩放。
@@ -74,9 +116,10 @@ impl Geometry {
             Affine3d::from_scale_rotation_translation([1.; 3], transform.rotation, [0.; 3]);
         let basis = (self.parent * rotation).columns();
         for (axis, vector) in basis[..3].iter().enumerate() {
-            result.basis[axis] = *vector;
-            result.axes[axis] = normalize(*vector).ok_or("草稿局部轴不可解")?;
+            result.local_basis[axis] = *vector;
+            result.local_axes[axis] = normalize(*vector).ok_or("草稿局部轴不可解")?;
         }
+        result.apply_space();
         if let Some((pixel, depth)) = self.projection.project(result.pivot) {
             let step = self
                 .projection
@@ -177,22 +220,41 @@ impl Geometry {
             Handle::Axis(axis) => {
                 let constraint = Constraint::Axis(self.axes[axis]);
                 let start = constraint.solve(ray, self.pivot)?;
-                DragOperation::Translate { constraint, start }
+                DragOperation::Translate {
+                    constraint,
+                    start,
+                    space: self.space,
+                }
             }
             Handle::Plane(a, b) => {
                 let constraint = Constraint::Plane(
                     normalize(cross(self.axes[a], self.axes[b])).ok_or("局部平面接近退化")?,
                 );
                 let start = constraint.solve(ray, self.pivot)?;
-                DragOperation::Translate { constraint, start }
+                DragOperation::Translate {
+                    constraint,
+                    start,
+                    space: self.space,
+                }
             }
             Handle::RotateAxis(axis) => {
                 let (a, b) = ring_axes(axis);
                 let normal =
                     normalize(cross(self.basis[a], self.basis[b])).ok_or("旋转平面接近退化")?;
-                let inverse_rotation = rotation_inverse(self.original.rotation)?;
-                let author_inverse = inverse_rotation * self.inverse_parent;
-                // 绘制、拾取和角度求解共用同一变换后的作者平面。
+                let (author_inverse, world_parent_axis) = match self.space {
+                    Space::Local => {
+                        let inverse_rotation = rotation_inverse(self.original.rotation)?;
+                        (inverse_rotation * self.inverse_parent, None)
+                    }
+                    Space::World => {
+                        let parent_axis = normalize(
+                            self.inverse_parent.transform_vector(WORLD_AXES[axis]),
+                        )
+                        .ok_or("世界旋转轴在父空间中退化")?;
+                        (Affine3d::IDENTITY, Some(parent_axis))
+                    }
+                };
+                // 绘制、拾取和角度求解共用同一变换后的平面。
                 let minimum_radius = self.ring_radius(axis) * 0.04;
                 let initial = rotation_angle(
                     ray,
@@ -206,6 +268,7 @@ impl Geometry {
                     axis,
                     normal,
                     author_inverse,
+                    world_parent_axis,
                     initial,
                     previous: initial,
                     accumulated: 0.,
@@ -213,7 +276,8 @@ impl Geometry {
                 }
             }
             Handle::ScaleAxis(axis) => {
-                let direction = self.axes[axis];
+                // 缩放始终沿实体局部轴求解，避免在非剪切 TRS 模型中引入剪切歧义。
+                let direction = self.local_axes[axis];
                 let start = dot(
                     Constraint::Axis(direction).solve(ray, self.pivot)?,
                     direction,
@@ -227,6 +291,10 @@ impl Geometry {
             }
             Handle::ScaleUniform => DragOperation::ScaleUniform { start: point },
         };
+        let initial_world_rot_axis = match handle {
+            Handle::RotateAxis(axis) => self.axes[axis],
+            _ => [0., 0., 1.],
+        };
         Ok(TransformDrag {
             projection: self.projection.clone(),
             pivot: self.pivot,
@@ -236,7 +304,10 @@ impl Geometry {
             handle,
             value: self.original,
             local_translation_delta: [0.; 3],
+            last_world_translation_delta: [0.; 3],
             accumulated_degrees: 0.,
+            last_rotation_rad: 0.,
+            last_rotation_world_axis: initial_world_rot_axis,
             scale_factor: 1.,
         })
     }
@@ -489,7 +560,10 @@ impl Geometry {
             1.
         };
         self.projection
-            .project(add(self.pivot, mul(self.axes[axis], self.length * factor)))
+            .project(add(
+                self.pivot,
+                mul(self.local_axes[axis], self.length * factor),
+            ))
             .map(|v| v.0)
     }
     pub(super) fn ring_point(&self, axis: usize, angle: f64) -> V3 {

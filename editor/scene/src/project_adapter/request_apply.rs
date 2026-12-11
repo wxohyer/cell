@@ -471,6 +471,32 @@ pub(super) fn apply_request(
                 .set_transform(entity, transform)
                 .map_err(adapter_error)?;
         }
+        "scene.transforms_set" => {
+            let payload = argument_text(request, "scene.transforms")?;
+            if payload.len() > 2 * 1024 * 1024 {
+                return Err(invalid("scene.transforms exceeds 2 MiB budget"));
+            }
+            let entries: Vec<(SceneEntityId, SceneTransform)> =
+                serde_json::from_str(payload).map_err(adapter_error)?;
+            if entries.is_empty() || entries.len() > 8192 {
+                return Err(invalid("scene.transforms requires between 1 and 8192 entries"));
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for &(entity, transform) in &entries {
+                if !seen.insert(entity) {
+                    return Err(invalid("duplicate entity in scene.transforms"));
+                }
+                if !scene.entities.contains_key(&entity) {
+                    return Err(invalid("Scene entity does not exist"));
+                }
+                transform.validate().map_err(adapter_error)?;
+            }
+            for (entity, transform) in entries {
+                scene
+                    .set_transform(entity, transform)
+                    .map_err(adapter_error)?;
+            }
+        }
         "scene.component_add" => {
             let entity = target_entity(&request.target)?;
             let kind = component_from_request(request)?;

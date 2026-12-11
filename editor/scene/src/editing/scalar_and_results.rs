@@ -99,6 +99,62 @@ pub fn plan_scene_scalar_edit<G: IdGenerator>(
                 transform_arguments(*transform),
             )
         }
+        SceneEditRequest::SetTransforms { transforms } => {
+            if transforms.is_empty() || transforms.len() > 8192 {
+                return Err(error(
+                    Code::InvalidRequest,
+                    "batch transform requires between 1 and 8192 entities",
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            let mut changed = Vec::with_capacity(transforms.len());
+            for (entity, transform) in transforms {
+                if !seen.insert(*entity) {
+                    return Err(error(
+                        Code::InvalidRequest,
+                        "duplicate entity in batch transform",
+                    ));
+                }
+                require_entity(scene, *entity)?;
+                transform
+                    .validate()
+                    .map_err(|failure| error(Code::InvalidRequest, failure.to_string()))?;
+                let current = scene
+                    .transform(*entity)
+                    .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+                if current != transform {
+                    changed.push((*entity, *transform));
+                }
+            }
+            if changed.is_empty() {
+                return Ok(None);
+            }
+            if changed.len() == 1 {
+                let (entity, transform) = changed[0];
+                (
+                    entity_ref(asset, entity),
+                    "scene.transform_set",
+                    transform_arguments(transform),
+                )
+            } else {
+                let payload = serde_json::to_string(&changed)
+                    .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+                if payload.len() > 2 * 1024 * 1024 {
+                    return Err(error(
+                        Code::InvalidRequest,
+                        "batch transform payload exceeds 2 MiB budget",
+                    ));
+                }
+                (
+                    scene_root_ref(asset),
+                    "scene.transforms_set",
+                    BTreeMap::from([(
+                        semantic_name("scene.transforms"),
+                        SemanticValue::Text(payload),
+                    )]),
+                )
+            }
+        }
         _ => return Err(error(Code::Unsupported, "not a scalar Scene edit")),
     };
     Ok(Some(ProjectCommand::ApplySemanticAction {
@@ -212,5 +268,102 @@ pub fn created_scene_entities_from_changes(
         }
     }
     roots
+}
+
+#[cfg(test)]
+mod batch_transform_tests {
+    use super::*;
+    use cell_id::SequenceIdGenerator;
+
+    #[test]
+    fn plan_set_transforms_handles_noop_single_downgrade_batch_and_duplicates() {
+        let mut ids = SequenceIdGenerator::new(1);
+        let asset: AssetId = ids.generate();
+        let mut scene = SceneDocument::new("BatchTransform");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        let b = scene.create_entity(&mut ids, None, "B").unwrap();
+        let orig_a = *scene.transform(a).unwrap();
+        let orig_b = *scene.transform(b).unwrap();
+
+        // 1. 全未变化 -> Ok(None)
+        let noop = plan_scene_scalar_edit(
+            asset,
+            &scene,
+            1,
+            &SceneEditRequest::SetTransforms {
+                transforms: vec![(a, orig_a), (b, orig_b)],
+            },
+            &mut ids,
+        )
+        .unwrap();
+        assert!(noop.is_none());
+
+        // 2. 仅一个实体变化 -> 降级为 scene.transform_set
+        let moved_a = SceneTransform {
+            translation: [1.0, 2.0, 3.0],
+            ..orig_a
+        };
+        let single = plan_scene_scalar_edit(
+            asset,
+            &scene,
+            1,
+            &SceneEditRequest::SetTransforms {
+                transforms: vec![(a, moved_a), (b, orig_b)],
+            },
+            &mut ids,
+        )
+        .unwrap()
+        .unwrap();
+        match single {
+            ProjectCommand::ApplySemanticAction { request, .. } => {
+                assert_eq!(request.operation.as_str(), "scene.transform_set");
+            }
+            _ => panic!("expected ApplySemanticAction"),
+        }
+
+        // 3. 多个实体变化 -> 生成 scene.transforms_set，且可原子应用到文档
+        let moved_b = SceneTransform {
+            translation: [-4.0, 5.0, -6.0],
+            ..orig_b
+        };
+        let batch = plan_scene_scalar_edit(
+            asset,
+            &scene,
+            1,
+            &SceneEditRequest::SetTransforms {
+                transforms: vec![(a, moved_a), (b, moved_b)],
+            },
+            &mut ids,
+        )
+        .unwrap()
+        .unwrap();
+        match batch {
+            ProjectCommand::ApplySemanticAction { request, .. } => {
+                assert_eq!(request.operation.as_str(), "scene.transforms_set");
+                let body = serde_json::to_vec(&scene).unwrap();
+                let adapter = crate::SceneProjectAdapter;
+                let applied = cell_project::ProjectDomainAdapter::apply_action(
+                    &adapter, asset, &body, 1, &request,
+                )
+                .unwrap();
+                let updated: SceneDocument = serde_json::from_slice(&applied.bytes).unwrap();
+                assert_eq!(*updated.transform(a).unwrap(), moved_a);
+                assert_eq!(*updated.transform(b).unwrap(), moved_b);
+            }
+            _ => panic!("expected ApplySemanticAction"),
+        }
+
+        // 4. 重复实体 ID 应被拒绝
+        let dup = plan_scene_scalar_edit(
+            asset,
+            &scene,
+            1,
+            &SceneEditRequest::SetTransforms {
+                transforms: vec![(a, moved_a), (a, moved_a)],
+            },
+            &mut ids,
+        );
+        assert!(dup.is_err());
+    }
 }
 

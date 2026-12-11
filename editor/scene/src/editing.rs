@@ -253,6 +253,10 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         transform: SceneTransform,
     },
+    /// Commit local TRS for multiple entities atomically in a single history step.
+    SetTransforms {
+        transforms: Vec<(SceneEntityId, SceneTransform)>,
+    },
     InstantiatePrefab {
         parent: Option<SceneEntityId>,
         prefab: AssetId,

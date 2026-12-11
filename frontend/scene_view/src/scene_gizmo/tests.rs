@@ -1064,3 +1064,282 @@ fn large_origin_rotation_scale_preserve_tiny_author_prefab_and_model_offsets() {
         }
     }
 }
+
+#[test]
+fn world_space_translate_and_rotate_use_world_axes_on_rotated_entity() {
+    let h = std::f64::consts::FRAC_PI_4; // 90 deg around Z
+    let original = SceneTransform {
+        rotation: [0., 0., h.sin(), h.cos()],
+        ..Default::default()
+    };
+    let (snapshot, entity) = fixture(SceneTransform::default(), original);
+    let size = Vec2::new(800., 600.);
+
+    // 1. 世界坐标系平移：实体绕 Z 旋转 90° 后，拖动 X 轴仍沿世界 +X 移动。
+    let move_geo = Geometry::new(&snapshot, entity, front_camera(size), size)
+        .unwrap()
+        .with_tool(Tool::Move)
+        .with_space(Space::World);
+    close(move_geo.axes[0], [1., 0., 0.]);
+    let start = move_geo.projection.project(move_geo.pivot).unwrap().0;
+    let end = move_geo
+        .projection
+        .project(add(move_geo.pivot, [0.6, 0., 0.]))
+        .unwrap()
+        .0;
+    let mut move_drag = move_geo.begin(Handle::Axis(0), start).unwrap();
+    let moved = move_drag.update(end).unwrap();
+    close(moved.translation, [0.6, 0., 0.]);
+    assert!(move_drag.feedback().contains("+0.600"));
+    // 草稿更新后世界坐标系轴向不变。
+    let moved_geo = move_geo.with_transform(moved).unwrap();
+    close(moved_geo.axes[0], [1., 0., 0.]);
+
+    // 2. 世界坐标系旋转：绕世界 X 轴旋转 90°，应左乘 q_x * q_original 而非右乘。
+    let rot_geo = Geometry::new(
+        &snapshot,
+        entity,
+        OrbitCamera::default().camera(size).unwrap(),
+        size,
+    )
+    .unwrap()
+    .with_tool(Tool::Rotate)
+    .with_space(Space::World);
+    let r_start = ring_pixel(&rot_geo, 0, 20.);
+    let mut rot_drag = rot_geo.begin(Handle::RotateAxis(0), r_start).unwrap();
+    let mut rotated = original;
+    for deg in [50., 80., 110.] {
+        rotated = rot_drag.update(ring_pixel(&rot_geo, 0, deg)).unwrap();
+    }
+    let q_x_90 = [std::f64::consts::FRAC_1_SQRT_2, 0., 0., std::f64::consts::FRAC_1_SQRT_2];
+    quaternion_close(rotated.rotation, quaternion_product(q_x_90, original.rotation));
+}
+
+#[test]
+fn incremental_snap_quantizes_translate_rotate_and_scale_drags() {
+    let (snapshot, entity) = fixture(SceneTransform::default(), SceneTransform::default());
+    let size = Vec2::new(800., 600.);
+    let snap = SnapConfig {
+        enabled: true,
+        translate_step: 0.25,
+        rotate_step_deg: 15.0,
+        scale_step: 0.25,
+    };
+
+    // 平移吸附：0.38 -> 0.50，0.11 -> 0.00
+    let move_geo = Geometry::new(&snapshot, entity, front_camera(size), size)
+        .unwrap()
+        .with_tool(Tool::Move)
+        .with_space(Space::World);
+    let start = move_geo.projection.project(move_geo.pivot).unwrap().0;
+    let target = move_geo
+        .projection
+        .project(add(move_geo.pivot, [0.38, 0.11, 0.]))
+        .unwrap()
+        .0;
+    let mut drag = move_geo.begin(Handle::Plane(0, 1), start).unwrap();
+    let snapped_move = drag.update_with_snap(target, snap).unwrap();
+    close(snapped_move.translation, [0.5, 0., 0.]);
+
+    // 旋转吸附：23° -> 30°（步长 15°）
+    let rot_geo = Geometry::new(&snapshot, entity, front_camera(size), size)
+        .unwrap()
+        .with_tool(Tool::Rotate);
+    let r0 = ring_pixel(&rot_geo, 2, 0.);
+    let mut r_drag = rot_geo.begin(Handle::RotateAxis(2), r0).unwrap();
+    let snapped_rot = r_drag
+        .update_with_snap(ring_pixel(&rot_geo, 2, 23.), snap)
+        .unwrap();
+    let half_30 = 15.0_f64.to_radians();
+    quaternion_close(snapped_rot.rotation, [0., 0., half_30.sin(), half_30.cos()]);
+    assert!(r_drag.feedback().contains("+30.0°"));
+
+    // 缩放吸附：拖动到约 1.62 倍 -> 量化到 1.50（步长 0.25）
+    let scale_geo = Geometry::new(&snapshot, entity, front_camera(size), size)
+        .unwrap()
+        .with_tool(Tool::Scale);
+    let s_point = |factor| {
+        scale_geo
+            .projection
+            .project(add(
+                scale_geo.pivot,
+                mul(scale_geo.local_axes[0], scale_geo.length * factor),
+            ))
+            .unwrap()
+            .0
+    };
+    let mut s_drag = scale_geo.begin(Handle::ScaleAxis(0), s_point(0.25)).unwrap();
+    // exponent = 0.7 * ln(2) => 2^0.7 ≈ 1.6245 -> snaps to 1.50 (with step 0.25)
+    let snapped_scale = s_drag.update_with_snap(s_point(0.95), snap).unwrap();
+    assert!((snapped_scale.scale[0] - 1.5).abs() < 1e-6);
+}
+
+#[test]
+fn multi_selection_roots_deduplicates_and_drops_selected_descendants() {
+    let mut ids = SequenceIdGenerator::new(1);
+    let mut scene = SceneDocument::new("MultiRoots");
+    let a = scene.create_entity(&mut ids, None, "A").unwrap();
+    let a_child = scene.create_entity(&mut ids, Some(a), "A_Child").unwrap();
+    let a_grand = scene
+        .create_entity(&mut ids, Some(a_child), "A_Grand")
+        .unwrap();
+    let b = scene.create_entity(&mut ids, None, "B").unwrap();
+
+    let roots = multi::selection_roots(&scene, &[a, a_child, a_grand, b, a]);
+    assert_eq!(roots, vec![a, b]);
+}
+
+#[test]
+fn multi_transform_translate_rotate_and_scale_respect_pivot_modes() {
+    let mut ids = SequenceIdGenerator::new(1);
+    let mut scene = SceneDocument::new("MultiTransform");
+    let a = scene.create_entity(&mut ids, None, "A").unwrap();
+    let b = scene.create_entity(&mut ids, None, "B").unwrap();
+    scene
+        .set_transform(
+            a,
+            SceneTransform {
+                translation: [-1., 0., 0.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    scene
+        .set_transform(
+            b,
+            SceneTransform {
+                translation: [1., 0., 0.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut projection = SceneProjection::default();
+    for id in [a, b] {
+        projection.entities.push(ProjectedEntity {
+            id: ProjectedEntityId::Author(id),
+            parent: None,
+            name: String::new(),
+            world: ancestor_world(&scene, Some(id)).unwrap(),
+            active: true,
+        });
+    }
+    let snapshot = SceneResourceSnapshot {
+        provenance: None,
+        project_revision: cell_project::ProjectRevision::INITIAL,
+        author_revision: 0,
+        author_dirty: false,
+        stats: Default::default(),
+        runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+            residency_generation: 0,
+            readiness: Default::default(),
+            effects: Default::default(),
+            effect_models: Default::default(),
+            project: ids.generate(),
+            scene_asset: ids.generate(),
+            scene,
+            resources: Default::default(),
+            materials: Default::default(),
+            textures: Default::default(),
+            animations: Default::default(),
+            gaussians: Default::default(),
+            audios: Default::default(),
+            blocks: Default::default(),
+            current_versions: Default::default(),
+            projection,
+            demand: cell_3d::display::ResourceDemand::FULL,
+            prepared: Default::default(),
+            root_kind: editor_resources::scene::SceneRootKind::Scene,
+            source_identity: None,
+            effect_version_aliases: Default::default(),
+        }),
+    };
+    let size = Vec2::new(800., 600.);
+    let camera = front_camera(size);
+
+    // 1. 中位点平移：A(-1,0,0) 与 B(1,0,0) 的中位点为 (0,0,0)，同步沿 +X 平移 0.5
+    let ctx_median =
+        MultiTransformContext::new(&snapshot, &[a, b], a, PivotMode::Median, camera, size)
+            .unwrap()
+            .unwrap();
+    close(ctx_median.pivot_world(), [0., 0., 0.]);
+    let move_geo = Geometry::new(&snapshot, a, camera, size)
+        .unwrap()
+        .with_tool(Tool::Move)
+        .with_space(Space::World)
+        .with_pivot_world(ctx_median.pivot_world(), camera);
+    let m_start = move_geo.projection.project(move_geo.pivot).unwrap().0;
+    let m_end = move_geo
+        .projection
+        .project(add(move_geo.pivot, [0.5, 0., 0.]))
+        .unwrap()
+        .0;
+    let mut m_drag = move_geo.begin(Handle::Axis(0), m_start).unwrap();
+    m_drag.update(m_end).unwrap();
+    let moved = ctx_median.solve(&m_drag).unwrap();
+    close(moved[0].1.translation, [-0.5, 0., 0.]);
+    close(moved[1].1.translation, [1.5, 0., 0.]);
+
+    // 2. 中位点绕 Z 旋转 90°：A(-1,0,0) -> (0,-1,0)，B(1,0,0) -> (0,1,0)
+    let rot_geo = Geometry::new(&snapshot, a, camera, size)
+        .unwrap()
+        .with_tool(Tool::Rotate)
+        .with_space(Space::World)
+        .with_pivot_world(ctx_median.pivot_world(), camera);
+    let r0 = ring_pixel(&rot_geo, 2, 0.);
+    let mut r_drag = rot_geo.begin(Handle::RotateAxis(2), r0).unwrap();
+    for deg in [30., 60., 90.] {
+        r_drag.update(ring_pixel(&rot_geo, 2, deg)).unwrap();
+    }
+    let rotated_median = ctx_median.solve(&r_drag).unwrap();
+    close(rotated_median[0].1.translation, [0., -1., 0.]);
+    close(rotated_median[1].1.translation, [0., 1., 0.]);
+    let q_z_90 = [0., 0., std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2];
+    quaternion_close(rotated_median[0].1.rotation, q_z_90);
+    quaternion_close(rotated_median[1].1.rotation, q_z_90);
+
+    // 3. 各自原点绕 Z 旋转 90°：位置保持不变，朝向各自旋转 90°
+    let ctx_indiv = MultiTransformContext::new(
+        &snapshot,
+        &[a, b],
+        a,
+        PivotMode::IndividualOrigins,
+        camera,
+        size,
+    )
+    .unwrap()
+    .unwrap();
+    let rotated_indiv = ctx_indiv.solve(&r_drag).unwrap();
+    close(rotated_indiv[0].1.translation, [-1., 0., 0.]);
+    close(rotated_indiv[1].1.translation, [1., 0., 0.]);
+    quaternion_close(rotated_indiv[0].1.rotation, q_z_90);
+    quaternion_close(rotated_indiv[1].1.rotation, q_z_90);
+
+    // 4. 缩放对比：中位点缩放 2x 会把 A/B 推开到 (-2,0,0)/(2,0,0)，各自原点保持位置不变
+    let scale_geo = Geometry::new(&snapshot, a, camera, size)
+        .unwrap()
+        .with_tool(Tool::Scale)
+        .with_pivot_world(ctx_median.pivot_world(), camera);
+    let s_point = |factor| {
+        scale_geo
+            .projection
+            .project(add(
+                scale_geo.pivot,
+                mul(scale_geo.local_axes[0], scale_geo.length * factor),
+            ))
+            .unwrap()
+            .0
+    };
+    let mut s_drag = scale_geo.begin(Handle::ScaleAxis(0), s_point(0.25)).unwrap();
+    s_drag.update(s_point(1.25)).unwrap();
+    let scaled_median = ctx_median.solve(&s_drag).unwrap();
+    close(scaled_median[0].1.translation, [-2., 0., 0.]);
+    close(scaled_median[1].1.translation, [2., 0., 0.]);
+    assert!((scaled_median[0].1.scale[0] - 2.).abs() < 1e-6);
+    assert!((scaled_median[1].1.scale[0] - 2.).abs() < 1e-6);
+
+    let scaled_indiv = ctx_indiv.solve(&s_drag).unwrap();
+    close(scaled_indiv[0].1.translation, [-1., 0., 0.]);
+    close(scaled_indiv[1].1.translation, [1., 0., 0.]);
+    assert!((scaled_indiv[0].1.scale[0] - 2.).abs() < 1e-6);
+    assert!((scaled_indiv[1].1.scale[0] - 2.).abs() < 1e-6);
+}

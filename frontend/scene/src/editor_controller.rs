@@ -4,93 +4,10 @@
 //! App 组合根只负责连接 ProjectSession 与平台事件。
 
 use crate::scene_gizmo::Tool;
+pub use crate::scene_gizmo::{PivotMode, SnapConfig as SnapSettings, Space as TransformSpace};
 use crate::selection::{SceneSelection, SelectionMode};
 use cell_3d::document::SceneEntityId;
 use eui_components::ImageViewportAction;
-
-/// Gizmo 与变换操作的坐标系。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TransformSpace {
-    #[default]
-    Local,
-    World,
-}
-
-impl TransformSpace {
-    pub fn toggled(self) -> Self {
-        match self {
-            Self::Local => Self::World,
-            Self::World => Self::Local,
-        }
-    }
-}
-
-/// 多对象变换时的枢轴参考点。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PivotMode {
-    /// 选中对象的包围盒/位置中位点。
-    #[default]
-    Median,
-    /// 当前主选中对象（active）的原点。
-    Active,
-    /// 每个对象各自绕自身原点变换。
-    IndividualOrigins,
-}
-
-/// 增量吸附配置（视图会话状态，不进入持久化文档）。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SnapSettings {
-    pub enabled: bool,
-    pub translate_step: f64,
-    pub rotate_step_deg: f64,
-    pub scale_step: f64,
-}
-
-impl Default for SnapSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            translate_step: 0.25,
-            rotate_step_deg: 15.0,
-            scale_step: 0.1,
-        }
-    }
-}
-
-impl SnapSettings {
-    /// 按给定步长量化标量；未启用或步长非正有限值时原样返回。
-    pub fn snap_value(value: f64, step: f64, active: bool) -> f64 {
-        if !active || !step.is_finite() || step <= 0.0 || !value.is_finite() {
-            return value;
-        }
-        (value / step).round() * step
-    }
-
-    pub fn snap_translation(&self, delta: [f64; 3], override_active: Option<bool>) -> [f64; 3] {
-        let active = override_active.unwrap_or(self.enabled);
-        [
-            Self::snap_value(delta[0], self.translate_step, active),
-            Self::snap_value(delta[1], self.translate_step, active),
-            Self::snap_value(delta[2], self.translate_step, active),
-        ]
-    }
-
-    pub fn snap_rotation_radians(&self, radians: f64, override_active: Option<bool>) -> f64 {
-        let active = override_active.unwrap_or(self.enabled);
-        let step_rad = self.rotate_step_deg.to_radians();
-        Self::snap_value(radians, step_rad, active)
-    }
-
-    pub fn snap_scale_factor(&self, factor: f64, override_active: Option<bool>) -> f64 {
-        let active = override_active.unwrap_or(self.enabled);
-        let snapped = Self::snap_value(factor, self.scale_step, active);
-        if snapped.abs() < 1.0e-6 {
-            factor
-        } else {
-            snapped
-        }
-    }
-}
 
 /// 将视口交互意图映射为统一的选择模式。
 pub fn selection_mode_from_viewport_action(

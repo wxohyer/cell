@@ -607,6 +607,23 @@ impl EditorDocuments {
             true
         }
     }
+    pub(crate) fn active_scene_parameter_preview_target(
+        &self,
+    ) -> Option<(
+        cell_3d::document::SceneComponentId,
+        cell_3d::document::SceneComponentKind,
+    )> {
+        let record = self.active.as_ref().and_then(|key| self.records.get(key))?;
+        if record.spatial_logic_active() {
+            return None;
+        }
+        let Surface::Scene(view) = &record.surface else {
+            return None;
+        };
+        view.preview
+            .parameter_preview()
+            .map(|preview| (preview.component, preview.kind.clone()))
+    }
     #[cfg(test)]
     pub fn active_scene_parameter_preview(&self) -> Option<cell_3d::document::SceneComponentKind> {
         let record = self.active.as_ref().and_then(|key| self.records.get(key))?;

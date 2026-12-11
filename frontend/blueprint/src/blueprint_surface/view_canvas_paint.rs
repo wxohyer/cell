@@ -25,6 +25,14 @@ impl View {
             ids.insert(pending.node);
             ids.extend(pending.others.keys().copied());
         }
+        if let Some(pending) = state
+            .pending
+            .pending_field
+            .as_ref()
+            .filter(|p| matches!(p.lease.field, Field::Width | Field::Height))
+        {
+            ids.insert(pending.lease.node);
+        }
         if let Some(preview) = state
             .inspector
             .inspector_number_preview
@@ -351,6 +359,21 @@ impl View {
                 origin,
                 scale,
                 &preview.text,
+            );
+        } else if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
+            p.lease.node == node.id
+                && matches!(
+                    p.lease.field,
+                    Field::Value | Field::PrintText | Field::MathExpression
+                )
+        }) {
+            BlueprintPaint::draw_value_label(
+                renderer,
+                drawn,
+                position,
+                origin,
+                scale,
+                &pending.value,
             );
         }
         renderer

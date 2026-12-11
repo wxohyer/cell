@@ -949,6 +949,13 @@ impl CellEditor {
                 // Busy/conflict feedback instead of silently disappearing.
                 let (_, result) = self.dispatch_author_actions();
                 if let Some(result) = result {
+                    if !matches!(
+                        result,
+                        ui_editor_frontend::inspector::UiInspectorDispatchResult::Pending
+                    ) {
+                        self.author_views
+                            .clear_submitted_inspector_number_preview();
+                    }
                     self.inspector_host
                         .ui
                         .finish_dispatch(action.source, result);

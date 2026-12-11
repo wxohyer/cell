@@ -139,7 +139,12 @@ impl View {
 
     pub(super) fn node_size(&self, node: &BlueprintNode) -> Vec2 {
         let state = self.state.borrow();
-        let mut size = node.size;
+        let mut size = state
+            .pending
+            .pending_field
+            .as_ref()
+            .and_then(|pending| field_feedback::pending_size_override(node, pending))
+            .unwrap_or(node.size);
         if let Some(preview) = state
             .inspector
             .inspector_number_preview

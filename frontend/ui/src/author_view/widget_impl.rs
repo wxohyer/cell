@@ -170,8 +170,8 @@ impl Widget for AuthorView {
                     .or_else(|| {
                         s.inspector_number_preview
                             .as_ref()
-                            .filter(|(rev, _)| *rev == s.revision)
-                            .map(|(_, preview)| preview)
+                            .filter(|p| p.revision == s.revision)
+                            .map(|p| &p.preview)
                     })
                     .or(s.preview.as_ref());
                 if let Some(p) = displayed {
@@ -756,8 +756,8 @@ impl eui::WidgetSurface for AuthorView {
                     state
                         .inspector_number_preview
                         .as_ref()
-                        .filter(|(rev, _)| *rev == state.revision)
-                        .map(|(_, preview)| preview)
+                        .filter(|p| p.revision == state.revision)
+                        .map(|p| &p.preview)
                 })
                 .or(state.preview.as_ref());
             if let Some(preview) = displayed

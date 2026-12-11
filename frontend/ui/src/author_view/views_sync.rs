@@ -502,8 +502,21 @@ impl UiAuthorViews {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.busy = value;
             if value && !s.inspector.pending_canvas() {
-                s.inspector_number_preview = None;
+                if s.inspector_number_preview
+                    .as_ref()
+                    .is_some_and(|preview| !preview.submitted)
+                {
+                    s.inspector_number_preview = None;
+                    s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
+                }
                 s.set_inspector_draft(&[]);
+            } else if !value
+                && s.inspector_number_preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.submitted)
+            {
+                s.inspector_number_preview = None;
+                s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
             }
             s.epoch = s.epoch.wrapping_add(1);
         }

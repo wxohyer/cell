@@ -347,12 +347,12 @@ impl UiAuthorViews {
                 return false;
             };
             let revision = s.revision;
-            if let Some((rev, preview)) = s.inspector_number_preview.as_mut()
-                && *rev == revision
-                && preview.apply_layout_slots(&edits, viewport).is_ok()
+            if let Some(active) = s.inspector_number_preview.as_mut()
+                && active.revision == revision
+                && active.preview.apply_layout_slots(&edits, viewport).is_ok()
             {
+                active.submitted = false;
                 s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
-                s.epoch = s.epoch.wrapping_add(1);
                 return true;
             }
             let mut candidate = (*doc).clone();
@@ -376,9 +376,12 @@ impl UiAuthorViews {
             if preview.arrange(viewport).is_err() {
                 return false;
             }
-            s.inspector_number_preview = Some((s.revision, preview));
+            s.inspector_number_preview = Some(InspectorNumberPreview {
+                revision: s.revision,
+                preview,
+                submitted: false,
+            });
             s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
-            s.epoch = s.epoch.wrapping_add(1);
             return true;
         }
         let attr_key = if let Some(key) = field_key.strip_prefix("attribute.") {
@@ -402,6 +405,7 @@ impl UiAuthorViews {
             s.selected_nodes.clone()
         };
         let mut candidate = (*doc).clone();
+        let mut updated_nodes = Vec::with_capacity(targets.len());
         for target in targets {
             let Some(node) = doc.nodes.get(&target) else {
                 return false;
@@ -426,6 +430,27 @@ impl UiAuthorViews {
             if delta.apply(&mut candidate).is_err() {
                 return false;
             }
+            if let Some(updated) = candidate.nodes.get(&target) {
+                updated_nodes.push(updated.clone());
+            }
+        }
+        let revision = s.revision;
+        let State {
+            inspector_number_preview,
+            resources: AuthorResources { registry, .. },
+            chrome,
+            ..
+        } = &mut *s;
+        if let Some(active) = inspector_number_preview.as_mut()
+            && active.revision == revision
+            && active
+                .preview
+                .apply_attribute_preview(&updated_nodes, &attr_key, registry, viewport)
+                .is_ok()
+        {
+            active.submitted = false;
+            chrome.canvas_paint_epoch = chrome.canvas_paint_epoch.wrapping_add(1);
+            return true;
         }
         let Ok(mut preview) = LayoutPreview::build_with_shared_resources_and_theme(
             &candidate,
@@ -441,9 +466,12 @@ impl UiAuthorViews {
         if preview.arrange(viewport).is_err() {
             return false;
         }
-        s.inspector_number_preview = Some((s.revision, preview));
+        s.inspector_number_preview = Some(InspectorNumberPreview {
+            revision: s.revision,
+            preview,
+            submitted: false,
+        });
         s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
-        s.epoch = s.epoch.wrapping_add(1);
         true
     }
 
@@ -452,7 +480,18 @@ impl UiAuthorViews {
         let mut s = self.state.borrow_mut();
         if s.inspector_number_preview.take().is_some() {
             s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
-            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+
+    /// 清除已进入待提交状态的 Inspector 数值预览（如同步完成或同步拒绝时）。
+    pub fn clear_submitted_inspector_number_preview(&self) {
+        let mut s = self.state.borrow_mut();
+        if s.inspector_number_preview
+            .as_ref()
+            .is_some_and(|preview| preview.submitted)
+        {
+            s.inspector_number_preview = None;
+            s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
         }
     }
 
@@ -463,7 +502,6 @@ impl UiAuthorViews {
         value: &str,
     ) -> Result<bool, String> {
         let mut s = self.state.borrow_mut();
-        s.inspector_number_preview = None;
         if s.revision != lease.revision
             || s.selected != Some(lease.selected)
             || s.selected_nodes != lease.selected_nodes
@@ -473,10 +511,12 @@ impl UiAuthorViews {
             || s.busy
             || s.inspector_field(field_key, false).is_none()
         {
+            s.inspector_number_preview = None;
             return Ok(false);
         }
-        let action = match field_key {
+        let action: Result<Option<UiAuthorAction>, String> = match field_key {
             key if key.starts_with("plot.") => {
+                s.inspector_number_preview = None;
                 let action = plot_bindings::submit(&mut s, key, value)?;
                 s.inspector.structure();
                 if let Some(action) = action {
@@ -485,24 +525,26 @@ impl UiAuthorViews {
                 return Ok(true);
             }
             "anchor.preset_mode" => {
+                s.inspector_number_preview = None;
                 s.preset_keep_rect = !s.preset_keep_rect;
                 s.inspector
                     .record(UiInspectorChange::Fields(vec!["anchor.preset_mode".into()]));
                 s.epoch = s.epoch.wrapping_add(1);
                 return Ok(true);
             }
-            "widget.parent" => Some(reparent_command(&s, value)?),
+            "widget.parent" => reparent_command(&s, value).map(Some),
             "anchor.preset" | "slot.width_unit" | "slot.height_unit" => {
                 let label = match field_key {
                     "anchor.preset" => "锚点预设",
                     "slot.width_unit" => "宽度单位",
                     _ => "高度单位",
                 };
-                let edits = lower_layout_tool(&s, label, value, lease.geometry)?;
-                Some(UiAuthorAction::SetSlots {
-                    edits,
-                    revision: s.revision,
-                    generation: lease.geometry,
+                lower_layout_tool(&s, label, value, lease.geometry).map(|edits| {
+                    Some(UiAuthorAction::SetSlots {
+                        edits,
+                        revision: s.revision,
+                        generation: lease.geometry,
+                    })
                 })
             }
             "widget.name"
@@ -517,47 +559,79 @@ impl UiAuthorViews {
                     "container.cell_size" => "单元尺寸",
                     _ => "容器列数",
                 };
-                let (property, value) = property_edit(label, value)
-                    .ok_or_else(|| "字段格式无效；原值未变".to_owned())?;
-                Some(UiAuthorAction::SetProperty {
-                    node: lease.selected,
-                    revision: s.revision,
-                    property,
-                    value,
-                })
-            }
-            key if key.starts_with("attribute.") => Some(UiAuthorAction::SetProperties {
-                edits: attribute_edits(&s, key, Some(value))?,
-                revision: s.revision,
-            }),
-            key if let Some(slot_key) = key.strip_prefix("slot.") => {
-                let doc = s.document.as_ref().ok_or("未打开 UI 文档")?;
-                let edits = s
-                    .selected_nodes
-                    .iter()
-                    .map(|node| {
-                        let slot = doc.layout(*node)?;
-                        Some((
-                            *node,
-                            ui_editor::slot_inspector::parse_slot_field(*slot, slot_key, value)?,
-                        ))
+                property_edit(label, value)
+                    .ok_or_else(|| "字段格式无效；原值未变".to_owned())
+                    .map(|(property, value)| {
+                        Some(UiAuthorAction::SetProperty {
+                            node: lease.selected,
+                            revision: s.revision,
+                            property,
+                            value,
+                        })
                     })
-                    .collect::<Option<Vec<_>>>()
-                    .filter(|edits| !edits.is_empty())
-                    .ok_or_else(|| "字段格式或布局数值无效；所有选中项均保持原值".to_owned())?;
-                Some(UiAuthorAction::SetSlots {
-                    edits,
-                    revision: s.revision,
-                    generation: None,
+            }
+            key if key.starts_with("attribute.") => attribute_edits(&s, key, Some(value)).map(
+                |edits| {
+                    Some(UiAuthorAction::SetProperties {
+                        edits,
+                        revision: s.revision,
+                    })
+                },
+            ),
+            key if let Some(slot_key) = key.strip_prefix("slot.") => {
+                let doc = s.document.as_ref().ok_or_else(|| "未打开 UI 文档".to_owned());
+                doc.and_then(|doc| {
+                    s.selected_nodes
+                        .iter()
+                        .map(|node| {
+                            let slot = doc.layout(*node)?;
+                            Some((
+                                *node,
+                                ui_editor::slot_inspector::parse_slot_field(
+                                    *slot, slot_key, value,
+                                )?,
+                            ))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .filter(|edits| !edits.is_empty())
+                        .ok_or_else(|| "字段格式或布局数值无效；所有选中项均保持原值".to_owned())
+                        .map(|edits| {
+                            Some(UiAuthorAction::SetSlots {
+                                edits,
+                                revision: s.revision,
+                                generation: None,
+                            })
+                        })
                 })
             }
-            _ => return Ok(false),
+            _ => {
+                s.inspector_number_preview = None;
+                return Ok(false);
+            }
         };
-        if let Some(action) = action {
-            s.actions.push(action);
-            s.epoch = s.epoch.wrapping_add(1);
+        match action {
+            Ok(Some(action)) => {
+                let revision = s.revision;
+                if let Some(preview) = s.inspector_number_preview.as_mut() {
+                    if preview.revision == revision {
+                        preview.submitted = true;
+                    } else {
+                        s.inspector_number_preview = None;
+                    }
+                }
+                s.actions.push(action);
+                s.epoch = s.epoch.wrapping_add(1);
+                Ok(true)
+            }
+            Ok(None) => {
+                s.inspector_number_preview = None;
+                Ok(true)
+            }
+            Err(error) => {
+                s.inspector_number_preview = None;
+                Err(error)
+            }
         }
-        Ok(true)
     }
 
     pub fn reset_inspector_attribute(
@@ -805,5 +879,140 @@ impl UiAuthorViews {
         }
         false
     }
+}
 
+#[cfg(test)]
+mod number_preview_tests {
+    use super::*;
+    use ui_editor::layout_document::{StoredLength, UiLayoutNode};
+
+    fn setup_views() -> (UiAuthorViews, UiNodeId, UiInspectorLease) {
+        let views = UiAuthorViews::new();
+        let registry = ui_editor::layout_document::author_registry();
+        let mut doc = LayoutDocument::new("PreviewTest", UiLayoutNode::new("Canvas"));
+        let mut label = UiLayoutNode::new("Label");
+        label.name = "title".into();
+        label.text = "Hello".into();
+        let node = doc
+            .add_node(
+                doc.root,
+                0,
+                label,
+                StoredSlot::Canvas {
+                    x: 20.0,
+                    y: 30.0,
+                    width: StoredLength::Pixels(120.0),
+                    height: StoredLength::Pixels(40.0),
+                    z_index: 0,
+                },
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+        views.set_document(Some(Arc::new(doc)), 1);
+        views.set_selection(Some(node));
+        let lease = UiInspectorLease {
+            revision: 1,
+            selected: node,
+            selected_nodes: vec![node],
+            geometry: views.geometry_generation(),
+        };
+        (views, node, lease)
+    }
+
+    #[test]
+    fn number_preview_updates_canvas_only_and_survives_submit_busy_without_flash_back() {
+        let (views, _node, lease) = setup_views();
+        let epoch_before = views.state.borrow().epoch;
+        let canvas_epoch_before = views.state.borrow().chrome.canvas_paint_epoch;
+
+        assert!(views.preview_inspector_number_field(&lease, "slot.canvas.x", 88.0));
+        assert_eq!(views.state.borrow().epoch, epoch_before);
+        assert!(views.state.borrow().chrome.canvas_paint_epoch > canvas_epoch_before);
+        let first_gen = views
+            .state
+            .borrow()
+            .inspector_number_preview
+            .as_ref()
+            .unwrap()
+            .preview
+            .geometry()
+            .unwrap()
+            .generation;
+
+        // 第二次拖动原地更新，不重建预览树，也不触发外层面板刷新。
+        assert!(views.preview_inspector_number_field(&lease, "slot.canvas.x", 120.0));
+        assert_eq!(views.state.borrow().epoch, epoch_before);
+        let second_gen = views
+            .state
+            .borrow()
+            .inspector_number_preview
+            .as_ref()
+            .unwrap()
+            .preview
+            .geometry()
+            .unwrap()
+            .generation;
+        assert!(first_gen.same_instance(second_gen));
+
+        // 提交后标记为 submitted，busy(true) 期间保持预览避免回闪。
+        assert_eq!(
+            views.submit_inspector_field(lease.clone(), "slot.canvas.x", "120"),
+            Ok(true)
+        );
+        assert!(
+            views
+                .state
+                .borrow()
+                .inspector_number_preview
+                .as_ref()
+                .is_some_and(|p| p.submitted)
+        );
+        views.set_busy(true);
+        assert!(
+            views
+                .state
+                .borrow()
+                .inspector_number_preview
+                .as_ref()
+                .is_some_and(|p| p.submitted)
+        );
+
+        // 异步拒绝/结束且无新文档时，set_busy(false) 自动清理已提交预览。
+        views.set_busy(false);
+        assert!(views.state.borrow().inspector_number_preview.is_none());
+    }
+
+    #[test]
+    fn attribute_number_preview_updates_in_place_without_rebuilding_preview_tree() {
+        let (views, _node, lease) = setup_views();
+        let epoch_before = views.state.borrow().epoch;
+
+        assert!(views.preview_inspector_number_field(&lease, "attribute.font-size", 18.0));
+        assert_eq!(views.state.borrow().epoch, epoch_before);
+        let first_gen = views
+            .state
+            .borrow()
+            .inspector_number_preview
+            .as_ref()
+            .unwrap()
+            .preview
+            .geometry()
+            .unwrap()
+            .generation;
+
+        assert!(views.preview_inspector_number_field(&lease, "attribute.font-size", 24.0));
+        assert_eq!(views.state.borrow().epoch, epoch_before);
+        let second_gen = views
+            .state
+            .borrow()
+            .inspector_number_preview
+            .as_ref()
+            .unwrap()
+            .preview
+            .geometry()
+            .unwrap()
+            .generation;
+        assert!(first_gen.same_instance(second_gen));
+    }
 }

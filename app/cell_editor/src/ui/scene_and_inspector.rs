@@ -246,6 +246,11 @@ impl CellEditor {
             let (component, kind) = draft.inspector_preview();
             self.scene_ui
                 .sync_parametric_preview(&mut self.declarative, component, kind);
+        } else if let Some((component, kind)) =
+            self.editor_documents.active_scene_parameter_preview_target()
+        {
+            self.scene_ui
+                .sync_parametric_preview(&mut self.declarative, component, &kind);
         }
         self.refresh_author_ui();
         if opened_ui_logic {

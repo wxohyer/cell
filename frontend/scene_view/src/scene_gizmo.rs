@@ -21,6 +21,85 @@ pub enum Tool {
     Universal,
 }
 
+/// Gizmo 与变换操作的坐标系。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Space {
+    #[default]
+    Local,
+    World,
+}
+
+impl Space {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Local => Self::World,
+            Self::World => Self::Local,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => "局部",
+            Self::World => "世界",
+        }
+    }
+}
+
+/// 增量吸附配置（视图会话状态，不进入持久化文档）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SnapConfig {
+    pub enabled: bool,
+    pub translate_step: f64,
+    pub rotate_step_deg: f64,
+    pub scale_step: f64,
+}
+
+impl Default for SnapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            translate_step: 0.25,
+            rotate_step_deg: 15.0,
+            scale_step: 0.1,
+        }
+    }
+}
+
+impl SnapConfig {
+    /// 按给定步长量化标量；未启用或步长非正有限值时原样返回。
+    pub fn snap_value(value: f64, step: f64, active: bool) -> f64 {
+        if !active || !step.is_finite() || step <= 0.0 || !value.is_finite() {
+            return value;
+        }
+        (value / step).round() * step
+    }
+
+    pub fn snap_translation(&self, delta: [f64; 3], override_active: Option<bool>) -> [f64; 3] {
+        let active = override_active.unwrap_or(self.enabled);
+        [
+            Self::snap_value(delta[0], self.translate_step, active),
+            Self::snap_value(delta[1], self.translate_step, active),
+            Self::snap_value(delta[2], self.translate_step, active),
+        ]
+    }
+
+    pub fn snap_rotation_radians(&self, radians: f64, override_active: Option<bool>) -> f64 {
+        let active = override_active.unwrap_or(self.enabled);
+        let step_rad = self.rotate_step_deg.to_radians();
+        Self::snap_value(radians, step_rad, active)
+    }
+
+    pub fn snap_scale_factor(&self, factor: f64, override_active: Option<bool>) -> f64 {
+        let active = override_active.unwrap_or(self.enabled);
+        let snapped = Self::snap_value(factor, self.scale_step, active);
+        if snapped.abs() < 1.0e-6 {
+            factor
+        } else {
+            snapped
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handle {
     Axis(usize),
@@ -52,6 +131,7 @@ const HIT_PIXELS: f64 = 7.;
 const MIN_AXIS_SIN2: f64 = 0.005;
 const MIN_PLANE_COS: f64 = 0.07;
 const PLANES: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
+const WORLD_AXES: [V3; 3] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
 const RING_SEGMENTS: usize = 96;
 const MIN_SCALE_ABS: f64 = 1e-4;
 const MAX_SCALE_FACTOR: f64 = 1e6;
@@ -66,10 +146,13 @@ pub(crate) struct Geometry {
     projection: Projection,
     pivot: V3,
     axes: [V3; 3],
+    local_axes: [V3; 3],
     length: f64,
     tool: Tool,
-    /// 未归一化的父变换×局部旋转基底；旋转环保留父级仿射形状。
+    space: Space,
+    /// 当前坐标系下的旋转环基底；局部模式保留父级仿射形状，世界模式使用单位世界基底。
     basis: [V3; 3],
+    local_basis: [V3; 3],
     forward: V3,
     relative_draws: Arc<OnceLock<Result<BTreeMap<DrawIdentity, Affine3d>, String>>>,
 }

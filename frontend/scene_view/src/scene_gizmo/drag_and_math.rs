@@ -20,11 +20,13 @@ pub(super) enum DragOperation {
     Translate {
         constraint: Constraint,
         start: V3,
+        space: Space,
     },
     Rotate {
         axis: usize,
         normal: V3,
         author_inverse: Affine3d,
+        world_parent_axis: Option<V3>,
         initial: f64,
         previous: f64,
         accumulated: f64,
@@ -41,19 +43,97 @@ pub(super) enum DragOperation {
     },
 }
 impl TransformDrag {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn update(&mut self, point: Vec2) -> Result<SceneTransform, String> {
+        self.update_with_snap(point, SnapConfig::default())
+    }
+
+    pub(crate) fn update_with_snap(
+        &mut self,
+        point: Vec2,
+        snap: SnapConfig,
+    ) -> Result<SceneTransform, String> {
         if !finite_pixel(point) {
             return Err("指针坐标不是有限值".into());
         }
         let mut value = self.original;
         match &mut self.operation {
-            DragOperation::Translate { constraint, start } => {
+            DragOperation::Translate {
+                constraint,
+                start,
+                space,
+            } => {
                 let current = constraint.solve(self.projection.ray(point)?, self.pivot)?;
-                let delta = self.inverse_parent.transform_vector(sub(current, *start));
-                // Translation is stored in parent space, but the handles are
-                // drawn in the rotated local basis. Report local author units.
-                self.local_translation_delta = rotation_inverse(self.original.rotation)?
-                    .transform_vector(delta);
+                let mut world_delta = sub(current, *start);
+                let delta = match *space {
+                    Space::World => {
+                        if snap.enabled {
+                            match self.handle {
+                                Handle::Axis(axis) => {
+                                    world_delta[axis] = SnapConfig::snap_value(
+                                        world_delta[axis],
+                                        snap.translate_step,
+                                        true,
+                                    );
+                                }
+                                Handle::Plane(a, b) => {
+                                    world_delta[a] = SnapConfig::snap_value(
+                                        world_delta[a],
+                                        snap.translate_step,
+                                        true,
+                                    );
+                                    world_delta[b] = SnapConfig::snap_value(
+                                        world_delta[b],
+                                        snap.translate_step,
+                                        true,
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                        self.local_translation_delta = world_delta;
+                        self.inverse_parent.transform_vector(world_delta)
+                    }
+                    Space::Local => {
+                        let raw_delta = self.inverse_parent.transform_vector(world_delta);
+                        let mut local_delta = rotation_inverse(self.original.rotation)?
+                            .transform_vector(raw_delta);
+                        let delta = if snap.enabled {
+                            match self.handle {
+                                Handle::Axis(axis) => {
+                                    local_delta[axis] = SnapConfig::snap_value(
+                                        local_delta[axis],
+                                        snap.translate_step,
+                                        true,
+                                    );
+                                }
+                                Handle::Plane(a, b) => {
+                                    local_delta[a] = SnapConfig::snap_value(
+                                        local_delta[a],
+                                        snap.translate_step,
+                                        true,
+                                    );
+                                    local_delta[b] = SnapConfig::snap_value(
+                                        local_delta[b],
+                                        snap.translate_step,
+                                        true,
+                                    );
+                                }
+                                _ => {}
+                            }
+                            Affine3d::from_scale_rotation_translation(
+                                [1.; 3],
+                                self.original.rotation,
+                                [0.; 3],
+                            )
+                            .transform_vector(local_delta)
+                        } else {
+                            raw_delta
+                        };
+                        self.local_translation_delta = local_delta;
+                        delta
+                    }
+                };
                 if delta != [0.; 3] {
                     value.translation = add(value.translation, delta);
                 }
@@ -62,6 +142,7 @@ impl TransformDrag {
                 axis,
                 normal,
                 author_inverse,
+                world_parent_axis,
                 initial,
                 previous,
                 accumulated,
@@ -80,19 +161,30 @@ impl TransformDrag {
                 if !total.is_finite() {
                     return Err("旋转角度超出有限范围".into());
                 }
+                let effective_total = snap.snap_rotation_radians(total, None);
                 // 重复同值采样和精确整圈保留原始位，
                 // 包括有意保留的负四元数符号。
-                let reduced = total.sin().atan2(total.cos());
-                if reduced.abs() > 1e-10 && !(total == 0. && angle == *initial) {
-                    let mut delta = [0., 0., 0., (reduced * 0.5).cos()];
-                    delta[*axis] = (reduced * 0.5).sin();
-                    value.rotation =
-                        normalize_quaternion(quaternion_product(self.original.rotation, delta))?;
+                let reduced = effective_total.sin().atan2(effective_total.cos());
+                if reduced.abs() > 1e-10 && !(effective_total == 0. && angle == *initial) {
+                    value.rotation = if let Some(rot_axis) = *world_parent_axis {
+                        let sin_half = (reduced * 0.5).sin();
+                        let delta = [
+                            rot_axis[0] * sin_half,
+                            rot_axis[1] * sin_half,
+                            rot_axis[2] * sin_half,
+                            (reduced * 0.5).cos(),
+                        ];
+                        normalize_quaternion(quaternion_product(delta, self.original.rotation))?
+                    } else {
+                        let mut delta = [0., 0., 0., (reduced * 0.5).cos()];
+                        delta[*axis] = (reduced * 0.5).sin();
+                        normalize_quaternion(quaternion_product(self.original.rotation, delta))?
+                    };
                 }
                 value.validate().map_err(|e| e.to_string())?;
                 *previous = angle;
                 *accumulated = total;
-                self.accumulated_degrees = total.to_degrees();
+                self.accumulated_degrees = effective_total.to_degrees();
             }
             DragOperation::ScaleAxis {
                 axis,
@@ -105,7 +197,12 @@ impl TransformDrag {
                     *direction,
                 );
                 let exponent = (current - *start) / *length * std::f64::consts::LN_2;
-                let factor = bounded_scale_factor(self.original.scale, Some(*axis), exponent)?;
+                let raw_factor = bounded_scale_factor(self.original.scale, Some(*axis), exponent)?;
+                let factor = if snap.enabled {
+                    snap.snap_scale_factor(raw_factor, None).max(MIN_SCALE_ABS)
+                } else {
+                    raw_factor
+                };
                 if factor != 1. {
                     value.scale[*axis] = self.original.scale[*axis] * factor;
                 }
@@ -116,7 +213,12 @@ impl TransformDrag {
                     - (point.y as f64 - start.y as f64))
                     / std::f64::consts::SQRT_2;
                 let exponent = distance / AXIS_PIXELS * std::f64::consts::LN_2;
-                let factor = bounded_scale_factor(self.original.scale, None, exponent)?;
+                let raw_factor = bounded_scale_factor(self.original.scale, None, exponent)?;
+                let factor = if snap.enabled {
+                    snap.snap_scale_factor(raw_factor, None).max(MIN_SCALE_ABS)
+                } else {
+                    raw_factor
+                };
                 if factor != 1. {
                     value.scale = self.original.scale.map(|v| v * factor);
                 }

@@ -3,7 +3,7 @@ use crate::parametric_gizmo::{
     CurveModalOp, CurveModalSolver, ParameterDraft, ParameterDrag, ParameterGeometry,
     ParameterHandle, ParameterIntent,
 };
-use crate::scene_gizmo::{Geometry, Handle, ModalTransform, Tool, TransformDrag};
+use crate::scene_gizmo::{Geometry, Handle, ModalTransform, SnapConfig, Space, Tool, TransformDrag};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind, SceneEntityId, SceneTransform},
     parametric::{Curve, CurvePointId, HandleType, SplineType},
@@ -87,6 +87,8 @@ struct CurveModalState {
 pub struct SceneInteraction {
     pub owner: Option<Lease>,
     tool: Tool,
+    space: Space,
+    snap: SnapConfig,
     unavailable: Option<String>,
     presented: Option<Presented>,
     /// 仅为观察租约，不能设置 owner 或创建作者草稿。
@@ -125,6 +127,31 @@ impl SceneInteraction {
             self.presented = None;
             self.tool = tool;
         }
+    }
+    pub fn space(&self) -> Space {
+        self.space
+    }
+    pub fn set_space(&mut self, space: Space) {
+        if self.space != space {
+            self.cancel();
+            self.presented = None;
+            self.space = space;
+        }
+    }
+    pub fn toggle_space(&mut self) -> Space {
+        let next = self.space.toggled();
+        self.set_space(next);
+        next
+    }
+    pub fn snap(&self) -> SnapConfig {
+        self.snap
+    }
+    pub fn set_snap(&mut self, snap: SnapConfig) {
+        self.snap = snap;
+    }
+    pub fn toggle_snap(&mut self) -> bool {
+        self.snap.enabled = !self.snap.enabled;
+        self.snap.enabled
     }
     pub fn set_shift_down(&mut self, shift: bool) {
         self.shift_down = shift;
@@ -997,7 +1024,7 @@ impl SceneInteraction {
                     Some(Presented {
                         lease,
                         snapshot: Arc::clone(snapshot),
-                        geometry: geometry.with_tool(self.tool),
+                        geometry: geometry.with_tool(self.tool).with_space(self.space),
                         bounds,
                         scale,
                         camera,
@@ -1194,14 +1221,20 @@ impl SceneInteraction {
             return Some(format!("{}\n松开提交，Esc 取消", drag.solver.feedback()));
         }
         let handle = self.hover?;
+        let space_label = if matches!(handle, Handle::ScaleAxis(_) | Handle::ScaleUniform) {
+            Space::Local.label()
+        } else {
+            self.space.label()
+        };
         Some(format!(
-            "{} · 局部 {} · {}",
+            "{} · {} {} · {}",
             match self.tool {
                 Tool::Move => "平移",
                 Tool::Rotate => "旋转",
                 Tool::Scale => "缩放",
                 Tool::Universal => "通用变换",
             },
+            space_label,
             handle.label(),
             if self.drag.is_some() {
                 "松开提交，Esc 取消"
@@ -1503,7 +1536,7 @@ impl SceneInteraction {
             return Ok(());
         }
         if let Some((p, d)) = self.presented.as_ref().zip(self.drag.as_mut()) {
-            let result = d.solver.update(point).and_then(|value| {
+            let result = d.solver.update_with_snap(point, self.snap).and_then(|value| {
                 self.transforms = p.geometry.overrides(&p.snapshot, value)?;
                 d.value = Some(value);
                 Ok(())

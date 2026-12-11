@@ -435,6 +435,7 @@ pub(super) struct State {
     surface: UiAuthorSurface,
     preview: Option<LayoutPreview>,
     preview_awaits_viewport: bool,
+    inspector_number_preview: Option<(u64, LayoutPreview)>,
     error: Option<String>,
     host_error: Option<String>,
     preset_keep_rect: bool,

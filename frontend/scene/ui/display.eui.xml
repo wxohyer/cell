@@ -30,20 +30,20 @@
           </HBox>
           <HBox class="scene-display-row" spacing="6">
             <Label class="scene-display-row-label" text="曝光 EV"/>
-            <InputNumber id="scene-display-exposure" class="scene-display-number" value="0" min="-4" max="4" step="0.5"/>
+            <InputNumber id="scene-display-exposure" class="scene-display-number" value="0" min="-4" max="4" step="0.5" drag-to-adjust="true"/>
           </HBox>
           <HBox class="scene-display-row" spacing="6">
             <Label class="scene-display-row-label" text="工作室强度"/>
-            <InputNumber id="scene-display-studio-intensity" class="scene-display-number" value="1" min="0" max="16" step="0.5"/>
+            <InputNumber id="scene-display-studio-intensity" class="scene-display-number" value="1" min="0" max="16" step="0.5" drag-to-adjust="true"/>
           </HBox>
           <Checkbox id="scene-display-environment" text="环境照明（IBL）"/>
           <HBox class="scene-display-row" spacing="6">
             <Label class="scene-display-row-label" text="环境强度"/>
-            <InputNumber id="scene-display-environment-intensity" class="scene-display-number" value="1" min="0" max="16" step="0.5"/>
+            <InputNumber id="scene-display-environment-intensity" class="scene-display-number" value="1" min="0" max="16" step="0.5" drag-to-adjust="true"/>
           </HBox>
           <HBox class="scene-display-row" spacing="6">
             <Label class="scene-display-row-label" text="环境角度 °"/>
-            <InputNumber id="scene-display-rotation" class="scene-display-number" value="0" min="0" max="360" step="45"/>
+            <InputNumber id="scene-display-rotation" class="scene-display-number" value="0" min="0" max="360" step="45" drag-to-adjust="true"/>
           </HBox>
           <Checkbox id="scene-display-background" text="显示环境背景"/>
           <Checkbox id="scene-display-shadows" text="方向光阴影"/>

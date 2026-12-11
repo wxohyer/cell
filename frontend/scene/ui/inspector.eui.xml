@@ -56,19 +56,19 @@
           <Label class="inspector-label" text="局部法线"/>
           <AxisTripleField class="ce-scene-axis-fields" labels="inside">
             <X>
-              <InputNumber id="section-normal-x" class="inspector-number ce-scene-axis-number" value="0" step="0.1" format="#.###"/>
+              <InputNumber id="section-normal-x" class="inspector-number ce-scene-axis-number" value="0" step="0.1" format="#.###" drag-to-adjust="true"/>
             </X>
             <Y>
-              <InputNumber id="section-normal-y" class="inspector-number ce-scene-axis-number" value="0" step="0.1" format="#.###"/>
+              <InputNumber id="section-normal-y" class="inspector-number ce-scene-axis-number" value="0" step="0.1" format="#.###" drag-to-adjust="true"/>
             </Y>
             <Z>
-              <InputNumber id="section-normal-z" class="inspector-number ce-scene-axis-number" value="1" step="0.1" format="#.###"/>
+              <InputNumber id="section-normal-z" class="inspector-number ce-scene-axis-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
             </Z>
           </AxisTripleField>
         </InspectorRow>
         <InspectorRow slot-cross-align="stretch">
           <Label class="inspector-label" text="局部偏移"/>
-          <InputNumber id="section-offset" class="inspector-number ce-scene-field-number" value="0" step="0.001" format="#.####"/>
+          <InputNumber id="section-offset" class="inspector-number ce-scene-field-number" value="0" step="0.001" format="#.####" drag-to-adjust="true"/>
         </InspectorRow>
         <InspectorRow slot-cross-align="stretch">
           <Label class="inspector-label" text="保留侧"/>

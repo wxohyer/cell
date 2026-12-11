@@ -119,6 +119,8 @@ pub struct SceneInteraction {
     parameter_commit_pending: bool,
     /// 已释放输入正在等待权威快照，不是作者文档。
     submitted: Option<(Lease, SceneTransform)>,
+    /// 属性面板数值拖拽期间的临时视口预览；不置 busy，不阻塞属性面板。
+    inspector_preview: Option<(Lease, SceneTransform)>,
     /// 多对象变换已释放并等待 Host 批量提交。
     multi_submitted: Option<(Lease, Vec<(SceneEntityId, SceneTransform)>)>,
     multi_commit_pending: bool,
@@ -299,8 +301,18 @@ impl SceneInteraction {
     pub fn submit_inspector_transform(&mut self, lease: Lease, value: SceneTransform) {
         self.configure(Some(lease));
         self.cancel_active();
+        self.inspector_preview = None;
         self.submitted = Some((lease, value));
         self.busy = true;
+    }
+    /// 属性面板数值拖拽期间的实时视口预览；不置 busy，不影响 viewport_transform。
+    pub fn set_inspector_transform_preview(&mut self, preview: Option<(Lease, SceneTransform)>) {
+        self.inspector_preview = preview.filter(|(lease, _)| {
+            !self.busy
+                && !self.has_submission()
+                && !self.has_active_gesture()
+                && self.owner == Some(*lease)
+        });
     }
 
     pub fn has_submission(&self) -> bool {
@@ -516,6 +528,10 @@ impl SceneInteraction {
             .zip(self.owner)
             .map(|(value, lease)| (lease.entity, value))
             .or_else(|| self.submitted.map(|(lease, value)| (lease.entity, value)))
+            .or_else(|| {
+                self.inspector_preview
+                    .map(|(lease, value)| (lease.entity, value))
+            })
     }
     pub fn visual_transform(&self) -> Option<SceneTransform> {
         self.draft()
@@ -1113,6 +1129,7 @@ impl SceneInteraction {
     }
     pub fn cancel(&mut self) {
         self.submitted = None;
+        self.inspector_preview = None;
         self.multi_submitted = None;
         self.multi_commit_pending = false;
         self.parameter_submitted = None;
@@ -1124,6 +1141,7 @@ impl SceneInteraction {
         // 不能在下一呈现帧抢占该次按下。
         self.drag = None;
         self.object_modal = None;
+        self.inspector_preview = None;
         self.parameter_drag = None;
         self.parameter_draft = ParameterDraft::default();
         self.curve_modal = None;
@@ -1255,7 +1273,10 @@ impl SceneInteraction {
             && let Some(p) = &self.presented
         {
             let active = self.drag.as_ref().map(|d| d.handle);
-            if let Some(value) = self.visual_transform() {
+            if let Some(value) = self
+                .visual_transform()
+                .or_else(|| self.inspector_preview.map(|(_, value)| value))
+            {
                 p.geometry.with_transform(value)?.mesh(self.hover, active)
             } else {
                 p.geometry.mesh(self.hover, active)
@@ -2289,6 +2310,38 @@ mod tests {
         assert!(interaction.busy);
         interaction.configure_frame(Some(lease), false);
         assert!(!interaction.has_submission());
+        assert_eq!(interaction.visual_edit(), None);
+    }
+
+    #[test]
+    fn inspector_transform_preview_updates_visual_edit_without_blocking_inspector() {
+        let (snapshot, entity, _, camera, bounds) = parameter_fixture();
+        let lease = Lease::new(&snapshot, entity);
+        let preview = SceneTransform {
+            translation: [3., 4., 5.],
+            ..Default::default()
+        };
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+
+        interaction.set_inspector_transform_preview(Some((lease, preview)));
+        assert_eq!(interaction.visual_edit(), Some((entity, preview)));
+        // visual_transform must stay None so SceneUi does not cancel its own InputNumber drag.
+        assert_eq!(interaction.visual_transform(), None);
+        assert!(!interaction.has_submission());
+        assert!(!interaction.busy);
+
+        // Clearing preview restores None cleanly.
+        interaction.set_inspector_transform_preview(None);
+        assert_eq!(interaction.visual_edit(), None);
+
+        // Owner change clears active inspector preview.
+        interaction.set_inspector_transform_preview(Some((lease, preview)));
+        assert_eq!(interaction.visual_edit(), Some((entity, preview)));
+        interaction.configure_frame(None, false);
         assert_eq!(interaction.visual_edit(), None);
     }
 

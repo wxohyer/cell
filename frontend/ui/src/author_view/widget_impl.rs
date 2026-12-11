@@ -167,6 +167,12 @@ impl Widget for AuthorView {
                     .transient
                     .as_ref()
                     .filter(|_| self.transient_revision == Some(s.revision))
+                    .or_else(|| {
+                        s.inspector_number_preview
+                            .as_ref()
+                            .filter(|(rev, _)| *rev == s.revision)
+                            .map(|(_, preview)| preview)
+                    })
                     .or(s.preview.as_ref());
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
@@ -746,6 +752,13 @@ impl eui::WidgetSurface for AuthorView {
                 .transient
                 .as_ref()
                 .filter(|_| self.transient_revision == Some(state.revision))
+                .or_else(|| {
+                    state
+                        .inspector_number_preview
+                        .as_ref()
+                        .filter(|(rev, _)| *rev == state.revision)
+                        .map(|(_, preview)| preview)
+                })
                 .or(state.preview.as_ref());
             if let Some(preview) = displayed
                 && state.canvas.zoom.is_finite()

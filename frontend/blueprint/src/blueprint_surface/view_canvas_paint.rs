@@ -25,6 +25,14 @@ impl View {
             ids.insert(pending.node);
             ids.extend(pending.others.keys().copied());
         }
+        if let Some(preview) = state
+            .inspector
+            .inspector_number_preview
+            .as_ref()
+            .filter(|p| state.author.context == Some(p.context))
+        {
+            ids.insert(preview.node);
+        }
         ids
     }
     pub(super) fn transient_node(&self, state: &State) -> Option<NodeId> {
@@ -174,18 +182,33 @@ impl View {
                 .pending.pending_field
                 .as_ref()
                 .filter(|p| p.lease.node == node.id);
-            let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
+            let preview = state
+                .inspector
+                .inspector_number_preview
+                .as_ref()
+                .filter(|p| p.node == node.id && state.author.context == Some(p.context));
+            let painted = self.previewed_node(node, &state);
+            let drawn = painted.as_ref().unwrap_or(node);
             BlueprintPaint::draw_node_with_pin_state_and_icon(
                 renderer,
                 &connected,
                 self.bounds,
-                painted.as_ref().unwrap_or(node),
+                drawn,
                 selected.contains(&node.id),
                 position,
                 (origin, scale),
                 state.input_event_icon(node.id),
             );
-            if let Some(pending) = pending.filter(|p| {
+            if let Some(preview) = preview.filter(|p| p.field == Field::Value) {
+                BlueprintPaint::draw_value_label(
+                    renderer,
+                    drawn,
+                    position,
+                    origin,
+                    scale,
+                    &preview.text,
+                );
+            } else if let Some(pending) = pending.filter(|p| {
                 matches!(
                     p.lease.field,
                     Field::Value | Field::PrintText | Field::MathExpression
@@ -193,7 +216,7 @@ impl View {
             }) {
                 BlueprintPaint::draw_value_label(
                     renderer,
-                    node,
+                    drawn,
                     position,
                     origin,
                     scale,
@@ -298,16 +321,38 @@ impl View {
             .draw_mesh(&cache.nodes_before_moving)
             .expect("validated static Blueprint node mesh");
         let node = &document.nodes[moving_index];
+        let position = self.node_position(node);
+        let painted = self.previewed_node(node, state);
+        let drawn = painted.as_ref().unwrap_or(node);
         BlueprintPaint::draw_node_with_icon(
             renderer,
             document,
             self.bounds,
-            node,
+            drawn,
             state.selection.selected_nodes.contains(&node.id),
-            self.node_position(node),
+            position,
             (origin, scale),
             state.input_event_icon(node.id),
         );
+        if let Some(preview) = state
+            .inspector
+            .inspector_number_preview
+            .as_ref()
+            .filter(|p| {
+                p.node == node.id
+                    && state.author.context == Some(p.context)
+                    && p.field == Field::Value
+            })
+        {
+            BlueprintPaint::draw_value_label(
+                renderer,
+                drawn,
+                position,
+                origin,
+                scale,
+                &preview.text,
+            );
+        }
         renderer
             .draw_mesh(&cache.nodes_after_moving)
             .expect("validated static Blueprint node mesh");
@@ -488,9 +533,10 @@ impl View {
         {
             return Rect::from_min_max(Vec2::splat(1e20), Vec2::splat(1e20));
         }
+        let pos = self.node_position(n);
         Rect::from_min_max(
-            origin + self.node_position(n) * scale,
-            origin + (self.node_position(n) + n.size) * scale,
+            origin + pos * scale,
+            origin + (pos + self.node_size(n)) * scale,
         )
     }
 }

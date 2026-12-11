@@ -157,6 +157,10 @@ impl UiWidgetInspector {
         });
         self.prune_empty_submitted();
         self.take_draft_lease(&key);
+        if key.variant == "number-v1" {
+            views.clear_inspector_number_preview();
+            views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+        }
         let value = pending.unwrap_or_else(|| {
             if spec.mixed {
                 String::new()
@@ -404,7 +408,7 @@ impl UiWidgetInspector {
         let numeric_confirmation;
         let action = if key.variant == "number-v1" {
             match (action.kind, &action.value) {
-                (UiActionKind::EditStarted | UiActionKind::ValueChanged, _) => {
+                (UiActionKind::EditStarted, _) => {
                     if let Some(submission) = self.row_submitted_mut(&key) {
                         submission.rejected = None;
                     }
@@ -413,11 +417,31 @@ impl UiWidgetInspector {
                     self.ensure_draft_lease(&key, || frozen);
                     return true;
                 }
+                (
+                    UiActionKind::ValueChanged
+                    | UiActionKind::Incremented
+                    | UiActionKind::Decremented,
+                    UiActionValue::Number(value),
+                ) => {
+                    if let Some(submission) = self.row_submitted_mut(&key) {
+                        submission.rejected = None;
+                    }
+                    set_input_error(ui, action.source, None);
+                    let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                    self.ensure_draft_lease(&key, || frozen.clone());
+                    views.preview_inspector_number_field(&frozen, &spec.key, *value);
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                    return true;
+                }
                 (UiActionKind::EditCancelled, _) => {
                     self.take_draft_lease(&key);
+                    views.clear_inspector_number_preview();
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                     return true;
                 }
                 (UiActionKind::EditConfirmed, UiActionValue::Number(value)) => {
+                    views.clear_inspector_number_preview();
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                     numeric_confirmation = UiAction::new(action.source, UiActionKind::Submitted)
                         .with_value(UiActionValue::Text(value.to_string()));
                     &numeric_confirmation

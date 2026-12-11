@@ -38,6 +38,7 @@ impl UiAuthorViews {
                 surface: UiAuthorSurface::Layout,
                 preview: None,
                 preview_awaits_viewport: false,
+                inspector_number_preview: None,
                 error: None,
                 host_error: None,
                 preset_keep_rect: true,
@@ -66,6 +67,7 @@ impl UiAuthorViews {
             return false;
         }
         state.surface = surface;
+        state.inspector_number_preview = None;
         state.set_inspector_draft(&[]);
         state.inspector.structure();
         state.author_target_generation = state.author_target_generation.wrapping_add(1);
@@ -78,7 +80,11 @@ impl UiAuthorViews {
 
     /// 仅退役画布 Draft 和预览交互，保留已确认的动作队列。
     pub fn cancel_canvas_drafts(&self, scene: &mut eui::UiScene) {
-        self.state.borrow_mut().set_inspector_draft(&[]);
+        {
+            let mut s = self.state.borrow_mut();
+            s.inspector_number_preview = None;
+            s.set_inspector_draft(&[]);
+        }
         let ids = self.state.borrow().chrome.view_ids.clone();
         for id in ids {
             scene.with_widget_mut_preserving_structure(id, |widget| {
@@ -297,6 +303,159 @@ impl UiAuthorViews {
         }
     }
 
+    /// Inspector InputNumber 拖动期间更新暂态 UI 画布预览；不修改作者文档、不入动作队列。
+    pub fn preview_inspector_number_field(
+        &self,
+        lease: &UiInspectorLease,
+        field_key: &str,
+        value: f64,
+    ) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let mut s = self.state.borrow_mut();
+        if s.revision != lease.revision
+            || s.selected != Some(lease.selected)
+            || s.selected_nodes != lease.selected_nodes
+            || s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Design
+            || s.read_only
+            || s.busy
+            || s.inspector_field(field_key, false).is_none()
+        {
+            return false;
+        }
+        let Some(doc) = s.document.clone() else {
+            return false;
+        };
+        let value_str = value.to_string();
+        let viewport = s.canvas.viewport;
+        if let Some(slot_key) = field_key.strip_prefix("slot.") {
+            let Some(edits) = s
+                .selected_nodes
+                .iter()
+                .map(|node| {
+                    let slot = doc.layout(*node)?;
+                    Some((
+                        *node,
+                        ui_editor::slot_inspector::parse_slot_field(*slot, slot_key, &value_str)?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|edits| !edits.is_empty())
+            else {
+                return false;
+            };
+            let revision = s.revision;
+            if let Some((rev, preview)) = s.inspector_number_preview.as_mut()
+                && *rev == revision
+                && preview.apply_layout_slots(&edits, viewport).is_ok()
+            {
+                s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
+                s.epoch = s.epoch.wrapping_add(1);
+                return true;
+            }
+            let mut candidate = (*doc).clone();
+            if candidate
+                .set_layouts(edits, &s.resources.registry, LayoutBudget::default())
+                .is_err()
+            {
+                return false;
+            }
+            let Ok(mut preview) = LayoutPreview::build_with_shared_resources_and_theme(
+                &candidate,
+                s.revision,
+                &s.resources.registry,
+                LayoutBudget::default(),
+                s.resources.font.clone(),
+                s.resources.images.clone(),
+                s.resources.theme,
+            ) else {
+                return false;
+            };
+            if preview.arrange(viewport).is_err() {
+                return false;
+            }
+            s.inspector_number_preview = Some((s.revision, preview));
+            s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
+            s.epoch = s.epoch.wrapping_add(1);
+            return true;
+        }
+        let attr_key = if let Some(key) = field_key.strip_prefix("attribute.") {
+            Some(key.to_owned())
+        } else if field_key == "container.columns" {
+            let columns = value_str.trim().parse::<u32>().ok();
+            if columns.is_some_and(|c| (1..=65536).contains(&c)) {
+                Some("columns".to_owned())
+            } else {
+                return false;
+            }
+        } else {
+            None
+        };
+        let Some(attr_key) = attr_key else {
+            return false;
+        };
+        let targets = if s.selected_nodes.is_empty() {
+            vec![lease.selected]
+        } else {
+            s.selected_nodes.clone()
+        };
+        let mut candidate = (*doc).clone();
+        for target in targets {
+            let Some(node) = doc.nodes.get(&target) else {
+                return false;
+            };
+            if field_key.starts_with("attribute.")
+                && !crate::inspector_schema::attribute_is_supported(
+                    &s.resources.registry,
+                    &node.tag,
+                    &attr_key,
+                )
+            {
+                return false;
+            }
+            let Ok(delta) = ui_editor::LayoutPropertyDelta::prepare(
+                &candidate,
+                target,
+                ui_editor::LayoutProperty::Attribute(attr_key.clone()),
+                ui_editor::LayoutPropertyValue::Attribute(Some(value_str.clone())),
+            ) else {
+                return false;
+            };
+            if delta.apply(&mut candidate).is_err() {
+                return false;
+            }
+        }
+        let Ok(mut preview) = LayoutPreview::build_with_shared_resources_and_theme(
+            &candidate,
+            s.revision,
+            &s.resources.registry,
+            LayoutBudget::default(),
+            s.resources.font.clone(),
+            s.resources.images.clone(),
+            s.resources.theme,
+        ) else {
+            return false;
+        };
+        if preview.arrange(viewport).is_err() {
+            return false;
+        }
+        s.inspector_number_preview = Some((s.revision, preview));
+        s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
+        s.epoch = s.epoch.wrapping_add(1);
+        true
+    }
+
+    /// 清除 Inspector InputNumber 拖动暂态预览并恢复权威预览。
+    pub fn clear_inspector_number_preview(&self) {
+        let mut s = self.state.borrow_mut();
+        if s.inspector_number_preview.take().is_some() {
+            s.chrome.canvas_paint_epoch = s.chrome.canvas_paint_epoch.wrapping_add(1);
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+
     pub fn submit_inspector_field(
         &self,
         lease: UiInspectorLease,
@@ -304,6 +463,7 @@ impl UiAuthorViews {
         value: &str,
     ) -> Result<bool, String> {
         let mut s = self.state.borrow_mut();
+        s.inspector_number_preview = None;
         if s.revision != lease.revision
             || s.selected != Some(lease.selected)
             || s.selected_nodes != lease.selected_nodes

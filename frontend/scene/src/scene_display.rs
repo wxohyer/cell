@@ -222,17 +222,22 @@ impl DisplayControls {
                 return None;
             };
             Some(Ok(intent))
-        } else if action.kind == UiActionKind::ValueChanged {
+        } else if matches!(
+            action.kind,
+            UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented
+        ) {
             match action.value {
-                UiActionValue::Bool(value) => Some(Ok(if id == self.environment {
-                    DisplayIntent::Environment(value)
-                } else if id == self.background {
-                    DisplayIntent::Background(value)
-                } else if id == self.shadows {
-                    DisplayIntent::Shadows(value)
-                } else {
-                    return None;
-                })),
+                UiActionValue::Bool(value) if action.kind == UiActionKind::ValueChanged => {
+                    Some(Ok(if id == self.environment {
+                        DisplayIntent::Environment(value)
+                    } else if id == self.background {
+                        DisplayIntent::Background(value)
+                    } else if id == self.shadows {
+                        DisplayIntent::Shadows(value)
+                    } else {
+                        return None;
+                    }))
+                }
                 UiActionValue::Number(value) => {
                     let value = value as f32;
                     Some(Ok(if id == self.exposure {

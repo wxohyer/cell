@@ -116,12 +116,71 @@ impl View {
                 return *original + (*position - *start);
             }
         }
-        self.state
-            .borrow()
+        let state = self.state.borrow();
+        let mut position = state
             .pending.pending_move
             .as_ref()
             .and_then(|p| p.position_for(node.id))
-            .unwrap_or(node.position)
+            .unwrap_or(node.position);
+        if let Some(preview) = state
+            .inspector
+            .inspector_number_preview
+            .as_ref()
+            .filter(|p| p.node == node.id && state.author.context == Some(p.context))
+        {
+            match preview.field {
+                Field::X => position.x = preview.value as f32,
+                Field::Y => position.y = preview.value as f32,
+                _ => {}
+            }
+        }
+        position
+    }
+
+    pub(super) fn node_size(&self, node: &BlueprintNode) -> Vec2 {
+        let state = self.state.borrow();
+        let mut size = node.size;
+        if let Some(preview) = state
+            .inspector
+            .inspector_number_preview
+            .as_ref()
+            .filter(|p| p.node == node.id && state.author.context == Some(p.context))
+        {
+            match preview.field {
+                Field::Width => size.x = preview.value as f32,
+                Field::Height => size.y = preview.value as f32,
+                _ => {}
+            }
+        }
+        size
+    }
+
+    pub(super) fn previewed_node(
+        &self,
+        node: &BlueprintNode,
+        state: &State,
+    ) -> Option<BlueprintNode> {
+        let pending = state
+            .pending
+            .pending_field
+            .as_ref()
+            .filter(|p| p.lease.node == node.id);
+        let mut painted = pending.and_then(|p| field_feedback::painted_node(node, p));
+        if let Some(preview) = state
+            .inspector
+            .inspector_number_preview
+            .as_ref()
+            .filter(|p| p.node == node.id && state.author.context == Some(p.context))
+            && matches!(preview.field, Field::Width | Field::Height)
+        {
+            let target = painted.get_or_insert_with(|| node.clone());
+            match preview.field {
+                Field::Width => target.size.x = preview.value as f32,
+                Field::Height => target.size.y = preview.value as f32,
+                _ => {}
+            }
+        }
+        painted
     }
 
     /// 只冻结当前选择；移动节点时不能读取后来的选择。
@@ -172,8 +231,16 @@ impl View {
         {
             return point;
         }
-        BlueprintPaint::pin_screen_position(node, self.node_position(node), pin, origin, scale)
-            .unwrap_or(origin)
+        let painted = self.previewed_node(node, &state);
+        drop(state);
+        BlueprintPaint::pin_screen_position(
+            painted.as_ref().unwrap_or(node),
+            self.node_position(node),
+            pin,
+            origin,
+            scale,
+        )
+        .unwrap_or(origin)
     }
 
     pub(super) fn clear_hover(&mut self) -> bool {

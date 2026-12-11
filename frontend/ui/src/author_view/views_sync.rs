@@ -216,6 +216,7 @@ impl UiAuthorViews {
                 .insert(patch.after.id, patch.after.clone());
         }
         state.document = Some(document);
+        state.inspector_number_preview = None;
         state.revision = receipt.after_revision;
         state.author_cursor = Some(receipt.after_cursor);
         // 普通 UI 字段不改变 Plot 声明合同。
@@ -381,6 +382,7 @@ impl UiAuthorViews {
             s.document = Some(document);
             return false;
         }
+        s.inspector_number_preview = None;
         s.set_inspector_draft(&[]);
         let mut document = document;
         receipt
@@ -419,6 +421,7 @@ impl UiAuthorViews {
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
         s.preview_awaits_viewport = false;
+        s.inspector_number_preview = None;
         s.canvas.pan_inertia.cancel();
         s.preview_input.reset_for_document();
         s.error = None;
@@ -472,6 +475,7 @@ impl UiAuthorViews {
         let mut s = self.state.borrow_mut();
         if s.selected != primary || s.selected_nodes != nodes {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
+            s.inspector_number_preview = None;
             s.set_inspector_draft(&[]);
             s.inspector.structure();
             s.selected = primary;
@@ -486,6 +490,7 @@ impl UiAuthorViews {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.read_only = value;
             if value {
+                s.inspector_number_preview = None;
                 s.set_inspector_draft(&[]);
             }
             s.epoch = s.epoch.wrapping_add(1);
@@ -497,6 +502,7 @@ impl UiAuthorViews {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.busy = value;
             if value && !s.inspector.pending_canvas() {
+                s.inspector_number_preview = None;
                 s.set_inspector_draft(&[]);
             }
             s.epoch = s.epoch.wrapping_add(1);

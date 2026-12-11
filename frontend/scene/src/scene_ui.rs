@@ -503,6 +503,10 @@ impl SceneUi {
         self.transform.submitted
     }
 
+    pub fn draft_transform(&self) -> Option<TransformDraft> {
+        self.transform.draft
+    }
+
     pub fn reject_submitted_transform(&mut self) {
         self.transform.submitted = None;
     }

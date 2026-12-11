@@ -1329,10 +1329,10 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
             collector.primary_pressed();
             f.ui.runtime_mut()
                 .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
-            assert_eq!(f.ui.runtime().scene().focused_widget(), Some(id));
             collector.primary_released();
             f.ui.runtime_mut()
                 .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
+            assert_eq!(f.ui.runtime().scene().focused_widget(), Some(id));
         }
         assert_eq!(
             f.snapshot.scene, accepted,

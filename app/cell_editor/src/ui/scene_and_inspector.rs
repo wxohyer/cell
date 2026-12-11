@@ -216,6 +216,10 @@ impl CellEditor {
             self.preview_error.is_some(),
         );
         self.sync_scene_inspector();
+        if self.scene_ui.submitted_transform().is_none() {
+            self.editor_documents
+                .preview_inspector_draft(self.scene_ui.draft_transform());
+        }
         if let Some((component, point)) = self.editor_documents.scene_curve_control_point() {
             self.scene_ui.select_curve_control_point(component, point);
         }

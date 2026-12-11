@@ -129,6 +129,23 @@ impl SceneUi {
         })
     }
 
+    pub(crate) fn draft_transform(
+        &self,
+    ) -> Option<(crate::scene_interaction::Lease, SceneTransform)> {
+        self.presentation.draft_transform().map(|draft| {
+            (
+                crate::scene_interaction::Lease {
+                    project: draft.version.0,
+                    asset: draft.version.1,
+                    revision: draft.version.2,
+                    author: draft.version.3,
+                    entity: draft.entity,
+                },
+                draft.transform,
+            )
+        })
+    }
+
     pub fn begin_input(&mut self, input: crate::editor_input::SceneFrameInput) {
         self.presentation.begin_input(SceneFrameInput {
             primary_pressed: input.primary_pressed,

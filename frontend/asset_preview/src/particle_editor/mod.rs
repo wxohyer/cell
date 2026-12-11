@@ -815,4 +815,90 @@ mod tests {
         assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
         assert!(inspector.has_unconfirmed_draft());
     }
+
+    #[test]
+    fn numeric_drag_updates_preview_without_undo_spam_and_cancels_only_active_gesture() {
+        let (mut ui, mut inspector, author, lease) = inspector_fixture();
+        inspector.sync(
+            &mut ui,
+            Some(EffectAuthorFrame {
+                project: author.project,
+                asset: author.asset,
+                project_revision: author.project_revision,
+                lease,
+                author: Some(&author),
+                writable: true,
+                pending: false,
+                unknown: false,
+                error: None,
+            }),
+        );
+
+        let rate_id = inspector.number_widget(NumField::EmitRate);
+        let gen0 = inspector.preview_candidate().unwrap().1;
+
+        // First numeric drag: preview updates live, history stays empty until EditConfirmed
+        inspector.action(&mut ui, &UiAction::new(rate_id, UiActionKind::EditStarted));
+        inspector.action(
+            &mut ui,
+            &UiAction::new(rate_id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(120.)),
+        );
+        let gen1 = inspector.preview_candidate().unwrap().1;
+        assert!(gen1 > gen0);
+        assert_eq!(
+            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            120
+        );
+        assert!(!inspector.can_undo());
+
+        inspector.action(
+            &mut ui,
+            &UiAction::new(rate_id, UiActionKind::Incremented)
+                .with_value(UiActionValue::Number(140.)),
+        );
+        let gen2 = inspector.preview_candidate().unwrap().1;
+        assert!(gen2 > gen1);
+        assert_eq!(
+            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            140
+        );
+        assert!(!inspector.can_undo());
+
+        inspector.action(
+            &mut ui,
+            &UiAction::new(rate_id, UiActionKind::EditConfirmed)
+                .with_value(UiActionValue::Number(150.)),
+        );
+        assert_eq!(
+            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            150
+        );
+        assert!(inspector.can_undo());
+
+        // Second numeric drag cancelled: reverts to 150 (only active gesture rolled back)
+        inspector.action(&mut ui, &UiAction::new(rate_id, UiActionKind::EditStarted));
+        inspector.action(
+            &mut ui,
+            &UiAction::new(rate_id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(300.)),
+        );
+        assert_eq!(
+            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            300
+        );
+        inspector.action(&mut ui, &UiAction::new(rate_id, UiActionKind::EditCancelled));
+        assert_eq!(
+            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            150
+        );
+
+        // Single undo reverts the first confirmed edit cleanly back to baseline (80)
+        assert!(inspector.undo(&mut ui));
+        assert_eq!(
+            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            80
+        );
+        assert!(!inspector.can_undo());
+    }
 }

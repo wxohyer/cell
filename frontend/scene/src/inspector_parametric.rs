@@ -1682,14 +1682,14 @@ mod tests {
                     collector.primary_pressed();
                     ui.runtime_mut()
                         .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
+                    collector.primary_released();
+                    ui.runtime_mut()
+                        .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
                     assert_eq!(
                         ui.runtime().scene().focused_widget(),
                         Some(id),
                         "{kind:?} {field:?} must accept real pointer focus"
                     );
-                    collector.primary_released();
-                    ui.runtime_mut()
-                        .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
                 }
             }
         }

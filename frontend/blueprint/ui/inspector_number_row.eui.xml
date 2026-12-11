@@ -1,4 +1,4 @@
 <InspectorRow>
   <Label id="blueprint-row-label" class="inspector-label"/>
-  <InputNumber id="blueprint-row-number" class="inspector-number" format="roundtrip" step="1"/>
+  <InputNumber id="blueprint-row-number" class="inspector-number" format="roundtrip" step="1" drag-to-adjust="true"/>
 </InspectorRow>

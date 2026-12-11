@@ -13,13 +13,16 @@ pub enum ParticleCurveAction {
     SelectSizeKey(usize),
     AddSizeKey,
     RemoveSizeKey,
-    SetSizeKeyU(f64),
-    SetSizeKeyVal(f64),
+    BeginNumericEdit,
+    CommitNumericEdit,
+    CancelNumericEdit,
+    SetSizeKeyU(f64, bool),
+    SetSizeKeyVal(f64, bool),
     SelectColorKey(usize),
     AddColorKey,
     RemoveColorKey,
-    SetColorKeyU(f64),
-    SetColorChannel(usize, f64),
+    SetColorKeyU(f64, bool),
+    SetColorChannel(usize, f64, bool),
 }
 
 /// 底部面板「粒子曲线」页签控件。
@@ -356,11 +359,12 @@ impl ParticleCurvePanel {
         }
         if action.kind == UiActionKind::EditStarted {
             self.editing = Some(src);
-            return None;
+            return Some(ParticleCurveAction::BeginNumericEdit);
         }
         if action.kind == UiActionKind::EditCancelled {
             if self.editing == Some(src) {
                 self.editing = None;
+                return Some(ParticleCurveAction::CancelNumericEdit);
             }
             return None;
         }
@@ -370,35 +374,41 @@ impl ParticleCurvePanel {
                 | UiActionKind::Incremented
                 | UiActionKind::Decremented
                 | UiActionKind::EditConfirmed
-        ) && let UiActionValue::Number(value) = action.value
-            && value.is_finite()
-        {
+        ) {
             if self.editing != Some(src) {
                 return None;
             }
-            if action.kind == UiActionKind::EditConfirmed {
+            let commit = action.kind == UiActionKind::EditConfirmed;
+            if commit {
                 self.editing = None;
             }
-            if src == self.size_key_u {
-                return Some(ParticleCurveAction::SetSizeKeyU(value));
+            if let UiActionValue::Number(value) = action.value
+                && value.is_finite()
+            {
+                if src == self.size_key_u {
+                    return Some(ParticleCurveAction::SetSizeKeyU(value, commit));
+                }
+                if src == self.size_key_val {
+                    return Some(ParticleCurveAction::SetSizeKeyVal(value, commit));
+                }
+                if src == self.color_key_u {
+                    return Some(ParticleCurveAction::SetColorKeyU(value, commit));
+                }
+                if src == self.color_r {
+                    return Some(ParticleCurveAction::SetColorChannel(0, value, commit));
+                }
+                if src == self.color_g {
+                    return Some(ParticleCurveAction::SetColorChannel(1, value, commit));
+                }
+                if src == self.color_b {
+                    return Some(ParticleCurveAction::SetColorChannel(2, value, commit));
+                }
+                if src == self.color_a {
+                    return Some(ParticleCurveAction::SetColorChannel(3, value, commit));
+                }
             }
-            if src == self.size_key_val {
-                return Some(ParticleCurveAction::SetSizeKeyVal(value));
-            }
-            if src == self.color_key_u {
-                return Some(ParticleCurveAction::SetColorKeyU(value));
-            }
-            if src == self.color_r {
-                return Some(ParticleCurveAction::SetColorChannel(0, value));
-            }
-            if src == self.color_g {
-                return Some(ParticleCurveAction::SetColorChannel(1, value));
-            }
-            if src == self.color_b {
-                return Some(ParticleCurveAction::SetColorChannel(2, value));
-            }
-            if src == self.color_a {
-                return Some(ParticleCurveAction::SetColorChannel(3, value));
+            if commit {
+                return Some(ParticleCurveAction::CommitNumericEdit);
             }
         }
         None

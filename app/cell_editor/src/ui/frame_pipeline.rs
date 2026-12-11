@@ -1096,7 +1096,9 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if let Some((version, entity, active)) = self.scene_ui.entity_active_action(action) {
+            if let Some((version, entity, entities, active)) =
+                self.scene_ui.entity_active_batch_action(action)
+            {
                 let valid = self
                     .project_controller
                     .scene_snapshot()
@@ -1107,15 +1109,22 @@ impl CellEditor {
                             snapshot.project_revision,
                             snapshot.author_revision,
                         ) == version
-                            && snapshot.scene.entities.contains_key(&entity)
+                            && entities
+                                .iter()
+                                .all(|id| snapshot.scene.entities.contains_key(id))
                     })
                     && self.project_controller.scene_selected_entity() == Some(entity)
                     && self.project_controller.scene_edit_ready()
                     && self.project_controller.can_modify_project();
                 if valid {
+                    let label = if entities.len() > 1 {
+                        "批量设置实体启用状态"
+                    } else {
+                        "设置实体启用状态"
+                    };
                     let outcome = self.project_controller.scene_submit_edit(
-                        scene_editor::SceneEditRequest::SetEntityActive { entity, active },
-                        "设置实体启用状态",
+                        scene_editor::SceneEditRequest::SetEntitiesActive { entities, active },
+                        label,
                         false,
                     );
                     self.apply_project_outcome(outcome);

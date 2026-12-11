@@ -171,6 +171,8 @@ impl CellEditor {
     pub(super) fn handle_scene_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
         self.editor_documents
             .set_scene_shift_down(input.modifiers().shift);
+        self.editor_documents
+            .set_scene_ctrl_down(input.modifiers().control || input.modifiers().command);
         if !self.project_controller.scene_editor_active()
             || !self.editor_area_visible()
             || self.declarative.runtime().scene().overlay_keyboard_owned()

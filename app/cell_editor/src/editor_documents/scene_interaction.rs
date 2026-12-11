@@ -280,6 +280,16 @@ impl EditorDocuments {
             preview.interaction.set_shift_down(shift);
         }
     }
+    pub fn set_scene_ctrl_down(&mut self, ctrl: bool) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
+        {
+            preview.interaction.set_ctrl_down(ctrl);
+        }
+    }
     pub fn toggle_scene_curve_edit_mode(&mut self) -> bool {
         self.active
             .as_ref()

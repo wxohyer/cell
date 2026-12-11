@@ -123,6 +123,7 @@ pub struct SceneInteraction {
     suppress_activation: bool,
     pressed: bool,
     shift_down: bool,
+    ctrl_down: bool,
     last_pointer: Option<Vec2>,
     pub transforms: BTreeMap<DrawIdentity, Affine3d>,
     pub mesh: GizmoMesh,
@@ -192,6 +193,16 @@ impl SceneInteraction {
     }
     pub fn set_shift_down(&mut self, shift: bool) {
         self.shift_down = shift;
+    }
+    pub fn set_ctrl_down(&mut self, ctrl: bool) {
+        self.ctrl_down = ctrl;
+    }
+    /// 拖拽期间按住 Ctrl/Cmd 临时反转吸附开关状态。
+    pub fn effective_snap(&self) -> SnapConfig {
+        SnapConfig {
+            enabled: self.snap.enabled ^ self.ctrl_down,
+            ..self.snap
+        }
     }
     pub fn last_pointer(&self) -> Option<Vec2> {
         self.last_pointer
@@ -1289,7 +1300,15 @@ impl SceneInteraction {
             ));
         }
         if let Some(drag) = &self.drag {
-            return Some(format!("{}\n松开提交，Esc 取消", drag.solver.feedback()));
+            let snap_tag = if self.effective_snap().enabled {
+                " [吸附]"
+            } else {
+                ""
+            };
+            return Some(format!(
+                "{}{snap_tag}\n松开提交，Esc 取消 · Ctrl 临时切换吸附",
+                drag.solver.feedback()
+            ));
         }
         let handle = self.hover?;
         let space_label = if matches!(handle, Handle::ScaleAxis(_) | Handle::ScaleUniform) {
@@ -1623,8 +1642,9 @@ impl SceneInteraction {
             result?;
             return Ok(());
         }
+        let snap = self.effective_snap();
         if let Some((p, d)) = self.presented.as_ref().zip(self.drag.as_mut()) {
-            let result = d.solver.update_with_snap(point, self.snap).and_then(|value| {
+            let result = d.solver.update_with_snap(point, snap).and_then(|value| {
                 if let Some(multi) = &p.multi {
                     let values = multi.solve(&d.solver)?;
                     self.transforms = multi.overrides(&p.snapshot, &values)?;
@@ -2130,5 +2150,26 @@ mod tests {
         interaction.configure_frame(Some(lease), false);
         assert!(!interaction.has_submission());
         assert_eq!(interaction.visual_edit(), None);
+    }
+
+    #[test]
+    fn ctrl_hold_temporarily_inverts_gizmo_snap() {
+        let mut interaction = SceneInteraction::default();
+        assert!(!interaction.snap().enabled);
+        assert!(!interaction.effective_snap().enabled);
+
+        interaction.set_ctrl_down(true);
+        assert!(interaction.effective_snap().enabled);
+        assert!(!interaction.snap().enabled);
+
+        interaction.set_ctrl_down(false);
+        assert!(!interaction.effective_snap().enabled);
+
+        interaction.toggle_snap();
+        assert!(interaction.snap().enabled);
+        assert!(interaction.effective_snap().enabled);
+
+        interaction.set_ctrl_down(true);
+        assert!(!interaction.effective_snap().enabled);
     }
 }

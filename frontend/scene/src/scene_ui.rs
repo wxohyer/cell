@@ -71,6 +71,7 @@ pub struct SceneUi {
     transform_rejection: Option<&'static str>,
     rejected_transform_axis: Option<usize>,
     entity_target: Option<(Version, SceneEntityId)>,
+    entity_targets: Vec<SceneEntityId>,
 }
 
 impl SceneUi {
@@ -99,6 +100,7 @@ impl SceneUi {
             transform_rejection: None,
             rejected_transform_axis: None,
             entity_target: None,
+            entity_targets: Vec::new(),
         })
     }
 
@@ -189,6 +191,11 @@ impl SceneUi {
         });
         let selected = frame.selected;
         self.entity_target = version.zip(selected);
+        self.entity_targets = if version.is_some() {
+            frame.selected_entities.to_vec()
+        } else {
+            Vec::new()
+        };
         let accepted_basis = self
             .accepted_transform
             .map(|draft| (draft.version, draft.entity));
@@ -467,6 +474,20 @@ impl SceneUi {
         };
         let (version, entity) = self.entity_target?;
         Some((version, entity, active))
+    }
+
+    /// 返回当前属性面板启用开关触发时的完整多选目标列表（若仅单选则仅含主实体）。
+    pub fn entity_active_batch_action(
+        &self,
+        action: &UiAction,
+    ) -> Option<(Version, SceneEntityId, Vec<SceneEntityId>, bool)> {
+        let (version, entity, active) = self.entity_active_action(action)?;
+        let entities = if self.entity_targets.len() > 1 && self.entity_targets.contains(&entity) {
+            self.entity_targets.clone()
+        } else {
+            vec![entity]
+        };
+        Some((version, entity, entities, active))
     }
 
     pub fn parameter_pointer_down(&self) -> bool {

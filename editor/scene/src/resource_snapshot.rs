@@ -251,17 +251,39 @@ impl SceneResourceSnapshot {
         resources.generated = self.projection.generated.clone();
         let projection =
             project_static_scene(&scene, &resources, limits, &|| false).map_err(invalid)?;
-        let mut updated = self.clone();
-        updated.scene = scene;
-        updated.resources.generated = projection.generated.clone();
-        updated
-            .prepared
+        resources.generated = projection.generated.clone();
+        let mut prepared = self.prepared.clone();
+        prepared
             .prepare_generated(&projection)
             .map_err(editor_resources::into_project_error)?;
-        updated.projection = projection;
-        updated.author_revision = author_revision;
-        updated.author_dirty = author_dirty;
-        if let Some(source) = updated.provenance.as_mut() {
+        // Construct the updated runtime snapshot directly instead of going through
+        // `self.clone()` + `DerefMut` (`Arc::make_mut`), which would deep-clone the
+        // old `scene`, `projection`, and `resources` only to immediately overwrite them.
+        let runtime = Arc::new(SceneRuntimeSnapshot {
+            root_kind: self.root_kind,
+            source_identity: None,
+            effect_version_aliases: self.effect_version_aliases.clone(),
+            project: self.project,
+            scene_asset: self.scene_asset,
+            scene,
+            resources,
+            effects: self.effects.clone(),
+            effect_models: self.effect_models.clone(),
+            materials: self.materials.clone(),
+            textures: self.textures.clone(),
+            animations: self.animations.clone(),
+            gaussians: self.gaussians.clone(),
+            audios: self.audios.clone(),
+            blocks: self.blocks.clone(),
+            current_versions: self.current_versions.clone(),
+            projection,
+            demand: self.demand,
+            prepared,
+            residency_generation: self.residency_generation,
+            readiness: self.readiness.clone(),
+        });
+        let mut provenance = self.provenance.clone();
+        if let Some(source) = provenance.as_mut() {
             let saved_revision = match source.author {
                 SceneSourceProvenance::Published { revision, .. } => Some(revision),
                 SceneSourceProvenance::Author { saved_revision, .. } => saved_revision,
@@ -275,7 +297,14 @@ impl SceneResourceSnapshot {
                 author_cursor: None,
             };
         }
-        Ok(updated)
+        Ok(Self {
+            runtime,
+            project_revision: self.project_revision,
+            author_revision,
+            author_dirty,
+            provenance,
+            stats: self.stats.clone(),
+        })
     }
 
     /// Reproject an accepted Scene image while retaining its exact session author lease.

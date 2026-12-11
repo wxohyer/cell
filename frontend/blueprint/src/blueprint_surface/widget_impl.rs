@@ -348,13 +348,45 @@ impl Widget for View {
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(*pointer);
-                        // 即使融合期间，预览也始终终止于指针。
-                        BlueprintPaint::draw_wire_drag(r, fixed, *pointer, definition.data_type);
+                        let visual_tip = match candidate {
+                            Some(candidate) if candidate.compatible => {
+                                crate::blueprint_paint::WireFusion::magnetic_tip(
+                                    *pointer,
+                                    candidate.position,
+                                    scale,
+                                )
+                            }
+                            Some(candidate) => crate::blueprint_paint::WireFusion::repelled_tip(
+                                *pointer,
+                                candidate.position,
+                                fixed,
+                                scale,
+                            ),
+                            None => *pointer,
+                        };
+                        let target_type = candidate
+                            .filter(|candidate| candidate.compatible)
+                            .map(|candidate| candidate.data_type);
+                        let conversion = candidate
+                            .filter(|candidate| candidate.compatible)
+                            .map(|candidate| match definition.direction {
+                                PinDirection::Output => (definition.data_type, candidate.data_type),
+                                PinDirection::Input => (candidate.data_type, definition.data_type),
+                            });
+                        BlueprintPaint::draw_wire_drag_trimmed(
+                            r,
+                            fixed,
+                            visual_tip,
+                            definition.data_type,
+                            5.5 * scale,
+                        );
                         wire_overlay = Some((
-                            *pointer,
+                            visual_tip,
                             endpoint,
                             candidate.map(|candidate| candidate.compatible),
                             definition.data_type,
+                            target_type,
+                            conversion,
                         ));
                     }
                     let pin_overlay_needed = release.is_some()
@@ -370,19 +402,36 @@ impl Widget for View {
                     {
                         self.render_inline_field(r);
                     }
-                    if let Some((pointer, endpoint, compatible, data_type)) = wire_overlay {
-                        BlueprintPaint::draw_wire_fusion_overlay(
-                            r, pointer, endpoint, compatible, scale, data_type,
+                    if let Some((
+                        pointer,
+                        endpoint,
+                        compatible,
+                        data_type,
+                        target_type,
+                        _,
+                    )) = wire_overlay
+                    {
+                        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+                            r,
+                            pointer,
+                            endpoint,
+                            compatible,
+                            scale,
+                            data_type,
+                            target_type,
+                            None,
                         );
                     }
                     if let Some(effect) = release {
-                        BlueprintPaint::draw_wire_fusion_fade(
+                        BlueprintPaint::draw_wire_fusion_fade_with_target(
                             r,
                             effect.position(),
                             effect.endpoint,
                             Some(true),
                             effect.scale,
                             effect.data_type,
+                            Some(effect.target_type),
+                            None,
                             effect.opacity(),
                         );
                     }
@@ -390,6 +439,24 @@ impl Widget for View {
                         self.draw_pin_overlay(r, d, origin, scale);
                     }
                     self.draw_hovered_pins(r, d, origin, scale);
+                    if let Some((
+                        pointer,
+                        endpoint,
+                        Some(true),
+                        _,
+                        _,
+                        Some((from_ty, to_ty)),
+                    )) = wire_overlay
+                    {
+                        BlueprintPaint::draw_wire_conversion_badge(
+                            r,
+                            pointer,
+                            endpoint,
+                            from_ty,
+                            to_ty,
+                            scale,
+                        );
+                    }
                     if let Some(marquee) = &self.interaction.marquee {
                         r.draw_rect(
                             marquee.rect(),
@@ -738,6 +805,9 @@ impl Widget for View {
                 return;
             }
             if matches!(self.kind, Kind::Canvas) {
+                if self.interaction.gesture.is_some() {
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
+                }
                 self.interaction.gesture = None;
                 self.interaction.drag = None;
                 ctx.release_pointer();
@@ -881,6 +951,8 @@ impl Widget for View {
                     self.interaction.drag = None;
                     if matches!(self.interaction.gesture, Some(Gesture::Node { .. })) {
                         ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                    } else if matches!(self.interaction.gesture, Some(Gesture::Wire { .. })) {
+                        ctx.set_cursor_icon(eui::CursorIcon::Hidden);
                     }
                     if let Some(gesture) = &mut self.interaction.gesture {
                         match gesture {
@@ -1058,17 +1130,25 @@ impl Widget for View {
                                         }
                                         let from_pin = from.pin_id(fp)?;
                                         let to_pin = to.pin_id(tp)?;
+                                        let target_type = to.pin(tp)?.data_type;
+                                        let start_tip =
+                                            crate::blueprint_paint::WireFusion::magnetic_tip(
+                                                pointer.position,
+                                                candidate.position,
+                                                scale,
+                                            );
                                         self.interaction.released_fusion = Some(ReleasedFusion {
                                             context,
                                             node: other,
                                             pin: second.pin_id(other_pin)?,
-                                            pointer: pointer.position,
+                                            pointer: start_tip,
                                             endpoint: candidate.position,
                                             origin,
                                             scale,
                                             bounds: self.bounds,
                                             elapsed: 0.,
                                             data_type,
+                                            target_type,
                                             edge: (from.id, from_pin, to.id, to_pin),
                                             fixed: self.pin_position(first, pin, origin, scale),
                                             output_drag: a.direction == PinDirection::Output,
@@ -1459,6 +1539,8 @@ impl Widget for View {
             || self.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released)
         {
             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+        } else if matches!(self.interaction.gesture, Some(Gesture::Wire { .. })) {
+            ctx.set_cursor_icon(eui::CursorIcon::Hidden);
         }
         ctx.request_focus();
         ctx.request_paint();

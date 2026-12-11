@@ -226,13 +226,14 @@ pub(super) struct CanvasPaintCache {
     pub(super) hits: u64,
 }
 
-/// 当前指针附近的连线目标及其距离、位置和兼容性展示结果。
+/// 当前指针附近的连线目标及其距离、位置、数据类型和兼容性展示结果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct WireCandidate {
     pub(super) node: NodeId,
     pub(super) pin: usize,
     pub(super) position: Vec2,
     pub(super) distance: f32,
+    pub(super) data_type: blueprint_editor::PinType,
     pub(super) compatible: bool,
 }
 

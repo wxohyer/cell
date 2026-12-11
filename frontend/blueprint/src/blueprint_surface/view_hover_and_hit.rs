@@ -583,6 +583,7 @@ impl View {
             return None;
         }
         let source = document.node(source_node)?.pin(source_pin)?;
+        let snap_radius = crate::blueprint_paint::WireFusion::range_for_scale(scale);
         document
             .nodes
             .iter()
@@ -606,7 +607,7 @@ impl View {
                     let target = node.pin(pin)?;
                     let position = self.pin_position(node, pin, origin, scale);
                     let distance = position.distance(pointer);
-                    if distance > WIRE_SNAP_RADIUS || !distance.is_finite()
+                    if distance > snap_radius || !distance.is_finite()
                         || (node_visible && self.pin_is_covered_by_later_node(
                             document, order, node, self.node_position(node), pin, (origin, scale),
                         ))
@@ -618,6 +619,7 @@ impl View {
                         pin,
                         position,
                         distance,
+                        data_type: target.data_type,
                         compatible: match (source.direction, target.direction) {
                             (PinDirection::Output, PinDirection::Input) => {
                                 wire_feedback::pin_types_compatible(
@@ -646,7 +648,11 @@ impl View {
                     })
                 })
             })
-            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+            .min_by(|a, b| {
+                b.compatible
+                    .cmp(&a.compatible)
+                    .then_with(|| a.distance.total_cmp(&b.distance))
+            })
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);

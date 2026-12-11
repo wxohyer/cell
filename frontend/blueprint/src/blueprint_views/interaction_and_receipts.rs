@@ -53,6 +53,11 @@ impl BlueprintViews {
                     if view.interaction.marquee.is_some() {
                         return Some(eui::CursorIcon::Crosshair);
                     }
+                    if matches!(view.interaction.gesture, Some(Gesture::Wire { .. }))
+                        && view.gesture_at_presented_bounds()
+                    {
+                        return Some(eui::CursorIcon::Hidden);
+                    }
                     ((matches!(view.interaction.gesture, Some(Gesture::Node { .. }))
                         && view.gesture_at_presented_bounds())
                         || view.interaction.deferred_drag.as_ref().is_some_and(|d| !d.released))

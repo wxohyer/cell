@@ -53,6 +53,7 @@ pub(super) struct ReleasedFusion {
     pub(super) bounds: Rect,
     pub(super) elapsed: f32,
     pub(super) data_type: blueprint_editor::PinType,
+    pub(super) target_type: blueprint_editor::PinType,
     pub(super) edge: (
         NodeId,
         blueprint_editor::BlueprintPinId,

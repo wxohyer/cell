@@ -742,7 +742,14 @@ mod tests {
                     let (start, end) = effect.wire_ends();
                     assert_eq!(if reverse { start } else { end }, effect.position());
                     if elapsed == 0. {
-                        assert_eq!(effect.position(), pointer);
+                        assert_eq!(
+                            effect.position(),
+                            crate::blueprint_paint::WireFusion::magnetic_tip(
+                                pointer,
+                                destination,
+                                g.scale,
+                            )
+                        );
                     }
                     if elapsed == ReleasedFusion::MERGE {
                         assert_eq!(effect.position(), destination);
@@ -1906,8 +1913,9 @@ mod tests {
         assert_eq!(candidate.pin, 1);
         assert!(candidate.compatible);
 
+        // 兼容引脚优先：指针更靠近不兼容的 Boolean 引脚，但同在感应半径内的 String 引脚应被优先吸附。
         let bool_pin = view.pin_position(graph.node(print).unwrap(), 2, origin, scale);
-        let candidate = view
+        let preferred = view
             .wire_candidate(
                 &graph,
                 text,
@@ -1916,10 +1924,54 @@ mod tests {
                 origin,
                 scale,
             )
-            .expect("nearby Boolean input should be visible as an invalid candidate");
-        assert_eq!(candidate.node, print);
-        assert_eq!(candidate.pin, 2);
-        assert!(!candidate.compatible);
+            .expect("compatible String input inside snap radius should be preferred");
+        assert_eq!(preferred.node, print);
+        assert_eq!(preferred.pin, 1);
+        assert!(preferred.compatible);
+
+        // 当感应半径内不存在兼容引脚时，仍应回退到最近的不兼容引脚用于红圈反馈。
+        let branch = graph.add_node(
+            blueprint_editor::NodeTemplate::Branch,
+            Vec2::new(360., 360.),
+        );
+        let branch_bool = view.pin_position(graph.node(branch).unwrap(), 1, origin, scale);
+        let invalid = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                branch_bool + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby incompatible Boolean input should be visible as an invalid candidate");
+        assert_eq!(invalid.node, branch);
+        assert_eq!(invalid.pin, 1);
+        assert!(!invalid.compatible);
+
+        // 缩小画布时感应半径随缩放收敛（0.5x 下为 24 px），超出 24 px 不再误吸附。
+        let half_scale = 0.5;
+        let zoomed_out_pin = view.pin_position(graph.node(print).unwrap(), 1, origin, half_scale);
+        assert!(view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                zoomed_out_pin + Vec2::new(30., 0.),
+                origin,
+                half_scale,
+            )
+            .is_none());
+        assert!(view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                zoomed_out_pin + Vec2::new(20., 0.),
+                origin,
+                half_scale,
+            )
+            .is_some_and(|c| c.compatible));
     }
 
     #[test]
@@ -1956,12 +2008,17 @@ mod tests {
             Some(Gesture::Wire { pin: 2, .. })
         ));
         let mut font = eui::FontAtlas::default();
+        let ring_radius = 5.5 * geometry.scale;
         for offset in [
             Vec2::ZERO,
             Vec2::new(-2., 0.),
             Vec2::new(2., 0.),
             Vec2::new(-2., 3.),
             Vec2::new(0., 3.),
+            Vec2::new(-8., 0.),
+            Vec2::new(8., 0.),
+            Vec2::new(-8., 3.),
+            Vec2::new(0., 8.),
         ] {
             let pointer = fixed + offset;
             if offset != Vec2::ZERO {
@@ -1975,7 +2032,8 @@ mod tests {
                 .iter()
                 .filter(|v| v.color == wire_color && v.mode == 0.)
                 .collect();
-            assert_eq!(vertices.is_empty(), offset == Vec2::ZERO);
+            // 自由端连线会裁切到游标空心圆边缘，指针位移未超出圆半径时不绘制伸入圆内的线段。
+            assert_eq!(vertices.is_empty(), offset.length() <= ring_radius);
             let bounds = Rect::from_center_size(
                 fixed.lerp(pointer, 0.5),
                 Vec2::new(offset.x.abs(), offset.y.abs()) + Vec2::splat(4.),
@@ -2004,25 +2062,34 @@ mod tests {
             geometry.scale,
         );
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        assert_eq!(views.node_drag_cursor(&scene), Some(eui::CursorIcon::Hidden));
         let near_target = target + Vec2::new(20., 0.);
         pointer_event(&mut scene, near_target, PointerEventKind::Move, false);
+        assert_eq!(views.node_drag_cursor(&scene), Some(eui::CursorIcon::Hidden));
         assert!(
             views.take_edit_actions().is_empty(),
             "drag updates never submit"
         );
         assert!(graph.connections.is_empty());
-        // 检查实际绘制输出：预览贝塞尔曲线终止于光标。
+        // 检查实际绘制输出：预览贝塞尔曲线终止于带平滑磁吸偏移的视觉端点。
+        let visual_tip = crate::blueprint_paint::WireFusion::magnetic_tip(
+            near_target,
+            target,
+            geometry.scale,
+        );
+        assert!(visual_tip.distance(target) < near_target.distance(target));
         let mut font = eui::FontAtlas::default();
         let mut painter = eui::Renderer::new(&mut font, None);
         scene.root().render(&mut painter);
         let actual = painter.into_mesh();
         let mut expected = eui::Renderer::new(&mut font, None);
         expected.push_clip(geometry.bounds);
-        BlueprintPaint::draw_wire_drag(
+        BlueprintPaint::draw_wire_drag_trimmed(
             &mut expected,
             start,
-            near_target,
+            visual_tip,
             graph.node(first).unwrap().pin(0).unwrap().data_type,
+            5.5 * geometry.scale,
         );
         let wire = expected.into_mesh();
         assert!(
@@ -2030,10 +2097,11 @@ mod tests {
                 .vertices
                 .windows(wire.vertices.len())
                 .any(|vertices| vertices == wire.vertices.as_slice()),
-            "preview must follow the pointer through fusion"
+            "preview must follow the magnetic tip through fusion"
         );
         assert!(actual.vertices.iter().any(|v| v.mode < -3.5));
         pointer_event(&mut scene, near_target, PointerEventKind::Up, false);
+        assert_eq!(views.node_drag_cursor(&scene), None);
         assert!(matches!(
             views.take_edit_actions().as_slice(),
             [BlueprintEditAction {
@@ -2066,7 +2134,10 @@ mod tests {
         let effect = view
             .interaction.released_fusion
             .expect("release feedback must survive pointer Up");
-        assert_eq!(effect.position(), end);
+        assert_eq!(
+            effect.position(),
+            crate::blueprint_paint::WireFusion::magnetic_tip(end, destination, g.scale)
+        );
         assert!(view.needs_frame());
         scene.with_widget_mut(g.widget, |w| {
             let view = w.as_any_mut().downcast_mut::<View>().unwrap();

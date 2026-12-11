@@ -29,8 +29,62 @@ pub(crate) struct WireFusion {
 }
 impl WireFusion {
     pub const RANGE: f32 = 48.;
+    pub const MIN_RANGE: f32 = 24.;
+    pub const MAX_RANGE: f32 = 56.;
+
+    /// 随画布缩放自适应的屏幕空间吸附与融合感应半径；100% 缩放时保持 48 px。
+    pub fn range_for_scale(scale: f32) -> f32 {
+        if !scale.is_finite() || scale <= 0. {
+            return Self::RANGE;
+        }
+        (Self::RANGE * scale).clamp(Self::MIN_RANGE, Self::MAX_RANGE)
+    }
+
+    /// 当指针靠近兼容引脚时，返回带轻微平滑磁吸偏移的视觉端点；
+    /// 连线预览与融合液滴共享此端点，避免松手瞬间跳变。
+    pub fn magnetic_tip(pointer: Vec2, endpoint: Vec2, scale: f32) -> Vec2 {
+        let distance = pointer.distance(endpoint);
+        if !distance.is_finite() || distance <= 0.001 {
+            return endpoint;
+        }
+        let shape = Self::at(distance, scale);
+        if shape.strength <= 0. {
+            return pointer;
+        }
+        let smooth = shape.strength * shape.strength * (3. - 2. * shape.strength);
+        let pull = 0.28 * smooth;
+        pointer.lerp(endpoint, pull)
+    }
+
+    /// 当指针靠近不兼容引脚时，返回沿外推方向平滑排斥后的视觉端点；
+    /// 距离越近排斥越明显，避免连线末端落到不兼容引脚上，形成清晰的“同极排斥”手感。
+    pub fn repelled_tip(pointer: Vec2, endpoint: Vec2, fallback_origin: Vec2, scale: f32) -> Vec2 {
+        let range = Self::range_for_scale(scale);
+        let delta = pointer - endpoint;
+        let distance = delta.length();
+        if !distance.is_finite() || distance >= range {
+            return pointer;
+        }
+        let dir = if distance > 0.001 {
+            delta / distance
+        } else {
+            let fallback = fallback_origin - endpoint;
+            let fallback_len = fallback.length();
+            if fallback_len.is_finite() && fallback_len > 0.001 {
+                fallback / fallback_len
+            } else {
+                Vec2::new(-1.0, 0.0)
+            }
+        };
+        let strength = (1. - distance / range).clamp(0., 1.);
+        let smooth = strength * strength * (3. - 2. * strength);
+        let max_push = (11.5 * scale).min(range * 0.32);
+        pointer + dir * (max_push * smooth)
+    }
+
     pub fn at(distance: f32, scale: f32) -> Self {
-        let strength = (1. - distance / Self::RANGE).clamp(0., 1.);
+        let range = Self::range_for_scale(scale);
+        let strength = (1. - distance / range).clamp(0., 1.);
         let t = (strength * 4.).clamp(0., 1.);
         let grow = t * t * (3. - 2. * t);
         let cursor_radius = 5.5 * scale;
@@ -49,7 +103,7 @@ impl WireFusion {
             target_radius,
             softness,
             strength,
-            connected: distance.is_finite() && distance <= Self::RANGE && saddle <= -1.,
+            connected: distance.is_finite() && distance <= range && saddle <= -1.,
         }
     }
 }
@@ -591,11 +645,13 @@ impl BlueprintPaint {
         Self::draw_wire_stroke(renderer, &points, data_type, opacity);
     }
 
-    pub(super) fn draw_wire_drag(
+    /// 绘制拖拽中的临时连线，并在自由端按指定半径裁剪折线，使线头准确停在空心圆环边缘而非穿入圆内。
+    pub(super) fn draw_wire_drag_trimmed(
         renderer: &mut Renderer<'_>,
         fixed: Vec2,
         pointer: Vec2,
         data_type: PinType,
+        end_trim: f32,
     ) {
         if fixed == pointer {
             return;
@@ -611,6 +667,10 @@ impl BlueprintPaint {
         );
         for point in &mut points {
             *point += fixed;
+        }
+        trim_polyline_end_at_circle(&mut points, pointer, end_trim);
+        if points.len() < 2 {
+            return;
         }
         Self::draw_wire_stroke(renderer, &points, data_type, 0.9);
     }
@@ -745,8 +805,56 @@ impl BlueprintPaint {
         scale: f32,
         data_type: PinType,
     ) {
-        Self::draw_wire_fusion_fade(
-            renderer, pointer, endpoint, compatible, scale, data_type, 1.,
+        Self::draw_wire_fusion_fade_with_target(
+            renderer, pointer, endpoint, compatible, scale, data_type, None, None, 1.,
+        );
+    }
+
+    /// 在所有引脚覆层之上绘制隐式类型转换提示胶囊，避免被上方引脚或连线遮挡。
+    pub(crate) fn draw_wire_conversion_badge(
+        renderer: &mut Renderer<'_>,
+        pointer: Vec2,
+        endpoint: Vec2,
+        from_ty: PinType,
+        to_ty: PinType,
+        scale: f32,
+    ) {
+        if !is_implicit_conversion(from_ty, to_ty) {
+            return;
+        }
+        let shape = WireFusion::at(pointer.distance(endpoint), scale);
+        draw_implicit_conversion_badge(
+            renderer,
+            pointer.lerp(endpoint, 0.5),
+            from_ty,
+            to_ty,
+            scale,
+            0.55 + 0.45 * shape.strength,
+        );
+    }
+
+    /// 带目标类型与隐式转换提示的拖拽融合覆盖层。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_wire_fusion_overlay_with_conversion(
+        renderer: &mut Renderer<'_>,
+        pointer: Vec2,
+        endpoint: Vec2,
+        compatible: Option<bool>,
+        scale: f32,
+        data_type: PinType,
+        target_type: Option<PinType>,
+        conversion: Option<(PinType, PinType)>,
+    ) {
+        Self::draw_wire_fusion_fade_with_target(
+            renderer,
+            pointer,
+            endpoint,
+            compatible,
+            scale,
+            data_type,
+            target_type,
+            conversion,
+            1.,
         );
     }
 
@@ -759,28 +867,175 @@ impl BlueprintPaint {
         data_type: PinType,
         opacity: f32,
     ) {
-        let shape = WireFusion::at(pointer.distance(endpoint), scale);
+        Self::draw_wire_fusion_fade_with_target(
+            renderer, pointer, endpoint, compatible, scale, data_type, None, None, opacity,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_wire_fusion_fade_with_target(
+        renderer: &mut Renderer<'_>,
+        pointer: Vec2,
+        endpoint: Vec2,
+        compatible: Option<bool>,
+        scale: f32,
+        data_type: PinType,
+        target_type: Option<PinType>,
+        conversion: Option<(PinType, PinType)>,
+        opacity: f32,
+    ) {
+        let distance = pointer.distance(endpoint);
+        let shape = WireFusion::at(distance, scale);
+        let clamped_opacity = opacity.clamp(0., 1.);
         if compatible == Some(true) {
+            let base_color = pin_color(data_type);
+            let fusion_color = match target_type {
+                Some(target) if target != data_type => {
+                    blend_color(base_color, pin_color(target), 0.45 * shape.strength)
+                }
+                _ => base_color,
+            };
             renderer.draw_sdf_fusion(
                 pointer,
                 endpoint,
                 shape.cursor_radius,
                 shape.target_radius,
                 shape.softness,
-                pin_color(data_type).with_alpha(
+                fusion_color.with_alpha(
                     ((if shape.connected {
                         240.
                     } else {
                         150. + 90. * shape.strength
-                    }) * opacity.clamp(0., 1.)) as u8,
+                    }) * clamped_opacity) as u8,
                 ),
             );
+            // 执行流引脚为带方向折线的胶囊，融合期间在目标端保留方向箭头避免形态跳变。
+            if data_type == PinType::Flow {
+                let interior = Color32::from_rgb(18, 21, 26);
+                let target_alpha = ((0.55 + 0.45 * shape.strength) * clamped_opacity * 255.)
+                    .round() as u8;
+                if target_alpha > 0 {
+                    let chevron = flow_chevron(endpoint, scale);
+                    renderer.draw_polyline(
+                        &chevron,
+                        StrokeStyle::new(interior.with_alpha(target_alpha), 1.65 * scale),
+                        false,
+                    );
+                }
+                let separation = (distance / (11.0 * scale).max(0.001)).clamp(0., 1.);
+                let cursor_alpha = (separation * shape.strength * clamped_opacity * 220.)
+                    .round() as u8;
+                if shape.connected && cursor_alpha > 0 {
+                    let chevron = flow_chevron(pointer, scale);
+                    renderer.draw_polyline(
+                        &chevron,
+                        StrokeStyle::new(interior.with_alpha(cursor_alpha), 1.5 * scale),
+                        false,
+                    );
+                }
+            }
+            if let Some((from_ty, to_ty)) = conversion
+                && is_implicit_conversion(from_ty, to_ty)
+                && clamped_opacity > 0.05
+            {
+                draw_implicit_conversion_badge(
+                    renderer,
+                    pointer.lerp(endpoint, 0.5),
+                    from_ty,
+                    to_ty,
+                    scale,
+                    clamped_opacity * (0.55 + 0.45 * shape.strength),
+                );
+            }
+        } else if compatible == Some(false) {
+            let color = Color32::from_rgb(242, 96, 111);
+            let range = WireFusion::range_for_scale(scale);
+            let min_gap = (11.5 * scale).min(range * 0.32);
+            let raw_strength = ((range - distance) / (range - min_gap).max(0.001)).clamp(0., 1.);
+            let repel = raw_strength * raw_strength * (3. - 2. * raw_strength);
+
+            // 不兼容目标引脚的克制红色斥力环与轻度外发光。
+            let barrier_radius = (6.6 + 1.6 * repel) * scale;
+            let barrier_rect = Rect::from_min_max(
+                endpoint - Vec2::splat(barrier_radius),
+                endpoint + Vec2::splat(barrier_radius),
+            );
+            if repel > 0.02 {
+                Self::draw_pin_glow(
+                    renderer,
+                    barrier_rect,
+                    barrier_radius,
+                    color,
+                    scale,
+                    0.30 * repel * clamped_opacity,
+                );
+            }
+            renderer.draw_circle(
+                endpoint,
+                barrier_radius,
+                Some(color.with_alpha((18. * repel * clamped_opacity).round() as u8)),
+                Some(StrokeStyle::new(
+                    color.with_alpha(((75. + 115. * repel) * clamped_opacity).round() as u8),
+                    1.35 * scale,
+                )),
+            );
+
+            // 目标引脚朝向连线末端的柔和弧形排斥屏障。
+            let delta = pointer - endpoint;
+            if delta.length() > 0.001 && repel > 0.02 {
+                let base_angle = delta.y.atan2(delta.x);
+                let arc_radius = (9.8 + 1.6 * repel) * scale;
+                let half_span = 0.48_f32;
+                let mut arc = [Vec2::ZERO; 9];
+                for (index, point) in arc.iter_mut().enumerate() {
+                    let t = index as f32 / 8.0;
+                    let angle = base_angle - half_span + (2.0 * half_span) * t;
+                    *point = endpoint + Vec2::new(angle.cos(), angle.sin()) * arc_radius;
+                }
+                renderer.draw_polyline_aa(
+                    &arc,
+                    StrokeStyle::new(
+                        color.with_alpha(((55. + 120. * repel) * clamped_opacity).round() as u8),
+                        (1.35 + 0.35 * repel) * scale,
+                    ),
+                );
+            }
+
+            // 被推开的连线末端红环与禁止叉号。
+            renderer.draw_circle(
+                pointer,
+                shape.cursor_radius,
+                Some(color.with_alpha(((20. + 24. * repel) * clamped_opacity).round() as u8)),
+                Some(StrokeStyle::new(
+                    color.with_alpha(((170. + 55. * repel) * clamped_opacity).round() as u8),
+                    WIRE_RING_WIDTH * scale,
+                )),
+            );
+            if repel > 0.08 {
+                let cross = 2.2 * scale;
+                let cross_style = StrokeStyle::new(
+                    color.with_alpha((190. * repel * clamped_opacity).round() as u8),
+                    1.25 * scale,
+                );
+                renderer.draw_polyline(
+                    &[
+                        pointer + Vec2::new(-cross, -cross),
+                        pointer + Vec2::new(cross, cross),
+                    ],
+                    cross_style,
+                    false,
+                );
+                renderer.draw_polyline(
+                    &[
+                        pointer + Vec2::new(-cross, cross),
+                        pointer + Vec2::new(cross, -cross),
+                    ],
+                    cross_style,
+                    false,
+                );
+            }
         } else {
-            let color = if compatible == Some(false) {
-                Color32::from_rgb(242, 96, 111)
-            } else {
-                pin_color(data_type)
-            };
+            let color = pin_color(data_type);
             renderer.draw_circle(
                 pointer,
                 shape.cursor_radius,
@@ -1285,6 +1540,39 @@ fn sample_wire_curve(start: Vec2, c1: Vec2, c2: Vec2, end: Vec2) -> Vec<Vec2> {
     points
 }
 
+/// 将折线自由端裁剪到以 `center` 为圆心、`radius` 为半径的圆周上，避免线头伸入空心游标圆环内部。
+fn trim_polyline_end_at_circle(points: &mut Vec<Vec2>, center: Vec2, radius: f32) {
+    if !radius.is_finite() || radius <= 0. || points.len() < 2 {
+        return;
+    }
+    let radius_sq = radius * radius;
+    while points.len() >= 2 {
+        let end = *points.last().unwrap();
+        let prev = points[points.len() - 2];
+        if (end - center).length_squared() >= radius_sq {
+            return;
+        }
+        if (prev - center).length_squared() < radius_sq {
+            points.pop();
+            continue;
+        }
+        let d = end - prev;
+        let f = prev - center;
+        let a = d.length_squared();
+        if a <= f32::EPSILON {
+            points.pop();
+            return;
+        }
+        let b = 2.0 * f.dot(d);
+        let c = f.length_squared() - radius_sq;
+        let disc = (b * b - 4.0 * a * c).max(0.0).sqrt();
+        let t = ((-b - disc) / (2.0 * a)).clamp(0.0, 1.0);
+        *points.last_mut().unwrap() = prev + d * t;
+        return;
+    }
+    points.clear();
+}
+
 /// 执行端口绘制为带方向折线的紧凑胶囊；轮廓/实心连接态沿用蓝图惯例，
 /// 圆角胶囊形成独特执行流形状，无需大型三角播放图标。
 fn draw_flow_pin(
@@ -1329,6 +1617,67 @@ fn flow_chevron(center: Vec2, zoom: f32) -> [Vec2; 3] {
         Vec2::new(tip, center.y),
         Vec2::new(left, center.y + half_height),
     ]
+}
+
+/// 判定两个兼容引脚之间是否发生了具体类型的隐式转换（排除通配 `Any`）。
+pub(crate) fn is_implicit_conversion(from: PinType, to: PinType) -> bool {
+    from != to && !matches!(from, PinType::Any) && !matches!(to, PinType::Any)
+}
+
+fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0., 1.);
+    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+/// 在拖拽隐式转换连线时于液桥上方绘制紧凑类型转换提示胶囊（如「整数 → 字符串」）。
+fn draw_implicit_conversion_badge(
+    renderer: &mut Renderer<'_>,
+    anchor: Vec2,
+    from: PinType,
+    to: PinType,
+    scale: f32,
+    opacity: f32,
+) {
+    let clamped = opacity.clamp(0., 1.);
+    if clamped <= 0.02 {
+        return;
+    }
+    let label = format!("{} → {}", from.label(), to.label());
+    let badge_scale = scale.clamp(0.75, 1.35);
+    let font_size = 10.5 * badge_scale;
+    let pad_x = 7.0 * badge_scale;
+    let height = 20.0 * badge_scale;
+    let approx_width = label
+        .chars()
+        .map(|ch| if ch.is_ascii() { 0.58 } else { 1.08 })
+        .sum::<f32>()
+        * font_size;
+    let width = approx_width + pad_x * 2.0 + 4.0 * badge_scale;
+    let center = anchor + Vec2::new(0., -(20.0 * badge_scale + height * 0.5));
+    let rect = Rect::from_center_size(center, Vec2::new(width, height));
+    let accent = pin_color(to);
+    let bg = Color32::from_rgba_unmultiplied(19, 23, 30, (242. * clamped).round() as u8);
+    let border = accent.with_alpha((205. * clamped).round() as u8);
+    let text_color = Color32::from_rgba_unmultiplied(232, 238, 248, (250. * clamped).round() as u8);
+    renderer.draw_rounded_rect(
+        rect,
+        height * 0.45,
+        Some(bg),
+        Some(StrokeStyle::new(border, 1.1 * badge_scale)),
+    );
+    renderer.draw_text(
+        Vec2::new(rect.min.x + pad_x, rect.min.y + 3.5 * badge_scale),
+        &label,
+        text_color,
+        font_size,
+        None,
+    );
 }
 
 pub fn pin_color(data_type: PinType) -> Color32 {
@@ -1795,6 +2144,133 @@ mod tests {
             assert!(shape.target_radius <= 5.5 * 1.2);
         }
         assert!((near.target_radius / 5.5 - 1.2).abs() < 0.0001);
+    }
+
+    #[test]
+    fn fusion_range_adapts_to_zoom_and_magnetic_tip_pulls_smoothly() {
+        assert_eq!(WireFusion::range_for_scale(1.0), 48.0);
+        assert_eq!(WireFusion::range_for_scale(0.5), 24.0);
+        assert_eq!(WireFusion::range_for_scale(0.2), 24.0);
+        assert_eq!(WireFusion::range_for_scale(2.0), 56.0);
+
+        let endpoint = Vec2::new(100.0, 50.0);
+        let far = endpoint + Vec2::new(48.0, 0.0);
+        assert_eq!(WireFusion::magnetic_tip(far, endpoint, 1.0), far);
+
+        let mid = endpoint + Vec2::new(20.0, 0.0);
+        let pulled = WireFusion::magnetic_tip(mid, endpoint, 1.0);
+        assert!(pulled.x < mid.x && pulled.x > endpoint.x);
+        assert_eq!(pulled.y, endpoint.y);
+
+        assert_eq!(WireFusion::magnetic_tip(endpoint, endpoint, 1.0), endpoint);
+    }
+
+    #[test]
+    fn flow_fusion_preserves_chevron_and_implicit_conversion_blends_with_badge() {
+        let mut font = eui::FontAtlas::default();
+        // Flow 融合除 SDF Quad 外，应叠加执行流方向折线避免圆形吞掉箭头。
+        let mut flow_renderer = Renderer::new(&mut font, None);
+        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+            &mut flow_renderer,
+            Vec2::new(20.0, 20.0),
+            Vec2::new(34.0, 20.0),
+            Some(true),
+            1.0,
+            PinType::Flow,
+            Some(PinType::Flow),
+            None,
+        );
+        let flow_mesh = flow_renderer.into_mesh();
+        assert!(flow_mesh.vertices.iter().any(|v| v.mode < -3.5));
+        assert!(
+            flow_mesh.vertices.len() > 4,
+            "Flow fusion should preserve directional chevron strokes"
+        );
+
+        // 隐式转换（Integer -> String）应触发颜色混合并绘制转换提示胶囊与文字。
+        assert!(is_implicit_conversion(PinType::Integer, PinType::String));
+        assert!(!is_implicit_conversion(PinType::Integer, PinType::Integer));
+        assert!(!is_implicit_conversion(PinType::Any, PinType::String));
+
+        let mut conv_renderer = Renderer::new(&mut font, None);
+        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+            &mut conv_renderer,
+            Vec2::new(20.0, 20.0),
+            Vec2::new(34.0, 20.0),
+            Some(true),
+            1.0,
+            PinType::Integer,
+            Some(PinType::String),
+            Some((PinType::Integer, PinType::String)),
+        );
+        let conv_mesh = conv_renderer.into_mesh();
+        let sdf_vertex = conv_mesh
+            .vertices
+            .iter()
+            .find(|v| v.mode < -3.5)
+            .expect("should emit SDF fusion quad");
+        assert_ne!(
+            sdf_vertex.color.to_rgba()[..3],
+            pin_color(PinType::Integer).to_rgba()[..3],
+            "implicit conversion should blend source and target pin colors"
+        );
+        assert!(
+            !conv_mesh.glyphs.is_empty(),
+            "implicit conversion should render a type conversion badge"
+        );
+    }
+
+    #[test]
+    fn incompatible_pin_repels_tip_outward_and_draws_repulsion_barrier() {
+        let endpoint = Vec2::new(100.0, 50.0);
+        let source = Vec2::new(20.0, 50.0);
+
+        // 超出感应范围时不偏移。
+        let far = endpoint + Vec2::new(48.0, 0.0);
+        assert_eq!(WireFusion::repelled_tip(far, endpoint, source, 1.0), far);
+
+        // 范围内应沿远离不兼容引脚的方向平滑外推。
+        let near = endpoint + Vec2::new(16.0, 0.0);
+        let pushed = WireFusion::repelled_tip(near, endpoint, source, 1.0);
+        assert!(pushed.x > near.x);
+        assert!((pushed.y - near.y).abs() < 0.001);
+
+        // 光标与不兼容引脚中心重合时，应稳定退回源引脚方向且无 NaN，且力度克制不过度弹远。
+        let centered = WireFusion::repelled_tip(endpoint, endpoint, source, 1.0);
+        assert!(centered.x < endpoint.x - 9.0 && centered.x > endpoint.x - 14.0);
+        assert!((centered.y - endpoint.y).abs() < 0.001);
+
+        // 拖拽连线末端裁剪应精准停在游标圆环边缘，不伸入圆内。
+        let mut pts = vec![Vec2::new(0.0, 50.0), Vec2::new(50.0, 50.0), Vec2::new(100.0, 50.0)];
+        trim_polyline_end_at_circle(&mut pts, Vec2::new(100.0, 50.0), 5.5);
+        let trimmed_end = *pts.last().unwrap();
+        assert!((trimmed_end.distance(Vec2::new(100.0, 50.0)) - 5.5).abs() < 0.001);
+        assert!(trimmed_end.x < 100.0);
+
+        // 不兼容排斥覆盖层应绘制目标斥力环、弧形屏障与末端禁止标记。
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+            &mut renderer,
+            pushed,
+            endpoint,
+            Some(false),
+            1.0,
+            PinType::Integer,
+            None,
+            None,
+        );
+        let mesh = renderer.into_mesh();
+        assert!(
+            mesh.vertices.len() > 16,
+            "incompatible repulsion should emit target barrier, arc, and tip indicator"
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|v| v.color.to_rgba()[..3] == Color32::from_rgb(242, 96, 111).to_rgba()[..3]),
+            "repulsion visuals should use warning red tint"
+        );
     }
 
     #[test]

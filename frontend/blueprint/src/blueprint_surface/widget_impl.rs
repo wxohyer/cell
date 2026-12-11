@@ -1206,7 +1206,7 @@ impl Widget for View {
                                                 pointer.position,
                                                 candidate.position,
                                                 scale,
-                                                self.state.borrow().pin_effects.tuning.fusion,
+                                                self.state.borrow().pin_effects.tuning.fusion.for_pin(data_type),
                                             );
                                         self.interaction.released_fusion = Some(ReleasedFusion {
                                             context,

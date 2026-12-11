@@ -904,7 +904,7 @@ impl BlueprintPaint {
         tuning: PinEffectsTuning,
     ) {
         let distance = pointer.distance(endpoint);
-        let fusion = tuning.fusion;
+        let fusion = tuning.fusion.for_pin(data_type);
         let shape = WireFusion::at_with_config(distance, scale, fusion);
         let clamped_opacity = opacity.clamp(0., 1.);
         if compatible == Some(true) {

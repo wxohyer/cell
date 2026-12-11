@@ -822,7 +822,11 @@ impl View {
     ) {
         use crate::blueprint_paint::WireFusion;
 
-        let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
+        let Some(pin) = document.node(source.0).and_then(|node| node.pin(source.1)) else {
+            return (None, pointer, None);
+        };
+        let fusion = tuning.fusion.for_pin(pin.data_type);
+        let attraction = WireFusion::scaled_range(fusion.range, scale);
         let repulsion = tuning.repulsion.range * scale;
         let candidates = self.wire_candidates_in_range(
             document,
@@ -849,7 +853,9 @@ impl View {
             WireVisualTarget::Drag | WireVisualTarget::Nearest => compatible
                 .filter(|c| {
                     nearest.is_none()
-                        || WireFusion::at_with_config(c.distance, scale, tuning.fusion).connected
+                        || (pin.data_type == blueprint_editor::PinType::Flow
+                            && nearest.is_some_and(|n| c.distance < n.distance))
+                        || WireFusion::at_with_config(c.distance, scale, fusion).connected
                         || (matches!(target, WireVisualTarget::Nearest)
                             && nearest.is_some_and(|n| c.distance < n.distance))
                 })
@@ -864,9 +870,9 @@ impl View {
                 pointer,
                 primary.position,
                 scale,
-                tuning.fusion,
+                fusion,
             );
-            if !WireFusion::at_with_config(tip.distance(primary.position), scale, tuning.fusion)
+            if !WireFusion::at_with_config(tip.distance(primary.position), scale, fusion)
                 .connected
             {
                 return (Some(primary), tip, None);
@@ -898,7 +904,7 @@ impl View {
                 scale,
                 tuning.repulsion,
                 candidates.iter().map(|c| c.contour),
-                primary.compatible.then_some(tuning.fusion.cursor_radius),
+                primary.compatible.then_some(fusion.cursor_radius),
             )
         };
         let mut effect = solve(tip);
@@ -906,7 +912,7 @@ impl View {
             // Crossing a repelling pin can project the droplet onto its far side.
             // Keep contact on the side facing the connected pin in that case.
             let connected = |p: Vec2| {
-                WireFusion::at_with_config(p.distance(primary.position), scale, tuning.fusion)
+                WireFusion::at_with_config(p.distance(primary.position), scale, fusion)
                     .connected
             };
             if !connected(effect.tip) {

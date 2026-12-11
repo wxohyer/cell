@@ -205,3 +205,19 @@ fn fusion_is_zoom_invariant_in_graph_units() {
         }
     }
 }
+
+#[test]
+fn flow_fusion_senses_twice_as_far_without_changing_data_pins() {
+    let base = PinEffectsTuning::DEFAULT.fusion;
+    let data = base.for_pin(PinType::String);
+    let flow = base.for_pin(PinType::Flow);
+    assert_eq!(data, base);
+    assert_eq!(flow.range, 37.);
+    assert_eq!(flow.range, data.range * 2.);
+    for zoom in [0.5, 1., 2.] {
+        let at = |d, config| WireFusion::at_with_config(d * zoom, zoom, config).strength;
+        assert_eq!(at(25., data), 0.);
+        assert!(at(25., flow) > 0.);
+        assert_eq!(at(37., flow), 0.);
+    }
+}

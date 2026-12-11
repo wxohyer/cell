@@ -49,6 +49,13 @@ pub(crate) struct PinFusionConfig {
 }
 
 impl PinFusionConfig {
+    pub(crate) fn for_pin(mut self, ty: blueprint_editor::PinType) -> Self {
+        if ty == blueprint_editor::PinType::Flow {
+            self.range *= 2.;
+        }
+        self
+    }
+
     pub(crate) const DEFAULT: Self = Self {
         range: 18.5,
         magnetic_pull: 0.2,

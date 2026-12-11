@@ -89,7 +89,8 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 
 成员变量的独立验收窗口使用真实 v3 工程。它创建 `Main.bp` 和 `Other.bp`，支持新增、
 修改和删除、切换文档、撤销、重做和保存重开。`Main.bp` 中的 `Speed` 已有读取节点引用，
-可以用它验证删除失败时的提示与历史。macOS 默认将验收工程放在
+可以用它核对确认框中的引用位置，以及删除失败时的提示与历史。引用列表较长时可以滚动，
+确认和取消按钮留在底部。macOS 默认将验收工程放在
 `/Volumes/App/codex/blueprint-variable-viewer/member-variables`，可用
 `CELL_MEMBER_VARIABLES_QA_ROOT` 指定其他工作目录。
 

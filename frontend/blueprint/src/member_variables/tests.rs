@@ -1,7 +1,7 @@
 use super::*;
-use blueprint_editor::{GraphData, GraphDefinition};
+use blueprint_editor::{GraphData, GraphDefinition, NodeData, NodeTemplate};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use eui::{FontAtlas, UiInput};
+use eui::{FontAtlas, Typography, UiInput, widgets::ScrollView};
 use math::Vec2;
 
 fn author() -> MemberVariablesAuthor {
@@ -106,6 +106,37 @@ fn edit_text(panel: &mut MemberVariablesPanel, ui: &mut DeclarativeUi, key: &str
 fn advance(author: &mut MemberVariablesAuthor) {
     author.context.document_revision += 1;
     author.availability.context = author.context.graph_context();
+}
+
+fn pointer_click(
+    panel: &mut MemberVariablesPanel,
+    ui: &mut DeclarativeUi,
+    viewport: Vec2,
+    key: &str,
+) -> Vec<MemberVariablesEvent> {
+    let id = panel.control_id(key).unwrap();
+    let runtime = ui.runtime_mut();
+    let bounds = runtime
+        .scene()
+        .with_widget(id, |widget| widget.bounds())
+        .unwrap();
+    assert!(bounds.width() > 0.0 && bounds.height() > 0.0, "{key}");
+    assert!(
+        bounds.min.x >= 0.0
+            && bounds.min.y >= 0.0
+            && bounds.max.x <= viewport.x
+            && bounds.max.y <= viewport.y,
+        "{key} is outside the viewport: {bounds:?}"
+    );
+    runtime.pointer_moved((bounds.min + bounds.max) * 0.5);
+    runtime.pointer_pressed();
+    runtime.pointer_released();
+    runtime
+        .update(viewport)
+        .actions
+        .iter()
+        .map(|action| panel.action(ui, action))
+        .collect()
 }
 
 #[test]
@@ -257,4 +288,97 @@ fn an_unchanged_receipt_releases_buttons_at_the_same_revision() {
     click(&mut panel, &mut ui, "member-edit");
     assert!(panel.control_id("member-apply").is_some());
     assert_eq!(panel.selected, Some(variable));
+}
+
+#[test]
+fn delete_dialog_keeps_both_actions_reachable_with_many_long_reference_names() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let variable = author.definition.variables[0].id;
+    let definition = Arc::make_mut(&mut author.definition);
+    let graph = &mut definition.graphs[0];
+    graph.name = format!("主事件图{}", "较长的图名称".repeat(35));
+    let mut ids = SystemIdGenerator;
+    let mut node_ids = Vec::new();
+    for index in 0..40 {
+        let mut node = NodeData::new(ids.generate(), NodeTemplate::GetVariable);
+        node.title = format!("读取速度 {index} {}", "较长的节点名称".repeat(35));
+        node.property = NodeProperty::Variable(Some(variable));
+        node_ids.push(node.id);
+        graph.data.push_node(node, [0.0, 0.0]);
+    }
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    panel.selected = Some(variable);
+
+    for viewport in [Vec2::new(760.0, 640.0), Vec2::new(530.0, 430.0)] {
+        click(&mut panel, &mut ui, "member-remove");
+        ui.runtime_mut().update(viewport);
+        let usages = panel.control_id("member-delete-usages").unwrap();
+        ui.runtime()
+            .scene()
+            .with_widget(usages, |widget| {
+                let text = widget
+                    .as_any()
+                    .downcast_ref::<Typography>()
+                    .unwrap()
+                    .text_content();
+                let graph = &author.definition.graphs[0];
+                assert!(text.contains("40 处引用"));
+                assert!(text.contains(&format!("{} / 读取速度 0 ", graph.name)));
+                assert!(text.contains("读取速度 31 "));
+                assert!(!text.contains("读取速度 32 "));
+                assert!(text.contains("另有 8 处引用"));
+                for id in &node_ids {
+                    assert!(!text.contains(&id.to_string()));
+                }
+            })
+            .unwrap();
+        let scroll = panel.control_id("member-delete-scroll").unwrap();
+        let runtime = ui.runtime_mut();
+        let bounds = runtime
+            .scene()
+            .with_widget(scroll, |widget| widget.bounds())
+            .unwrap();
+        runtime.pointer_moved((bounds.min + bounds.max) * 0.5);
+        runtime.scroll(Vec2::new(0.0, 120.0));
+        runtime.update(viewport);
+        assert!(
+            runtime
+                .scene()
+                .with_widget(scroll, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ScrollView>()
+                        .unwrap()
+                        .scroll_offset()
+                        .y
+                })
+                .unwrap()
+                > 0.0
+        );
+        let events = pointer_click(&mut panel, &mut ui, viewport, "member-cancel");
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, MemberVariablesEvent::Submit(_)))
+        );
+        assert!(panel.control_id("member-confirm-delete").is_none());
+
+        click(&mut panel, &mut ui, "member-remove");
+        ui.runtime_mut().update(viewport);
+        let events = pointer_click(&mut panel, &mut ui, viewport, "member-confirm-delete");
+        let mut submissions = events.iter().filter_map(|event| match event {
+            MemberVariablesEvent::Submit(submission) => Some(submission),
+            _ => None,
+        });
+        let submission = submissions.next().expect("confirm should be clickable");
+        assert!(submissions.next().is_none());
+        assert_eq!(
+            submission.request.target,
+            variable_ref(author.context, variable)
+        );
+        panel.finish_submission(&mut ui, submission, Err("变量仍被引用".into()));
+        ui.runtime_mut().update(viewport);
+        pointer_click(&mut panel, &mut ui, viewport, "member-cancel");
+        assert!(panel.control_id("member-confirm-delete").is_none());
+    }
 }

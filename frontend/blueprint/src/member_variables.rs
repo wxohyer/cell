@@ -10,7 +10,7 @@ use cell_semantics::SemanticValue;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     Align, Button, DeclarativeUi, Message, Modal, OverlayPanel, OverlaySlot, Theme, TreeGrid,
-    TreeGridColumn, TreeGridRow, TreeGridRowId, UiAction, UiActionKind, UiActionValue,
+    TreeGridColumn, TreeGridRow, TreeGridRowId, Typography, UiAction, UiActionKind, UiActionValue,
     WidgetFactoryRegistry, WidgetId, WidgetRef,
 };
 
@@ -517,12 +517,17 @@ impl MemberVariablesPanel {
                 let usages = reference_summary(&author.definition, id);
                 self.mount_dialog_content(ui, Some(root))?;
                 let scene = ui.runtime_mut().scene_mut();
-                projection::label(
-                    scene,
-                    template.id("member-delete-description").unwrap(),
-                    &description,
-                );
-                projection::label(scene, template.id("member-delete-usages").unwrap(), &usages);
+                for (key, text) in [
+                    ("member-delete-description", description),
+                    ("member-delete-usages", usages),
+                ] {
+                    projection::update::<Typography>(
+                        scene,
+                        template.id(key).unwrap(),
+                        |widget| widget.text_content() != text,
+                        |widget| widget.set_text(text.as_str()),
+                    );
+                }
                 (
                     "删除变量",
                     DialogContent::Delete { template, request },
@@ -860,14 +865,15 @@ fn default_caption(value: &AuthorValue, declaration: Option<&TypeDeclaration>) -
 }
 
 fn reference_summary(definition: &BlueprintDefinition, id: VariableId) -> String {
+    const PREVIEW_LIMIT: usize = 32;
     let mut total = 0;
     let mut locations = Vec::new();
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
             if node.property == NodeProperty::Variable(Some(id)) {
                 total += 1;
-                if locations.len() < 4 {
-                    locations.push(format!("{} / {} · {}", graph.name, node.title, node.id));
+                if locations.len() < PREVIEW_LIMIT {
+                    locations.push(format!("{} / {}", graph.name, node.title));
                 }
             }
         }
@@ -875,7 +881,7 @@ fn reference_summary(definition: &BlueprintDefinition, id: VariableId) -> String
     for interface in &definition.interfaces {
         if interface.variable == Some(id) {
             total += 1;
-            if locations.len() < 4 {
+            if locations.len() < PREVIEW_LIMIT {
                 locations.push(format!("属性接口 / {}", interface.name));
             }
         }
@@ -883,6 +889,9 @@ fn reference_summary(definition: &BlueprintDefinition, id: VariableId) -> String
     if total == 0 {
         "当前蓝图未发现引用。".into()
     } else {
+        if total > PREVIEW_LIMIT {
+            locations.push(format!("另有 {} 处引用", total - PREVIEW_LIMIT));
+        }
         format!("当前蓝图有 {total} 处引用\n{}", locations.join("\n"))
     }
 }

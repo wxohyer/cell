@@ -339,6 +339,24 @@ struct Acceptance {
     project: AuthorProject,
 }
 
+fn member_error_message(error: anyhow::Error, operation: &str) -> String {
+    let Some(session) = error.downcast_ref::<ProjectSessionPortError>() else {
+        return error.to_string();
+    };
+    let message = session.provider_message();
+    match operation {
+        "behavior.variable_delete"
+            if message == "NeedsRebind: deleted declaration still has current references" =>
+        {
+            "变量仍被引用，请先移除对该变量的引用。".into()
+        }
+        "behavior.interface_delete" if message.starts_with("函数仍被调用，") => {
+            "函数仍被调用，请先移除上方列出的引用。".into()
+        }
+        _ => message.into(),
+    }
+}
+
 impl Acceptance {
     fn create(root: &Path, functions: bool) -> Result<Self> {
         let theme = Theme::dark();
@@ -617,16 +635,7 @@ impl Acceptance {
                                 }
                             })
                             .map_err(|error| {
-                                let Some(session) = error.downcast_ref::<ProjectSessionPortError>()
-                                else {
-                                    return error.to_string();
-                                };
-                                let message = session.provider_message();
-                                if message.starts_with("函数仍被调用，") {
-                                    "函数仍被调用，请先移除上方列出的引用。".into()
-                                } else {
-                                    message.into()
-                                }
+                                member_error_message(error, submission.request.operation.as_str())
                             }),
                     );
                     if refresh {
@@ -654,7 +663,9 @@ impl Acceptance {
                                 MemberVariablesOutcome::Unchanged
                             }
                         })
-                        .map_err(|error| error.to_string()),
+                        .map_err(|error| {
+                            member_error_message(error, submission.request.operation.as_str())
+                        }),
                 );
                 if refresh {
                     self.refresh()?;
@@ -963,9 +974,9 @@ mod tests {
             .with_widget(usages_id, |widget| {
                 widget
                     .as_any()
-                    .downcast_ref::<Label>()
+                    .downcast_ref::<eui::Typography>()
                     .unwrap()
-                    .text()
+                    .text_content()
                     .to_string()
             })
             .unwrap();
@@ -973,6 +984,27 @@ mod tests {
         member(&mut app, "member-confirm-delete")?;
         assert_eq!(app.project.snapshot()?.baseline, baseline);
         assert_eq!(definition(&app)?, updated);
+        let message_id = app
+            .members
+            .as_ref()
+            .unwrap()
+            .control_id("member-feedback")
+            .context("缺少删除反馈控件")?;
+        let displayed = app
+            .ui
+            .runtime()
+            .scene()
+            .with_widget(message_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Message>()
+                    .unwrap()
+                    .items()
+                    .iter()
+                    .any(|item| item.content() == "变量仍被引用，请先移除对该变量的引用。")
+            })
+            .unwrap();
+        assert!(displayed, "引用保护应通过 Message 显示");
         if app
             .members
             .as_ref()

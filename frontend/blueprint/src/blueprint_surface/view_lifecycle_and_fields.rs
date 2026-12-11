@@ -73,6 +73,7 @@ impl View {
             },
             hover: ViewHoverState::default(),
             render_caches: ViewRenderCaches::default(),
+            debug_flow_phase: 0.,
         }
     }
     pub(super) fn rebind(&mut self, state: Rc<RefCell<State>>) {
@@ -98,6 +99,7 @@ impl View {
         }
         self.interaction.released_fusion = None;
         self.interaction.retracting_wires.clear();
+        self.debug_flow_phase = 0.;
         self.render_caches.reset_on_rebind();
         self.cancel_pointer_intents(true);
         self.state = state;

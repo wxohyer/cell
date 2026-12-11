@@ -628,6 +628,7 @@ struct View {
     inline_editor: ViewInlineEditorState,
     hover: ViewHoverState,
     render_caches: ViewRenderCaches,
+    debug_flow_phase: f32,
 }
 // 侧栏观察者可能比作者标签页存活更久；仅真实画布持有保留图投影，多个分屏画布共享此所有权。
 impl Drop for View {

@@ -295,10 +295,18 @@ impl Widget for View {
                     {
                         let rect = self.node_rect(node, origin, scale);
                         if rects_overlap(rect, self.bounds) {
-                            r.draw_rect(
+                            let corner_radius = if BlueprintPaint::is_method_boundary(node.template)
+                            {
+                                6.0 * scale
+                            } else {
+                                7.0 * scale
+                            };
+                            BlueprintPaint::draw_debug_flowing_border(
+                                r,
                                 rect,
-                                None,
-                                Some(stroke(Color32::from_rgb(94, 226, 168), 2.)),
+                                corner_radius,
+                                scale,
+                                self.debug_flow_phase,
                             );
                         }
                     }
@@ -1672,6 +1680,7 @@ impl Widget for View {
                     || self.interaction.released_fusion.is_some()
                     || !self.interaction.retracting_wires.is_empty()
                     || self.hover.pin_hover.needs_frame()
+                    || self.debug_flow_active()
                     || (matches!(self.kind, Kind::Canvas)
                         && self
                             .state

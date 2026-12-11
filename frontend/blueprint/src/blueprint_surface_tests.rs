@@ -226,6 +226,66 @@ mod debug_projection_tests {
         });
         assert!(white_glow, "启用态断点应带白色外发光阴影");
     }
+
+    #[test]
+    fn last_executed_node_renders_animated_flowing_border_and_requests_frames() {
+        let (views, mut view, node, _) = fixture();
+        assert!(
+            !view.widget_policy().needs_frame,
+            "未处于调试高亮节点时不应请求逐帧刷新"
+        );
+
+        views.set_last_executed_node(Some(node));
+        assert!(
+            view.widget_policy().needs_frame,
+            "存在调试当前节点时应请求逐帧刷新以驱动流光走动"
+        );
+
+        let mut font = eui::FontAtlas::default();
+        let mut r0 = Renderer::new(&mut font, None);
+        view.render(&mut r0);
+        let mesh0 = r0.into_mesh();
+
+        // 应包含流光底框（圆角绿色描边 mode == -2）与流光峰值柔光阴影（mode == -3）。
+        assert!(
+            mesh0.vertices.iter().any(|v| {
+                v.mode == -2. && v.color.r() == 94 && v.color.g() == 226 && v.color.b() == 168
+            }),
+            "调试节点应绘制圆角底框"
+        );
+        view.update_frame(0.5, eui::MotionTheme::default());
+        let mut r1 = Renderer::new(&mut font, None);
+        view.render(&mut r1);
+        let mesh1 = r1.into_mesh();
+
+        let centers: Vec<Vec2> = [&mesh0, &mesh1]
+            .into_iter()
+            .map(|mesh| {
+                let verts: Vec<_> = mesh
+                    .vertices
+                    .iter()
+                    .filter(|v| {
+                        v.mode == -3.
+                            && v.color.r() == 142
+                            && v.color.g() == 255
+                            && v.color.b() == 222
+                    })
+                    .collect();
+                assert_eq!(verts.len(), 4, "流光前锋应绘制 1 个柔光阴影 Quad");
+                verts.iter().fold(Vec2::ZERO, |acc, v| acc + v.pos) * 0.25
+            })
+            .collect();
+        assert!(
+            centers[0].distance(centers[1]) > 10.0,
+            "update_frame 推进相位后，流光前锋应沿节点边框明显移动"
+        );
+
+        views.set_last_executed_node(None);
+        assert!(
+            !view.widget_policy().needs_frame,
+            "清除调试当前节点后应停止逐帧刷新"
+        );
+    }
 }
 
 #[cfg(test)]

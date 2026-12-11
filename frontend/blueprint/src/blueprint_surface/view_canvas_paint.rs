@@ -623,10 +623,35 @@ impl View {
             }
             self.dirty = true;
         }
+        if self.debug_flow_active() {
+            if theme.enabled && !theme.reduced_motion && delta.is_finite() && delta > 0. {
+                // 约 2.4s 绕节点边框顺时针完整滑行一周。
+                const DEBUG_FLOW_ORBITS_PER_SEC: f32 = 0.42;
+                self.debug_flow_phase =
+                    (self.debug_flow_phase + delta * DEBUG_FLOW_ORBITS_PER_SEC).fract();
+                self.dirty = true;
+            }
+        } else if self.debug_flow_phase != 0. {
+            self.debug_flow_phase = 0.;
+        }
         eui::WidgetUpdate {
             layout_requested: popup_was_open && !self.node_search.visible()
                 || organization_layout_pending,
             ..Default::default()
         }
+    }
+
+    pub(super) fn debug_flow_active(&self) -> bool {
+        if !matches!(self.kind, Kind::Canvas) {
+            return false;
+        }
+        let s = self.state.borrow();
+        let Some(d) = s.author.document.as_ref() else {
+            return false;
+        };
+        let Some(id) = s.debug_surface.debug.last_executed else {
+            return false;
+        };
+        d.node(id).is_some() && crate::organization_view::node_visible(d, s.org.group_scope, id)
     }
 }

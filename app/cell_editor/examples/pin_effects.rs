@@ -119,6 +119,7 @@ impl SliderRow {
 impl PinEffectsLab {
     fn sample() -> (BlueprintEditor, Sample) {
         let mut graph = BlueprintEditor::new();
+        graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
         let source = graph.add_node(NodeTemplate::String, Vec2::new(0., 100.));
         let numeric = graph.add_node(NodeTemplate::Integer, Vec2::new(0., 280.));
         let target = graph.add_node(NodeTemplate::PrintString, Vec2::new(370., 30.));

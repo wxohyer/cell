@@ -530,6 +530,104 @@ mod tests {
             document_revision: 1,
         }
     }
+    #[test]
+    fn dissolve_follows_author_removal_undo_and_graph_identity() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(blueprint_editor::NodeTemplate::String, Vec2::ZERO);
+        let original = Arc::new(graph.clone());
+        let mut ctx = edit_context();
+        views.set_edit_context(Some(ctx), false, false);
+        views.sync_author_snapshot(original.clone(), ctx, Some(node), String::new());
+        let active = || views.state.borrow().pin_effects.dissolve.active();
+        assert!(!active());
+        graph.remove_node(node);
+        let empty = Arc::new(graph);
+        ctx.document_revision += 1;
+        views.set_presentation_state(
+            crate::blueprint_actions::BlueprintPresentationState::Invalid,
+            false,
+            true,
+        );
+        views.set_edit_context(Some(ctx), false, false);
+        views.sync_author_snapshot(empty.clone(), ctx, None, String::new());
+        assert!(active());
+        assert!(
+            views
+                .state
+                .borrow()
+                .author
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .is_empty()
+        );
+        ctx.document_revision += 1;
+        views.sync_author_snapshot(original.clone(), ctx, None, String::new());
+        assert!(!active());
+        views.sync_author_snapshot(empty.clone(), ctx, None, String::new());
+        assert!(active());
+        let mut state = views.state.borrow_mut();
+        let duration = state.pin_effects.tuning.dissolve.duration;
+        for _ in 0..14 {
+            state
+                .pin_effects
+                .dissolve
+                .advance(0.1, eui::MotionTheme::default(), duration);
+        }
+        drop(state);
+        assert!(!active());
+        views.sync_author_snapshot(original, ctx, None, String::new());
+        ctx.graph = graph_target(42);
+        views.sync_author_snapshot(empty, ctx, None, String::new());
+        assert!(!active());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn dissolve_preview_animates_without_removing_the_sample() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::ZERO);
+        views.sync(Some(Arc::new(graph)), None, String::new());
+        views.set_edit_context(None, true, false);
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        let size = Vec2::new(900., 600.);
+        scene.update(size, Default::default());
+        views.set_dissolve_preview(Some(id));
+        views.invalidate_changed_views(&mut scene);
+        let before = scene.render(size).vertices.len();
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        for _ in 0..8 {
+            view.update_frame(0.1, eui::MotionTheme::default());
+        }
+        assert!(scene.render(size).vertices.len() > before + 100);
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        view.update_frame(0.1, eui::MotionTheme::disabled());
+        assert!(!views.state.borrow().pin_effects.dissolve.active());
+        assert!(
+            views
+                .state
+                .borrow()
+                .author
+                .document
+                .as_ref()
+                .unwrap()
+                .node(id)
+                .is_some()
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+
     fn editable_fixture(
         kind: Kind,
     ) -> (

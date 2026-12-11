@@ -131,7 +131,8 @@ impl Widget for View {
                         .interaction.retracting_wires
                         .iter()
                         .any(|effect| self.retracting_wire_valid(effect));
-                    let cacheable_move = (fused_pin.is_none() && release.is_none()
+                    let previewing = s.pin_effects.dissolve.preview().is_some();
+                    let cacheable_move = (!previewing && fused_pin.is_none() && release.is_none()
                         && !has_retracting_wires
                         && self.interaction.marquee.is_none()
                         && s.org.organization_layout.is_none()
@@ -141,7 +142,7 @@ impl Widget for View {
                     .flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
-                    } else if fused_pin.is_none() && !crate::organization_view::organization_active(d)
+                    } else if !previewing && fused_pin.is_none() && !crate::organization_view::organization_active(d)
                         && s.org.organization_layout.is_none()
                         && self.org.organization_region_draft.is_none()
                         && self.org.organization_point_draft.is_none()
@@ -430,7 +431,9 @@ impl Widget for View {
                         || wire_overlay.is_some()
                         || self.hover.hovered_node.is_some()
                         || !s.selection.selected_nodes.is_empty();
-                    self.draw_interaction_feedback(r, d, &s, origin, scale);
+                    if !previewing {
+                        self.draw_interaction_feedback(r, d, &s, origin, scale);
+                    }
                     if let Some(field) = self.inline_editor.field
                         && self.inline_editor.field_inline.is_some()
                         && s.author.context == Some(field.context)
@@ -474,7 +477,7 @@ impl Widget for View {
                             tuning,
                         );
                     }
-                    if pin_overlay_needed {
+                    if pin_overlay_needed && !previewing {
                         self.draw_pin_overlay(r, d, origin, scale, fused_pin);
                     }
                     if let Some((_, _, Some(fused), data_type, _, _)) = wire_overlay
@@ -498,7 +501,9 @@ impl Widget for View {
                             BlueprintPaint::draw_repulsion_brush_guide(r, brush);
                         }
                     }
-                    self.draw_hovered_pins(r, d, origin, scale, fused_pin);
+                    if !previewing {
+                        self.draw_hovered_pins(r, d, origin, scale, fused_pin);
+                    }
                     if let Some((
                         pointer,
                         endpoint,
@@ -512,6 +517,7 @@ impl Widget for View {
                             r, pointer, endpoint, from_ty, to_ty, scale, tuning,
                         );
                     }
+                    s.pin_effects.dissolve.draw(r, self.bounds, origin, scale, s.pin_effects.tuning.dissolve);
                     if let Some(marquee) = &self.interaction.marquee {
                         r.draw_rect(
                             marquee.rect(),
@@ -1637,6 +1643,7 @@ impl Widget for View {
             layout_support: eui::layout::LayoutSupport::Slot,
             needs_frame: {
                 self.node_search.visible()
+                    || (matches!(self.kind, Kind::Canvas) && self.state.borrow().pin_effects.dissolve.active())
                     || self.interaction.released_fusion.is_some()
                     || !self.interaction.retracting_wires.is_empty()
                     || self.hover.pin_hover.needs_frame()

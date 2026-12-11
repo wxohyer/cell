@@ -26,6 +26,7 @@ impl PreviewMode {
             Self::Fusion => "兼容 Pin · 按住 Cmd 在画布上左拖端点，松开 Cmd 或左键后固定",
             Self::Conversion => "整数转字符串 · 按住 Cmd 在画布上左拖端点，松开 Cmd 或左键后固定",
             Self::Repulsion => "不兼容 Pin · 按住 Cmd 在画布上左拖端点，松开 Cmd 或左键后固定",
+            Self::Dissolve => "删除消散 · 循环预览 Print String，拖动滑块实时调节，再次点击重播",
             Self::Manual => "可从 Pin 手动拖线，或按住 Cmd 在画布上左拖并固定端点。Esc 取消",
         }
     }
@@ -59,6 +60,7 @@ struct PinEffectsLab {
     mode_label: WidgetId,
     brush_guide: WidgetId,
     controls_scroll: WidgetId,
+    dissolve_active: bool,
     focus_parameters_on_first_frame: bool,
 }
 
@@ -158,21 +160,28 @@ impl PinEffectsLab {
         self.canvas.set_pin_effects_tuning(self.current.tuning);
         self.canvas
             .set_pin_effects_manual_preview(mode == PreviewMode::Manual);
-        self.canvas.set_pin_effects_preview(Some(PinEffectsPreview {
-            source_node: if mode == PreviewMode::Conversion {
-                self.sample.numeric
-            } else {
-                self.sample.source
-            },
-            source_pin: 0,
-            target_node: self.sample.target,
-            target_pin: if mode == PreviewMode::Repulsion {
-                self.sample.boolean
-            } else {
-                self.sample.string
-            },
-            offset: Vec2::new(-self.current.distance, 0.),
-        }));
+        let dissolve = mode == PreviewMode::Dissolve;
+        if self.dissolve_active != dissolve {
+            self.canvas
+                .set_dissolve_preview(dissolve.then_some(self.sample.target));
+            self.dissolve_active = dissolve;
+        }
+        self.canvas
+            .set_pin_effects_preview((!dissolve).then_some(PinEffectsPreview {
+                source_node: if mode == PreviewMode::Conversion {
+                    self.sample.numeric
+                } else {
+                    self.sample.source
+                },
+                source_pin: 0,
+                target_node: self.sample.target,
+                target_pin: if mode == PreviewMode::Repulsion {
+                    self.sample.boolean
+                } else {
+                    self.sample.string
+                },
+                offset: Vec2::new(-self.current.distance, 0.),
+            }));
         self.canvas
             .invalidate_changed_views(self.runtime.scene_mut());
     }
@@ -241,6 +250,17 @@ impl PinEffectsLab {
 
     fn show_parameters(&mut self, mode: PreviewMode) {
         let scene = self.runtime.scene_mut();
+        let caption_y = |id| {
+            scene
+                .with_widget(id, |widget| widget.bounds().min.y)
+                .unwrap_or_default()
+        };
+        let dissolve_y = self
+            .rows
+            .iter()
+            .find(|(p, _)| *p == PinEffectParameter::DissolveDuration)
+            .map(|(_, row)| caption_y(row.caption) - caption_y(self.rows[0].1.caption))
+            .unwrap_or_default();
         scene.with_widget_mut_preserving_structure(self.controls_scroll, |widget| {
             let scroll = widget
                 .as_any_mut()
@@ -253,6 +273,7 @@ impl PinEffectsLab {
                 PreviewMode::Repulsion => {
                     scroll.set_scroll_offset(Vec2::new(0., scroll.vertical_scroll_range()));
                 }
+                PreviewMode::Dissolve => scroll.set_scroll_offset(Vec2::new(0., dissolve_y)),
                 PreviewMode::Manual => {}
             }
         });
@@ -276,6 +297,9 @@ impl PinEffectsLab {
                 let Some(&mode) = self.actions.get(&action.source) else {
                     return false;
                 };
+                if mode == PreviewMode::Dissolve && self.dissolve_active {
+                    self.canvas.set_dissolve_preview(Some(self.sample.target));
+                }
                 self.current.mode = mode;
                 set_label(self.runtime.scene_mut(), self.mode_label, mode.hint());
                 self.show_parameters(mode);
@@ -333,6 +357,7 @@ impl EuiApplication for PinEffectsLab {
             (bar.push(Button::new("排斥预览")), PreviewMode::Repulsion),
             (bar.push(Button::new("转换融合")), PreviewMode::Conversion),
             (bar.push(Button::new("手动拖线")), PreviewMode::Manual),
+            (bar.push(Button::new("删除消散")), PreviewMode::Dissolve),
         ]);
         let reset = bar.push(Button::new("恢复默认"));
         let save_preset = bar.push(Button::new("保存预设"));
@@ -419,6 +444,7 @@ impl EuiApplication for PinEffectsLab {
             mode_label,
             brush_guide,
             controls_scroll,
+            dissolve_active: false,
             focus_parameters_on_first_frame: false,
         };
         app.focus_parameters_on_first_frame = app.load_preset(false);

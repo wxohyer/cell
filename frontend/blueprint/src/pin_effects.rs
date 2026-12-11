@@ -18,6 +18,7 @@ pub struct PinEffectsPreview {
 pub enum PinEffectGroup {
     Fusion,
     Repulsion,
+    Dissolve,
 }
 
 impl PinEffectGroup {
@@ -25,6 +26,7 @@ impl PinEffectGroup {
         match self {
             Self::Fusion => "吸引与融合",
             Self::Repulsion => "排斥与液化",
+            Self::Dissolve => "删除消散",
         }
     }
 }
@@ -95,11 +97,23 @@ impl PinRepulsionConfig {
     };
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DissolveConfig {
+    pub duration: f32,
+    pub particles: f32,
+    pub size: f32,
+    pub drift: f32,
+    pub lift: f32,
+    pub turbulence: f32,
+    pub glow: f32,
+}
+
 /// 只影响当前 BlueprintViews 的绘制。默认值与正式画布一致。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PinEffectsTuning {
     pub(crate) fusion: PinFusionConfig,
     pub(crate) repulsion: PinRepulsionConfig,
+    pub(crate) dissolve: DissolveConfig,
 }
 
 impl Default for PinEffectsTuning {
@@ -112,6 +126,15 @@ impl PinEffectsTuning {
     pub const DEFAULT: Self = Self {
         fusion: PinFusionConfig::DEFAULT,
         repulsion: PinRepulsionConfig::DEFAULT,
+        dissolve: DissolveConfig {
+            duration: 1.15,
+            particles: 680.,
+            size: 4.,
+            drift: 155.,
+            lift: 100.,
+            turbulence: 36.,
+            glow: 0.85,
+        },
     };
 }
 
@@ -177,7 +200,7 @@ macro_rules! pin_parameters {
                 }
                 let (min, max) = parameter.range();
                 let value = value.clamp(min, max);
-                let value = if parameter == PinEffectParameter::RepulsionIterations {
+                let value = if matches!(parameter, PinEffectParameter::RepulsionIterations | PinEffectParameter::DissolveParticles) {
                     value.round()
                 } else {
                     value
@@ -207,6 +230,13 @@ pin_parameters! {
     TargetColorMix, Fusion, "target_color_mix", "目标类型色混合", 0., 1., 0.01, fusion.target_color_mix;
     OpenAlpha, Fusion, "open_alpha", "融合前不透明度", 0., 255., 1., fusion.open_alpha;
     JoinedAlpha, Fusion, "joined_alpha", "融合后不透明度", 0., 255., 1., fusion.joined_alpha;
+    DissolveDuration, Dissolve, "dissolve_duration", "时长（秒）", 0.25, 3., 0.05, dissolve.duration;
+    DissolveParticles, Dissolve, "dissolve_particles", "碎片数量", 80., 1600., 10., dissolve.particles;
+    DissolveSize, Dissolve, "dissolve_size", "碎片大小", 1., 10., 0.25, dissolve.size;
+    DissolveDrift, Dissolve, "dissolve_drift", "水平飘移", -320., 320., 5., dissolve.drift;
+    DissolveLift, Dissolve, "dissolve_lift", "上扬距离", -160., 320., 5., dissolve.lift;
+    DissolveTurbulence, Dissolve, "dissolve_turbulence", "扰动幅度", 0., 120., 1., dissolve.turbulence;
+    DissolveGlow, Dissolve, "dissolve_glow", "辉光强度", 0., 1., 0.01, dissolve.glow;
     RepulsionRange, Repulsion, "repulsion_range", "感应距离", 20., 80., 0.5, repulsion.range;
     RepulsionMinGap, Repulsion, "repulsion_min_gap", "最小间距", 0., 2., 0.05, repulsion.min_gap;
     RepulsionBrushSize, Repulsion, "repulsion_brush_size", "画笔大小", 0., 300., 1., repulsion.brush_size;

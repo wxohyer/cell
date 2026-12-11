@@ -38,6 +38,7 @@ pub(super) enum PreviewMode {
     Conversion,
     Repulsion,
     Manual,
+    Dissolve,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,6 +118,9 @@ impl TryFrom<PresetFile> for Preset {
                 continue;
             }
             let key = parameter.key();
+            if parameter.group() == PinEffectGroup::Dissolve && !file.parameters.contains_key(key) {
+                continue;
+            }
             // 旧版 V2 预设缺少后续新增的参数时沿用默认值。
             if matches!(
                 parameter,
@@ -360,6 +364,20 @@ mod tests {
                 .value(PinEffectParameter::RepulsionFusionPressure),
             74.
         );
+    }
+
+    #[test]
+    fn dissolve_loads_legacy_defaults_and_round_trips_the_preview() {
+        let mut file = PresetFile::from(Preset::default());
+        file.parameters.retain(|key, _| !key.starts_with("dissolve_"));
+        let mut preset = Preset::try_from(file).unwrap();
+        assert_eq!(preset, Preset::default());
+        preset.mode = PreviewMode::Dissolve;
+        preset.tuning.set(PinEffectParameter::DissolveDrift, -120.);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dust.json");
+        save(&path, preset).unwrap();
+        assert_eq!(load(&path).unwrap(), Some(preset));
     }
 
     #[test]

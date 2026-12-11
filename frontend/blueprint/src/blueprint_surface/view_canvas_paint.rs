@@ -187,7 +187,11 @@ impl View {
         let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
             .collect();
+        let hidden = self.state.borrow().pin_effects.dissolve.preview();
         for node in &document.nodes[range] {
+            if hidden == Some(node.id) {
+                continue;
+            }
             if !crate::organization_view::node_visible(
                 document,
                 self.state.borrow().org.group_scope,
@@ -586,6 +590,11 @@ impl View {
         delta: f32,
         theme: eui::MotionTheme,
     ) -> eui::WidgetUpdate {
+        if matches!(self.kind, Kind::Canvas) {
+            let mut state = self.state.borrow_mut();
+            let fx = &mut state.pin_effects;
+            self.dirty |= fx.dissolve.advance(delta, theme, fx.tuning.dissolve.duration);
+        }
         let popup_was_open = self.node_search.visible();
         let organization_layout_pending = self.organization_layout_pending();
         self.cancel_stale();

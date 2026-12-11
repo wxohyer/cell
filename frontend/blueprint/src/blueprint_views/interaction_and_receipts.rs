@@ -241,6 +241,9 @@ impl BlueprintViews {
         } else {
             Some(Arc::new(document.as_ref().clone()))
         };
+        if !retained {
+            self.state.borrow_mut().observe_removed_nodes(&document, context);
+        }
         self.sync(display, selected, status);
         let mut s = self.state.borrow_mut();
         s.author.author_source = Some(Arc::downgrade(&document));

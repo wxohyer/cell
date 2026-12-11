@@ -98,6 +98,7 @@ use surface_models::{
 
 #[path = "blueprint_surface/pin_effects_preview.rs"]
 mod pin_effects_preview;
+mod dissolve;
 use pin_effects_preview::{WireVisualPointer, WireVisualTarget};
 
 const MIN_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.min_canvas_zoom;
@@ -271,6 +272,8 @@ struct State {
 #[derive(Default)]
 struct PinEffectsSurfaceState {
     tuning: PinEffectsTuning,
+    dissolve: dissolve::Dissolves,
+    displayed_graph: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     preview: Option<(Weak<BlueprintEditor>, PinEffectsPreview)>,
     position: Option<Vec2>,
     preview_generation: u64,

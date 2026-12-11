@@ -336,6 +336,8 @@ impl BlueprintViews {
             return;
         }
         if document.is_none() {
+            s.pin_effects.displayed_graph = None;
+            s.pin_effects.dissolve = Default::default();
             s.pending.pending_wire = None;
             s.pending.pending_move = None;
         }

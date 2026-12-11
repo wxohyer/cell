@@ -805,13 +805,14 @@ impl View {
         target: WireVisualTarget,
     ) -> (
         Option<WireCandidate>,
+        Vec2,
         Option<crate::blueprint_paint::Repulsion>,
     ) {
         use crate::blueprint_paint::WireFusion;
 
         let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
         let repulsion = tuning.repulsion.range * scale;
-        let mut candidates = self.wire_candidates_in_range(
+        let candidates = self.wire_candidates_in_range(
             document,
             source.0,
             source.1,
@@ -819,45 +820,93 @@ impl View {
             (origin, scale),
             attraction.max(repulsion + 12. * scale + 2.),
         );
-        let contours = candidates.iter().map(|c| c.contour).collect::<Vec<_>>();
-        candidates.retain(|c| {
-            c.node != source.0 && c.distance <= if c.compatible { attraction } else { repulsion }
-        });
-        candidates.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-        let mut incompatible = candidates.iter().copied().filter(|c| !c.compatible);
-        let first = incompatible.next();
+        let available = candidates.iter().copied().filter(|c| c.node != source.0);
+        let compatible = available
+            .clone()
+            .filter(|c| c.compatible && c.distance <= attraction)
+            .min_by(|a, b| a.distance.total_cmp(&b.distance));
+        let nearest = available
+            .clone()
+            .filter(|c| !c.compatible && c.distance <= repulsion)
+            .min_by(|a, b| a.distance.total_cmp(&b.distance));
         let primary = match target {
-            WireVisualTarget::Nearest => candidates.first().copied(),
-            WireVisualTarget::Fixed(node, pin) => candidates
-                .iter()
-                .copied()
-                .find(|c| (c.node, c.pin) == (node, pin)),
-            WireVisualTarget::Drag => candidates
-                .iter()
-                .copied()
-                .find(|c| c.compatible)
+            WireVisualTarget::Fixed(node, pin) => available.clone().find(|c| {
+                (c.node, c.pin) == (node, pin)
+                    && c.distance <= if c.compatible { attraction } else { repulsion }
+            }),
+            WireVisualTarget::Drag | WireVisualTarget::Nearest => compatible
                 .filter(|c| {
-                    first.is_none()
+                    nearest.is_none()
                         || WireFusion::at_with_config(c.distance, scale, tuning.fusion).connected
+                        || (matches!(target, WireVisualTarget::Nearest)
+                            && nearest.is_some_and(|n| c.distance < n.distance))
                 })
-                .or(first),
+                .or(nearest),
         };
-        let second = primary.filter(|c| !c.compatible).and_then(|c| {
-            first
-                .filter(|other| *other != c)
-                .or_else(|| incompatible.next())
-        });
-        let effect = primary.filter(|c| !c.compatible).map(|c| {
-            crate::blueprint_paint::Repulsion::solve(
+        let Some(primary) = primary else {
+            return (None, pointer, None);
+        };
+        let mut tip = pointer;
+        if primary.compatible {
+            tip = WireFusion::magnetic_tip_with_config(
                 pointer,
-                c.contour,
-                second.map(|other| other.contour),
+                primary.position,
+                scale,
+                tuning.fusion,
+            );
+            if !WireFusion::at_with_config(tip.distance(primary.position), scale, tuning.fusion)
+                .connected
+            {
+                return (Some(primary), tip, None);
+            }
+        }
+
+        // Sense from the displayed droplet after magnetic pull. The compatible
+        // target stays in the obstacle set but never contributes brush pressure.
+        let nearby = available.filter(|c| !c.compatible && c.position.distance(tip) <= repulsion);
+        let by_tip = |a: &WireCandidate, b: &WireCandidate| {
+            a.position
+                .distance(tip)
+                .total_cmp(&b.position.distance(tip))
+        };
+        let first = if primary.compatible {
+            nearby.clone().min_by(by_tip)
+        } else {
+            Some(primary)
+        };
+        let Some(first) = first else {
+            return (Some(primary), tip, None);
+        };
+        let second = nearby.filter(|c| *c != first).min_by(by_tip);
+        let solve = |position| {
+            crate::blueprint_paint::Repulsion::solve(
+                position,
+                first.contour,
+                second.map(|c| c.contour),
                 scale,
                 tuning.repulsion,
-                contours.iter().copied(),
+                candidates.iter().map(|c| c.contour),
+                primary.compatible.then_some(tuning.fusion.cursor_radius),
             )
-        });
-        (primary, effect)
+        };
+        let mut effect = solve(tip);
+        if primary.compatible {
+            // Crossing a repelling pin can project the droplet onto its far side.
+            // Keep contact on the side facing the connected pin in that case.
+            let connected = |p: Vec2| {
+                WireFusion::at_with_config(p.distance(primary.position), scale, tuning.fusion)
+                    .connected
+            };
+            if !connected(effect.tip) {
+                let facing = solve(first.position.lerp(primary.position, 0.01));
+                if !connected(facing.tip) {
+                    return (Some(primary), tip, None);
+                }
+                effect = facing;
+            }
+            effect.strength *= tuning.repulsion.fusion_pressure / 100.;
+        }
+        (Some(primary), effect.tip, Some(effect))
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);

@@ -151,7 +151,6 @@ impl PinEffectsLab {
                     .as_any_mut()
                     .downcast_mut::<Checkbox>()
                     .expect("brush guide");
-                checkbox.set_enabled(mode == PreviewMode::Repulsion);
                 checkbox.is_enabled() && checkbox.is_checked()
             })
             .unwrap_or(false);

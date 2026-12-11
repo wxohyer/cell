@@ -439,6 +439,37 @@ mod tests {
         update(&mut runtime, &mut input);
         assert_eq!(views.state.borrow().pin_effects.position, Some(frozen));
 
+        // The closer Boolean pin must not steal a connected String droplet.
+        let mut sample = |ratio| {
+            let mut tuning = PinEffectsTuning::DEFAULT;
+            tuning.set(PinEffectParameter::RepulsionFusionPressure, ratio);
+            views.set_pin_effects_tuning(tuning);
+            views.invalidate_changed_views(runtime.scene_mut());
+            let frame = runtime.update(viewport);
+            let fusion: Vec<_> = frame
+                .mesh
+                .vertices
+                .iter()
+                .copied()
+                .filter(|v| v.mode < -3.5)
+                .collect();
+            assert_eq!(fusion.len(), 4);
+            let pressure = match frame.mesh.post_process.effects.as_slice() {
+                [] => 0.,
+                [eui::UiPostProcessEffect::LiquifyBulge(brushes)] if brushes.len() == 1 => {
+                    brushes[0].pressure
+                }
+                _ => panic!("expected at most one brush"),
+            };
+            (fusion, pressure)
+        };
+        let (full, pressure) = sample(100.);
+        assert!(pressure > 0.);
+        let (default_shape, reduced) = sample(70.);
+        assert_eq!(default_shape, full);
+        assert!((reduced - pressure * 0.7).abs() < 0.00001);
+        assert_eq!(sample(0.), (full, 0.));
+
         let mut tuning = PinEffectsTuning::DEFAULT;
         assert!(tuning.set(PinEffectParameter::RepulsionCoefficient, 0.11));
         views.set_pin_effects_tuning(tuning);

@@ -380,7 +380,7 @@ impl Widget for View {
                         && let Some(definition) = source.pin(pin)
                     {
                         let fixed = self.pin_position(source, pin, origin, scale);
-                        let (candidate, effect) = self.wire_visual_candidate(
+                        let (candidate, visual_tip, effect) = self.wire_visual_candidate(
                             d,
                             (node, pin),
                             pointer,
@@ -391,21 +391,7 @@ impl Widget for View {
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(pointer);
-                        let visual_tip = match candidate {
-                            Some(candidate) if candidate.compatible => {
-                                crate::blueprint_paint::WireFusion::magnetic_tip_with_config(
-                                    pointer,
-                                    candidate.position,
-                                    scale,
-                                    tuning.fusion,
-                                )
-                            }
-                            Some(_) => {
-                                repulsion = effect;
-                                effect.map_or(pointer, |effect| effect.tip)
-                            }
-                            None => pointer,
-                        };
+                        repulsion = effect;
                         let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
                             .filter(|candidate| candidate.compatible)
@@ -486,17 +472,21 @@ impl Widget for View {
                     if pin_overlay_needed {
                         self.draw_pin_overlay(r, d, origin, scale, None);
                     }
-                    if let Some((_, _, Some(false), data_type, _, _)) = wire_overlay
+                    if let Some((_, _, Some(fused), data_type, _, _)) = wire_overlay
                         && let Some(effect) = repulsion
                     {
-                        let brush = BlueprintPaint::draw_wire_repulsion_overlay(
-                            r,
-                            effect,
-                            scale,
-                            data_type,
-                            1.0,
-                            tuning.repulsion,
-                        );
+                        let brush = if fused {
+                            BlueprintPaint::push_repulsion_brush(r, effect, scale, tuning.repulsion)
+                        } else {
+                            BlueprintPaint::draw_wire_repulsion_overlay(
+                                r,
+                                effect,
+                                scale,
+                                data_type,
+                                1.0,
+                                tuning.repulsion,
+                            )
+                        };
                         if s.pin_effects.show_repulsion_guide
                             && let Some(brush) = brush
                         {

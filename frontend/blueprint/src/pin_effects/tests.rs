@@ -31,11 +31,16 @@ fn pin_effect_defaults_preserve_fusion_and_expose_repulsion_controls() {
             ("repulsion_range", 32.0),
             ("repulsion_brush_size", 24.0),
             ("repulsion_brush_pressure", 65.0),
+            ("repulsion_fusion_pressure", 70.0),
             ("repulsion_coefficient", 0.12),
             ("repulsion_iterations", 8.0),
         ]
     );
     assert_eq!(PinEffectParameter::RepulsionRange.range(), (20.0, 80.0));
+    let fusion_pressure = PinEffectParameter::RepulsionFusionPressure;
+    assert_eq!(fusion_pressure.range(), (0.0, 100.0));
+    assert_eq!(fusion_pressure.step(), 1.0);
+    assert_eq!(fusion_pressure.label(), "融合时排斥压力比例 (%)");
     let mut adjusted = tuning;
     assert!(adjusted.set(PinEffectParameter::RepulsionIterations, 4.7));
     assert_eq!(adjusted.value(PinEffectParameter::RepulsionIterations), 5.0);

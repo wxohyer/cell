@@ -72,6 +72,8 @@ pub(crate) struct PinRepulsionConfig {
     pub(crate) brush_size: f32,
     /// 画笔压力（百分比）。
     pub(crate) brush_pressure: f32,
+    /// 融合时保留的排斥画笔压力比例（百分比）。
+    pub(crate) fusion_pressure: f32,
     pub(crate) coefficient: f32,
     pub(crate) iterations: f32,
 }
@@ -81,6 +83,7 @@ impl PinRepulsionConfig {
         range: 32.,
         brush_size: 24.,
         brush_pressure: 65.,
+        fusion_pressure: 70.,
         coefficient: 0.12,
         iterations: 8.,
     };
@@ -201,6 +204,7 @@ pin_parameters! {
     RepulsionRange, Repulsion, "repulsion_range", "感应距离", 20., 80., 0.5, repulsion.range;
     RepulsionBrushSize, Repulsion, "repulsion_brush_size", "画笔大小", 0., 300., 1., repulsion.brush_size;
     RepulsionBrushPressure, Repulsion, "repulsion_brush_pressure", "画笔压力", 0., 100., 1., repulsion.brush_pressure;
+    RepulsionFusionPressure, Repulsion, "repulsion_fusion_pressure", "融合时排斥压力比例 (%)", 0., 100., 1., repulsion.fusion_pressure;
     RepulsionCoefficient, Repulsion, "repulsion_coefficient", "膨胀系数", 0., 1., 0.01, repulsion.coefficient;
     RepulsionIterations, Repulsion, "repulsion_iterations", "膨胀次数", 0., UiLiquifyBulgeBrush::MAX_ITERATIONS as f32, 1., repulsion.iterations;
 }

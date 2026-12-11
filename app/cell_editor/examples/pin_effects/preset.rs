@@ -117,8 +117,11 @@ impl TryFrom<PresetFile> for Preset {
                 continue;
             }
             let key = parameter.key();
-            // 初版 V2 预设未保存排斥感应距离。
-            if parameter == PinEffectParameter::RepulsionRange && !file.parameters.contains_key(key)
+            // V2 的排斥感应距离和融合时排斥压力比例缺失时采用默认值。
+            if matches!(
+                parameter,
+                PinEffectParameter::RepulsionRange | PinEffectParameter::RepulsionFusionPressure
+            ) && !file.parameters.contains_key(key)
             {
                 continue;
             }
@@ -303,6 +306,7 @@ mod tests {
         assert_eq!(saved["parameters"]["repulsion_range"], 32.);
         assert_eq!(saved["parameters"]["repulsion_brush_size"], 24.);
         assert_eq!(saved["parameters"]["repulsion_brush_pressure"], 65.);
+        assert_eq!(saved["parameters"]["repulsion_fusion_pressure"], 70.);
         assert_eq!(saved["parameters"]["repulsion_iterations"], 8.);
         assert!(
             (saved["parameters"]["repulsion_coefficient"]
@@ -335,6 +339,23 @@ mod tests {
     }
 
     #[test]
+    fn loads_v2_without_fusion_pressure_with_the_default_ratio() {
+        let mut expected = Preset::default();
+        expected.tuning.set(PinEffectParameter::RepulsionRange, 40.);
+        let mut file = PresetFile::from(expected);
+        file.parameters.remove("repulsion_fusion_pressure");
+
+        let loaded = Preset::try_from(file).unwrap();
+        assert_eq!(loaded, expected);
+        assert_eq!(
+            loaded
+                .tuning
+                .value(PinEffectParameter::RepulsionFusionPressure),
+            70.
+        );
+    }
+
+    #[test]
     fn rounds_v2_iterations_to_the_integer_step() {
         let mut file = PresetFile::from(Preset::default());
         file.parameters.insert("repulsion_iterations".into(), 8.6);
@@ -358,6 +379,7 @@ mod tests {
             ("parameters", Some("repulsion_range"), json!(81)),
             ("parameters", Some("repulsion_brush_size"), json!(301)),
             ("parameters", Some("repulsion_brush_pressure"), Value::Null),
+            ("parameters", Some("repulsion_fusion_pressure"), json!(101)),
             ("parameters", Some("unknown"), json!(1)),
         ];
         for (field, key, value) in cases {

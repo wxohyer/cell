@@ -1023,7 +1023,19 @@ impl BlueprintPaint {
             )),
         );
 
-        if opacity <= 0.0 || effect.strength <= 0. {
+        if opacity <= 0.0 {
+            return None;
+        }
+        Self::push_repulsion_brush(renderer, effect, scale, config)
+    }
+
+    pub(crate) fn push_repulsion_brush(
+        renderer: &mut Renderer<'_>,
+        effect: Repulsion,
+        scale: f32,
+        config: PinRepulsionConfig,
+    ) -> Option<UiLiquifyBulgeBrush> {
+        if effect.strength <= 0. {
             return None;
         }
 
@@ -2349,6 +2361,7 @@ mod tests {
         for &parameter in PinEffectParameter::ALL.iter().filter(|parameter| {
             parameter.group() == crate::pin_effects::PinEffectGroup::Repulsion
                 && **parameter != PinEffectParameter::RepulsionRange
+                && **parameter != PinEffectParameter::RepulsionFusionPressure
         }) {
             let mut tuning = PinEffectsTuning::DEFAULT;
             assert!(tuning.set(parameter, 0.0));

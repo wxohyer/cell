@@ -160,7 +160,15 @@ impl Repulsion {
         let marker = |(pos, ty)| Contact::marker(pos, ty, scale, false, false);
         let a = marker(first);
         let b = second.map(marker);
-        Self::solve(pointer, a, b, scale, config, std::iter::once(a).chain(b))
+        Self::solve(
+            pointer,
+            a,
+            b,
+            scale,
+            config,
+            std::iter::once(a).chain(b),
+            None,
+        )
     }
 
     pub(crate) fn solve(
@@ -170,8 +178,10 @@ impl Repulsion {
         scale: f32,
         config: PinRepulsionConfig,
         markers: impl Iterator<Item = Contact> + Clone,
+        fusion_radius: Option<f32>,
     ) -> Self {
-        let tip_radius = (REPULSION_TIP_RADIUS + WIRE_RING_WIDTH * 0.5) * scale;
+        let tip_radius =
+            (fusion_radius.unwrap_or(REPULSION_TIP_RADIUS) + WIRE_RING_WIDTH * 0.5) * scale;
         let expand = |pin: Contact| Contact {
             radius: pin.radius + tip_radius,
             ..pin
@@ -180,7 +190,8 @@ impl Repulsion {
         let (mut tip, extent) = a.project(pointer);
         let pressure = |pin: Contact, extent: f32| {
             let range = config.range * scale;
-            let t = ((range - pointer.distance(pin.pos)) / (range - extent)).clamp(0., 1.);
+            let t = ((range - pointer.distance(pin.pos)) / (range - extent).max(scale * 0.01))
+                .clamp(0., 1.);
             t * t * (3. - 2. * t)
         };
         let mut strength = pressure(a, extent);
@@ -324,6 +335,7 @@ mod tests {
                 1.,
                 PinEffectsTuning::DEFAULT.repulsion,
                 markers.iter().copied(),
+                None,
             )
         };
         let clean = solve(&[a, b]);

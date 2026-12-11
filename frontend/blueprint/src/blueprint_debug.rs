@@ -51,6 +51,9 @@ pub(crate) struct DebugProjection {
     pub markers: BTreeMap<NodeId, BlueprintBreakpointMarker>,
     pub last_executed: Option<NodeId>,
     pub epoch: u64,
+    pub transition_seq: u64,
+    pub transitions: VecDeque<(u64, NodeId, NodeId)>,
+    last_transition_node: Option<NodeId>,
     requests: VecDeque<BlueprintDebugRequest>,
 }
 
@@ -66,6 +69,8 @@ impl DebugProjection {
         }
         self.context = context;
         self.markers.clear();
+        self.transitions.clear();
+        self.last_transition_node = None;
         self.requests.clear();
         self.epoch = self.epoch.wrapping_add(1);
     }
@@ -74,27 +79,57 @@ impl DebugProjection {
         self.nodes = nodes.into_iter().collect();
         self.markers.retain(|node, _| self.nodes.contains(node));
         self.last_executed = self.last_executed.filter(|node| self.nodes.contains(node));
+        self.last_transition_node = self
+            .last_transition_node
+            .filter(|node| self.nodes.contains(node));
+        self.transitions
+            .retain(|&(_, from, to)| self.nodes.contains(&from) && self.nodes.contains(&to));
         // 新文档投影会退役菜单及未消费请求，即使节点集合恰好相同。
         self.requests.clear();
         self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    fn record_transition(&mut self, next: NodeId) {
+        if let Some(prev) = self.last_transition_node
+            && prev != next
+        {
+            self.transition_seq = self.transition_seq.wrapping_add(1);
+            if self.transitions.len() >= 16 {
+                self.transitions.pop_front();
+            }
+            self.transitions
+                .push_back((self.transition_seq, prev, next));
+        }
+        self.last_transition_node = Some(next);
     }
 
     pub fn set_last_executed(&mut self, node: Option<NodeId>) {
         let node = node.filter(|node| self.nodes.contains(node));
         if self.last_executed != node {
             self.last_executed = node;
+            if let Some(next) = node {
+                self.record_transition(next);
+            } else if !self.markers.values().any(|m| m.current) {
+                self.last_transition_node = None;
+            }
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
 
     pub fn set_markers(&mut self, markers: Vec<BlueprintBreakpointMarker>) {
-        let markers = markers
+        let markers: BTreeMap<NodeId, BlueprintBreakpointMarker> = markers
             .into_iter()
             .filter(|marker| self.context.is_some() && self.nodes.contains(&marker.node))
             .map(|marker| (marker.node, marker))
             .collect();
         if self.markers != markers {
+            let next_current = markers.values().find(|m| m.current).map(|m| m.node);
             self.markers = markers;
+            if let Some(curr) = next_current {
+                self.record_transition(curr);
+            } else if self.last_executed.is_none() {
+                self.last_transition_node = None;
+            }
             self.epoch = self.epoch.wrapping_add(1);
         }
     }

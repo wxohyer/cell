@@ -1881,6 +1881,141 @@ impl BlueprintPaint {
             }),
         );
     }
+
+    /// 在执行跳转连线路径上绘制 0.2s 流光脉冲（`progress` ∈ `[0.0, 1.0]`），
+    /// 光束沿连线真实等弧长从起点引脚高速滑向终点引脚。
+    pub(crate) fn draw_wire_execution_pulse(
+        renderer: &mut Renderer<'_>,
+        points: &[Vec2],
+        progress: f32,
+        scale: f32,
+    ) {
+        if points.len() < 2 || !progress.is_finite() || !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        let mut cum = Vec::with_capacity(points.len());
+        cum.push(0.0_f32);
+        for pair in points.windows(2) {
+            let step = pair[0].distance(pair[1]);
+            cum.push(cum.last().copied().unwrap_or(0.0) + if step.is_finite() { step } else { 0.0 });
+        }
+        let total_len = *cum.last().unwrap_or(&0.0);
+        if total_len <= 1.0 {
+            return;
+        }
+
+        let p = progress.clamp(0.0, 1.0);
+        let beam_len = (total_len * 0.34)
+            .clamp(18.0 * scale, 180.0 * scale)
+            .min(total_len * 0.75);
+        let head_s = p * (total_len + beam_len);
+        let tail_s = head_s - beam_len;
+        let vis_start = tail_s.max(0.0);
+        let vis_end = head_s.min(total_len);
+        if vis_end - vis_start <= 0.5 {
+            return;
+        }
+
+        const SEGMENTS: usize = 24;
+        let mut samples = [Vec2::ZERO; SEGMENTS + 1];
+        for (i, slot) in samples.iter_mut().enumerate() {
+            let t = i as f32 / SEGMENTS as f32;
+            let s = vis_start + (vis_end - vis_start) * t;
+            *slot = sample_polyline_at_distance(points, &cum, s);
+        }
+
+        let outer_width = (6.2 * scale).clamp(4.0, 11.0);
+        let mid_width = (3.0 * scale).clamp(2.2, 5.2);
+        let core_width = (1.55 * scale).clamp(1.1, 2.8);
+
+        let emerald = Color32::from_rgb(36, 198, 158);
+        let mint = Color32::from_rgb(94, 226, 168);
+        let aqua = Color32::from_rgb(156, 255, 224);
+        let specular = Color32::from_rgb(245, 255, 252);
+
+        let envelope = |u: f32| -> f32 {
+            let rise = (u / 0.84).clamp(0.0, 1.0).powf(2.0);
+            let tip = if u > 0.84 {
+                let t = ((1.0 - u) / 0.16).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            } else {
+                1.0
+            };
+            rise * tip
+        };
+
+        for i in 0..SEGMENTS {
+            let s_mid = vis_start + (vis_end - vis_start) * ((i as f32 + 0.5) / SEGMENTS as f32);
+            let u_mid = ((s_mid - tail_s) / beam_len).clamp(0.0, 1.0);
+            let intensity = envelope(u_mid);
+            if intensity <= 0.01 {
+                continue;
+            }
+            let seg = [samples[i], samples[i + 1]];
+
+            let outer_alpha = (intensity * 58.0).round() as u8;
+            if outer_alpha > 0 {
+                let color = blend_color(emerald, mint, u_mid).with_alpha(outer_alpha);
+                renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, outer_width));
+            }
+
+            let mid_alpha = (intensity * 220.0).round() as u8;
+            if mid_alpha > 0 {
+                let color = blend_color(mint, aqua, u_mid).with_alpha(mid_alpha);
+                renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, mid_width));
+            }
+
+            if u_mid > 0.28 {
+                let core_t = ((u_mid - 0.28) / 0.72).clamp(0.0, 1.0);
+                let core_alpha = (intensity * 255.0).round() as u8;
+                if core_alpha > 0 {
+                    let color = blend_color(aqua, specular, core_t).with_alpha(core_alpha);
+                    renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, core_width));
+                }
+            }
+        }
+
+        let peak_s = head_s - 0.14 * beam_len;
+        if peak_s >= 0.0 && peak_s <= total_len {
+            let peak = sample_polyline_at_distance(points, &cum, peak_s);
+            let dot_radius = (1.6 * scale).clamp(1.0, 2.8);
+            let peak_rect = Rect::from_min_max(
+                peak - Vec2::splat(dot_radius),
+                peak + Vec2::splat(dot_radius),
+            );
+            renderer.draw_rounded_rect_with_shadow(
+                peak_rect,
+                dot_radius,
+                None,
+                None,
+                Some(Shadow {
+                    offset: Vec2::ZERO,
+                    spread: (0.7 * scale).clamp(0.5, 1.5),
+                    blur: (6.0 * scale).clamp(3.8, 10.0),
+                    color: Color32::from_rgba_unmultiplied(156, 255, 224, 130),
+                }),
+            );
+        }
+    }
+}
+
+/// 按累积弧长表 `cum` 在折线上线性插值采样距离 `distance` 处的坐标。
+fn sample_polyline_at_distance(points: &[Vec2], cum: &[f32], distance: f32) -> Vec2 {
+    if points.is_empty() {
+        return Vec2::ZERO;
+    }
+    if points.len() == 1 || distance <= 0.0 {
+        return points[0];
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    if distance >= total {
+        return *points.last().unwrap();
+    }
+    let idx = cum.partition_point(|&d| d < distance).saturating_sub(1);
+    let next = (idx + 1).min(points.len() - 1);
+    let seg_len = (cum[next] - cum[idx]).max(f32::EPSILON);
+    let t = ((distance - cum[idx]) / seg_len).clamp(0.0, 1.0);
+    points[idx].lerp(points[next], t)
 }
 
 /// 返回圆角矩形轮廓的总周长，供等弧长流光采样使用。

@@ -623,6 +623,44 @@ impl View {
             }
             self.dirty = true;
         }
+        if matches!(self.kind, Kind::Canvas) {
+            let pending_transitions: Vec<(u64, NodeId, NodeId)> = {
+                let s = self.state.borrow();
+                s.debug_surface
+                    .debug
+                    .transitions
+                    .iter()
+                    .copied()
+                    .filter(|&(seq, _, _)| seq > self.seen_debug_transition_seq)
+                    .collect()
+            };
+            if let Some(&(latest, _, _)) = pending_transitions.last() {
+                self.seen_debug_transition_seq = latest;
+                if theme.enabled && !theme.reduced_motion {
+                    for (_, from_node, to_node) in pending_transitions {
+                        self.interaction.debug_wire_pulses.push(DebugWirePulse {
+                            from_node,
+                            to_node,
+                            elapsed: 0.,
+                        });
+                    }
+                    self.dirty = true;
+                }
+            }
+        }
+        if !self.interaction.debug_wire_pulses.is_empty() {
+            if !theme.enabled || theme.reduced_motion {
+                self.interaction.debug_wire_pulses.clear();
+            } else {
+                self.interaction.debug_wire_pulses.retain_mut(|pulse| {
+                    if delta.is_finite() && delta > 0. {
+                        pulse.elapsed += delta;
+                    }
+                    pulse.elapsed < DebugWirePulse::DURATION
+                });
+            }
+            self.dirty = true;
+        }
         if self.debug_flow_active() {
             if theme.enabled && !theme.reduced_motion && delta.is_finite() && delta > 0. {
                 // 约 2.4s 绕节点边框顺时针完整滑行一周。
@@ -641,6 +679,12 @@ impl View {
         }
     }
 
+    pub(super) fn has_unseen_debug_transitions(&self) -> bool {
+        matches!(self.kind, Kind::Canvas)
+            && self.state.borrow().debug_surface.debug.transition_seq
+                > self.seen_debug_transition_seq
+    }
+
     pub(super) fn debug_flow_active(&self) -> bool {
         if !matches!(self.kind, Kind::Canvas) {
             return false;
@@ -652,6 +696,81 @@ impl View {
         let Some(id) = s.debug_surface.debug.last_executed else {
             return false;
         };
+        if s.debug_surface
+            .debug
+            .markers
+            .get(&id)
+            .is_some_and(|marker| marker.current)
+        {
+            return false;
+        }
         d.node(id).is_some() && crate::organization_view::node_visible(d, s.org.group_scope, id)
+    }
+
+    pub(super) fn draw_debug_wire_pulses(
+        &self,
+        renderer: &mut Renderer<'_>,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        if self.interaction.debug_wire_pulses.is_empty() {
+            return;
+        }
+        let group_scope = self.state.borrow().org.group_scope;
+        for pulse in &self.interaction.debug_wire_pulses {
+            if !crate::organization_view::node_visible(document, group_scope, pulse.from_node)
+                || !crate::organization_view::node_visible(document, group_scope, pulse.to_node)
+            {
+                continue;
+            }
+            let (Some(from_node), Some(to_node)) = (
+                document.node(pulse.from_node),
+                document.node(pulse.to_node),
+            ) else {
+                continue;
+            };
+            let from_pos = self.node_position(from_node);
+            let to_pos = self.node_position(to_node);
+            let matching_edges: Vec<_> = document
+                .connections
+                .iter()
+                .filter(|edge| edge.from_node == pulse.from_node && edge.to_node == pulse.to_node)
+                .collect();
+            if matching_edges.is_empty() {
+                continue;
+            }
+            let has_flow = matching_edges.iter().any(|edge| {
+                from_node
+                    .pin(edge.from_pin)
+                    .is_some_and(|pin| pin.data_type == blueprint_editor::PinType::Flow)
+            });
+            let progress = pulse.progress();
+            for edge in matching_edges {
+                if has_flow
+                    && !from_node
+                        .pin(edge.from_pin)
+                        .is_some_and(|pin| pin.data_type == blueprint_editor::PinType::Flow)
+                {
+                    continue;
+                }
+                let (Some(start), Some(end)) = (
+                    BlueprintPaint::pin_screen_position(
+                        from_node,
+                        from_pos,
+                        edge.from_pin,
+                        origin,
+                        scale,
+                    ),
+                    BlueprintPaint::pin_screen_position(to_node, to_pos, edge.to_pin, origin, scale),
+                ) else {
+                    continue;
+                };
+                let route = crate::organization_view::route_for_edge(document, edge);
+                for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
+                    BlueprintPaint::draw_wire_execution_pulse(renderer, &path, progress, scale);
+                }
+            }
+        }
     }
 }

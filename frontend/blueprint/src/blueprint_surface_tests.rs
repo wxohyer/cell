@@ -187,8 +187,9 @@ mod debug_projection_tests {
     }
 
     #[test]
-    fn enabled_breakpoint_renders_as_red_circle_with_white_outer_glow() {
+    fn enabled_breakpoint_renders_dark_rim_when_idle_and_compact_glow_with_yellow_node_border_when_paused() {
         let (views, view, node, _) = fixture();
+        // 1. 未走到断点时：红色实心圆 + 黑色半透明描边框，不发光，且无黄色暂停边框。
         views.set_debug_markers(vec![BlueprintBreakpointMarker {
             node,
             configured: true,
@@ -197,11 +198,11 @@ mod debug_projection_tests {
             current: false,
         }]);
         let mut font = eui::FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font, None);
-        view.render(&mut renderer);
-        let mesh = renderer.into_mesh();
+        let mut r_idle = Renderer::new(&mut font, None);
+        view.render(&mut r_idle);
+        let mesh_idle = r_idle.into_mesh();
         let red_fill = Color32::from_rgb(235, 64, 76);
-        let circle_fill: Vec<_> = mesh
+        let circle_fill: Vec<_> = mesh_idle
             .vertices
             .iter()
             .filter(|v| v.mode == -1. && v.color == red_fill)
@@ -217,14 +218,49 @@ mod debug_projection_tests {
                 "圆角半径必须等于半径以构成正圆"
             );
         }
-        let white_glow = mesh.vertices.iter().any(|v| {
+        let dark_rim = mesh_idle.vertices.iter().any(|v| {
+            v.mode == -2.
+                && v.color.r() == 0
+                && v.color.g() == 0
+                && v.color.b() == 0
+                && v.color.a() > 0
+                && v.color.a() < 255
+        });
+        assert!(dark_rim, "未走到断点时应带黑色半透明边框");
+        let idle_white_glow = mesh_idle.vertices.iter().any(|v| {
+            v.mode == -3. && v.color.r() == 255 && v.color.g() == 255 && v.color.b() == 255
+        });
+        assert!(!idle_white_glow, "未走到断点时不应发光");
+
+        // 2. 走到断点暂停时：节点自身圆角边框变黄，断点边缘带更紧凑的白色外发光。
+        views.set_debug_markers(vec![BlueprintBreakpointMarker {
+            node,
+            configured: true,
+            enabled: true,
+            bound: false,
+            current: true,
+        }]);
+        let mut r_paused = Renderer::new(&mut font, None);
+        view.render(&mut r_paused);
+        let mesh_paused = r_paused.into_mesh();
+        let yellow_border = Color32::from_rgb(255, 205, 82);
+        let rounded_yellow_border = mesh_paused
+            .vertices
+            .iter()
+            .any(|v| v.mode == -2. && v.color == yellow_border && v.data[2] > 0.0);
+        assert!(
+            rounded_yellow_border,
+            "暂停节点应直接将原节点圆角边框改为黄色而非外加直角框"
+        );
+        let compact_white_glow = mesh_paused.vertices.iter().any(|v| {
             v.mode == -3.
                 && v.color.r() == 255
                 && v.color.g() == 255
                 && v.color.b() == 255
                 && v.color.a() > 0
+                && v.data[3] <= 4.3
         });
-        assert!(white_glow, "启用态断点应带白色外发光阴影");
+        assert!(compact_white_glow, "走到断点时应带收敛的白色边缘发光");
     }
 
     #[test]
@@ -284,6 +320,90 @@ mod debug_projection_tests {
         assert!(
             !view.widget_policy().needs_frame,
             "清除调试当前节点后应停止逐帧刷新"
+        );
+    }
+
+    #[test]
+    fn execution_transition_animates_wire_pulse_for_point_two_seconds() {
+        let mut document = BlueprintEditor::new();
+        let begin = document.add_node(
+            blueprint_editor::NodeTemplate::BeginPlay,
+            Vec2::new(60., 100.),
+        );
+        let print = document.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(420., 100.),
+        );
+        assert!(document.connect(begin, 0, print, 0).is_ok());
+
+        let views = BlueprintViews::new();
+        views.sync(Some(Arc::new(document)), None, String::new());
+        views.set_edit_context(None, true, false);
+        let context = BlueprintDebugContext {
+            project: SystemIdGenerator.generate(),
+            asset: SystemIdGenerator.generate(),
+            definition: SystemIdGenerator.generate(),
+            graph: SystemIdGenerator.generate(),
+            source: None,
+            session_generation: 1,
+            config_generation: 1,
+        };
+        views.set_debug_context(Some(context));
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(900., 600.));
+
+        views.set_last_executed_node(Some(begin));
+        views.set_last_executed_node(Some(print));
+        assert!(
+            view.widget_policy().needs_frame,
+            "执行从一个节点跳转到下一个节点时应请求逐帧刷新驱动连线流光"
+        );
+
+        let mut font = eui::FontAtlas::default();
+        view.update_frame(0.06, eui::MotionTheme::default());
+        let mut r0 = Renderer::new(&mut font, None);
+        view.render(&mut r0);
+        let m0 = r0.into_mesh();
+
+        view.update_frame(0.08, eui::MotionTheme::default());
+        let mut r1 = Renderer::new(&mut font, None);
+        view.render(&mut r1);
+        let m1 = r1.into_mesh();
+
+        let xs: Vec<f32> = [&m0, &m1]
+            .into_iter()
+            .map(|mesh| {
+                // 仅筛选连线流光峰值辉晕（rgb(156, 255, 224)）。
+                let verts: Vec<_> = mesh
+                    .vertices
+                    .iter()
+                    .filter(|v| {
+                        v.mode == -3.
+                            && v.color.r() == 156
+                            && v.color.g() == 255
+                            && v.color.b() == 224
+                    })
+                    .collect();
+                assert_eq!(verts.len(), 4, "连线流光进行中应绘制 1 个前锋辉晕 Quad");
+                verts.iter().map(|v| v.pos.x).sum::<f32>() * 0.25
+            })
+            .collect();
+        let (x0, x1) = (xs[0], xs[1]);
+        assert!(
+            x1 > x0 + 20.0,
+            "连线流光应随时间沿连线路径从起点向终点推进 (x0={x0}, x1={x1})"
+        );
+
+        // 超过 0.2s 后连线流光自动结束。
+        view.update_frame(0.10, eui::MotionTheme::default());
+        let mut r_done = Renderer::new(&mut font, None);
+        view.render(&mut r_done);
+        let m_done = r_done.into_mesh();
+        assert!(
+            !m_done.vertices.iter().any(|v| {
+                v.mode == -3. && v.color.r() == 156 && v.color.g() == 255 && v.color.b() == 224
+            }),
+            "超过 0.2s 后连线流光应消失"
         );
     }
 }

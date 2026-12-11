@@ -550,6 +550,22 @@ struct ViewCameraState {
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
 }
 
+/// 调试执行从一个节点流向下一个节点时，沿连线路径走动 0.2s 的流光脉冲。
+#[derive(Clone, Copy)]
+struct DebugWirePulse {
+    from_node: NodeId,
+    to_node: NodeId,
+    elapsed: f32,
+}
+
+impl DebugWirePulse {
+    const DURATION: f32 = 0.2;
+
+    fn progress(self) -> f32 {
+        (self.elapsed / Self::DURATION).clamp(0.0, 1.0)
+    }
+}
+
 /// 画布视图的指针手势、拖拽排队、框选与连线释放融合状态。
 #[derive(Default)]
 struct ViewInteractionState {
@@ -560,6 +576,7 @@ struct ViewInteractionState {
     marquee: Option<Marquee>,
     released_fusion: Option<ReleasedFusion>,
     retracting_wires: Vec<RetractingWire>,
+    debug_wire_pulses: Vec<DebugWirePulse>,
     gesture_geometry: Option<CanvasGeometry>,
     gesture_selection: Option<(Option<NodeId>, Vec<NodeId>)>,
     release_pointer_pending: bool,
@@ -629,6 +646,7 @@ struct View {
     hover: ViewHoverState,
     render_caches: ViewRenderCaches,
     debug_flow_phase: f32,
+    seen_debug_transition_seq: u64,
 }
 // 侧栏观察者可能比作者标签页存活更久；仅真实画布持有保留图投影，多个分屏画布共享此所有权。
 impl Drop for View {

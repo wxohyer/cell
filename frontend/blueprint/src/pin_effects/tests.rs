@@ -31,6 +31,7 @@ fn pin_effect_defaults_preserve_fusion_and_expose_repulsion_controls() {
             ("repulsion_range", 32.0),
             ("repulsion_min_gap", 0.5),
             ("repulsion_brush_size", 24.0),
+            ("repulsion_brush_limit", 26. / 3.),
             ("repulsion_brush_pressure", 65.0),
             ("repulsion_fusion_pressure", 70.0),
             ("repulsion_coefficient", 0.12),

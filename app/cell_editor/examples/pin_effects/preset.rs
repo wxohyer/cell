@@ -122,6 +122,7 @@ impl TryFrom<PresetFile> for Preset {
                 parameter,
                 PinEffectParameter::RepulsionRange
                     | PinEffectParameter::RepulsionMinGap
+                    | PinEffectParameter::RepulsionBrushLimit
                     | PinEffectParameter::RepulsionFusionPressure
             ) && !file.parameters.contains_key(key)
             {
@@ -355,6 +356,20 @@ mod tests {
                 .value(PinEffectParameter::RepulsionFusionPressure),
             70.
         );
+    }
+
+    #[test]
+    fn brush_limit_defaults_for_old_presets_and_survives_reopen() {
+        let limit = PinEffectParameter::RepulsionBrushLimit;
+        let mut file = PresetFile::from(Preset::default());
+        file.parameters.remove(limit.key());
+        let mut preset = Preset::try_from(file).unwrap();
+        assert_eq!(preset.tuning.value(limit), 26. / 3.);
+        preset.tuning.set(limit, 12.5);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limit.json");
+        save(&path, preset).unwrap();
+        assert_eq!(load(&path).unwrap(), Some(preset));
     }
 
     #[test]

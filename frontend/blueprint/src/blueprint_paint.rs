@@ -1039,9 +1039,11 @@ impl BlueprintPaint {
         }
 
         // 让膨胀集中在相向的轮廓。大画笔跨过整个 Pin 会同时放大背面和两翼。
-        // 小半径近似原值，半径越大越平缓地逼近线头外径的 2/3。
-        let limit = (REPULSION_TIP_RADIUS + WIRE_RING_WIDTH * 0.5) * (4. / 3.);
-        let local_radius = config.brush_size / (config.brush_size / limit).hypot(1.);
+        let local_radius = if config.brush_limit == 0. {
+            config.brush_size
+        } else {
+            config.brush_size / (config.brush_size / config.brush_limit).hypot(1.)
+        };
         let brush = UiLiquifyBulgeBrush {
             pos: effect.center,
             radius: local_radius * scale,
@@ -2326,6 +2328,38 @@ mod tests {
     }
 
     #[test]
+    fn repulsion_brush_limit_changes_radius_without_moving_the_brush() {
+        let mut font = eui::FontAtlas::default();
+        let mut tuning = PinEffectsTuning::DEFAULT;
+        let effect = Repulsion::new(
+            Vec2::new(12., 0.),
+            (Vec2::ZERO, PinType::Boolean),
+            None,
+            1.,
+            tuning.repulsion,
+        );
+        let mut previous = 0.;
+        for limit in [4., 26. / 3., 16., 0.] {
+            tuning.set(
+                crate::pin_effects::PinEffectParameter::RepulsionBrushLimit,
+                limit,
+            );
+            let mut renderer = Renderer::new(&mut font, None);
+            let brush =
+                BlueprintPaint::push_repulsion_brush(&mut renderer, effect, 1., tuning.repulsion)
+                    .unwrap();
+            assert_eq!(brush.pos, effect.center);
+            assert!(brush.radius > previous);
+            if limit == 0. {
+                assert_eq!(brush.radius, tuning.repulsion.brush_size);
+            } else {
+                assert!(brush.radius < limit);
+            }
+            previous = brush.radius;
+        }
+    }
+
+    #[test]
     fn disabled_repulsion_leaves_the_same_raw_tip_and_skips_post_processing() {
         use crate::pin_effects::PinEffectParameter;
 
@@ -2368,6 +2402,7 @@ mod tests {
         for &parameter in PinEffectParameter::ALL.iter().filter(|parameter| {
             parameter.group() == crate::pin_effects::PinEffectGroup::Repulsion
                 && **parameter != PinEffectParameter::RepulsionRange
+                && **parameter != PinEffectParameter::RepulsionBrushLimit
                 && **parameter != PinEffectParameter::RepulsionMinGap
                 && **parameter != PinEffectParameter::RepulsionFusionPressure
         }) {

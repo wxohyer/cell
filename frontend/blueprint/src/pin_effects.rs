@@ -72,6 +72,8 @@ pub(crate) struct PinRepulsionConfig {
     pub(crate) min_gap: f32,
     /// 期望笔刷半径，绘制时按线头大小平滑限制实际范围。
     pub(crate) brush_size: f32,
+    /// 实际笔刷半径平滑趋近的上限（图坐标逻辑像素）。
+    pub(crate) brush_limit: f32,
     /// 画笔压力（百分比）。
     pub(crate) brush_pressure: f32,
     /// 融合时保留的排斥画笔压力比例（百分比）。
@@ -85,6 +87,7 @@ impl PinRepulsionConfig {
         range: 32.,
         min_gap: 0.5,
         brush_size: 24.,
+        brush_limit: 26. / 3., // 原线头外径 13 的 2/3。
         brush_pressure: 65.,
         fusion_pressure: 70.,
         coefficient: 0.12,
@@ -113,7 +116,7 @@ impl PinEffectsTuning {
 }
 
 macro_rules! pin_parameters {
-    ($($name:ident, $group:ident, $key:literal, $label:literal, $min:literal, $max:expr, $step:literal, $($field:ident).+;)*) => {
+    ($($name:ident, $group:ident, $key:literal, $label:literal, $min:literal, $max:expr, $step:expr, $($field:ident).+;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum PinEffectParameter {
             $($name,)*
@@ -207,6 +210,7 @@ pin_parameters! {
     RepulsionRange, Repulsion, "repulsion_range", "感应距离", 20., 80., 0.5, repulsion.range;
     RepulsionMinGap, Repulsion, "repulsion_min_gap", "最小间距", 0., 2., 0.05, repulsion.min_gap;
     RepulsionBrushSize, Repulsion, "repulsion_brush_size", "画笔大小", 0., 300., 1., repulsion.brush_size;
+    RepulsionBrushLimit, Repulsion, "repulsion_brush_limit", "平滑上限（0 关闭）", 0., 32., 1. / 12., repulsion.brush_limit;
     RepulsionBrushPressure, Repulsion, "repulsion_brush_pressure", "画笔压力", 0., 100., 1., repulsion.brush_pressure;
     RepulsionFusionPressure, Repulsion, "repulsion_fusion_pressure", "融合时排斥压力比例 (%)", 0., 100., 1., repulsion.fusion_pressure;
     RepulsionCoefficient, Repulsion, "repulsion_coefficient", "膨胀系数", 0., 1., 0.01, repulsion.coefficient;

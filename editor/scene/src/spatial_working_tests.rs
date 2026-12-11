@@ -289,8 +289,12 @@ fn spatial_forged_scope_image_and_prefab_root_edits_are_rejected_atomically() {
         let create = create_request(asset, prefab, &bytes, Some(0));
         let prepared = state.prepare_action(asset, 0, &create).unwrap().unwrap();
         let mut changed = prepared.delta.clone();
-        changed["after"] = prepared.delta["before"].clone();
+        changed["ops"] = serde_json::json!([]);
         assert!(state.transition(&changed, false).is_err());
+        assert!(
+            a.validate_persisted_delta(asset, state.schema(), &changed)
+                .is_err()
+        );
         let mut changed = prepared.delta.clone();
         changed["request"]["operation"] = op(prefab, "prefab_instantiate").into();
         assert!(
@@ -314,6 +318,90 @@ fn spatial_forged_scope_image_and_prefab_root_edits_are_rejected_atomically() {
             assert!(state.prepare_action(asset, 0, &remove).is_err());
         }
     }
+}
+
+#[test]
+fn spatial_delta_v1_legacy_history_remains_readable_and_reversible() {
+    for prefab in [false, true] {
+        let mut ids = SequenceIdGenerator::new(0x7788);
+        let asset = ids.generate();
+        let a = adapter(prefab);
+        let before_bytes = a.create_document(asset).unwrap();
+        let state = a.open_working_state(asset, &before_bytes).unwrap().unwrap();
+        let create = create_request(asset, prefab, &before_bytes, Some(0));
+        let full = a.apply_action(asset, &before_bytes, 0, &create).unwrap();
+        let legacy_v1 = serde_json::json!({
+            "schema_id": EFFECT_SCHEMA,
+            "schema_version": 1,
+            "asset": asset,
+            "prefab": prefab,
+            "request": create,
+            "before": String::from_utf8(before_bytes.clone()).unwrap(),
+            "after": String::from_utf8(full.bytes.clone()).unwrap(),
+        });
+        a.validate_persisted_delta(asset, state.schema(), &legacy_v1)
+            .unwrap();
+        let next = state.transition(&legacy_v1, false).unwrap();
+        assert_eq!(next.encode(), full.bytes);
+        let reverted = next.transition(&legacy_v1, true).unwrap();
+        assert_eq!(reverted.encode(), before_bytes);
+    }
+}
+
+#[test]
+fn spatial_delta_v2_is_sparse_on_large_scene_and_supports_existing_external_refs() {
+    let mut ids = SequenceIdGenerator::new(0x7799);
+    let asset = ids.generate();
+    let mesh_asset: AssetId = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let mut doc = SceneDocument::new("Large Sparse");
+    let mut first = None;
+    for i in 0..200 {
+        let id = doc
+            .create_entity(&mut ids, None, format!("Node_{i:03}"))
+            .unwrap();
+        if i == 0 {
+            doc.add_component(
+                &mut ids,
+                id,
+                cell_3d::document::SceneComponentKind::MeshRenderer {
+                    model: mesh_asset,
+                    material_bindings: Vec::new(),
+                    cast_shadows: true,
+                    receive_shadows: true,
+                },
+            )
+            .unwrap();
+            first = Some(id);
+        }
+    }
+    let bytes = a.encode(&doc).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+    assert!(!state.referenced_assets().is_empty());
+
+    let move_req = transform(asset, false, first.unwrap(), 0, 42.0);
+    let prepared = state.prepare_action(asset, 0, &move_req).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_version"], 2);
+    assert!(prepared.delta.get("before").is_none());
+    assert!(prepared.delta.get("after").is_none());
+    let delta_bytes = serde_json::to_vec(&prepared.delta).unwrap().len();
+    assert!(
+        delta_bytes < 4096 && delta_bytes * 10 < bytes.len(),
+        "expected sparse v2 delta ({delta_bytes} B) to be << document ({} B)",
+        bytes.len()
+    );
+    a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+        .unwrap();
+    let moved = state.transition(&prepared.delta, false).unwrap();
+    assert_eq!(
+        scene(false, &moved.encode())
+            .transform(first.unwrap())
+            .unwrap()
+            .translation[0],
+        42.0
+    );
+    let reverted = moved.transition(&prepared.delta, true).unwrap();
+    assert_eq!(reverted.encode(), bytes);
 }
 
 #[test]

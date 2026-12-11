@@ -371,6 +371,12 @@ impl HostDocument {
             Self::Prefab(prefab) => &prefab.scene,
         }
     }
+    fn scene_mut(&mut self) -> &mut cell_3d::document::SceneDocument {
+        match self {
+            Self::Scene(scene) => scene,
+            Self::Prefab(prefab) => &mut prefab.scene,
+        }
+    }
     fn prefab(&self) -> bool {
         matches!(self, Self::Prefab(_))
     }
@@ -437,7 +443,7 @@ impl EmbeddedBlueprintHost for SceneShell {
 fn open_host_embedded(
     asset: AssetId,
     bytes: &[u8],
-    document: HostDocument,
+    document: Arc<HostDocument>,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_cold();
     let scene = document.scene();
@@ -459,7 +465,7 @@ fn open_host_embedded(
     let mut guard = Guard::new(asset, &definition, kinds.bindings, document.prefab());
     guard.public_ui_imports = kinds.public_ui_imports;
     let shell = Arc::new(SceneShell {
-        validated_host: Arc::new(document),
+        validated_host: document,
         wire,
         guard,
     });

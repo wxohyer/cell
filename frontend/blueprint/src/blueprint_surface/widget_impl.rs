@@ -109,14 +109,6 @@ impl Widget for View {
                     let wire_visual = self.wire_visual_pointer(d, &s, (origin, scale));
                     let mut wire_overlay = None;
                     let mut fused_pin = None;
-                    let joined = |tip: Vec2, destination: Vec2| {
-                        crate::blueprint_paint::WireFusion::at_with_config(
-                            tip.distance(destination),
-                            scale,
-                            tuning.fusion,
-                        )
-                        .connected
-                    };
                     let mut repulsion = None;
                     let release = self
                         .interaction.released_fusion
@@ -403,7 +395,6 @@ impl Widget for View {
                         if let Some(c) = candidate
                             && c.compatible
                             && c.data_type != blueprint_editor::PinType::Flow
-                            && joined(visual_tip, endpoint)
                         {
                             fused_pin = Some((c.node, c.pin));
                         }
@@ -473,7 +464,6 @@ impl Widget for View {
                     }
                     if let Some(effect) = release {
                         if effect.target_type != blueprint_editor::PinType::Flow
-                            && joined(effect.position(), effect.endpoint)
                             && let Some(index) =
                                 d.node(effect.node).and_then(|n| n.pin_index(effect.pin))
                         {

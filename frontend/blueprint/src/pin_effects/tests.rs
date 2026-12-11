@@ -101,6 +101,26 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
     let mut scene = UiScene::from_boxed(views.canvas_widget());
     let viewport = Vec2::new(900., 600.);
     scene.update(viewport, Default::default());
+    // At the sensing boundary the droplets are still separate. Only the
+    // target marker gains a solid fill, and it loses it immediately on exit.
+    let mut solid_vertices = |distance| {
+        views.set_pin_effects_preview(Some(preview(PinType::String, distance)));
+        views.invalidate_changed_views(&mut scene);
+        scene
+            .render(viewport)
+            .vertices
+            .iter()
+            .filter(|v| {
+                v.mode == -1. && v.color == crate::blueprint_paint::pin_color(PinType::String)
+            })
+            .count()
+    };
+    let outside = solid_vertices(49.);
+    assert!(!WireFusion::at(48., 1.).connected);
+    assert_eq!(solid_vertices(48.), outside + 4);
+    assert_eq!(solid_vertices(40.), outside + 4);
+    assert_eq!(solid_vertices(49.), outside);
+    views.set_pin_effects_preview(None);
     let mut draw = |tuning| {
         views.set_pin_effects_tuning(tuning);
         views.invalidate_changed_views(&mut scene);

@@ -415,7 +415,7 @@ impl View {
         let mut connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
-        // Only the marker overlay is solid while the SDF neck is joined.
+        // Fill the sensed target before the SDF neck joins, without editing the graph.
         connected.extend(fused_pin);
         let scope = self.state.borrow().org.group_scope;
         let cull_margin = (24.0 * scale).max(16.0);

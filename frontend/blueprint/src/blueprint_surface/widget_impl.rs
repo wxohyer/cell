@@ -108,7 +108,6 @@ impl Widget for View {
                     let tuning = s.pin_effects.tuning;
                     let wire_visual = self.wire_visual_pointer(d, &s, (origin, scale));
                     let mut wire_overlay = None;
-                    let mut repelled_targets = Vec::new();
                     let release = self
                         .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
@@ -380,7 +379,7 @@ impl Widget for View {
                         && let Some(definition) = source.pin(pin)
                     {
                         let fixed = self.pin_position(source, pin, origin, scale);
-                        let (candidate, nearby_incompatible) = self.wire_visual_candidates(
+                        let candidate = self.wire_visual_candidate(
                             d,
                             (node, pin),
                             pointer,
@@ -388,7 +387,6 @@ impl Widget for View {
                             tuning,
                             target,
                         );
-                        repelled_targets = nearby_incompatible;
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(pointer);
@@ -401,18 +399,7 @@ impl Widget for View {
                                     tuning.fusion,
                                 )
                             }
-                            Some(_) => {
-                                let endpoints: Vec<Vec2> =
-                                    repelled_targets.iter().map(|c| c.position).collect();
-                                crate::blueprint_paint::WireFusion::repelled_tip_multi(
-                                    pointer,
-                                    &endpoints,
-                                    fixed,
-                                    scale,
-                                    tuning.repulsion,
-                                )
-                            }
-                            None => pointer,
+                            _ => pointer,
                         };
                         let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
@@ -427,7 +414,7 @@ impl Widget for View {
                             visual_tip,
                             definition.data_type,
                             if candidate.is_some_and(|candidate| !candidate.compatible) {
-                                5.5 * scale
+                                crate::blueprint_paint::REPULSION_TIP_RADIUS * scale
                             } else {
                                 tuning.fusion.cursor_radius * scale
                             },
@@ -494,24 +481,15 @@ impl Widget for View {
                     if pin_overlay_needed {
                         self.draw_pin_overlay(r, d, origin, scale, None);
                     }
-                    if let Some((pointer, _, Some(false), data_type, _, _)) = wire_overlay
-                        && !repelled_targets.is_empty()
-                    {
-                        let connected: BTreeSet<_> = presented_edges(d, self.wire_preview(d))
-                            .flat_map(|edge| {
-                                [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)]
-                            })
-                            .collect();
-                        let targets: Vec<_> = repelled_targets
-                            .iter()
-                            .map(|target| crate::blueprint_paint::RepelledTargetPin {
-                                position: target.position,
-                                data_type: target.data_type,
-                                connected: connected.contains(&(target.node, target.pin)),
-                            })
-                            .collect();
-                        BlueprintPaint::draw_wire_repulsion_overlay_with_tuning(
-                            r, pointer, &targets, scale, data_type, 1.0, tuning,
+                    if let Some((pointer, endpoint, Some(false), data_type, _, _)) = wire_overlay {
+                        BlueprintPaint::draw_wire_repulsion_overlay(
+                            r,
+                            pointer,
+                            endpoint,
+                            scale,
+                            data_type,
+                            1.0,
+                            tuning.repulsion,
                         );
                     }
                     self.draw_hovered_pins(r, d, origin, scale);

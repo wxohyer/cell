@@ -786,7 +786,7 @@ impl View {
     }
 
     /// 选择绘制目标，视觉感应范围不参与连接命令的资格判断。
-    pub(super) fn wire_visual_candidates(
+    pub(super) fn wire_visual_candidate(
         &self,
         document: &BlueprintEditor,
         source: (NodeId, usize),
@@ -794,7 +794,7 @@ impl View {
         (origin, scale): (Vec2, f32),
         tuning: PinEffectsTuning,
         target: WireVisualTarget,
-    ) -> (Option<WireCandidate>, Vec<WireCandidate>) {
+    ) -> Option<WireCandidate> {
         use crate::blueprint_paint::WireFusion;
 
         let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
@@ -816,37 +816,31 @@ impl View {
             WireVisualTarget::Drag => None,
             WireVisualTarget::Fixed(node, pin) => Some((node, pin)),
             WireVisualTarget::Nearest => {
-                let candidate = candidates.min_by(|a, b| a.distance.total_cmp(&b.distance));
-                let incompatible = candidate
-                    .filter(|candidate| !candidate.compatible)
-                    .into_iter()
-                    .collect();
-                return (candidate, incompatible);
+                return candidates.min_by(|a, b| a.distance.total_cmp(&b.distance));
             }
         };
         let mut compatible: Option<WireCandidate> = None;
-        let mut incompatible = Vec::new();
+        let mut incompatible: Option<WireCandidate> = None;
         for candidate in candidates {
             if fixed_target.is_some_and(|target| target != (candidate.node, candidate.pin)) {
                 continue;
             }
-            if candidate.compatible {
-                if compatible.is_none_or(|current| candidate.distance < current.distance) {
-                    compatible = Some(candidate);
-                }
+            let nearest = if candidate.compatible {
+                &mut compatible
             } else {
-                incompatible.push(candidate);
+                &mut incompatible
+            };
+            if nearest.is_none_or(|current| candidate.distance < current.distance) {
+                *nearest = Some(candidate);
             }
         }
-        incompatible.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-        incompatible.truncate(2);
         if compatible.is_some_and(|candidate| {
-            incompatible.is_empty()
+            incompatible.is_none()
                 || WireFusion::at_with_config(candidate.distance, scale, tuning.fusion).connected
         }) {
-            (compatible, Vec::new())
+            compatible
         } else {
-            (incompatible.first().copied(), incompatible)
+            incompatible
         }
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {

@@ -272,6 +272,69 @@ mod tests {
     }
 
     #[test]
+    fn dragged_wire_moves_one_brush_to_the_nearest_incompatible_pin() {
+        let mut graph = BlueprintEditor::new();
+        let source = graph.add_node(NodeTemplate::String, Vec2::new(40., 100.));
+        let target = graph.add_node(NodeTemplate::Branch, Vec2::new(400., 40.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(Arc::clone(&graph)), None, String::new());
+        views.set_edit_context(None, true, false);
+        views.set_pin_effects_manual_preview(true);
+
+        let mut runtime = UiRuntime::new(eui::UiScene::from_boxed(views.canvas_widget()));
+        let mut input = UiInputCollector::default();
+        let viewport = Vec2::new(900., 600.);
+        let update = |runtime: &mut UiRuntime, input: &mut UiInputCollector| {
+            runtime.update_with_input(viewport, &input.next_frame_with_delta(None, 0.))
+        };
+        runtime.update(viewport);
+        let (origin, scale) = view(&runtime).transform(&graph);
+        let start = view(&runtime).pin_position(graph.node(source).unwrap(), 0, origin, scale);
+        let target = graph.node(target).unwrap();
+        let input_positions: Vec<_> = target
+            .pins()
+            .iter()
+            .enumerate()
+            .filter(|(_, pin)| pin.direction == PinDirection::Input)
+            .map(|(pin, _)| view(&runtime).pin_position(target, pin, origin, scale))
+            .collect();
+        let [flow, boolean] = input_positions.as_slice() else {
+            panic!("Branch should expose two inputs");
+        };
+
+        input.pointer_moved(start);
+        input.primary_pressed();
+        update(&mut runtime, &mut input);
+        assert!(runtime.scene().has_active_pointer_capture());
+
+        let range = crate::blueprint_paint::WireFusion::range_for_scale(scale);
+        for (nearest, other) in [(*flow, *boolean), (*boolean, *flow)] {
+            let pointer = nearest - Vec2::new(16. * scale, 0.);
+            assert!(pointer.distance(other) < range);
+            input.pointer_moved(pointer);
+            let frame = update(&mut runtime, &mut input);
+            let [eui::UiPostProcessEffect::LiquifyBulge(brushes)] =
+                frame.mesh.post_process.effects.as_slice()
+            else {
+                panic!("expected a radial liquify effect");
+            };
+            assert_eq!(brushes.len(), 1);
+            assert_eq!(brushes[0].pos, pointer.lerp(nearest, 0.5));
+            assert_eq!(brushes[0].radius, 27. * scale);
+            assert_eq!(visual_pointer(&runtime, &graph), Some(pointer));
+        }
+
+        input.pointer_moved(Vec2::new(70., 60.));
+        let frame = update(&mut runtime, &mut input);
+        assert!(frame.mesh.post_process.is_empty());
+        input.primary_released();
+        update(&mut runtime, &mut input);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(graph.connections.is_empty());
+    }
+
+    #[test]
     fn command_release_freezes_the_read_only_wire_before_mouse_up() {
         let mut graph = BlueprintEditor::new();
         let source = graph.add_node(NodeTemplate::String, Vec2::new(40., 100.));
@@ -354,7 +417,7 @@ mod tests {
         assert_eq!(views.state.borrow().pin_effects.position, Some(frozen));
 
         let mut tuning = PinEffectsTuning::DEFAULT;
-        assert!(tuning.set(PinEffectParameter::MaxWarpRatio, 1.1));
+        assert!(tuning.set(PinEffectParameter::RepulsionCoefficient, 0.11));
         views.set_pin_effects_tuning(tuning);
         views.invalidate_changed_views(runtime.scene_mut());
         let adjusted = runtime.update(viewport).mesh.post_process.clone();

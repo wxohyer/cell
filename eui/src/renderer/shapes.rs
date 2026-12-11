@@ -303,4 +303,8 @@ impl<'a> Renderer<'a> {
     pub fn push_liquify_brush(&mut self, brush: cell_graphics::UiLiquifyBrush, max_warp: f32) {
         self.builder.push_liquify_brush(brush, max_warp);
     }
+
+    pub fn push_liquify_bulge(&mut self, brush: cell_graphics::UiLiquifyBulgeBrush) {
+        self.builder.push_liquify_bulge(brush);
+    }
 }

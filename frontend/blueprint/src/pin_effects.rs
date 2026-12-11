@@ -1,7 +1,7 @@
 //! 画布 Pin 吸引、融合和排斥的展示参数。
 
-use crate::blueprint_paint::PinRepulsionConfig;
 use blueprint_editor::NodeId;
+use eui::UiLiquifyBulgeBrush;
 use math::Vec2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,8 +18,6 @@ pub struct PinEffectsPreview {
 pub enum PinEffectGroup {
     Fusion,
     Repulsion,
-    CursorBrush,
-    TargetBrush,
 }
 
 impl PinEffectGroup {
@@ -27,8 +25,6 @@ impl PinEffectGroup {
         match self {
             Self::Fusion => "吸引与融合",
             Self::Repulsion => "排斥与液化",
-            Self::CursorBrush => "游标画笔",
-            Self::TargetBrush => "目标画笔",
         }
     }
 }
@@ -68,14 +64,30 @@ impl PinFusionConfig {
     };
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PinRepulsionConfig {
+    /// 笔刷半径（图坐标逻辑像素）。
+    pub(crate) brush_size: f32,
+    /// 画笔压力（百分比）。
+    pub(crate) brush_pressure: f32,
+    pub(crate) coefficient: f32,
+    pub(crate) iterations: f32,
+}
+
+impl PinRepulsionConfig {
+    const DEFAULT: Self = Self {
+        brush_size: 27.,
+        brush_pressure: 70.,
+        coefficient: 0.06,
+        iterations: 8.,
+    };
+}
+
 /// 只影响当前 BlueprintViews 的绘制。默认值与正式画布一致。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PinEffectsTuning {
     pub(crate) fusion: PinFusionConfig,
     pub(crate) repulsion: PinRepulsionConfig,
-    pub(crate) repulsion_range_ratio: f32,
-    pub(crate) repulsion_fill_alpha: f32,
-    pub(crate) repulsion_ring_width: f32,
 }
 
 impl Default for PinEffectsTuning {
@@ -88,14 +100,11 @@ impl PinEffectsTuning {
     pub const DEFAULT: Self = Self {
         fusion: PinFusionConfig::DEFAULT,
         repulsion: PinRepulsionConfig::DEFAULT,
-        repulsion_range_ratio: 0.72,
-        repulsion_fill_alpha: 28.,
-        repulsion_ring_width: 2.2,
     };
 }
 
 macro_rules! pin_parameters {
-    ($($name:ident, $group:ident, $key:literal, $label:literal, $min:literal, $max:literal, $step:literal, $($field:ident).+;)*) => {
+    ($($name:ident, $group:ident, $key:literal, $label:literal, $min:literal, $max:expr, $step:literal, $($field:ident).+;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum PinEffectParameter {
             $($name,)*
@@ -156,6 +165,11 @@ macro_rules! pin_parameters {
                 }
                 let (min, max) = parameter.range();
                 let value = value.clamp(min, max);
+                let value = if parameter == PinEffectParameter::RepulsionIterations {
+                    value.round()
+                } else {
+                    value
+                };
                 let previous = parameter.value_mut(self);
                 if *previous == value {
                     return false;
@@ -181,19 +195,10 @@ pin_parameters! {
     TargetColorMix, Fusion, "target_color_mix", "目标类型色混合", 0., 1., 0.01, fusion.target_color_mix;
     OpenAlpha, Fusion, "open_alpha", "融合前不透明度", 0., 255., 1., fusion.open_alpha;
     JoinedAlpha, Fusion, "joined_alpha", "融合后不透明度", 0., 255., 1., fusion.joined_alpha;
-    TipMaxPush, Repulsion, "tip_max_push", "游标最大偏移", 0., 24., 0.1, repulsion.tip_max_push;
-    MaxWarpRatio, Repulsion, "max_warp_ratio", "最大形变比例", 0., 2., 0.01, repulsion.max_warp_ratio;
-    RepulsionRangeRatio, Repulsion, "repulsion_range_ratio", "液化作用距离比例", 0.25, 1.5, 0.01, repulsion_range_ratio;
-    RepulsionFillAlpha, Repulsion, "repulsion_fill_alpha", "游标填充不透明度", 0., 200., 1., repulsion_fill_alpha;
-    RepulsionRingWidth, Repulsion, "repulsion_ring_width", "游标描边宽度", 0., 5., 0.05, repulsion_ring_width;
-    CursorBrushOffset, CursorBrush, "cursor_brush_offset", "游标画笔偏移", 0., 2.5, 0.01, repulsion.cursor.brush_offset_ratio;
-    CursorBrushSize, CursorBrush, "cursor_brush_size", "游标画笔大小", 0., 300., 1., repulsion.cursor.brush_size;
-    CursorBrushPressure, CursorBrush, "cursor_brush_pressure", "游标画笔压力", 0., 100., 1., repulsion.cursor.brush_pressure;
-    CursorMaxPush, CursorBrush, "cursor_max_push", "游标画笔推挤上限", 0., 2., 0.01, repulsion.cursor.max_push_ratio;
-    TargetBrushOffset, TargetBrush, "target_brush_offset", "目标画笔偏移", 0., 2.5, 0.01, repulsion.target.brush_offset_ratio;
-    TargetBrushSize, TargetBrush, "target_brush_size", "目标画笔大小", 0., 300., 1., repulsion.target.brush_size;
-    TargetBrushPressure, TargetBrush, "target_brush_pressure", "目标画笔压力", 0., 100., 1., repulsion.target.brush_pressure;
-    TargetMaxPush, TargetBrush, "target_max_push", "目标画笔推挤上限", 0., 2., 0.01, repulsion.target.max_push_ratio;
+    RepulsionBrushSize, Repulsion, "repulsion_brush_size", "画笔大小", 0., 300., 1., repulsion.brush_size;
+    RepulsionBrushPressure, Repulsion, "repulsion_brush_pressure", "画笔压力", 0., 100., 1., repulsion.brush_pressure;
+    RepulsionCoefficient, Repulsion, "repulsion_coefficient", "膨胀系数", 0., 1., 0.01, repulsion.coefficient;
+    RepulsionIterations, Repulsion, "repulsion_iterations", "膨胀次数", 0., UiLiquifyBulgeBrush::MAX_ITERATIONS as f32, 1., repulsion.iterations;
 }
 
 #[cfg(test)]

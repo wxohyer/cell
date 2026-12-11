@@ -3,11 +3,13 @@
 
 use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
 use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirection, PinType};
-use eui::{Renderer, Shadow, StrokeStyle};
+use eui::{Renderer, Shadow, StrokeStyle, UiLiquifyBulgeBrush};
 use math::{Color32, Rect, Vec2};
 
 use crate::blueprint_theme::BlueprintCanvasTheme;
-use crate::pin_effects::{PinEffectsTuning, PinFusionConfig};
+use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
+
+pub(crate) const REPULSION_TIP_RADIUS: f32 = 5.5;
 
 const HEADER_HEIGHT: f32 = BlueprintCanvasTheme::DEFAULT.node_header_height;
 const PIN_TOP: f32 = BlueprintCanvasTheme::DEFAULT.node_pin_top;
@@ -71,59 +73,6 @@ impl WireFusion {
         pointer.lerp(endpoint, pull)
     }
 
-    /// 当指针靠近不兼容引脚时，返回沿外推方向平滑排斥后的视觉端点；
-    /// 距离越近排斥越明显，避免连线末端落到不兼容引脚上，形成清晰的“同极排斥”手感。
-    #[cfg(test)]
-    pub fn repelled_tip(pointer: Vec2, endpoint: Vec2, fallback_origin: Vec2, scale: f32) -> Vec2 {
-        Self::repelled_tip_multi(
-            pointer,
-            &[endpoint],
-            fallback_origin,
-            scale,
-            PinRepulsionConfig::DEFAULT,
-        )
-    }
-
-    /// 当指针同时靠近多个不兼容引脚（如夹在两个排斥引脚之间）时，叠加各排斥源的径向推力。
-    pub fn repelled_tip_multi(
-        pointer: Vec2,
-        endpoints: &[Vec2],
-        fallback_origin: Vec2,
-        scale: f32,
-        config: PinRepulsionConfig,
-    ) -> Vec2 {
-        let range = Self::range_for_scale(scale);
-        let max_push = (config.tip_max_push * scale).min(range * 0.36);
-        let mut total_push = Vec2::ZERO;
-        for &endpoint in endpoints {
-            let delta = pointer - endpoint;
-            let distance = delta.length();
-            if !distance.is_finite() || distance >= range {
-                continue;
-            }
-            let dir = if distance > 0.001 {
-                delta / distance
-            } else {
-                let fallback = fallback_origin - endpoint;
-                let fallback_len = fallback.length();
-                if fallback_len.is_finite() && fallback_len > 0.001 {
-                    fallback / fallback_len
-                } else {
-                    Vec2::new(-1.0, 0.0)
-                }
-            };
-            let strength = (1. - distance / range).clamp(0., 1.);
-            let smooth = strength * strength * (3. - 2. * strength);
-            total_push += dir * (max_push * smooth);
-        }
-        let total_len = total_push.length();
-        let clamp_len = max_push * 1.15;
-        if total_len.is_finite() && total_len > clamp_len && clamp_len > 0.0 {
-            total_push = total_push * (clamp_len / total_len);
-        }
-        pointer + total_push
-    }
-
     #[cfg(test)]
     pub fn at(distance: f32, scale: f32) -> Self {
         Self::at_with_config(distance, scale, PinFusionConfig::DEFAULT)
@@ -155,79 +104,6 @@ impl WireFusion {
             connected: distance.is_finite() && distance <= range && saddle <= -1.,
         }
     }
-}
-
-/// 单个引脚的液化排斥参数，对应着色器 `liquify_push` 的笔刷位置、半径、方向、压力四参。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PinLiquifyParams {
-    /// 笔刷位置偏移（沿排斥源方向距引脚中心的距离，引脚边缘半径倍数，默认 1.25 ~ 1.32）。
-    /// > 1.0 时笔刷中心落在迎面边缘外侧，仅把迎面压出柔和 D 形曲线，背面与上下肩部保持圆润饱满。
-    pub brush_offset_ratio: f32,
-    /// 液化画笔大小（0.0 ~ 300.0，对应「画笔大小」拉杆，默认 300）。
-    /// 值越大，受推挤影响的圆弧越宽、过渡越饱满平滑；值越小，凹陷越局部。
-    pub brush_size: f32,
-    /// 液化画笔压力（0.0 ~ 100.0，对应「画笔压力」拉杆，默认 100）。
-    /// 控制排斥形变的推挤强度系数。
-    pub brush_pressure: f32,
-    /// 满压力满强度下的最大推挤幅度（引脚半径倍数，典型范围 0.45 ~ 0.95）。
-    pub max_push_ratio: f32,
-}
-
-impl PinLiquifyParams {
-    /// 将「画笔大小」（0 ~ 300）映射为着色器归一化画笔半径（引脚半径倍数）。
-    /// 收敛至 0.72 ~ 1.28，确保笔刷聚焦在迎面局部弧段，不波及引脚背面或越过中缝反向拉扯对面引脚。
-    pub fn brush_radius_ratio(self) -> f32 {
-        let t = (self.brush_size / 300.0).clamp(0.0, 1.0);
-        0.72 + 0.56 * t
-    }
-
-    /// 按「画笔压力」（0 ~ 100）与当前距离强度计算归一化推挤幅度。
-    pub fn push_magnitude(self, strength: f32) -> f32 {
-        let pressure = (self.brush_pressure / 100.0).clamp(0.0, 1.5);
-        self.max_push_ratio.max(0.0) * pressure * strength.clamp(0.0, 1.0)
-    }
-}
-
-/// 引脚相斥液化效果的独立可调配置：游标引脚与目标引脚可分别微调参数。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PinRepulsionConfig {
-    /// 拖拽中的游标引脚液化参数。
-    pub cursor: PinLiquifyParams,
-    /// 被靠近的不兼容目标引脚液化参数。
-    pub target: PinLiquifyParams,
-    /// 游标视觉中心沿斥力方向的最大外推像素（100% 缩放）。
-    pub tip_max_push: f32,
-    /// 多笔刷叠加时的平滑饱和位移上限（引脚半径倍数），防止夹击时内孔塌陷。
-    pub max_warp_ratio: f32,
-}
-
-impl PinRepulsionConfig {
-    pub const DEFAULT: Self = Self {
-        cursor: PinLiquifyParams {
-            brush_offset_ratio: 1.18,
-            brush_size: 260.0,
-            brush_pressure: 100.0,
-            max_push_ratio: 0.85,
-        },
-        target: PinLiquifyParams {
-            brush_offset_ratio: 1.16,
-            brush_size: 250.0,
-            brush_pressure: 100.0,
-            max_push_ratio: 0.88,
-        },
-        tip_max_push: 13.5,
-        max_warp_ratio: 0.86,
-    };
-}
-
-
-
-/// 处于排斥感应范围内的不兼容目标引脚状态，供液化排斥覆盖层同时重绘形变后的目标引脚。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RepelledTargetPin {
-    pub position: Vec2,
-    pub data_type: PinType,
-    pub connected: bool,
 }
 
 /// 节点、Pin、连线和文字绘制的函数入口，不持有作品或运行状态。
@@ -1093,19 +969,14 @@ impl BlueprintPaint {
                 );
             }
         } else if compatible == Some(false) {
-            let target = RepelledTargetPin {
-                position: endpoint,
-                data_type: target_type.unwrap_or(PinType::Any),
-                connected: false,
-            };
-            Self::draw_wire_repulsion_overlay_with_tuning(
+            Self::draw_wire_repulsion_overlay(
                 renderer,
                 pointer,
-                &[target],
+                endpoint,
                 scale,
                 data_type,
                 clamped_opacity,
-                tuning,
+                tuning.repulsion,
             );
         } else {
             let color = pin_color(data_type);
@@ -1121,238 +992,36 @@ impl BlueprintPaint {
         }
     }
 
-    /// 计算全局全屏液化后处理笔刷列表（屏幕逻辑像素坐标）：
-    /// - 每个不兼容目标引脚生成 1 支向外推挤目标像素的笔刷（Flow 胶囊按椭圆边缘半径自适应）；
-    /// - 同时在游标引脚侧生成 1 支向远离该目标方向推挤游标像素的笔刷，多目标夹击时自动叠加；
-    /// - 返回 `(笔刷列表, 最大饱和位移 max_warp, 最大斥力强度 max_strength)`。
-    pub fn collect_wire_repulsion_liquify_brushes(
-        pointer: Vec2,
-        targets: &[RepelledTargetPin],
-        scale: f32,
-        config: PinRepulsionConfig,
-    ) -> (Vec<eui::UiLiquifyBrush>, f32, f32) {
-        Self::collect_wire_repulsion_liquify_brushes_with_tuning(
-            pointer,
-            targets,
-            scale,
-            PinEffectsTuning {
-                repulsion: config,
-                ..PinEffectsTuning::DEFAULT
-            },
-        )
-    }
-
-    pub(crate) fn collect_wire_repulsion_liquify_brushes_with_tuning(
-        pointer: Vec2,
-        targets: &[RepelledTargetPin],
-        scale: f32,
-        tuning: PinEffectsTuning,
-    ) -> (Vec<eui::UiLiquifyBrush>, f32, f32) {
-        let config = tuning.repulsion;
-        let base_radius = (5.5 * scale).max(0.001);
-        let range = WireFusion::range_for_scale(scale);
-        let repel_range =
-            (range * tuning.repulsion_range_ratio).max(config.tip_max_push * scale + base_radius);
-        let min_gap = (config.tip_max_push * scale).min(repel_range * 0.60);
-        let repel_strength = |distance: f32| -> f32 {
-            let raw =
-                ((repel_range - distance) / (repel_range - min_gap).max(0.001)).clamp(0.0, 1.0);
-            raw * raw * (3.0 - 2.0 * raw)
-        };
-        // 计算引脚在指定方向上的边缘半径倍数，确保无论圆形还是宽胶囊，笔刷都落在真实迎面边缘外侧。
-        let surface_extent = |pin_type: PinType, dir: Vec2| -> f32 {
-            if pin_type == PinType::Flow {
-                let rx = 10.0 / 5.5;
-                let ry = 7.0 / 5.5;
-                let inv = Vec2::new(dir.x / rx, dir.y / ry).length();
-                if inv > 0.0001 { 1.0 / inv } else { rx }
-            } else {
-                1.0
-            }
-        };
-
-        let max_warp = (config.max_warp_ratio * base_radius).max(0.001);
-        let max_pairs = (render::MAX_LIQUIFY_BRUSHES / 2).min(2);
-        let active_targets = &targets[..targets.len().min(max_pairs)];
-        let mut brushes = Vec::with_capacity(active_targets.len() * 2);
-        let mut max_strength = 0.0_f32;
-        let target_radius_ratio = config.target.brush_radius_ratio();
-        let cursor_radius_ratio = config.cursor.brush_radius_ratio();
-
-        // 与 `ui_liquify.wgsl` 保持完全一致的 smoothstep 衰减函数。
-        let liquify_falloff = |d: f32, r: f32| -> f32 {
-            if r <= 0.0001 {
-                return 0.0;
-            }
-            let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        };
-
-        for target in active_targets {
-            let delta = pointer - target.position;
-            let distance = delta.length();
-            let strength = repel_strength(distance);
-            max_strength = max_strength.max(strength);
-            if strength <= 0.0001 {
-                continue;
-            }
-            let away_from_target = if distance.is_finite() && distance > 0.001 {
-                delta / distance
-            } else {
-                Vec2::new(-1.0, 0.0)
-            };
-            let away_from_cursor = -away_from_target;
-            let target_extent = surface_extent(target.data_type, away_from_target);
-            let target_edge = target_extent * base_radius;
-            let cursor_edge = base_radius;
-
-            // 两引脚近距离相向推挤时，将各自笔刷中心限制在中缝之内，
-            // 并按“不越过对侧引脚外轮廓”硬性钳位半径，杜绝反向笔刷跨缝拉出尖刺、鼓包或把游标拉尖。
-            let mid_from_target = 0.5 * (distance + target_edge - cursor_edge);
-            let mid_from_cursor = distance - mid_from_target;
-            let target_offset = (target_edge * config.target.brush_offset_ratio)
-                .min((mid_from_target - 0.55 * base_radius).max(0.25 * target_edge));
-            let cursor_offset = (cursor_edge * config.cursor.brush_offset_ratio)
-                .min((mid_from_cursor - 0.55 * base_radius).max(0.25 * cursor_edge));
-            let stroke_pad = 1.2 * scale;
-            let cursor_outer = cursor_edge + stroke_pad;
-            let target_outer = distance - target_edge - stroke_pad;
-            let target_no_spill = ((distance - target_offset) - cursor_outer).max(0.45 * base_radius);
-            let cursor_no_spill = (target_outer - cursor_offset).max(0.45 * base_radius);
-            let target_radius =
-                (target_radius_ratio * target_extent.max(1.0) * base_radius).min(target_no_spill);
-            let cursor_radius = (cursor_radius_ratio * base_radius).min(cursor_no_spill);
-
-            // 单笔刷 smoothstep 最大斜率为 1.5/R，限制 P <= 0.64*R 保证无自身折叠（diffeomorphism）。
-            let mut target_pressure =
-                (config.target.push_magnitude(strength) * base_radius).min(0.64 * target_radius);
-            let mut cursor_pressure =
-                (config.cursor.push_magnitude(strength) * base_radius).min(0.64 * cursor_radius);
-
-            // 沿游标中心 (x=0) 到目标中心 (x=distance) 的 1D 轴强制逆向采样映射 q(x) = x - warp(x) 严格单调递增：
-            // - 严格单调（dq/dx > 0）从拓扑上保证每个原图像素最多被采样一次，彻底杜绝任何幽灵圆点（自折叠或跨线串扰）；
-            // - 同时在双引脚夹击贴近时永不归零，始终保留平滑饱满的 D 形挤压形变。
-            if distance > 0.001 {
-                let c_cursor = cursor_offset;
-                let c_target = distance - target_offset;
-                let eval_q = |x: f32, p_cur: f32, p_tgt: f32| -> f32 {
-                    let raw = p_tgt * liquify_falloff(x - c_target, target_radius)
-                        - p_cur * liquify_falloff(x - c_cursor, cursor_radius);
-                    let warp = max_warp * (raw / max_warp).tanh();
-                    x - warp
-                };
-                let steps = 32usize;
-                let dx = distance / steps as f32;
-                let min_dq = 0.05 * dx;
-                let is_monotonic = |k: f32| -> bool {
-                    let p_cur = cursor_pressure * k;
-                    let p_tgt = target_pressure * k;
-                    let mut prev_q = eval_q(0.0, p_cur, p_tgt);
-                    for i in 1..=steps {
-                        let x = dx * i as f32;
-                        let q = eval_q(x, p_cur, p_tgt);
-                        if q - prev_q < min_dq {
-                            return false;
-                        }
-                        prev_q = q;
-                    }
-                    true
-                };
-                if !is_monotonic(1.0) {
-                    let mut lo = 0.0_f32;
-                    let mut hi = 1.0_f32;
-                    for _ in 0..8 {
-                        let mid_k = 0.5 * (lo + hi);
-                        if is_monotonic(mid_k) {
-                            lo = mid_k;
-                        } else {
-                            hi = mid_k;
-                        }
-                    }
-                    cursor_pressure *= lo;
-                    target_pressure *= lo;
-                }
-            }
-
-            if target_pressure > 0.0001 {
-                brushes.push(eui::UiLiquifyBrush {
-                    pos: target.position + away_from_target * target_offset,
-                    radius: target_radius,
-                    dir: away_from_cursor,
-                    pressure: target_pressure,
-                });
-            }
-
-            if cursor_pressure > 0.0001 {
-                brushes.push(eui::UiLiquifyBrush {
-                    pos: pointer + away_from_cursor * cursor_offset,
-                    radius: cursor_radius,
-                    dir: away_from_target,
-                    pressure: cursor_pressure,
-                });
-            }
-        }
-
-        (brushes, max_warp, max_strength)
-    }
-
-    /// 全局后处理液化排斥覆盖层：常规绘制游标圆环（目标引脚保持原始胶囊/圆环常规绘制不变），
-    /// 并将屏幕空间 4 参数液化笔刷提交到全局 `UiPostProcessStack`，由全屏 `UiLiquifyPass` 对最终画面做像素级形变。
-    pub fn draw_wire_repulsion_overlay(
+    /// 在原始游标位置绘制端点，并将一个中点径向笔刷提交给全屏后处理。
+    pub(crate) fn draw_wire_repulsion_overlay(
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
-        targets: &[RepelledTargetPin],
+        endpoint: Vec2,
         scale: f32,
         data_type: PinType,
         opacity: f32,
         config: PinRepulsionConfig,
     ) {
-        Self::draw_wire_repulsion_overlay_with_tuning(
-            renderer,
-            pointer,
-            targets,
-            scale,
-            data_type,
-            opacity,
-            PinEffectsTuning {
-                repulsion: config,
-                ..PinEffectsTuning::DEFAULT
-            },
-        );
-    }
-
-    pub(crate) fn draw_wire_repulsion_overlay_with_tuning(
-        renderer: &mut Renderer<'_>,
-        pointer: Vec2,
-        targets: &[RepelledTargetPin],
-        scale: f32,
-        data_type: PinType,
-        opacity: f32,
-        tuning: PinEffectsTuning,
-    ) {
-        let clamped_opacity = opacity.clamp(0.0, 1.0);
-        let base_radius = (5.5 * scale).max(0.001);
-        let (brushes, max_warp, max_strength) =
-            Self::collect_wire_repulsion_liquify_brushes_with_tuning(
-                pointer, targets, scale, tuning,
-            );
-
-        let tip_color = pin_color(data_type);
-        let fill_alpha =
-            ((tuning.repulsion_fill_alpha + 36.0 * max_strength) * clamped_opacity).round() as u8;
-        let stroke_alpha = ((200.0 + 55.0 * max_strength) * clamped_opacity).round() as u8;
+        let color = pin_color(data_type);
+        let opacity = opacity.clamp(0.0, 1.0);
         renderer.draw_circle(
             pointer,
-            base_radius,
-            Some(tip_color.with_alpha(fill_alpha)),
+            REPULSION_TIP_RADIUS * scale,
+            Some(color.with_alpha((28.0 * opacity).round() as u8)),
             Some(StrokeStyle::new(
-                tip_color.with_alpha(stroke_alpha),
-                tuning.repulsion_ring_width * scale,
+                color.with_alpha((200.0 * opacity).round() as u8),
+                WIRE_RING_WIDTH * scale,
             )),
         );
 
-        for brush in brushes {
-            renderer.push_liquify_brush(brush, max_warp);
+        if opacity > 0.0 && pointer.distance(endpoint) <= WireFusion::range_for_scale(scale) {
+            renderer.push_liquify_bulge(UiLiquifyBulgeBrush {
+                pos: pointer.lerp(endpoint, 0.5),
+                radius: config.brush_size * scale,
+                pressure: config.brush_pressure / 100.0,
+                coefficient: config.coefficient,
+                iterations: config.iterations as u32,
+            });
         }
     }
 
@@ -2563,171 +2232,99 @@ mod tests {
     }
 
     #[test]
-    fn incompatible_pin_repels_tip_outward_and_draws_repulsion_barrier() {
+    fn incompatible_pin_uses_one_zoom_scaled_midpoint_brush() {
         let endpoint = Vec2::new(100.0, 50.0);
-        let source = Vec2::new(20.0, 50.0);
-
-        // 超出感应范围时不偏移。
-        let far = endpoint + Vec2::new(48.0, 0.0);
-        assert_eq!(WireFusion::repelled_tip(far, endpoint, source, 1.0), far);
-
-        // 范围内应沿远离不兼容引脚的方向平滑外推。
-        let near = endpoint + Vec2::new(16.0, 0.0);
-        let pushed = WireFusion::repelled_tip(near, endpoint, source, 1.0);
-        assert!(pushed.x > near.x);
-        assert!((pushed.y - near.y).abs() < 0.001);
-
-        // 光标与不兼容引脚中心重合时，应稳定退回源引脚方向且无 NaN，且与目标保持安全间距。
-        let centered = WireFusion::repelled_tip(endpoint, endpoint, source, 1.0);
-        assert!(centered.x < endpoint.x - 11.0 && centered.x > endpoint.x - 16.0);
-        assert!((centered.y - endpoint.y).abs() < 0.001);
-
-        // 拖拽连线末端裁剪应精准停在游标圆环边缘，不伸入圆内。
-        let mut pts = vec![Vec2::new(0.0, 50.0), Vec2::new(50.0, 50.0), Vec2::new(100.0, 50.0)];
-        trim_polyline_end_at_circle(&mut pts, Vec2::new(100.0, 50.0), 5.5);
-        let trimmed_end = *pts.last().unwrap();
-        assert!((trimmed_end.distance(Vec2::new(100.0, 50.0)) - 5.5).abs() < 0.001);
-        assert!(trimmed_end.x < 100.0);
-
-        // 1. 单目标排斥：游标按常规圆形绘制，全局后处理栈收到目标 + 游标两支反向 4 参数液化笔刷。
         let mut font = eui::FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font, None);
-        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
-            &mut renderer,
-            pushed,
-            endpoint,
-            Some(false),
-            1.0,
-            PinType::Integer,
-            Some(PinType::Boolean),
-            None,
-        );
-        let mesh = renderer.into_mesh();
-        // 仅绘制常规游标圆环，不修改任何引脚几何形状或使用单通道圆盘 SDF。
-        assert!(!mesh.vertices.is_empty());
-        assert!(mesh.vertices.iter().all(|v| v.mode < 13.5));
-        assert!(mesh
+        for (scale, separation) in [(0.5, 8.0), (1.0, 16.0), (3.0, 48.0), (1.0, 0.0)] {
+            let pointer = endpoint + Vec2::new(separation, 0.0);
+            let mut renderer = Renderer::new(&mut font, None);
+            BlueprintPaint::draw_wire_fusion_overlay(
+                &mut renderer,
+                pointer,
+                endpoint,
+                Some(false),
+                scale,
+                PinType::Integer,
+            );
+            let mesh = renderer.into_mesh();
+            assert!(!mesh.vertices.is_empty());
+            assert!(mesh.vertices.iter().all(|v| v.mode < 13.5));
+            let [eui::UiPostProcessEffect::LiquifyBulge(brushes)] =
+                mesh.post_process.effects.as_slice()
+            else {
+                panic!("expected a radial liquify effect");
+            };
+            assert_eq!(
+                brushes.as_slice(),
+                &[UiLiquifyBulgeBrush {
+                    pos: endpoint + Vec2::new(separation * 0.5, 0.0),
+                    radius: 27.0 * scale,
+                    pressure: 0.7,
+                    coefficient: 0.06,
+                    iterations: 8,
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_repulsion_leaves_the_same_raw_tip_and_skips_post_processing() {
+        use crate::pin_effects::PinEffectParameter;
+
+        let endpoint = Vec2::new(100.0, 50.0);
+        let pointer = endpoint + Vec2::new(16.0, 0.0);
+        let mut font = eui::FontAtlas::default();
+        let mut draw = |target, tuning: PinEffectsTuning| {
+            let mut renderer = Renderer::new(&mut font, None);
+            BlueprintPaint::draw_wire_repulsion_overlay(
+                &mut renderer,
+                pointer,
+                target,
+                1.0,
+                PinType::Integer,
+                1.0,
+                tuning.repulsion,
+            );
+            renderer.into_mesh()
+        };
+
+        let baseline = draw(endpoint, PinEffectsTuning::DEFAULT);
+        assert!(!baseline.post_process.is_empty());
+        let (min, max) = baseline
             .vertices
             .iter()
-            .all(|v| v.color.to_rgba()[..3] == pin_color(PinType::Integer).to_rgba()[..3]));
-        let [eui::UiPostProcessEffect::Liquify(liquify)] = mesh.post_process.effects.as_slice() else {
-            panic!("应向全局后处理栈提交 1 个 Liquify 效果");
-        };
-        assert_eq!(liquify.brushes.len(), 2);
-        // 目标笔刷沿 -X 推挤，游标笔刷沿 +X 推挤。
-        assert!(liquify.brushes[0].dir.x < -0.9);
-        assert!(liquify.brushes[1].dir.x > 0.9);
-        assert!((liquify.max_warp - PinRepulsionConfig::DEFAULT.max_warp_ratio * 5.5).abs() < 0.001);
-
-        // 2. 双目标夹击 + 独立参数：两目标各 1 支笔刷 + 游标叠加 2 支反向笔刷，共 4 支笔刷。
-        let top = Vec2::new(100.0, 32.0);
-        let bottom = Vec2::new(100.0, 68.0);
-        let mid = Vec2::new(100.0, 50.0);
-        let custom = PinRepulsionConfig {
-            cursor: PinLiquifyParams {
-                brush_offset_ratio: 1.32,
-                brush_size: 300.0,
-                brush_pressure: 100.0,
-                max_push_ratio: 0.76,
-            },
-            target: PinLiquifyParams {
-                brush_offset_ratio: 1.25,
-                brush_size: 150.0,
-                brush_pressure: 50.0,
-                max_push_ratio: 0.50,
-            },
-            tip_max_push: 13.5,
-            max_warp_ratio: 0.82,
-        };
-        let balanced_tip = WireFusion::repelled_tip_multi(mid, &[top, bottom], source, 1.0, custom);
-        assert!((balanced_tip - mid).length() < 0.001);
-        let mut dual_renderer = Renderer::new(&mut font, None);
-        BlueprintPaint::draw_wire_repulsion_overlay(
-            &mut dual_renderer,
-            mid,
-            &[
-                RepelledTargetPin { position: top, data_type: PinType::Flow, connected: false },
-                RepelledTargetPin { position: bottom, data_type: PinType::Number, connected: true },
-            ],
-            1.0,
-            PinType::String,
-            1.0,
-            custom,
-        );
-        let dual_mesh = dual_renderer.into_mesh();
-        let [eui::UiPostProcessEffect::Liquify(dual_liquify)] = dual_mesh.post_process.effects.as_slice() else {
-            panic!("双目标夹击应合并为 1 个全局 Liquify 效果");
-        };
-        assert_eq!(dual_liquify.brushes.len(), 4);
-        // 游标的两支笔刷（索引 1 和 3）应分别沿 +Y 和 -Y 反向叠加，且压力高于降压后的目标笔刷。
-        assert!(dual_liquify.brushes[1].dir.y * dual_liquify.brushes[3].dir.y < 0.0);
-        assert!(dual_liquify.brushes[1].pressure > dual_liquify.brushes[0].pressure);
-        // 两支目标笔刷在近距离夹击下不得跨缝溢出到游标外轮廓内（避免把游标拉尖或拉出反向毛刺）。
-        let cursor_outer = 5.5 + 1.2;
-        assert!(
-            (dual_liquify.brushes[0].pos - mid).length() - dual_liquify.brushes[0].radius
-                >= cursor_outer - 0.05
-        );
-        assert!(
-            (dual_liquify.brushes[2].pos - mid).length() - dual_liquify.brushes[2].radius
-                >= cursor_outer - 0.05
-        );
-        assert!((dual_liquify.max_warp - 0.82 * 5.5).abs() < 0.001);
-
-        // 3. 近距离与 300% 缩放回归：贴近夹击（11.5x ~ 20x scale）时必须保留显著挤压压力，
-        // 逆向采样映射 q(x) 严格单调递增（彻底杜绝自折叠与跨线幽灵点），且笔刷不得跨缝覆盖对侧引脚。
-        for scale in [1.0_f32, 3.0] {
-            let outer = (5.5 + 1.2) * scale;
-            for base_dist in [11.5_f32, 13.5, 16.0, 20.0] {
-                let dist = base_dist * scale;
-                let target_pos = Vec2::new(dist, 0.0);
-                let (brushes, max_warp, _) = BlueprintPaint::collect_wire_repulsion_liquify_brushes(
-                    Vec2::ZERO,
-                    &[RepelledTargetPin {
-                        position: target_pos,
-                        data_type: PinType::Color,
-                        connected: false,
-                    }],
-                    scale,
-                    PinRepulsionConfig::DEFAULT,
-                );
-                assert_eq!(brushes.len(), 2, "scale={scale}, base_dist={base_dist}");
-                assert!(
-                    brushes[0].pressure > 1.2 * scale && brushes[1].pressure > 1.2 * scale,
-                    "scale={scale}, base_dist={base_dist}: 近距离挤压压力不得塌陷 ({:?})",
-                    brushes.iter().map(|b| b.pressure).collect::<Vec<_>>()
-                );
-                if base_dist >= 13.5 {
-                    assert!(
-                        brushes[1].pos.x + brushes[1].radius <= dist - outer + 0.05,
-                        "scale={scale}, base_dist={base_dist}: 游标笔刷跨缝溢出到目标引脚"
-                    );
-                    assert!(
-                        brushes[0].pos.x - brushes[0].radius >= outer - 0.05,
-                        "scale={scale}, base_dist={base_dist}: 目标笔刷跨缝溢出到游标引脚"
-                    );
-                }
-                let falloff = |d: f32, r: f32| -> f32 {
-                    let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
-                    t * t * (3.0 - 2.0 * t)
-                };
-                let mut prev_q = f32::NEG_INFINITY;
-                for i in 0..=32 {
-                    let x = dist * (i as f32 / 32.0);
-                    let raw: f32 = brushes
-                        .iter()
-                        .map(|b| b.dir.x * b.pressure * falloff(x - b.pos.x, b.radius))
-                        .sum();
-                    let warp = max_warp * (raw / max_warp).tanh();
-                    let q = x - warp;
-                    assert!(
-                        q > prev_q,
-                        "scale={scale}, base_dist={base_dist}, x={x}: 逆向采样出现折叠 prev_q={prev_q}, q={q}"
-                    );
-                    prev_q = q;
-                }
-            }
+            .fold((pointer, pointer), |(min, max), vertex| {
+                let pos = vertex.pos;
+                (
+                    Vec2::new(min.x.min(pos.x), min.y.min(pos.y)),
+                    Vec2::new(max.x.max(pos.x), max.y.max(pos.y)),
+                )
+            });
+        let center = min.lerp(max, 0.5);
+        assert!(center.distance(pointer) < 0.001);
+        for &parameter in PinEffectParameter::ALL
+            .iter()
+            .filter(|parameter| parameter.group() == crate::pin_effects::PinEffectGroup::Repulsion)
+        {
+            let mut tuning = PinEffectsTuning::DEFAULT;
+            assert!(tuning.set(parameter, 0.0));
+            let mesh = draw(endpoint, tuning);
+            assert_eq!(mesh.vertices, baseline.vertices);
+            assert!(mesh.post_process.is_empty());
         }
+
+        let far = draw(endpoint - Vec2::new(64.0, 0.0), PinEffectsTuning::DEFAULT);
+        assert!(far.post_process.is_empty());
+    }
+
+    #[test]
+    fn dragging_wire_stops_at_its_raw_tip_circle() {
+        let pointer = Vec2::new(100.0, 50.0);
+        let mut points = vec![Vec2::new(0.0, 50.0), Vec2::new(50.0, 50.0), pointer];
+        trim_polyline_end_at_circle(&mut points, pointer, REPULSION_TIP_RADIUS);
+        let trimmed_end = *points.last().unwrap();
+        assert!((trimmed_end.distance(pointer) - REPULSION_TIP_RADIUS).abs() < 0.001);
+        assert!(trimmed_end.x < pointer.x);
     }
 
     #[test]

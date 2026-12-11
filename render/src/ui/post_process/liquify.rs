@@ -1,10 +1,10 @@
-//! 全屏像素级液化（Photoshop 向前推）后处理 Pass。
+//! 全屏像素级液化后处理 Pass。
 //!
 //! 实现 [`UiPostProcessPass`]，在全局全屏后处理链中直接对已渲染的主 UI 离屏帧缓冲
-//! 按屏幕逻辑坐标 4 参液化笔刷位移场采样输出。
+//! 按屏幕逻辑坐标的向前推和径向鼓胀笔刷逆向采样。
 
 use bytemuck::{Pod, Zeroable, bytes_of};
-use cell_graphics::post_process::{UiLiquifyBrush, UiLiquifyEffect};
+use cell_graphics::post_process::{UiLiquifyBrush, UiLiquifyBulgeBrush, UiLiquifyEffect};
 use wgpu::util::DeviceExt;
 
 use super::{FullscreenTarget, UiPostProcessFrameInfo, UiPostProcessPass};
@@ -12,7 +12,7 @@ use crate::core::context::RenderContext;
 use crate::core::resource_budget::{FramePins, ResourceBudgetError, ResourceClass, ResourceLease};
 use crate::ui::resources::UiResourceScope;
 
-/// 单帧全屏液化 Pass 最多叠加的笔刷数量（覆盖游标 + 多个周围排斥引脚）。
+/// 单帧全屏液化 Pass 最多叠加的笔刷数量。
 pub const MAX_LIQUIFY_BRUSHES: usize = 16;
 
 #[repr(C)]
@@ -22,7 +22,8 @@ struct GpuLiquifyBrush {
     dir: [f32; 2],
     radius: f32,
     pressure: f32,
-    _pad: [f32; 2],
+    coefficient: f32,
+    iterations: u32,
 }
 
 #[repr(C)]
@@ -189,6 +190,7 @@ impl LiquifyGpuResources {
 #[derive(Default)]
 pub struct UiLiquifyPass {
     brushes: Vec<UiLiquifyBrush>,
+    bulges: Vec<UiLiquifyBulgeBrush>,
     max_warp: f32,
     gpu: Option<LiquifyGpuResources>,
 }
@@ -201,6 +203,7 @@ impl UiLiquifyPass {
     /// 同步本帧来自 `UiMesh::post_process` 的液化效果参数。
     pub fn set_effect(&mut self, effect: Option<&UiLiquifyEffect>) {
         self.brushes.clear();
+        self.bulges.clear();
         self.max_warp = 0.0;
         let Some(effect) = effect else {
             return;
@@ -220,8 +223,20 @@ impl UiLiquifyPass {
         };
     }
 
+    pub(super) fn set_bulges(&mut self, brushes: &[UiLiquifyBulgeBrush]) {
+        self.bulges.clear();
+        let remaining = MAX_LIQUIFY_BRUSHES - self.brushes.len();
+        self.bulges.extend(
+            brushes
+                .iter()
+                .copied()
+                .filter(UiLiquifyBulgeBrush::is_effective)
+                .take(remaining),
+        );
+    }
+
     pub fn brush_count(&self) -> usize {
-        self.brushes.len()
+        self.brushes.len() + self.bulges.len()
     }
 }
 
@@ -231,7 +246,7 @@ impl UiPostProcessPass for UiLiquifyPass {
     }
 
     fn is_active(&self) -> bool {
-        !self.brushes.is_empty()
+        self.brush_count() != 0
     }
 
     fn prepare(
@@ -252,24 +267,35 @@ impl UiPostProcessPass for UiLiquifyPass {
                 frame.target_format,
             )?);
         }
+        let brush_count = self.brush_count() as u32;
         let gpu = self.gpu.as_mut().expect("liquify GPU resources initialized");
         gpu.ensure_bind_group(ctx.device(), src_target);
 
         let mut gpu_brushes = [GpuLiquifyBrush::default(); MAX_LIQUIFY_BRUSHES];
-        let count = self.brushes.len().min(MAX_LIQUIFY_BRUSHES);
-        for (dst, src) in gpu_brushes.iter_mut().zip(self.brushes.iter().take(count)) {
+        let (directional, radial) = gpu_brushes.split_at_mut(self.brushes.len());
+        for (dst, src) in directional.iter_mut().zip(&self.brushes) {
             *dst = GpuLiquifyBrush {
                 pos: [src.pos.x, src.pos.y],
                 dir: [src.dir.x, src.dir.y],
                 radius: src.radius,
                 pressure: src.pressure,
-                _pad: [0.0; 2],
+                ..GpuLiquifyBrush::default()
+            };
+        }
+        for (dst, src) in radial.iter_mut().zip(&self.bulges) {
+            *dst = GpuLiquifyBrush {
+                pos: [src.pos.x, src.pos.y],
+                radius: src.radius,
+                pressure: src.pressure,
+                coefficient: src.coefficient,
+                iterations: src.iterations,
+                ..GpuLiquifyBrush::default()
             };
         }
         let uniform = GpuLiquifyUniform {
             screen_size: [frame.logical_size.x.max(1.0), frame.logical_size.y.max(1.0)],
             max_warp: self.max_warp.max(0.001),
-            brush_count: count as u32,
+            brush_count,
             brushes: gpu_brushes,
         };
         ctx.queue()
@@ -320,6 +346,8 @@ mod tests {
     #[test]
     fn liquify_uniform_matches_wgsl_std140_layout() {
         assert_eq!(std::mem::size_of::<GpuLiquifyBrush>(), 32);
+        assert_eq!(std::mem::offset_of!(GpuLiquifyBrush, coefficient), 24);
+        assert_eq!(std::mem::offset_of!(GpuLiquifyBrush, iterations), 28);
         // 16 bytes header + 16 * 32 bytes brushes = 528 bytes
         assert_eq!(std::mem::size_of::<GpuLiquifyUniform>(), 528);
     }

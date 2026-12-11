@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, ensure};
-use blueprint_editor_frontend::pin_effects::{PinEffectParameter, PinEffectsTuning};
+use blueprint_editor_frontend::pin_effects::{
+    PinEffectGroup, PinEffectParameter, PinEffectsTuning,
+};
 use serde::{Deserialize, Serialize, de};
 use std::{
     collections::BTreeMap,
@@ -12,7 +14,22 @@ pub(super) const DISTANCE_MIN: f32 = 0.;
 pub(super) const DISTANCE_MAX: f32 = 100.;
 pub(super) const DISTANCE_STEP: f32 = 0.5;
 const MAX_PRESET_BYTES: u64 = 16 * 1024;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const V1_REPULSION_PARAMETERS: &[(&str, f32, f32)] = &[
+    ("tip_max_push", 0., 24.),
+    ("max_warp_ratio", 0., 2.),
+    ("repulsion_range_ratio", 0.25, 1.5),
+    ("repulsion_fill_alpha", 0., 200.),
+    ("repulsion_ring_width", 0., 5.),
+    ("cursor_brush_offset", 0., 2.5),
+    ("cursor_brush_size", 0., 300.),
+    ("cursor_brush_pressure", 0., 100.),
+    ("cursor_max_push", 0., 2.),
+    ("target_brush_offset", 0., 2.5),
+    ("target_brush_size", 0., 300.),
+    ("target_brush_pressure", 0., 100.),
+    ("target_max_push", 0., 2.),
+];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +67,17 @@ struct PresetFile {
     parameters: BTreeMap<String, f32>,
 }
 
+impl PresetFile {
+    fn take_parameter(&mut self, key: &str, min: f32, max: f32) -> Result<f32> {
+        let value = self
+            .parameters
+            .remove(key)
+            .with_context(|| format!("缺少参数 {key}"))?;
+        ensure!((min..=max).contains(&value), "参数 {key} 超出范围");
+        Ok(value)
+    }
+}
+
 impl From<Preset> for PresetFile {
     fn from(preset: Preset) -> Self {
         Self {
@@ -68,23 +96,28 @@ impl TryFrom<PresetFile> for Preset {
     type Error = anyhow::Error;
 
     fn try_from(mut file: PresetFile) -> Result<Self> {
-        ensure!(file.version == VERSION, "不支持的预设版本 {}", file.version);
+        ensure!(
+            matches!(file.version, 1 | VERSION),
+            "不支持的预设版本 {}",
+            file.version
+        );
         ensure!(
             (DISTANCE_MIN..=DISTANCE_MAX).contains(&file.distance),
             "预览距离超出范围"
         );
+        let legacy = file.version == 1;
+        if legacy {
+            for &(key, min, max) in V1_REPULSION_PARAMETERS {
+                file.take_parameter(key, min, max)?;
+            }
+        }
         let mut tuning = PinEffectsTuning::default();
         for &parameter in PinEffectParameter::ALL {
-            let value = file
-                .parameters
-                .remove(parameter.key())
-                .with_context(|| format!("缺少参数 {}", parameter.key()))?;
+            if legacy && parameter.group() == PinEffectGroup::Repulsion {
+                continue;
+            }
             let (min, max) = parameter.range();
-            ensure!(
-                (min..=max).contains(&value),
-                "参数 {} 超出范围",
-                parameter.key()
-            );
+            let value = file.take_parameter(parameter.key(), min, max)?;
             tuning.set(parameter, value);
         }
         if let Some((key, _)) = file.parameters.first_key_value() {
@@ -197,9 +230,95 @@ mod tests {
         preset.mode = PreviewMode::Manual;
         preset
             .tuning
-            .set(PinEffectParameter::RepulsionRingWidth, 1.95);
+            .set(PinEffectParameter::RepulsionCoefficient, 0.12);
         save(&path, preset).unwrap();
         assert_eq!(load(&path).unwrap(), Some(preset));
+    }
+
+    #[test]
+    fn opens_v1_without_rewriting_and_saves_v2_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preset.json");
+        let v1 = json!({
+            "version": 1,
+            "mode": "repulsion",
+            "distance": 18.5,
+            "parameters": {
+                "fusion_range": 52.,
+                "magnetic_pull": 0.36,
+                "cursor_radius": 5.5,
+                "target_radius": 5.5,
+                "target_growth": 0.2,
+                "growth_speed": 4.,
+                "softness": 40.,
+                "softness_boost": 8.,
+                "softness_distance_ratio": 1.4,
+                "softness_limit": 48.,
+                "target_color_mix": 0.45,
+                "open_alpha": 150.,
+                "joined_alpha": 240.,
+                "tip_max_push": 12.,
+                "max_warp_ratio": 0.8,
+                "repulsion_range_ratio": 0.72,
+                "repulsion_fill_alpha": 28.,
+                "repulsion_ring_width": 2.2,
+                "cursor_brush_offset": 0.5,
+                "cursor_brush_size": 40.,
+                "cursor_brush_pressure": 60.,
+                "cursor_max_push": 1.,
+                "target_brush_offset": 0.7,
+                "target_brush_size": 50.,
+                "target_brush_pressure": 30.,
+                "target_max_push": 1.1
+            }
+        });
+        let original = serde_json::to_vec_pretty(&v1).unwrap();
+        fs::write(&path, &original).unwrap();
+
+        let migrated = load(&path).unwrap().unwrap();
+        let mut expected = Preset {
+            mode: PreviewMode::Repulsion,
+            distance: 18.5,
+            ..Preset::default()
+        };
+        expected.tuning.set(PinEffectParameter::FusionRange, 52.);
+        expected.tuning.set(PinEffectParameter::MagneticPull, 0.36);
+        assert_eq!(migrated, expected);
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        let mut invalid = v1;
+        invalid["parameters"]["cursor_brush_size"] = json!(301);
+        fs::write(&path, invalid.to_string()).unwrap();
+        assert!(load(&path).is_err());
+
+        save(&path, migrated).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["version"], 2);
+        assert_eq!(saved["parameters"]["repulsion_brush_size"], 27.);
+        assert_eq!(saved["parameters"]["repulsion_brush_pressure"], 70.);
+        assert_eq!(saved["parameters"]["repulsion_iterations"], 8.);
+        assert!(
+            (saved["parameters"]["repulsion_coefficient"]
+                .as_f64()
+                .unwrap()
+                - 0.06)
+                .abs()
+                < 1e-6
+        );
+        assert!(saved["parameters"].get("cursor_brush_size").is_none());
+        assert_eq!(load(&path).unwrap(), Some(expected));
+    }
+
+    #[test]
+    fn rounds_v2_iterations_to_the_integer_step() {
+        let mut file = PresetFile::from(Preset::default());
+        file.parameters.insert("repulsion_iterations".into(), 8.6);
+
+        let preset = Preset::try_from(file).unwrap();
+        assert_eq!(
+            preset.tuning.value(PinEffectParameter::RepulsionIterations),
+            9.
+        );
     }
 
     #[test]
@@ -208,11 +327,11 @@ mod tests {
         let path = dir.path().join("preset.json");
         let valid = serde_json::to_value(PresetFile::from(Preset::default())).unwrap();
         let cases: &[(&str, Option<&str>, Value)] = &[
-            ("version", None, json!(2)),
+            ("version", None, json!(3)),
             ("mode", None, json!("unknown")),
             ("distance", None, json!(101)),
-            ("parameters", Some("cursor_brush_size"), json!(301)),
-            ("parameters", Some("cursor_brush_pressure"), Value::Null),
+            ("parameters", Some("repulsion_brush_size"), json!(301)),
+            ("parameters", Some("repulsion_brush_pressure"), Value::Null),
             ("parameters", Some("unknown"), json!(1)),
         ];
         for (field, key, value) in cases {

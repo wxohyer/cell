@@ -7,7 +7,7 @@ use math::Vec2;
 use std::sync::Arc;
 
 #[test]
-fn pin_effect_defaults_preserve_legacy_fusion_and_repulsion() {
+fn pin_effect_defaults_preserve_fusion_and_expose_four_bulge_controls() {
     let tuning = PinEffectsTuning::DEFAULT;
     let shape = WireFusion::at_with_config(30.0, 1.0, tuning.fusion);
     assert_eq!(shape.cursor_radius, 5.5);
@@ -19,20 +19,24 @@ fn pin_effect_defaults_preserve_legacy_fusion_and_repulsion() {
     assert_eq!(zoomed_out.strength, 0.5);
     assert_eq!(zoomed_out.cursor_radius, 1.375);
 
-    let repulsion = tuning.repulsion;
-    assert_eq!(repulsion.cursor.brush_offset_ratio, 1.18);
-    assert_eq!(repulsion.cursor.brush_size, 260.0);
-    assert_eq!(repulsion.cursor.brush_pressure, 100.0);
-    assert_eq!(repulsion.cursor.max_push_ratio, 0.85);
-    assert_eq!(repulsion.target.brush_offset_ratio, 1.16);
-    assert_eq!(repulsion.target.brush_size, 250.0);
-    assert_eq!(repulsion.target.brush_pressure, 100.0);
-    assert_eq!(repulsion.target.max_push_ratio, 0.88);
-    assert_eq!(repulsion.tip_max_push, 13.5);
-    assert_eq!(repulsion.max_warp_ratio, 0.86);
-    assert_eq!(tuning.repulsion_range_ratio, 0.72);
-    assert_eq!(tuning.repulsion_fill_alpha, 28.0);
-    assert_eq!(tuning.repulsion_ring_width, 2.2);
+    let repulsion: Vec<_> = PinEffectParameter::ALL
+        .iter()
+        .copied()
+        .filter(|parameter| parameter.group() == PinEffectGroup::Repulsion)
+        .map(|parameter| (parameter.key(), tuning.value(parameter)))
+        .collect();
+    assert_eq!(
+        repulsion,
+        [
+            ("repulsion_brush_size", 27.0),
+            ("repulsion_brush_pressure", 70.0),
+            ("repulsion_coefficient", 0.06),
+            ("repulsion_iterations", 8.0),
+        ]
+    );
+    let mut adjusted = tuning;
+    assert!(adjusted.set(PinEffectParameter::RepulsionIterations, 4.7));
+    assert_eq!(adjusted.value(PinEffectParameter::RepulsionIterations), 5.0);
 }
 
 #[test]
@@ -122,7 +126,7 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
     assert!(fusion.is_empty());
     assert!(!baseline.is_empty());
     let mut tuning = PinEffectsTuning::DEFAULT;
-    assert!(tuning.set(PinEffectParameter::MaxWarpRatio, 1.1));
+    assert!(tuning.set(PinEffectParameter::RepulsionCoefficient, 0.11));
     let (_, adjusted) = draw(tuning);
     assert!(!adjusted.is_empty());
     assert_ne!(adjusted, baseline);

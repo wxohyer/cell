@@ -23,6 +23,10 @@ async fn validate_shaders() {
     let tonemap = render::three_d::tonemap_shader_source();
     let sources = [
         ("render.ui.shader", include_str!("../src/shaders/ui.wgsl")),
+        (
+            "render.ui.post_process.liquify.shader",
+            include_str!("../src/shaders/ui_liquify.wgsl"),
+        ),
         ("render.scene.shader", scene.as_str()),
         ("render.scene.display.shader", tonemap.as_str()),
         ("render.scene.shadow.shader", shadow_scene.as_str()),

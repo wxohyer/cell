@@ -41,6 +41,37 @@ impl UiLiquifyBrush {
     }
 }
 
+/// 单个径向鼓胀笔刷。通过从中心向内的逆向采样将画面向外推开。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiLiquifyBulgeBrush {
+    /// 笔刷中心（屏幕逻辑坐标）。
+    pub pos: Vec2,
+    /// 笔刷半径（屏幕逻辑像素）。
+    pub radius: f32,
+    /// 归一化压力，范围 0 到 1。
+    pub pressure: f32,
+    /// 单次形变系数，范围 0 到 1。
+    pub coefficient: f32,
+    /// 对同一帧采样坐标应用形变的次数。
+    pub iterations: u32,
+}
+
+impl UiLiquifyBulgeBrush {
+    pub const MAX_ITERATIONS: u32 = 32;
+
+    pub fn is_effective(&self) -> bool {
+        self.pos.x.is_finite()
+            && self.pos.y.is_finite()
+            && self.radius.is_finite()
+            && self.radius > 1e-3
+            && self.pressure > 0.0
+            && self.pressure <= 1.0
+            && self.coefficient > 0.0
+            && self.coefficient <= 1.0
+            && (1..=Self::MAX_ITERATIONS).contains(&self.iterations)
+    }
+}
+
 /// 全屏液化后处理效果配置。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiLiquifyEffect {
@@ -61,12 +92,15 @@ impl UiLiquifyEffect {
 pub enum UiPostProcessEffect {
     /// 屏幕空间像素级液化（Photoshop 向前推）效果。
     Liquify(UiLiquifyEffect),
+    /// 屏幕空间径向鼓胀笔刷。
+    LiquifyBulge(Vec<UiLiquifyBulgeBrush>),
 }
 
 impl UiPostProcessEffect {
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Liquify(effect) => effect.is_empty(),
+            Self::LiquifyBulge(brushes) => brushes.is_empty(),
         }
     }
 }
@@ -112,6 +146,18 @@ impl UiPostProcessStack {
                     self.effects.push(UiPostProcessEffect::Liquify(incoming));
                 }
             }
+            UiPostProcessEffect::LiquifyBulge(incoming) => {
+                if let Some(UiPostProcessEffect::LiquifyBulge(existing)) = self
+                    .effects
+                    .iter_mut()
+                    .find(|e| matches!(e, UiPostProcessEffect::LiquifyBulge(_)))
+                {
+                    existing.extend(incoming);
+                } else {
+                    self.effects
+                        .push(UiPostProcessEffect::LiquifyBulge(incoming));
+                }
+            }
         }
     }
 
@@ -128,6 +174,12 @@ impl UiPostProcessStack {
                 brush.pressure
             },
         }));
+    }
+
+    pub fn push_liquify_bulge(&mut self, brush: UiLiquifyBulgeBrush) {
+        if brush.is_effective() {
+            self.push_effect(UiPostProcessEffect::LiquifyBulge(vec![brush]));
+        }
     }
 
     /// 合并另一网格中的后处理效果。

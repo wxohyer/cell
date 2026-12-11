@@ -293,15 +293,20 @@ impl UiPostProcessStack {
     /// 从 `UiMesh::post_process` 同步本帧内置效果参数。
     pub fn sync_from_mesh(&mut self, stack: &CpuPostProcessStack) {
         let mut liquify_effect = None;
+        let mut bulges = &[][..];
         for effect in &stack.effects {
             match effect {
                 UiPostProcessEffect::Liquify(effect) if !effect.is_empty() => {
                     liquify_effect = Some(effect);
                 }
+                UiPostProcessEffect::LiquifyBulge(brushes) if !brushes.is_empty() => {
+                    bulges = brushes.as_slice();
+                }
                 _ => {}
             }
         }
         self.liquify.set_effect(liquify_effect);
+        self.liquify.set_bulges(bulges);
     }
 
     /// 清空内置效果（例如空网格帧）。

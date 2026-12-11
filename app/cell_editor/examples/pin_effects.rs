@@ -8,7 +8,7 @@ use anyhow::Result;
 use blueprint_editor::{BlueprintEditor, NodeId, NodeTemplate, PinDirection, PinType};
 use blueprint_editor_frontend::{
     blueprint_surface::BlueprintViews,
-    pin_effects::{PinEffectGroup, PinEffectParameter, PinEffectsPreview},
+    pin_effects::{PinEffectParameter, PinEffectsPreview},
 };
 use eui::{
     Align, Button, HBox, Label, LinearSlot, Message, MessageConfig, MessageKind, SizeBox, Theme,
@@ -58,7 +58,6 @@ struct PinEffectsLab {
     distance_row: SliderRow,
     mode_label: WidgetId,
     controls_scroll: WidgetId,
-    repulsion_heading: WidgetId,
     focus_parameters_on_first_frame: bool,
 }
 
@@ -229,21 +228,19 @@ impl PinEffectsLab {
 
     fn show_parameters(&mut self, mode: PreviewMode) {
         let scene = self.runtime.scene_mut();
-        let heading_y = scene.with_widget(self.repulsion_heading, |widget| widget.bounds().min.y);
         scene.with_widget_mut_preserving_structure(self.controls_scroll, |widget| {
             let scroll = widget
                 .as_any_mut()
                 .downcast_mut::<ScrollView>()
                 .expect("scroll");
-            match (mode, heading_y) {
-                (PreviewMode::Fusion | PreviewMode::Conversion, _) => {
+            match mode {
+                PreviewMode::Fusion | PreviewMode::Conversion => {
                     scroll.set_scroll_offset(Vec2::ZERO)
                 }
-                (PreviewMode::Repulsion, Some(y)) => {
-                    let offset = scroll.scroll_offset().y + y - scroll.viewport_rect().min.y;
-                    scroll.set_scroll_offset(Vec2::new(0., offset));
+                PreviewMode::Repulsion => {
+                    scroll.set_scroll_offset(Vec2::new(0., scroll.vertical_scroll_range()));
                 }
-                _ => {}
+                PreviewMode::Manual => {}
             }
         });
     }
@@ -343,14 +340,10 @@ impl EuiApplication for PinEffectsLab {
         controls.set_spacing(6.);
         let mut rows = Vec::new();
         let mut last_group = None;
-        let mut repulsion_heading = None;
-        for &parameter in PinEffectParameter::ALL.iter() {
+        for &parameter in PinEffectParameter::ALL {
             let group = parameter.group();
             if last_group != Some(group) {
-                let heading = controls.push(Label::new(group.label()));
-                if group == PinEffectGroup::Repulsion {
-                    repulsion_heading = Some(heading);
-                }
+                controls.push(Label::new(group.label()));
                 last_group = Some(group);
             }
             let (min, max) = parameter.range();
@@ -410,7 +403,6 @@ impl EuiApplication for PinEffectsLab {
             distance_row,
             mode_label,
             controls_scroll,
-            repulsion_heading: repulsion_heading.expect("repulsion parameters"),
             focus_parameters_on_first_frame: false,
         };
         app.focus_parameters_on_first_frame = app.load_preset(false);

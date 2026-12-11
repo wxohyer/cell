@@ -605,4 +605,8 @@ impl UiMeshBuilder {
     ) {
         self.mesh.post_process.push_liquify_brush(brush, max_warp);
     }
+
+    pub fn push_liquify_bulge(&mut self, brush: crate::post_process::UiLiquifyBulgeBrush) {
+        self.mesh.post_process.push_liquify_bulge(brush);
+    }
 }

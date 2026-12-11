@@ -699,9 +699,6 @@ impl View {
             .rev()
             .flat_map(|(order, node)| {
                 (0..node.pin_count()).filter_map(move |pin| {
-                    if node.id == source_node {
-                        return None;
-                    }
                     let scope = self.state.borrow().org.group_scope;
                     let node_visible = crate::organization_view::node_visible(document, scope, node.id);
                     if !node_visible
@@ -723,6 +720,17 @@ impl View {
                         return None;
                     }
                     Some(WireCandidate {
+                        contour: crate::blueprint_paint::Contact::marker(
+                            position,
+                            target.data_type,
+                            scale,
+                            !node_visible,
+                            !node_visible
+                                && crate::organization_view::group_for_node(
+                                    document, scope, node.id,
+                                )
+                                .is_some(),
+                        ),
                         node: node.id,
                         pin,
                         position,
@@ -778,6 +786,7 @@ impl View {
             radius,
         )
         .into_iter()
+        .filter(|c| c.node != source_node)
         .min_by(|a, b| {
             b.compatible
                 .cmp(&a.compatible)
@@ -794,7 +803,10 @@ impl View {
         (origin, scale): (Vec2, f32),
         tuning: PinEffectsTuning,
         target: WireVisualTarget,
-    ) -> (Option<WireCandidate>, Option<WireCandidate>) {
+    ) -> (
+        Option<WireCandidate>,
+        Option<crate::blueprint_paint::Repulsion>,
+    ) {
         use crate::blueprint_paint::WireFusion;
 
         let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
@@ -805,9 +817,12 @@ impl View {
             source.1,
             pointer,
             (origin, scale),
-            attraction.max(repulsion),
+            attraction.max(repulsion + 12. * scale + 2.),
         );
-        candidates.retain(|c| c.distance <= if c.compatible { attraction } else { repulsion });
+        let contours = candidates.iter().map(|c| c.contour).collect::<Vec<_>>();
+        candidates.retain(|c| {
+            c.node != source.0 && c.distance <= if c.compatible { attraction } else { repulsion }
+        });
         candidates.sort_by(|a, b| a.distance.total_cmp(&b.distance));
         let mut incompatible = candidates.iter().copied().filter(|c| !c.compatible);
         let first = incompatible.next();
@@ -832,7 +847,17 @@ impl View {
                 .filter(|other| *other != c)
                 .or_else(|| incompatible.next())
         });
-        (primary, second)
+        let effect = primary.filter(|c| !c.compatible).map(|c| {
+            crate::blueprint_paint::Repulsion::solve(
+                pointer,
+                c.contour,
+                second.map(|other| other.contour),
+                scale,
+                tuning.repulsion,
+                contours.iter().copied(),
+            )
+        });
+        (primary, effect)
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);

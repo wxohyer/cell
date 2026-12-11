@@ -380,7 +380,7 @@ impl Widget for View {
                         && let Some(definition) = source.pin(pin)
                     {
                         let fixed = self.pin_position(source, pin, origin, scale);
-                        let (candidate, second) = self.wire_visual_candidate(
+                        let (candidate, effect) = self.wire_visual_candidate(
                             d,
                             (node, pin),
                             pointer,
@@ -400,16 +400,9 @@ impl Widget for View {
                                     tuning.fusion,
                                 )
                             }
-                            Some(c) => {
-                                let effect = crate::blueprint_paint::Repulsion::new(
-                                    pointer,
-                                    (c.position, c.data_type),
-                                    second.map(|other| (other.position, other.data_type)),
-                                    scale,
-                                    tuning.repulsion,
-                                );
-                                repulsion = Some(effect);
-                                effect.tip
+                            Some(_) => {
+                                repulsion = effect;
+                                effect.map_or(pointer, |effect| effect.tip)
                             }
                             None => pointer,
                         };

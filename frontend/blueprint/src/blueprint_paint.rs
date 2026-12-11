@@ -10,7 +10,7 @@ use crate::blueprint_theme::BlueprintCanvasTheme;
 use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
 
 mod repulsion;
-pub(crate) use repulsion::Repulsion;
+pub(crate) use repulsion::{Contact, Repulsion};
 
 pub(crate) const REPULSION_TIP_RADIUS: f32 = 5.5;
 
@@ -220,7 +220,7 @@ impl BlueprintPaint {
         if data_type == PinType::Flow {
             if hover > 0. {
                 let rect = flow_pin_rect(center, scale);
-                Self::draw_pin_glow(renderer, rect, rect.height() * 0.44, color, scale, hover);
+                Self::draw_pin_glow(renderer, rect, FLOW_CORNER * scale, color, scale, hover);
             }
             draw_flow_pin(renderer, center, scale, color, connected);
         } else {
@@ -1011,9 +1011,11 @@ impl BlueprintPaint {
     ) -> Option<UiLiquifyBulgeBrush> {
         let color = pin_color(data_type);
         let opacity = opacity.clamp(0.0, 1.0);
-        renderer.draw_circle(
-            effect.tip,
-            REPULSION_TIP_RADIUS * scale,
+        let radius = REPULSION_TIP_RADIUS * scale;
+        let half = Vec2::splat(radius);
+        renderer.draw_rounded_rect(
+            Rect::from_min_max(effect.tip - half, effect.tip + half),
+            radius,
             Some(color.with_alpha((28.0 * opacity).round() as u8)),
             Some(StrokeStyle::new(
                 color.with_alpha((200.0 * opacity).round() as u8),
@@ -1630,9 +1632,9 @@ fn draw_flow_pin(
     let rect = flow_pin_rect(center, zoom);
     renderer.draw_rounded_rect(
         rect,
-        rect.height() * 0.44,
+        FLOW_CORNER * zoom,
         Some(if connected { color } else { interior }),
-        Some(StrokeStyle::new(color, 1.8 * zoom)),
+        Some(StrokeStyle::new(color, FLOW_STROKE * zoom)),
     );
 
     let chevron = flow_chevron(center, zoom);
@@ -1643,13 +1645,12 @@ fn draw_flow_pin(
     );
 }
 
+const FLOW_HALF: Vec2 = Vec2::new(10., 7.);
+const FLOW_CORNER: f32 = FLOW_HALF.y * 2. * 0.44;
+const FLOW_STROKE: f32 = 1.8;
+
 fn flow_pin_rect(center: Vec2, zoom: f32) -> Rect {
-    let half_width = 10.0 * zoom;
-    let half_height = 7.0 * zoom;
-    Rect::from_min_max(
-        center - Vec2::new(half_width, half_height),
-        center + Vec2::new(half_width, half_height),
-    )
+    Rect::from_min_max(center - FLOW_HALF * zoom, center + FLOW_HALF * zoom)
 }
 
 fn flow_chevron(center: Vec2, zoom: f32) -> [Vec2; 3] {
@@ -2293,11 +2294,11 @@ mod tests {
             assert_eq!(brushes.len(), 1);
             let brush = brushes[0];
             let offset = if separation == 0. {
-                -13.15 * scale
+                -6.65 * scale
             } else {
-                separation
+                separation * 0.5
             };
-            assert!(brush.pos.distance(endpoint + Vec2::new(offset * 0.5, 0.)) < 0.001);
+            assert!(brush.pos.distance(endpoint + Vec2::new(offset, 0.)) < 0.001);
             assert_eq!(brush.radius, 24. * scale);
             assert!(brush.pressure > 0. && brush.pressure <= 0.65);
             assert_eq!(brush.coefficient, 0.12);

@@ -229,6 +229,7 @@ pub(super) struct CanvasPaintCache {
 /// 当前指针附近的连线目标及其距离、位置、数据类型和兼容性展示结果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct WireCandidate {
+    pub contour: crate::blueprint_paint::Contact,
     pub(super) node: NodeId,
     pub(super) pin: usize,
     pub(super) position: Vec2,

@@ -320,12 +320,14 @@ mod tests {
                 panic!("expected a radial liquify effect");
             };
             assert_eq!(brushes.len(), 1);
-            let vertical = nearest.distance(other);
-            let horizontal = nearest.distance(pointer);
-            let inradius = (horizontal + vertical - pointer.distance(other)) * 0.5;
-            let expected =
-                nearest + Vec2::new(-inradius, (other.y - nearest.y).signum() * inradius);
-            assert!(brushes[0].pos.distance(expected) < 0.001);
+            let center = brushes[0].pos;
+            let delta = (center - *flow) / scale;
+            let flow_gap = (delta.x.abs() - 3.84)
+                .max(0.)
+                .hypot((delta.y.abs() - 0.84).max(0.));
+            assert!(flow_gap >= 7.059);
+            assert!(center.distance(*boolean) >= 6.649 * scale);
+            assert!(center.distance(pointer) >= 6.499 * scale);
             assert_eq!(brushes[0].radius, 24. * scale);
             assert_eq!(visual_pointer(&runtime, &graph), Some(pointer));
 

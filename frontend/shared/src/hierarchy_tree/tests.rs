@@ -1651,3 +1651,92 @@ fn ui_hierarchy_row_action_emits_toggle_visibility_without_changing_selection() 
         Some("btn-a")
     );
 }
+
+#[test]
+fn scene_hierarchy_double_click_emits_activate_and_ignores_accessory_double_clicks() {
+    let views = HierarchyViews::new();
+    let context = context();
+    let mut a = TreeNode::new("GroupA")
+        .with_key("a")
+        .with_row_action(
+            eui::IconRef::from_static("cell/actions/visibility"),
+            "隐藏 GroupA".into(),
+            true,
+        );
+    a.children.push(TreeNode::new("Child").with_key("child"));
+    let b = TreeNode::new("CubeB").with_key("b").with_row_action(
+        eui::IconRef::from_static("cell/actions/visibility"),
+        "隐藏 CubeB".into(),
+        true,
+    );
+    let mut widget = Hierarchy::new(HierarchyKind::Scene, views.shared.clone());
+    // 只读态也应支持双击聚焦视口。
+    widget.sync(Some(context), &[a, b], None, false, Default::default());
+    let mut scene = eui::UiScene::new(widget);
+    let size = Vec2::new(240., 280.);
+    scene.update(size, Default::default());
+
+    // 1. 双击行主体发出 Activate。
+    let body_b = point(&scene, "b", 0.5);
+    pointer(&views, &mut scene, body_b, true, false);
+    pointer(&views, &mut scene, body_b, false, true);
+    views.take_actions();
+    pointer(&views, &mut scene, body_b, true, false);
+    pointer(&views, &mut scene, body_b, false, true);
+    let actions = views.take_actions();
+    assert!(
+        actions.iter().any(|action| matches!(
+            action,
+            HierarchyAction::Activate {
+                kind: HierarchyKind::Scene,
+                context: c,
+                key,
+            } if *c == context && key == "b"
+        )),
+        "双击行主体应发出 Activate 动作，实际: {actions:?}"
+    );
+
+    // 2. 快速连点行尾眼睛按钮两次不应触发 Activate。
+    let row_b = scene
+        .root()
+        .as_any()
+        .downcast_ref::<Hierarchy>()
+        .unwrap()
+        .tree()
+        .row_bounds_for_key("b")
+        .unwrap();
+    let eye_b = Vec2::new(row_b.max.x - 10., (row_b.min.y + row_b.max.y) * 0.5);
+    for _ in 0..2 {
+        pointer(&views, &mut scene, eye_b, true, false);
+        pointer(&views, &mut scene, eye_b, false, true);
+    }
+    assert!(
+        !views
+            .take_actions()
+            .iter()
+            .any(|action| matches!(action, HierarchyAction::Activate { .. })),
+        "连点行尾眼睛按钮不应触发 Activate"
+    );
+
+    // 3. 快速连点展开箭头两次不应触发 Activate。
+    let row_a = scene
+        .root()
+        .as_any()
+        .downcast_ref::<Hierarchy>()
+        .unwrap()
+        .tree()
+        .row_bounds_for_key("a")
+        .unwrap();
+    let chevron_a = Vec2::new(row_a.min.x + 8., (row_a.min.y + row_a.max.y) * 0.5);
+    for _ in 0..2 {
+        pointer(&views, &mut scene, chevron_a, true, false);
+        pointer(&views, &mut scene, chevron_a, false, true);
+    }
+    assert!(
+        !views
+            .take_actions()
+            .iter()
+            .any(|action| matches!(action, HierarchyAction::Activate { .. })),
+        "连点展开箭头不应触发 Activate"
+    );
+}

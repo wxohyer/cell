@@ -661,6 +661,18 @@ impl TreeView {
             .map(|row| row.key.as_str())
     }
 
+    /// 返回命中位置是否落在行内的展开箭头或尾部行动作按钮上。
+    pub fn is_row_accessory_at(&self, position: Vec2) -> bool {
+        self.rows
+            .iter()
+            .find(|row| rect_contains(row.bounds, position))
+            .is_some_and(|row| {
+                row.toggle.is_some_and(|rect| rect_contains(rect, position))
+                    || (row.action.is_some()
+                        && rect_contains(row_action_bounds(row, &self.style), position))
+            })
+    }
+
     pub fn row_bounds_for_key(&self, key: &str) -> Option<Rect> {
         self.rows
             .iter()

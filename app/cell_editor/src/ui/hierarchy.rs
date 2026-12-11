@@ -309,7 +309,8 @@ impl CellEditor {
                 | HierarchyAction::TreeDrop { kind, context, .. }
                 | HierarchyAction::ContextCommand { kind, context, .. }
                 | HierarchyAction::Rename { kind, context, .. }
-                | HierarchyAction::ToggleVisibility { kind, context, .. } => (*kind, *context),
+                | HierarchyAction::ToggleVisibility { kind, context, .. }
+                | HierarchyAction::Activate { kind, context, .. } => (*kind, *context),
                 HierarchyAction::LocateCanvas { context, .. } => {
                     (HierarchyKind::Blueprint, *context)
                 }
@@ -492,6 +493,20 @@ impl CellEditor {
                     }
                     HierarchyKind::Blueprint => {}
                 },
+                HierarchyAction::Activate { key, .. } => {
+                    if kind == HierarchyKind::Scene
+                        && let Ok(entity) = key.parse::<cell_3d::document::SceneEntityId>()
+                    {
+                        let outcome = self.project_controller.select_scene_entity(entity);
+                        self.apply_project_outcome(outcome);
+                        if let Err(error) = self
+                            .editor_documents
+                            .frame_scene_entities(&mut self.declarative, &[entity])
+                        {
+                            self.apply_project_outcome(crate::scene_ui::status(error));
+                        }
+                    }
+                }
                 HierarchyAction::TreeDrop {
                     source,
                     target,

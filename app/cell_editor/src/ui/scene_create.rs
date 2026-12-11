@@ -345,7 +345,39 @@ impl CellEditor {
                                                 handled_any = true;
                                             }
                                         }
+                                        "f" => {
+                                            let selected = self
+                                                .project_controller
+                                                .scene_selected_entities();
+                                            match self
+                                                .editor_documents
+                                                .frame_scene_entities(&mut self.declarative, &selected)
+                                            {
+                                                Ok(true) => handled_any = true,
+                                                Ok(false) => {}
+                                                Err(error) => {
+                                                    self.apply_project_outcome(
+                                                        crate::scene_ui::status(error),
+                                                    );
+                                                    handled_any = true;
+                                                }
+                                            }
+                                        }
                                         _ => {}
+                                    }
+                                } else if mods.shift && !ctrl && !mods.alt && lower == "f" {
+                                    match self
+                                        .editor_documents
+                                        .frame_scene_entities(&mut self.declarative, &[])
+                                    {
+                                        Ok(true) => handled_any = true,
+                                        Ok(false) => {}
+                                        Err(error) => {
+                                            self.apply_project_outcome(crate::scene_ui::status(
+                                                error,
+                                            ));
+                                            handled_any = true;
+                                        }
                                     }
                                 } else if mods.alt && !ctrl && !mods.shift {
                                     match lower.as_str() {

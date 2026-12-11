@@ -129,6 +129,11 @@ pub enum HierarchyAction {
         context: HierarchyContext,
         key: String,
     },
+    Activate {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        key: String,
+    },
 }
 /// 多个层级控件共用的视图登记、待消费动作与取消标记。
 #[derive(Default)]

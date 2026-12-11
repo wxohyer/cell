@@ -88,13 +88,7 @@ mod transition_and_prepare;
 mod working_metrics;
 
 use create_profiles::*;
-#[cfg(test)]
-use native_sizing::*;
-#[cfg(test)]
-use opening_shape::*;
 use transition_and_prepare::*;
-#[cfg(test)]
-use working_metrics::*;
 
 pub(crate) use create_profiles::schema_raw_shape;
 pub(super) use create_profiles::{

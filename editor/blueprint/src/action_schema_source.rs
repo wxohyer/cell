@@ -177,10 +177,6 @@ mod metering_and_emit;
 mod raw_and_project_ops;
 
 use behavior_ops::*;
-#[cfg(test)]
-use catalog_and_flavors::*;
-#[cfg(test)]
-use metering_and_emit::*;
 use raw_and_project_ops::*;
 
 pub(crate) use catalog_and_flavors::{current_source, raw_action_source};

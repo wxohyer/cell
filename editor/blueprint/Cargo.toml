@@ -10,7 +10,7 @@ memory-first-authoring = ["cell_project/memory-first-authoring"]
 blueprint_compiler = { workspace = true }
 blueprint_definition = { workspace = true }
 cell_blueprint_function = { workspace = true, default-features = false }
-cell_blueprint_function_wasm = { workspace = true }
+cell_blueprint_function_wasm = { workspace = true, default-features = false }
 cell_id = { workspace = true, features = ["system-generator"] }
 cell_semantics = { workspace = true }
 cell_project = { workspace = true }

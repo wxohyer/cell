@@ -87,15 +87,13 @@ mod transition_and_prepare;
 #[path = "node_budget/working_metrics.rs"]
 mod working_metrics;
 
-#[allow(unused_imports)]
 use create_profiles::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use native_sizing::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use opening_shape::*;
-#[allow(unused_imports)]
 use transition_and_prepare::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use working_metrics::*;
 
 pub(crate) use create_profiles::schema_raw_shape;
@@ -107,12 +105,11 @@ pub(crate) use native_sizing::schema_allocation_shapes;
 pub(super) use native_sizing::{
     caller_arc_shallow, compact_count, compact_node_bytes, map, members, native, sum,
 };
-#[allow(unused_imports)]
+#[cfg(test)]
+use native_sizing::{AUTHOR_VALUE_VIEW, inline_native};
 use native_sizing::{
-    AUTHOR_VALUE_VIEW, Native, RECORD_SCALAR_SCRATCH, SizingError, cache_refresh_work,
-    inline_native, record_metric_work,
+    Native, RECORD_SCALAR_SCRATCH, SizingError, cache_refresh_work, record_metric_work,
 };
-#[allow(unused_imports)]
 use opening_shape::{CurrentPlace, Seed, Shape};
 pub(crate) use opening_shape::{canonical_upper, opening_upper};
 #[cfg(test)]

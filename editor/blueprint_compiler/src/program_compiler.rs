@@ -171,6 +171,13 @@ fn error(message: impl Into<String>) -> ProgramCompileError {
         message: message.into(),
     }
 }
+fn node_error(graph: GraphId, node: NodeId, message: impl Into<String>) -> ProgramCompileError {
+    ProgramCompileError {
+        graph: Some(graph),
+        node: Some(node),
+        message: message.into(),
+    }
+}
 pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
     Ok(match ty {
         PinType::Boolean => ValueType::Bool,
@@ -366,7 +373,9 @@ fn lower_input_event(
     input: BlueprintInput,
 ) -> Result<(), ProgramCompileError> {
     for index in 0..node.pin_count() {
-        let pin = node.pin(index).unwrap();
+        let pin = node
+            .pin(index)
+            .ok_or_else(|| node_error(graph, node.id, "node pin index out of bounds"))?;
         let (id, port) = input_event_output(node.id, &pin.id)?;
         let (kind, debug_source, source_pin) = if pin.data_type == PinType::Flow {
             (NodeKind::BeginPlay, DebugSourceKind::Authored, None)
@@ -402,13 +411,16 @@ fn lower_input_event(
 type RuntimePortTypes = BTreeMap<String, ValueType>;
 
 fn port_maps(
+    graph: GraphId,
     node: &NodeData,
     resolver: &impl Fn(PinType) -> Result<ValueType, ProgramCompileError>,
 ) -> Result<(RuntimePortTypes, RuntimePortTypes), ProgramCompileError> {
     let mut input = BTreeMap::new();
     let mut output = BTreeMap::new();
     for i in 0..node.pin_count() {
-        let pin = node.pin(i).unwrap();
+        let pin = node
+            .pin(i)
+            .ok_or_else(|| node_error(graph, node.id, "node pin index out of bounds"))?;
         if pin.data_type != PinType::Flow {
             let map = if pin.direction == PinDirection::Input {
                 &mut input
@@ -426,7 +438,7 @@ fn lower(
     definition: &BlueprintDefinition,
     resolver: &impl Fn(PinType) -> Result<ValueType, ProgramCompileError>,
 ) -> Result<NodeKind, ProgramCompileError> {
-    let (inputs, outputs) = port_maps(node, resolver)?;
+    let (inputs, outputs) = port_maps(graph, node, resolver)?;
     Ok(match (&node.template, &node.property) {
         (NodeTemplate::FunctionEntry, NodeProperty::Export(Some(_))) => NodeKind::BeginPlay,
         (template, NodeProperty::Collection(p)) => {
@@ -682,10 +694,16 @@ fn lower(
         _ => return Err(error("node has no selected typed declaration")),
     })
 }
-fn runtime_port(node: &NodeData, index: usize) -> String {
-    let pin = node.pin(index).unwrap();
+fn runtime_port(
+    graph: GraphId,
+    node: &NodeData,
+    index: usize,
+) -> Result<String, ProgramCompileError> {
+    let pin = node
+        .pin(index)
+        .ok_or_else(|| node_error(graph, node.id, "node pin index out of bounds"))?;
     let name = pin.id.as_ref();
-    match (node.template, name, pin.direction) {
+    Ok(match (node.template, name, pin.direction) {
         (
             NodeTemplate::Add
             | NodeTemplate::Multiply
@@ -718,7 +736,7 @@ fn runtime_port(node: &NodeData, index: usize) -> String {
             "out".into()
         }
         _ => name.into(),
-    }
+    })
 }
 pub struct CompileDefinitionInput<'a> {
     pub owner: SourceOwner,
@@ -1125,13 +1143,28 @@ fn stage2_lower_graphs(
     for graph in &definition.graphs {
         let mut runtime = Graph::new();
         let nodes: BTreeMap<_, _> = graph.data.nodes.iter().map(|n| (n.id, n)).collect();
-        let connections = graph.data.connections.iter().filter_map(|edge| {
-            let from = nodes[&edge.from_node];
-            let to = nodes[&edge.to_node];
-            (from.enabled && to.enabled).then_some((edge, from, to))
-        });
+        let mut connections = Vec::with_capacity(graph.data.connections.len());
+        for edge in &graph.data.connections {
+            let from = *nodes
+                .get(&edge.from_node)
+                .ok_or_else(|| ProgramCompileError {
+                    graph: Some(graph.id),
+                    node: Some(edge.from_node),
+                    message: "connection references missing source node".into(),
+                })?;
+            let to = *nodes
+                .get(&edge.to_node)
+                .ok_or_else(|| ProgramCompileError {
+                    graph: Some(graph.id),
+                    node: Some(edge.to_node),
+                    message: "connection references missing target node".into(),
+                })?;
+            if from.enabled && to.enabled {
+                connections.push((edge, from, to));
+            }
+        }
         let connected_inputs: BTreeSet<_> = connections
-            .clone()
+            .iter()
             .map(|(edge, _, _)| (edge.to_node, edge.to_pin))
             .collect();
         for node in graph.data.nodes.iter().filter(|n| n.enabled) {
@@ -1273,8 +1306,9 @@ fn stage2_lower_graphs(
                 {
                     continue;
                 }
+                let port_name = runtime_port(graph.id, node, i)?;
                 program.sources.pins.insert(
-                    (graph.id, id.clone(), runtime_port(node, i)),
+                    (graph.id, id.clone(), port_name.clone()),
                     location(owner, graph.id, node, Some(i)),
                 );
                 if let NodeProperty::PublicInterface(p) = &node.property
@@ -1285,13 +1319,13 @@ fn stage2_lower_graphs(
                         .imports
                         .iter()
                         .find(|v| v.id == import)
-                        .unwrap()
+                        .ok_or_else(|| node_error(graph.id, node.id, "public import missing"))?
                         .signature
                         .qualified;
                     program
                         .sources
                         .public_ports
-                        .insert((graph.id, id.clone(), runtime_port(node, i)), (q, port));
+                        .insert((graph.id, id.clone(), port_name), (q, port));
                 }
             }
             if matches!(
@@ -1299,7 +1333,9 @@ fn stage2_lower_graphs(
                 NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
             ) {
                 for index in 0..node.pin_count() {
-                    let pin = node.pin(index).unwrap();
+                    let pin = node.pin(index).ok_or_else(|| {
+                        node_error(graph.id, node.id, "node pin index out of bounds")
+                    })?;
                     let Some(port) = pin.port else {
                         continue;
                     };
@@ -1339,14 +1375,19 @@ fn stage2_lower_graphs(
             }
             let mut defaults: Vec<(String, Value)> = match (&node.template, &node.property) {
                 (NodeTemplate::LibraryCall, NodeProperty::LibraryCall(property)) => {
-                    let call = library_call.as_ref().expect("library binding resolved");
+                    let call = library_call.as_ref().ok_or_else(|| {
+                        node_error(graph.id, node.id, "library binding unresolved")
+                    })?;
+                    let import = property.import.ok_or_else(|| {
+                        node_error(graph.id, node.id, "library import unselected")
+                    })?;
                     let mut defaults = Vec::new();
                     for (id, field) in call.inputs() {
                         let value = if let Some(value) = property.input_overrides.get(id) {
                             Some(
                                 definition
                                     .library_call_value_local(
-                                        property.import.expect("selected import"),
+                                        import,
                                         field.value_type,
                                         &field.constraints,
                                         value,
@@ -1419,7 +1460,9 @@ fn stage2_lower_graphs(
                 _ => {
                     let mut defaults = Vec::new();
                     for index in 0..node.pin_count() {
-                        let pin = node.pin(index).unwrap();
+                        let pin = node.pin(index).ok_or_else(|| {
+                            node_error(graph.id, node.id, "node pin index out of bounds")
+                        })?;
                         if pin.direction == PinDirection::Input
                             && let Some(value) = node.template.flow_input_default(&pin.id)
                         {
@@ -1433,7 +1476,8 @@ fn stage2_lower_graphs(
                 }
             };
             for (key, value) in defaults.drain(..) {
-                let pin_index = (0..node.pin_count()).find(|i| runtime_port(node, *i) == key);
+                let pin_index = (0..node.pin_count())
+                    .find(|i| runtime_port(graph.id, node, *i).ok().as_deref() == Some(key.as_str()));
                 if pin_index.is_some_and(|i| connected_inputs.contains(&(node.id, node.pins[i]))) {
                     continue;
                 }
@@ -1459,24 +1503,31 @@ fn stage2_lower_graphs(
         }
         let mut flow_sources = BTreeSet::new();
         for (edge, from, to) in connections {
-            let fi = from.pin_index(edge.from_pin).unwrap();
-            let ti = to.pin_index(edge.to_pin).unwrap();
-            if to.template == NodeTemplate::LibraryCall
-                && from.pin(fi).unwrap().data_type != to.pin(ti).unwrap().data_type
-            {
+            let fi = from.pin_index(edge.from_pin).ok_or_else(|| {
+                node_error(graph.id, from.id, "connection references missing source pin")
+            })?;
+            let ti = to.pin_index(edge.to_pin).ok_or_else(|| {
+                node_error(graph.id, to.id, "connection references missing target pin")
+            })?;
+            let from_pin = from
+                .pin(fi)
+                .ok_or_else(|| node_error(graph.id, from.id, "source pin index out of bounds"))?;
+            let to_pin = to
+                .pin(ti)
+                .ok_or_else(|| node_error(graph.id, to.id, "target pin index out of bounds"))?;
+            if to.template == NodeTemplate::LibraryCall && from_pin.data_type != to_pin.data_type {
                 return Err(ProgramCompileError {
                     graph: Some(graph.id),
                     node: Some(to.id),
                     message: format!(
                         "函数库输入引脚“{}”要求精确类型，请使用显式转换节点",
-                        to.pin(ti).unwrap().label
+                        to_pin.label
                     ),
                 });
             }
-            let pin = from.pin(fi).unwrap();
-            let is_flow = pin.data_type == PinType::Flow;
+            let is_flow = from_pin.data_type == PinType::Flow;
             let (from_id, from_port) = if from.template == NodeTemplate::InputEvent {
-                let (id, port) = input_event_output(from.id, &pin.id)?;
+                let (id, port) = input_event_output(from.id, &from_pin.id)?;
                 (id, port.to_owned())
             } else if !is_flow
                 && matches!(
@@ -1484,7 +1535,7 @@ fn stage2_lower_graphs(
                     NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
                 )
             {
-                let port = pin
+                let port = from_pin
                     .port
                     .ok_or_else(|| error("event output lacks a declared port"))?;
                 (
@@ -1492,20 +1543,19 @@ fn stage2_lower_graphs(
                     "out".into(),
                 )
             } else {
-                (runtime_id(from.id), runtime_port(from, fi))
+                (runtime_id(from.id), runtime_port(graph.id, from, fi)?)
             };
             if is_flow {
                 if !flow_sources.insert((from.id, edge.from_pin)) {
                     return Err(error("execution output has multiple targets"));
                 }
                 let target_id = runtime_id(to.id);
-                let target_pin = to.pin(ti).unwrap();
                 // 原有节点只有一个执行入口；多入口指令需要保留目标角色。
                 let target_role = if matches!(
                     runtime.nodes[&target_id].kind,
                     NodeKind::FlowControl(_) | NodeKind::Timeline(_)
                 ) {
-                    target_pin.id.as_ref()
+                    to_pin.id.as_ref()
                 } else {
                     "exec"
                 };
@@ -1518,7 +1568,7 @@ fn stage2_lower_graphs(
                         &from_id,
                         &from_port,
                         &runtime_id(to.id),
-                        &runtime_port(to, ti),
+                        &runtime_port(graph.id, to, ti)?,
                     )
                     .map_err(error)?;
             }
@@ -1536,7 +1586,7 @@ fn stage2_lower_graphs(
                 .find(|key| !compiled.inputs.contains_key(*key))
             {
                 let label = (0..node.pin_count())
-                    .find(|index| runtime_port(node, *index).as_str() == key.as_str())
+                    .find(|index| runtime_port(graph.id, node, *index).ok().as_deref() == Some(key.as_str()))
                     .and_then(|index| node.pin(index))
                     .map(|pin| pin.label.to_string())
                     .unwrap_or_else(|| key.clone());
@@ -1951,7 +2001,11 @@ fn validate_entry_returns(
 ) -> Result<(), ProgramCompileError> {
     let mut fallthrough = BTreeMap::new();
     for (key, entry) in &program.entries {
-        let data = definition.graph(entry.graph).unwrap();
+        let data = definition.graph(entry.graph).ok_or_else(|| ProgramCompileError {
+            graph: Some(entry.graph),
+            node: None,
+            message: "exported entry references a missing graph".into(),
+        })?;
         for node in data.nodes.iter().filter(|n| n.enabled) {
             if let NodeProperty::Export(Some(export)) = node.property
                 && node.template == NodeTemplate::Return

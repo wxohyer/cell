@@ -516,11 +516,12 @@ mod working_prepare_and_state;
 #[path = "incremental_adapter/working_projection.rs"]
 mod working_projection;
 
-#[allow(unused_imports)]
-use open_state::{capture_definition_candidate, open, open_program_source, open_root, open_with_original};
-#[allow(unused_imports)]
-use working_moves::{RequestedMoves, requested_move_rows};
-#[allow(unused_imports)]
+use open_state::{capture_definition_candidate, open, open_root};
+#[cfg(test)]
+use open_state::{open_program_source, open_with_original};
+#[cfg(test)]
+use working_moves::RequestedMoves;
+use working_moves::requested_move_rows;
 use working_prepare_and_state::plan_node_resize;
 
 #[cfg(test)]

@@ -170,15 +170,12 @@ mod schema_and_values;
 mod snapshot;
 mod validation;
 
-#[allow(unused_imports)]
 use content_mutations::*;
-#[allow(unused_imports)]
 use request_planning::*;
-#[allow(unused_imports)]
 use schema_and_values::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use snapshot::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use validation::*;
 
 pub use content_mutations::{

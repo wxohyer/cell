@@ -176,13 +176,11 @@ mod catalog_and_flavors;
 mod metering_and_emit;
 mod raw_and_project_ops;
 
-#[allow(unused_imports)]
 use behavior_ops::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use catalog_and_flavors::*;
-#[allow(unused_imports)]
+#[cfg(test)]
 use metering_and_emit::*;
-#[allow(unused_imports)]
 use raw_and_project_ops::*;
 
 pub(crate) use catalog_and_flavors::{current_source, raw_action_source};

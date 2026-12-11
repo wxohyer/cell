@@ -468,8 +468,9 @@ fn wire_double_click_near_either_pin_deletes_wire_with_retract_animation() {
         assert!(view.widget_policy().needs_frame);
 
         let motion = eui::MotionTheme::default();
-        view.update_frame(0.1, motion);
+        view.update_frame(0.25, motion);
         assert_eq!(view.interaction.retracting_wires.len(), 1);
+        assert!((view.interaction.retracting_wires[0].opacity() - 1.0).abs() < 0.001);
         let mid_paths = view.interaction.retracting_wires[0].retracted_paths();
         assert_eq!(mid_paths.len(), 1);
         let remaining = &mid_paths[0];
@@ -483,8 +484,14 @@ fn wire_double_click_near_either_pin_deletes_wire_with_retract_animation() {
             assert!(remaining.last().unwrap().distance(end) > 20.0);
         }
 
-        // 满 0.2s 后动画自动清理消失。
-        view.update_frame(0.11, motion);
+        // 进入后 0.2s 淡出阶段（elapsed = 0.4s 时淡出约一半）。
+        view.update_frame(0.15, motion);
+        assert_eq!(view.interaction.retracting_wires.len(), 1);
+        let fade_opacity = view.interaction.retracting_wires[0].opacity();
+        assert!(fade_opacity > 0.4 && fade_opacity < 0.6);
+
+        // 满 0.5s 后动画自动清理消失。
+        view.update_frame(0.12, motion);
         assert!(view.interaction.retracting_wires.is_empty());
     }
 }

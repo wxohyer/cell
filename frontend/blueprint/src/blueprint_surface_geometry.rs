@@ -104,7 +104,7 @@ impl ReleasedFusion {
     }
 }
 
-/// 双击近引脚连线删除时的 0.2s 收回消失动画（纯展示效果，不持有或重放作者命令）。
+/// 双击近引脚连线删除时的 0.5s 收回动画（最后 0.2s 叠加淡出，纯展示效果，不持有或重放作者命令）。
 #[derive(Clone)]
 pub(super) struct RetractingWire {
     pub(super) context: BlueprintEditContext,
@@ -120,7 +120,8 @@ pub(super) struct RetractingWire {
 }
 
 impl RetractingWire {
-    pub(super) const DURATION: f32 = 0.2;
+    pub(super) const DURATION: f32 = 0.5;
+    pub(super) const FADE_DURATION: f32 = 0.2;
 
     pub(super) fn progress(&self) -> f32 {
         let t = (self.elapsed / Self::DURATION).clamp(0.0, 1.0);
@@ -129,11 +130,11 @@ impl RetractingWire {
     }
 
     pub(super) fn opacity(&self) -> f32 {
-        let t = (self.elapsed / Self::DURATION).clamp(0.0, 1.0);
-        if t <= 0.7 {
+        let fade_start = (Self::DURATION - Self::FADE_DURATION).max(0.0);
+        if self.elapsed <= fade_start {
             1.0
         } else {
-            (1.0 - (t - 0.7) / 0.3).clamp(0.0, 1.0)
+            (1.0 - (self.elapsed - fade_start) / Self::FADE_DURATION).clamp(0.0, 1.0)
         }
     }
 

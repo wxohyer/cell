@@ -328,7 +328,7 @@ mod tests {
             assert!(flow_gap >= 7.059);
             assert!(center.distance(*boolean) >= 6.649 * scale);
             assert!(center.distance(pointer) >= 6.499 * scale);
-            assert_eq!(brushes[0].radius, 24. * scale);
+            assert!((8.0..8.2).contains(&(brushes[0].radius / scale)));
             assert_eq!(visual_pointer(&runtime, &graph), Some(pointer));
 
             views.set_pin_effects_repulsion_guide(true);

@@ -1038,9 +1038,13 @@ impl BlueprintPaint {
             return None;
         }
 
+        // 让膨胀集中在相向的轮廓。大画笔跨过整个 Pin 会同时放大背面和两翼。
+        // 小半径近似原值，半径越大越平缓地逼近线头外径的 2/3。
+        let limit = (REPULSION_TIP_RADIUS + WIRE_RING_WIDTH * 0.5) * (4. / 3.);
+        let local_radius = config.brush_size / (config.brush_size / limit).hypot(1.);
         let brush = UiLiquifyBulgeBrush {
             pos: effect.center,
-            radius: config.brush_size * scale,
+            radius: local_radius * scale,
             pressure: config.brush_pressure / 100.0 * effect.strength,
             coefficient: config.coefficient,
             iterations: config.iterations as u32,
@@ -2310,7 +2314,11 @@ mod tests {
                 separation * 0.5
             };
             assert!(brush.pos.distance(endpoint + Vec2::new(offset, 0.)) < 0.001);
-            assert_eq!(brush.radius, 24. * scale);
+            // 接触时笔刷覆盖相向边缘，但不能碰到上下极点和背面。
+            let outer = 6.65 * scale;
+            let distance = brush.pos.distance(endpoint);
+            assert!(brush.radius > distance - outer);
+            assert!(brush.radius < distance.hypot(outer));
             assert!(brush.pressure > 0. && brush.pressure <= 0.65);
             assert_eq!(brush.coefficient, 0.12);
             assert_eq!(brush.iterations, 8);

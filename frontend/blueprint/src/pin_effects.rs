@@ -70,7 +70,7 @@ pub(crate) struct PinRepulsionConfig {
     pub(crate) range: f32,
     /// 线头与互斥目标外轮廓的最小间距（图坐标逻辑像素）。
     pub(crate) min_gap: f32,
-    /// 笔刷半径（图坐标逻辑像素）。
+    /// 期望笔刷半径，绘制时按线头大小平滑限制实际范围。
     pub(crate) brush_size: f32,
     /// 画笔压力（百分比）。
     pub(crate) brush_pressure: f32,

@@ -700,7 +700,7 @@ fn unconnected_pin_glow_does_not_require_the_wire_overlay() {
         assert!(strength > 0. && strength < 1.);
         assert!(!v.hover.pin_hover.has_connected_wire(&graph, None));
         let mut renderer = Renderer::new(&mut font, None);
-        v.draw_hovered_pins(&mut renderer, &graph, origin, scale);
+        v.draw_hovered_pins(&mut renderer, &graph, origin, scale, None);
         let shadow_alpha = (185. * strength).round() as u8;
         assert!(
             renderer
@@ -785,4 +785,42 @@ fn pending_flow_merge_keeps_existing_incoming_and_only_replaces_source_output() 
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].to_node, other);
     assert_eq!(graph.connections.len(), 1); // 纯绘制草稿不影响作者状态。
+}
+
+#[test]
+fn fused_data_pin_is_solid_only_in_the_overlay_and_hover_pass() {
+    let mut f = fixture(false);
+    let (_, end) = endpoints(&f);
+    let target = (f.to, 0);
+    let graph = f.graph.clone();
+    let mut font = eui::FontAtlas::default();
+    edit_view(&mut f, |v| {
+        let (origin, scale) = v.transform(&graph);
+        assert!(v.update_hover(&graph, end, origin, scale));
+        v.update_frame(0., eui::MotionTheme::disabled());
+        for hover in [false, true] {
+            let mut draw = |pin| {
+                let mut renderer = Renderer::new(&mut font, None);
+                if hover {
+                    v.draw_hovered_pins(&mut renderer, &graph, origin, scale, pin);
+                } else {
+                    v.draw_pin_overlay(&mut renderer, &graph, origin, scale, pin);
+                }
+                renderer.into_mesh().vertices
+            };
+            let hollow = draw(None);
+            let solid = draw(Some(target));
+            let changed: Vec<_> = hollow
+                .iter()
+                .zip(&solid)
+                .filter(|(a, b)| a.color != b.color)
+                .collect();
+            assert_eq!(changed.len(), 4);
+            assert!(changed.iter().all(|(a, b)| {
+                a.color == math::Color32::from_rgb(18, 21, 26) && a.pos == b.pos
+            }));
+            assert_eq!(draw(None), hollow);
+        }
+    });
+    assert!(graph.connections.is_empty());
 }

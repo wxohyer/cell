@@ -108,6 +108,15 @@ impl Widget for View {
                     let tuning = s.pin_effects.tuning;
                     let wire_visual = self.wire_visual_pointer(d, &s, (origin, scale));
                     let mut wire_overlay = None;
+                    let mut fused_pin = None;
+                    let joined = |tip: Vec2, destination: Vec2| {
+                        crate::blueprint_paint::WireFusion::at_with_config(
+                            tip.distance(destination),
+                            scale,
+                            tuning.fusion,
+                        )
+                        .connected
+                    };
                     let mut repulsion = None;
                     let release = self
                         .interaction.released_fusion
@@ -391,6 +400,13 @@ impl Widget for View {
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(pointer);
+                        if let Some(c) = candidate
+                            && c.compatible
+                            && c.data_type != blueprint_editor::PinType::Flow
+                            && joined(visual_tip, endpoint)
+                        {
+                            fused_pin = Some((c.node, c.pin));
+                        }
                         repulsion = effect;
                         let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
@@ -456,6 +472,13 @@ impl Widget for View {
                         );
                     }
                     if let Some(effect) = release {
+                        if effect.target_type != blueprint_editor::PinType::Flow
+                            && joined(effect.position(), effect.endpoint)
+                            && let Some(index) =
+                                d.node(effect.node).and_then(|n| n.pin_index(effect.pin))
+                        {
+                            fused_pin = Some((effect.node, index));
+                        }
                         BlueprintPaint::draw_wire_fusion_fade_with_tuning(
                             r,
                             effect.position(),
@@ -470,7 +493,7 @@ impl Widget for View {
                         );
                     }
                     if pin_overlay_needed {
-                        self.draw_pin_overlay(r, d, origin, scale, None);
+                        self.draw_pin_overlay(r, d, origin, scale, fused_pin);
                     }
                     if let Some((_, _, Some(fused), data_type, _, _)) = wire_overlay
                         && let Some(effect) = repulsion
@@ -493,7 +516,7 @@ impl Widget for View {
                             BlueprintPaint::draw_repulsion_brush_guide(r, brush);
                         }
                     }
-                    self.draw_hovered_pins(r, d, origin, scale);
+                    self.draw_hovered_pins(r, d, origin, scale, fused_pin);
                     if let Some((
                         pointer,
                         endpoint,

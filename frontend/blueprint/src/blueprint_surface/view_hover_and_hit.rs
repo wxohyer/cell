@@ -410,11 +410,13 @@ impl View {
         document: &BlueprintEditor,
         origin: Vec2,
         scale: f32,
-        skip_pins: Option<&BTreeSet<(NodeId, usize)>>,
+        fused_pin: Option<(NodeId, usize)>,
     ) {
-        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
+        let mut connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
+        // Only the marker overlay is solid while the SDF neck is joined.
+        connected.extend(fused_pin);
         let scope = self.state.borrow().org.group_scope;
         let cull_margin = (24.0 * scale).max(16.0);
         let expanded_viewport = Rect::from_min_max(
@@ -446,9 +448,6 @@ impl View {
             };
             let drawn = painted.as_ref().unwrap_or(node);
             for pin_index in 0..drawn.pin_count() {
-                if skip_pins.is_some_and(|set| set.contains(&(node.id, pin_index))) {
-                    continue;
-                }
                 if let Some(pin_bounds) =
                     BlueprintPaint::pin_screen_bounds(drawn, position, pin_index, origin, scale)
                 {
@@ -506,10 +505,18 @@ impl View {
         document: &BlueprintEditor,
         origin: Vec2,
         scale: f32,
+        fused_pin: Option<(NodeId, usize)>,
     ) {
         for &(pin, motion) in &self.hover.pin_hover.tracks {
             if motion.hover() > 0. {
-                self.draw_pin_hover(renderer, document, pin, (origin, scale), motion.hover());
+                self.draw_pin_hover(
+                    renderer,
+                    document,
+                    pin,
+                    (origin, scale),
+                    motion.hover(),
+                    fused_pin,
+                );
             }
         }
     }
@@ -521,6 +528,7 @@ impl View {
         (id, pin_id): PinEndpoint,
         (origin, scale): (Vec2, f32),
         strength: f32,
+        fused_pin: Option<(NodeId, usize)>,
     ) {
         let Some((order, node)) = document
             .nodes
@@ -546,8 +554,9 @@ impl View {
             ) {
                 return;
             }
-            let connected = presented_edges(document, self.wire_preview(document))
-                .any(|edge| edge_touches_pin(&edge, (id, index)));
+            let connected = fused_pin == Some((id, index))
+                || presented_edges(document, self.wire_preview(document))
+                    .any(|edge| edge_touches_pin(&edge, (id, index)));
             let painted = {
                 let state = self.state.borrow();
                 self.previewed_node(node, &state)

@@ -17,7 +17,11 @@ thread_local! {
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static MEMBER_VARIABLE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-variable",1,include_str!("../ui/member-variable.eui.xml"),"").expect("member variable form");
  static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",1,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
- static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"").expect("members row");
+ static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"#row-type { width: 80; }").expect("members row");
+ static MEMBER_FUNCTION_ROW: ParsedTemplate = ParsedTemplate::parse(
+     "blueprint", "member-function-row", 1, include_str!("../ui/author-member-row.eui.xml"),
+     "#row-type { width: 152; }",
+ ).expect("member function row");
 }
 /// 编辑 Definition 声明不需要虚构画布图。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

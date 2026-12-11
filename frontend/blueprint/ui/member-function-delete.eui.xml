@@ -1,9 +1,13 @@
-<VBox spacing="8">
-  <Label id="function-delete-description" slot-cross-align="stretch"/>
-  <Label id="function-delete-graph" slot-cross-align="stretch"/>
-  <Label id="function-delete-usages" slot-cross-align="stretch"/>
+<VBox padding="0" spacing="8">
+  <ScrollView padding="0" slot-grow="1" slot-cross-align="stretch">
+    <VBox padding="0" spacing="8">
+      <Label id="function-delete-description"/>
+      <Label id="function-delete-graph"/>
+      <Label id="function-delete-usages"/>
+    </VBox>
+  </ScrollView>
   <Label id="function-delete-status" slot-cross-align="stretch"/>
-  <HBox spacing="8">
+  <HBox padding="0" spacing="8">
     <Button id="function-confirm-delete" text="确认删除" danger="true"/>
     <Button id="member-cancel" text="取消"/>
   </HBox>

@@ -308,9 +308,13 @@ impl BlueprintAuthorForm {
             }
         }
         let theme = ui.theme();
+        let row_template = match self.layout {
+            FormLayout::MemberFunction => &MEMBER_FUNCTION_ROW,
+            _ => &ROW,
+        };
         for (output, values) in [(false, &self.draft.inputs), (true, &self.draft.outputs)] {
             for index in 0..values.len() {
-                let mut row = ROW.with(|p| {
+                let mut row = row_template.with(|p| {
                     p.instantiate(&eui::WidgetFactoryRegistry::new(), &theme)
                         .expect("member row")
                 });

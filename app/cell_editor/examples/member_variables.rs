@@ -30,13 +30,13 @@ use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectCommand, ProjectCreateRequest,
     ProjectDocumentBaseline, ProjectDocumentInitialState, ProjectDocumentProjectHandle,
     ProjectDocumentSnapshot, ProjectDomainProjection, ProjectDomainQuery, ProjectLifecycleCommands,
-    ProjectLocator, ProjectStoreProvider,
+    ProjectLocator, ProjectSessionPortError, ProjectStoreProvider,
 };
 use cell_semantics::SemanticActionRequest;
 use db::{AssetId, AssetImport, AssetKind, AssetPath};
 use eui::{
-    Align, DeclarativeUi, FontAtlas, Label, Message, OverlayPanel, OverlaySlot, Theme, UiAction,
-    UiActionKind, UiFrame, UiRuntime, WidgetFactoryRegistry, WidgetRef,
+    Align, DeclarativeUi, FontAtlas, Label, Message, OverlayPanel, OverlaySlot, Theme, TreeGrid,
+    TreeGridColumn, UiAction, UiActionKind, UiFrame, UiRuntime, WidgetFactoryRegistry, WidgetRef,
 };
 use eui_winit::{EuiApplication, FrameOutput, WindowSpec, run_app};
 use math::Vec2;
@@ -335,6 +335,7 @@ struct Acceptance {
     functions: Option<MemberFunctionsPanel>,
     canvas: Option<BlueprintViews>,
     open_graph: Option<GraphId>,
+    preview_source: Option<(AssetId, GraphId)>,
     project: AuthorProject,
 }
 
@@ -359,7 +360,7 @@ impl Acceptance {
                </HBox>"#,
             )
         });
-        let ui = DeclarativeUi::new_with_theme(
+        let mut ui = DeclarativeUi::new_with_theme(
             function_xml.as_deref().unwrap_or(XML),
             "",
             &WidgetFactoryRegistry::new(),
@@ -367,17 +368,37 @@ impl Acceptance {
             theme,
             FontAtlas::default(),
         )?;
+        let mut icons = cell_icons::IconRegistry::default();
+        icons.register_pack(cell_icons::builtin::pack()?)?;
+        ui.runtime_mut()
+            .scene_mut()
+            .set_icon_resources(eui::IconResourceContext::shared(icons));
         let mut app = Self {
             ui,
             members: None,
             functions: None,
             canvas: None,
             open_graph: None,
+            preview_source: None,
             project: AuthorProject::create(root, functions)?,
         };
         if functions {
             let (root, panel) = MemberFunctionsPanel::new(&theme);
             app.mount("members", root)?;
+            let grid = panel.control_id("function-grid").context("缺少函数树")?;
+            app.ui
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(grid, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<TreeGrid>()
+                        .expect("函数树")
+                        .set_columns(vec![
+                            TreeGridColumn::new("名称", 156.),
+                            TreeGridColumn::new("签名", 294.),
+                        ]);
+                });
             let canvas = BlueprintViews::new();
             app.mount("canvas", canvas.canvas_widget())?;
             app.functions = Some(panel);
@@ -438,6 +459,11 @@ impl Acceptance {
                 canvas.sync(Some(Arc::new(editor)), None, graph.name.clone());
                 let title = self.ui.output().id("graph-title").expect("正文标题");
                 let scene = self.ui.runtime_mut().scene_mut();
+                let source = (author.context.asset, graph.id);
+                if self.preview_source != Some(source) {
+                    self.preview_source = Some(source);
+                    canvas.fit_canvas(scene);
+                }
                 canvas.invalidate_changed_views(scene);
                 scene.with_widget_mut_preserving_structure(title, |widget| {
                     widget
@@ -590,7 +616,18 @@ impl Acceptance {
                                     MemberFunctionsOutcome::Unchanged
                                 }
                             })
-                            .map_err(|error| error.to_string()),
+                            .map_err(|error| {
+                                let Some(session) = error.downcast_ref::<ProjectSessionPortError>()
+                                else {
+                                    return error.to_string();
+                                };
+                                let message = session.provider_message();
+                                if message.starts_with("函数仍被调用，") {
+                                    "函数仍被调用，请先移除上方列出的引用。".into()
+                                } else {
+                                    message.into()
+                                }
+                            }),
                     );
                     if refresh {
                         self.refresh()?;
@@ -670,15 +707,15 @@ impl EuiApplication for Acceptance {
 }
 
 fn main() -> Result<()> {
-    let (title, size) = if function_mode() {
-        ("蓝图函数管理", (1120, 690))
+    let (title, size, minimum) = if function_mode() {
+        ("蓝图函数管理", (1120, 690), (900, 480))
     } else {
-        ("蓝图成员变量", (760, 640))
+        ("蓝图成员变量", (760, 640), (530, 430))
     };
     run_app::<Acceptance>(
         WindowSpec::new(title, size)
             .with_app_name("Blueprint Member Variables QA")
-            .with_min_size(530, 430),
+            .with_min_size(minimum.0, minimum.1),
     )
 }
 

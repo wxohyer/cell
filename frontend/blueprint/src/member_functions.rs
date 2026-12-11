@@ -442,7 +442,7 @@ impl MemberFunctionsPanel {
                 })
                 .map(|graph| {
                     format!(
-                        "将删除声明、实现图「{}」及其中的 {} 个节点、{} 条连线。",
+                        "同时删除实现图「{}」\n{} 个节点，{} 条连线",
                         graph.name,
                         graph.data.nodes.len(),
                         graph.data.connections.len()

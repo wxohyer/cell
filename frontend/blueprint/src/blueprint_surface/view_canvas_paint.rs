@@ -324,6 +324,18 @@ impl View {
                 {
                     continue;
                 }
+                if matches!(self.kind, Kind::Canvas)
+                    && BlueprintPaint::is_method_boundary(n.template)
+                {
+                    let rect = self.node_rect(n, origin, scale);
+                    let (icon, icon_rect) = BlueprintPaint::boundary_icon(
+                        rect,
+                        n.template == blueprint_editor::NodeTemplate::Return,
+                        scale,
+                    );
+                    icons.push((icon, icon_rect, Color32::white()));
+                    continue;
+                }
                 let input_icon = s.input_event_icon(n.id);
                 let icon = if matches!(self.kind, Kind::Canvas) {
                     let Some(icon) = input_icon

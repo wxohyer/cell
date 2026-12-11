@@ -13,9 +13,9 @@
   <Modal id="function-modal" open="false" dismiss-on-background="false">
     <Frame frame-role="window" padding="16">
       <SizeBox width="460">
-        <VBox spacing="12">
+        <VBox padding="0" spacing="12">
           <Label id="function-dialog-title"/>
-          <OverlayPanel id="function-dialog-content" slot-cross-align="stretch"/>
+          <OverlayPanel id="function-dialog-content" slot-grow="1" slot-cross-align="stretch"/>
         </VBox>
       </SizeBox>
     </Frame>

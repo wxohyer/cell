@@ -4,7 +4,9 @@ use blueprint_editor::{
     PinType, public_interface::pin_type_semantic,
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use eui::{Button, FontAtlas, Label, UiSelectionKey};
+use eui::{Button, FontAtlas, Label, SemanticsNode, UiSelectionKey};
+use input::UiInputCollector;
+use math::Vec2;
 
 fn fixture() -> (MemberFunctionsPanel, DeclarativeUi, MemberFunctionsAuthor) {
     let mut ids = SystemIdGenerator;
@@ -42,7 +44,7 @@ fn fixture() -> (MemberFunctionsPanel, DeclarativeUi, MemberFunctionsAuthor) {
             },
         );
     }
-    let theme = Theme::default();
+    let theme = Theme::default().with_reduced_motion(true);
     let (root, mut panel) = MemberFunctionsPanel::new(&theme);
     let mut ui = DeclarativeUi::new_with_theme(
         r#"<OverlayPanel id="mount"/>"#,
@@ -179,6 +181,104 @@ fn enabled(panel: &MemberFunctionsPanel, ui: &DeclarativeUi, key: &str) -> bool 
                 .is_enabled()
         })
         .unwrap()
+}
+
+fn node_center(node: &SemanticsNode) -> Vec2 {
+    assert!(
+        node.bounds.width() > 0.0 && node.bounds.height() > 0.0,
+        "empty bounds for {:?}: {:?}",
+        node.id,
+        node.bounds
+    );
+    (node.bounds.min + node.bounds.max) * 0.5
+}
+
+fn assert_reachable(ui: &DeclarativeUi, id: WidgetId, description: &str) -> Vec2 {
+    let scene = ui.runtime().scene();
+    let tree = scene.semantics_tree().unwrap();
+    let node = tree
+        .find(id)
+        .unwrap_or_else(|| panic!("{description} is absent from the accessibility tree"));
+    let point = node_center(node);
+    assert!(
+        scene.hit_within(id, point),
+        "{description} at {point:?} is covered or clipped (hit {:?})",
+        scene.hit_test_widget(point)
+    );
+    point
+}
+
+fn advanced_header(node: &SemanticsNode) -> Option<&SemanticsNode> {
+    if node.semantics.label.as_deref() == Some("高级选项") {
+        return Some(node);
+    }
+    node.children.iter().find_map(advanced_header)
+}
+
+#[test]
+fn create_form_keeps_both_signature_sides_and_commands_reachable() {
+    let (mut panel, mut ui, _) = fixture();
+    click(&mut panel, &mut ui, "function-add");
+    let name = panel.control_id("member-name").unwrap();
+    text(&mut panel, &mut ui, name, "Boost");
+    click(&mut panel, &mut ui, "member-add-input");
+    click(&mut panel, &mut ui, "member-add-output");
+
+    let mut input = UiInputCollector::default();
+    let size = Vec2::new(1120.0, 690.0);
+    let frame = |ui: &mut DeclarativeUi, input: &mut UiInputCollector| {
+        ui.runtime_mut()
+            .update_with_input(size, &input.next_frame_with_delta(None, 0.0))
+    };
+    frame(&mut ui, &mut input);
+    for (output, side) in [(false, "input"), (true, "return value")] {
+        for key in ["row-name", "row-type", "row-remove"] {
+            let field = panel.port_control_id(output, 0, key).unwrap();
+            assert_reachable(&ui, field, &format!("{side} {key}"));
+        }
+    }
+    let apply = panel.control_id("member-apply").unwrap();
+    let cancel = panel.control_id("member-cancel").unwrap();
+    assert_reachable(&ui, apply, "Create");
+    assert_reachable(&ui, cancel, "Cancel");
+
+    let tree = ui.runtime().scene().semantics_tree().unwrap();
+    let header = advanced_header(&tree).unwrap();
+    assert_eq!(header.semantics.expanded, Some(false));
+    input.pointer_moved(node_center(header));
+    input.primary_pressed();
+    frame(&mut ui, &mut input);
+    input.primary_released();
+    frame(&mut ui, &mut input);
+    let tree = ui.runtime().scene().semantics_tree().unwrap();
+    assert_eq!(
+        advanced_header(&tree).unwrap().semantics.expanded,
+        Some(true)
+    );
+    assert_reachable(&ui, apply, "Create with Advanced expanded");
+    assert_reachable(&ui, cancel, "Cancel with Advanced expanded");
+
+    for _ in 1..9 {
+        click(&mut panel, &mut ui, "member-add-output");
+    }
+    frame(&mut ui, &mut input);
+    let apply_point = assert_reachable(&ui, apply, "Create before scrolling");
+    let cancel_point = assert_reachable(&ui, cancel, "Cancel before scrolling");
+    let first_input = panel.port_control_id(false, 0, "row-name").unwrap();
+    let pointer = assert_reachable(&ui, first_input, "first input before scrolling");
+    input.pointer_moved(pointer);
+    input.scroll(Vec2::new(0.0, 1200.0));
+    assert!(frame(&mut ui, &mut input).wheel_consumed);
+    let last_output = panel.port_control_id(true, 8, "row-type").unwrap();
+    assert_reachable(&ui, last_output, "last return value after scrolling");
+    assert_eq!(
+        assert_reachable(&ui, apply, "Create after scrolling"),
+        apply_point
+    );
+    assert_eq!(
+        assert_reachable(&ui, cancel, "Cancel after scrolling"),
+        cancel_point
+    );
 }
 
 #[test]

@@ -99,8 +99,10 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 
 [独立成员变量示例](examples/member_variables.rs)
 
-同一验收示例也可打开独立函数管理界面。选中函数后可打开实现图；保存、重开和撤销
-由真实 v3 工程处理。图预览用于核对正文和连线。
+同一验收示例也可打开独立函数管理界面。签名表单可滚动，「创建」和「取消」保留在底部。
+切换实现图时，预览自动适配画布以显示完整正文和连线。主图中已有 `SampleFunction`
+的调用，可用它验证删除保护，再点「删除示例调用」验证后续删除。撤销、重做、保存和重开
+由真实 v3 工程处理。
 
 ```sh
 cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example member_variables -- --functions

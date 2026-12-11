@@ -66,6 +66,8 @@ impl PinFusionConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PinRepulsionConfig {
+    /// 不兼容 Pin 的感应半径（图坐标逻辑像素）。
+    pub(crate) range: f32,
     /// 笔刷半径（图坐标逻辑像素）。
     pub(crate) brush_size: f32,
     /// 画笔压力（百分比）。
@@ -76,9 +78,10 @@ pub(crate) struct PinRepulsionConfig {
 
 impl PinRepulsionConfig {
     const DEFAULT: Self = Self {
-        brush_size: 27.,
-        brush_pressure: 70.,
-        coefficient: 0.06,
+        range: 32.,
+        brush_size: 24.,
+        brush_pressure: 65.,
+        coefficient: 0.12,
         iterations: 8.,
     };
 }
@@ -195,6 +198,7 @@ pin_parameters! {
     TargetColorMix, Fusion, "target_color_mix", "目标类型色混合", 0., 1., 0.01, fusion.target_color_mix;
     OpenAlpha, Fusion, "open_alpha", "融合前不透明度", 0., 255., 1., fusion.open_alpha;
     JoinedAlpha, Fusion, "joined_alpha", "融合后不透明度", 0., 255., 1., fusion.joined_alpha;
+    RepulsionRange, Repulsion, "repulsion_range", "感应距离", 20., 80., 0.5, repulsion.range;
     RepulsionBrushSize, Repulsion, "repulsion_brush_size", "画笔大小", 0., 300., 1., repulsion.brush_size;
     RepulsionBrushPressure, Repulsion, "repulsion_brush_pressure", "画笔压力", 0., 100., 1., repulsion.brush_pressure;
     RepulsionCoefficient, Repulsion, "repulsion_coefficient", "膨胀系数", 0., 1., 0.01, repulsion.coefficient;

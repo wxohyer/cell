@@ -108,6 +108,7 @@ impl Widget for View {
                     let tuning = s.pin_effects.tuning;
                     let wire_visual = self.wire_visual_pointer(d, &s, (origin, scale));
                     let mut wire_overlay = None;
+                    let mut repulsion = None;
                     let release = self
                         .interaction.released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
@@ -379,7 +380,7 @@ impl Widget for View {
                         && let Some(definition) = source.pin(pin)
                     {
                         let fixed = self.pin_position(source, pin, origin, scale);
-                        let candidate = self.wire_visual_candidate(
+                        let (candidate, second) = self.wire_visual_candidate(
                             d,
                             (node, pin),
                             pointer,
@@ -399,7 +400,18 @@ impl Widget for View {
                                     tuning.fusion,
                                 )
                             }
-                            _ => pointer,
+                            Some(c) => {
+                                let effect = crate::blueprint_paint::Repulsion::new(
+                                    pointer,
+                                    (c.position, c.data_type),
+                                    second.map(|other| (other.position, other.data_type)),
+                                    scale,
+                                    tuning.repulsion,
+                                );
+                                repulsion = Some(effect);
+                                effect.tip
+                            }
+                            None => pointer,
                         };
                         let target_type = candidate.map(|candidate| candidate.data_type);
                         let conversion = candidate
@@ -481,17 +493,20 @@ impl Widget for View {
                     if pin_overlay_needed {
                         self.draw_pin_overlay(r, d, origin, scale, None);
                     }
-                    if let Some((pointer, endpoint, Some(false), data_type, _, _)) = wire_overlay {
+                    if let Some((_, _, Some(false), data_type, _, _)) = wire_overlay
+                        && let Some(effect) = repulsion
+                    {
                         let brush = BlueprintPaint::draw_wire_repulsion_overlay(
                             r,
-                            pointer,
-                            endpoint,
+                            effect,
                             scale,
                             data_type,
                             1.0,
                             tuning.repulsion,
                         );
-                        if s.pin_effects.show_repulsion_guide && let Some(brush) = brush {
+                        if s.pin_effects.show_repulsion_guide
+                            && let Some(brush) = brush
+                        {
                             BlueprintPaint::draw_repulsion_brush_guide(r, brush);
                         }
                     }

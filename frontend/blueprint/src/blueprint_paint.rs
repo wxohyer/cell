@@ -9,6 +9,9 @@ use math::{Color32, Rect, Vec2};
 use crate::blueprint_theme::BlueprintCanvasTheme;
 use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
 
+mod repulsion;
+pub(crate) use repulsion::Repulsion;
+
 pub(crate) const REPULSION_TIP_RADIUS: f32 = 5.5;
 
 const HEADER_HEIGHT: f32 = BlueprintCanvasTheme::DEFAULT.node_header_height;
@@ -971,8 +974,13 @@ impl BlueprintPaint {
         } else if compatible == Some(false) {
             let _ = Self::draw_wire_repulsion_overlay(
                 renderer,
-                pointer,
-                endpoint,
+                Repulsion::new(
+                    pointer,
+                    (endpoint, target_type.unwrap_or(data_type)),
+                    None,
+                    scale,
+                    tuning.repulsion,
+                ),
                 scale,
                 data_type,
                 clamped_opacity,
@@ -992,11 +1000,10 @@ impl BlueprintPaint {
         }
     }
 
-    /// 在原始游标位置绘制端点，并返回提交给全屏后处理的中点径向笔刷。
+    /// 线条、端点和液化笔刷共用同一份相切解。
     pub(crate) fn draw_wire_repulsion_overlay(
         renderer: &mut Renderer<'_>,
-        pointer: Vec2,
-        endpoint: Vec2,
+        effect: Repulsion,
         scale: f32,
         data_type: PinType,
         opacity: f32,
@@ -1005,7 +1012,7 @@ impl BlueprintPaint {
         let color = pin_color(data_type);
         let opacity = opacity.clamp(0.0, 1.0);
         renderer.draw_circle(
-            pointer,
+            effect.tip,
             REPULSION_TIP_RADIUS * scale,
             Some(color.with_alpha((28.0 * opacity).round() as u8)),
             Some(StrokeStyle::new(
@@ -1014,14 +1021,14 @@ impl BlueprintPaint {
             )),
         );
 
-        if opacity <= 0.0 || !(pointer.distance(endpoint) <= WireFusion::range_for_scale(scale)) {
+        if opacity <= 0.0 || effect.strength <= 0. {
             return None;
         }
 
         let brush = UiLiquifyBulgeBrush {
-            pos: pointer.lerp(endpoint, 0.5),
+            pos: effect.center,
             radius: config.brush_size * scale,
-            pressure: config.brush_pressure / 100.0,
+            pressure: config.brush_pressure / 100.0 * effect.strength,
             coefficient: config.coefficient,
             iterations: config.iterations as u32,
         };
@@ -2283,16 +2290,18 @@ mod tests {
             else {
                 panic!("expected a radial liquify effect");
             };
-            assert_eq!(
-                brushes.as_slice(),
-                &[UiLiquifyBulgeBrush {
-                    pos: endpoint + Vec2::new(separation * 0.5, 0.0),
-                    radius: 27.0 * scale,
-                    pressure: 0.7,
-                    coefficient: 0.06,
-                    iterations: 8,
-                }]
-            );
+            assert_eq!(brushes.len(), 1);
+            let brush = brushes[0];
+            let offset = if separation == 0. {
+                -13.15 * scale
+            } else {
+                separation
+            };
+            assert!(brush.pos.distance(endpoint + Vec2::new(offset * 0.5, 0.)) < 0.001);
+            assert_eq!(brush.radius, 24. * scale);
+            assert!(brush.pressure > 0. && brush.pressure <= 0.65);
+            assert_eq!(brush.coefficient, 0.12);
+            assert_eq!(brush.iterations, 8);
         }
     }
 
@@ -2307,8 +2316,13 @@ mod tests {
             let mut renderer = Renderer::new(&mut font, None);
             BlueprintPaint::draw_wire_repulsion_overlay(
                 &mut renderer,
-                pointer,
-                target,
+                Repulsion::new(
+                    pointer,
+                    (target, PinType::Integer),
+                    None,
+                    1.,
+                    tuning.repulsion,
+                ),
                 1.0,
                 PinType::Integer,
                 1.0,
@@ -2331,10 +2345,10 @@ mod tests {
             });
         let center = min.lerp(max, 0.5);
         assert!(center.distance(pointer) < 0.001);
-        for &parameter in PinEffectParameter::ALL
-            .iter()
-            .filter(|parameter| parameter.group() == crate::pin_effects::PinEffectGroup::Repulsion)
-        {
+        for &parameter in PinEffectParameter::ALL.iter().filter(|parameter| {
+            parameter.group() == crate::pin_effects::PinEffectGroup::Repulsion
+                && **parameter != PinEffectParameter::RepulsionRange
+        }) {
             let mut tuning = PinEffectsTuning::DEFAULT;
             assert!(tuning.set(parameter, 0.0));
             let mesh = draw(endpoint, tuning);

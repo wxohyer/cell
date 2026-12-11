@@ -794,54 +794,45 @@ impl View {
         (origin, scale): (Vec2, f32),
         tuning: PinEffectsTuning,
         target: WireVisualTarget,
-    ) -> Option<WireCandidate> {
+    ) -> (Option<WireCandidate>, Option<WireCandidate>) {
         use crate::blueprint_paint::WireFusion;
 
         let attraction = WireFusion::scaled_range(tuning.fusion.range, scale);
-        let repulsion = WireFusion::range_for_scale(scale);
-        let candidates = self
-            .wire_candidates_in_range(
-                document,
-                source.0,
-                source.1,
-                pointer,
-                (origin, scale),
-                attraction.max(repulsion),
-            )
-            .into_iter()
-            .filter(|candidate| {
-                candidate.distance <= if candidate.compatible { attraction } else { repulsion }
-            });
-        let fixed_target = match target {
-            WireVisualTarget::Drag => None,
-            WireVisualTarget::Fixed(node, pin) => Some((node, pin)),
-            WireVisualTarget::Nearest => {
-                return candidates.min_by(|a, b| a.distance.total_cmp(&b.distance));
-            }
+        let repulsion = tuning.repulsion.range * scale;
+        let mut candidates = self.wire_candidates_in_range(
+            document,
+            source.0,
+            source.1,
+            pointer,
+            (origin, scale),
+            attraction.max(repulsion),
+        );
+        candidates.retain(|c| c.distance <= if c.compatible { attraction } else { repulsion });
+        candidates.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        let mut incompatible = candidates.iter().copied().filter(|c| !c.compatible);
+        let first = incompatible.next();
+        let primary = match target {
+            WireVisualTarget::Nearest => candidates.first().copied(),
+            WireVisualTarget::Fixed(node, pin) => candidates
+                .iter()
+                .copied()
+                .find(|c| (c.node, c.pin) == (node, pin)),
+            WireVisualTarget::Drag => candidates
+                .iter()
+                .copied()
+                .find(|c| c.compatible)
+                .filter(|c| {
+                    first.is_none()
+                        || WireFusion::at_with_config(c.distance, scale, tuning.fusion).connected
+                })
+                .or(first),
         };
-        let mut compatible: Option<WireCandidate> = None;
-        let mut incompatible: Option<WireCandidate> = None;
-        for candidate in candidates {
-            if fixed_target.is_some_and(|target| target != (candidate.node, candidate.pin)) {
-                continue;
-            }
-            let nearest = if candidate.compatible {
-                &mut compatible
-            } else {
-                &mut incompatible
-            };
-            if nearest.is_none_or(|current| candidate.distance < current.distance) {
-                *nearest = Some(candidate);
-            }
-        }
-        if compatible.is_some_and(|candidate| {
-            incompatible.is_none()
-                || WireFusion::at_with_config(candidate.distance, scale, tuning.fusion).connected
-        }) {
-            compatible
-        } else {
-            incompatible
-        }
+        let second = primary.filter(|c| !c.compatible).and_then(|c| {
+            first
+                .filter(|other| *other != c)
+                .or_else(|| incompatible.next())
+        });
+        (primary, second)
     }
     pub(super) fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);

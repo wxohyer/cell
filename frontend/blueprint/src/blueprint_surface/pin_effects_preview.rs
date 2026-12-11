@@ -272,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn dragged_wire_moves_one_brush_to_the_nearest_incompatible_pin() {
+    fn dragged_wire_uses_one_incenter_brush_for_two_incompatible_pins() {
         let mut graph = BlueprintEditor::new();
         let source = graph.add_node(NodeTemplate::String, Vec2::new(40., 100.));
         let target = graph.add_node(NodeTemplate::Branch, Vec2::new(400., 40.));
@@ -310,7 +310,7 @@ mod tests {
 
         let range = crate::blueprint_paint::WireFusion::range_for_scale(scale);
         for (nearest, other) in [(*flow, *boolean), (*boolean, *flow)] {
-            let pointer = nearest - Vec2::new(16. * scale, 0.);
+            let pointer = nearest - Vec2::new(18. * scale, 0.);
             assert!(pointer.distance(other) < range);
             input.pointer_moved(pointer);
             let frame = update(&mut runtime, &mut input);
@@ -320,8 +320,13 @@ mod tests {
                 panic!("expected a radial liquify effect");
             };
             assert_eq!(brushes.len(), 1);
-            assert_eq!(brushes[0].pos, pointer.lerp(nearest, 0.5));
-            assert_eq!(brushes[0].radius, 27. * scale);
+            let vertical = nearest.distance(other);
+            let horizontal = nearest.distance(pointer);
+            let inradius = (horizontal + vertical - pointer.distance(other)) * 0.5;
+            let expected =
+                nearest + Vec2::new(-inradius, (other.y - nearest.y).signum() * inradius);
+            assert!(brushes[0].pos.distance(expected) < 0.001);
+            assert_eq!(brushes[0].radius, 24. * scale);
             assert_eq!(visual_pointer(&runtime, &graph), Some(pointer));
 
             views.set_pin_effects_repulsion_guide(true);

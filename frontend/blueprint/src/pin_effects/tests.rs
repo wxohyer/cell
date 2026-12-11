@@ -7,7 +7,7 @@ use math::Vec2;
 use std::sync::Arc;
 
 #[test]
-fn pin_effect_defaults_preserve_fusion_and_expose_four_bulge_controls() {
+fn pin_effect_defaults_preserve_fusion_and_expose_repulsion_controls() {
     let tuning = PinEffectsTuning::DEFAULT;
     let shape = WireFusion::at_with_config(30.0, 1.0, tuning.fusion);
     assert_eq!(shape.cursor_radius, 5.5);
@@ -28,12 +28,14 @@ fn pin_effect_defaults_preserve_fusion_and_expose_four_bulge_controls() {
     assert_eq!(
         repulsion,
         [
-            ("repulsion_brush_size", 27.0),
-            ("repulsion_brush_pressure", 70.0),
-            ("repulsion_coefficient", 0.06),
+            ("repulsion_range", 32.0),
+            ("repulsion_brush_size", 24.0),
+            ("repulsion_brush_pressure", 65.0),
+            ("repulsion_coefficient", 0.12),
             ("repulsion_iterations", 8.0),
         ]
     );
+    assert_eq!(PinEffectParameter::RepulsionRange.range(), (20.0, 80.0));
     let mut adjusted = tuning;
     assert!(adjusted.set(PinEffectParameter::RepulsionIterations, 4.7));
     assert_eq!(adjusted.value(PinEffectParameter::RepulsionIterations), 5.0);

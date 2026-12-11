@@ -116,8 +116,14 @@ impl TryFrom<PresetFile> for Preset {
             if legacy && parameter.group() == PinEffectGroup::Repulsion {
                 continue;
             }
+            let key = parameter.key();
+            // 初版 V2 预设未保存排斥感应距离。
+            if parameter == PinEffectParameter::RepulsionRange && !file.parameters.contains_key(key)
+            {
+                continue;
+            }
             let (min, max) = parameter.range();
-            let value = file.take_parameter(parameter.key(), min, max)?;
+            let value = file.take_parameter(key, min, max)?;
             tuning.set(parameter, value);
         }
         if let Some((key, _)) = file.parameters.first_key_value() {
@@ -294,19 +300,38 @@ mod tests {
         save(&path, migrated).unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["version"], 2);
-        assert_eq!(saved["parameters"]["repulsion_brush_size"], 27.);
-        assert_eq!(saved["parameters"]["repulsion_brush_pressure"], 70.);
+        assert_eq!(saved["parameters"]["repulsion_range"], 32.);
+        assert_eq!(saved["parameters"]["repulsion_brush_size"], 24.);
+        assert_eq!(saved["parameters"]["repulsion_brush_pressure"], 65.);
         assert_eq!(saved["parameters"]["repulsion_iterations"], 8.);
         assert!(
             (saved["parameters"]["repulsion_coefficient"]
                 .as_f64()
                 .unwrap()
-                - 0.06)
+                - 0.12)
                 .abs()
                 < 1e-6
         );
         assert!(saved["parameters"].get("cursor_brush_size").is_none());
         assert_eq!(load(&path).unwrap(), Some(expected));
+    }
+
+    #[test]
+    fn loads_v2_without_range_with_the_default_range() {
+        let mut expected = Preset::default();
+        expected
+            .tuning
+            .set(PinEffectParameter::RepulsionBrushSize, 27.);
+        expected
+            .tuning
+            .set(PinEffectParameter::RepulsionBrushPressure, 70.);
+        expected
+            .tuning
+            .set(PinEffectParameter::RepulsionCoefficient, 0.06);
+        let mut file = PresetFile::from(expected);
+        file.parameters.remove("repulsion_range");
+
+        assert_eq!(Preset::try_from(file).unwrap(), expected);
     }
 
     #[test]
@@ -330,6 +355,7 @@ mod tests {
             ("version", None, json!(3)),
             ("mode", None, json!("unknown")),
             ("distance", None, json!(101)),
+            ("parameters", Some("repulsion_range"), json!(81)),
             ("parameters", Some("repulsion_brush_size"), json!(301)),
             ("parameters", Some("repulsion_brush_pressure"), Value::Null),
             ("parameters", Some("unknown"), json!(1)),

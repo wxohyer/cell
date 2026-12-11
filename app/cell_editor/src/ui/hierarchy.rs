@@ -309,7 +309,8 @@ impl CellEditor {
                 | HierarchyAction::TreeDrop { kind, context, .. }
                 | HierarchyAction::ContextCommand { kind, context, .. }
                 | HierarchyAction::Rename { kind, context, .. }
-                | HierarchyAction::ToggleVisibility { kind, context, .. } => (*kind, *context),
+                | HierarchyAction::ToggleVisibility { kind, context, .. }
+                | HierarchyAction::Activate { kind, context, .. } => (*kind, *context),
                 HierarchyAction::LocateCanvas { context, .. } => {
                     (HierarchyKind::Blueprint, *context)
                 }
@@ -449,22 +450,61 @@ impl CellEditor {
                         }
                     }
                 }
-                HierarchyAction::ToggleVisibility { key, .. } => {
-                    if kind == HierarchyKind::Ui
-                        && let Ok(node) = key.parse::<ui_editor::UiNodeId>()
-                        && let Some(visible) = self
-                            .project_controller
-                            .ui_snapshot()
-                            .and_then(|s| s.document.as_ref())
-                            .and_then(|doc| doc.nodes.get(&node))
-                            .map(|n| n.visible)
+                HierarchyAction::ToggleVisibility { key, .. } => match kind {
+                    HierarchyKind::Scene => {
+                        if let Ok(entity) = key.parse::<cell_3d::document::SceneEntityId>()
+                            && let Some(active) = self
+                                .project_controller
+                                .scene_snapshot()
+                                .and_then(|s| s.scene.entities.get(&entity))
+                                .map(|e| e.active)
+                        {
+                            let outcome = self.project_controller.scene_submit_edit(
+                                scene_editor::SceneEditRequest::SetEntityActive {
+                                    entity,
+                                    active: !active,
+                                },
+                                if active {
+                                    "隐藏场景对象"
+                                } else {
+                                    "显示场景对象"
+                                },
+                                false,
+                            );
+                            self.apply_project_outcome(outcome);
+                        }
+                    }
+                    HierarchyKind::Ui => {
+                        if let Ok(node) = key.parse::<ui_editor::UiNodeId>()
+                            && let Some(visible) = self
+                                .project_controller
+                                .ui_snapshot()
+                                .and_then(|s| s.document.as_ref())
+                                .and_then(|doc| doc.nodes.get(&node))
+                                .map(|n| n.visible)
+                        {
+                            let outcome = self.project_controller.ui_set_node_property(
+                                node,
+                                "visible",
+                                cell_semantics::SemanticValue::Bool(!visible),
+                            );
+                            self.apply_project_outcome(outcome);
+                        }
+                    }
+                    HierarchyKind::Blueprint => {}
+                },
+                HierarchyAction::Activate { key, .. } => {
+                    if kind == HierarchyKind::Scene
+                        && let Ok(entity) = key.parse::<cell_3d::document::SceneEntityId>()
                     {
-                        let outcome = self.project_controller.ui_set_node_property(
-                            node,
-                            "visible",
-                            cell_semantics::SemanticValue::Bool(!visible),
-                        );
+                        let outcome = self.project_controller.select_scene_entity(entity);
                         self.apply_project_outcome(outcome);
+                        if let Err(error) = self
+                            .editor_documents
+                            .frame_scene_entities(&mut self.declarative, &[entity])
+                        {
+                            self.apply_project_outcome(crate::scene_ui::status(error));
+                        }
                     }
                 }
                 HierarchyAction::TreeDrop {
@@ -526,7 +566,30 @@ impl CellEditor {
     ) -> Option<ProjectControllerOutcome> {
         let source: cell_3d::document::SceneEntityId = source.parse().ok()?;
         let target: cell_3d::document::SceneEntityId = target.parse().ok()?;
+        let selected = self.project_controller.scene_selected_entities();
         let doc = &self.project_controller.scene_snapshot()?.scene;
+        if selected.len() > 1 && selected.contains(&source) {
+            let batch = scene_editor_frontend::hierarchy_intent::plan_drop_batch(
+                doc, &selected, target, placement,
+            )?;
+            if batch.sources.len() > 1 {
+                return Some(self.project_controller.scene_move_entities(
+                    batch.sources,
+                    batch.parent,
+                    batch.index,
+                ));
+            }
+            let single = batch.sources[0];
+            let intent = scene_editor_frontend::hierarchy_intent::plan_drop(
+                doc, single, target, placement,
+            )?;
+            return Some(self.project_controller.scene_move_entity(
+                intent.source,
+                intent.parent,
+                intent.index,
+                intent.reorder,
+            ));
+        }
         let intent =
             scene_editor_frontend::hierarchy_intent::plan_drop(doc, source, target, placement)?;
         Some(self.project_controller.scene_move_entity(

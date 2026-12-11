@@ -26,6 +26,34 @@ impl EditorDocuments {
         }
     }
 
+    pub(crate) fn preview_inspector_draft(
+        &mut self,
+        draft: Option<(
+            crate::scene_interaction::Lease,
+            cell_3d::document::SceneTransform,
+        )>,
+    ) {
+        for record in self.records.values_mut() {
+            let Some(SceneDocumentView {
+                preview, snapshot, ..
+            }) = record.surface.scene_mut()
+            else {
+                continue;
+            };
+            let matched = draft.filter(|(lease, _)| {
+                self.project == Some(lease.project)
+                    && record.asset == lease.asset
+                    && snapshot.as_ref().is_some_and(|snapshot| {
+                        crate::scene_interaction::Lease::new(snapshot, lease.entity) == *lease
+                            && snapshot.scene.entities.contains_key(&lease.entity)
+                    })
+            });
+            preview
+                .interaction
+                .set_inspector_transform_preview(matched);
+        }
+    }
+
     /// Payload completion updates render input only, not widget identities or capabilities.
     pub(crate) fn sync_scene_residency(&mut self, controller: &ProjectController) {
         let Some(current) = controller.scene_snapshot() else {
@@ -578,6 +606,23 @@ impl EditorDocuments {
             }
             true
         }
+    }
+    pub(crate) fn active_scene_parameter_preview_target(
+        &self,
+    ) -> Option<(
+        cell_3d::document::SceneComponentId,
+        cell_3d::document::SceneComponentKind,
+    )> {
+        let record = self.active.as_ref().and_then(|key| self.records.get(key))?;
+        if record.spatial_logic_active() {
+            return None;
+        }
+        let Surface::Scene(view) = &record.surface else {
+            return None;
+        };
+        view.preview
+            .parameter_preview()
+            .map(|preview| (preview.component, preview.kind.clone()))
     }
     #[cfg(test)]
     pub fn active_scene_parameter_preview(&self) -> Option<cell_3d::document::SceneComponentKind> {

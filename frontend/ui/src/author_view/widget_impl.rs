@@ -167,6 +167,12 @@ impl Widget for AuthorView {
                     .transient
                     .as_ref()
                     .filter(|_| self.transient_revision == Some(s.revision))
+                    .or_else(|| {
+                        s.inspector_number_preview
+                            .as_ref()
+                            .filter(|p| p.revision == s.revision)
+                            .map(|p| &p.preview)
+                    })
                     .or(s.preview.as_ref());
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
@@ -446,9 +452,6 @@ impl Widget for AuthorView {
                     self.render_zoom_bar(r, &s);
                     self.render_canvas_rulers(r, &s);
                     self.render_context_menu(r, &s);
-                }
-                if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
-                    draw_row(r, 2, error, false);
                 }
             }
         }
@@ -746,6 +749,13 @@ impl eui::WidgetSurface for AuthorView {
                 .transient
                 .as_ref()
                 .filter(|_| self.transient_revision == Some(state.revision))
+                .or_else(|| {
+                    state
+                        .inspector_number_preview
+                        .as_ref()
+                        .filter(|p| p.revision == state.revision)
+                        .map(|p| &p.preview)
+                })
                 .or(state.preview.as_ref());
             if let Some(preview) = displayed
                 && state.canvas.zoom.is_finite()

@@ -13,6 +13,25 @@ pub(super) struct PendingField {
     pub submission: Option<(cell_semantics::SemanticRequestId, u64, u64)>,
 }
 
+pub(super) fn pending_size_override(node: &BlueprintNode, pending: &PendingField) -> Option<Vec2> {
+    let BlueprintEditKind::SetProperty {
+        node: target,
+        name,
+        value: cell_semantics::SemanticValue::Number(value),
+    } = &pending.kind
+    else {
+        return None;
+    };
+    if *target != node.id || !value.is_finite() {
+        return None;
+    }
+    match (pending.lease.field, name.as_str()) {
+        (Field::Width, "blueprint.width") => Some(Vec2::new(*value as f32, node.size.y)),
+        (Field::Height, "blueprint.height") => Some(Vec2::new(node.size.x, *value as f32)),
+        _ => None,
+    }
+}
+
 pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Option<BlueprintNode> {
     let BlueprintEditKind::SetProperty {
         node: target,
@@ -32,6 +51,16 @@ pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Opti
         }
         (Field::Enabled, "blueprint.enabled", cell_semantics::SemanticValue::Bool(enabled)) => {
             shown.enabled = *enabled;
+        }
+        (Field::Width, "blueprint.width", cell_semantics::SemanticValue::Number(width))
+            if width.is_finite() =>
+        {
+            shown.size.x = *width as f32;
+        }
+        (Field::Height, "blueprint.height", cell_semantics::SemanticValue::Number(height))
+            if height.is_finite() =>
+        {
+            shown.size.y = *height as f32;
         }
         _ => return None,
     }
@@ -202,6 +231,45 @@ mod tests {
                 Field::Enabled => {
                     assert!(!painted.enabled);
                     assert!(author.enabled);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn width_and_height_pending_feedback_bridge_canvas_size_without_flash_back() {
+        let (graph, lease) = fixture();
+        let author = graph.node(lease.node).unwrap();
+        for (field, name, value) in [
+            (Field::Width, "blueprint.width", 320.0),
+            (Field::Height, "blueprint.height", 190.0),
+        ] {
+            let pending = PendingField {
+                lease: FieldLease { field, ..lease },
+                kind: BlueprintEditKind::SetProperty {
+                    node: lease.node,
+                    name: name.into(),
+                    value: cell_semantics::SemanticValue::Number(value),
+                },
+                value: value.to_string(),
+                accepted: false,
+                terminal_accepted: false,
+                view_generation: 0,
+                draft_generation: 0,
+                submission: None,
+            };
+            let override_size = pending_size_override(author, &pending).unwrap();
+            let painted = painted_node(author, &pending).unwrap();
+            assert_eq!(painted.size, override_size);
+            match field {
+                Field::Width => {
+                    assert_eq!(painted.size.x, 320.0);
+                    assert_eq!(painted.size.y, author.size.y);
+                }
+                Field::Height => {
+                    assert_eq!(painted.size.x, author.size.x);
+                    assert_eq!(painted.size.y, 190.0);
                 }
                 _ => unreachable!(),
             }

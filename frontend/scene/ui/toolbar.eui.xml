@@ -4,6 +4,9 @@
   <EditToolbarButton id="scene-create" text="创建实体" icon-ref="cell/actions/add" on-click="scene-create"/>
   <EditToolbarButton id="scene-place" text="放置 Prefab" icon-ref="cell/resources/prefab" on-click="scene-place"/>
   <EditToolbarButton id="scene-fit" text="适应场景" icon-ref="cell/editor/axis" on-click="scene-fit"/>
+  <EditToolbarButton id="scene-space-toggle" text="坐标系：局部" icon-ref="cell/editor/axis" on-click="scene-space-toggle"/>
+  <EditToolbarButton id="scene-pivot-cycle" text="枢轴：中位点" icon-ref="cell/editor/transform" on-click="scene-pivot-cycle"/>
+  <EditToolbarButton id="scene-snap-toggle" text="吸附：关" icon-ref="cell/navigation/layout-grid" on-click="scene-snap-toggle"/>
   <EditToolbarButton id="scene-display-fast" text="Edit Fast" icon-ref="cell/navigation/layout-grid" on-click="scene-display-fast"/>
   <EditToolbarButton id="scene-display-preview" text="Edit Preview" icon-ref="cell/resources/material" on-click="scene-display-preview"/>
   <EditToolbarButton id="scene-refresh" text="刷新" icon-ref="cell/navigation/refresh" on-click="scene-refresh"/>

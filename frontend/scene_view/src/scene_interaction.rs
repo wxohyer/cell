@@ -82,6 +82,12 @@ struct Drag {
     value: Option<SceneTransform>,
     multi_values: Option<Vec<(SceneEntityId, SceneTransform)>>,
 }
+/// 对象模式下的模态变换状态（G/R/S），支持单对象与多对象同步预览和原子提交。
+struct ObjectModalState {
+    solver: ModalTransform,
+    primary_value: Option<SceneTransform>,
+    multi_values: Option<Vec<(SceneEntityId, SceneTransform)>>,
+}
 /// Blender 曲线编辑模式下的模态变换状态（G/R/S/Ctrl+T/Alt+S）。
 struct CurveModalState {
     solver: CurveModalSolver,
@@ -101,7 +107,7 @@ pub struct SceneInteraction {
     /// 仅为观察租约，不能设置 owner 或创建作者草稿。
     readonly_curve_view: Option<ReadonlyCurveView>,
     drag: Option<Drag>,
-    object_modal: Option<ModalTransform>,
+    object_modal: Option<ObjectModalState>,
     parameter_drag: Option<ParameterDrag>,
     parameter_draft: ParameterDraft,
     curve_modal: Option<CurveModalState>,
@@ -113,6 +119,8 @@ pub struct SceneInteraction {
     parameter_commit_pending: bool,
     /// 已释放输入正在等待权威快照，不是作者文档。
     submitted: Option<(Lease, SceneTransform)>,
+    /// 属性面板数值拖拽期间的临时视口预览；不置 busy，不阻塞属性面板。
+    inspector_preview: Option<(Lease, SceneTransform)>,
     /// 多对象变换已释放并等待 Host 批量提交。
     multi_submitted: Option<(Lease, Vec<(SceneEntityId, SceneTransform)>)>,
     multi_commit_pending: bool,
@@ -123,6 +131,7 @@ pub struct SceneInteraction {
     suppress_activation: bool,
     pressed: bool,
     shift_down: bool,
+    ctrl_down: bool,
     last_pointer: Option<Vec2>,
     pub transforms: BTreeMap<DrawIdentity, Affine3d>,
     pub mesh: GizmoMesh,
@@ -192,6 +201,16 @@ impl SceneInteraction {
     }
     pub fn set_shift_down(&mut self, shift: bool) {
         self.shift_down = shift;
+    }
+    pub fn set_ctrl_down(&mut self, ctrl: bool) {
+        self.ctrl_down = ctrl;
+    }
+    /// 拖拽期间按住 Ctrl/Cmd 临时反转吸附开关状态。
+    pub fn effective_snap(&self) -> SnapConfig {
+        SnapConfig {
+            enabled: self.snap.enabled ^ self.ctrl_down,
+            ..self.snap
+        }
     }
     pub fn last_pointer(&self) -> Option<Vec2> {
         self.last_pointer
@@ -282,8 +301,18 @@ impl SceneInteraction {
     pub fn submit_inspector_transform(&mut self, lease: Lease, value: SceneTransform) {
         self.configure(Some(lease));
         self.cancel_active();
+        self.inspector_preview = None;
         self.submitted = Some((lease, value));
         self.busy = true;
+    }
+    /// 属性面板数值拖拽期间的实时视口预览；不置 busy，不影响 viewport_transform。
+    pub fn set_inspector_transform_preview(&mut self, preview: Option<(Lease, SceneTransform)>) {
+        self.inspector_preview = preview.filter(|(lease, _)| {
+            !self.busy
+                && !self.has_submission()
+                && !self.has_active_gesture()
+                && self.owner == Some(*lease)
+        });
     }
 
     pub fn has_submission(&self) -> bool {
@@ -328,34 +357,99 @@ impl SceneInteraction {
             };
             let size = presented.bounds.size();
             let start = self.last_pointer.unwrap_or(size * 0.5);
-            self.object_modal = Some(presented.geometry.begin_modal(
+            let pivot_world = presented
+                .multi
+                .as_ref()
+                .filter(|_| self.pivot == PivotMode::Median)
+                .map(MultiTransformContext::pivot_world);
+            let solver = presented.geometry.begin_modal(
                 kind,
                 presented.camera,
                 size,
                 start,
-            )?);
+                pivot_world,
+            )?;
+            self.object_modal = Some(ObjectModalState {
+                solver,
+                primary_value: None,
+                multi_values: None,
+            });
             self.hover = None;
             self.parameter_hover = None;
             return Ok(None);
         }
-        let Some(modal) = &mut self.object_modal else {
+        if self.object_modal.is_none() {
             return Ok(None);
-        };
+        }
         match action {
             Action::Begin(_) => unreachable!(),
-            Action::Constrain(axis, plane) => modal.constrain(axis, plane),
-            Action::Numeric(ch) => modal.numeric(ch),
-            Action::Backspace => modal.backspace(),
+            Action::Constrain(axis, plane) => {
+                if let Some(modal) = &mut self.object_modal {
+                    modal.solver.constrain(axis, plane);
+                }
+                self.refresh_object_modal_preview();
+            }
+            Action::Numeric(ch) => {
+                if let Some(modal) = &mut self.object_modal {
+                    modal.solver.numeric(ch);
+                }
+                self.refresh_object_modal_preview();
+            }
+            Action::Backspace => {
+                if let Some(modal) = &mut self.object_modal {
+                    modal.solver.backspace();
+                }
+                self.refresh_object_modal_preview();
+            }
             Action::Cancel => self.cancel_active(),
             Action::Confirm => {
-                if modal.value().is_err() {
+                let Some(modal) = &self.object_modal else {
+                    return Ok(None);
+                };
+                if modal.solver.value().is_err() {
                     return Ok(None);
                 }
-                let result = self
+                let presented = self
                     .presented
                     .as_ref()
-                    .filter(|p| Some(p.lease) == self.owner)
-                    .and_then(|p| modal.candidate().map(|value| (p.lease, value)));
+                    .filter(|p| Some(p.lease) == self.owner);
+                if let Some(p) = presented
+                    && let Some(multi) = &p.multi
+                {
+                    let values = multi.solve_modal(&modal.solver)?;
+                    let changed = values.iter().any(|(id, transform)| {
+                        p.snapshot
+                            .scene
+                            .transform(*id)
+                            .is_none_or(|original| original != transform)
+                    });
+                    if values.len() >= 2 && changed {
+                        let lease = p.lease;
+                        let primary_value = values
+                            .iter()
+                            .find(|(id, _)| *id == lease.entity)
+                            .map(|(_, t)| *t)
+                            .or_else(|| modal.solver.candidate())
+                            .unwrap_or_else(|| modal.solver.value().unwrap());
+                        self.transforms = multi.overrides(&p.snapshot, &values)?;
+                        self.multi_submitted = Some((lease, values));
+                        self.multi_commit_pending = true;
+                        self.submitted = Some((lease, primary_value));
+                        self.suppress_activation = true;
+                        self.cancel_active();
+                        return Ok(Some((lease, primary_value)));
+                    }
+                    self.suppress_activation = true;
+                    self.cancel_active();
+                    return Ok(None);
+                }
+                let result = presented
+                    .and_then(|p| modal.solver.candidate().map(|value| (p.lease, value)));
+                if let (Some(p), Some((_, value))) = (presented, result)
+                    && let Ok(overrides) = p.geometry.overrides(&p.snapshot, value)
+                {
+                    self.transforms = overrides;
+                }
                 self.submitted = result;
                 self.suppress_activation = true;
                 self.cancel_active();
@@ -363,6 +457,66 @@ impl SceneInteraction {
             }
         }
         Ok(None)
+    }
+    fn refresh_object_modal_preview(&mut self) {
+        let Some(p) = self
+            .presented
+            .as_ref()
+            .filter(|p| Some(p.lease) == self.owner)
+        else {
+            return;
+        };
+        let Some(modal) = &mut self.object_modal else {
+            return;
+        };
+        if modal.solver.value().is_err() {
+            modal.primary_value = None;
+            modal.multi_values = None;
+            self.transforms.clear();
+            return;
+        }
+        if let Some(multi) = &p.multi {
+            match multi.solve_modal(&modal.solver) {
+                Ok(values) => {
+                    let changed = values.iter().any(|(id, transform)| {
+                        p.snapshot
+                            .scene
+                            .transform(*id)
+                            .is_none_or(|original| original != transform)
+                    });
+                    if changed {
+                        if let Ok(overrides) = multi.overrides(&p.snapshot, &values) {
+                            self.transforms = overrides;
+                        }
+                        modal.primary_value = values
+                            .iter()
+                            .find(|(id, _)| *id == p.lease.entity)
+                            .map(|(_, t)| *t)
+                            .or_else(|| modal.solver.candidate());
+                        modal.multi_values = Some(values);
+                    } else {
+                        modal.primary_value = None;
+                        modal.multi_values = None;
+                        self.transforms.clear();
+                    }
+                }
+                Err(_) => {
+                    modal.primary_value = None;
+                    modal.multi_values = None;
+                    self.transforms.clear();
+                }
+            }
+        } else if let Some(value) = modal.solver.candidate() {
+            if let Ok(overrides) = p.geometry.overrides(&p.snapshot, value) {
+                self.transforms = overrides;
+            }
+            modal.primary_value = Some(value);
+            modal.multi_values = None;
+        } else {
+            modal.primary_value = None;
+            modal.multi_values = None;
+            self.transforms.clear();
+        }
     }
     pub fn reject_submission(&mut self) {
         if self.has_submission() {
@@ -374,6 +528,10 @@ impl SceneInteraction {
             .zip(self.owner)
             .map(|(value, lease)| (lease.entity, value))
             .or_else(|| self.submitted.map(|(lease, value)| (lease.entity, value)))
+            .or_else(|| {
+                self.inspector_preview
+                    .map(|(lease, value)| (lease.entity, value))
+            })
     }
     pub fn visual_transform(&self) -> Option<SceneTransform> {
         self.draft()
@@ -971,6 +1129,7 @@ impl SceneInteraction {
     }
     pub fn cancel(&mut self) {
         self.submitted = None;
+        self.inspector_preview = None;
         self.multi_submitted = None;
         self.multi_commit_pending = false;
         self.parameter_submitted = None;
@@ -982,6 +1141,7 @@ impl SceneInteraction {
         // 不能在下一呈现帧抢占该次按下。
         self.drag = None;
         self.object_modal = None;
+        self.inspector_preview = None;
         self.parameter_drag = None;
         self.parameter_draft = ParameterDraft::default();
         self.curve_modal = None;
@@ -1113,7 +1273,10 @@ impl SceneInteraction {
             && let Some(p) = &self.presented
         {
             let active = self.drag.as_ref().map(|d| d.handle);
-            if let Some(value) = self.visual_transform() {
+            if let Some(value) = self
+                .visual_transform()
+                .or_else(|| self.inspector_preview.map(|(_, value)| value))
+            {
                 p.geometry.with_transform(value)?.mesh(self.hover, active)
             } else {
                 p.geometry.mesh(self.hover, active)
@@ -1150,7 +1313,7 @@ impl SceneInteraction {
                 .extend(modal.solver.overlay_mesh(self.last_pointer).vertices);
         }
         if let Some(modal) = &self.object_modal {
-            modal.draw_constraint(&mut self.mesh, bounds.size());
+            modal.solver.draw_constraint(&mut self.mesh, bounds.size());
         }
         Ok(())
     }
@@ -1264,7 +1427,7 @@ impl SceneInteraction {
             return Some(modal.solver.feedback());
         }
         if let Some(modal) = &self.object_modal {
-            return Some(modal.feedback());
+            return Some(modal.solver.feedback());
         }
         if self.has_submission() {
             return Some("正在提交变换…".into());
@@ -1289,7 +1452,15 @@ impl SceneInteraction {
             ));
         }
         if let Some(drag) = &self.drag {
-            return Some(format!("{}\n松开提交，Esc 取消", drag.solver.feedback()));
+            let snap_tag = if self.effective_snap().enabled {
+                " [吸附]"
+            } else {
+                ""
+            };
+            return Some(format!(
+                "{}{snap_tag}\n松开提交，Esc 取消 · Ctrl 临时切换吸附",
+                drag.solver.feedback()
+            ));
         }
         let handle = self.hover?;
         let space_label = if matches!(handle, Handle::ScaleAxis(_) | Handle::ScaleUniform) {
@@ -1318,7 +1489,7 @@ impl SceneInteraction {
         self.drag.as_ref().and_then(|d| d.value).or_else(|| {
             self.object_modal
                 .as_ref()
-                .and_then(ModalTransform::candidate)
+                .and_then(|m| m.primary_value.or_else(|| m.solver.candidate()))
         })
     }
     pub fn gesture(
@@ -1344,29 +1515,38 @@ impl SceneInteraction {
             }
             return Ok(None);
         }
-        if let Some(modal) = &mut self.object_modal {
-            match action {
-                Hover(point)
-                | Update {
-                    position: point, ..
-                } => {
-                    self.last_pointer = Some(point);
-                    modal.update(point);
+        if self.object_modal.is_some() {
+            let mut updated = false;
+            if let Some(modal) = &mut self.object_modal {
+                match action {
+                    Hover(point)
+                    | Update {
+                        position: point, ..
+                    } => {
+                        self.last_pointer = Some(point);
+                        modal.solver.update(point);
+                        updated = true;
+                    }
+                    Begin { position, .. } => {
+                        self.last_pointer = Some(position);
+                        modal.solver.update(position);
+                        self.pressed = true;
+                        self.suppressed = true;
+                        updated = true;
+                    }
+                    End { position, .. } => {
+                        self.last_pointer = Some(position);
+                        modal.solver.update(position);
+                        self.suppress_activation = self.suppressed;
+                        self.pressed = false;
+                        updated = true;
+                    }
+                    // 离开像素边界只停止跟踪。失焦和取消来自独立语义动作。
+                    Cancel => {}
                 }
-                Begin { position, .. } => {
-                    self.last_pointer = Some(position);
-                    modal.update(position);
-                    self.pressed = true;
-                    self.suppressed = true;
-                }
-                End { position, .. } => {
-                    self.last_pointer = Some(position);
-                    modal.update(position);
-                    self.suppress_activation = self.suppressed;
-                    self.pressed = false;
-                }
-                // 离开像素边界只停止跟踪。失焦和取消来自独立语义动作。
-                Cancel => {}
+            }
+            if updated {
+                self.refresh_object_modal_preview();
             }
             return Ok(None);
         }
@@ -1623,8 +1803,9 @@ impl SceneInteraction {
             result?;
             return Ok(());
         }
+        let snap = self.effective_snap();
         if let Some((p, d)) = self.presented.as_ref().zip(self.drag.as_mut()) {
-            let result = d.solver.update_with_snap(point, self.snap).and_then(|value| {
+            let result = d.solver.update_with_snap(point, snap).and_then(|value| {
                 if let Some(multi) = &p.multi {
                     let values = multi.solve(&d.solver)?;
                     self.transforms = multi.overrides(&p.snapshot, &values)?;
@@ -2130,5 +2311,269 @@ mod tests {
         interaction.configure_frame(Some(lease), false);
         assert!(!interaction.has_submission());
         assert_eq!(interaction.visual_edit(), None);
+    }
+
+    #[test]
+    fn inspector_transform_preview_updates_visual_edit_without_blocking_inspector() {
+        let (snapshot, entity, _, camera, bounds) = parameter_fixture();
+        let lease = Lease::new(&snapshot, entity);
+        let preview = SceneTransform {
+            translation: [3., 4., 5.],
+            ..Default::default()
+        };
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+
+        interaction.set_inspector_transform_preview(Some((lease, preview)));
+        assert_eq!(interaction.visual_edit(), Some((entity, preview)));
+        // visual_transform must stay None so SceneUi does not cancel its own InputNumber drag.
+        assert_eq!(interaction.visual_transform(), None);
+        assert!(!interaction.has_submission());
+        assert!(!interaction.busy);
+
+        // Clearing preview restores None cleanly.
+        interaction.set_inspector_transform_preview(None);
+        assert_eq!(interaction.visual_edit(), None);
+
+        // Owner change clears active inspector preview.
+        interaction.set_inspector_transform_preview(Some((lease, preview)));
+        assert_eq!(interaction.visual_edit(), Some((entity, preview)));
+        interaction.configure_frame(None, false);
+        assert_eq!(interaction.visual_edit(), None);
+    }
+
+    #[test]
+    fn ctrl_hold_temporarily_inverts_gizmo_snap() {
+        let mut interaction = SceneInteraction::default();
+        assert!(!interaction.snap().enabled);
+        assert!(!interaction.effective_snap().enabled);
+
+        interaction.set_ctrl_down(true);
+        assert!(interaction.effective_snap().enabled);
+        assert!(!interaction.snap().enabled);
+
+        interaction.set_ctrl_down(false);
+        assert!(!interaction.effective_snap().enabled);
+
+        interaction.toggle_snap();
+        assert!(interaction.snap().enabled);
+        assert!(interaction.effective_snap().enabled);
+
+        interaction.set_ctrl_down(true);
+        assert!(!interaction.effective_snap().enabled);
+    }
+
+    fn multi_selection_fixture() -> (
+        Arc<SceneResourceSnapshot>,
+        SceneEntityId,
+        SceneEntityId,
+        StaticCamera,
+        Rect,
+    ) {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        use render::three_d::{OrbitCamera, StandardView};
+        let mut ids = SystemIdGenerator;
+        let mut scene = cell_3d::document::SceneDocument::new("multi modal");
+        let a = scene.create_entity(&mut ids, None, "CubeA").unwrap();
+        let b = scene.create_entity(&mut ids, None, "CubeB").unwrap();
+        scene
+            .set_transform(
+                a,
+                SceneTransform {
+                    translation: [-2., 0., 0.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .set_transform(
+                b,
+                SceneTransform {
+                    translation: [2., 0., 0.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .add_component(&mut ids, a, SceneComponentKind::CubeMesh(Default::default()))
+            .unwrap();
+        scene
+            .add_component(&mut ids, b, SceneComponentKind::CubeMesh(Default::default()))
+            .unwrap();
+        let snapshot = Arc::new(SceneResourceSnapshot {
+            provenance: None,
+            project_revision: cell_project::ProjectRevision::INITIAL,
+            author_revision: 0,
+            author_dirty: false,
+            stats: Default::default(),
+            runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+                residency_generation: 0,
+                readiness: Default::default(),
+                effects: Default::default(),
+                effect_models: Default::default(),
+                project: ids.generate(),
+                scene_asset: ids.generate(),
+                scene,
+                resources: Default::default(),
+                materials: Default::default(),
+                textures: Default::default(),
+                animations: Default::default(),
+                gaussians: Default::default(),
+                audios: Default::default(),
+                blocks: Default::default(),
+                current_versions: Default::default(),
+                projection: Default::default(),
+                demand: cell_3d::display::ResourceDemand::FULL,
+                prepared: Default::default(),
+                root_kind: editor_resources::scene::SceneRootKind::Scene,
+                source_identity: None,
+                effect_version_aliases: Default::default(),
+            }),
+        });
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.));
+        let mut camera = OrbitCamera::default();
+        camera.set_standard_view(StandardView::Front);
+        (
+            snapshot,
+            a,
+            b,
+            camera.camera(bounds.size()).unwrap(),
+            bounds,
+        )
+    }
+
+    #[test]
+    fn multi_selection_modal_move_updates_all_roots_and_commits_atomically() {
+        use eui_components::{
+            ViewportTransformAction as A, ViewportTransformAxis, ViewportTransformKind,
+        };
+        let (snapshot, a, b, camera, bounds) = multi_selection_fixture();
+        let lease = Lease::new(&snapshot, a);
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction.configure_selection(&[a, b]);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+
+        interaction
+            .object_transform(A::Begin(ViewportTransformKind::Move))
+            .unwrap();
+        interaction
+            .object_transform(A::Constrain(ViewportTransformAxis::X, false))
+            .unwrap();
+        interaction.object_transform(A::Numeric('3')).unwrap();
+        assert_eq!(interaction.draft().unwrap().translation, [1., 0., 0.]);
+        assert!(interaction.take_multi_transform_commit().is_none());
+
+        let (confirmed_lease, primary) =
+            interaction.object_transform(A::Confirm).unwrap().unwrap();
+        assert_eq!(confirmed_lease, lease);
+        assert_eq!(primary.translation, [1., 0., 0.]);
+
+        let (multi_lease, batch) = interaction.take_multi_transform_commit().unwrap();
+        assert_eq!(multi_lease, lease);
+        assert_eq!(batch.len(), 2);
+        let t_a = batch.iter().find(|(id, _)| *id == a).unwrap().1;
+        let t_b = batch.iter().find(|(id, _)| *id == b).unwrap().1;
+        assert_eq!(t_a.translation, [1., 0., 0.]);
+        assert_eq!(t_b.translation, [5., 0., 0.]);
+        assert!(interaction.take_multi_transform_commit().is_none());
+    }
+
+    #[test]
+    fn multi_selection_modal_rotate_respects_median_vs_individual_origins() {
+        use eui_components::{
+            ViewportTransformAction as A, ViewportTransformAxis, ViewportTransformKind,
+        };
+        let (snapshot, a, b, camera, bounds) = multi_selection_fixture();
+        let lease = Lease::new(&snapshot, a);
+
+        // PivotMode::Median: 绕中位点 [0, 0, 0] 绕 Z 轴旋转 90°
+        let mut median = SceneInteraction::default();
+        median.set_pivot(PivotMode::Median);
+        median.configure_frame(Some(lease), false);
+        median.configure_selection(&[a, b]);
+        median
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        median
+            .object_transform(A::Begin(ViewportTransformKind::Rotate))
+            .unwrap();
+        median
+            .object_transform(A::Constrain(ViewportTransformAxis::Z, false))
+            .unwrap();
+        median.object_transform(A::Numeric('9')).unwrap();
+        median.object_transform(A::Numeric('0')).unwrap();
+        median.object_transform(A::Confirm).unwrap().unwrap();
+        let (_, batch) = median.take_multi_transform_commit().unwrap();
+        let t_a = batch.iter().find(|(id, _)| *id == a).unwrap().1;
+        let t_b = batch.iter().find(|(id, _)| *id == b).unwrap().1;
+        assert!(t_a.translation[0].abs() < 1e-6);
+        assert!((t_a.translation[1] + 2.).abs() < 1e-6);
+        assert!(t_b.translation[0].abs() < 1e-6);
+        assert!((t_b.translation[1] - 2.).abs() < 1e-6);
+        assert!((t_a.rotation[2] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!((t_b.rotation[2] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+
+        // PivotMode::IndividualOrigins: 原地旋转，不改变平移
+        let mut individual = SceneInteraction::default();
+        individual.set_pivot(PivotMode::IndividualOrigins);
+        individual.configure_frame(Some(lease), false);
+        individual.configure_selection(&[a, b]);
+        individual
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        individual
+            .object_transform(A::Begin(ViewportTransformKind::Rotate))
+            .unwrap();
+        individual
+            .object_transform(A::Constrain(ViewportTransformAxis::Z, false))
+            .unwrap();
+        individual.object_transform(A::Numeric('9')).unwrap();
+        individual.object_transform(A::Numeric('0')).unwrap();
+        individual.object_transform(A::Confirm).unwrap().unwrap();
+        let (_, batch) = individual.take_multi_transform_commit().unwrap();
+        let t_a = batch.iter().find(|(id, _)| *id == a).unwrap().1;
+        let t_b = batch.iter().find(|(id, _)| *id == b).unwrap().1;
+        assert_eq!(t_a.translation, [-2., 0., 0.]);
+        assert_eq!(t_b.translation, [2., 0., 0.]);
+        assert!((t_a.rotation[2] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!((t_b.rotation[2] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn multi_selection_modal_scale_displaces_from_median_and_rejects_zero() {
+        use eui_components::{ViewportTransformAction as A, ViewportTransformKind};
+        let (snapshot, a, b, camera, bounds) = multi_selection_fixture();
+        let lease = Lease::new(&snapshot, a);
+        let mut interaction = SceneInteraction::default();
+        interaction.set_pivot(PivotMode::Median);
+        interaction.configure_frame(Some(lease), false);
+        interaction.configure_selection(&[a, b]);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+
+        interaction
+            .object_transform(A::Begin(ViewportTransformKind::Scale))
+            .unwrap();
+        interaction.object_transform(A::Numeric('0')).unwrap();
+        assert_eq!(interaction.object_transform(A::Confirm).unwrap(), None);
+        assert!(interaction.object_modal_active());
+
+        interaction.object_transform(A::Backspace).unwrap();
+        interaction.object_transform(A::Numeric('2')).unwrap();
+        interaction.object_transform(A::Confirm).unwrap().unwrap();
+        let (_, batch) = interaction.take_multi_transform_commit().unwrap();
+        let t_a = batch.iter().find(|(id, _)| *id == a).unwrap().1;
+        let t_b = batch.iter().find(|(id, _)| *id == b).unwrap().1;
+        assert_eq!(t_a.scale, [2.; 3]);
+        assert_eq!(t_b.scale, [2.; 3]);
+        assert_eq!(t_a.translation, [-4., 0., 0.]);
+        assert_eq!(t_b.translation, [4., 0., 0.]);
     }
 }

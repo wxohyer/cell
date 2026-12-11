@@ -4,8 +4,8 @@ use super::*;
 use drag_and_math::{normalize_quaternion, quaternion_product};
 use eui_components::{ViewportTransformAxis as Axis, ViewportTransformKind as Kind};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Lock {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Lock {
     #[default]
     Free,
     Axis {
@@ -15,6 +15,23 @@ enum Lock {
     Plane {
         axis: Axis,
         local: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ModalDelta {
+    Identity,
+    Translate {
+        world_delta: V3,
+    },
+    Rotate {
+        world_axis: V3,
+        angle_rad: f64,
+        local_axis: Option<usize>,
+    },
+    Scale {
+        factor: f64,
+        lock: Lock,
     },
 }
 
@@ -43,8 +60,17 @@ impl Geometry {
         camera: StaticCamera,
         size: Vec2,
         start: Vec2,
+        pivot_world: Option<V3>,
     ) -> Result<ModalTransform, String> {
-        ModalTransform::new(kind, self.original, self.parent, camera, size, start)
+        ModalTransform::new_with_pivot(
+            kind,
+            self.original,
+            self.parent,
+            camera,
+            size,
+            start,
+            pivot_world,
+        )
     }
 }
 
@@ -57,6 +83,18 @@ impl ModalTransform {
         size: Vec2,
         start: Vec2,
     ) -> Result<Self, String> {
+        Self::new_with_pivot(kind, original, parent, camera, size, start, None)
+    }
+
+    pub(crate) fn new_with_pivot(
+        kind: Kind,
+        original: SceneTransform,
+        parent: Affine3d,
+        camera: StaticCamera,
+        size: Vec2,
+        start: Vec2,
+        pivot_world: Option<V3>,
+    ) -> Result<Self, String> {
         original.validate().map_err(|error| error.to_string())?;
         let parent_inverse = inverse_linear(parent).ok_or("父变换不可逆或接近奇异")?;
         let rotation =
@@ -64,7 +102,8 @@ impl ModalTransform {
         let [x, y, z, _] = (parent * rotation).columns();
         let local_axes = [x, y, z].map(|axis| normalize(axis).unwrap_or([0.; 3]));
         let projection = Projection::new(camera, size)?;
-        let author_pivot = sub(parent.transform_point(original.translation), camera.origin);
+        let pivot_point = pivot_world.unwrap_or_else(|| parent.transform_point(original.translation));
+        let author_pivot = sub(pivot_point, camera.origin);
         let (pixel, depth) = projection
             .project(author_pivot)
             .unwrap_or((size * 0.5, 0.5));
@@ -265,7 +304,50 @@ impl ModalTransform {
         Ok(value)
     }
 
-    fn axis(&self, axis: Axis, local: bool) -> V3 {
+    /// 计算当前模态状态对应的世界空间增量，供多选对象同步求解。
+    pub(crate) fn delta(&self) -> Result<ModalDelta, String> {
+        let number = if self.numeric.is_empty() {
+            if self.point == self.start {
+                return Ok(ModalDelta::Identity);
+            }
+            None
+        } else {
+            Some(self.numeric.parse::<f64>().map_err(|_| "请输入完整数值")?)
+        };
+        match self.kind {
+            Kind::Move => Ok(ModalDelta::Translate {
+                world_delta: self.translation(number)?,
+            }),
+            Kind::Rotate => {
+                let (world_axis, local_axis) = match self.lock {
+                    Lock::Axis { axis, local } => {
+                        (self.axis(axis, local), local.then_some(axis.index()))
+                    }
+                    _ => (self.view_normal, None),
+                };
+                let angle_rad = number
+                    .map(f64::to_radians)
+                    .unwrap_or_else(|| self.rotation(world_axis));
+                Ok(ModalDelta::Rotate {
+                    world_axis,
+                    angle_rad,
+                    local_axis,
+                })
+            }
+            Kind::Scale => {
+                let factor = number.unwrap_or_else(|| self.scale_factor());
+                if !factor.is_finite() || factor == 0. {
+                    return Err("缩放比例必须为非零有限值".into());
+                }
+                Ok(ModalDelta::Scale {
+                    factor,
+                    lock: self.lock,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn axis(&self, axis: Axis, local: bool) -> V3 {
         let index = axis.index();
         if local {
             self.local_axes[index]
@@ -274,7 +356,7 @@ impl ModalTransform {
         }
     }
 
-    fn plane_normal(&self, axis: Axis, local: bool) -> V3 {
+    pub(crate) fn plane_normal(&self, axis: Axis, local: bool) -> V3 {
         let index = axis.index();
         if !local {
             return self.axis(axis, false);

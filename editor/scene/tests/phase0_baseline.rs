@@ -42,7 +42,6 @@ fn measure_scale(entity_count: usize) {
 
     let (mut scene, first_entity) = build_scene(entity_count);
     let encoded_pretty = adapter.encode(&scene).unwrap();
-    let encoded_compact = serde_json::to_vec(&scene).unwrap();
 
     let limits = ProjectionLimits {
         max_document_entities: entity_count.max(16_384),
@@ -91,21 +90,60 @@ fn measure_scale(entity_count: usize) {
     let scalar_ms = t_scalar.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(updated.author_revision, 2);
 
-    // Current F1 SpatialDelta stores full canonical before + after JSON per step.
-    let spatial_delta_bytes = encoded_pretty.len() + edited_bytes.len();
-    let history_100_mib = (spatial_delta_bytes as f64 * 100.0) / (1024.0 * 1024.0);
-    let exceeds_4mib_single_delta = spatial_delta_bytes > 4 * 1024 * 1024;
+    // Compare legacy F1 v1 full-body delta vs new F1 v2 sparse patch delta.
+    let v1_delta_bytes = encoded_pretty.len() + edited_bytes.len();
+    let v1_history_100_mib = (v1_delta_bytes as f64 * 100.0) / (1024.0 * 1024.0);
+
+    use cell_project::ProjectDomainAdapter;
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    let working = adapter
+        .open_working_state(asset, &encoded_pretty)
+        .unwrap()
+        .unwrap();
+    let move_req = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: scene_editor::entity_ref(asset, first_entity),
+        operation: "scene.transform_set".parse().unwrap(),
+        arguments: [
+            ("scene.translation_x", 42.0),
+            ("scene.translation_y", 1.0),
+            ("scene.translation_z", -3.0),
+            ("scene.rotation_x", 0.0),
+            ("scene.rotation_y", 0.0),
+            ("scene.rotation_z", 0.0),
+            ("scene.rotation_w", 1.0),
+            ("scene.scale_x", 1.0),
+            ("scene.scale_y", 1.0),
+            ("scene.scale_z", 1.0),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.parse().unwrap(), SemanticValue::Number(v)))
+        .collect(),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let t_v2 = Instant::now();
+    let prepared = working.prepare_action(asset, 0, &move_req).unwrap().unwrap();
+    let v2_prepare_ms = t_v2.elapsed().as_secs_f64() * 1000.0;
+    let v2_delta_bytes = serde_json::to_vec(&prepared.delta).unwrap().len();
+    let v2_history_100_kib = (v2_delta_bytes as f64 * 100.0) / 1024.0;
+    let t_apply = Instant::now();
+    let next_working = working.transition(&prepared.delta, false).unwrap();
+    let v2_transition_ms = t_apply.elapsed().as_secs_f64() * 1000.0;
+    let reverted = next_working.transition(&prepared.delta, true).unwrap();
+    assert_eq!(reverted.encode(), encoded_pretty);
 
     println!(
-        "[baseline entities={entity_count}] pretty_json={:.2} MiB ({} B) | compact_json={:.2} MiB | project_static={:.2} ms | with_scalar_author_body={:.2} ms | spatial_delta_1step={:.2} MiB (exceeds_4MiB={}) | spatial_100steps={:.1} MiB",
+        "[baseline entities={entity_count}] pretty_json={:.2} MiB | project_static={:.2} ms | with_scalar_author_body={:.2} ms | v1_delta={:.2} MiB (100steps={:.1} MiB) | v2_sparse_delta={} B (100steps={:.1} KiB) | v2_prepare={:.2} ms | v2_transition={:.2} ms",
         encoded_pretty.len() as f64 / (1024.0 * 1024.0),
-        encoded_pretty.len(),
-        encoded_compact.len() as f64 / (1024.0 * 1024.0),
         proj_ms,
         scalar_ms,
-        spatial_delta_bytes as f64 / (1024.0 * 1024.0),
-        exceeds_4mib_single_delta,
-        history_100_mib,
+        v1_delta_bytes as f64 / (1024.0 * 1024.0),
+        v1_history_100_mib,
+        v2_delta_bytes,
+        v2_history_100_kib,
+        v2_prepare_ms,
+        v2_transition_ms,
     );
 }
 

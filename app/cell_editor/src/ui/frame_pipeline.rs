@@ -952,6 +952,13 @@ impl CellEditor {
                 // Busy/conflict feedback instead of silently disappearing.
                 let (_, result) = self.dispatch_author_actions();
                 if let Some(result) = result {
+                    if !matches!(
+                        result,
+                        ui_editor_frontend::inspector::UiInspectorDispatchResult::Pending
+                    ) {
+                        self.author_views
+                            .clear_submitted_inspector_number_preview();
+                    }
                     self.inspector_host
                         .ui
                         .finish_dispatch(action.source, result);
@@ -1092,6 +1099,10 @@ impl CellEditor {
                 // Expansion and local numeric edits can finish without a Project outcome.
                 // Present changed rows in this input batch, before the shell renders again.
                 self.sync_scene_inspector();
+                if self.scene_ui.submitted_transform().is_none() {
+                    self.editor_documents
+                        .preview_inspector_draft(self.scene_ui.draft_transform());
+                }
                 changed = true;
                 continue;
             }
@@ -1099,7 +1110,9 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if let Some((version, entity, active)) = self.scene_ui.entity_active_action(action) {
+            if let Some((version, entity, entities, active)) =
+                self.scene_ui.entity_active_batch_action(action)
+            {
                 let valid = self
                     .project_controller
                     .scene_snapshot()
@@ -1110,15 +1123,22 @@ impl CellEditor {
                             snapshot.project_revision,
                             snapshot.author_revision,
                         ) == version
-                            && snapshot.scene.entities.contains_key(&entity)
+                            && entities
+                                .iter()
+                                .all(|id| snapshot.scene.entities.contains_key(id))
                     })
                     && self.project_controller.scene_selected_entity() == Some(entity)
                     && self.project_controller.scene_edit_ready()
                     && self.project_controller.can_modify_project();
                 if valid {
+                    let label = if entities.len() > 1 {
+                        "批量设置实体启用状态"
+                    } else {
+                        "设置实体启用状态"
+                    };
                     let outcome = self.project_controller.scene_submit_edit(
-                        scene_editor::SceneEditRequest::SetEntityActive { entity, active },
-                        "设置实体启用状态",
+                        scene_editor::SceneEditRequest::SetEntitiesActive { entities, active },
+                        label,
                         false,
                     );
                     self.apply_project_outcome(outcome);

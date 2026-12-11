@@ -216,6 +216,10 @@ impl CellEditor {
             self.preview_error.is_some(),
         );
         self.sync_scene_inspector();
+        if self.scene_ui.submitted_transform().is_none() {
+            self.editor_documents
+                .preview_inspector_draft(self.scene_ui.draft_transform());
+        }
         if let Some((component, point)) = self.editor_documents.scene_curve_control_point() {
             self.scene_ui.select_curve_control_point(component, point);
         }
@@ -242,6 +246,11 @@ impl CellEditor {
             let (component, kind) = draft.inspector_preview();
             self.scene_ui
                 .sync_parametric_preview(&mut self.declarative, component, kind);
+        } else if let Some((component, kind)) =
+            self.editor_documents.active_scene_parameter_preview_target()
+        {
+            self.scene_ui
+                .sync_parametric_preview(&mut self.declarative, component, &kind);
         }
         self.refresh_author_ui();
         if opened_ui_logic {

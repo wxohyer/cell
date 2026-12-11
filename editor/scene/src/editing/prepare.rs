@@ -911,6 +911,56 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
                 BTreeMap::from([(semantic_name("scene.active"), SemanticValue::Bool(active))]),
             )
         }
+        SceneEditRequest::SetEntitiesActive { entities, active } => {
+            if entities.is_empty() || entities.len() > 8192 {
+                return Err(error(
+                    Code::InvalidRequest,
+                    "entities list must be nonempty and at most 8192",
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            let mut changed = Vec::new();
+            for entity in entities {
+                let stored = scene
+                    .entity(entity)
+                    .ok_or_else(|| error(Code::InvalidTarget, "missing Scene entity"))?;
+                if seen.insert(entity) && stored.active != active {
+                    changed.push(entity);
+                }
+            }
+            if changed.is_empty() {
+                return Ok(None);
+            }
+            if changed.len() == 1 {
+                (
+                    entity_ref(target.scene, changed[0]),
+                    "scene.entity_active_set",
+                    BTreeMap::from([(semantic_name("scene.active"), SemanticValue::Bool(active))]),
+                )
+            } else {
+                (
+                    scene_root_ref(target.scene),
+                    "scene.entities_active_set",
+                    BTreeMap::from([
+                        (
+                            semantic_name("scene.entities"),
+                            SemanticValue::List(
+                                changed
+                                    .into_iter()
+                                    .map(|id| {
+                                        SemanticValue::Reference(Box::new(entity_ref(
+                                            target.scene,
+                                            id,
+                                        )))
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                        (semantic_name("scene.active"), SemanticValue::Bool(active)),
+                    ]),
+                )
+            }
+        }
         SceneEditRequest::CreateEntity { parent, name } => (
             parent_reference(target.scene, &scene, parent)?,
             "scene.entity_create",
@@ -1041,6 +1091,51 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
                 entity_ref(target.scene, entity),
                 "scene.entity_reparent",
                 BTreeMap::from([
+                    (
+                        semantic_name("scene.parent"),
+                        parent.map_or(SemanticValue::Null, |parent| {
+                            SemanticValue::Reference(Box::new(entity_ref(target.scene, parent)))
+                        }),
+                    ),
+                    (semantic_name("scene.index"), semantic_index),
+                ]),
+            )
+        }
+        SceneEditRequest::ReparentEntities {
+            entities,
+            parent,
+            index,
+        } => {
+            let roots = crate::scene_selection_roots(&scene, &entities).map_err(adapter_error)?;
+            let parent = match parent {
+                Some(parent) => {
+                    require_entity(&scene, parent)?;
+                    Some(parent)
+                }
+                None => None,
+            };
+            let semantic_index = hierarchy_index(index)?;
+            let mut candidate = scene.clone();
+            crate::project_adapter::reparent_scene_entities(&mut candidate, &roots, parent, index)
+                .map_err(adapter_error)?;
+            if candidate == scene {
+                return Ok(None);
+            }
+            (
+                scene_root_ref(target.scene),
+                "scene.entities_reparent",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.entities"),
+                        SemanticValue::List(
+                            roots
+                                .into_iter()
+                                .map(|id| {
+                                    SemanticValue::Reference(Box::new(entity_ref(target.scene, id)))
+                                })
+                                .collect(),
+                        ),
+                    ),
                     (
                         semantic_name("scene.parent"),
                         parent.map_or(SemanticValue::Null, |parent| {

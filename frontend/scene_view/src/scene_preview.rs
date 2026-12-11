@@ -144,11 +144,12 @@ struct PreviewGpu {
     renderer: StaticSceneRenderer,
     effects_renderer: render::effects::EffectRenderer,
     gaussian_renderer: GaussianRenderer,
-    gaussian_source: Option<(cell_project::ProjectRevision, u64, Arc<GaussianCloud>)>,
+    gaussian_source: Option<(cell_project::ProjectRevision, u64, u64, Arc<GaussianCloud>)>,
     view: StaticSceneView,
     projection: SceneProjection,
     ready_projection: SceneProjection,
     prepared_residency: Option<u64>,
+    prepared_evaluation_revision: u64,
     evaluation_revision: u64,
     requested_gpu_key: Option<GpuPreparationKey>,
     pending_scene: Option<PendingGpuScene>,
@@ -834,6 +835,7 @@ impl ScenePreview {
                 projection: Default::default(),
                 ready_projection: Default::default(),
                 prepared_residency: None,
+                prepared_evaluation_revision: 0,
                 evaluation_revision: 0,
                 requested_gpu_key: None,
                 pending_scene: None,
@@ -958,6 +960,7 @@ impl ScenePreview {
                 gpu.accepted_source = snapshot.cloned();
                 gpu.accepted_effects = self.effects.freeze_frame();
                 gpu.prepared_residency = key.residency;
+                gpu.prepared_evaluation_revision = key.evaluation_revision;
                 gpu.requested_gpu_key = Some(key);
             } else {
                 let started = match snapshot {
@@ -1027,6 +1030,7 @@ impl ScenePreview {
                     gpu.ready_projection = accepted.projection;
                     gpu.prepared_demand = accepted.key.demand;
                     gpu.prepared_residency = accepted.key.residency;
+                    gpu.prepared_evaluation_revision = accepted.key.evaluation_revision;
                     gpu.accepted_source = accepted.source;
                     gpu.accepted_effects = accepted.effects;
                     self.hover_key = None;
@@ -1244,19 +1248,35 @@ impl ScenePreview {
             }
             Err(error) => return Err(error.to_string()),
         }
-        let gaussian_key = gpu
-            .accepted_source
+        let gaussian_key = gpu.accepted_source.as_ref().map(|source| {
+            (
+                source.project_revision,
+                source.author_revision,
+                gpu.prepared_evaluation_revision,
+            )
+        });
+        if gpu
+            .gaussian_source
             .as_ref()
-            .map(|source| (source.project_revision, source.author_revision));
-        if gpu.gaussian_source.as_ref().map(|value| (value.0, value.1)) != gaussian_key {
+            .map(|value| (value.0, value.1, value.2))
+            != gaussian_key
+        {
             gpu.gaussian_source = match gpu.accepted_source.as_ref() {
-                Some(source) => merged_gaussian_cloud(source, &gpu.ready_projection)?
-                    .map(|cloud| (source.project_revision, source.author_revision, cloud)),
+                Some(source) => merged_gaussian_cloud(source, &gpu.ready_projection)?.map(
+                    |cloud| {
+                        (
+                            source.project_revision,
+                            source.author_revision,
+                            gpu.prepared_evaluation_revision,
+                            cloud,
+                        )
+                    },
+                ),
                 None => None,
             };
             gpu.gaussian_renderer.cancel_streamed();
         }
-        let gaussian_prepared = if let Some((_, _, cloud)) = &gpu.gaussian_source {
+        let gaussian_prepared = if let Some((_, _, _, cloud)) = &gpu.gaussian_source {
             let eye =
                 std::array::from_fn(|axis| (camera_pose.eye[axis] - camera.origin[axis]) as f32);
             gpu.gaussian_renderer

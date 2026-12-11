@@ -610,6 +610,80 @@ impl LayoutPreview {
         *self = replacement;
         Ok(())
     }
+    /// 将单字段属性拖动预览原地应用到保留式预览，避免每帧重建整棵 UI 控件树。
+    pub fn apply_attribute_preview(
+        &mut self,
+        nodes: &[ui_editor::layout_document::UiLayoutNode],
+        attr_key: &str,
+        registry: &WidgetFactoryRegistry,
+        viewport: Vec2,
+    ) -> Result<(), LayoutError> {
+        let mut prepared = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let widget = *self
+                .widgets
+                .get(&node.id)
+                .ok_or_else(|| LayoutError::new("target", "property widget missing"))?;
+            let mut attributes = node.attributes.clone();
+            attributes.insert("id".into(), node.name.clone());
+            let element = eui::UiElement {
+                source_key: None,
+                tag: node.tag.clone(),
+                attributes,
+                text: node.text.clone(),
+                children: Vec::new(),
+            };
+            let style_fields = registry
+                .supported_style_fields(&node.tag)
+                .unwrap_or_default();
+            if style_fields.iter().any(|field| field == attr_key) {
+                let resolved = self
+                    .stylesheet
+                    .resolve_with_theme(&element, &self.scene.theme())
+                    .map_err(|error| LayoutError::new("style", error.to_string()))?;
+                let source = element
+                    .attributes
+                    .get(attr_key)
+                    .map(|raw| eui::declarative::StyleSource::parse(raw))
+                    .unwrap_or_else(|| resolved.source(attr_key));
+                prepared.push((widget, Some(source), None));
+            } else if node.tag == "Plot"
+                && matches!(attr_key, "x-min" | "x-max" | "y-min" | "y-max")
+            {
+                let configuration = eui_components::plot::PlotConfiguration::from_element(&element)
+                    .map_err(|error| LayoutError::new("Plot", error.to_string()))?;
+                prepared.push((widget, None, Some(configuration)));
+            } else {
+                return Err(LayoutError::new(
+                    "property",
+                    "registered presentation fallback required",
+                ));
+            }
+        }
+        for (widget, source, plot_config) in prepared {
+            if let Some(source) = source {
+                self.output
+                    .update_style_field(&mut self.scene, widget, attr_key, source)
+                    .map_err(|error| LayoutError::new("style", error.to_string()))?;
+            }
+            if let Some(configuration) = plot_config {
+                self.scene
+                    .with_widget_mut_preserving_structure(widget, |widget| {
+                        if let Some(plot) =
+                            widget.as_any_mut().downcast_mut::<eui_components::plot::Plot>()
+                        {
+                            let _ = plot.set_aspect(configuration.aspect);
+                            let _ = plot.set_initial_view(configuration.view);
+                            let _ = plot.set_navigation(configuration.pan, configuration.zoom);
+                        }
+                    });
+            }
+        }
+        self.geometry = None;
+        self.arrange(viewport)?;
+        Ok(())
+    }
+
     /// 将临时拖动应用到保留式预览，无需重建控件或图集。
     /// 结构修改（包括 Grid 单元和 Dock 区域配置）仍需重建。
     /// 每次尝试均使已有几何租约失效；批量更新失败时恢复原 Slot 和边界。

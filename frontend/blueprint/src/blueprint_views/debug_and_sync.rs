@@ -205,6 +205,11 @@ impl BlueprintViews {
                     view.cancel_organization_region(false);
                     view.state.borrow_mut().org.organization_layout = None;
                     view.state.borrow_mut().cancel_organization_properties();
+                    if view.state.borrow().inspector.inspector_number_preview.is_some() {
+                        let mut st = view.state.borrow_mut();
+                        st.inspector.inspector_number_preview = None;
+                        st.epoch = st.epoch.wrapping_add(1);
+                    }
                     view.cancel_pointer_intents(false);
                     view.interaction.gesture = None;
                     view.interaction.drag = None;
@@ -336,6 +341,7 @@ impl BlueprintViews {
         if document.is_none() || selected != s.selection.selected {
             s.pending.field_view_generation = s.pending.field_view_generation.wrapping_add(1);
             s.pending.pending_field = None;
+            s.inspector.inspector_number_preview = None;
             s.cancel_unsubmitted_move();
             s.pending.field_select = None;
             s.inspector.inspector_title_widget = None;
@@ -411,6 +417,7 @@ impl BlueprintViews {
         if s.selection.selected_nodes != nodes || s.selection.selected != primary {
             s.pending.field_view_generation = s.pending.field_view_generation.wrapping_add(1);
             s.pending.pending_field = None;
+            s.inspector.inspector_number_preview = None;
             s.selection.selected_wire = None;
             s.selection.selected_nodes = nodes;
             s.selection.selected = primary;

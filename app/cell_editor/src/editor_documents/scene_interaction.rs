@@ -280,6 +280,16 @@ impl EditorDocuments {
             preview.interaction.set_shift_down(shift);
         }
     }
+    pub fn set_scene_ctrl_down(&mut self, ctrl: bool) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
+        {
+            preview.interaction.set_ctrl_down(ctrl);
+        }
+    }
     pub fn toggle_scene_curve_edit_mode(&mut self) -> bool {
         self.active
             .as_ref()
@@ -958,8 +968,59 @@ impl EditorDocuments {
             && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
         {
             preview.interaction.cancel();
+            preview.stop_camera_view();
+            preview.orbit.cancel_pan_inertia();
             preview.fit_requested = true;
+            self.scene_camera_inertia_active = false;
         }
+    }
+
+    pub fn frame_scene_entities(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        entities: &[SceneEntityId],
+    ) -> Result<bool, String> {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return Ok(false);
+        };
+        if record.spatial_logic_active() {
+            return Ok(false);
+        }
+        let Some(SceneDocumentView {
+            preview,
+            snapshot,
+            ids,
+            ..
+        }) = record.surface.scene_mut()
+        else {
+            return Ok(false);
+        };
+        if preview.interaction.has_active_gesture() {
+            return Ok(false);
+        }
+        preview.stop_camera_view();
+        preview.orbit.cancel_pan_inertia();
+        self.scene_camera_inertia_active = false;
+        if entities.is_empty() {
+            preview.fit_requested = true;
+            sync_navigation(ui, ids.navigation, &preview.orbit);
+            return Ok(true);
+        }
+        let Some(snapshot) = snapshot.as_deref() else {
+            return Ok(false);
+        };
+        let size = ui
+            .runtime()
+            .scene()
+            .with_widget(ids.viewport, |w| w.bounds().size())
+            .unwrap_or(Vec2::splat(1.));
+        frame_scene_selection(&mut preview.orbit, snapshot, size, entities)?;
+        sync_navigation(ui, ids.navigation, &preview.orbit);
+        Ok(true)
     }
     /// Effect forms retain the original author baseline while open/edited. Keep ordinary
     /// autosave from advancing that baseline mid-interaction; recovery still runs normally.

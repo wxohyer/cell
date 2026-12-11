@@ -157,6 +157,10 @@ impl UiWidgetInspector {
         });
         self.prune_empty_submitted();
         self.take_draft_lease(&key);
+        if key.variant == "number-v1" {
+            views.clear_inspector_number_preview();
+            views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+        }
         let value = pending.unwrap_or_else(|| {
             if spec.mixed {
                 String::new()
@@ -404,7 +408,7 @@ impl UiWidgetInspector {
         let numeric_confirmation;
         let action = if key.variant == "number-v1" {
             match (action.kind, &action.value) {
-                (UiActionKind::EditStarted | UiActionKind::ValueChanged, _) => {
+                (UiActionKind::EditStarted, _) => {
                     if let Some(submission) = self.row_submitted_mut(&key) {
                         submission.rejected = None;
                     }
@@ -413,8 +417,26 @@ impl UiWidgetInspector {
                     self.ensure_draft_lease(&key, || frozen);
                     return true;
                 }
+                (
+                    UiActionKind::ValueChanged
+                    | UiActionKind::Incremented
+                    | UiActionKind::Decremented,
+                    UiActionValue::Number(value),
+                ) => {
+                    if let Some(submission) = self.row_submitted_mut(&key) {
+                        submission.rejected = None;
+                    }
+                    set_input_error(ui, action.source, None);
+                    let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                    self.ensure_draft_lease(&key, || frozen.clone());
+                    views.preview_inspector_number_field(&frozen, &spec.key, *value);
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                    return true;
+                }
                 (UiActionKind::EditCancelled, _) => {
                     self.take_draft_lease(&key);
+                    views.clear_inspector_number_preview();
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                     return true;
                 }
                 (UiActionKind::EditConfirmed, UiActionValue::Number(value)) => {
@@ -557,9 +579,17 @@ impl UiWidgetInspector {
             {
                 self.take_draft_lease(&key);
                 self.remove_row_submitted(&key);
+                if key.variant == "number-v1" {
+                    views.clear_inspector_number_preview();
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                }
                 return true;
             }
             if self.submitted_count() >= MAX_SUBMISSION_FIELDS && self.row_submitted(&key).is_none() {
+                if key.variant == "number-v1" {
+                    views.clear_inspector_number_preview();
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                }
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     set_input_error(ui, id, Some("待处理字段数量超过预算；此字段尚未接受"));
                     ui.runtime_mut().scene_mut().request_focus(id);
@@ -588,6 +618,10 @@ impl UiWidgetInspector {
                 }
             }
             result @ (Ok(false) | Err(_)) if action.kind == UiActionKind::Submitted => {
+                if key.variant == "number-v1" {
+                    views.clear_inspector_number_preview();
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                }
                 let error = if snapshot.busy {
                     "项目正在处理前一笔修改；此字段尚未接受，请稍后重新确认".to_owned()
                 } else if !snapshot.editable {

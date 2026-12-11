@@ -201,6 +201,10 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         active: bool,
     },
+    SetEntitiesActive {
+        entities: Vec<SceneEntityId>,
+        active: bool,
+    },
     CreateEntity {
         parent: Option<SceneEntityId>,
         name: String,
@@ -229,6 +233,13 @@ pub enum SceneEditRequest {
     /// Index is measured after removing the entity; the existing domain clamps it to the end.
     ReparentEntity {
         entity: SceneEntityId,
+        parent: Option<SceneEntityId>,
+        index: usize,
+    },
+    /// Atomically move multiple outermost selected subtrees to a parent or root in one transaction.
+    /// `index` is the pre-removal insertion slot in the destination sibling list.
+    ReparentEntities {
+        entities: Vec<SceneEntityId>,
         parent: Option<SceneEntityId>,
         index: usize,
     },

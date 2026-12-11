@@ -373,9 +373,10 @@ impl Widget for View {
                                     continue;
                                 }
                                 let display: String = label.chars().take(48).collect();
+                                let node_size = self.node_size(node);
                                 let label_origin =
-                                    rect.min + Vec2::new(10., node.size.y - 20.) * scale;
-                                let label_width = (node.size.x - 20.).max(0.) * scale;
+                                    rect.min + Vec2::new(10., node_size.y - 20.) * scale;
+                                let label_width = (node_size.x - 20.).max(0.) * scale;
                                 r.push_clip(Rect::from_min_max(
                                     label_origin,
                                     label_origin + Vec2::new(label_width, 16. * scale),
@@ -1424,7 +1425,12 @@ impl Widget for View {
                         && contains(self.node_rect(node, origin, scale), pointer.position)
                 })
                 .filter(|node| {
-                    BlueprintPaint::flow_add_pin_rect(node, self.node_position(node), origin, scale)
+                    let painted = {
+                        let state = self.state.borrow();
+                        self.previewed_node(node, &state)
+                    };
+                    let drawn = painted.as_ref().unwrap_or(node);
+                    BlueprintPaint::flow_add_pin_rect(drawn, self.node_position(node), origin, scale)
                         .is_some_and(|rect| contains(rect, pointer.position))
                 })
             {
@@ -1469,7 +1475,12 @@ impl Widget for View {
                     {
                         return Some((node.id, self.node_rect(node, origin, scale)));
                     }
-                    BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                    let painted = {
+                        let state = self.state.borrow();
+                        self.previewed_node(node, &state)
+                    };
+                    let drawn = painted.as_ref().unwrap_or(node);
+                    BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
                         .filter(|rect| contains(*rect, pointer.position))
                         .map(|rect| (node.id, rect))
                 })

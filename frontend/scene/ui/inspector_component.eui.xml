@@ -27,9 +27,9 @@
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="线性 RGB"/>
                   <HBox spacing="4" padding="0">
-                    <InputNumber id="scene-param-color-r" class="inspector-number ce-scene-axis-number" value="1" step="0.05" format="#.###" prefix="R" slot-grow="1"/>
-                    <InputNumber id="scene-param-color-g" class="inspector-number ce-scene-axis-number" value="1" step="0.05" format="#.###" prefix="G" slot-grow="1"/>
-                    <InputNumber id="scene-param-color-b" class="inspector-number ce-scene-axis-number" value="1" step="0.05" format="#.###" prefix="B" slot-grow="1"/>
+                    <InputNumber id="scene-param-color-r" class="inspector-number ce-scene-axis-number" value="1" step="0.05" format="#.###" prefix="R" slot-grow="1" drag-to-adjust="true"/>
+                    <InputNumber id="scene-param-color-g" class="inspector-number ce-scene-axis-number" value="1" step="0.05" format="#.###" prefix="G" slot-grow="1" drag-to-adjust="true"/>
+                    <InputNumber id="scene-param-color-b" class="inspector-number ce-scene-axis-number" value="1" step="0.05" format="#.###" prefix="B" slot-grow="1" drag-to-adjust="true"/>
                   </HBox>
                 </InspectorRow>
               </VBox>
@@ -37,7 +37,7 @@
             <Visibility id="scene-param-power-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-param-power-label" class="inspector-label" text="强度"/>
-                <InputNumber id="scene-param-power" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##"/>
+                <InputNumber id="scene-param-power" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-param-range-row" state="collapsed" slot-cross-align="stretch">
@@ -48,7 +48,7 @@
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="范围"/>
-                  <InputNumber id="scene-param-range" class="inspector-number ce-scene-field-number" value="10" step="0.5" format="#.##" suffix="m"/>
+                  <InputNumber id="scene-param-range" class="inspector-number ce-scene-field-number" value="10" step="0.5" format="#.##" suffix="m" drag-to-adjust="true"/>
                 </InspectorRow>
               </VBox>
             </Visibility>
@@ -56,11 +56,11 @@
               <VBox padding="0" spacing="0">
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="内锥全角"/>
-                  <InputNumber id="scene-param-inner-cone" class="inspector-number ce-scene-field-number" value="30" step="1" format="#.##" suffix="°"/>
+                  <InputNumber id="scene-param-inner-cone" class="inspector-number ce-scene-field-number" value="30" step="1" format="#.##" suffix="°" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="外锥全角"/>
-                  <InputNumber id="scene-param-outer-cone" class="inspector-number ce-scene-field-number" value="45" step="1" format="#.##" suffix="°"/>
+                  <InputNumber id="scene-param-outer-cone" class="inspector-number ce-scene-field-number" value="45" step="1" format="#.##" suffix="°" drag-to-adjust="true"/>
                 </InspectorRow>
               </VBox>
             </Visibility>
@@ -68,11 +68,11 @@
               <VBox padding="0" spacing="0">
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="矩形宽度"/>
-                  <InputNumber id="scene-param-width" class="inspector-number ce-scene-field-number" value="2" step="0.1" format="#.##" suffix="m"/>
+                  <InputNumber id="scene-param-width" class="inspector-number ce-scene-field-number" value="2" step="0.1" format="#.##" suffix="m" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="矩形高度"/>
-                  <InputNumber id="scene-param-height" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.##" suffix="m"/>
+                  <InputNumber id="scene-param-height" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.##" suffix="m" drag-to-adjust="true"/>
                 </InspectorRow>
                 <Label class="inspector-note ce-scene-inspector-note" text="单面发光 · 本地 -Z"/>
               </VBox>
@@ -89,22 +89,22 @@
                 <Visibility id="scene-param-fov-row" state="visible" slot-cross-align="stretch">
                   <InspectorRow>
                     <Label class="inspector-label" text="垂直视场角"/>
-                    <InputNumber id="scene-param-fov" class="inspector-number ce-scene-field-number" value="60" step="1" format="#.##" suffix="°"/>
+                    <InputNumber id="scene-param-fov" class="inspector-number ce-scene-field-number" value="60" step="1" format="#.##" suffix="°" drag-to-adjust="true"/>
                   </InspectorRow>
                 </Visibility>
                 <Visibility id="scene-param-ortho-row" state="collapsed" slot-cross-align="stretch">
                   <InspectorRow>
                     <Label class="inspector-label" text="正交高度"/>
-                    <InputNumber id="scene-param-ortho-height" class="inspector-number ce-scene-field-number" value="10" step="0.5" format="#.##" suffix="m"/>
+                    <InputNumber id="scene-param-ortho-height" class="inspector-number ce-scene-field-number" value="10" step="0.5" format="#.##" suffix="m" drag-to-adjust="true"/>
                   </InspectorRow>
                 </Visibility>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="近裁剪"/>
-                  <InputNumber id="scene-param-near" class="inspector-number ce-scene-field-number" value="0.1" step="0.1" format="#.##" suffix="m"/>
+                  <InputNumber id="scene-param-near" class="inspector-number ce-scene-field-number" value="0.1" step="0.1" format="#.##" suffix="m" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="远裁剪"/>
-                  <InputNumber id="scene-param-far" class="inspector-number ce-scene-field-number" value="1000" step="1" format="#.##" suffix="m"/>
+                  <InputNumber id="scene-param-far" class="inspector-number ce-scene-field-number" value="1000" step="1" format="#.##" suffix="m" drag-to-adjust="true"/>
                 </InspectorRow>
                 <HBox padding="12 3" spacing="0">
                   <Button id="scene-param-view-camera" text="从此相机查看"/>
@@ -199,109 +199,109 @@
             <Visibility id="scene-controller-focus-distance-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="焦点距离"/>
-                <InputNumber id="scene-controller-focus-distance" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-controller-focus-distance" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-min-distance-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="最小距离"/>
-                <InputNumber id="scene-controller-min-distance" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-controller-min-distance" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-max-distance-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="最大距离"/>
-                <InputNumber id="scene-controller-max-distance" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-controller-max-distance" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-rotation-sensitivity-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="旋转灵敏度"/>
-                <InputNumber id="scene-controller-rotation-sensitivity" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°/px"/>
+                <InputNumber id="scene-controller-rotation-sensitivity" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°/px" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-pan-multiplier-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="平移倍率"/>
-                <InputNumber id="scene-controller-pan-multiplier" class="inspector-number ce-scene-field-number" step="0.1" format="#.###"/>
+                <InputNumber id="scene-controller-pan-multiplier" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-zoom-multiplier-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="缩放倍率"/>
-                <InputNumber id="scene-controller-zoom-multiplier" class="inspector-number ce-scene-field-number" step="0.1" format="#.###"/>
+                <InputNumber id="scene-controller-zoom-multiplier" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-min-pitch-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="最小俯仰角"/>
-                <InputNumber id="scene-controller-min-pitch" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°"/>
+                <InputNumber id="scene-controller-min-pitch" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-max-pitch-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="最大俯仰角"/>
-                <InputNumber id="scene-controller-max-pitch" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°"/>
+                <InputNumber id="scene-controller-max-pitch" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-inertia-decay-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="惯性衰减"/>
-                <InputNumber id="scene-controller-inertia-decay" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="1/s"/>
+                <InputNumber id="scene-controller-inertia-decay" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="1/s" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-min-ortho-height-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="最小正交高度"/>
-                <InputNumber id="scene-controller-min-ortho-height" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-controller-min-ortho-height" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-max-ortho-height-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="最大正交高度"/>
-                <InputNumber id="scene-controller-max-ortho-height" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-controller-max-ortho-height" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-movement-speed-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="移动速度"/>
-                <InputNumber id="scene-controller-movement-speed" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m/s"/>
+                <InputNumber id="scene-controller-movement-speed" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="m/s" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-boost-multiplier-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="加速倍率"/>
-                <InputNumber id="scene-controller-boost-multiplier" class="inspector-number ce-scene-field-number" step="0.1" format="#.###"/>
+                <InputNumber id="scene-controller-boost-multiplier" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-world-up-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="世界上方 X"/>
-                <InputNumber id="scene-controller-world-up-x" class="inspector-number ce-scene-field-number" step="0.1" format="#.###"/>
+                <InputNumber id="scene-controller-world-up-x" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-world-up-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="世界上方 Y"/>
-                <InputNumber id="scene-controller-world-up-y" class="inspector-number ce-scene-field-number" step="0.1" format="#.###"/>
+                <InputNumber id="scene-controller-world-up-y" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-world-up-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="世界上方 Z"/>
-                <InputNumber id="scene-controller-world-up-z" class="inspector-number ce-scene-field-number" step="0.1" format="#.###"/>
+                <InputNumber id="scene-controller-world-up-z" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-look-sensitivity-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="观察灵敏度"/>
-                <InputNumber id="scene-controller-look-sensitivity" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°/px"/>
+                <InputNumber id="scene-controller-look-sensitivity" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="°/px" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-smoothing-seconds-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label class="inspector-label" text="平滑时间"/>
-                <InputNumber id="scene-controller-smoothing-seconds" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="s"/>
+                <InputNumber id="scene-controller-smoothing-seconds" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" suffix="s" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-controller-inertia-row" state="collapsed" slot-cross-align="stretch">
@@ -338,97 +338,97 @@
             <Visibility id="scene-geometry-length-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-length-label" class="inspector-label" text="长度 X"/>
-                <InputNumber id="scene-geometry-length" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-length" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-width-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-width-label" class="inspector-label" text="宽度 Z"/>
-                <InputNumber id="scene-geometry-width" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-width" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-height-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-height-label" class="inspector-label" text="高度 Y"/>
-                <InputNumber id="scene-geometry-height" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-height" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-radius-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-radius-label" class="inspector-label" text="半径"/>
-                <InputNumber id="scene-geometry-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-top-radius-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-top-radius-label" class="inspector-label" text="顶半径"/>
-                <InputNumber id="scene-geometry-top-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-top-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-major-radius-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-major-radius-label" class="inspector-label" text="主半径 R"/>
-                <InputNumber id="scene-geometry-major-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-major-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-minor-radius-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-minor-radius-label" class="inspector-label" text="管半径 r"/>
-                <InputNumber id="scene-geometry-minor-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-minor-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-radial-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-radial-segments-label" class="inspector-label" text="圆周段数"/>
-                <InputNumber id="scene-geometry-radial-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-radial-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-height-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-height-segments-label" class="inspector-label" text="高度段数"/>
-                <InputNumber id="scene-geometry-height-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-height-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-longitude-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-longitude-segments-label" class="inspector-label" text="经向段数"/>
-                <InputNumber id="scene-geometry-longitude-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-longitude-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-latitude-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-latitude-segments-label" class="inspector-label" text="纬向段数"/>
-                <InputNumber id="scene-geometry-latitude-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-latitude-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-major-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-major-segments-label" class="inspector-label" text="主段数"/>
-                <InputNumber id="scene-geometry-major-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-major-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-minor-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-minor-segments-label" class="inspector-label" text="管段数"/>
-                <InputNumber id="scene-geometry-minor-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-minor-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-x-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-x-segments-label" class="inspector-label" text="X 格子数"/>
-                <InputNumber id="scene-geometry-x-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-x-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-z-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-z-segments-label" class="inspector-label" text="Z 格子数"/>
-                <InputNumber id="scene-geometry-z-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-z-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-samples-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-samples-label" class="inspector-label" text="预览分辨率 U"/>
-                <InputNumber id="scene-geometry-samples" class="inspector-number ce-scene-field-number" value="12" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-samples" class="inspector-number ce-scene-field-number" value="12" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-normal-row" state="collapsed" slot-cross-align="stretch">
@@ -464,7 +464,7 @@
             <Visibility id="scene-geometry-line-width-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-line-width-label" class="inspector-label" text="线宽"/>
-                <InputNumber id="scene-geometry-line-width" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="px"/>
+                <InputNumber id="scene-geometry-line-width" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="px" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-line-color-row" state="collapsed" slot-cross-align="stretch">
@@ -476,13 +476,13 @@
             <Visibility id="scene-geometry-tube-radius-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-tube-radius-label" class="inspector-label" text="管状半径"/>
-                <InputNumber id="scene-geometry-tube-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-tube-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-tube-segments-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-tube-segments-label" class="inspector-label" text="截面段数"/>
-                <InputNumber id="scene-geometry-tube-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-tube-segments" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-tube-cap-row" state="collapsed" slot-cross-align="stretch">
@@ -517,7 +517,7 @@
             <Visibility id="scene-geometry-degree-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-degree-label" class="inspector-label" text="阶数 Order U"/>
-                <InputNumber id="scene-geometry-degree" class="inspector-number ce-scene-field-number" value="4" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-degree" class="inspector-number ce-scene-field-number" value="4" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-use-path-row" state="collapsed" slot-cross-align="stretch">
@@ -529,13 +529,13 @@
             <Visibility id="scene-geometry-path-duration-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-path-duration-label" class="inspector-label" text="路径帧数 Frames"/>
-                <InputNumber id="scene-geometry-path-duration" class="inspector-number ce-scene-field-number" value="100" step="1" format="#" drag-snap-to-step="true"/>
+                <InputNumber id="scene-geometry-path-duration" class="inspector-number ce-scene-field-number" value="100" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-eval-time-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-eval-time-label" class="inspector-label" text="评估时间 Eval"/>
-                <InputNumber id="scene-geometry-eval-time" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##"/>
+                <InputNumber id="scene-geometry-eval-time" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-row" state="collapsed" slot-cross-align="stretch">
@@ -547,31 +547,31 @@
             <Visibility id="scene-geometry-point-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-x-label" class="inspector-label" text="位置 X"/>
-                <InputNumber id="scene-geometry-point-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-point-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-y-label" class="inspector-label" text="位置 Y"/>
-                <InputNumber id="scene-geometry-point-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-point-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-z-label" class="inspector-label" text="位置 Z"/>
-                <InputNumber id="scene-geometry-point-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-point-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-tilt-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-tilt-label" class="inspector-label" text="倾斜 Tilt"/>
-                <InputNumber id="scene-geometry-tilt" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##" suffix="°"/>
+                <InputNumber id="scene-geometry-tilt" class="inspector-number ce-scene-field-number" value="0" step="1" format="#.##" suffix="°" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-radius-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-point-radius-label" class="inspector-label" text="半径 Radius"/>
-                <InputNumber id="scene-geometry-point-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+                <InputNumber id="scene-geometry-point-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-handle-left-type-row" state="collapsed" slot-cross-align="stretch">
@@ -599,55 +599,55 @@
             <Visibility id="scene-geometry-left-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-left-x-label" class="inspector-label" text="左手柄 X"/>
-                <InputNumber id="scene-geometry-left-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-left-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-left-y-label" class="inspector-label" text="左手柄 Y"/>
-                <InputNumber id="scene-geometry-left-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-left-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-left-z-label" class="inspector-label" text="左手柄 Z"/>
-                <InputNumber id="scene-geometry-left-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-left-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-x-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-right-x-label" class="inspector-label" text="右手柄 X"/>
-                <InputNumber id="scene-geometry-right-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-right-x" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-y-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-right-y-label" class="inspector-label" text="右手柄 Y"/>
-                <InputNumber id="scene-geometry-right-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-right-y" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-z-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-right-z-label" class="inspector-label" text="右手柄 Z"/>
-                <InputNumber id="scene-geometry-right-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m"/>
+                <InputNumber id="scene-geometry-right-z" class="inspector-number ce-scene-field-number" value="0" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-weight-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-weight-label" class="inspector-label" text="权重 W"/>
-                <InputNumber id="scene-geometry-weight" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+                <InputNumber id="scene-geometry-weight" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-uv-u-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-uv-u-label" class="inspector-label" text="UV 平铺 U"/>
-                <InputNumber id="scene-geometry-uv-u" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+                <InputNumber id="scene-geometry-uv-u" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-uv-v-row" state="collapsed" slot-cross-align="stretch">
               <InspectorRow>
                 <Label id="scene-geometry-uv-v-label" class="inspector-label" text="UV 平铺 V"/>
-                <InputNumber id="scene-geometry-uv-v" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+                <InputNumber id="scene-geometry-uv-v" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
               </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-cast-shadows-row" state="collapsed" slot-cross-align="stretch">
@@ -709,11 +709,11 @@
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="音量（0–1）"/>
-                  <InputNumber id="scene-audio-volume" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+                  <InputNumber id="scene-audio-volume" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="音高倍率"/>
-                  <InputNumber id="scene-audio-pitch" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###"/>
+                  <InputNumber id="scene-audio-pitch" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="空间模式"/>
@@ -726,11 +726,11 @@
                   <VBox spacing="0" padding="0">
                     <InspectorRow slot-cross-align="stretch">
                       <Label class="inspector-label" text="内半径"/>
-                      <InputNumber id="scene-audio-inner-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                      <InputNumber id="scene-audio-inner-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
                     </InspectorRow>
                     <InspectorRow slot-cross-align="stretch">
                       <Label class="inspector-label" text="外半径"/>
-                      <InputNumber id="scene-audio-outer-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m"/>
+                      <InputNumber id="scene-audio-outer-radius" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="m" drag-to-adjust="true"/>
                     </InspectorRow>
                     <InspectorRow slot-cross-align="stretch">
                       <Label class="inspector-label" text="距离衰减"/>
@@ -752,7 +752,7 @@
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="最大并发数"/>
-                  <InputNumber id="scene-audio-max-voices" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true"/>
+                  <InputNumber id="scene-audio-max-voices" class="inspector-number ce-scene-field-number" value="1" step="1" format="#" drag-snap-to-step="true" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="超限规则"/>
@@ -763,11 +763,11 @@
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="淡入时间"/>
-                  <InputNumber id="scene-audio-fade-in" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="s"/>
+                  <InputNumber id="scene-audio-fade-in" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="s" drag-to-adjust="true"/>
                 </InspectorRow>
                 <InspectorRow slot-cross-align="stretch">
                   <Label class="inspector-label" text="淡出时间"/>
-                  <InputNumber id="scene-audio-fade-out" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="s"/>
+                  <InputNumber id="scene-audio-fade-out" class="inspector-number ce-scene-field-number" value="1" step="0.1" format="#.###" suffix="s" drag-to-adjust="true"/>
                 </InspectorRow>
               </VBox>
             </Visibility>

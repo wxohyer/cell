@@ -54,6 +54,80 @@ impl BlueprintViews {
         s.pending.field_draft_generation = s.pending.field_draft_generation.wrapping_add(1);
     }
 
+    /// Inspector InputNumber 拖动期间更新暂态画布预览；不写作者文档、不入队列。
+    pub(crate) fn set_inspector_number_preview(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+        value: f64,
+    ) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let mut s = self.state.borrow_mut();
+        if s.author.context != Some(context)
+            || s.author.author_context != Some(context)
+            || s.selection.selected != Some(node)
+            || s.selection.selected_nodes.as_slice() != [node]
+            || s.read_only
+            || s.busy
+        {
+            return false;
+        }
+        let Some(author) = s.author.document.as_ref().and_then(|d| d.node(node)) else {
+            return false;
+        };
+        let text = value.to_string();
+        let valid = match s
+            .inspector
+            .inspector_metadata
+            .as_ref()
+            .filter(|m| m.context == context)
+            .map(|m| m.declaration_context())
+        {
+            Some(declarations) => blueprint_editor::inspector_schema::parse_field_with_context(
+                author,
+                field,
+                &text,
+                &declarations,
+            )
+            .is_ok(),
+            None => parse_field(author, field, &text).is_ok(),
+        };
+        if !valid {
+            return false;
+        }
+        let next = InspectorNumberPreview {
+            context,
+            node,
+            field,
+            value,
+            text,
+        };
+        if s.inspector.inspector_number_preview.as_ref() != Some(&next) {
+            s.inspector.inspector_number_preview = Some(next);
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        true
+    }
+
+    /// 清除 Inspector InputNumber 拖动暂态预览并触发画布重绘。
+    pub(crate) fn clear_inspector_number_preview(
+        &self,
+        node: Option<NodeId>,
+        field: Option<Field>,
+    ) {
+        let mut s = self.state.borrow_mut();
+        let matches = s.inspector.inspector_number_preview.as_ref().is_some_and(|p| {
+            node.is_none_or(|id| p.node == id) && field.is_none_or(|f| p.field == f)
+        });
+        if matches {
+            s.inspector.inspector_number_preview = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+
     /// 分派后将控制器已生成的请求 ID 关联到原字段提交。
     pub fn bind_field_submission(
         &self,
@@ -448,6 +522,14 @@ impl BlueprintViews {
                 value,
                 kind,
             );
+        }
+        if s.inspector
+            .inspector_number_preview
+            .as_ref()
+            .is_some_and(|p| p.node == node && p.field == field)
+        {
+            s.inspector.inspector_number_preview = None;
+            s.epoch = s.epoch.wrapping_add(1);
         }
         Ok(true)
     }

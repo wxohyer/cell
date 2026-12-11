@@ -163,6 +163,7 @@ pub struct ParticleInspector {
     vol_color_index: usize,
     baseline: Option<Baseline>,
     draft: Option<EffectAsset>,
+    pre_edit_draft: Option<EffectAsset>,
     history: Option<ParticleDraftHistory>,
     writable: bool,
     pending: bool,
@@ -617,6 +618,7 @@ impl ParticleInspector {
                 vol_color_index: 0,
                 baseline: None,
                 draft: None,
+                pre_edit_draft: None,
                 history: None,
                 writable: false,
                 pending: false,
@@ -679,6 +681,23 @@ impl ParticleInspector {
         if !self.is_writable() {
             return false;
         }
+        match action {
+            ParticleCurveAction::BeginNumericEdit => {
+                self.pre_edit_draft = self.draft.clone();
+                return false;
+            }
+            ParticleCurveAction::CommitNumericEdit => {
+                self.commit_edit_history();
+                self.refresh(ui);
+                return false;
+            }
+            ParticleCurveAction::CancelNumericEdit => {
+                let reverted = self.cancel_active_numeric_edit();
+                self.refresh(ui);
+                return reverted;
+            }
+            _ => {}
+        }
         let ParticleSelection::Emitter(ei) = self.selected else {
             return false;
         };
@@ -689,7 +708,11 @@ impl ParticleInspector {
             return false;
         };
         let mut mutated = false;
+        let mut numeric_commit: Option<bool> = None;
         match action {
+            ParticleCurveAction::BeginNumericEdit
+            | ParticleCurveAction::CommitNumericEdit
+            | ParticleCurveAction::CancelNumericEdit => unreachable!(),
             ParticleCurveAction::SelectSizeKey(idx) => {
                 if idx < e.size_over_life.len() {
                     self.size_key_index = idx;
@@ -714,7 +737,8 @@ impl ParticleInspector {
                     Err(msg) => self.message = Some(msg),
                 }
             }
-            ParticleCurveAction::SetSizeKeyU(u) => {
+            ParticleCurveAction::SetSizeKeyU(u, commit) => {
+                numeric_commit = Some(commit);
                 if self.size_key_index > 0 && self.size_key_index + 1 < e.size_over_life.len() {
                     match ops::move_size_keyframe_u(e, self.size_key_index, u) {
                         Ok(()) => mutated = true,
@@ -722,7 +746,8 @@ impl ParticleInspector {
                     }
                 }
             }
-            ParticleCurveAction::SetSizeKeyVal(val) => {
+            ParticleCurveAction::SetSizeKeyVal(val, commit) => {
+                numeric_commit = Some(commit);
                 if (0.0..=10.0).contains(&val)
                     && let Some(k) = e.size_over_life.get_mut(self.size_key_index)
                 {
@@ -754,7 +779,8 @@ impl ParticleInspector {
                     Err(msg) => self.message = Some(msg),
                 }
             }
-            ParticleCurveAction::SetColorKeyU(u) => {
+            ParticleCurveAction::SetColorKeyU(u, commit) => {
+                numeric_commit = Some(commit);
                 if self.color_key_index > 0 && self.color_key_index + 1 < e.color_over_life.len() {
                     match ops::move_color_keyframe_u(e, self.color_key_index, u) {
                         Ok(()) => mutated = true,
@@ -762,7 +788,8 @@ impl ParticleInspector {
                     }
                 }
             }
-            ParticleCurveAction::SetColorChannel(ch, val) => {
+            ParticleCurveAction::SetColorChannel(ch, val, commit) => {
+                numeric_commit = Some(commit);
                 if ch < 4
                     && (0.0..=1.0).contains(&val)
                     && let Some(k) = e.color_over_life.get_mut(self.color_key_index)
@@ -772,7 +799,14 @@ impl ParticleInspector {
                 }
             }
         }
-        if mutated {
+        if let Some(commit) = numeric_commit {
+            if mutated {
+                self.mark_dirty_preview_only();
+            }
+            if commit {
+                self.commit_edit_history();
+            }
+        } else if mutated {
             self.mark_dirty();
         }
         self.refresh(ui);
@@ -985,6 +1019,7 @@ impl ParticleInspector {
         self.preview_authorized = false;
         self.baseline = None;
         self.draft = None;
+        self.pre_edit_draft = None;
         self.history = None;
         self.dirty = false;
         self.submitted = false;
@@ -1028,6 +1063,7 @@ impl ParticleInspector {
 
     fn retire_inputs(&mut self, ui: &mut DeclarativeUi) {
         self.editing = None;
+        self.pre_edit_draft = None;
         for (_, id) in &self.numbers {
             ui.runtime_mut()
                 .scene_mut()
@@ -1206,7 +1242,17 @@ impl ParticleInspector {
             }
         }
         if action.kind == UiActionKind::EditCancelled && !self.submitted {
-            self.cancel_draft(ui);
+            if num_pos.is_some() {
+                if self
+                    .editing
+                    .is_some_and(|(id, _, _)| id == action.source)
+                {
+                    self.editing = None;
+                    self.cancel_active_numeric_edit();
+                }
+            } else {
+                self.cancel_draft(ui);
+            }
             self.refresh(ui);
             return Some(EffectAuthorDecision::Updated);
         }
@@ -1359,6 +1405,7 @@ impl ParticleInspector {
         let key = (action.source, baseline.version, baseline.lease);
         if action.kind == UiActionKind::EditStarted {
             self.editing = Some(key);
+            self.pre_edit_draft = self.draft.clone();
             return Some(EffectAuthorDecision::Updated);
         }
         if matches!(
@@ -1367,28 +1414,33 @@ impl ParticleInspector {
                 | UiActionKind::Incremented
                 | UiActionKind::Decremented
                 | UiActionKind::EditConfirmed
-        ) && let UiActionValue::Number(value) = action.value
-        {
+        ) {
             if self.editing != Some(key) {
                 return Some(EffectAuthorDecision::Updated);
             }
-            if action.kind == UiActionKind::EditConfirmed {
+            let commit = action.kind == UiActionKind::EditConfirmed;
+            if commit {
                 self.editing = None;
             }
-            let spec = &self.numbers[pos].0;
-            if !value.is_finite()
-                || value < spec.min
-                || value > spec.max
-                || (spec.integer && value.fract() != 0.)
-            {
-                self.message = Some("请输入范围内的有限数值".into());
-            } else {
-                let field = spec.field;
-                match self.write_number(field, value) {
-                    Ok(true) => self.mark_dirty(),
-                    Ok(false) => {}
-                    Err(msg) => self.message = Some(msg),
+            if let UiActionValue::Number(value) = action.value {
+                let spec = &self.numbers[pos].0;
+                if !value.is_finite()
+                    || value < spec.min
+                    || value > spec.max
+                    || (spec.integer && value.fract() != 0.)
+                {
+                    self.message = Some("请输入范围内的有限数值".into());
+                } else {
+                    let field = spec.field;
+                    match self.write_number(field, value) {
+                        Ok(true) => self.mark_dirty_preview_only(),
+                        Ok(false) => {}
+                        Err(msg) => self.message = Some(msg),
+                    }
                 }
+            }
+            if commit {
+                self.commit_edit_history();
             }
         }
         self.refresh(ui);
@@ -1577,6 +1629,10 @@ impl ParticleInspector {
         if let (Some(history), Some(draft)) = (self.history.as_mut(), self.draft.as_ref()) {
             history.record_snapshot("编辑粒子参数", draft.clone());
         }
+        self.mark_dirty_preview_only();
+    }
+
+    fn mark_dirty_preview_only(&mut self) {
         self.dirty = self
             .baseline
             .as_ref()
@@ -1585,6 +1641,27 @@ impl ParticleInspector {
         self.message = None;
         self.preview_generation = self.preview_generation.wrapping_add(1);
         self.option_generation = self.option_generation.wrapping_add(1);
+    }
+
+    fn commit_edit_history(&mut self) {
+        let prev = self.pre_edit_draft.take();
+        if let (Some(history), Some(draft)) = (self.history.as_mut(), self.draft.as_ref())
+            && prev.as_ref().is_none_or(|p| p != draft)
+        {
+            history.record_snapshot("编辑粒子参数", draft.clone());
+        }
+    }
+
+    fn cancel_active_numeric_edit(&mut self) -> bool {
+        let Some(prev) = self.pre_edit_draft.take() else {
+            return false;
+        };
+        let changed = self.draft.as_ref().is_some_and(|d| d != &prev);
+        self.draft = Some(prev);
+        if changed {
+            self.mark_dirty_preview_only();
+        }
+        changed
     }
 
     pub fn has_unconfirmed_draft(&self) -> bool {

@@ -504,12 +504,12 @@ mod tests {
                         viewport,
                         &collector.next_frame_with_delta(Some(point), 0.),
                     );
-                    assert_eq!(ui.runtime().scene().focused_widget(), Some(control.id));
                     collector.primary_released();
                     ui.runtime_mut().update_with_input(
                         viewport,
                         &collector.next_frame_with_delta(Some(point), 0.),
                     );
+                    assert_eq!(ui.runtime().scene().focused_widget(), Some(control.id));
                 }
                 controls.sync(&mut ui, &component, false, false, false);
                 for (field, control) in &controls.numbers {

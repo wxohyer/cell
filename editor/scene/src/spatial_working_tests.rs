@@ -289,8 +289,12 @@ fn spatial_forged_scope_image_and_prefab_root_edits_are_rejected_atomically() {
         let create = create_request(asset, prefab, &bytes, Some(0));
         let prepared = state.prepare_action(asset, 0, &create).unwrap().unwrap();
         let mut changed = prepared.delta.clone();
-        changed["after"] = prepared.delta["before"].clone();
+        changed["ops"] = serde_json::json!([]);
         assert!(state.transition(&changed, false).is_err());
+        assert!(
+            a.validate_persisted_delta(asset, state.schema(), &changed)
+                .is_err()
+        );
         let mut changed = prepared.delta.clone();
         changed["request"]["operation"] = op(prefab, "prefab_instantiate").into();
         assert!(
@@ -314,6 +318,90 @@ fn spatial_forged_scope_image_and_prefab_root_edits_are_rejected_atomically() {
             assert!(state.prepare_action(asset, 0, &remove).is_err());
         }
     }
+}
+
+#[test]
+fn spatial_delta_v1_legacy_history_remains_readable_and_reversible() {
+    for prefab in [false, true] {
+        let mut ids = SequenceIdGenerator::new(0x7788);
+        let asset = ids.generate();
+        let a = adapter(prefab);
+        let before_bytes = a.create_document(asset).unwrap();
+        let state = a.open_working_state(asset, &before_bytes).unwrap().unwrap();
+        let create = create_request(asset, prefab, &before_bytes, Some(0));
+        let full = a.apply_action(asset, &before_bytes, 0, &create).unwrap();
+        let legacy_v1 = serde_json::json!({
+            "schema_id": EFFECT_SCHEMA,
+            "schema_version": 1,
+            "asset": asset,
+            "prefab": prefab,
+            "request": create,
+            "before": String::from_utf8(before_bytes.clone()).unwrap(),
+            "after": String::from_utf8(full.bytes.clone()).unwrap(),
+        });
+        a.validate_persisted_delta(asset, state.schema(), &legacy_v1)
+            .unwrap();
+        let next = state.transition(&legacy_v1, false).unwrap();
+        assert_eq!(next.encode(), full.bytes);
+        let reverted = next.transition(&legacy_v1, true).unwrap();
+        assert_eq!(reverted.encode(), before_bytes);
+    }
+}
+
+#[test]
+fn spatial_delta_v2_is_sparse_on_large_scene_and_supports_existing_external_refs() {
+    let mut ids = SequenceIdGenerator::new(0x7799);
+    let asset = ids.generate();
+    let mesh_asset: AssetId = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let mut doc = SceneDocument::new("Large Sparse");
+    let mut first = None;
+    for i in 0..200 {
+        let id = doc
+            .create_entity(&mut ids, None, format!("Node_{i:03}"))
+            .unwrap();
+        if i == 0 {
+            doc.add_component(
+                &mut ids,
+                id,
+                cell_3d::document::SceneComponentKind::MeshRenderer {
+                    model: mesh_asset,
+                    material_bindings: Vec::new(),
+                    cast_shadows: true,
+                    receive_shadows: true,
+                },
+            )
+            .unwrap();
+            first = Some(id);
+        }
+    }
+    let bytes = a.encode(&doc).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+    assert!(!state.referenced_assets().is_empty());
+
+    let move_req = transform(asset, false, first.unwrap(), 0, 42.0);
+    let prepared = state.prepare_action(asset, 0, &move_req).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_version"], 2);
+    assert!(prepared.delta.get("before").is_none());
+    assert!(prepared.delta.get("after").is_none());
+    let delta_bytes = serde_json::to_vec(&prepared.delta).unwrap().len();
+    assert!(
+        delta_bytes < 4096 && delta_bytes * 10 < bytes.len(),
+        "expected sparse v2 delta ({delta_bytes} B) to be << document ({} B)",
+        bytes.len()
+    );
+    a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+        .unwrap();
+    let moved = state.transition(&prepared.delta, false).unwrap();
+    assert_eq!(
+        scene(false, &moved.encode())
+            .transform(first.unwrap())
+            .unwrap()
+            .translation[0],
+        42.0
+    );
+    let reverted = moved.transition(&prepared.delta, true).unwrap();
+    assert_eq!(reverted.encode(), bytes);
 }
 
 #[test]
@@ -368,4 +456,187 @@ fn spatial_request_budget_and_noop_cache_are_fail_closed() {
     assert!(state.is_noop_action(asset, 1, &rename, &other).unwrap());
     assert!(!state.is_noop_action(asset, 1, &same, &proof).unwrap());
     assert_eq!(state.encode(), before);
+}
+
+#[test]
+fn entities_reparent_atomic_batch_reorder_cross_parent_and_undo() {
+    let mut ids = SequenceIdGenerator::new(0x9a11);
+    let asset = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let mut doc = SceneDocument::new("Batch Reparent");
+    let e_a = doc.create_entity(&mut ids, None, "A").unwrap();
+    let e_b = doc.create_entity(&mut ids, None, "B").unwrap();
+    let e_c = doc.create_entity(&mut ids, None, "C").unwrap();
+    let e_d = doc.create_entity(&mut ids, None, "D").unwrap();
+    let e_p = doc.create_entity(&mut ids, None, "P").unwrap();
+    let e_p_child = doc.create_entity(&mut ids, Some(e_p), "PChild").unwrap();
+
+    let bytes = a.encode(&doc).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+
+    // 1. Same-parent forward batch reorder: move [A, B] before P (pre-removal index 4) -> [C, D, A, B, P]
+    let forward = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(0),
+        "scene.entities_reparent",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_b))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                ]),
+            ),
+            ("scene.parent", SemanticValue::Null),
+            ("scene.index", SemanticValue::Integer(4)),
+        ],
+    );
+    let prepared = state.prepare_action(asset, 0, &forward).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_version"], 2);
+    a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+        .unwrap();
+    let after_forward = state.transition(&prepared.delta, false).unwrap();
+    let doc_forward = a.decode(&after_forward.encode()).unwrap();
+    assert_eq!(doc_forward.roots, vec![e_c, e_d, e_a, e_b, e_p]);
+    // Single-step undo restores exact original order
+    assert_eq!(
+        after_forward
+            .transition(&prepared.delta, true)
+            .unwrap()
+            .encode(),
+        bytes
+    );
+
+    // 2. Cross-parent batch move into P at index 0 (before PChild), with descendant filtering
+    let into_p = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(1),
+        "scene.entities_reparent",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_c))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                ]),
+            ),
+            (
+                "scene.parent",
+                SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_p))),
+            ),
+            ("scene.index", SemanticValue::Integer(0)),
+        ],
+    );
+    let prepared2 = after_forward
+        .prepare_action(asset, 1, &into_p)
+        .unwrap()
+        .unwrap();
+    let after_into_p = after_forward.transition(&prepared2.delta, false).unwrap();
+    let doc_into_p = a.decode(&after_into_p.encode()).unwrap();
+    assert_eq!(doc_into_p.roots, vec![e_d, e_b, e_p]);
+    assert_eq!(doc_into_p.entities[&e_p].children, vec![e_c, e_a, e_p_child]);
+    assert_eq!(doc_into_p.entities[&e_c].parent, Some(e_p));
+    assert_eq!(doc_into_p.entities[&e_a].parent, Some(e_p));
+
+    // 3. Cycle rejection is atomic: moving [D, P] into PChild fails and leaves state untouched
+    let cycle = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(2),
+        "scene.entities_reparent",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_d))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_p))),
+                ]),
+            ),
+            (
+                "scene.parent",
+                SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_p_child))),
+            ),
+            ("scene.index", SemanticValue::Integer(0)),
+        ],
+    );
+    assert!(after_into_p.prepare_action(asset, 2, &cycle).is_err());
+    assert_eq!(
+        a.decode(&after_into_p.encode()).unwrap().roots,
+        vec![e_d, e_b, e_p]
+    );
+}
+
+#[test]
+fn entities_active_set_batch_hide_unhide_and_undo() {
+    let mut ids = SequenceIdGenerator::new(0x9b22);
+    let asset = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let mut doc = SceneDocument::new("Batch Active");
+    let e_a = doc.create_entity(&mut ids, None, "A").unwrap();
+    let e_b = doc.create_entity(&mut ids, None, "B").unwrap();
+    let e_c = doc.create_entity(&mut ids, None, "C").unwrap();
+
+    let bytes = a.encode(&doc).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+
+    // 批量隐藏 [A, B]
+    let hide = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(0),
+        "scene.entities_active_set",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_b))),
+                ]),
+            ),
+            ("scene.active", SemanticValue::Bool(false)),
+        ],
+    );
+    let prepared = state.prepare_action(asset, 0, &hide).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_version"], 2);
+    a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+        .unwrap();
+    let hidden = state.transition(&prepared.delta, false).unwrap();
+    let doc_hidden = a.decode(&hidden.encode()).unwrap();
+    assert!(!doc_hidden.entities[&e_a].active);
+    assert!(!doc_hidden.entities[&e_b].active);
+    assert!(doc_hidden.entities[&e_c].active);
+
+    // 单步撤销恢复全部可见
+    assert_eq!(
+        hidden.transition(&prepared.delta, true).unwrap().encode(),
+        bytes
+    );
+
+    // 批量显示 [A, B]
+    let unhide = request(
+        asset,
+        false,
+        crate::scene_root_ref(asset),
+        Some(1),
+        "scene.entities_active_set",
+        vec![
+            (
+                "scene.entities",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_a))),
+                    SemanticValue::Reference(Box::new(crate::entity_ref(asset, e_b))),
+                ]),
+            ),
+            ("scene.active", SemanticValue::Bool(true)),
+        ],
+    );
+    let prepared2 = hidden.prepare_action(asset, 1, &unhide).unwrap().unwrap();
+    let shown = hidden.transition(&prepared2.delta, false).unwrap();
+    assert_eq!(shown.encode(), bytes);
 }

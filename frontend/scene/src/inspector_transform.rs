@@ -15,6 +15,7 @@ pub struct TransformDraft {
     pub original: SceneTransform,
     rotation_degrees: [f64; 3],
     original_rotation_degrees: [f64; 3],
+    edited_axes: [bool; 9],
 }
 
 impl TransformDraft {
@@ -37,6 +38,17 @@ impl TransformDraft {
             original: transform,
             rotation_degrees,
             original_rotation_degrees: rotation_degrees,
+            edited_axes: [false; 9],
+        }
+    }
+
+    pub fn edited_axes(self) -> [bool; 9] {
+        self.edited_axes
+    }
+
+    pub(super) fn mark_edited(&mut self, axis: usize) {
+        if let Some(slot) = self.edited_axes.get_mut(axis) {
+            *slot = true;
         }
     }
 
@@ -178,15 +190,17 @@ impl MixedTransformSummary {
     }
 }
 
-/// 将确认后的 TransformDraft 中实际修改过的轴应用到所有选中实体，
-/// 未修改的轴保持各实体原值不变。
+/// 将确认后的 TransformDraft 中实际修改或显式编辑过的轴应用到所有选中实体，
+/// 未修改的轴保持各实体原值不变；当多选混合轴被显式统一为主对象原值时也能同步其他选中对象。
 pub fn apply_transform_draft_to_selection(
     scene: &cell_3d::document::SceneDocument,
     selected: &[SceneEntityId],
     draft: TransformDraft,
 ) -> Vec<(SceneEntityId, SceneTransform)> {
     let changed = draft.original_axes_different();
-    if !changed.iter().any(|&c| c) {
+    let edited = draft.edited_axes();
+    let active: [bool; 9] = std::array::from_fn(|i| changed[i] || edited[i]);
+    if !active.iter().any(|&c| c) {
         return Vec::new();
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -199,8 +213,8 @@ pub fn apply_transform_draft_to_selection(
             continue;
         };
         let mut entity_draft = TransformDraft::new(draft.version, entity, current);
-        for (axis, &is_changed) in changed.iter().enumerate() {
-            if is_changed {
+        for (axis, &is_active) in active.iter().enumerate() {
+            if is_active {
                 entity_draft.set_value(axis, draft.value(axis));
             }
         }
@@ -343,8 +357,12 @@ impl TransformEditState {
                 return false;
             }
             draft.transform.scale = scale;
+            for scale_axis in 6..9 {
+                draft.mark_edited(scale_axis);
+            }
         } else {
             draft.set_value(axis, value);
+            draft.mark_edited(axis);
         }
         self.draft = Some(draft);
         true
@@ -380,17 +398,32 @@ impl TransformEditState {
         let Some(mut draft) = self.editable_frame().filter(|_| !blocked) else {
             return false;
         };
-        match part {
-            "reset-all" => draft.transform = SceneTransform::default(),
-            "reset-position" => draft.transform.translation = [0.; 3],
-            "reset-rotation" => draft.transform.rotation = SceneTransform::default().rotation,
-            "reset-scale" => draft.transform.scale = [1.; 3],
+        let edited_range = match part {
+            "reset-all" => {
+                draft.transform = SceneTransform::default();
+                0..9
+            }
+            "reset-position" => {
+                draft.transform.translation = [0.; 3];
+                0..3
+            }
+            "reset-rotation" => {
+                draft.transform.rotation = SceneTransform::default().rotation;
+                3..6
+            }
+            "reset-scale" => {
+                draft.transform.scale = [1.; 3];
+                6..9
+            }
             _ => return false,
-        }
+        };
         self.cancel_edit();
         let mut confirmed = TransformDraft::new(draft.version, draft.entity, draft.transform);
         confirmed.original = draft.original;
         confirmed.original_rotation_degrees = draft.original_rotation_degrees;
+        for axis in edited_range {
+            confirmed.mark_edited(axis);
+        }
         self.confirmed = Some(confirmed);
         true
     }
@@ -644,5 +677,52 @@ mod tests {
         assert_eq!(batch[1].0, b);
         assert_eq!(batch[1].1.translation, [7., 20., 30.]);
         assert_eq!(batch[1].1.scale, [2., 3., 4.]);
+    }
+
+    #[test]
+    fn apply_transform_draft_unifies_mixed_axis_to_primary_value_and_supports_reset() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let mut scene = cell_3d::document::SceneDocument::new("mixed-unify");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        let b = scene.create_entity(&mut ids, None, "B").unwrap();
+        let ta = SceneTransform {
+            translation: [0., 2., 3.],
+            ..Default::default()
+        };
+        let tb = SceneTransform {
+            translation: [5., 2., 8.],
+            ..Default::default()
+        };
+        scene.set_transform(a, ta).unwrap();
+        scene.set_transform(b, tb).unwrap();
+
+        let version = (ids.generate(), ids.generate(), ProjectRevision::new(1), 1);
+        let accepted = TransformDraft::new(version, a, ta);
+        let mut state = TransformEditState::default();
+        state.sync(TransformSync {
+            accepted: Some(accepted),
+            version: Some(version),
+            current: true,
+            author_pending: false,
+            inspector_is_editor: true,
+            ready: true,
+        });
+        state.begin_frame();
+        assert!(state.begin_edit(0, false));
+        state.confirm_axis(0, Some(0.));
+        let confirmed = state.take_confirmed().unwrap();
+        assert_eq!(confirmed.transform, confirmed.original);
+        let batch = apply_transform_draft_to_selection(&scene, &[a, b], confirmed);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].0, b);
+        assert_eq!(batch[0].1.translation, [0., 2., 8.]);
+
+        state.begin_frame();
+        assert!(state.reset("reset-position", false));
+        let reset = state.take_confirmed().unwrap();
+        let reset_batch = apply_transform_draft_to_selection(&scene, &[a, b], reset);
+        assert_eq!(reset_batch.len(), 2);
+        assert_eq!(reset_batch[0].1.translation, [0., 0., 0.]);
+        assert_eq!(reset_batch[1].1.translation, [0., 0., 0.]);
     }
 }

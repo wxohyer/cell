@@ -170,6 +170,16 @@ struct AuthorProjectionState {
     presentation_invalid: bool,
 }
 
+/// 蓝图 Inspector InputNumber 拖动期间的暂态画布预览，不写入作者文档或命令队列。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct InspectorNumberPreview {
+    pub context: BlueprintEditContext,
+    pub node: NodeId,
+    pub field: Field,
+    pub value: f64,
+    pub text: String,
+}
+
 /// 蓝图检查器元数据、校验、图标与节点检查器投影状态。
 #[derive(Default)]
 struct InspectorSurfaceState {
@@ -181,6 +191,7 @@ struct InspectorSurfaceState {
     inspector_values_receipt: Option<BlueprintAppliedReceipt>,
     node_inspector: node_inspector_domain::NodeInspectorProjection,
     inspector_title_widget: Option<WidgetId>,
+    inspector_number_preview: Option<InspectorNumberPreview>,
 }
 
 /// 蓝图画布视口几何、网格背景、缩放请求与滚轮/断线光标状态。

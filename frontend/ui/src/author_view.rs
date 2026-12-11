@@ -416,6 +416,12 @@ pub(super) struct AuthorChromeState {
     pub(super) canvas_paint_epoch: u64,
 }
 
+pub(super) struct InspectorNumberPreview {
+    pub(super) revision: u64,
+    pub(super) preview: LayoutPreview,
+    pub(super) submitted: bool,
+}
+
 pub(super) struct State {
     plot: PlotState,
     canvas: CanvasViewportState,
@@ -435,6 +441,7 @@ pub(super) struct State {
     surface: UiAuthorSurface,
     preview: Option<LayoutPreview>,
     preview_awaits_viewport: bool,
+    inspector_number_preview: Option<InspectorNumberPreview>,
     error: Option<String>,
     host_error: Option<String>,
     preset_keep_rect: bool,

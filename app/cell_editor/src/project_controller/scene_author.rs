@@ -467,6 +467,27 @@ impl ProjectController {
         )
     }
 
+    /// 原子批量移动多个选中实体到目标父级与基准索引（单次历史记录）。
+    pub fn scene_move_entities(
+        &mut self,
+        entities: Vec<SceneEntityId>,
+        parent: Option<SceneEntityId>,
+        index: usize,
+    ) -> ProjectControllerOutcome {
+        if entities.is_empty() {
+            return outcome("没有可移动的场景对象");
+        }
+        self.execute_scene_edit(
+            SceneEditRequest::ReparentEntities {
+                entities,
+                parent,
+                index,
+            },
+            "批量调整场景层级",
+            false,
+        )
+    }
+
     pub fn scene_create_entity(&mut self) -> ProjectControllerOutcome {
         self.execute_scene_edit(
             SceneEditRequest::CreateEntity {

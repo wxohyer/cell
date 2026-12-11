@@ -217,6 +217,7 @@ pub(super) fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
     if state.mode != mode {
         state.canvas.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);
         state.mode = mode;
+        state.inspector_number_preview = None;
         state.set_inspector_draft(&[]);
         state.canvas.interaction_generation = state.canvas.interaction_generation.wrapping_add(1);
     }

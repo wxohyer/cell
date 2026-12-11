@@ -42,6 +42,8 @@ pub struct SceneInspectorWidgetState {
     pub import_enabled: bool,
     pub selected_name: String,
     pub entity_active: Option<bool>,
+    pub entity_active_mixed: bool,
+    pub mixed_axes: [bool; 9],
     pub status: String,
     pub linked_scale: bool,
 }
@@ -158,12 +160,18 @@ impl SceneInspectorWidgets {
             |title| title.set_text(&state.selected_name),
         );
         let checked = state.entity_active.unwrap_or(false);
+        let indeterminate = state.entity_active_mixed;
         patch_widget::<eui::Checkbox>(
             scene,
             self.entity_active,
-            |checkbox| checkbox.is_checked() != checked || checkbox.is_enabled() != writable,
+            |checkbox| {
+                checkbox.is_checked() != checked
+                    || checkbox.is_indeterminate() != indeterminate
+                    || checkbox.is_enabled() != writable
+            },
             |checkbox| {
                 checkbox.set_checked(checked);
+                checkbox.set_indeterminate(indeterminate);
                 checkbox.set_enabled(writable);
             },
         );
@@ -214,6 +222,7 @@ impl SceneInspectorWidgets {
                 // Gizmo 暂时占用编辑入口时，未受影响的轴无需重写。
                 !state.ready && state.viewport_transform.is_none() && !state.submitted,
                 state.submitted,
+                state.mixed_axes,
             )
             .expect("mounted Scene Transform rows");
         for (id, enabled) in self.write_buttons.into_iter().zip(state.write_enabled) {

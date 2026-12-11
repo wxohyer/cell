@@ -19,7 +19,12 @@ impl BlueprintNodeInspector {
         ui: &mut DeclarativeUi,
     ) {
         self.draft_leases.remove(key);
+        views.clear_inspector_number_preview(
+            self.frame.as_ref().map(|frame| frame.node),
+            self.field_for.get(key).copied(),
+        );
         self.restore_number(key, self.field_snapshot(views, key).as_ref(), None, ui);
+        views.invalidate_changed_views(ui.runtime_mut().scene_mut());
     }
 
     pub(super) fn edit_number(
@@ -56,11 +61,26 @@ impl BlueprintNodeInspector {
                         });
                 }
             }
+            (
+                UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented,
+                UiActionValue::Number(value),
+            ) => {
+                if let Some(&context) = self.draft_leases.get(&key)
+                    && let Some(frame) = &self.frame
+                    && views.set_inspector_number_preview(context, frame.node, field, *value)
+                {
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                }
+            }
             (UiActionKind::EditCancelled, _) => self.cancel_number_draft(&key, views, ui),
             (UiActionKind::EditConfirmed, UiActionValue::Number(value)) => {
                 let Some(context) = self.draft_leases.remove(&key) else {
                     return true;
                 };
+                views.clear_inspector_number_preview(
+                    self.frame.as_ref().map(|frame| frame.node),
+                    Some(field),
+                );
                 let snapshot = self.field_snapshot(views, &key);
                 let result = snapshot.as_ref().map_or(Ok(false), |snapshot| {
                     views.submit_inspector_field(context, snapshot.node, field, value.to_string())
@@ -80,8 +100,9 @@ impl BlueprintNodeInspector {
                     }
                     Err(error) => self.restore_number(&key, snapshot.as_ref(), Some(&error), ui),
                 }
+                views.invalidate_changed_views(ui.runtime_mut().scene_mut());
             }
-            // 同次确认还可能发出 ValueChanged、Incremented、Decremented 或 Submitted；作品事务由编辑生命周期触发。
+            // 同次确认还可能发出 Submitted；作品事务由编辑生命周期触发。
             _ => {}
         }
         true

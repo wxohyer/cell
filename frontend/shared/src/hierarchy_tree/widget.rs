@@ -157,6 +157,7 @@ pub(super) struct Hierarchy {
     pub(super) rename_context: Option<HierarchyContext>,
     pub(super) rename_bounds: Rect,
     pub(super) rename_focus_pending: bool,
+    pub(super) last_primary_click: Option<(String, Vec2, std::time::Instant)>,
     pub(super) dirty: bool,
 }
 
@@ -245,6 +246,7 @@ impl Hierarchy {
             rename_context: None,
             rename_bounds: zero(),
             rename_focus_pending: false,
+            last_primary_click: None,
             dirty: true,
         }
     }
@@ -309,6 +311,7 @@ impl Hierarchy {
         // TreeView owns the press before the drag crosses its activation threshold.
         self.release_pending |= self.drag.take().is_some_and(|drag| drag.active);
         self.target = None;
+        self.last_primary_click = None;
         self.context_key = None;
         self.context_keys.clear();
         self.context_menu_context = None;
@@ -669,10 +672,12 @@ impl Hierarchy {
         }
         match pointer.phase {
             editor_input::PointerPhase::Begin if pointer.button == eui::PointerButton::Primary => {
+                let local = self.tree_point(point);
                 if contains(self.scroll.viewport_rect(), point)
-                    && self.tree().key_at(self.tree_point(point)).is_none()
+                    && self.tree().key_at(local).is_none()
                     && let Some(context) = self.context
                 {
+                    self.last_primary_click = None;
                     if !self.tree().selected_keys().is_empty() {
                         self.tree_mut().clear_selection();
                         self.emit_selection(context);
@@ -684,24 +689,63 @@ impl Hierarchy {
                     return;
                 }
                 if let Some(context) = self.context
-                    && !self.is_filtered()
-                    && (self.writable || self.kind == HierarchyKind::Blueprint)
                     && contains(self.scroll.viewport_rect(), point)
-                    && let Some(key) = self
-                        .tree()
-                        .key_at(self.tree_point(point))
-                        .map(str::to_owned)
+                    && let Some(key) = self.tree().key_at(local).map(str::to_owned)
                 {
-                    let reference_target = self
-                        .control_reference_target
-                        .filter(|_| self.control_reference_capabilities.contains_key(&key));
-                    self.drag = Some(Drag {
-                        context,
-                        key,
-                        start: point,
-                        active: false,
-                        reference_target,
-                    });
+                    let plain_click = !pointer.modifiers.shift
+                        && !pointer.modifiers.control
+                        && !pointer.modifiers.command
+                        && !pointer.modifiers.alt;
+                    if plain_click && !self.tree().is_row_accessory_at(local) {
+                        let now = std::time::Instant::now();
+                        let is_double = self.last_primary_click.as_ref().is_some_and(
+                            |(prev_key, prev_pos, prev_time)| {
+                                prev_key == &key
+                                    && (point - *prev_pos).length() <= 6.0
+                                    && now.saturating_duration_since(*prev_time)
+                                        <= std::time::Duration::from_millis(400)
+                            },
+                        );
+                        if is_double {
+                            self.last_primary_click = None;
+                            self.drag = None;
+                            self.tree_mut().set_selected_keys(
+                                std::slice::from_ref(&key),
+                                Some(&key),
+                            );
+                            self.emit_selection(context);
+                            self.shared
+                                .borrow_mut()
+                                .actions
+                                .push(HierarchyAction::Activate {
+                                    kind: self.kind,
+                                    context,
+                                    key,
+                                });
+                            self.dirty = true;
+                            ctx.request_focus_for(self.tree().id());
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        self.last_primary_click = Some((key.clone(), point, now));
+                    } else {
+                        self.last_primary_click = None;
+                    }
+                    if !self.is_filtered()
+                        && (self.writable || self.kind == HierarchyKind::Blueprint)
+                    {
+                        let reference_target = self
+                            .control_reference_target
+                            .filter(|_| self.control_reference_capabilities.contains_key(&key));
+                        self.drag = Some(Drag {
+                            context,
+                            key,
+                            start: point,
+                            active: false,
+                            reference_target,
+                        });
+                    }
                 }
             }
             editor_input::PointerPhase::Update => {
@@ -715,6 +759,7 @@ impl Hierarchy {
                 }
                 if !drag.active && (point - drag.start).length_squared() > 16. {
                     drag.active = true;
+                    self.last_primary_click = None;
                     self.tree_mut().cancel_pointer_interaction();
                     ctx.capture_pointer();
                     self.select_context_target(drag.context, &drag.key);

@@ -113,13 +113,27 @@ impl Widget for View {
                     {
                         let candidate =
                             self.wire_candidate(d, source.id, *pin, *pointer, origin, scale);
-                        if candidate.is_some_and(|c| !c.compatible) {
-                            repelled_targets = self.incompatible_wire_candidates(
-                                d, source.id, *pin, *pointer, origin, scale,
-                            );
-                            repelled_targets.truncate(render::MAX_LIQUIFY_BRUSHES / 2);
-                        }
-                        precomputed_wire_candidate = Some(candidate);
+                        let mut nearby_incompatible = self.incompatible_wire_candidates(
+                            d, source.id, *pin, *pointer, origin, scale,
+                        );
+                        nearby_incompatible.truncate(render::MAX_LIQUIFY_BRUSHES / 2);
+                        // 只有移动中的引脚实际产生吸引融合效果（已形成融合连接颈，或周边无不兼容引脚）时，
+                        // 才放弃排斥效果；否则附近不兼容引脚照常触发液化排斥。
+                        let has_active_attraction = candidate.is_some_and(|c| {
+                            c.compatible
+                                && (crate::blueprint_paint::WireFusion::at(c.distance, scale)
+                                    .connected
+                                    || nearby_incompatible.is_empty())
+                        });
+                        let visual_candidate = if has_active_attraction {
+                            candidate
+                        } else if let Some(nearest_incompat) = nearby_incompatible.first().copied() {
+                            repelled_targets = nearby_incompatible;
+                            Some(nearest_incompat)
+                        } else {
+                            candidate
+                        };
+                        precomputed_wire_candidate = Some(visual_candidate);
                     }
                     let release = self
                         .interaction.released_fusion

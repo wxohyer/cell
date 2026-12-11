@@ -30,9 +30,9 @@ pub(crate) struct WireFusion {
 impl WireFusion {
     pub const RANGE: f32 = 48.;
     pub const MIN_RANGE: f32 = 24.;
-    pub const MAX_RANGE: f32 = 56.;
+    pub const MAX_RANGE: f32 = 240.;
 
-    /// 随画布缩放自适应的屏幕空间吸附与融合感应半径；100% 缩放时保持 48 px。
+    /// 随画布缩放自适应的屏幕空间吸附与融合感应半径；100% 缩放时保持 48 px，放大至 300%+ 时同比放大。
     pub fn range_for_scale(scale: f32) -> f32 {
         if !scale.is_finite() || scale <= 0. {
             return Self::RANGE;
@@ -118,10 +118,11 @@ impl WireFusion {
         // 光标靠近原 Pin 时吸附增量逐渐收回。
         let separation = (distance / (base_radius * 2.).max(0.001)).clamp(0., 1.);
         let target_radius = base_radius * (1. + 0.2 * grow * separation);
-        // 中心重合时 smooth-min 会增加 k/4，故 k 必须随距离归零。
+        // 中心重合时 smooth-min 会增加 k/4，故 k 必须随距离归零；放大画布时上限同比放开。
+        let max_softness = (48. * scale).clamp(48., Self::MAX_RANGE);
         let softness = ((40. + 8. * strength) * scale)
             .min(distance * 1.4)
-            .clamp(0.1, 48.);
+            .clamp(0.1, max_softness);
         // 可见连接颈阈值控制高亮强度；释放资格使用兼容感应范围，并通过动画完成融合。
         let saddle = (distance - cursor_radius - target_radius) * 0.5 - softness * 0.25;
         Self {
@@ -192,7 +193,7 @@ impl PinRepulsionConfig {
             brush_pressure: 100.0,
             max_push_ratio: 0.92,
         },
-        tip_max_push: 14.5,
+        tip_max_push: 13.5,
         max_warp_ratio: 0.90,
     };
 }
@@ -1158,48 +1159,49 @@ impl BlueprintPaint {
             let mut cursor_pressure =
                 (config.cursor.push_magnitude(strength) * base_radius).min(0.64 * cursor_radius);
 
-            // 沿游标中心 (x=0) 到目标中心 (x=distance) 的 1D 轴精确校验逆向采样点 q(x) = x - warp(x)：
-            // 防止近距离两笔刷斜率叠加导致中缝像素跨过中线采到对面引脚描边（产生红/蓝幽灵圆点）。
-            let c_cursor = cursor_offset;
-            let c_target = distance - target_offset;
-            let stroke_margin = 1.35 * scale;
-            let safe_cursor_outer = (cursor_edge + stroke_margin).min(mid_from_cursor);
-            let safe_target_outer = (distance - target_edge - stroke_margin).max(mid_from_cursor);
-            let eval_q = |x: f32, p_cur: f32, p_tgt: f32| -> f32 {
-                let raw = p_tgt * liquify_falloff(x - c_target, target_radius)
-                    - p_cur * liquify_falloff(x - c_cursor, cursor_radius);
-                let warp = max_warp * (raw / max_warp).tanh();
-                x - warp
-            };
-            let is_safe = |k: f32| -> bool {
-                let p_cur = cursor_pressure * k;
-                let p_tgt = target_pressure * k;
-                for i in 0..=8 {
-                    let t = i as f32 / 8.0;
-                    let x_cur = mid_from_cursor * t;
-                    if eval_q(x_cur, p_cur, p_tgt) > safe_target_outer {
-                        return false;
+            // 沿游标中心 (x=0) 到目标中心 (x=distance) 的 1D 轴强制逆向采样映射 q(x) = x - warp(x) 严格单调递增：
+            // - 严格单调（dq/dx > 0）从拓扑上保证每个原图像素最多被采样一次，彻底杜绝任何幽灵圆点（自折叠或跨线串扰）；
+            // - 同时在双引脚夹击贴近时永不归零，始终保留平滑饱满的 D 形挤压形变。
+            if distance > 0.001 {
+                let c_cursor = cursor_offset;
+                let c_target = distance - target_offset;
+                let eval_q = |x: f32, p_cur: f32, p_tgt: f32| -> f32 {
+                    let raw = p_tgt * liquify_falloff(x - c_target, target_radius)
+                        - p_cur * liquify_falloff(x - c_cursor, cursor_radius);
+                    let warp = max_warp * (raw / max_warp).tanh();
+                    x - warp
+                };
+                let steps = 16usize;
+                let dx = distance / steps as f32;
+                let min_dq = 0.05 * dx;
+                let is_monotonic = |k: f32| -> bool {
+                    let p_cur = cursor_pressure * k;
+                    let p_tgt = target_pressure * k;
+                    let mut prev_q = eval_q(0.0, p_cur, p_tgt);
+                    for i in 1..=steps {
+                        let x = dx * i as f32;
+                        let q = eval_q(x, p_cur, p_tgt);
+                        if q - prev_q < min_dq {
+                            return false;
+                        }
+                        prev_q = q;
                     }
-                    let x_tgt = mid_from_cursor + (distance - mid_from_cursor) * t;
-                    if eval_q(x_tgt, p_cur, p_tgt) < safe_cursor_outer {
-                        return false;
+                    true
+                };
+                if !is_monotonic(1.0) {
+                    let mut lo = 0.0_f32;
+                    let mut hi = 1.0_f32;
+                    for _ in 0..8 {
+                        let mid_k = 0.5 * (lo + hi);
+                        if is_monotonic(mid_k) {
+                            lo = mid_k;
+                        } else {
+                            hi = mid_k;
+                        }
                     }
+                    cursor_pressure *= lo;
+                    target_pressure *= lo;
                 }
-                true
-            };
-            if !is_safe(1.0) {
-                let mut lo = 0.0_f32;
-                let mut hi = 1.0_f32;
-                for _ in 0..8 {
-                    let mid_k = 0.5 * (lo + hi);
-                    if is_safe(mid_k) {
-                        lo = mid_k;
-                    } else {
-                        hi = mid_k;
-                    }
-                }
-                cursor_pressure *= lo;
-                target_pressure *= lo;
             }
 
             if target_pressure > 0.0001 {
@@ -2394,7 +2396,8 @@ mod tests {
         assert_eq!(WireFusion::range_for_scale(1.0), 48.0);
         assert_eq!(WireFusion::range_for_scale(0.5), 24.0);
         assert_eq!(WireFusion::range_for_scale(0.2), 24.0);
-        assert_eq!(WireFusion::range_for_scale(2.0), 56.0);
+        assert_eq!(WireFusion::range_for_scale(2.0), 96.0);
+        assert_eq!(WireFusion::range_for_scale(3.0), 144.0);
 
         let endpoint = Vec2::new(100.0, 50.0);
         let far = endpoint + Vec2::new(48.0, 0.0);
@@ -2567,45 +2570,46 @@ mod tests {
         assert!(dual_liquify.brushes[0].radius > dual_liquify.brushes[2].radius);
         assert!((dual_liquify.max_warp - 0.82 * 5.5).abs() < 0.001);
 
-        // 3. 近距离零串扰回归：即使紧贴到极限外推距离，任一侧像素的逆向采样点 q(x) 均不得跨入对面引脚描边（杜绝红/蓝幽灵点）。
-        for dist in [14.5_f32, 16.0, 20.0] {
-            let target_pos = Vec2::new(dist, 0.0);
-            let (brushes, max_warp, _) = BlueprintPaint::collect_wire_repulsion_liquify_brushes(
-                Vec2::ZERO,
-                &[RepelledTargetPin {
-                    position: target_pos,
-                    data_type: PinType::Color,
-                    connected: false,
-                }],
-                1.0,
-                PinRepulsionConfig::DEFAULT,
-            );
-            assert_eq!(brushes.len(), 2);
-            let mid_x = dist * 0.5;
-            let cursor_outer = 5.5 + 1.35;
-            let target_outer = dist - cursor_outer;
-            let falloff = |d: f32, r: f32| -> f32 {
-                let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            };
-            for i in 0..=32 {
-                let x = dist * (i as f32 / 32.0);
-                let raw: f32 = brushes
-                    .iter()
-                    .map(|b| b.dir.x * b.pressure * falloff(x - b.pos.x, b.radius))
-                    .sum();
-                let warp = max_warp * (raw / max_warp).tanh();
-                let q = x - warp;
-                if x <= mid_x {
+        // 3. 近距离与 300% 缩放回归：贴近夹击（11.5x ~ 20x scale）时必须保留显著挤压压力，
+        // 且逆向采样映射 q(x) 严格单调递增（彻底杜绝自折叠与跨线幽灵点）。
+        for scale in [1.0_f32, 3.0] {
+            for base_dist in [11.5_f32, 13.5, 16.0, 20.0] {
+                let dist = base_dist * scale;
+                let target_pos = Vec2::new(dist, 0.0);
+                let (brushes, max_warp, _) = BlueprintPaint::collect_wire_repulsion_liquify_brushes(
+                    Vec2::ZERO,
+                    &[RepelledTargetPin {
+                        position: target_pos,
+                        data_type: PinType::Color,
+                        connected: false,
+                    }],
+                    scale,
+                    PinRepulsionConfig::DEFAULT,
+                );
+                assert_eq!(brushes.len(), 2, "scale={scale}, base_dist={base_dist}");
+                assert!(
+                    brushes[0].pressure > 1.2 * scale && brushes[1].pressure > 1.2 * scale,
+                    "scale={scale}, base_dist={base_dist}: 近距离挤压压力不得塌陷 ({:?})",
+                    brushes.iter().map(|b| b.pressure).collect::<Vec<_>>()
+                );
+                let falloff = |d: f32, r: f32| -> f32 {
+                    let t = (1.0 - d.abs() / r).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                let mut prev_q = f32::NEG_INFINITY;
+                for i in 0..=32 {
+                    let x = dist * (i as f32 / 32.0);
+                    let raw: f32 = brushes
+                        .iter()
+                        .map(|b| b.dir.x * b.pressure * falloff(x - b.pos.x, b.radius))
+                        .sum();
+                    let warp = max_warp * (raw / max_warp).tanh();
+                    let q = x - warp;
                     assert!(
-                        q <= target_outer + 0.05,
-                        "dist={dist}, x={x}: 游标侧采样点 q={q} 跨入目标引脚描边 ({target_outer})"
+                        q > prev_q,
+                        "scale={scale}, base_dist={base_dist}, x={x}: 逆向采样出现折叠 prev_q={prev_q}, q={q}"
                     );
-                } else {
-                    assert!(
-                        q >= cursor_outer - 0.05,
-                        "dist={dist}, x={x}: 目标侧采样点 q={q} 跨入游标引脚描边 ({cursor_outer})"
-                    );
+                    prev_q = q;
                 }
             }
         }

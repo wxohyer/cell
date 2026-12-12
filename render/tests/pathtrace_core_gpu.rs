@@ -2493,11 +2493,39 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
         }
         // The dark flank would otherwise qualify x=14 for the same boost as x=4.
         input.pixels[start + 15] = [0.02, 0.02, 0.02, 0.5];
+
+        // Equal axial neighbors make a 45-degree thread indistinguishable
+        // from a speck until the four diagonal samples are inspected.
+        for (x, line, flank, reverse) in [
+            (18, 0.16, 0.09, false),
+            (22, 0.09, 0.16, true),
+            (26, 0.16, 0.09, false),
+        ] {
+            for col in 0..3 {
+                let i = start + x + col - 1;
+                let on_line = if reverse { col + row == 2 } else { col == row };
+                let value = if on_line { line } else { flank };
+                input.pixels[i] = [value, value, value, 1.];
+                input.shadow_catcher.as_mut().unwrap()[i] = [0.; 3];
+            }
+        }
+        // A transparent diagonal and an opaque, antialiased step respectively.
+        if row == 0 {
+            input.pixels[start + 25] = [0.08, 0.08, 0.08, 0.5];
+        }
+        for col in 0..3 {
+            let gray = match col + row {
+                0..=1 => 0.04,
+                2 => 0.25,
+                _ => 0.81,
+            };
+            input.pixels[start + 29 + col] = [gray, gray, gray, 1.];
+        }
     }
 
     let read_rows = |job: &RenderJob, output: (u32, u32), sharpness: f32| {
         let extent = wgpu::Extent3d {
-            width: output.0.min(16),
+            width: output.0.min(32),
             height: 2,
             depth_or_array_layers: 1,
         };
@@ -2630,11 +2658,11 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
     for strength in [0.4, 1.0] {
         let [_, detail] = read_rows(&job, size, strength);
         assert!(detail[0][0] < original[0][0]);
-        for (x, sign) in [(4, 1), (5, -1)] {
+        for (x, sign) in [(4, 1), (5, -1), (18, 1), (22, -1)] {
             let change = sign * (i32::from(detail[x][0]) - i32::from(original[x][0]));
             assert!((10..=32).contains(&change), "line {x} changed by {change}");
         }
-        for x in [8, 11, 14, 15] {
+        for x in [8, 11, 14, 15, 26, 30] {
             assert_eq!(detail[x], original[x], "unexpected detail at {x}");
         }
         for (a, b) in detail.iter().zip(&original) {

@@ -15,8 +15,8 @@ fn vector<T>(count: u64) -> Result<u64, ProjectCommandError> {
     add(mul(add(mul(count, 4)?, 8)?, size_of::<T>() as u64)?, 256)
 }
 fn tree<K, V>(count: u64) -> Result<u64, ProjectCommandError> {
-    let node = (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64;
-    add(mul(count, node)?, 256)
+    // Here count already bounds nodes, with a separate buffer allowance even at zero.
+    add(mul(count, cost_math::btree_node_bytes::<K, V>())?, 256)
 }
 
 #[derive(Clone, Copy)]

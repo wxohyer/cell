@@ -342,7 +342,6 @@ impl SignatureLookup for CurrentEntryLookup<'_> {
     }
 }
 
-
 pub(super) fn selection_source_upper(
     definition: &BlueprintDefinition,
     hosts: &[blueprint::HostOperationSpec],
@@ -449,9 +448,8 @@ pub(super) fn selection_source_upper(
 
 /// Existing Inspector representation of one populated typed choice.
 pub(in super::super) fn choice_native_unit() -> u64 {
-    let tree = (11
-        * (size_of::<cell_semantics::SemanticName>() + size_of::<cell_semantics::SemanticValue>())
-        + 12 * size_of::<usize>()
-        + 256) as u64;
+    let tree =
+        cost_math::btree_node_bytes::<cell_semantics::SemanticName, cell_semantics::SemanticValue>(
+        );
     tree * 3 + 8 * size_of::<cell_semantics::SemanticValue>() as u64 + 4096
 }

@@ -200,9 +200,7 @@ pub(super) fn prepare(
                 .max(raw_row.compact_bytes);
         }
         let n = profiles.len() + 1;
-        let leaf = (11 * (size_of::<String>() + size_of::<CreateProfile>())
-            + 12 * size_of::<usize>()
-            + 256) as u64;
+        let leaf = cost_math::btree_node_bytes::<String, CreateProfile>();
         let levels = u64::from(usize::BITS - n.max(1).leading_zeros());
         let path = leaf
             .checked_mul(2 * (levels + 1))

@@ -470,19 +470,11 @@ impl SequenceLibraryGrowth {
         if steps > crate::behavior::graph_actions::MAX_ACTIONS {
             return Err(invalid("library forecast step limit"));
         }
-        let nodes = if steps == 0 {
-            0
-        } else {
-            1 + (steps as u64 - 1) / 5
-        };
-        let unit = |width: usize| -> Result<u64, ProjectCommandError> {
-            sum(&[mul(11, width as u64)?, 12 * size_of::<usize>() as u64, 256])
-        };
         sum(&[
             size_of::<Self>() as u64,
             128,
-            mul(nodes, unit(size_of::<Source>() + size_of::<Numbers>())?)?,
-            mul(nodes, unit(size_of::<(Source, Hash)>())?)?,
+            cost_math::btree_bytes::<Source, Numbers>(steps as u64)?,
+            cost_math::btree_bytes::<(Source, Hash), ()>(steps as u64)?,
         ])
     }
 }

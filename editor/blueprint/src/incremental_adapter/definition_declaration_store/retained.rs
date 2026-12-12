@@ -55,13 +55,13 @@ fn author_map<K>(value: &Value, depth: usize) -> Result<u64> {
         return Ok(0);
     };
     // The owning map keeps typed keys and values inline in B-tree nodes.
-    let unit =
-        (11 * (size_of::<K>() + size_of::<AuthorValue>()) + 12 * size_of::<usize>() + 256) as u64;
-    fields
-        .values()
-        .try_fold(mul(unit, 1 + (fields.len() - 1) / 5)?, |n, v| {
-            node_budget::sum(&[n, author_value(v, depth + 1)?])
-        })
+    let bytes = cost_math::btree_bytes_ctx::<K, AuthorValue>(
+        fields.len() as u64,
+        "declaration retained allocation overflow",
+    )?;
+    fields.values().try_fold(bytes, |n, v| {
+        node_budget::sum(&[n, author_value(v, depth + 1)?])
+    })
 }
 
 fn author_value(value: &Value, depth: usize) -> Result<u64> {

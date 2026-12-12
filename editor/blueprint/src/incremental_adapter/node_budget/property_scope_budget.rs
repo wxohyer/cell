@@ -106,12 +106,8 @@ fn set_native(n: u64) -> Result<u64, ProjectCommandError> {
     if n == 0 {
         return Ok(0);
     }
-    let nodes = 1 + (n - 1) / 5;
     sum(&[
-        mul(
-            nodes,
-            (11 * size_of::<NodeId>() + 12 * size_of::<usize>() + 256) as u64,
-        )?,
+        cost_math::btree_bytes_ctx::<NodeId, ()>(n, "property scope fee overflow")?,
         // collect/sort 的 ID Vec 及 merge scratch，沿用现有 bulk-set 容量口径。
         mul(n, 2 * size_of::<NodeId>() as u64)?,
         128,
@@ -139,9 +135,7 @@ fn upper(
     let g = c.members.groups;
     // target 原本可以没有 presentation。insert 在已克隆的 BTree 中可能逐层
     // 分裂，并新增根；每层两节点上界不依赖 source 的叶是否刚好满载。
-    let layout_node = (11 * (size_of::<NodeId>() + size_of::<NodePresentation>())
-        + 12 * size_of::<usize>()
-        + 256) as u64;
+    let layout_node = cost_math::btree_node_bytes::<NodeId, NodePresentation>();
     let layout_insert = mul(mul(2, sum(&[levels(n), 1])?)?, layout_node)?;
     let clone_native = sum(&[clone_native, layout_insert])?;
     // 新 map entry 的完整 NodeId、四个有限 f32 和固定字段／标点。

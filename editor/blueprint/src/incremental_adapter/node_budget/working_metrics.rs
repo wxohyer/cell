@@ -310,12 +310,13 @@ pub(in super::super) fn sequence_shape_native(
     let width = size_of::<PinDefinition>()
         .max(size_of::<AuthorValue>())
         .max(size_of::<SemanticValue>())
-        .max(size_of::<NodeData>()) as u64;
-    let branches = sum(&[s.objects, s.fields / 5])?;
+        .max(size_of::<NodeData>());
+    let branches = sum(&[s.objects, s.fields / cost_math::BTREE_MIN_ENTRIES])?;
     let map = mul(
         branches,
-        11 * (width + size_of::<String>() as u64) + 12 * size_of::<usize>() as u64 + 256,
+        cost_math::btree_node_bytes_for_width(width + size_of::<String>()),
     )?;
+    let width = width as u64;
     sum(&[
         width,
         mul(s.compact_bytes, 2)?,

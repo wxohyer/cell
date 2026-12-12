@@ -738,7 +738,7 @@ impl<'a> WireFeeRequest<'a> {
     }
 }
 fn wire_struct_guard() -> u64 {
-    (11 * 192 + 12 * std::mem::size_of::<usize>() + 256) as u64
+    cost_math::btree_node_bytes_for_width(192)
 }
 fn fee_pin_path(path: &str) -> Option<(GraphId, NodeId, BlueprintPinId)> {
     let (node, pin) = path.rsplit_once("/pin/")?;
@@ -766,16 +766,7 @@ fn string_upper(bytes: u64) -> Result<u64, ProjectCommandError> {
         .ok_or_else(|| invalid("wire string allocation overflow"))
 }
 fn btree_upper<K, V>(count: usize) -> Result<u64, ProjectCommandError> {
-    if count == 0 {
-        return Ok(0);
-    }
-    let nodes = 1 + (count - 1) / 5;
-    product(
-        nodes,
-        (11 * (std::mem::size_of::<K>() + std::mem::size_of::<V>())
-            + 12 * std::mem::size_of::<usize>()
-            + 256) as u64,
-    )
+    cost_math::btree_bytes_ctx::<K, V>(count as u64, "wire allocation product overflow")
 }
 impl Working {
     fn fee_pin_definition(&self, key: (GraphId, NodeId, BlueprintPinId)) -> Option<&PinDefinition> {

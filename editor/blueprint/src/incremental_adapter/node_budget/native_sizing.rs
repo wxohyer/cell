@@ -15,7 +15,9 @@ impl std::io::Write for CompactCount {
         Ok(())
     }
 }
-pub(in super::super) fn compact_count<T: ?Sized + Serialize>(value: &T) -> Result<u64, ProjectCommandError> {
+pub(in super::super) fn compact_count<T: ?Sized + Serialize>(
+    value: &T,
+) -> Result<u64, ProjectCommandError> {
     let mut count = CompactCount(0);
     serde_json::to_writer(&mut count, value).map_err(|e| invalid(e.to_string()))?;
     #[cfg(test)]
@@ -137,24 +139,15 @@ impl Parts<'_> {
     }
     fn finish(self) -> Result<(), SizingError> {
         if matches!(self.kind, Kind::Map) {
-            // Rust 1.99 BTree B=6: 11 KV/12 children, minimum five KV in
-            // non-root nodes. Empty mutable author maps may retain one leaf.
-            let nodes = if self.entries == 0 {
-                u64::from(self.native.empty_map_guard)
+            // Empty mutable author maps may retain one leaf.
+            let (nodes, width) = if self.entries == 0 {
+                (u64::from(self.native.empty_map_guard), 192)
             } else {
-                1 + (self.entries - 1) / 5
+                (cost_math::btree_nodes(self.entries), self.width)
             };
-            let width = if self.entries == 0 { 192 } else { self.width };
-            self.native.add(
-                nodes
-                    .checked_mul(
-                        width
-                            .checked_mul(11)
-                            .and_then(|n| n.checked_add(12 * size_of::<usize>() as u64 + 256))
-                            .ok_or(SizingError)?,
-                    )
-                    .ok_or(SizingError)?,
-            )?;
+            let unit = cost_math::checked_btree_node_bytes(width).ok_or(SizingError)?;
+            self.native
+                .add(nodes.checked_mul(unit).ok_or(SizingError)?)?;
         }
         Ok(())
     }
@@ -445,4 +438,3 @@ pub(in super::super) fn sum(values: &[u64]) -> Result<u64, ProjectCommandError> 
             .ok_or_else(|| invalid("native allocation bound overflow"))
     })
 }
-

@@ -185,6 +185,10 @@ NodeDelta、Move和Diff2保持各自协议，预算预检只读已计量数据�
 取得费用先复制全文或分配临时JSON。原Float专项收据保留其历史范围，不能代表当前
 通用算法或600/700长历史cold与Inspector回显已经通过。
 
+增量预算的 B 树单节点开销、节点数和乘法溢出检查统一由
+[通用计量函数](src/incremental_adapter/cost_math.rs) 计算。各调用方仍按实际布局区分
+键值分列和元组对齐，并分别计入独立树根、空表保留的叶节点及操作所需的额外路径。
+
 Program 中不含分组联动的单节点／批量移动，可使用独立的
 [局部移动预算](src/incremental_adapter/node_budget/move_budget.rs)。该上界来自实际
 请求和被移动节点的缓存计量，逐项覆盖稀疏规划、当前记录克隆与校验、持久树路径、

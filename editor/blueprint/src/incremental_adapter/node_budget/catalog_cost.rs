@@ -241,9 +241,7 @@ impl CatalogCost {
             size_of::<SemanticValue>() as u64 + 32,
             mul(
                 self.inventory.objects,
-                (11 * (size_of::<cell_semantics::SemanticName>() + size_of::<SemanticValue>())
-                    + 12 * size_of::<usize>()
-                    + 256) as u64,
+                cost_math::btree_node_bytes::<cell_semantics::SemanticName, SemanticValue>(),
             )?,
             vectors::<SemanticValue>(self.inventory.elements, self.inventory.lists)?,
             strings(

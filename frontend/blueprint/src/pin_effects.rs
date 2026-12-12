@@ -151,13 +151,13 @@ impl PinEffectsTuning {
         fusion: PinFusionConfig::DEFAULT,
         repulsion: PinRepulsionConfig::DEFAULT,
         dissolve: DissolveConfig {
-            duration: 1.15,
-            particles: 680.,
-            size: 4.,
-            drift: 155.,
-            lift: 100.,
-            turbulence: 36.,
-            glow: 0.85,
+            duration: 0.85,
+            particles: 520.,
+            size: 2.25,
+            drift: 115.,
+            lift: 58.,
+            turbulence: 28.,
+            glow: 0.65,
         },
     };
 }

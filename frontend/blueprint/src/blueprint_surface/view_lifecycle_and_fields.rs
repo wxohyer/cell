@@ -53,13 +53,9 @@ impl View {
                 presented_layout_generation: 0,
             },
             camera: ViewCameraState {
-                scroll: 0.,
-                pan: Vec2::ZERO,
-                pan_inertia: math::PanInertia::default(),
                 zoom: 1.,
                 graph_view_key,
-                graph_navigation: Default::default(),
-                fitted: std::cell::Cell::new(None),
+                ..Default::default()
             },
             interaction: ViewInteractionState::default(),
             inline_editor: ViewInlineEditorState {
@@ -111,10 +107,13 @@ impl View {
         self.render_caches.reset_on_rebind();
         self.cancel_pointer_intents(true);
         self.state = state;
-        self.camera.pan_inertia.cancel();
-        self.camera.graph_view_key = None;
-        self.camera.graph_navigation.clear();
-        self.camera.scroll = 0.;
+        // Preserve the visible pose, but never carry a gesture, animation or
+        // graph-specific navigation cache into the newly bound document.
+        self.camera = ViewCameraState {
+            pan: self.camera.pan,
+            zoom: self.camera.zoom,
+            ..Default::default()
+        };
         self.interaction.drag = None;
         self.interaction.gesture = None;
         self.clear_hover();

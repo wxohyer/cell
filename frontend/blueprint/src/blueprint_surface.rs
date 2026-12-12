@@ -569,6 +569,7 @@ struct ViewOrganizationState {
 }
 
 /// 画布视图的相机平移、惯性、缩放与分图导航记忆。
+#[derive(Default)]
 struct ViewCameraState {
     scroll: f32,
     pan: Vec2,

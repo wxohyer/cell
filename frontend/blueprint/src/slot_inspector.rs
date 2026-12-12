@@ -115,12 +115,76 @@ enum PathPart {
     Index(usize),
     Field(FieldId),
 }
-/// 嵌套作者值中可编辑叶子的类型化路径及显示标签。
+/// 嵌套作者值中容器和叶子的类型化路径及显示标签。
 #[derive(Clone)]
 struct ValuePath {
     parts: Vec<PathPart>,
     label: String,
 }
+impl ValuePath {
+    fn root(value: &AuthorValue, types: &SlotTypes) -> Result<Vec<Self>, String> {
+        Self {
+            parts: Vec::new(),
+            label: "值".into(),
+        }
+        .collect(value, types, 0)
+    }
+
+    fn child(&self, part: PathPart, label: String) -> Self {
+        let mut parts = self.parts.clone();
+        parts.push(part);
+        Self { parts, label }
+    }
+
+    fn collect(
+        self,
+        value: &AuthorValue,
+        types: &SlotTypes,
+        existing: usize,
+    ) -> Result<Vec<Self>, String> {
+        const LIMIT: usize = 4096;
+        let mut work = vec![(self, value)];
+        let mut paths = Vec::new();
+        while let Some((path, value)) = work.pop() {
+            let children = match value {
+                AuthorValue::Array { items, .. } => items.len(),
+                AuthorValue::Struct { fields, .. } => fields.len(),
+                _ => 0,
+            };
+            // Include pending siblings before materializing labels and path segments.
+            if existing + paths.len() + work.len() + 1 + children > LIMIT {
+                return Err("值路径超出 4096 项预算".into());
+            }
+            match value {
+                AuthorValue::Array { items, .. } => {
+                    for (index, value) in items.iter().enumerate().rev() {
+                        let child =
+                            path.child(PathPart::Index(index), format!("{}[{index}]", path.label));
+                        work.push((child, value));
+                    }
+                }
+                AuthorValue::Struct { ty, fields } => {
+                    let declared = declaration(types, *ty).and_then(|(d, _)| match &d.body {
+                        TypeDeclarationKind::Struct { fields } => Some(fields),
+                        _ => None,
+                    });
+                    for (id, value) in fields.iter().rev() {
+                        let name = declared
+                            .and_then(|fields| fields.iter().find(|field| field.id == *id))
+                            .map_or("字段", |field| field.name.as_str());
+                        let child =
+                            path.child(PathPart::Field(*id), format!("{}.{name}", path.label));
+                        work.push((child, value));
+                    }
+                }
+                _ => {}
+            }
+            paths.push(path);
+        }
+        Ok(paths)
+    }
+}
+
 /// Slot 表单确认产生的语义目标、操作及参数，由外层适配正式命令。
 #[derive(Clone)]
 pub struct SlotRequest {
@@ -472,14 +536,7 @@ impl SlotInspector {
         self.template.output_mut()
     }
     pub fn has_draft(&self, scene: &eui::UiScene) -> bool {
-        self.dirty
-            || scene
-                .with_widget(self.template.id("slot-value").unwrap(), |w| {
-                    w.as_any()
-                        .downcast_ref::<TextInput>()
-                        .is_some_and(|t| !t.preedit().is_empty())
-                })
-                .unwrap_or(false)
+        self.dirty || self.has_composition(scene)
     }
     /// 仅结束本地输入法/编辑资格；外层 Host 仍可能持有已提交或未知请求的精确来源与模型。
     pub fn retire_input_composition(&mut self, ui: &mut DeclarativeUi) {
@@ -490,70 +547,30 @@ impl SlotInspector {
         }
     }
     fn select(&mut self, index: usize) -> Result<(), String> {
-        self.selected = index;
-        self.rebuild = true;
-        self.draft = match self.entries.get(index).map(|e| &e.editor) {
-            Some(SlotEditorKind::Value { value, .. }) => Some(value.clone()),
-            _ => None,
+        // Resolve the entire candidate before retiring the previous input session.
+        let (draft, paths) = match self.entries.get(index).map(|e| &e.editor) {
+            Some(SlotEditorKind::Value { value, types, .. }) => {
+                let paths = ValuePath::root(value, types)?;
+                (Some(value.clone()), paths)
+            }
+            _ => (None, Vec::new()),
         };
-        self.choice = self.baseline_choices.get(index).copied().flatten();
+        self.selected = index;
+        self.draft = draft;
+        self.paths = paths;
         self.path = 0;
         self.dirty = false;
-        self.error = None;
-        self.rebuild_paths()?;
+        self.rebuild = true;
         self.refresh_input();
         if self.draft.is_none() {
             self.choice = self.baseline_choices.get(index).copied().flatten();
         }
         Ok(())
     }
-    fn rebuild_paths(&mut self) -> Result<(), String> {
-        self.paths.clear();
-        if let Some(value) = &self.draft {
-            let types = match &self.entries[self.selected].editor {
-                SlotEditorKind::Value { types, .. } => types,
-                _ => unreachable!(),
-            };
-            let mut work = vec![(Vec::new(), "值".to_string(), value)];
-            while let Some((parts, label, value)) = work.pop() {
-                if self.paths.len() >= 4096 {
-                    return Err("值路径超出 4096 项预算".into());
-                }
-                self.paths.push(ValuePath {
-                    parts: parts.clone(),
-                    label: label.clone(),
-                });
-                match value {
-                    AuthorValue::Array { items, .. } => {
-                        for (i, value) in items.iter().enumerate().rev() {
-                            let mut child = parts.clone();
-                            child.push(PathPart::Index(i));
-                            work.push((child, format!("{label}[{i}]"), value));
-                        }
-                    }
-                    AuthorValue::Struct { ty, fields } => {
-                        for (id, value) in fields.iter().rev() {
-                            let field_name = declaration(types, *ty)
-                                .and_then(|(d, _)| match &d.body {
-                                    TypeDeclarationKind::Struct { fields } => {
-                                        fields.iter().find(|f| f.id == *id).map(|f| f.name.as_str())
-                                    }
-                                    _ => None,
-                                })
-                                .unwrap_or("字段");
-                            let mut child = parts.clone();
-                            child.push(PathPart::Field(*id));
-                            work.push((child, format!("{label}.{field_name}"), value));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if self.path >= self.paths.len() {
-            self.path = 0;
-        }
-        Ok(())
+    fn current_mut(&mut self) -> Result<&mut AuthorValue, String> {
+        let path = self.paths.get(self.path).ok_or("值路径已退休")?;
+        at_mut(self.draft.as_mut().ok_or("值已退休")?, &path.parts)
+            .ok_or_else(|| "值路径已退休".into())
     }
     fn current(&self) -> Option<&AuthorValue> {
         at(self.draft.as_ref()?, &self.paths.get(self.path)?.parts)
@@ -572,27 +589,14 @@ impl SlotInspector {
         self.error = None;
     }
     fn current_type(&self) -> Option<PinType> {
-        let SlotEditorKind::Value { ty, types, .. } = &self.entries.get(self.selected)?.editor
-        else {
-            return None;
-        };
-        let mut ty = *ty;
-        for part in &self.paths.get(self.path)?.parts {
-            let (declaration, import) = declaration(types, ty)?;
-            ty = match (part, &declaration.body) {
-                (PathPart::Index(_), TypeDeclarationKind::Array { element, .. }) => {
-                    qualify(*element, import)
-                }
-                (PathPart::Field(id), TypeDeclarationKind::Struct { fields }) => {
-                    qualify(fields.iter().find(|f| f.id == *id)?.data_type, import)
-                }
-                _ => return None,
-            };
-        }
-        Some(ty)
+        self.current_contract().map(|(ty, _)| ty)
     }
-    // 展示遵循真实声明位宽；候选保留完整位模式，普通 binary64 与 Vector 不按 f32 缩短。
     fn current_numeric(&self) -> Option<&blueprint_editor::NumericContract> {
+        self.current_contract()?.1
+    }
+    // Resolve each segment in its declaring import. Presentation and choices must
+    // agree on both the qualified field type and its numeric width.
+    fn current_contract(&self) -> Option<(PinType, Option<&blueprint_editor::NumericContract>)> {
         let SlotEditorKind::Value { ty, types, .. } = &self.entries.get(self.selected)?.editor
         else {
             return None;
@@ -621,7 +625,7 @@ impl SlotInspector {
                 _ => return None,
             }
         }
-        numeric
+        Some((ty, numeric))
     }
     fn choices(&self) -> Vec<(String, SemanticValue)> {
         if let Some(ty @ (PinType::Handle | PinType::Resource)) = self.current_type() {
@@ -760,6 +764,77 @@ impl SlotInspector {
             self.error.as_deref().unwrap_or(status),
         );
     }
+    fn edit_array(&mut self, add: bool) -> Result<(), String> {
+        let Some(SlotEditorKind::Value { types, .. }) =
+            self.entries.get(self.selected).map(|e| &e.editor)
+        else {
+            return Err("参数类型已退休".into());
+        };
+        let AuthorValue::Array { ty, items } = self.current().ok_or("数组已退休")? else {
+            return Err("当前路径不是数组".into());
+        };
+        let (decl, import) = declaration(types, *ty).ok_or("数组类型未完整读取")?;
+        let TypeDeclarationKind::Array {
+            element,
+            max_items,
+            ref element_numeric,
+        } = decl.body
+        else {
+            return Err("数组声明不匹配".into());
+        };
+        if add && items.len() >= max_items as usize {
+            return Err("数组已达到声明容量".into());
+        }
+        // Paths are in preorder. Only the final element's contiguous subtree
+        // changes, so no previous value, sibling path or large string is cloned.
+        let parent = self.paths.get(self.path).ok_or("数组路径已退休")?;
+        let depth = parent.parts.len();
+        let end = self.path
+            + 1
+            + self.paths[self.path + 1..]
+                .iter()
+                .take_while(|p| p.parts.len() > depth)
+                .count();
+        if add {
+            let value = default_value_bounded(
+                types,
+                qualify(element, import),
+                0,
+                &mut 0,
+                element_numeric.as_ref(),
+            )?;
+            let branch = parent.child(
+                PathPart::Index(items.len()),
+                format!("{}[{}]", parent.label, items.len()),
+            );
+            let paths = branch.collect(&value, types, self.paths.len())?;
+            let AuthorValue::Array { items, .. } = self.current_mut()? else {
+                return Err("数组已退休".into());
+            };
+            items.push(value);
+            self.paths.splice(end..end, paths);
+        } else {
+            if items.is_empty() {
+                return Ok(());
+            }
+            let last = self.paths[self.path + 1..end]
+                .iter()
+                .rposition(|p| p.parts.len() == depth + 1)
+                .ok_or("数组路径已退休")?
+                + self.path
+                + 1;
+            let AuthorValue::Array { items, .. } = self.current_mut()? else {
+                return Err("数组已退休".into());
+            };
+            items.pop();
+            self.paths.drain(last..end);
+        }
+        self.dirty = true;
+        self.rebuild = true;
+        self.refresh_input();
+        Ok(())
+    }
+
     pub fn is_navigation(&self, action: &UiAction) -> bool {
         action.kind == UiActionKind::SelectionChanged
             && ["slot-entry", "slot-path"]
@@ -805,8 +880,7 @@ impl SlotInspector {
                     };
                     let variant: VariantId = id.parse().map_err(|_| "枚举选项失效")?;
                     let new = AuthorValue::Enum { ty: *ty, variant };
-                    *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap() =
-                        new;
+                    *self.current_mut()? = new;
                 }
                 if matches!(
                     self.current_type(),
@@ -819,8 +893,7 @@ impl SlotInspector {
                         }
                         _ => return Err("绑定选项错误".into()),
                     };
-                    *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap() =
-                        value;
+                    *self.current_mut()? = value;
                 }
                 self.choice = Some(index);
                 self.dirty = true;
@@ -834,9 +907,9 @@ impl SlotInspector {
             if text.len() > 16384 {
                 return Err("字段文本超出预算".into());
             }
+            let result = parse_scalar(self.current().ok_or("值已退休")?, text);
             self.input = text.clone();
             self.dirty = true;
-            let result = parse_scalar(self.current().ok_or("值已退休")?, text);
             match result {
                 Ok(value) => {
                     let bytes = self
@@ -849,8 +922,7 @@ impl SlotInspector {
                         self.error = Some("实例值文本超过 2 MiB 预算".into());
                         return Ok(Some(None));
                     }
-                    *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap() =
-                        value;
+                    *self.current_mut()? = value;
                     self.error = None;
                 }
                 Err(error) => self.error = Some(error),
@@ -864,60 +936,9 @@ impl SlotInspector {
             self.select(self.selected)?;
             return Ok(Some(None));
         }
-        if Some(action.source) == self.template.id("slot-add")
-            || Some(action.source) == self.template.id("slot-remove")
-        {
-            let Some(SlotEditorKind::Value { types, .. }) =
-                self.entries.get(self.selected).map(|e| &e.editor)
-            else {
-                return Err("参数类型已退休".into());
-            };
-            let AuthorValue::Array { ty, items } = self.current().ok_or("数组已退休")? else {
-                return Err("当前路径不是数组".into());
-            };
-            let (decl, import) = declaration(types, *ty).ok_or("数组类型未完整读取")?;
-            let TypeDeclarationKind::Array {
-                element,
-                max_items,
-                ref element_numeric,
-            } = decl.body
-            else {
-                return Err("数组声明不匹配".into());
-            };
-            let add = Some(action.source) == self.template.id("slot-add");
-            if add && items.len() >= max_items as usize {
-                return Err("数组已达到声明容量".into());
-            }
-            let value = if add {
-                Some(default_value_bounded(
-                    types,
-                    qualify(element, import),
-                    0,
-                    &mut 0,
-                    element_numeric.as_ref(),
-                )?)
-            } else {
-                None
-            };
-            let previous = self.draft.clone();
-            let AuthorValue::Array { items, .. } =
-                at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap()
-            else {
-                unreachable!()
-            };
-            if let Some(value) = value {
-                items.push(value);
-            } else {
-                items.pop();
-            }
-            self.dirty = true;
-            if let Err(error) = self.rebuild_paths() {
-                self.draft = previous;
-                self.rebuild_paths()?;
-                return Err(error);
-            }
-            self.rebuild = true;
-            self.refresh_input();
+        let add = Some(action.source) == self.template.id("slot-add");
+        if add || Some(action.source) == self.template.id("slot-remove") {
+            self.edit_array(add)?;
             return Ok(Some(None));
         }
         if Some(action.source) == self.template.id("slot-apply")
@@ -928,9 +949,18 @@ impl SlotInspector {
             }
             let reset = Some(action.source) == self.template.id("slot-reset");
             if reset && self.staging {
-                self.draft = self.original_values.get(self.selected).cloned().flatten();
+                let original = self
+                    .original_values
+                    .get(self.selected)
+                    .and_then(Option::as_ref);
+                self.paths = match (original, self.entries.get(self.selected).map(|e| &e.editor)) {
+                    (Some(value), Some(SlotEditorKind::Value { types, .. })) => {
+                        ValuePath::root(value, types)?
+                    }
+                    _ => Vec::new(),
+                };
+                self.draft = original.cloned();
                 self.path = 0;
-                self.rebuild_paths()?;
                 self.refresh_input();
             }
             let entry = self.entries.get(self.selected).ok_or("请选择实例参数")?;
@@ -1094,6 +1124,87 @@ mod tests {
                 .unwrap();
         }
     }
+    fn array_entry(items: usize, seed: u128) -> SlotEntry {
+        let mut ids = SequenceIdGenerator::new(seed);
+        let asset: db::AssetId = ids.generate();
+        let id = ids.generate();
+        let ty = PinType::NamedType(id);
+        SlotEntry {
+            target: blueprint_editor::attachment_authoring::slot_member_ref(
+                asset.into_raw(),
+                ids.generate(),
+                "variables",
+                ids.generate::<blueprint_editor::VariableId>(),
+            ),
+            label: "Counts".into(),
+            editor: SlotEditorKind::Value {
+                ty,
+                value: AuthorValue::Array {
+                    ty,
+                    items: vec![AuthorValue::Integer(1); items],
+                },
+                types: SlotTypes {
+                    local: vec![TypeDeclaration {
+                        id,
+                        name: "Counts".into(),
+                        body: TypeDeclarationKind::Array {
+                            element_numeric: None,
+                            element: PinType::Integer,
+                            max_items: 4096,
+                        },
+                    }],
+                    ..Default::default()
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn rejected_entry_change_preserves_the_previous_path_and_unconfirmed_input() {
+        let theme = Theme::default();
+        let (_, mut form) = SlotInspector::new(
+            vec![array_entry(1, 104100), array_entry(4096, 105100)],
+            &theme,
+        )
+        .unwrap();
+        form.action(&selection(form.template.id("slot-path").unwrap(), 1))
+            .unwrap();
+        form.take_rebuild(&theme);
+        form.action(
+            &UiAction::new(
+                form.template.id("slot-value").unwrap(),
+                UiActionKind::ValueChanged,
+            )
+            .with_value(UiActionValue::Text("19".into())),
+        )
+        .unwrap();
+        let candidate = form.value_candidate().unwrap();
+        let result = form.action(&selection(form.template.id("slot-entry").unwrap(), 1));
+        assert!(result.is_err_and(|error| error.contains("4096")));
+        assert_eq!((form.selected, form.path), (0, 1));
+        assert_eq!(form.current(), Some(&AuthorValue::Integer(19)));
+        assert_eq!(form.input, "19");
+        assert!(form.dirty);
+        assert!(!form.needs_rebuild());
+        assert_eq!(form.value_candidate().unwrap(), candidate);
+    }
+
+    #[test]
+    fn rejected_append_preserves_clean_draft_and_all_existing_paths() {
+        let (_, mut form) =
+            SlotInspector::new(vec![array_entry(4095, 106100)], &Theme::default()).unwrap();
+        let original = form.value_candidate().unwrap();
+        let result = form.action(&UiAction::new(
+            form.template.id("slot-add").unwrap(),
+            UiActionKind::Activated,
+        ));
+        assert!(result.is_err_and(|error| error.contains("4096")));
+        assert!(!form.dirty);
+        assert!(!form.needs_rebuild());
+        assert_eq!(form.paths.len(), 4096);
+        assert_eq!(form.value_candidate().unwrap(), original);
+    }
+
     #[test]
     fn nested_array_draft_is_typed_bounded_and_one_confirmed_request() {
         let mut ids = SequenceIdGenerator::new(99123100);

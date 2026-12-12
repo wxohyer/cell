@@ -1,7 +1,7 @@
 //! 画布搜索弹层：标准输入框和按钮，只排版本绑定的 Create，不持有作者正文。
 use super::*;
 use crate::blueprint_availability::INPUT_EVENT_CREATE;
-use blueprint_editor::{BlueprintInput, BlueprintKey, NodeTemplate};
+use blueprint_editor::{BlueprintInput, BlueprintKey, NodeTemplate, PinType};
 use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +51,8 @@ struct SearchAdmission {
     template: bool,
     input_graph: bool,
     input_event: bool,
+    connected: bool,
+    promote: bool,
 }
 
 impl State {
@@ -81,9 +83,19 @@ impl State {
         });
         SearchAdmission {
             template: self.operation_reason(NODE_CREATE).is_none(),
+            connected: self.can_create_connected(),
+            promote: self.operation_reason("behavior.variable_create").is_none(),
             input_graph,
             input_event: input_graph && self.operation_reason(INPUT_EVENT_CREATE).is_none(),
         }
+    }
+
+    pub(super) fn can_create_connected(&self) -> bool {
+        self.availability
+            .as_ref()
+            .is_none_or(|a| a.connected_create)
+            && self.operation_reason(NODE_CREATE).is_none()
+            && self.operation_reason("blueprint.pin_connect").is_none()
     }
 
     pub(super) fn can_open_node_search(&self) -> bool {
@@ -92,7 +104,61 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
+struct WireSource {
+    endpoint: PinEndpoint,
+    direction: PinDirection,
+    ty: PinType,
+}
+
+impl WireSource {
+    fn promotion(self) -> Option<NodeTemplate> {
+        matches!(
+            self.ty,
+            PinType::Boolean
+                | PinType::Integer
+                | PinType::Number
+                | PinType::String
+                | PinType::Text
+                | PinType::Name
+                | PinType::Color
+                | PinType::Vector
+                | PinType::Object
+        )
+        .then_some(if self.direction == PinDirection::Input {
+            NodeTemplate::GetVariable
+        } else {
+            NodeTemplate::SetVariable
+        })
+    }
+
+    fn fits(self, candidate: Candidate, state: &State, promote: bool) -> bool {
+        let Candidate::Template(template) = candidate else {
+            return false;
+        };
+        match template {
+            NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
+                return promote && self.promotion() == Some(template);
+            }
+            NodeTemplate::GetLocal | NodeTemplate::SetLocal => return false,
+            _ => {}
+        }
+        let metadata = state
+            .qualified_inspector_metadata()
+            .map(|m| m.definition.as_ref());
+        template.pins().iter().any(|pin| {
+            let (target, source) = match (self.direction, pin.direction) {
+                (PinDirection::Output, PinDirection::Input) => (pin.data_type, self.ty),
+                (PinDirection::Input, PinDirection::Output) => (self.ty, pin.data_type),
+                _ => return false,
+            };
+            wire_feedback::pin_types_compatible(metadata, target, source)
+        })
+    }
+}
+
 pub(super) struct NodeSearch {
+    wire: Option<WireSource>,
     id: WidgetId,
     bounds: Rect,
     search: TextInput,
@@ -115,6 +181,7 @@ impl NodeSearch {
         let mut search = TextInput::new();
         search.set_placeholder("搜索添加节点…");
         Self {
+            wire: None,
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             search,
@@ -134,6 +201,8 @@ impl NodeSearch {
         }
     }
     pub fn open(&mut self, geometry: CanvasGeometry, screen: Vec2) {
+        self.wire = None;
+        self.search.set_placeholder("搜索添加节点…");
         self.geometry = Some(geometry);
         self.point = (screen - geometry.origin) / geometry.scale;
         self.search.set_text("");
@@ -162,7 +231,22 @@ impl NodeSearch {
         );
         self.layout(min, Vec2::new(width, height));
     }
+    pub(super) fn restrict_to_pin(&mut self, node: &BlueprintNode, index: usize) {
+        let (Some(id), Some(pin)) = (node.pin_id(index), node.pin(index)) else {
+            self.close();
+            return;
+        };
+        self.wire = Some(WireSource {
+            endpoint: (node.id, id),
+            direction: pin.direction,
+            ty: pin.data_type,
+        });
+        self.search
+            .set_placeholder(format!("{} · 搜索可连接节点…", pin.data_type.label()));
+        self.rebuild();
+    }
     pub fn close(&mut self) {
+        self.wire = None;
         self.geometry = None;
         self.armed = None;
         self.row_capture = false;
@@ -201,14 +285,43 @@ impl NodeSearch {
             .into_iter()
             .chain(self.admission.input_graph.then_some(Candidate::InputEvent))
             .chain(templates)
-            .filter(|candidate| candidate.matches(&self.query))
+            .filter(|candidate| {
+                self.wire.is_none_or(|wire| {
+                    wire.fits(*candidate, &self.state.borrow(), self.admission.promote)
+                })
+            })
+            .filter(|candidate| {
+                candidate.matches(&self.query)
+                    || (self.wire.is_some()
+                        && matches!(
+                            candidate,
+                            Candidate::Template(
+                                NodeTemplate::GetVariable | NodeTemplate::SetVariable
+                            )
+                        )
+                        && "提升为实例变量 promote variable".contains(&self.query))
+            })
             .collect();
+        if self.wire.is_some() {
+            self.candidates.sort_by_key(|candidate| {
+                !matches!(
+                    candidate,
+                    Candidate::Template(NodeTemplate::GetVariable | NodeTemplate::SetVariable)
+                )
+            });
+        }
         let registry = blueprint_editor::BlueprintNodeRegistry::new();
-        let function_graph = self.state.borrow().author.document.as_ref().is_some_and(|d| {
-            d.nodes
-                .iter()
-                .any(|n| n.template == NodeTemplate::FunctionEntry)
-        });
+        let function_graph = self
+            .state
+            .borrow()
+            .author
+            .document
+            .as_ref()
+            .is_some_and(|d| {
+                d.nodes
+                    .iter()
+                    .any(|n| n.template == NodeTemplate::FunctionEntry)
+            });
         self.buttons = self
             .candidates
             .iter()
@@ -224,7 +337,15 @@ impl NodeSearch {
                     }
                     Candidate::InputEvent => self.admission.input_event,
                 };
-                let mut caption = candidate.caption(&registry);
+                let mut caption = match (self.wire, candidate) {
+                    (Some(_), Candidate::Template(NodeTemplate::GetVariable)) => {
+                        "提升为实例变量 · Get".into()
+                    }
+                    (Some(_), Candidate::Template(NodeTemplate::SetVariable)) => {
+                        "提升为实例变量 · Set（需连接执行线）".into()
+                    }
+                    _ => candidate.caption(&registry),
+                };
                 if !allowed {
                     caption.push_str(" · 当前图不可用");
                 }
@@ -335,7 +456,40 @@ impl NodeSearch {
             self.close();
             return;
         }
-        let kind = candidate.edit(self.point);
+        let kind = if let Some(wire) = self.wire {
+            let Candidate::Template(template) = candidate else {
+                return;
+            };
+            let (node, pin) = wire.endpoint;
+            if !self.admission.connected
+                || !wire.fits(candidate, &s, self.admission.promote)
+                || !s
+                    .author
+                    .document
+                    .as_ref()
+                    .and_then(|d| d.node(node))
+                    .and_then(|n| n.pin_index(pin).and_then(|i| n.pin(i)))
+                    .is_some_and(|p| (p.direction, p.data_type) == (wire.direction, wire.ty))
+            {
+                drop(s);
+                self.close();
+                return;
+            }
+            let width = if wire.direction == PinDirection::Input {
+                template.default_size_array()[0]
+            } else {
+                0.
+            };
+            BlueprintEditKind::CreateConnected {
+                template,
+                node,
+                pin,
+                position: self.point - Vec2::new(width, 48.),
+                initial: None,
+            }
+        } else {
+            candidate.edit(self.point)
+        };
         if let Some(reason) = s.operation_reason(operation_for_edit(&kind)) {
             s.ui_feedback.push(reason.clone());
             s.operation_feedback = Some((Some(geometry.context), reason));
@@ -766,13 +920,79 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
     #[test]
+    fn wire_release_filters_search_and_queues_one_connected_edit() {
+        for (query_text, expected) in [
+            ("浮点 +", NodeTemplate::Add),
+            ("提升", NodeTemplate::SetVariable),
+        ] {
+            let (views, mut scene) = fixture();
+            let graph = views.state.borrow().author.document.clone().unwrap();
+            let source = &graph.nodes[0];
+            let geometry = views.canvas_geometry().unwrap();
+            let start = scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .pin_position(source, 0, geometry.origin, geometry.scale);
+            let end = Vec2::new(540., 420.);
+            pointer(
+                &mut scene,
+                start,
+                eui::PointerEventKind::Down,
+                eui::PointerButton::Primary,
+            );
+            pointer(
+                &mut scene,
+                end,
+                eui::PointerEventKind::Move,
+                eui::PointerButton::Primary,
+            );
+            pointer(
+                &mut scene,
+                end,
+                eui::PointerEventKind::Up,
+                eui::PointerButton::Primary,
+            );
+            assert!(views.node_search_open());
+            assert!(views.take_edit_actions().is_empty());
+            let popup = &scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search;
+            assert!(
+                !popup
+                    .candidates
+                    .contains(&Candidate::Template(NodeTemplate::Boolean))
+            );
+            assert!(
+                !popup
+                    .candidates
+                    .contains(&Candidate::Template(NodeTemplate::Branch))
+            );
+            assert!(popup.candidates.contains(&Candidate::Template(expected)));
+            query(&mut scene, query_text);
+            key(&mut scene, eui::UiKey::Enter);
+            assert!(!views.node_search_open());
+            assert!(matches!(views.take_edit_actions().as_slice(),
+                [BlueprintEditAction { kind: BlueprintEditKind::CreateConnected { node, pin, template, .. }, .. }]
+                if *node == source.id && Some(*pin) == source.pin_id(0) && *template == expected));
+        }
+    }
+
+    #[test]
     fn node_search_adds_one_input_event_for_new_and_legacy_searches() {
         use blueprint_editor::{BlueprintDefinition, GraphDefinition};
 
         let (views, mut scene) = fixture();
         let (context, graph) = {
             let state = views.state.borrow();
-            (state.author.context.unwrap(), state.author.document.clone().unwrap())
+            (
+                state.author.context.unwrap(),
+                state.author.document.clone().unwrap(),
+            )
         };
         let GraphTarget::Definition {
             definition,
@@ -891,12 +1111,14 @@ mod tests {
             .as_any_mut()
             .downcast_mut::<View>()
             .unwrap()
-            .camera.pan += Vec2::new(20., 0.);
+            .camera
+            .pan += Vec2::new(20., 0.);
         scene.update(SIZE, Default::default());
         assert!(!views.node_search_open());
         let context = views.state.borrow().author.context;
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
             layout_only_organization: false,
+            connected_create: false,
             pending: false,
             context,
             blocked_reason: Some("项目为只读，无法编辑".into()),
@@ -1025,7 +1247,16 @@ mod tests {
             ..Default::default()
         });
         assert!(views.take_edit_actions().is_empty());
-        assert!(views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
+        assert!(
+            views
+                .state
+                .borrow()
+                .pending
+                .pending_move
+                .as_ref()
+                .unwrap()
+                .accepted
+        );
         assert!(views.operation_feedback().unwrap().contains("不支持"));
         scene.update(SIZE, Default::default());
     }

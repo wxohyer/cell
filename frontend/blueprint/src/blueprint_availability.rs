@@ -60,6 +60,8 @@ pub struct BlueprintAvailability {
     pub blocked_reason: Option<String>,
     /// 文档宿主仅支持无折叠组图上的布局操作。其余宿主保留完整组织能力。
     pub layout_only_organization: bool,
+    /// 宿主支持在单次 node_create 中绑定原引脚。
+    pub connected_create: bool,
     pub operations: BTreeMap<String, BlueprintOperationState>,
 }
 impl BlueprintAvailability {

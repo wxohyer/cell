@@ -731,29 +731,12 @@ impl View {
     }
 
     pub(super) fn camera_motion_active(&self) -> bool {
-        if !matches!(self.kind, Kind::Canvas) {
-            return false;
-        }
-        if self.camera.pan_inertia.is_active()
-            || self.camera.pan_target.is_some()
-            || self.camera.zoom_target.is_some()
-            || self.camera.pan_bounce_velocity != Vec2::ZERO
-            || self.camera.focus_pulse.is_some()
-        {
-            return true;
-        }
-        if self.interaction.drag.is_none()
-            && self
-                .state
-                .borrow()
-                .author
-                .document
-                .as_ref()
-                .is_some_and(|d| self.pan_overscroll(d).length_squared() > 0.01)
-        {
-            return true;
-        }
-        false
+        matches!(self.kind, Kind::Canvas)
+            && (self.camera.pan_inertia.is_active()
+                || self.camera.pan_bouncing
+                || self.camera.pan_target.is_some()
+                || self.camera.zoom_target.is_some()
+                || self.camera.focus_pulse.is_some())
     }
     pub(super) fn node_rect(&self, n: &BlueprintNode, origin: Vec2, scale: f32) -> Rect {
         if matches!(self.kind, Kind::Canvas)

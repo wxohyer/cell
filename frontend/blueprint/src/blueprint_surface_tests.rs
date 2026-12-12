@@ -3551,3 +3551,271 @@ mod inspector_identity_tests {
         assert!(views.inspector_identity().is_none());
     }
 }
+
+#[cfg(test)]
+mod camera_ux_tests {
+    use super::*;
+    use eui::PointerEventKind;
+
+    fn canvas_fixture() -> (
+        BlueprintViews,
+        eui::UiScene,
+        Arc<BlueprintEditor>,
+        NodeId,
+        NodeId,
+    ) {
+        let mut graph = BlueprintEditor::new();
+        let first = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        let second = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(first), "camera-ux".into());
+        let context = BlueprintEditContext {
+            graph: crate::test_support::current_graph(&graph),
+            project: db::ProjectId::from_bytes([9; 16]).unwrap(),
+            asset: db::AssetId::from_bytes([10; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        views.set_edit_context(Some(context), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        (views, scene, graph, first, second)
+    }
+
+    #[test]
+    fn rubber_band_overscroll_resists_and_bounces_back_to_nodes_bounds() {
+        let (views, mut scene, graph, _, _) = canvas_fixture();
+        // 空图不应施加边界限制。
+        let empty = BlueprintEditor::new();
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.canvas_pan_bounds(&empty).is_none());
+            assert!(view.canvas_pan_bounds(&graph).is_some());
+        }
+
+        // 连续大幅向右平移超出节点包围框安全边界，验证橡皮筋阻尼与回弹。
+        let center = Vec2::new(400., 300.);
+        for _ in 0..8 {
+            assert!(views.navigate_canvas(
+                &mut scene,
+                center,
+                Vec2::new(300., 0.),
+                1.0,
+                false
+            ));
+        }
+        let (overscrolled_pan, max_pan_x) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (_, max_pan) = view.canvas_pan_bounds(&graph).unwrap();
+            assert!(view.camera.pan.x > max_pan.x, "应允许适度越界产生橡皮筋拉伸");
+            assert!(
+                view.camera.pan.x - max_pan.x <= 180.5,
+                "橡皮筋越界应受软上限约束"
+            );
+            assert!(view.camera.pan_bouncing, "越界平移后应触发回弹标志");
+            (view.camera.pan, max_pan.x)
+        };
+        assert!(views.pan_inertia_active());
+
+        // 推进弹簧帧，验证平滑回弹至安全边界内并收敛静止。
+        for _ in 0..80 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        let settled_pan = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .camera
+            .pan;
+        assert!(settled_pan.x < overscrolled_pan.x);
+        assert!(
+            (settled_pan.x - max_pan_x).abs() <= 0.5,
+            "回弹应收敛至安全边界: settled={settled_pan:?}, max_x={max_pan_x}"
+        );
+        assert!(!views.pan_inertia_active());
+    }
+
+    #[test]
+    fn focus_node_if_outside_viewport_eases_offscreen_node_and_respects_manual_cancel() {
+        let mut graph = BlueprintEditor::new();
+        let near = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        let far = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(2600., 1800.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(near), "focus-ux".into());
+        let context = BlueprintEditContext {
+            graph: crate::test_support::current_graph(&graph),
+            project: db::ProjectId::from_bytes([11; 16]).unwrap(),
+            asset: db::AssetId::from_bytes([12; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        views.set_edit_context(Some(context), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        // 放大并聚焦近处节点，使远处节点明确位于视口之外。
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.camera.zoom = 4.0;
+        });
+        assert!(views.focus_node(&mut scene, near));
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+
+        // 已在视口内的节点不应移动相机。
+        assert!(!views.focus_node_if_outside_viewport(&mut scene, near));
+        assert!(!views.pan_inertia_active());
+
+        // 视口外的节点应启动平滑缓动并附带脉冲高亮。
+        assert!(views.focus_node_if_outside_viewport(&mut scene, far));
+        assert!(views.pan_inertia_active());
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.camera.pan_target.is_some());
+            assert_eq!(view.camera.focus_pulse.map(|(id, _)| id), Some(far));
+        }
+
+        // 推进若干帧使相机到位。
+        for _ in 0..90 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            let rect = view.node_rect(graph.node(far).unwrap(), origin, scale);
+            let node_center = (rect.min + rect.max) * 0.5;
+            let view_center = (view.bounds.min + view.bounds.max) * 0.5;
+            assert!(
+                (node_center - view_center).length() < 1.0,
+                "缓动结束后目标节点应位于视口中心: node={node_center:?}, view={view_center:?}"
+            );
+            assert!(view.camera.pan_target.is_none());
+        }
+
+        // 手动平移应立即打断进行中的聚焦缓动。
+        assert!(views.focus_node_if_outside_viewport(&mut scene, near));
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .camera
+                .pan_target
+                .is_some()
+        );
+        assert!(views.navigate_canvas(
+            &mut scene,
+            Vec2::new(400., 300.),
+            Vec2::new(12., 0.),
+            1.0,
+            false
+        ));
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .camera
+                .pan_target
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn focus_shortcut_and_return_pill_recover_offscreen_graph() {
+        let (views, mut scene, graph, first, _) = canvas_fixture();
+        // 手动将相机移到所有节点都不可见的位置，验证「回到节点 (F)」胶囊出现且可点击回正。
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.camera.pan = Vec2::new(3000., 2000.);
+            view.camera.zoom = 1.5;
+        });
+        let pill_center = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.return_pill_visible(&graph));
+            let pill = camera_motion::return_to_nodes_pill_rect(view.bounds);
+            (pill.min + pill.max) * 0.5
+        };
+
+        // 点击悬浮胶囊触发平滑全览回正。
+        for (kind, pressed) in [(PointerEventKind::Down, true), (PointerEventKind::Up, false)] {
+            scene.update_with_event(
+                Vec2::new(800., 600.),
+                Default::default(),
+                UiEventKind::Pointer(eui::PointerEvent {
+                    kind,
+                    button: eui::PointerButton::Primary,
+                    position: pill_center,
+                    pressed,
+                    modifiers: Default::default(),
+                }),
+            );
+        }
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert_eq!(view.camera.pan_target, Some(Vec2::ZERO));
+            assert_eq!(view.camera.zoom_target, Some(1.0));
+        }
+
+        // 清空动画后测试 F 快捷键：有选中节点时平滑聚焦到选中节点，无选中时平滑全览。
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.camera.cancel_animations();
+            view.camera.pan = Vec2::new(1500., 900.);
+            view.camera.zoom = 1.4;
+        });
+        views.set_selections(&[first], Some(first));
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Character("f".into()),
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            },
+        );
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.camera.pan_target.is_some());
+            assert_eq!(view.camera.focus_pulse.map(|(id, _)| id), Some(first));
+        }
+
+        views.set_selections(&[], None);
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Character("f".into()),
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            },
+        );
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert_eq!(view.camera.pan_target, Some(Vec2::ZERO));
+            assert_eq!(view.camera.zoom_target, Some(1.0));
+        }
+    }
+}

@@ -3,11 +3,67 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 
 use crate::{
-    FontRequest, FontRole, FontWeight, Renderer, StrokeStyle, Theme,
+    FontRequest, FontRole, FontWeight, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
+    OverlayPointerPolicy, OverlayWidget, Renderer, StrokeStyle, Theme,
     widgets::visual::multiply_alpha,
 };
 
 use super::{RowState, TreeGrid, TreeGridPaintStats, interaction::Press, intersect};
+
+impl OverlayWidget for TreeGrid {
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let Some(Press::Row {
+            drag: Some(drag), ..
+        }) = &self.press
+        else {
+            return None;
+        };
+        Some(OverlayDescriptor {
+            kind: OverlayKind::DragPreview,
+            bounds: drag_preview_bounds(drag.position?),
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: false,
+            creates_stacking_context: false,
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        let Some(Press::Row {
+            drag: Some(drag), ..
+        }) = &self.press
+        else {
+            return;
+        };
+        let Some(position) = drag.position else {
+            return;
+        };
+        let bounds = drag_preview_bounds(position);
+        renderer.draw_rounded_rect(
+            bounds,
+            CornerRadii::same(5.0),
+            Some(self.style.header_background),
+            Some(StrokeStyle::new(self.style.focus, 1.0)),
+        );
+        let request = FontRequest::role(self.style.font_role);
+        self.paint_text(
+            renderer,
+            bounds,
+            9.0,
+            &drag.label,
+            self.style.text,
+            &request,
+        );
+    }
+}
+
+fn drag_preview_bounds(position: Vec2) -> Rect {
+    Rect::from_min_max(
+        position + Vec2::splat(14.0),
+        position + Vec2::new(206.0, 44.0),
+    )
+}
 
 /// 固定高度和配色。调用方可从当前 Theme 派生样式再覆盖字段。
 #[derive(Clone, Copy, Debug, PartialEq)]

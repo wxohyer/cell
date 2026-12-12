@@ -1,4 +1,4 @@
-use math::Rect;
+use math::{Rect, Vec2};
 
 use crate::motion::MotionTheme;
 use crate::widgets::{
@@ -39,6 +39,7 @@ pub struct EventContext<'a> {
     target: WidgetId,
     current: WidgetId,
     path: &'a [WidgetId],
+    scene_translation: Vec2,
     focused_widget: Option<WidgetId>,
     focus_visible: bool,
     motion_theme: MotionTheme,
@@ -84,6 +85,7 @@ impl<'a> EventContext<'a> {
             target,
             current,
             path,
+            scene_translation: Vec2::ZERO,
             focused_widget,
             focus_visible,
             motion_theme,
@@ -150,6 +152,15 @@ impl<'a> EventContext<'a> {
     /// 获取从根节点到目标控件的路径。
     pub fn path(&self) -> &'a [WidgetId] {
         self.path
+    }
+
+    /// 将路由给当前控件的逻辑坐标转换为场景坐标，用于跨控件交互。
+    pub fn scene_position(&self, position: Vec2) -> Vec2 {
+        position + self.scene_translation
+    }
+
+    pub(crate) fn set_scene_translation(&mut self, translation: Vec2) {
+        self.scene_translation = translation;
     }
 
     pub fn is_focused(&self) -> bool {

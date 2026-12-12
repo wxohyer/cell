@@ -9,7 +9,7 @@ use super::{
     BoundedSemanticsWidget, EventContext, FocusPolicy, UiEvent, Widget, WidgetId,
     WidgetInvalidation, WidgetPolicy, WidgetSurface,
 };
-use crate::{Theme, layout::LayoutSupport, renderer::Renderer};
+use crate::{Theme, UiModifiers, layout::LayoutSupport, renderer::Renderer};
 
 mod interaction;
 mod paint;
@@ -22,6 +22,15 @@ pub use paint::TreeGridStyle;
 
 /// 由宿主提供的稳定行身份。标题、父节点和列值可独立更新。
 pub type TreeGridRowId = Uuid;
+
+/// Optional cross-widget drag from a tree row. All positions use scene logical pixels.
+pub trait TreeGridRowDragHandler {
+    /// Admit a row and return the label to show beside the captured pointer.
+    fn drag_label(&self, row: TreeGridRowId) -> Option<&str>;
+
+    /// Report the original row and final position once after a completed drag.
+    fn drop_row(&mut self, row: TreeGridRowId, position: Vec2, modifiers: UiModifiers);
+}
 
 /// 固定宽度的显示列。首列承载树缩进和展开按钮。
 #[derive(Clone, Debug, PartialEq)]
@@ -275,6 +284,7 @@ pub struct TreeGrid {
     pointer_inside: bool,
     hover: Option<interaction::RowHit>,
     press: Option<Press>,
+    row_drag_handler: Option<Box<dyn TreeGridRowDragHandler>>,
     invalidation: WidgetInvalidation,
     visible_index_revision: u64,
     paint_stats: Cell<TreeGridPaintStats>,
@@ -311,9 +321,23 @@ impl TreeGrid {
             pointer_inside: false,
             hover: None,
             press: None,
+            row_drag_handler: None,
             invalidation: WidgetInvalidation::Layout,
             visible_index_revision: 0,
             paint_stats: Cell::new(TreeGridPaintStats::default()),
+        }
+    }
+
+    /// Replace the row drag handler and retire any press started under the previous handler.
+    pub fn set_row_drag_handler(&mut self, handler: Option<Box<dyn TreeGridRowDragHandler>>) {
+        self.cancel_row_drag();
+        self.row_drag_handler = handler;
+    }
+
+    fn cancel_row_drag(&mut self) {
+        if matches!(self.press, Some(Press::Row { drag: Some(_), .. })) {
+            self.press = None;
+            self.request_paint();
         }
     }
 
@@ -468,6 +492,7 @@ impl TreeGrid {
         if offset == self.offset {
             return false;
         }
+        self.cancel_row_drag();
         self.offset = offset;
         self.hover = None;
         self.request_paint();
@@ -680,6 +705,10 @@ impl Widget for TreeGrid {
     }
 
     fn as_surface_mut(&mut self) -> Option<&mut dyn WidgetSurface> {
+        Some(self)
+    }
+
+    fn as_overlay(&self) -> Option<&dyn super::OverlayWidget> {
         Some(self)
     }
 

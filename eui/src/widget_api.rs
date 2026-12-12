@@ -40,8 +40,8 @@ pub use crate::widgets::{
     RadioOptionType, RadioOrientation, RadioSize, RadioVisual, SegmentId, SegmentItem,
     SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedOrientation,
     SegmentedShape, SegmentedSize, SegmentedStyle, Select, SelectEvent, SelectGroup, SelectOption,
-    SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh, SizeBox, Slider, SliderHandleShape, SliderMark,
-    SliderOrientation, SliderResponse, SliderStyle, SliderTooltipVisibility, Splitter,
+    SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh, SizeBox, Slider, SliderHandleShape,
+    SliderMark, SliderOrientation, SliderResponse, SliderStyle, SliderTooltipVisibility, Splitter,
     SplitterCollapseIconMode, SplitterError, SplitterOrientation, SplitterPanel,
     SplitterPanelConfig, SplitterSize, SplitterStyle, Switch, SwitchEvent, SwitchSize, SwitchStyle,
     TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView, Text, TextEditState, TextInput,
@@ -58,8 +58,8 @@ pub use crate::widgets::{
 };
 pub use crate::widgets::{BoundedSemanticsWidget, ClipboardWidget, OverlayWidget};
 pub use crate::widgets::{
-    TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow, TreeGridRowId,
-    TreeGridStyle,
+    TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow,
+    TreeGridRowDragHandler, TreeGridRowId, TreeGridStyle,
 };
 
 #[cfg(feature = "math-formula")]

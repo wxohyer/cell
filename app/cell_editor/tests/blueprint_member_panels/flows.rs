@@ -149,3 +149,149 @@ fn debug_case(case: &str) {
         "{log}"
     );
 }
+
+fn function_graph(bytes: &[u8]) -> Vec<u8> {
+    use blueprint_definition::{
+        FunctionPurity, GraphDefinition, InterfaceDeclaration, InterfaceKind, NodeData, PinType,
+        PortDeclaration,
+    };
+    let mut doc = decode_program(bytes).unwrap();
+    let main = doc.main_graph;
+    let def = doc.attachment.inline_definition_mut().unwrap();
+    let mut ids = SystemIdGenerator;
+    let graph = ids.generate();
+    let export = ids.generate();
+    let port = |name: &str| PortDeclaration {
+        id: SystemIdGenerator.generate(),
+        name: name.into(),
+        data_type: PinType::Integer,
+    };
+    let input = port("Operand");
+    let output = port("Result");
+    let (arg, result) = (input.id.to_string(), output.id.to_string());
+    def.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Identity".into(),
+        locals: vec![],
+        data: Default::default(),
+    });
+    def.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: "Identity".into(),
+        graph: Some(graph),
+        kind: InterfaceKind::Function,
+        purity: FunctionPurity::Impure,
+        visibility: Default::default(),
+        inputs: vec![input],
+        outputs: vec![output],
+        variable: None,
+        event: None,
+    });
+    blueprint_editor::function_layout::initialize_function(def, export).unwrap();
+    let body = &mut def.graphs.iter_mut().find(|g| g.id == graph).unwrap().data;
+    let mut g = BlueprintEditor::from_graph_data(body).unwrap();
+    let (entry, ret) = (g.nodes[0].id, g.nodes[1].id);
+    wire(&mut g, entry, &arg, ret, &result);
+    *body = g.to_graph_data().unwrap();
+    let call = ids.generate();
+    def.graphs
+        .iter_mut()
+        .find(|g| g.id == main)
+        .unwrap()
+        .data
+        .push_node(NodeData::new(call, T::CallFunction), [420., 80.]);
+    blueprint_editor::author_signature::configure_node(
+        def,
+        main,
+        call,
+        P::Export(Some(export)),
+        &[],
+    )
+    .unwrap();
+    let data = &mut def.graphs.iter_mut().find(|g| g.id == main).unwrap().data;
+    let mut g = BlueprintEditor::from_graph_data(data).unwrap();
+    let start = g
+        .nodes
+        .iter()
+        .find(|n| n.template == T::BeginPlay)
+        .unwrap()
+        .id;
+    let n = g.add_node(T::Integer, Vec2::new(50., 300.));
+    g.node_mut(n).unwrap().property = P::Integer(42);
+    let done = print(&mut g, "result", 80.);
+    wire(&mut g, start, "then", call, "exec");
+    wire(&mut g, n, "value", call, &arg);
+    wire(&mut g, call, "then", done, "exec");
+    wire(&mut g, call, &result, done, "value");
+    *data = g.to_graph_data().unwrap();
+    encode_program(&doc).unwrap()
+}
+
+#[test]
+fn function_debug() {
+    if std::env::var_os(CHILD).is_none() {
+        run_project("flows::function_debug", function_graph);
+        return;
+    }
+    let (mut app, mut input) = open_blueprint();
+    wait_for(&mut app, &mut input, "Identity declaration", |a| {
+        label(a, "Identity").is_some()
+    });
+    let row = find_semantic(&app, |n| {
+        n.semantics.role == SemanticsRole::TreeItem
+            && n.semantics.label.as_deref() == Some("Identity")
+    })
+    .unwrap();
+    // Single click selects the declaration without navigating away from the caller.
+    input.pointer_moved((row.bounds.min + row.bounds.max) * 0.5);
+    input.primary_pressed();
+    frame(&mut app, &mut input);
+    input.primary_released();
+    frame(&mut app, &mut input);
+    wait_for(&mut app, &mut input, "editable function", |a| {
+        control(a, "编辑函数").is_some_and(|n| n.enabled)
+    });
+    click(&mut app, &mut input, "编辑函数");
+    edit_function_text(&mut app, &mut input, "Identity", "PassThrough");
+    click(&mut app, &mut input, "确认修改");
+    wait_for(&mut app, &mut input, "renamed function", |a| {
+        label(a, "PassThrough").is_some() && control(a, "调试当前图").is_some_and(|n| n.enabled)
+    });
+    click(&mut app, &mut input, "调试当前图");
+    wait_for(&mut app, &mut input, "pause", |a| {
+        control(a, "步过").is_some_and(|n| n.enabled)
+    });
+    // The argument may pause separately when evaluated on demand.
+    let close = "关闭冻结代码，返回调试控制";
+    for _ in 0..8 {
+        click(&mut app, &mut input, "步入");
+        frame(&mut app, &mut input);
+        if control(&app, close).is_some() {
+            let log = visible_labels(&app);
+            assert!(log.contains("运行冻结代码 · PassThrough · 只读"), "{log}");
+            click(&mut app, &mut input, close);
+            break;
+        }
+    }
+    wait_for(
+        &mut app,
+        &mut input,
+        "callee argument and caller stack",
+        |a| {
+            let log = visible_labels(a);
+            log.contains("#1 · PassThrough")
+                && log.contains("#2 · main")
+                && log.contains("TreeItem Operand")
+                && log.contains("当前值: 42")
+        },
+    );
+    click(&mut app, &mut input, "步出");
+    wait_for(&mut app, &mut input, "caller restored", |a| {
+        let log = visible_labels(a);
+        log.contains("#1 · main") && !log.contains("TreeItem Operand")
+    });
+    click(&mut app, &mut input, "继续运行");
+    wait_for(&mut app, &mut input, "function result", |a| {
+        visible_labels(a).contains("Alert 42 ")
+    });
+}

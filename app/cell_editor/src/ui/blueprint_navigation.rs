@@ -756,8 +756,21 @@ impl CellEditor {
                 format!("已发布版本 {revision}")
             }
         };
+        // Renaming an interface preserves its backing graph. Resolve the
+        // entry from the same frozen definition used by the call stack.
         let graph_name: String = graph
-            .name
+            .data
+            .nodes
+            .iter()
+            .find(|node| node.template == blueprint_editor::NodeTemplate::FunctionEntry)
+            .and_then(|entry| match entry.property {
+                NodeProperty::Export(Some(id)) => definition
+                    .interfaces
+                    .iter()
+                    .find(|item| item.id == id && item.graph == Some(graph.id)),
+                _ => None,
+            })
+            .map_or(&graph.name, |item| &item.name)
             .chars()
             .filter(|ch| !ch.is_control())
             .take(48)

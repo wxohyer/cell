@@ -612,6 +612,49 @@ fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector) {
     }
 }
 
+fn apply_function_action(
+    app: &mut CellEditor,
+    input: &mut UiInputCollector,
+    node: SemanticsNode,
+    action: SemanticsAction,
+) {
+    assert!(
+        node.enabled,
+        "disabled function control: {}",
+        visible_labels(app)
+    );
+    app.perform_accessibility_action_after_input(
+        SemanticsActionRequest {
+            target: node.id,
+            action,
+        },
+        0,
+    );
+    frame(app, input);
+}
+
+fn edit_function_text(
+    app: &mut CellEditor,
+    input: &mut UiInputCollector,
+    initial: &str,
+    text: &str,
+) {
+    let field = find_semantic(app, |node| {
+        node.semantics.role == SemanticsRole::TextInput
+            && !node.semantics.read_only
+            && node.semantics.value.as_deref() == Some(initial)
+            && (!initial.is_empty()
+                || matches!(node.semantics.label.as_deref(), Some("名称" | "输入函数名")))
+    })
+    .unwrap_or_else(|| {
+        panic!(
+            "missing editable function field {initial:?}: {}",
+            visible_labels(app)
+        )
+    });
+    apply_function_action(app, input, field, SemanticsAction::SetValue(text.into()));
+}
+
 fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     fn row(app: &CellEditor, name: &str, kind: &str) -> bool {
         let expected = format!("类型: {kind}");
@@ -623,44 +666,6 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
         .is_some()
     }
 
-    fn apply(
-        app: &mut CellEditor,
-        input: &mut UiInputCollector,
-        node: SemanticsNode,
-        action: SemanticsAction,
-    ) {
-        assert!(
-            node.enabled,
-            "disabled function control: {}",
-            visible_labels(app)
-        );
-        app.perform_accessibility_action_after_input(
-            SemanticsActionRequest {
-                target: node.id,
-                action,
-            },
-            0,
-        );
-        frame(app, input);
-    }
-
-    fn edit_text(app: &mut CellEditor, input: &mut UiInputCollector, initial: &str, text: &str) {
-        let field = find_semantic(app, |node| {
-            node.semantics.role == SemanticsRole::TextInput
-                && !node.semantics.read_only
-                && node.semantics.value.as_deref() == Some(initial)
-                && (!initial.is_empty()
-                    || matches!(node.semantics.label.as_deref(), Some("名称" | "输入函数名")))
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "missing editable function field {initial:?}: {}",
-                visible_labels(app)
-            )
-        });
-        apply(app, input, field, SemanticsAction::SetValue(text.into()));
-    }
-
     let editable = |app: &CellEditor| control(app, "编辑函数").is_some_and(|node| node.enabled);
     wait_for(app, input, "create function capability", |app| {
         control(app, "新建函数").is_some_and(|node| node.enabled)
@@ -669,7 +674,7 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     wait_for(app, input, "new function form", |app| {
         control(app, "创建").is_some()
     });
-    edit_text(app, input, "", "MoveDistance");
+    edit_function_text(app, input, "", "MoveDistance");
     click(app, input, "创建");
     wait_for(app, input, "new private function projection", |app| {
         row(app, "MoveDistance", "非纯函数") && editable(app)
@@ -684,7 +689,7 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
         wait_for(app, input, "new parameter form", |app| {
             control(app, "确认修改").is_some()
         });
-        edit_text(app, input, "value1", name);
+        edit_function_text(app, input, "value1", name);
         let combo = find_semantic(app, |node| {
             node.semantics.role == SemanticsRole::ComboBox
                 && node.semantics.value.as_deref() == Some("Int")
@@ -694,7 +699,7 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
             .iter()
             .position(|(title, _)| *title == kind)
             .unwrap();
-        apply(
+        apply_function_action(
             app,
             input,
             combo,
@@ -711,7 +716,7 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
             && node.semantics.label.as_deref() == Some("纯函数")
     })
     .expect("purity control");
-    apply(app, input, toggle, SemanticsAction::Activate);
+    apply_function_action(app, input, toggle, SemanticsAction::Activate);
     wait_for(
         app,
         input,

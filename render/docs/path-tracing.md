@@ -11,7 +11,7 @@ render = { path = "../render", features = ["pathtrace"] }
 入口为 `render::pathtrace::{input, material_input, prepare, bvh, atlas, light_tree, lut, pipelines, tracer, job, model_bridge, model_stage, recipe_input, recipe_lighting, environment_texture}`，Native 可选 `pathtrace-denoise-oidn` 提供 CPU OIDN 降噪适配（`denoise_oidn`）。
 
 - **加速结构（`bvh.rs`）**：逐 Mesh SAH BLAS（32B 紧凑节点、16-bin SAH、2-tri 叶子、1-based 深度优先索引，无父指针）与场景级 SAH TLAS；支持每帧 <1 ms 的 `prepare_instance_refit` 动态实例变换重建。
-- **统一纹理图集（`atlas.rs`）**：Skyline 装箱将材质贴图打包为 `Rgba16Float` `texture_2d_array`（最大 4096×4096、1px 边缘扩边、精确 UV 变换与色彩空间线性化），支持 14 种 PBR 贴图用途。
+- **统一纹理图集（`atlas.rs`）** 使用 Skyline 将材质贴图装入 `Rgba8Unorm` 二维纹理数组，单层最大 4096 × 4096，最多 256 层。每张贴图选用尺寸限制内分辨率最高的 mip。只有能完整容纳贴图的位置才参与排序。当前层放不下时继续尝试其他层，必要时新增一层，达到层数上限仍放不下则返回错误。着色器按贴图矩形处理 UV 变换、边界采样和颜色空间转换。
 - **统一光源采样（`light_tree.rs` + `prepare.rs`）**：空间功率加权 Emissive LightTree（含包围盒、法线锥与总功率）、解析灯（Directional / Point / Spot / Area Rectangle）与 2D HDR 环境贴图重要性采样 CDF，三族统一按功率混合并与 BSDF 执行 Power Heuristic MIS。模型浏览器通过临时设置 `TraceSettings::hide_rect_lights_from_camera` 跳过相机射线与矩形灯的相交检测，保留直接照明和次级射线的灯光反射。配方预览和离线渲染默认保持灯板可见。
 - **GPU 实时多散射 LUT（`lut.rs` + `shaders/turquin_lut.wgsl`）**：初始化时在 GPU 计算着色器中实时烘焙 32×32×32 3D Turquin GGX 多散射能量补偿查找表（导体 + 介质透射），替代原有静态 Rust 能量表。
 - **统一 PBR Megakernel（`shaders/`）**：模块化 WGSL（`structs.wgsl`、`rng.wgsl`、`atlas.wgsl`、`bvh.wgsl`、`bsdf.wgsl`、`medium.wgsl`、`lights.wgsl`、`megakernel.wgsl`、`tally.wgsl`、`resolve.wgsl`、`turquin_lut.wgsl`），通过编译期 `override FEAT_*` 常量（Clearcoat / Sheen / Transmission / Volume / Subsurface / Anisotropy / Alpha）按场景实际特征零开销特化。
@@ -33,7 +33,7 @@ render = { path = "../render", features = ["pathtrace"] }
 
 ```bash
 cargo test --locked -p render --features pathtrace,pathtrace-denoise-oidn --lib
-cargo test --locked -p render --features pathtrace,pathtrace-denoise-oidn --test shader_validation --test pathtrace_core_gpu --test material_preview_gpu --test cloth_sheen
+cargo test --locked -p render --features pathtrace,pathtrace-denoise-oidn --test pathtrace_atlas --test shader_validation --test pathtrace_core_gpu --test material_preview_gpu --test cloth_sheen
 cargo check --locked -p render --no-default-features
 cargo check --locked -p render --features pathtrace --target wasm32-unknown-unknown --lib
 ```

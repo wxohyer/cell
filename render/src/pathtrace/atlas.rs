@@ -69,39 +69,31 @@ impl SkylinePage {
         if rw > self.width || rh > self.height {
             return None;
         }
-        let mut best_y = u32::MAX;
-        let mut best_x = u32::MAX;
-        let mut best_idx = None;
-
-        for i in 0..self.nodes.len() {
-            let x = self.nodes[i].0;
-            if x + rw > self.width {
+        let mut best = None;
+        for (i, &(x, _, _)) in self.nodes.iter().enumerate() {
+            if x > self.width - rw {
                 break;
             }
             let mut width_left = rw;
-            let mut j = i;
             let mut y = 0u32;
-            while width_left > 0 {
-                if j >= self.nodes.len() {
-                    y = u32::MAX;
+            for &(_, span, top) in &self.nodes[i..] {
+                y = y.max(top);
+                if y > self.height - rh {
                     break;
                 }
-                y = y.max(self.nodes[j].2);
-                if y + rh > self.height {
-                    y = u32::MAX;
+                if span >= width_left {
+                    // Rank only complete fits, lowest first and then leftmost.
+                    let candidate = (y, x, i);
+                    if best.is_none_or(|previous| candidate < previous) {
+                        best = Some(candidate);
+                    }
                     break;
                 }
-                width_left = width_left.saturating_sub(self.nodes[j].1);
-                j += 1;
-            }
-            if y < best_y || (y == best_y && x < best_x) {
-                best_y = y;
-                best_x = x;
-                best_idx = Some(i);
+                width_left -= span;
             }
         }
 
-        let idx = best_idx?;
+        let (best_y, best_x, idx) = best?;
         let new_node = (best_x, rw, best_y + rh);
         self.nodes.insert(idx, new_node);
 
@@ -224,9 +216,12 @@ pub fn pack_material_atlas(
         .next_power_of_two()
         .clamp(64, max_dim);
     let page_w = max_w.next_power_of_two().max(target_side).min(max_dim);
+    let target_rows = total_area
+        .div_ceil(u64::from(page_w))
+        .min(u64::from(target_side)) as u32;
     let page_h = max_h
         .next_power_of_two()
-        .max(((total_area.div_ceil(u64::from(page_w)) as u32).next_power_of_two()).min(target_side))
+        .max(target_rows.next_power_of_two())
         .min(max_dim);
 
     // Sort descending by height then width for Skyline efficiency.

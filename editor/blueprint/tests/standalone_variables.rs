@@ -1374,6 +1374,31 @@ fn connected_creation_and_promotion_are_atomic_and_survive_reopen() {
                 .id,
             "duration"
         );
+        let variable = after.variables.last().unwrap().id;
+        let reuse = command(
+            &wired,
+            BlueprintEditKind::CreateConnected {
+                template: NodeTemplate::SetVariable,
+                node: add.id,
+                pin: add.pins[2],
+                position: math::Vec2::new(520., 100.),
+                binding: ConnectedBinding::Variable(behavior::member_ref(
+                    asset.into_raw(),
+                    after.id,
+                    "variables",
+                    variable,
+                )),
+            },
+        );
+        accept(&session, &wired, reuse, 6, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&wired.working.encode()).unwrap();
+        let final_definition = doc.attachment.inline_definition().unwrap();
+        assert_eq!(final_definition.variables, after.variables);
+        let final_graph = final_definition.graph(graph).unwrap();
+        let new_node = final_graph.nodes.last().unwrap();
+        assert_eq!(new_node.property, NodeProperty::Variable(Some(variable)));
+        assert_eq!(final_graph.connections.last().unwrap().to_node, new_node.id);
         session
             .save_document_project(wired.baseline, SystemIdGenerator.generate())
             .await

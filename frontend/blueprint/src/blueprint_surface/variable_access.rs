@@ -1,6 +1,8 @@
 //! Bound variable drops create one ordinary Blueprint edit after a direct or menu confirmation.
 
 use super::*;
+mod choices;
+pub(super) use choices::VariableChoice;
 use crate::blueprint_actions::{BlueprintVariableDrop, BlueprintVariableDropMode};
 use blueprint_editor::{
     BlueprintDefinition, GraphId, LocalVariableId, NodeProperty, NodeTemplate, PresentationId,

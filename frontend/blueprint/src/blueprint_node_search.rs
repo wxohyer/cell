@@ -11,6 +11,7 @@ use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
 enum Candidate {
     Template(NodeTemplate),
     Pin(NodeTemplate, &'static str),
+    Variable(usize),
     InputEvent,
 }
 
@@ -37,6 +38,7 @@ impl Candidate {
                         || pin.id.as_ref() == word
                 })
             }
+            Self::Variable(_) => false,
             Self::InputEvent => {
                 const ALIASES: &str = "输入事件 按键事件 按键 事件 输入 键盘 鼠标 按下 释放 松开 inputevent keyevent key event input keyboard mouse enter pressed released";
                 query.split_whitespace().all(|word| ALIASES.contains(word))
@@ -54,6 +56,7 @@ impl Candidate {
                     format!("{label} · {}", template.title())
                 }
             }
+            Self::Variable(_) => unreachable!("caption is scoped to the result list"),
             Self::InputEvent => "InputEvent · 输入事件".into(),
         }
     }
@@ -61,7 +64,7 @@ impl Candidate {
     fn edit(self, position: Vec2) -> BlueprintEditKind {
         match self {
             Self::Template(template) => BlueprintEditKind::Create { template, position },
-            Self::Pin(..) => unreachable!("pin results require the original wire lease"),
+            Self::Pin(..) | Self::Variable(_) => unreachable!("contextual result without lease"),
             Self::InputEvent => BlueprintEditKind::CreateInputEvent {
                 input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                 position,
@@ -213,6 +216,7 @@ pub(super) struct NodeSearch {
     search: TextInput,
     buttons: Vec<Button>,
     candidates: Vec<Candidate>,
+    variables: Vec<variable_access::VariableChoice>,
     admission: SearchAdmission,
     highlight: usize,
     start: usize,
@@ -236,6 +240,7 @@ impl NodeSearch {
             search,
             buttons: Vec::new(),
             candidates: Vec::new(),
+            variables: Vec::new(),
             admission: SearchAdmission::default(),
             highlight: 0,
             start: 0,
@@ -296,6 +301,7 @@ impl NodeSearch {
     }
     pub fn close(&mut self) {
         self.wire = None;
+        self.variables.clear();
         self.geometry = None;
         self.armed = None;
         self.row_capture = false;
@@ -361,6 +367,27 @@ impl NodeSearch {
                 )
             });
         }
+        self.variables =
+            if self.admission.connected && (self.wire.is_some() || !self.query.is_empty()) {
+                self.state.borrow().variable_choices(
+                    &self.query,
+                    self.wire.map(|w| (w.direction, w.ty)),
+                    None,
+                )
+            } else {
+                Vec::new()
+            };
+        if !self.variables.is_empty() {
+            let start = if self.query.is_empty() {
+                self.candidates.len().min(4)
+            } else {
+                0
+            };
+            self.candidates.splice(
+                start..start,
+                (0..self.variables.len()).map(Candidate::Variable),
+            );
+        }
         let registry = crate::blueprint_palette::search_registry();
         let function_graph = self
             .state
@@ -386,9 +413,11 @@ impl NodeSearch {
                                     NodeTemplate::BeginPlay | NodeTemplate::EventParameter
                                 ))
                     }
+                    Candidate::Variable(_) => self.admission.template,
                     Candidate::InputEvent => self.admission.input_event,
                 };
                 let mut caption = match (self.wire, candidate) {
+                    (_, Candidate::Variable(index)) => self.variables[*index].caption.clone(),
                     (Some(_), Candidate::Template(NodeTemplate::GetVariable)) => {
                         "提升为实例变量 · Get".into()
                     }
@@ -412,6 +441,7 @@ impl NodeSearch {
                 }
                 let mut b = Button::new(caption);
                 b.set_icon_ref(match candidate {
+                    Candidate::Variable(_) => None,
                     Candidate::InputEvent => Some(cell_icons::builtin::editor::INPUT_KEYBOARD),
                     Candidate::Template(template) | Candidate::Pin(template, _) => {
                         crate::blueprint_paint::flow_control_icon(*template)
@@ -517,9 +547,31 @@ impl NodeSearch {
             self.close();
             return;
         }
+        let choice = if let Candidate::Variable(index) = candidate {
+            let Some(choice) = self.variables.get(index) else {
+                return;
+            };
+            let live =
+                s.variable_choices(&self.query, self.wire.map(|w| (w.direction, w.ty)), None);
+            if !live.contains(choice) {
+                drop(s);
+                self.close();
+                return;
+            }
+            Some(choice)
+        } else {
+            None
+        };
         let kind = if let Some(wire) = self.wire {
             let (template, binding) = match candidate {
                 Candidate::Pin(t, key) => (t, ConnectedBinding::Pin(key.to_owned())),
+                Candidate::Variable(_) => {
+                    let choice = choice.expect("validated variable result");
+                    (
+                        choice.template,
+                        ConnectedBinding::Variable(choice.reference.clone()),
+                    )
+                }
                 Candidate::Template(t) if self.admission.promote && wire.promotion() == Some(t) => {
                     (t, ConnectedBinding::FirstCompatible)
                 }
@@ -539,7 +591,10 @@ impl NodeSearch {
                 self.close();
                 return;
             }
-            let Some(offset) = wire.offset(candidate, &s) else {
+            let Some(offset) = choice
+                .map(|v| BlueprintPaint::variable_data_offset(v.template))
+                .or_else(|| wire.offset(candidate, &s))
+            else {
                 drop(s);
                 self.close();
                 return;
@@ -550,6 +605,12 @@ impl NodeSearch {
                 pin,
                 position: self.point - offset,
                 binding,
+            }
+        } else if let Some(choice) = choice {
+            BlueprintEditKind::CreateVariableAccess {
+                template: choice.template,
+                variable: choice.reference.clone(),
+                position: self.point,
             }
         } else {
             candidate.edit(self.point)
@@ -1128,6 +1189,91 @@ mod tests {
                 assert_eq!(binding, &ConnectedBinding::Pin("duration".into()));
             }
         }
+    }
+
+    #[test]
+    fn variable_search_scopes_identical_names_and_connects_the_original_declaration() {
+        use blueprint_editor::{
+            AuthorValue, BlueprintDefinition, GraphDefinition, LocalVariableDeclaration,
+            VariableDeclaration,
+        };
+        use cell_id::IdGeneratorExt;
+        let (views, mut scene) = fixture();
+        let context = views.state.borrow().author.context.unwrap();
+        let graph = views.state.borrow().author.document.clone().unwrap();
+        let GraphTarget::Definition {
+            definition,
+            graph: id,
+        } = context.graph;
+        let mut metadata = BlueprintDefinition::new(definition);
+        let instance = cell_id::SystemIdGenerator.generate();
+        let local = cell_id::SystemIdGenerator.generate();
+        metadata.variables.push(VariableDeclaration {
+            id: instance,
+            name: "Speed".into(),
+            data_type: PinType::Number,
+            default: AuthorValue::Number(0.),
+        });
+        metadata.graphs.push(GraphDefinition {
+            id,
+            name: "Events".into(),
+            data: graph.to_graph_data().unwrap(),
+            locals: vec![LocalVariableDeclaration {
+                id: local,
+                name: "Speed".into(),
+                data_type: PinType::Number,
+                default: AuthorValue::Number(1.),
+            }],
+        });
+        views.sync_author_snapshot(graph.clone(), context, None, String::new());
+        views
+            .set_author_metadata_source(context, Some(Arc::new(metadata)), vec![], None)
+            .unwrap();
+        scene.update(SIZE, Default::default());
+        let end = Vec2::new(540., 420.);
+        open(&mut scene, end);
+        query(&mut scene, "get speed local");
+        key(&mut scene, eui::UiKey::Enter);
+        let expected = blueprint_editor::local_authoring::local_ref(
+            context.asset.into_raw(),
+            definition,
+            id,
+            local,
+        );
+        assert!(
+            matches!(views.take_edit_actions().as_slice(),[BlueprintEditAction {kind: BlueprintEditKind::CreateVariableAccess {
+            template:NodeTemplate::GetLocal, variable,..},..}] if *variable == expected)
+        );
+        scene.update(SIZE, Default::default());
+        let source = &graph.nodes[0];
+        let geometry = views.canvas_geometry().unwrap();
+        let start = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .pin_position(source, 0, geometry.origin, geometry.scale);
+        for (point, kind) in [
+            (start, eui::PointerEventKind::Down),
+            (end, eui::PointerEventKind::Move),
+            (end, eui::PointerEventKind::Up),
+        ] {
+            pointer(&mut scene, point, kind, eui::PointerButton::Primary);
+        }
+        assert!(views.node_search_open());
+        query(&mut scene, "speed 实例");
+        key(&mut scene, eui::UiKey::Enter);
+        let expected = blueprint_editor::behavior::member_ref(
+            context.asset.into_raw(),
+            definition,
+            "variables",
+            instance,
+        );
+        assert!(
+            matches!(views.take_edit_actions().as_slice(),[BlueprintEditAction {kind: BlueprintEditKind::CreateConnected {
+            template:NodeTemplate::SetVariable, binding: ConnectedBinding::Variable(variable),pin,..},..}]
+            if *variable==expected && Some(*pin)==source.pin_id(0))
+        );
     }
 
     #[test]

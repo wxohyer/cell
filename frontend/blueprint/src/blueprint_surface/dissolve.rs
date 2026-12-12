@@ -141,7 +141,12 @@ impl Dissolves {
                 continue;
             }
             let p = origin + g.node.position * scale;
-            let size = g.node.size * scale;
+            let (p, size) = if BlueprintPaint::is_get(&g.node) {
+                let rect = BlueprintPaint::get_rect(&g.node, g.title.as_deref(), p, scale);
+                (rect.min, rect.size())
+            } else {
+                (p, g.node.size * scale)
+            };
             let reverse = c.drift < 0.;
             let sign = if reverse { -1. } else { 1. };
             let edge = |u: f32| p.x + size.x * (if reverse { u } else { 1. - u });

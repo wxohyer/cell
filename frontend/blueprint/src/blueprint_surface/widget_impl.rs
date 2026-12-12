@@ -338,7 +338,13 @@ impl Widget for View {
                         let is_boundary = BlueprintPaint::is_method_boundary(node.template);
                         if marker.current {
                             // 暂停态直接将原节点自身圆角边框着色为黄色（不再外加直角框），并重绘引脚保持层序。
-                            let corner_radius = if is_boundary { 6.0 * scale } else { 7.0 * scale };
+                            let corner_radius = if BlueprintPaint::is_get(node) {
+                                rect.height() * 0.5
+                            } else if is_boundary {
+                                6.0 * scale
+                            } else {
+                                7.0 * scale
+                            };
                             let border_width = (if is_boundary { 1.5 } else { 2.0 }) * scale;
                             r.draw_rounded_rect(
                                 rect,

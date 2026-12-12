@@ -139,6 +139,42 @@ struct PinDrawParams<'a> {
 }
 
 impl BlueprintPaint {
+    const GET_HEIGHT: f32 = 28.0;
+
+    pub(super) fn is_get(node: &BlueprintNode) -> bool {
+        matches!(
+            node.template,
+            NodeTemplate::GetVariable | NodeTemplate::GetLocal
+        )
+    }
+
+    fn get_name<'a>(node: &'a BlueprintNode, title: Option<&'a str>) -> &'a str {
+        let name = title
+            .and_then(|s| s.strip_prefix("Get "))
+            .unwrap_or(&node.title);
+        name.lines().next().unwrap_or_default()
+    }
+
+    // The output is the stable anchor. Renaming a variable only changes the
+    // left edge, so retained wires and hit testing never need a font atlas.
+    pub(super) fn get_rect(
+        node: &BlueprintNode,
+        title: Option<&str>,
+        min: Vec2,
+        scale: f32,
+    ) -> Rect {
+        let right = min.x + node.size.x * scale;
+        let label = Self::get_name(node, title);
+        let width = (eui::widgets::widget::estimate_text_size(label, 13.).x + 40.)
+            .ceil()
+            .max(76.)
+            .min(node.size.x);
+        Rect::from_min_max(
+            Vec2::new(right - width * scale, min.y),
+            Vec2::new(right, min.y + Self::GET_HEIGHT * scale),
+        )
+    }
+
     /// 方法边界卡片的标题与端口行几何；绘制、命中和跨边界连线共用。
     pub(crate) const INTERFACE_HEADER_HEIGHT: f32 =
         BlueprintCanvasTheme::DEFAULT.interface_header_height;
@@ -593,7 +629,9 @@ impl BlueprintPaint {
             PinDirection::Input => 0.0,
             PinDirection::Output => node.size.x,
         };
-        let y = if Self::is_method_boundary(node.template) {
+        let y = if Self::is_get(node) {
+            Self::GET_HEIGHT * 0.5
+        } else if Self::is_method_boundary(node.template) {
             let count = (0..node.pin_count())
                 .filter_map(|index| node.pin(index))
                 .filter(|candidate| candidate.direction == pin.direction)
@@ -1274,6 +1312,82 @@ impl BlueprintPaint {
             return;
         }
 
+        if Self::is_get(node) {
+            let rect = Self::get_rect(node, heading.title, min, scale);
+            let stroke = if selected {
+                Color32::from_rgb(81, 202, 237)
+            } else if node.enabled {
+                Color32::from_rgb(76, 92, 110)
+            } else {
+                Color32::from_rgb(64, 68, 76)
+            };
+            renderer.draw_rounded_rect_with_shadow(
+                rect,
+                rect.height() * 0.5,
+                Some(if node.enabled {
+                    Color32::from_rgb(25, 33, 43)
+                } else {
+                    Color32::from_rgb(31, 32, 36)
+                }),
+                Some(StrokeStyle::new(
+                    stroke,
+                    if selected { 2. * scale } else { scale },
+                )),
+                Some(Shadow {
+                    offset: Vec2::new(0., 2.) * scale,
+                    spread: 0.,
+                    blur: 5. * scale,
+                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 88),
+                }),
+            );
+            let name = Self::get_name(node, heading.title);
+            let available = (rect.width() / scale - 30.).max(1.);
+            let measure = |r: &mut Renderer<'_>, text: &str| {
+                r.layout_text(text, 13., Vec2::ZERO, None).bounds.width()
+            };
+            let mut short;
+            let label = if measure(renderer, name) > available {
+                short = name.chars().take(64).collect::<String>();
+                loop {
+                    short.push('…');
+                    if measure(renderer, &short) <= available || short == "…" {
+                        break;
+                    }
+                    short.pop();
+                    short.pop();
+                }
+                short.as_str()
+            } else {
+                name
+            };
+            let x = ((rect.width() - measure(renderer, label) * scale) * 0.5 - 3. * scale)
+                .max(8. * scale);
+            draw_zoomed_text(
+                renderer,
+                rect.min + Vec2::new(x, 6. * scale),
+                label,
+                if node.enabled {
+                    Color32::from_rgb(233, 240, 248)
+                } else {
+                    Color32::from_rgb(137, 145, 155)
+                },
+                13.,
+                scale,
+                Some(available * scale),
+            );
+            Self::draw_pins_with_connectivity(
+                renderer,
+                is_connected,
+                viewport,
+                node,
+                position,
+                transform,
+                false,
+                skip_pins,
+            );
+            return;
+        }
+
         if Self::is_method_boundary(node.template) {
             let output = node.template == NodeTemplate::Return;
             let title = node
@@ -1531,6 +1645,9 @@ impl BlueprintPaint {
             );
         }
 
+        if Self::is_get(node) {
+            return;
+        }
         if draw_label && Self::is_method_boundary(node.template) {
             Self::draw_interface_pin_label(
                 renderer,
@@ -2428,6 +2545,58 @@ mod tests {
                 {
                     assert!((actual - expected).abs() < 0.0001);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn variable_get_capsules_share_the_output_anchor_across_renames_and_zoom() {
+        for template in [NodeTemplate::GetVariable, NodeTemplate::GetLocal] {
+            let mut document = BlueprintEditor::new();
+            let id = document.add_node(template, Vec2::new(30., 10.));
+            // A bound Get receives its data output from the declaration signature.
+            document.node_mut(id).unwrap().dynamic_pins = NodeTemplate::Float.pins().to_vec();
+            let node = document.node(id).unwrap();
+            let mut font = eui::FontAtlas::default();
+            let mut renderer = Renderer::new(&mut font, None);
+            BlueprintPaint::draw_node_with_header(
+                &mut renderer,
+                &document,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(800.)),
+                node,
+                true,
+                node.position,
+                (Vec2::ZERO, 1.),
+                NodeHeader {
+                    title: Some("Get 速度"),
+                    icon: None,
+                },
+            );
+            let mesh = renderer.into_mesh();
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .any(|v| v.color == Color32::from_rgb(81, 202, 237))
+            );
+            assert!(
+                !mesh
+                    .vertices
+                    .iter()
+                    .any(|v| v.color == template_color(template, true))
+            );
+            assert_eq!(BlueprintPaint::get_name(node, Some("Get 速度")), "速度");
+            for scale in [0.5, 1., 2.] {
+                let bounds =
+                    |name| BlueprintPaint::get_rect(node, Some(name), node.position * scale, scale);
+                let short = bounds("Get X");
+                let long = bounds("Get HorizontalSpeed");
+                assert!(short.width() < long.width());
+                assert_eq!(short.max, long.max);
+                assert_eq!(short.height(), 28. * scale);
+                let output =
+                    BlueprintPaint::pin_screen_position(node, node.position, 0, Vec2::ZERO, scale)
+                        .unwrap();
+                assert_eq!(output, Vec2::new(short.max.x, short.min.y + 14. * scale));
             }
         }
     }

@@ -510,12 +510,11 @@ impl View {
                 {
                     continue;
                 }
-                let position = self.node_position(n);
-                let node_size = self.node_size(n);
-                min.x = min.x.min(position.x);
-                min.y = min.y.min(position.y);
-                max.x = max.x.max(position.x + node_size.x);
-                max.y = max.y.max(position.y + node_size.y);
+                let rect = self.node_rect(n, Vec2::ZERO, 1.);
+                min.x = min.x.min(rect.min.x);
+                min.y = min.y.min(rect.min.y);
+                max.x = max.x.max(rect.max.x);
+                max.y = max.y.max(rect.max.y);
             }
             for group in d
                 .presentation
@@ -583,6 +582,14 @@ impl View {
             return Rect::from_min_max(Vec2::splat(1e20), Vec2::splat(1e20));
         }
         let pos = self.node_position(n);
+        if BlueprintPaint::is_get(n) {
+            return BlueprintPaint::get_rect(
+                n,
+                self.state.borrow().variable_access_title(n),
+                origin + pos * scale,
+                scale,
+            );
+        }
         Rect::from_min_max(
             origin + pos * scale,
             origin + (pos + self.node_size(n)) * scale,

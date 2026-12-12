@@ -15,6 +15,10 @@ struct Graph {
 }
 
 fn graph(bytes: &[u8]) -> Graph {
+    graph_with_limits(bytes, RunLimits::default())
+}
+
+fn graph_with_limits(bytes: &[u8], limits: RunLimits) -> Graph {
     let package = package::read_zip(bytes).unwrap();
     let module = Arc::new(package.modules().values().next().unwrap().clone());
     let library = Arc::new(package.library().clone());
@@ -221,7 +225,7 @@ fn graph(bytes: &[u8]) -> Graph {
         )),
         calls: 0,
     };
-    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
     session.freeze_resources(vec![source.resource]).unwrap();
 
     let owner = session.create_owner(OwnerKind::Ui, None).unwrap();
@@ -297,6 +301,81 @@ fn real_object_graph() {
         rig.check();
         rig.revoke_before_commit();
     }
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
+#[test]
+#[ignore = "CELL_OBJECT_GUESTS containing c.cellfn and pinned helper"]
+fn real_object_graph_full_fifo_rolls_back_and_rechecks_permission() {
+    let bytes = std::fs::read(
+        std::path::Path::new(&std::env::var("CELL_OBJECT_GUESTS").unwrap()).join("c.cellfn"),
+    )
+    .unwrap();
+    let mut rig = graph_with_limits(
+        &bytes,
+        RunLimits {
+            objects: 1,
+            ready_items: 1,
+            ..Default::default()
+        },
+    );
+    // Leave a second activation in the only ready position while the first
+    // constructor finishes. Repeated admission must not consume the only slot.
+    rig.session
+        .start(rig.instance, rig.entry, Default::default())
+        .unwrap();
+    assert_eq!(rig.session.observe().ready_items, 1);
+    let ticket = *rig.host.tasks.pending.keys().next().unwrap();
+    until(|| {
+        rig.host.tasks.drain(&mut rig.session).unwrap();
+        matches!(rig.host.tasks.pending[&ticket].completed, Some(Ok(_)))
+    });
+    rig.host.tasks.drain(&mut rig.session).unwrap();
+    let probe = rig
+        .session
+        .install_snapshot(rig.instance, Box::default(), Default::default())
+        .unwrap();
+    rig.session.release_snapshot(&probe).unwrap();
+    rig.grant.revoke();
+    rig.host.tasks.drain(&mut rig.session).unwrap();
+    let result = rig.host.tasks.pending[&ticket].completed.as_ref().unwrap();
+    assert_eq!(
+        result.as_ref().unwrap_err().kind,
+        LibraryCallErrorKind::Permission
+    );
+    assert_eq!(rig.host.calls, 1);
+    assert_eq!(
+        rig.session.variable(rig.instance, rig.angle).unwrap(),
+        Value::Float(-1.)
+    );
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-wasm-runtime"))]
+#[test]
+#[ignore = "CELL_OBJECT_GUESTS containing rust.cellfn and pinned helper"]
+fn real_object_graph_same_slot_serializes_interleaved_activations() {
+    let bytes = std::fs::read(
+        std::path::Path::new(&std::env::var("CELL_OBJECT_GUESTS").unwrap()).join("rust.cellfn"),
+    )
+    .unwrap();
+    let mut rig = graph(&bytes);
+    rig.session
+        .start(rig.instance, rig.entry, Default::default())
+        .unwrap();
+    rig.session.tick(Duration::ZERO, &mut rig.host).unwrap();
+    assert_eq!(rig.host.tasks.len(), 2);
+    until(|| rig.pump());
+    // Two constructors, then two advances. If both advances read 710, the
+    // second would overwrite the first and both reads would return 10.
+    assert_eq!(rig.host.calls, 6);
+    assert_eq!(
+        rig.session.variable(rig.instance, rig.angle).unwrap(),
+        Value::Float(30.)
+    );
+    assert_eq!(
+        rig.session.variable(rig.instance, rig.cycles).unwrap(),
+        Value::Int(9007199254740994)
+    );
 }
 
 #[cfg(target_arch = "wasm32")]

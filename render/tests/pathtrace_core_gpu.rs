@@ -936,6 +936,51 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             std_var < raw_var * 0.65 && str_var <= std_var + 1.0 && light_var < raw_var,
             "GPU À-Trous denoiser must significantly reduce low-SPP variance (raw_var={raw_var:.2}, light_var={light_var:.2}, std_var={std_var:.2}, strong_var={str_var:.2})"
         );
+
+        // A thin bar outside the camera frustum casts a four-pixel stripe on
+        // the uniform receiver. Normals and albedo cannot identify this edge.
+        let mut shadow = scene;
+        let mut bar = translation_matrix(0.7, 0., 1.6);
+        bar[0][0] = 0.08;
+        bar[2][2] = 0.02;
+        shadow.instances[1].world = bar;
+        shadow.instances[1].material = 0;
+        shadow.lights = vec![TraceLight::Directional {
+            direction: [-1., 0., -1.],
+            radiance: [2.5; 3],
+        }];
+        shadow.environment = TraceEnvironment {
+            pixels: vec![[0.2; 3]],
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&shadow).unwrap());
+        let mut job = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        pump_job_to_completion(&domain, &mut job);
+        let contrast = |mode| {
+            let pixels = resolve_and_read(&job, mode);
+            let strip = |x: usize| {
+                (20..44)
+                    .flat_map(|y| &pixels[y * w as usize + x..y * w as usize + x + 2])
+                    .map(|p| f64::from(p[1]))
+                    .sum::<f64>()
+                    / 48.
+            };
+            (strip(21) + strip(41)) * 0.5 - strip(31)
+        };
+        let raw = contrast(GpuDenoiseMode::Off);
+        let filtered = contrast(GpuDenoiseMode::Standard);
+        assert!(
+            raw > 40. && filtered > 0.75 * raw,
+            "standard denoise lost the narrow shadow: raw={raw}, filtered={filtered}"
+        );
     });
 }
 

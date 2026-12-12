@@ -1124,6 +1124,14 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
             &mut port,
             asset
         ));
+        let selected = doc.controls.trace_denoise_mode();
+        let moving = if idx == 0 {
+            GpuDenoiseMode::Off
+        } else {
+            GpuDenoiseMode::Light
+        };
+        assert_eq!(viewport_denoise(selected, true), moving);
+        assert_eq!(viewport_denoise(selected, false), expected);
         assert_eq!(doc.controls.trace_denoise_mode(), expected);
     }
     assert!(doc.handle_control_action(

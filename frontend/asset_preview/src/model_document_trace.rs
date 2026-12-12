@@ -5,9 +5,19 @@ use crate::{
     model_controls::TraceField, model_data::ModelTracePose, render_recipe_document::RecipeTraceView,
 };
 use cell_3d::render_recipe::*;
+use render::pathtrace::GpuDenoiseMode;
 use web_time::{Duration, Instant};
 
 const SETTLE_DELAY: Duration = Duration::from_millis(180);
+
+// Use the same motion window for sampling and filtering. Never enable a
+// filter the user explicitly switched off, or change the stored selection.
+fn viewport_denoise(selected: GpuDenoiseMode, moving: bool) -> GpuDenoiseMode {
+    match selected {
+        GpuDenoiseMode::Standard | GpuDenoiseMode::Strong if moving => GpuDenoiseMode::Light,
+        _ => selected,
+    }
+}
 
 /// 模型视图的临时光追开关、姿态与相机候选，复用配方任务和预算路径。
 pub(super) struct ModelTrace {
@@ -636,7 +646,7 @@ impl ModelDocument {
         self.trace
             .view
             .producer
-            .set_model_denoise(self.controls.trace_denoise_mode());
+            .set_model_denoise(viewport_denoise(self.controls.trace_denoise_mode(), moving));
         self.trace.view.producer.set_model_anti_noise(
             self.controls.trace_filter_glossy,
             self.controls.trace_clamp_indirect(),

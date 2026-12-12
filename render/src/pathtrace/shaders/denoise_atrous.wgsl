@@ -198,6 +198,11 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let luma_p = dn_log_luma(center.rgb);
     let step_decay = 1.0 / (1.0 + 0.12 * f32(step_size - 1));
     let sigma_l = max((denoise_params.weights.x / sqrt(spp_p)) * step_decay, 0.04);
+    // After the first pass the irradiance estimate is less noisy. Wider taps
+    // can still cross a narrow contact shadow on a single, uniform surface.
+    // Tighten the relative contrast threshold as samples and tap spacing grow.
+    let contrast_limit = max(0.08, 1.15 * inverseSqrt(spp_p * f32(step_size)));
+    let contrast_scale = select(0.0, 1.0 / contrast_limit, step_size > 1);
     let phi_n = max(denoise_params.weights.y, 1.0);
     let sigma_a = max(denoise_params.weights.z, 0.02);
     let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
@@ -244,8 +249,13 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
             let da = guide_p.albedo - guide_q.albedo;
             let w_a = exp(-dot(da, da) * inv_sigma_a2);
 
-            let dl = abs(luma_p - dn_log_luma(sample_q.rgb));
-            let w_l = exp(-dl / sigma_l);
+            let luma_q = dn_log_luma(sample_q.rgb);
+            let dl = abs(luma_p - luma_q);
+            // The floor keeps near-black noise from acting as an edge. The
+            // fourth power leaves small differences on flat surfaces alone.
+            let contrast = contrast_scale * dl / (luma_p + luma_q + 0.04);
+            let contrast2 = contrast * contrast;
+            let w_l = exp(-dl / sigma_l - contrast2 * contrast2);
 
             let w = dn_kernel_weight(dx) * wy * w_n * w_a * w_l;
             sum_rgb += sample_q.rgb * w;

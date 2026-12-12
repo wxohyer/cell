@@ -18,6 +18,7 @@ render = { path = "../render", features = ["pathtrace"] }
   - 单一材质支持同时叠加所有物理层：各向异性 GGX 金属/介质 + Turquin 多散射补偿、Clearcoat 清漆层（含独立法线/粗糙度/权重贴图）、Charlie 布料微纤维 Sheen 层、Thin/Solid 介质透射、Beer-Lambert 体积吸收与随机游走次表面散射（Nested Dielectric 介质栈与深度 4 层跟踪）、FilterGlossy 次级反弹粗糙度正则化消除焦散火萤、双采样模式（Sobol / Counter）与 Russian Roulette。
   - 移除一切旧版人为材质互斥限制与 `RecipeRenderPlan` / `RendererManagedPlan` 分叉路径；`Compact4` 与 `Extended8` ABI 共用同一 3 个只读 storage buffer + 2 张 storage texture 的紧凑绑定布局，原生兼容 WebGPU `downlevel_defaults()`。
 - **渐进累积与零延迟 Resolve（`tracer.rs` + `shaders/resolve.wgsl`）**：`output_target` 使用 `texture_storage_2d_array<r32float, read_write>`（4 层诊断 / 10 层 Beauty+Coverage+OIDN Guides / 13 层 +ShadowCatcher）；曝光 EV 与显示色调映射曲线（`RecipeDisplayProfile`）仅在全屏 `resolve.wgsl` 片段着色器中实时执行，无需重启采样。
+- **GPU 实时降噪（`shaders/denoise_atrous.wgsl`）** 在独立缓冲区进行 À-trous 滤波。首轮抑制局部噪声，后续大步长滤波根据采样数与步长收紧相对亮度差阈值，避免抹平同一材质表面的窄接触阴影。原始光追累积保持不变。
 - **任务与宿主生命周期（`job.rs` + `pipelines.rs`）**：`RenderJob` 管理有界分块采样、首轮与终轮回读、静态配方 profile 校验及取消排空；`PathTracer::prepare_pipeline` 复用设备级异步管线缓存（Native 后台线程 / Web 异步编译）。
 
 ## 几何与贴图准入

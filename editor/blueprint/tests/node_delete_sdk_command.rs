@@ -709,12 +709,47 @@ mod new_process {
         )
         .await;
         assert_eq!(s.edit_cursor().unwrap().seq, previous_cursor.seq + 1);
-        let continued = bytes(&author(&s, asset).await);
+        let edited = author(&s, asset).await;
+        let continued = bytes(&edited);
+        let continued_inventory = identity_inventory(&s, asset, &edited);
         assert_eq!(
             call(&decode_program(&continued).unwrap()).title,
             "G4 new PID continued author"
         );
+        // A durable, unsaved edit extends the reanchored image through the WAL.
+        // The author must advance, while the physical Saved image stays frozen.
+        assert_eq!(
+            s.flush_session_recovery().await.unwrap(),
+            s.edit_cursor().unwrap().seq
+        );
+        drop(s);
+        drop(p);
+        let reopen = |state| async move {
+            let p = provider(directory, state);
+            let session = p
+                .open_project(
+                    ProjectLocator::DesktopPath(directory.join("seven.cell")),
+                    ProjectAccessMode::Writable,
+                )
+                .await
+                .unwrap();
+            (p, session)
+        };
+        let (p, s) = reopen("tail-state").await;
+        let tail = author(&s, asset).await;
+        assert_eq!(bytes(&tail), continued);
+        assert_eq!(identity_inventory(&s, asset, &tail), continued_inventory);
+        assert_eq!(saved_bytes(&s, asset).await, saved);
+        audit["unsaved_tail_identity_equal"] = serde_json::json!(true);
+        write_json(&directory.join("child-proof.json"), &audit);
         save(&s).await;
+        drop(s);
+        drop(p);
+        let (_provider, s) = reopen("second-save-state").await;
+        let second = author(&s, asset).await;
+        assert_eq!(bytes(&second), continued);
+        assert_eq!(identity_inventory(&s, asset, &second), continued_inventory);
+        audit["second_save_identity_equal"] = serde_json::json!(true);
         assert_eq!(
             saved_bytes(&s, asset).await,
             continued,

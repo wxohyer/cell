@@ -17,6 +17,7 @@ pub const SYNC_NUMBER_ERRORS_PROFILE: &str =
 pub fn is_sync_number_profile(profile: &str) -> bool {
     matches!(profile, SYNC_NUMBER_PROFILE | SYNC_NUMBER_ERRORS_PROFILE)
 }
+/// Profiles understood by the v1 callable section, independent of release targets.
 pub fn supported_profile(profile: &str) -> bool {
     matches!(
         profile,
@@ -28,6 +29,11 @@ pub fn supported_profile(profile: &str) -> bool {
             | SYNC_NUMBER_ERRORS_PROFILE
     )
 }
+
+pub(crate) fn supported_abi_profile(abi_version: u32, profile: &str) -> bool {
+    abi_version == cell_blueprint_function::guest::ABI_VERSION && supported_profile(profile)
+}
+
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
 pub const MAX_SECTION_BYTES: usize = 1024 * 1024;
 
@@ -117,7 +123,7 @@ impl ModuleSection {
     }
     pub fn validate(&self) -> Result<(), ModuleError> {
         let invalid = |message| ModuleError::new(ModuleErrorKind::Contract, message);
-        if self.schema_version != 1 || self.abi_version != 1 || !supported_profile(&self.profile) {
+        if self.schema_version != 1 || !supported_abi_profile(self.abi_version, &self.profile) {
             return Err(ModuleError::new(
                 ModuleErrorKind::Section,
                 "unsupported section schema, ABI or profile",

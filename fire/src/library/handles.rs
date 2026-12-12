@@ -36,6 +36,13 @@ impl RigidTransform {
                 && columns[3][3] == 1.0,
             "刚性变换必须是仿射矩阵"
         );
+        // 矩阵构造、欧拉角构造和平移构造使用同一世界坐标范围。
+        ensure!(
+            columns[3][..3]
+                .iter()
+                .all(|value| (-1e6..=1e6).contains(value)),
+            "世界坐标必须在 -1000000 到 1000000 之间"
+        );
         let dot = |a: usize, b: usize| {
             (0..3)
                 .map(|axis| columns[a][axis] * columns[b][axis])
@@ -129,6 +136,25 @@ impl RigidTransform {
     fn point(self, point: [f64; 3]) -> [f64; 3] {
         let direction = self.vector(point);
         std::array::from_fn(|axis| direction[axis] + self.0[3][axis])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matrix_translation_respects_world_coordinate_limits() {
+        let mut columns = RigidTransform::default().0;
+        columns[3][0] = f64::MAX;
+        assert!(RigidTransform::new(columns).is_err());
+        columns[3][0] = 1_000_001.0;
+        assert!(RigidTransform::new(columns).is_err());
+        columns[3] = [-1_000_000.0, 0.0, 1_000_000.0, 1.0];
+        assert_eq!(
+            RigidTransform::new(columns).unwrap().position(),
+            [-1_000_000.0, 0.0, 1_000_000.0]
+        );
     }
 }
 

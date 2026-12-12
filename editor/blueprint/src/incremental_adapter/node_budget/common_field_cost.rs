@@ -89,9 +89,7 @@ const ASSET: u64 = ("asset:".len() + 36 + 2) as u64;
 
 // 与现 serde_json Value/Native 容器布局一致；maps 是节点数而不是业务对象数。
 fn json_native(wire: u64, maps: u64, strings: u64) -> Result<u64, ProjectCommandError> {
-    let node = (11 * (size_of::<String>() + size_of::<serde_json::Value>())
-        + 12 * size_of::<usize>()
-        + 256) as u64;
+    let node = cost_math::btree_node_bytes::<String, serde_json::Value>();
     total(&[
         size_of::<serde_json::Value>() as u64 + 32,
         mul(maps, node)?,
@@ -651,11 +649,10 @@ pub(super) fn request_native(
         }
     }
     counter
-        .add(
-            (11 * (size_of::<cell_semantics::SemanticName>() + size_of::<SemanticValue>())
-                + 12 * size_of::<usize>()
-                + 256) as u64,
-        )
+        .add(cost_math::btree_node_bytes::<
+            cell_semantics::SemanticName,
+            SemanticValue,
+        >())
         .map_err(|_| invalid("common request map overflow"))?;
     Ok(Some(counter.bytes))
 }

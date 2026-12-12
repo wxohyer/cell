@@ -280,3 +280,177 @@ fn untrusted_ack_diagnostic_is_bounded_before_the_sticky_failure_clone() {
         matches!(task.poll(1),NativeTaskPoll::Ready{result:Err(e),..} if e.kind()==NodeErrorKind::BudgetExceeded)
     );
 }
+
+fn read_task_spec() -> CallableSpec {
+    let original = blueprint_library(
+        "cell-ui-public-property-1",
+        vec![LibraryTarget::Native, LibraryTarget::Web],
+    )
+    .unwrap();
+    let mut spec = original
+        .spec()
+        .functions
+        .iter()
+        .find(|s| s.id == "read_number")
+        .unwrap()
+        .clone();
+    spec.call_kind = CallableKind::Task;
+    spec.effect = CallableEffect::Write;
+    spec.query_epoch = QueryEpoch::None;
+    spec
+}
+
+fn reader_library(spec: CallableSpec, invoker: NativeInvoker) -> NodeResult<NativeLibrary> {
+    let original = blueprint_library(
+        "cell-ui-public-property-1",
+        vec![LibraryTarget::Native, LibraryTarget::Web],
+    )?;
+    NativeLibrary::new(
+        original.spec().identity(),
+        "Number reader".into(),
+        String::new(),
+        vec![NativeCallable::new(spec, invoker)],
+        "cell-ui-public-property-1".into(),
+        vec![LibraryTarget::Native, LibraryTarget::Web],
+    )
+}
+
+fn start_reader(invoker: NativeInvoker, grants: &[&str]) -> NodeResult<NativeTask> {
+    let library = reader_library(read_task_spec(), invoker)?;
+    library.start_task_exact(
+        &library.exact_ref("read_number").unwrap(),
+        Default::default(),
+        &grants.iter().map(|&s| s.to_owned()).collect(),
+        Default::default(),
+        TaskCancellation::new(),
+    )
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn reader_requires_current_grant_then_exactly_one_request_and_typed_reply() {
+    let reader = NativeInvoker::TaskFactory(|_, ctx| {
+        FACTORIES.with(|count| count.set(count.get() + 1));
+        Ok(ctx.public_number_read().into_native(&["value"]))
+    });
+    let before = FACTORIES.with(Cell::get);
+    let error = start_reader(reader, &["animator.get_phase", "ui.public_property.write"])
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), NodeErrorKind::PermissionDenied);
+    assert_eq!(FACTORIES.with(Cell::get), before);
+
+    let mut task = start_reader(reader, &["ui.public_property.read"]).unwrap();
+    assert_eq!(FACTORIES.with(Cell::get), before + 1);
+    assert!(!task.take_public_number_read_request());
+    assert!(matches!(
+        task.poll(1),
+        NativeTaskPoll::Pending { work_units: 1 }
+    ));
+    assert_eq!(task.take_public_number_write_request(), None);
+    assert!(task.take_public_number_read_request());
+    assert!(!task.take_public_number_read_request());
+    assert!(matches!(
+        task.poll(1),
+        NativeTaskPoll::Pending { work_units: 0 }
+    ));
+    task.complete_public_number_read(3.25).unwrap();
+    assert!(matches!(
+        task.poll(1),
+        NativeTaskPoll::Ready { work_units: 1, result: Ok(out) }
+            if out.values()["value"] == ScalarValue::Number(3.25)
+    ));
+    assert!(matches!(task.poll(1), NativeTaskPoll::Consumed));
+
+    let mut task = start_reader(reader, &["ui.public_property.read"]).unwrap();
+    task.poll(1);
+    assert!(task.take_public_number_read_request());
+    assert_eq!(
+        task.complete_public_number_write(Ok(()))
+            .unwrap_err()
+            .kind(),
+        NodeErrorKind::InvalidContract
+    );
+    assert!(
+        matches!(task.poll(1), NativeTaskPoll::Ready { result: Err(e), .. }
+        if e.kind() == NodeErrorKind::InvalidContract)
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn reader_rejects_fabricated_result_and_wrong_operations_even_with_extra_grants() {
+    for invoker in [
+        NativeInvoker::TaskFactory(|_, ctx| {
+            Ok(ctx
+                .finite_fold(1, (), |_, _, _| Ok(()), |_| 3.25)
+                .into_native(&["value"]))
+        }),
+        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.public_number_write(3.25).into_native(&[]))),
+        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.animator_read().into_native(&["value"]))),
+        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.animator_seek(3.25).into_native(&[]))),
+    ] {
+        let mut task = start_reader(
+            invoker,
+            &[
+                "ui.public_property.read",
+                "ui.public_property.write",
+                "animator.get_phase",
+                "animator.seek",
+            ],
+        )
+        .unwrap();
+        assert!(
+            matches!(task.poll(1), NativeTaskPoll::Ready { result: Err(e), .. }
+            if e.kind() == NodeErrorKind::InvalidContract)
+        );
+        assert!(!task.take_public_number_read_request());
+        assert_eq!(task.take_public_number_write_request(), None);
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn legacy_animator_task_stays_unavailable_even_with_matching_number_signature() {
+    let mut spec = read_task_spec();
+    spec.host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::Animator,
+    });
+    spec.capabilities = vec!["animator.get_phase".into()];
+    let reader =
+        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.animator_read().into_native(&["value"])));
+    let error = reader_library(spec, reader).err().unwrap();
+    assert_eq!(error.kind(), NodeErrorKind::InvalidContract);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn unaccepted_driver_cannot_take_or_acknowledge_the_factory_result_request() {
+    thread_local! {
+        static OTHER: std::cell::RefCell<Option<NativeTask>> = const { std::cell::RefCell::new(None) };
+    }
+    let reader = NativeInvoker::TaskFactory(|_, ctx| {
+        OTHER.with(|slot| {
+            slot.replace(Some(
+                ctx.clone().public_number_read().into_native(&["value"]),
+            ));
+        });
+        Ok(ctx.public_number_read().into_native(&["value"]))
+    });
+    let mut accepted = start_reader(reader, &["ui.public_property.read"]).unwrap();
+    let mut other = OTHER.with(|slot| slot.take().unwrap());
+    assert!(matches!(
+        accepted.poll(1),
+        NativeTaskPoll::Pending { work_units: 1 }
+    ));
+    assert!(!other.take_public_number_read_request());
+    assert!(accepted.take_public_number_read_request());
+    assert_eq!(
+        other.complete_public_number_read(3.25).unwrap_err().kind(),
+        NodeErrorKind::ContextUnavailable
+    );
+    assert!(
+        matches!(accepted.poll(1), NativeTaskPoll::Ready { result: Err(e), .. }
+        if e.kind() == NodeErrorKind::ContextUnavailable)
+    );
+}

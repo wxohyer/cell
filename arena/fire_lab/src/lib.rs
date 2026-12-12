@@ -260,11 +260,45 @@ pub struct FireLab {
     preview_revision: u64,
     numeric_preview: Option<NumericPreview>,
     light: f32,
-    error: Option<String>,
+    errors: PreviewErrors,
     preview_notice: Option<String>,
     refresh_status: bool,
     timing: Timing,
     focused: bool,
+}
+
+#[derive(Default)]
+struct PreviewErrors {
+    encode: Option<String>,
+    simulation: Option<String>,
+}
+
+impl PreviewErrors {
+    fn current(&self) -> Option<&str> {
+        self.encode.as_deref().or(self.simulation.as_deref())
+    }
+
+    fn update(slot: &mut Option<String>, next: Option<String>) -> bool {
+        if *slot == next {
+            return false;
+        }
+        if let Some(error) = &next {
+            eprintln!("Fire Lab · {error}");
+        }
+        *slot = next;
+        true
+    }
+
+    fn observe_simulation(&mut self, result: anyhow::Result<bool>) -> bool {
+        match result {
+            Ok(false) => false,
+            Ok(true) => Self::update(&mut self.simulation, None),
+            Err(error) => Self::update(
+                &mut self.simulation,
+                Some(format!("稀疏仿真推进失败 · {error}")),
+            ),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -394,7 +428,7 @@ impl FireLab {
             preview_revision: 0,
             numeric_preview: None,
             light: 0.,
-            error: None,
+            errors: PreviewErrors::default(),
             preview_notice: None,
             refresh_status: true,
             timing: Timing::default(),
@@ -736,7 +770,7 @@ impl FireLab {
 
     /// 提供桌面验收使用的已提交模拟步与渲染错误。
     pub fn preview_timing_state(&self) -> (u64, Option<&str>) {
-        (self.playback.tick, self.error.as_deref())
+        (self.playback.tick, self.errors.current())
     }
 
     /// 返回预览的播放状态，供宿主同步显示辅助控件。
@@ -1027,8 +1061,9 @@ impl FireLab {
             }
         }
         let status = self
-            .error
-            .clone()
+            .errors
+            .current()
+            .map(str::to_owned)
             .or_else(|| self.preview_notice.clone())
             .unwrap_or_else(|| {
                 let state = if self.playback.playing {
@@ -1365,34 +1400,22 @@ impl EuiApplication for FireLab {
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
         self.encoded_turn = None;
         let error = self.with_numeric_preview(|lab| lab.encode(frame)).err();
-        if error != self.error {
-            if let Some(error) = &error {
-                eprintln!("Fire Lab · {error}");
-            }
-            self.error = error;
-            self.refresh_status = true;
-        }
+        self.refresh_status |= PreviewErrors::update(&mut self.errors.encode, error);
     }
 
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         let encoded = self.encoded_turn.take();
-        let result = self.with_numeric_preview(|lab| {
-            if let Some(sparse) = &mut lab.sparse {
-                sparse.submitted(
-                    &mut lab.scene,
-                    encoded.map(|(turn, _)| turn),
-                    &mut lab.recipe,
-                )?;
-            }
-            Ok::<_, anyhow::Error>(())
+        let result = self.with_numeric_preview(|lab| match &mut lab.sparse {
+            Some(sparse) => sparse.submitted(
+                &mut lab.scene,
+                encoded.map(|(turn, _)| turn),
+                &mut lab.recipe,
+            ),
+            None => Ok(encoded.is_some()),
         });
-        if let Err(error) = result {
-            let error = format!("稀疏仿真推进失败 · {error}");
-            if self.error.as_deref() != Some(&error) {
-                eprintln!("{error}");
-                self.error = Some(error);
-                self.refresh_status = true;
-            }
+        let failed = result.is_err();
+        self.refresh_status |= self.errors.observe_simulation(result);
+        if failed {
             return;
         }
         if let Some((turn, light)) = encoded {
@@ -1430,6 +1453,28 @@ impl EuiApplication for FireLab {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_simulation_error_survives_successful_viewport_encodes() {
+        let mut errors = PreviewErrors::default();
+        let simulation_error = "稀疏仿真推进失败 · 驱动繁忙";
+        assert!(errors.observe_simulation(Err(anyhow::anyhow!("驱动繁忙"))));
+        for _ in 0..3 {
+            assert!(!PreviewErrors::update(&mut errors.encode, None));
+            assert!(!errors.observe_simulation(Ok(false)));
+            assert!(!errors.observe_simulation(Err(anyhow::anyhow!("驱动繁忙"))));
+            assert_eq!(errors.current(), Some(simulation_error));
+        }
+        assert!(PreviewErrors::update(
+            &mut errors.encode,
+            Some("视口失败".into())
+        ));
+        assert_eq!(errors.current(), Some("视口失败"));
+        assert!(PreviewErrors::update(&mut errors.encode, None));
+        assert_eq!(errors.current(), Some(simulation_error));
+        assert!(errors.observe_simulation(Ok(true)));
+        assert_eq!(errors.current(), None);
+    }
 
     #[test]
     fn rejected_frame_does_not_advance_the_clock() {

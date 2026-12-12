@@ -399,12 +399,10 @@ impl BlueprintWorkingDefinition {
             + size_of::<cell_semantics::SemanticName>()
             + 2 * (max_path + 128)
             + 96) as u64;
-        let map_leaf =
-            (11 * size_of::<(
-                cell_semantics::SemanticName,
-                cell_semantics::SemanticProperty,
-            )>() + 12 * size_of::<usize>()
-                + 256) as u64;
+        let map_leaf = cost_math::btree_node_bytes_for_width(size_of::<(
+            cell_semantics::SemanticName,
+            cell_semantics::SemanticProperty,
+        )>());
         let plain_shell = mul(
             plain,
             node_budget::sum(&[

@@ -221,8 +221,7 @@ impl ValidatedPackage {
             validate_path(&module.path)?;
             if !module.path.starts_with("code/")
                 || !module.path.ends_with(".wasm")
-                || module.abi_version != 1
-                || !crate::section::supported_profile(&module.profile)
+                || !crate::section::supported_abi_profile(module.abi_version, &module.profile)
             {
                 return Err(failure(
                     PackageErrorKind::Contract,

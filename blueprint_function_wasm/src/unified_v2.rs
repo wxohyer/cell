@@ -747,6 +747,7 @@ mod tests {
         manifest: &NodeModuleManifestV2,
         extra_import_module: Option<&str>,
         canned_response: &[u8],
+        abi_version: i32,
     ) -> Vec<u8> {
         let mut module = Module::new();
 
@@ -792,9 +793,9 @@ mod tests {
         module.section(&exports);
 
         let mut code = CodeSection::new();
-        // abi_version() -> 2
+        // The static manifest does not execute the ABI version export.
         let mut f0 = Function::new([]);
-        f0.instruction(&Instruction::I32Const(UNIFIED_NODE_V2_ABI_VERSION));
+        f0.instruction(&Instruction::I32Const(abi_version));
         f0.instruction(&Instruction::End);
         code.function(&f0);
 
@@ -875,7 +876,12 @@ mod tests {
         .unwrap();
 
         // Undeclared host import must be rejected.
-        let bad = build_minimal_v2_wasm(&sample_manifest(vec![]), Some("cell.cap.bytes"), &canned);
+        let bad = build_minimal_v2_wasm(
+            &sample_manifest(vec![]),
+            Some("cell.cap.bytes"),
+            &canned,
+            UNIFIED_NODE_V2_ABI_VERSION,
+        );
         assert!(ValidatedNodeV2Module::validate(Arc::from(bad)).is_err());
 
         // Declaring Bytes capability admits `cell.cap.bytes`.
@@ -883,8 +889,43 @@ mod tests {
             &sample_manifest(vec![Capability::Bytes]),
             Some("cell.cap.bytes"),
             &canned,
+            UNIFIED_NODE_V2_ABI_VERSION,
         );
         assert!(ValidatedNodeV2Module::validate(Arc::from(good)).is_ok());
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+    #[test]
+    fn native_executor_rejects_a_v2_guest_reporting_the_v1_abi() {
+        let bytes = build_minimal_v2_wasm(&sample_manifest(vec![]), None, &[], 1);
+        let validated = ValidatedNodeV2Module::validate(bytes.into()).unwrap();
+        let executor = native_executor::UnifiedV2Executor::new().unwrap();
+        let error = executor
+            .invoke_host_free(
+                &validated,
+                0,
+                &[FrameValue::Int(42)],
+                native_executor::DEFAULT_FUEL,
+            )
+            .unwrap_err();
+        assert_eq!(error.0, "expected ABI version 2, got 1");
+    }
+
+    #[test]
+    fn unified_node_module_cannot_be_used_as_a_v1_callable_module() {
+        let bytes = build_minimal_v2_wasm(
+            &sample_manifest(vec![]),
+            None,
+            &[],
+            UNIFIED_NODE_V2_ABI_VERSION,
+        );
+        let validated = ValidatedNodeV2Module::validate(bytes.into()).unwrap();
+        assert_eq!(
+            crate::ValidatedModule::validate(validated.bytes().clone())
+                .unwrap_err()
+                .kind,
+            ModuleErrorKind::Section
+        );
     }
 
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
@@ -892,7 +933,12 @@ mod tests {
     fn native_executor_roundtrips_real_wasm_v2_binary_frame() {
         let expected = NodeCallOutcome::Ok(vec![FrameValue::Int(1234)]);
         let canned = encode_response_frame(&expected, FrameLimits::default()).unwrap();
-        let bytes = build_minimal_v2_wasm(&sample_manifest(vec![]), None, &canned);
+        let bytes = build_minimal_v2_wasm(
+            &sample_manifest(vec![]),
+            None,
+            &canned,
+            UNIFIED_NODE_V2_ABI_VERSION,
+        );
         let validated = ValidatedNodeV2Module::validate(Arc::from(bytes)).unwrap();
 
         let executor = native_executor::UnifiedV2Executor::new().unwrap();

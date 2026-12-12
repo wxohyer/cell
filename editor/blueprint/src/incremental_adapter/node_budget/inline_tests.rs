@@ -634,3 +634,31 @@ mod record_metric_tests {
         );
     }
 }
+
+#[test]
+fn btree_native_visitors_keep_distinct_empty_map_guards_and_independent_roots() {
+    let overhead = 12 * size_of::<usize>() as u64 + 256;
+    let empty = BTreeMap::<u8, u64>::new();
+    let base = size_of::<BTreeMap<u8, u64>>() as u64 + 32;
+    assert_eq!(native(&empty, false).unwrap(), base);
+    assert_eq!(native(&empty, true).unwrap(), base + 11 * 192 + overhead);
+    let populated: BTreeMap<_, _> = (0u8..6).map(|k| (k, 0u64)).collect();
+    // Serde collect_map passes references to the borrowed key and value.
+    // This visitor accounts for their observed widths, unlike static layouts.
+    let observed_width = (size_of::<&u8>() + size_of::<&u64>()) as u64;
+    for guard in [true, false] {
+        assert_eq!(
+            native(&populated, guard).unwrap(),
+            base + 2 * (11 * observed_width + overhead)
+        );
+    }
+
+    let mut json = json_owning::JsonOwning::default();
+    json.map(0).unwrap();
+    assert_eq!(json.bytes, 0);
+    json.map(1).unwrap();
+    json.map(1).unwrap();
+    let leaf = 11 * (size_of::<String>() + size_of::<serde_json::Value>()) as u64 + overhead;
+    assert_eq!(json.bytes, 2 * leaf);
+    assert!(json_owning::JsonOwning::default().map(u64::MAX).is_err());
+}

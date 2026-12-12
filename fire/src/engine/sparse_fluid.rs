@@ -18,7 +18,9 @@ use super::{
     pressure_solver::{PressureBricks, PressureSolver},
     scene_geometry::{Bounds, MeshRasterizer, UploadedTileLists, tile_lists},
     shader_sources::{FLUID_SOURCE, fluid_first_order_source},
-    tile_directory::{BRICKS_PER_TILE, HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory},
+    tile_directory::{
+        BRICKS_PER_TILE, HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory, hash_capacity,
+    },
     volume_lighting::{BrickBox, RenderSource},
 };
 use crate::gpu_timing::GpuTiming;
@@ -229,7 +231,6 @@ fn buffer(device: &wgpu::Device, name: &str, size: u64, usage: wgpu::BufferUsage
         mapped_at_creation: false,
     })
 }
-
 
 mod setup_and_scene;
 mod simulation;

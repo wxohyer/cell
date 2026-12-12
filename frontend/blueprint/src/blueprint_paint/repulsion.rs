@@ -1,4 +1,11 @@
-use super::*;
+use blueprint_editor::PinType;
+use math::Vec2;
+
+use super::{
+    REPULSION_TIP_RADIUS, WIRE_RING_WIDTH,
+    pin::{FLOW_CORNER, FLOW_HALF, FLOW_STROKE},
+};
+use crate::pin_effects::PinRepulsionConfig;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Repulsion {
@@ -252,6 +259,7 @@ impl Repulsion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pin_effects::PinEffectsTuning;
 
     #[test]
     fn repulsion_ramps_up_to_contact_and_stops_there() {

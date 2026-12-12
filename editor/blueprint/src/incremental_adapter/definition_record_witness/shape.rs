@@ -88,10 +88,11 @@ impl BlueprintDefinitionWitnessShape {
         // own roots. Empty maps allocate nothing. A Vec may grow to four
         // Value slots on its first push and then double. We include cumulative
         // growth as well as allocations for the owned string keys and values.
-        let map_nodes = plus(self.objects.min(self.fields), self.fields / 5)?;
-        let map_unit = (11 * (size_of::<String>() + size_of::<Value>())
-            + 12 * size_of::<usize>()
-            + 256) as u64;
+        let map_nodes = plus(
+            self.objects.min(self.fields),
+            self.fields / cost_math::BTREE_MIN_ENTRIES,
+        )?;
+        let map_unit = cost_math::btree_node_bytes::<String, Value>();
         let maps = times(map_nodes, map_unit)?;
         let slots = plus(
             times(self.items, 4)?,

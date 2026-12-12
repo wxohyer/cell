@@ -467,11 +467,8 @@ struct CacheEntryLayout(
 const FIXED_CACHE_TREES: u64 = 16;
 
 fn map_node_width() -> Result<u64, ProjectCommandError> {
-    sum(&[
-        mul(11, size_of::<CacheEntryLayout>() as u64)?,
-        mul(12, size_of::<usize>() as u64)?,
-        256,
-    ])
+    // One node with the aggregate layout including padding.
+    cost_math::btree_bytes::<CacheEntryLayout, ()>(1)
 }
 
 fn map_allocations(appends: u64, nonempty_trees: u64) -> u64 {
@@ -481,7 +478,7 @@ fn map_allocations(appends: u64, nonempty_trees: u64) -> u64 {
     // every prior node when it splits or grows a root, so the final node count
     // also bounds cumulative allocation. Sum over tree lifetimes, including
     // each temporary tree before it is consumed. Appends can repeat keys.
-    roots + (appends - roots) / 5
+    roots + (appends - roots) / cost_math::BTREE_MIN_ENTRIES
 }
 
 fn identity_width() -> u64 {

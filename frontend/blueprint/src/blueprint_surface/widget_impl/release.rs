@@ -1,0 +1,282 @@
+//! 使用松手位置结束手势。只有通过当前上下文和能力校验的变化才进入编辑队列。
+
+use super::*;
+
+impl View {
+    pub(super) fn release_canvas_pointer(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        point: Vec2,
+        document: &Arc<BlueprintEditor>,
+    ) {
+        if self.interaction.drag.take().is_some() {
+            ctx.release_pointer();
+            ctx.stop_propagation();
+            return;
+        }
+        if let Some(gesture) = self.interaction.gesture.take() {
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
+            self.interaction.gesture_geometry = None;
+            let context = gesture.context();
+            let denied = if self.editable(context)
+                && let Some(kind) = self.resolve_gesture(ctx, document, point, gesture)
+            {
+                !self.stage_gesture_edit(context, kind)
+            } else {
+                false
+            };
+            if !denied {
+                self.dirty = true;
+            }
+            ctx.release_pointer();
+            ctx.request_paint();
+            ctx.stop_propagation();
+            if denied {
+                return;
+            }
+        }
+        if self.interaction.gesture.is_none() && self.inline_editor.field.is_none() {
+            let (origin, scale) = self.transform(document);
+            self.update_hover(document, point, origin, scale);
+        }
+    }
+
+    fn stage_gesture_edit(
+        &mut self,
+        context: BlueprintEditContext,
+        kind: BlueprintEditKind,
+    ) -> bool {
+        let operation = operation_for_edit(&kind);
+        let mut s = self.state.borrow_mut();
+        if s.deny_operation(operation) {
+            return false;
+        }
+        if let Some(pending) = PendingMove::from_kind(context, &kind) {
+            // 没有 Update 时，End 也可以携带全部位移。
+            self.inline_editor.last_value_click = None;
+            s.pending.pending_move = Some(pending);
+        }
+        s.stage_wire(context, &kind);
+        s.edits.push(BlueprintEditAction { context, kind });
+        true
+    }
+
+    fn resolve_gesture(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        document: &Arc<BlueprintEditor>,
+        point: Vec2,
+        gesture: Gesture,
+    ) -> Option<BlueprintEditKind> {
+        let context = gesture.context();
+        match gesture {
+            Gesture::Node {
+                node,
+                start,
+                others,
+                pointer: down,
+                scale,
+                dragging,
+                value_click,
+                ..
+            } => {
+                let delta = point - down;
+                let position = start + delta / scale;
+                if dragging || delta.length_squared() >= 16. {
+                    self.inline_editor.last_value_click = None;
+                    (position != start && position.x.is_finite() && position.y.is_finite()).then(
+                        || {
+                            node_move_kind(
+                                node,
+                                position,
+                                others
+                                    .into_iter()
+                                    .map(|(id, p)| (id, p + delta / scale))
+                                    .collect(),
+                            )
+                        },
+                    )
+                } else {
+                    if let Some(click) = value_click {
+                        self.release_node_value(ctx, document, context, node, down, click);
+                    }
+                    None
+                }
+            }
+            Gesture::Wire {
+                node,
+                pin,
+                origin,
+                scale,
+                ..
+            } => self.release_wire(ctx, document, context, (node, pin), point, (origin, scale)),
+            Gesture::DisconnectWire { node, pin, .. } => {
+                let (origin, scale) = self.transform(document);
+                (self.hit_wire(document, point, origin, scale) == Some((node, pin)))
+                    .then(|| {
+                        document
+                            .node(node)?
+                            .pin_id(pin)
+                            .map(|pin| BlueprintEditKind::Disconnect { node, pin })
+                    })
+                    .flatten()
+            }
+            Gesture::Disconnect { node, pin, .. } => {
+                let (origin, scale) = self.transform(document);
+                (self.hit_pin(document, point, origin, scale) == Some((node, pin)))
+                    .then(|| {
+                        document
+                            .node(node)?
+                            .pin_id(pin)
+                            .map(|pin| BlueprintEditKind::Disconnect { node, pin })
+                    })
+                    .flatten()
+            }
+        }
+    }
+
+    fn release_node_value(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        document: &BlueprintEditor,
+        context: BlueprintEditContext,
+        node: NodeId,
+        down: Vec2,
+        click: NodeValueClick,
+    ) {
+        if !click.activate {
+            self.inline_editor.last_value_click = Some((node, Instant::now(), down));
+            return;
+        }
+        let Some(target) = document.node(node) else {
+            return;
+        };
+        if let Some(index) = click.input {
+            self.begin_numeric_input(target, index, context, click.anchor, ctx);
+        } else if target.template == blueprint_editor::NodeTemplate::Timeline {
+            let mut s = self.state.borrow_mut();
+            s.timeline_edit_requests
+                .push(TimelineEditRequest { context, node });
+            s.epoch = s.epoch.wrapping_add(1);
+        } else if let Some(spec) = BlueprintPaint::inline_value_field(target) {
+            self.begin_field_at(
+                FieldLease {
+                    context,
+                    node,
+                    field: spec.field,
+                },
+                spec.value,
+                click.anchor,
+                ctx,
+            );
+        }
+    }
+
+    fn release_wire(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        document: &Arc<BlueprintEditor>,
+        context: BlueprintEditContext,
+        (node, pin): (NodeId, usize),
+        point: Vec2,
+        (origin, scale): (Vec2, f32),
+    ) -> Option<BlueprintEditKind> {
+        let candidate = self.wire_candidate(document, node, pin, point, origin, scale);
+        if candidate.is_none()
+            && contains(self.bounds, point)
+            && self.blank_canvas_point(document, point)
+            && self.state.borrow().can_create_connected()
+            && let Some(source) = document.node(node)
+            && source.pin(pin).is_some_and(|p| {
+                p.direction == PinDirection::Output
+                    || !document
+                        .connections
+                        .iter()
+                        .any(|e| e.to_node == node && e.to_pin == pin)
+            })
+            && self.open_node_search(point, ctx)
+        {
+            self.node_search.restrict_to_pin(source, pin);
+        }
+        let candidate = candidate?;
+        if !candidate.compatible {
+            self.state
+                .borrow_mut()
+                .ui_feedback
+                .push("无法连接：请选择方向相反且类型兼容的引脚".into());
+            return None;
+        }
+        let other = candidate.node;
+        let other_pin = candidate.pin;
+        let first = document.node(node)?;
+        let second = document.node(other)?;
+        let a = first.pin(pin)?;
+        let b = second.pin(other_pin)?;
+        if node == other || a.direction == b.direction {
+            return None;
+        }
+        let (from, fp, to, tp) = if a.direction == PinDirection::Output {
+            (first, pin, second, other_pin)
+        } else {
+            (second, other_pin, first, pin)
+        };
+        if !wire_feedback::pin_types_compatible(
+            self.state
+                .borrow()
+                .inspector
+                .inspector_metadata
+                .as_ref()
+                .map(|metadata| metadata.definition.as_ref()),
+            to.pin(tp)?.data_type,
+            from.pin(fp)?.data_type,
+        ) {
+            return None;
+        }
+        let data_type = from.pin(fp)?.data_type;
+        if document.connections.contains(&BlueprintConnection {
+            from_node: from.id,
+            from_pin: fp,
+            to_node: to.id,
+            to_pin: tp,
+            data_type,
+        }) {
+            return None;
+        }
+        let from_pin = from.pin_id(fp)?;
+        let to_pin = to.pin_id(tp)?;
+        let target_type = to.pin(tp)?.data_type;
+        let start_tip = crate::blueprint_paint::WireFusion::magnetic_tip_with_config(
+            point,
+            candidate.position,
+            scale,
+            self.state
+                .borrow()
+                .pin_effects
+                .tuning
+                .fusion
+                .for_pin(data_type),
+        );
+        self.interaction.released_fusion = Some(ReleasedFusion {
+            context,
+            node: other,
+            pin: second.pin_id(other_pin)?,
+            pointer: start_tip,
+            endpoint: candidate.position,
+            origin,
+            scale,
+            bounds: self.bounds,
+            elapsed: 0.,
+            data_type,
+            target_type,
+            edge: (from.id, from_pin, to.id, to_pin),
+            fixed: self.pin_position(first, pin, origin, scale),
+            output_drag: a.direction == PinDirection::Output,
+        });
+        Some(BlueprintEditKind::Connect {
+            from_node: from.id,
+            from_pin,
+            to_node: to.id,
+            to_pin,
+        })
+    }
+}

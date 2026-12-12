@@ -279,9 +279,12 @@ Animator phase/seek、Scene Owner/endpoint、撤权及 Native/Web 作品验收�
 ## 公开 Number 属性 Task
 
 `OwnedTaskContext::public_number_write(value)` 返回真实 `BlueprintTask<()>`。
-只有精确 Number 输入、零参数/输出/业务错误、`ui.public_property.write` 能力的
-`UiPublicPropertyNumber` Write Task 可注册该 executor。它经过真实 `TaskFactory`、输入预算、
-共享首 fatal 与取消 ledger。工厂返回不发请求的 Task 在完成时拒绝，不能作为空成功 writer。
+`OwnedTaskContext::public_number_read()` 返回 `BlueprintTask<f64>`。在 `UiPublicPropertyNumber`
+上下文中，两者都是 Invocation 状态、无 Query epoch 的 Write Task，均无参数和业务错误。
+写入只接受一个 Number 输入、零输出和唯一能力 `ui.public_property.write`，读取只接受零输入、
+一个 Number 输出和唯一能力 `ui.public_property.read`。注册与启动校验同一合同，启动另核对当前授权。
+多余授权不能改变声明的操作。调用共享预算、取消和首个系统错误，只有工厂实际返回且已接纳的
+`NativeTask` 可以取出请求并提交回执。未发出匹配请求或未消费成功回执时，任务不能成功完成。
 
 Host driver 调用 `NativeTask::poll` 后，使用 `take_public_number_write_request()` 一次取得
 已计费的 Number；没有 receiver、lease 或 Runtime 状态进入 SDK。请求等待期间 poll 保持
@@ -290,6 +293,8 @@ Pending 且不重复耗工作单位。Runtime 原目标 FIFO 产生 typed ack �
 `PublicNumberWriteFailure`；下一 poll 才产生最终结果。重复、提前、取消后的 ack 拒绝且不能
 恢复成功。导出请求占一次 Host call 与 8 bytes；请求发出和 ack 消费各占一个工作单位。
 Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收不由该 SDK 接缝代替。
+读取通过 `take_public_number_read_request()` 取出一次请求，由宿主用
+`complete_public_number_read(value)` 返回有限 Number，或用 `reject_public_number_read` 拒绝。
 
 ## 显式外部 Host Task
 
@@ -298,13 +303,10 @@ Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收
 能力只开放 `cell.host.progress`，旧三 profile 保持无 Host。完整 ABI、负向边界及平台门见
 [Host Task 合同](docs-host-task.md)。这份源码切片尚不等于 Native/Web/App 验收通过。
 
-M6C3c 的[公开 Number 外部 Task](docs-public-number-host-task.md)保留原公开接口上下文，
-新增单次 read Task 与外部 write Task 的专用 typed Host handshake。源码切片未代表平台或
-作品验收通过；目标、来源及 grant 仍由原 Runtime/组合根掌握。
-
-M6C3d 的[Animator外部Task](docs-animator-host-task.md)为read/seek各一次真实owned Task，
-沿原Animator上下文并等待typed父回执；Scene/Prefab边界、来源证明、范围和epoch由原
-Runtime/SceneHost 掌握，SDK 不制造对象权限。
+[公开 Number 外部 Task](docs-public-number-host-task.md) 和 [Animator 外部 Task](docs-animator-host-task.md)
+记录旧版外部协议。当前 `GuestLibrary::new_host_task` 仅接纳进度协议。上述公开 Number 读写
+由内置 `NativeLibrary` 提供。SDK 保留 `animator_read` 和 `animator_seek` 的 Rust 接口，
+但拒绝注册旧版 Animator Task；同步 Animator Query/Effect 仍沿用原合同。
 
 ## 有界同步 Number 源语言
 

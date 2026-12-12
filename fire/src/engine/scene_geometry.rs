@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 use super::volume_lighting::BrickBox;
 use crate::library::{
@@ -167,15 +167,34 @@ pub(super) fn tile_lists(
     groups: [&[(u32, Option<BrickBox>)]; 3],
 ) -> Result<Vec<u32>> {
     const MAX_WORDS: usize = 16_777_216;
-    let mut data = vec![0; slots * 8];
+    tile_lists_with_limit(coordinates, slots, groups, MAX_WORDS)
+}
+
+fn tile_lists_with_limit(
+    coordinates: impl Iterator<Item = Option<[i32; 3]>>,
+    slots: usize,
+    groups: [&[(u32, Option<BrickBox>)]; 3],
+    max_words: usize,
+) -> Result<Vec<u32>> {
+    let header_words = slots
+        .checked_mul(8)
+        .filter(|&words| words <= max_words)
+        .context("瓦片对象表头超出单步预算")?;
+    let mut data = vec![0; header_words];
     let mut global = [None; 3];
     for (kind, entries) in groups.iter().enumerate() {
         if entries.iter().all(|(_, bounds)| bounds.is_none()) {
+            // 全局索引仅写入一次，但与每个瓦片的局部索引共用同一预算。
+            ensure!(
+                entries.len() <= max_words - data.len(),
+                "瓦片对象索引超出单步预算"
+            );
             global[kind] = Some([u32::try_from(data.len())?, u32::try_from(entries.len())?]);
             data.extend(entries.iter().map(|&(index, _)| index));
         }
     }
     for (slot, coordinate) in coordinates.enumerate() {
+        ensure!(slot < slots, "瓦片坐标数量超过目录容量");
         let Some(coordinate) = coordinate else {
             continue;
         };
@@ -190,7 +209,7 @@ pub(super) fn tile_lists(
                             (bounds.min[axis]..=bounds.max[axis]).contains(&coordinate[axis])
                         })
                     }) {
-                        ensure!(data.len() < MAX_WORDS, "瓦片对象索引超出单步预算");
+                        ensure!(data.len() < max_words, "瓦片对象索引超出单步预算");
                         data.push(index);
                     }
                 }
@@ -246,6 +265,22 @@ fn rasterize(samples: &[SurfaceSample], area: f32, cell: f32) -> Result<Coverage
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_lists_enforce_budget_before_extending_the_table() {
+        let bounds = BrickBox {
+            min: [0; 3],
+            max: [0; 3],
+        };
+        let groups: [&[(u32, Option<BrickBox>)]; 3] =
+            [&[(0, Some(bounds))], &[(1, None), (2, None)], &[]];
+        let pack = |limit| tile_lists_with_limit([Some([0; 3])].into_iter(), 1, groups, limit);
+        assert_eq!(pack(11).unwrap().len(), 11);
+        assert!(pack(7).unwrap_err().to_string().contains("表头"));
+        assert!(pack(9).is_err());
+        assert!(pack(10).is_err());
+        assert!(tile_lists_with_limit([None, Some([0; 3])].into_iter(), 1, groups, 11).is_err());
+    }
 
     #[test]
     fn tile_lists_limit_local_sources_and_share_global_forces() {

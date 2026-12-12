@@ -40,23 +40,24 @@ pub const RESULT_RESERVATION: usize = 1024 * 1024;
 pub const RETAINED_LIMIT: usize = 8 * RESULT_RESERVATION;
 pub const TASK_LIMIT: usize = RETAINED_LIMIT / RESULT_RESERVATION;
 
-pub fn supports_release_profile(
-    target: cell_blueprint_function::LibraryTarget,
-    profile: &str,
-) -> bool {
+pub use cell_blueprint_function_wasm::supports_task_or_node_release_profile as supports_release_profile;
+
+#[test]
+fn player_registers_sync_functions_outside_the_task_adapter() {
     use cell_blueprint_function::LibraryTarget;
-    use cell_blueprint_function_wasm::section::{BUFFER_PROFILE, PROFILE, TYPED_PROFILE};
-    match target {
-        LibraryTarget::Native | LibraryTarget::Web => {
-            matches!(
-                profile,
-                PROFILE
-                    | BUFFER_PROFILE
-                    | TYPED_PROFILE
-                    | cell_blueprint_function::HOST_TASK_WASM_PROFILE
-                    | cell_blueprint_function::node_v2::UNIFIED_NODE_V2_PROFILE
-            )
+    for target in [LibraryTarget::Native, LibraryTarget::Web] {
+        for profile in ["cell.sync-number.v1", "cell.sync-number-errors.v1"] {
+            assert!(!supports_release_profile(target, profile));
+            assert!(super::supports_function_release_profile(target, profile));
         }
+        assert!(super::supports_function_release_profile(
+            target,
+            "cell.node.v2"
+        ));
+        assert!(!super::supports_function_release_profile(
+            target,
+            "cell.node.v3"
+        ));
     }
 }
 
@@ -262,7 +263,7 @@ impl FunctionTaskHost {
                 "WASM Task implementation required",
             ));
         };
-        if *abi_version != 1
+        if *abi_version != module.section().abi_version
             || module.section().profile != *profile
             || !supports_release_profile(
                 if cfg!(target_arch = "wasm32") {

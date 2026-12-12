@@ -46,11 +46,8 @@ pub(super) fn build_from_source(
         if failure.is_some() {
             return;
         }
-        let nodes = if len == 0 { 0 } else { 1 + (len - 1) / 5 } as u64;
-        let node = (entry as u64)
-            .checked_mul(11)
-            .and_then(|n| n.checked_add((12 * std::mem::size_of::<usize>() + 256) as u64));
-        match node
+        let nodes = cost_math::btree_nodes(len as u64);
+        match cost_math::checked_btree_node_bytes(entry as u64)
             .and_then(|n| n.checked_mul(nodes))
             .and_then(|n| retained.checked_add(n))
         {

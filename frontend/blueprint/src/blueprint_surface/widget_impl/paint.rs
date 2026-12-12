@@ -1,0 +1,350 @@
+//! 按展示代次绘制视图。只有基础节点和连线参与平移缓存，动态反馈保持独立层序。
+
+use super::*;
+
+mod debug;
+mod wires;
+
+struct CanvasFrame<'a> {
+    state: &'a State,
+    document: &'a Arc<BlueprintEditor>,
+    origin: Vec2,
+    scale: f32,
+}
+
+impl View {
+    pub(super) fn paint_surface(&self, r: &mut Renderer) {
+        self.publish_geometry();
+        self.publish_organization_controls();
+        self.publish_organization_properties_controls();
+        self.render_caches.cache_presented.set(false);
+        self.render_caches.gpu_presented.set(false);
+        let s = self.state.borrow();
+        self.painted.set(s.epoch);
+        self.painted_debug.set(s.debug_surface.debug.epoch);
+        self.painted_pin_effects.set(s.pin_effects.epoch);
+        r.push_clip(self.bounds);
+        match self.kind {
+            Kind::Hierarchy => self.paint_hierarchy(r, &s),
+            Kind::Canvas => {
+                r.draw_rect(
+                    self.bounds,
+                    Some(crate::blueprint_paint::grid_style().background),
+                    None,
+                );
+                r.draw_external_image(s.viewport.grid.image, self.bounds, Color32::white());
+                if let Some(document) = &s.author.document {
+                    let (origin, scale) = self.transform(document);
+                    self.paint_canvas(
+                        r,
+                        &CanvasFrame {
+                            state: &s,
+                            document,
+                            origin,
+                            scale,
+                        },
+                    );
+                }
+                if let Some(point) = s.viewport.disconnect_cursor {
+                    r.draw_icon(
+                        &cell_icons::builtin::editor::PIN_DISCONNECT,
+                        disconnect_icon_rect(point),
+                        Color32::white(),
+                    );
+                }
+                self.org.organization_controls.render(r);
+                self.draw_organization_properties_controls(r);
+                self.paint_operation_feedback(r, &s);
+            }
+        }
+        r.pop_clip();
+    }
+
+    fn paint_hierarchy(&self, r: &mut Renderer, s: &State) {
+        r.draw_rect(self.bounds, Some(Color32::from_rgb(24, 27, 33)), None);
+        let p = self.bounds.min;
+        text(r, p + Vec2::new(14., 12.), &s.status, 12.);
+        if let Some(d) = &s.author.document {
+            for (i, n) in d.nodes.iter().enumerate() {
+                let y = 42. + i as f32 * 28. - self.camera.scroll;
+                if y < 39. {
+                    continue;
+                }
+                if p.y + y > self.bounds.max.y {
+                    break;
+                }
+                if s.selection.selected_nodes.contains(&n.id) {
+                    r.draw_rect(
+                        Rect::from_min_max(
+                            p + Vec2::new(4., y - 3.),
+                            Vec2::new(self.bounds.max.x - 4., p.y + y + 23.),
+                        ),
+                        Some(Color32::from_rgb(43, 62, 89)),
+                        None,
+                    );
+                }
+                text(r, p + Vec2::new(38., y), &n.title, 13.);
+            }
+        }
+        for (icon, rect, tint) in self.icons(s) {
+            r.draw_icon(&icon, rect, tint);
+        }
+    }
+
+    fn paint_operation_feedback(&self, r: &mut Renderer, s: &State) {
+        if let Some(error) = s.current_operation_error().or_else(|| {
+            s.sequence_advisory
+                .borrow_mut()
+                .message(s.author.document.as_ref()?, s.selection.selected?)
+        }) {
+            let box_rect = Rect::from_min_max(
+                Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),
+                self.bounds.max - Vec2::new(8., 8.),
+            );
+            r.draw_rounded_rect(box_rect, 4., Some(Color32::from_rgb(65, 40, 40)), None);
+            r.draw_text(
+                box_rect.min + Vec2::new(9., 7.),
+                error,
+                Color32::from_rgb(255, 214, 198),
+                12.,
+                Some((box_rect.width() - 18.).max(0.)),
+            );
+        }
+    }
+
+    fn paint_canvas(&self, r: &mut Renderer, frame: &CanvasFrame<'_>) {
+        let CanvasFrame {
+            state: s,
+            document: d,
+            origin,
+            scale,
+        } = *frame;
+        self.draw_organization_comments(r, d, origin, scale);
+        let marquee_selection = self
+            .interaction
+            .marquee
+            .as_ref()
+            .map(|m| m.selection(self, d));
+        let selection = marquee_selection
+            .as_deref()
+            .unwrap_or(&s.selection.selected_nodes);
+        let effects = self.canvas_wire_effects(frame);
+        self.paint_graph_base(r, frame, selection, &effects);
+        self.draw_organization_groups(r, d, origin, scale);
+        self.paint_debug_overlay(r, frame);
+        self.paint_widget_labels(r, frame);
+        self.paint_wire_feedback(r, frame, effects);
+        s.pin_effects
+            .dissolve
+            .draw(r, self.bounds, origin, scale, s.pin_effects.tuning.dissolve);
+        if let Some(marquee) = &self.interaction.marquee {
+            r.draw_rect(
+                marquee.rect(),
+                Some(Color32::from_rgba_unmultiplied(65, 142, 220, 36)),
+                Some(stroke(Color32::from_rgb(80, 167, 240), 1.)),
+            );
+        }
+    }
+
+    fn paint_graph_base(
+        &self,
+        r: &mut Renderer,
+        frame: &CanvasFrame<'_>,
+        selection: &[NodeId],
+        effects: &wires::WireEffects,
+    ) {
+        let CanvasFrame {
+            state: s,
+            document: d,
+            origin,
+            scale,
+        } = *frame;
+        let release = effects.release;
+        let fused_pin = effects.fused_pin;
+        let has_retracting_wires = self
+            .interaction
+            .retracting_wires
+            .iter()
+            .any(|effect| self.retracting_wire_valid(effect));
+        let cacheable = !effects.previewing
+            && fused_pin.is_none()
+            && release.is_none()
+            && !has_retracting_wires
+            && s.org.organization_layout.is_none()
+            && self.org.organization_region_draft.is_none()
+            && !crate::organization_view::organization_active(d);
+        if cacheable
+            && self.interaction.marquee.is_none()
+            && let Some(moving) = self.transient_node(s)
+        {
+            self.draw_cached_node_move(r, d, s, origin, scale, moving);
+            return;
+        }
+        if cacheable
+            && self.org.organization_point_draft.is_none()
+            && (self.interaction.gesture.is_none()
+                || matches!(
+                    self.interaction.gesture,
+                    Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
+                ))
+            && s.pending.pending_field.is_none()
+            && s.pending.pending_move.is_none()
+            && self.interaction.deferred_drag.is_none()
+            && self.interaction.queued_drags.is_empty()
+            && self.inline_editor.field.is_none()
+            && !s.pin_effects.manual
+            && s.pin_effects.preview.is_none()
+            && self.prepare_pan_cache(r, frame, selection)
+        {
+            self.paint_pan_cache(r, d, selection, origin, scale);
+            return;
+        }
+        self.draw_connections(r, d, (origin, scale), None, release, WirePaint::Base);
+        self.draw_connections(r, d, (origin, scale), None, release, WirePaint::PinHover);
+        if let Some(effect) = release {
+            let (from, to) = effect.wire_ends();
+            BlueprintPaint::draw_wire_at_scale(r, from, to, effect.data_type, 1., scale);
+        }
+        for effect in &self.interaction.retracting_wires {
+            if !self.retracting_wire_valid(effect) {
+                continue;
+            }
+            let opacity = effect.opacity();
+            for path in effect.retracted_paths() {
+                BlueprintPaint::draw_wire_polyline(r, &path, effect.data_type, opacity);
+            }
+        }
+        let skipped = fused_pin.map(|pin| std::collections::BTreeSet::from([pin]));
+        self.draw_nodes_skipping_pins(
+            r,
+            d,
+            selection,
+            origin,
+            scale,
+            0..d.nodes.len(),
+            skipped.as_ref(),
+        );
+    }
+
+    fn prepare_pan_cache(
+        &self,
+        r: &mut Renderer,
+        frame: &CanvasFrame<'_>,
+        selection: &[NodeId],
+    ) -> bool {
+        let CanvasFrame {
+            state: s,
+            document: d,
+            scale,
+            ..
+        } = *frame;
+        let preview = self.wire_preview(d);
+        let icons = s.input_event_icons();
+        let titles = s.variable_access_titles();
+        self.render_caches
+            .pan_cache
+            .borrow_mut()
+            .prepare_selection_with_wires(
+                r, d,
+                // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
+                0, selection, scale, preview, icons, titles,
+            )
+    }
+
+    fn paint_pan_cache(
+        &self,
+        r: &mut Renderer,
+        d: &Arc<BlueprintEditor>,
+        selection: &[NodeId],
+        origin: Vec2,
+        scale: f32,
+    ) {
+        self.render_caches.cache_presented.set(true);
+        if self
+            .hover
+            .pin_hover
+            .has_connected_wire(d, self.wire_preview(d))
+        {
+            if !self
+                .render_caches
+                .pan_cache
+                .borrow()
+                .paint_with_wire_overlay(r, d, self.bounds, origin, |r| {
+                    self.draw_connections(r, d, (origin, scale), None, None, WirePaint::PinHover)
+                })
+            {
+                self.render_caches.cache_presented.set(false);
+                self.draw_connections(r, d, (origin, scale), None, None, WirePaint::Base);
+                self.draw_connections(r, d, (origin, scale), None, None, WirePaint::PinHover);
+                self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
+            }
+        } else if self
+            .render_caches
+            .pan_gpu
+            .borrow()
+            .ready_for(self.render_caches.pan_cache.borrow().mesh())
+        {
+            // Host 先将此不可变 Mesh 绘入已有网格目标，再组合 Workbench；不移动顶点。
+            self.render_caches.gpu_presented.set(true);
+        } else {
+            // 无窗口绘制和首个 GPU 帧保留 CPU 路径。
+            if r.draw_mesh_translated_clipped(
+                self.render_caches.pan_cache.borrow().mesh(),
+                self.bounds,
+                origin,
+            )
+            .is_err()
+            {
+                self.render_caches.cache_presented.set(false);
+                self.draw_connections(r, d, (origin, scale), None, None, WirePaint::Base);
+                self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
+            }
+        }
+    }
+
+    fn paint_widget_labels(&self, r: &mut Renderer, frame: &CanvasFrame<'_>) {
+        let CanvasFrame {
+            state: s,
+            document: d,
+            origin,
+            scale,
+        } = *frame;
+        if s.widget_refs.widget_reference_label_context.is_some()
+            && s.widget_refs.widget_reference_label_context
+                == s.author.context.or(s.author.author_context)
+        {
+            for node in &d.nodes {
+                if !crate::organization_view::node_visible(d, s.org.group_scope, node.id) {
+                    continue;
+                }
+                if let Some((label, missing)) = s.widget_refs.widget_reference_labels.get(&node.id)
+                {
+                    let rect = self.node_rect(node, origin, scale);
+                    if !rects_overlap(rect, self.bounds) {
+                        continue;
+                    }
+                    let display: String = label.chars().take(48).collect();
+                    let node_size = self.node_size(node);
+                    let label_origin = rect.min + Vec2::new(10., node_size.y - 20.) * scale;
+                    let label_width = (node_size.x - 20.).max(0.) * scale;
+                    r.push_clip(Rect::from_min_max(
+                        label_origin,
+                        label_origin + Vec2::new(label_width, 16. * scale),
+                    ));
+                    r.draw_text(
+                        label_origin,
+                        &display,
+                        if *missing {
+                            Color32::from_rgb(235, 145, 125)
+                        } else {
+                            Color32::from_rgb(165, 184, 201)
+                        },
+                        11. * scale,
+                        Some(label_width),
+                    );
+                    r.pop_clip();
+                }
+            }
+        }
+    }
+}

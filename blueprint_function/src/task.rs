@@ -105,22 +105,41 @@ struct State {
     observation_bytes: usize,
     work_units: u64,
     outbox: Vec<TaskObservation>,
-    public_write: Option<PublicNumberWriteState>,
-    public_write_issued: bool,
-    public_read: Option<PublicNumberReadState>,
-    public_read_issued: bool,
+    exchange: NumberExchange,
 }
-#[derive(Clone, Copy)]
-enum PublicNumberReadState {
-    Queued,
-    Dispatched,
-    Acknowledged(f64),
+
+// Factory methods select an operation, never a capability string. The legacy
+// Animator methods remain callable for source compatibility but no owned Task
+// contract admits either operation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum NumberOperation {
+    PublicRead,
+    PublicWrite,
+    AnimatorRead,
+    AnimatorSeek,
 }
+
+// One invocation has at most one exchange. Only consuming a dispatched,
+// acknowledged request can reach Complete.
 #[derive(Clone, Copy)]
-enum PublicNumberWriteState {
-    Queued(f64),
-    Dispatched,
-    Acknowledged,
+enum NumberExchange {
+    NotRequired,
+    Required(NumberOperation),
+    ReadQueued,
+    ReadDispatched,
+    ReadAcknowledged(f64),
+    WriteQueued(f64),
+    WriteDispatched,
+    WriteAcknowledged,
+    Complete,
+}
+impl NumberExchange {
+    fn waiting(self) -> bool {
+        matches!(
+            self,
+            Self::ReadQueued | Self::ReadDispatched | Self::WriteQueued(_) | Self::WriteDispatched
+        )
+    }
 }
 /// Owned but not constructible by function authors. Clones retain the same
 /// call identity, cancellation, sticky failure, byte budget and event counter.
@@ -139,10 +158,7 @@ impl OwnedTaskContext {
     }
     fn fail<T>(&self, e: NodeError) -> NodeResult<T> {
         let mut s = self.0.borrow_mut();
-        if s.fatal.is_none() {
-            s.fatal = Some(e);
-        }
-        Err(s.fatal.clone().unwrap())
+        Err(s.fatal.get_or_insert(e).clone())
     }
     fn reserve(&self, capability: &str, bytes: usize) -> NodeResult<u64> {
         self.check()?;
@@ -234,24 +250,24 @@ impl OwnedTaskContext {
         });
         Ok(())
     }
-    /// Request one public Number write. The receiver and endpoint lease remain
-    /// in Runtime; this task cannot complete before its typed acknowledgement.
+    /// Legacy Animator Task operation. This profile is no longer admitted.
     pub fn animator_read(self) -> BlueprintTask<f64> {
         BlueprintTask {
             context: self,
             fold: Box::new(PublicNumberReadWork {
                 value: None,
-                capability: "animator.get_phase",
+                operation: NumberOperation::AnimatorRead,
             }),
             progress: None,
         }
     }
+    /// Legacy Animator Task operation. This profile is no longer admitted.
     pub fn animator_seek(self, value: f64) -> BlueprintTask<()> {
         BlueprintTask {
             context: self,
             fold: Box::new(PublicNumberWriteWork {
                 value,
-                capability: "animator.seek",
+                operation: NumberOperation::AnimatorSeek,
                 completed: false,
             }),
             progress: None,
@@ -262,17 +278,19 @@ impl OwnedTaskContext {
             context: self,
             fold: Box::new(PublicNumberReadWork {
                 value: None,
-                capability: "ui.public_property.read",
+                operation: NumberOperation::PublicRead,
             }),
             progress: None,
         }
     }
+    /// Request one public Number write. The receiver and endpoint lease remain
+    /// in Runtime; this task cannot complete before its typed acknowledgement.
     pub fn public_number_write(self, value: f64) -> BlueprintTask<()> {
         BlueprintTask {
             context: self,
             fold: Box::new(PublicNumberWriteWork {
                 value,
-                capability: "ui.public_property.write",
+                operation: NumberOperation::PublicWrite,
                 completed: false,
             }),
             progress: None,
@@ -339,7 +357,7 @@ where
 }
 struct PublicNumberWriteWork {
     value: f64,
-    capability: &'static str,
+    operation: NumberOperation,
     completed: bool,
 }
 impl Work<()> for PublicNumberWriteWork {
@@ -352,12 +370,13 @@ impl Work<()> for PublicNumberWriteWork {
     fn step(&mut self, c: &OwnedTaskContext) -> NodeResult<()> {
         c.check()?;
         let mut s = c.0.borrow_mut();
-        if matches!(s.public_write, Some(PublicNumberWriteState::Acknowledged)) {
-            s.public_write = None;
+        if matches!(s.exchange, NumberExchange::WriteAcknowledged) {
+            s.exchange = NumberExchange::Complete;
             self.completed = true;
             return Ok(());
         }
-        if s.public_write_issued || !s.declared.contains(self.capability) || !self.value.is_finite()
+        if !matches!(s.exchange, NumberExchange::Required(op) if op == self.operation)
+            || !self.value.is_finite()
         {
             drop(s);
             return c.fail(NodeError::invalid_contract(
@@ -372,19 +391,14 @@ impl Work<()> for PublicNumberWriteWork {
             drop(s);
             return c.fail(e);
         }
-        s.public_write_issued = true;
-        s.public_write = Some(PublicNumberWriteState::Queued(if self.value == 0.0 {
-            0.0
-        } else {
-            self.value
-        }));
+        s.exchange = NumberExchange::WriteQueued(if self.value == 0.0 { 0.0 } else { self.value });
         Ok(())
     }
     fn finish(&mut self) {}
 }
 struct PublicNumberReadWork {
     value: Option<f64>,
-    capability: &'static str,
+    operation: NumberOperation,
 }
 impl Work<f64> for PublicNumberReadWork {
     fn completed(&self) -> u64 {
@@ -396,12 +410,12 @@ impl Work<f64> for PublicNumberReadWork {
     fn step(&mut self, c: &OwnedTaskContext) -> NodeResult<()> {
         c.check()?;
         let mut s = c.0.borrow_mut();
-        if let Some(PublicNumberReadState::Acknowledged(value)) = s.public_read {
-            s.public_read = None;
+        if let NumberExchange::ReadAcknowledged(value) = s.exchange {
+            s.exchange = NumberExchange::Complete;
             self.value = Some(value);
             return Ok(());
         }
-        if s.public_read_issued || !s.declared.contains(self.capability) {
+        if !matches!(s.exchange, NumberExchange::Required(op) if op == self.operation) {
             drop(s);
             return c.fail(NodeError::invalid_contract(
                 "public read requires original once-only capability",
@@ -415,8 +429,7 @@ impl Work<f64> for PublicNumberReadWork {
             drop(s);
             return c.fail(e);
         }
-        s.public_read_issued = true;
-        s.public_read = Some(PublicNumberReadState::Queued);
+        s.exchange = NumberExchange::ReadQueued;
         Ok(())
     }
     fn finish(&mut self) -> f64 {
@@ -504,13 +517,7 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             if let Err(e) = c.check() {
                 return (work, Some(Err(e)));
             }
-            if matches!(
-                c.0.borrow().public_write,
-                Some(PublicNumberWriteState::Queued(_) | PublicNumberWriteState::Dispatched)
-            ) || matches!(
-                c.0.borrow().public_read,
-                Some(PublicNumberReadState::Queued | PublicNumberReadState::Dispatched)
-            ) {
+            if c.0.borrow().exchange.waiting() {
                 return (work, None);
             }
             let done = self.fold.completed();
@@ -572,7 +579,7 @@ impl NativeTask {
         if self.consumed {
             return NativeTaskPoll::Consumed;
         }
-        if self.spec.is_none() {
+        let Some(spec) = &self.spec else {
             self.consumed = true;
             return NativeTaskPoll::Ready {
                 work_units: 0,
@@ -580,7 +587,7 @@ impl NativeTask {
                     "Task has not been accepted by its factory call",
                 )),
             };
-        }
+        };
         if let Err(e) = self.context.check() {
             self.consumed = true;
             return NativeTaskPoll::Ready {
@@ -588,13 +595,7 @@ impl NativeTask {
                 result: Err(e),
             };
         }
-        if matches!(
-            self.context.0.borrow().public_write,
-            Some(PublicNumberWriteState::Queued(_) | PublicNumberWriteState::Dispatched)
-        ) || matches!(
-            self.context.0.borrow().public_read,
-            Some(PublicNumberReadState::Queued | PublicNumberReadState::Dispatched)
-        ) {
+        if self.context.0.borrow().exchange.waiting() {
             return NativeTaskPoll::Pending { work_units: 0 };
         }
         let max = max_work_units.min(self.context.0.borrow().limits.max_units_per_poll);
@@ -610,102 +611,93 @@ impl NativeTask {
         if let Err(e) = self.context.check() {
             result = Err(e);
         }
-        if self.spec.as_ref().is_some_and(|s| {
-            matches!(
-                s.host_context,
-                Some(
-                    HostContextSpec::UiPublicPropertyNumber
-                        | HostContextSpec::BoundObject {
-                            object_kind: HostContextObjectKind::Animator
-                        }
-                )
-            )
-        }) && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
-            || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"]
-        {
-            self.context.0.borrow().public_read_issued
-        } else {
-            self.context.0.borrow().public_write_issued
-        }) {
+        if !matches!(
+            self.context.0.borrow().exchange,
+            NumberExchange::NotRequired | NumberExchange::Complete
+        ) {
             result = self.context.fail(NodeError::invalid_contract(
-                "owned Host Task completed without issuing its actual request",
+                "owned Host Task completed without its required request and acknowledgement",
             ));
         }
         let mut s = self.context.0.borrow_mut();
-        if let Some(spec) = &self.spec {
-            result = result
-                .map_err(|e| validate_error(spec, e, s.limits.invocation))
-                .and_then(|mut outputs| {
-                    validate_outputs(spec, &mut outputs, &mut s.budget)?;
-                    Ok(outputs)
-                });
-        } else {
-            result = Err(NodeError::context_unavailable(
-                "Task has not been accepted by its factory call",
-            ));
-        }
+        result = result
+            .map_err(|e| validate_error(spec, e, s.limits.invocation))
+            .and_then(|mut outputs| {
+                validate_outputs(spec, &mut outputs, &mut s.budget)?;
+                Ok(outputs)
+            });
         self.consumed = true;
         NativeTaskPoll::Ready {
             work_units: work,
             result,
         }
     }
+    // Context clones share the exchange, but only the driver returned by the
+    // factory receives an accepted spec and can dispatch or acknowledge it.
+    fn can_dispatch(&self) -> bool {
+        self.spec.is_some() && !self.consumed && self.context.check().is_ok()
+    }
+    fn acknowledgement_spec(&self) -> NodeResult<&CallableSpec> {
+        self.context.check()?;
+        match &self.spec {
+            Some(spec) => Ok(spec),
+            None => self.context.fail(NodeError::context_unavailable(
+                "Task has not been accepted by its factory call",
+            )),
+        }
+    }
     /// Drains a single bounded candidate after the actual factory and poll.
     pub fn take_public_number_write_request(&mut self) -> Option<f64> {
-        if self.consumed || self.context.check().is_err() {
+        if !self.can_dispatch() {
             return None;
         }
         let mut s = self.context.0.borrow_mut();
-        match s.public_write {
-            Some(PublicNumberWriteState::Queued(value)) => {
-                s.public_write = Some(PublicNumberWriteState::Dispatched);
+        match s.exchange {
+            NumberExchange::WriteQueued(value) => {
+                s.exchange = NumberExchange::WriteDispatched;
                 Some(value)
             }
             _ => None,
         }
     }
     pub fn take_public_number_read_request(&mut self) -> bool {
-        if self.consumed || self.context.check().is_err() {
+        if !self.can_dispatch() {
             return false;
         }
         let mut s = self.context.0.borrow_mut();
-        if matches!(s.public_read, Some(PublicNumberReadState::Queued)) {
-            s.public_read = Some(PublicNumberReadState::Dispatched);
+        if matches!(s.exchange, NumberExchange::ReadQueued) {
+            s.exchange = NumberExchange::ReadDispatched;
             true
         } else {
             false
         }
     }
     pub fn complete_public_number_read(&mut self, value: f64) -> NodeResult<()> {
-        self.context.check()?;
+        self.acknowledgement_spec()?;
         if self.consumed
             || !value.is_finite()
             || !matches!(
-                self.context.0.borrow().public_read,
-                Some(PublicNumberReadState::Dispatched)
+                self.context.0.borrow().exchange,
+                NumberExchange::ReadDispatched
             )
         {
             return self.context.fail(NodeError::invalid_contract(
                 "public read acknowledgement absent, invalid, duplicate or late",
             ));
         }
-        self.context.0.borrow_mut().public_read =
-            Some(PublicNumberReadState::Acknowledged(if value == 0.0 {
-                0.0
-            } else {
-                value
-            }));
+        self.context.0.borrow_mut().exchange =
+            NumberExchange::ReadAcknowledged(if value == 0.0 { 0.0 } else { value });
         Ok(())
     }
     pub fn reject_public_number_read(
         &mut self,
         failure: PublicNumberWriteFailure,
     ) -> NodeResult<()> {
-        self.context.check()?;
+        self.acknowledgement_spec()?;
         if self.consumed
             || !matches!(
-                self.context.0.borrow().public_read,
-                Some(PublicNumberReadState::Dispatched)
+                self.context.0.borrow().exchange,
+                NumberExchange::ReadDispatched
             )
         {
             return self.context.fail(NodeError::invalid_contract(
@@ -727,11 +719,11 @@ impl NativeTask {
     }
     /// Accept exactly one typed acknowledgement for a dispatched candidate.
     pub fn complete_public_number_write(&mut self, result: NodeResult<()>) -> NodeResult<()> {
-        self.context.check()?;
+        let spec = self.acknowledgement_spec()?;
         if self.consumed
             || !matches!(
-                self.context.0.borrow().public_write,
-                Some(PublicNumberWriteState::Dispatched)
+                self.context.0.borrow().exchange,
+                NumberExchange::WriteDispatched
             )
         {
             return self.context.fail(NodeError::invalid_contract(
@@ -740,16 +732,10 @@ impl NativeTask {
         }
         if let Err(e) = result {
             let limits = self.context.0.borrow().limits.invocation;
-            let error = validate_error(
-                self.spec
-                    .as_ref()
-                    .expect("dispatched request has an accepted factory"),
-                e,
-                limits,
-            );
+            let error = validate_error(spec, e, limits);
             return self.context.fail(error);
         }
-        self.context.0.borrow_mut().public_write = Some(PublicNumberWriteState::Acknowledged);
+        self.context.0.borrow_mut().exchange = NumberExchange::WriteAcknowledged;
         Ok(())
     }
     /// Preserves system classification without converting a Runtime error to
@@ -786,103 +772,125 @@ impl NativeTask {
     }
     /// Taking candidates does not refund host calls, bytes, or event sequence.
     pub fn drain_observations(&mut self) -> Vec<TaskObservation> {
+        // Observations remain available after the accepted task completes.
+        // A second driver constructed from a context clone does not own them.
+        if self.spec.is_none() {
+            return Vec::new();
+        }
         std::mem::take(&mut self.context.0.borrow_mut().outbox)
     }
 }
-pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
-    if spec.host_context
-        == Some(HostContextSpec::BoundObject {
-            object_kind: HostContextObjectKind::Animator,
-        })
-    {
-        return Err(NodeError::invalid_contract(
-            "legacy animator_host task profile was removed; use cell.node.v2",
-        ));
-    }
-    if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
-        if spec.effect == CallableEffect::Write
-            && spec.call_kind == CallableKind::Task
-            && spec.state_model == CallableStateModel::Invocation
-            && spec.query_epoch == QueryEpoch::None
-            && spec.inputs.is_empty()
-            && spec.outputs.len() == 1
-            && spec.outputs[0].value_type == ScalarType::Number
-            && spec.parameters.is_empty()
-            && spec.errors.is_empty()
-            && spec.capabilities == ["ui.public_property.read"]
-        {
-            return Ok(());
-        }
-        crate::native::require_scalar_contract(spec)?;
-        if spec.call_kind == CallableKind::Task
-            && spec.effect == CallableEffect::Write
-            && spec.query_epoch == QueryEpoch::None
-            && spec.state_model == CallableStateModel::Invocation
-            && spec.inputs.len() == 1
-            && spec.inputs[0].value_type == ScalarType::Number
-            && spec.outputs.is_empty()
-            && spec.parameters.is_empty()
-            && spec.errors.is_empty()
-            && spec.capabilities == ["ui.public_property.write"]
-        {
-            return Ok(());
-        }
-        return Err(NodeError::invalid_contract(
-            "public Number writer requires the exact restricted Task contract",
-        ));
-    }
-    crate::native::require_no_host_context(spec)?;
-    crate::native::require_scalar_contract(spec)?;
-    if spec.call_kind != CallableKind::Task
-        || spec.effect != CallableEffect::Compute
-        || spec.state_model != CallableStateModel::Invocation
-        || spec.capabilities.iter().any(|s| {
-            s != LOG_CAPABILITY && s != PROGRESS_CAPABILITY && s != HOST_PROGRESS_CAPABILITY
-        })
-    {
-        return Err(NodeError::invalid_contract(
-            "owned Task requires scalar compute/invocation and only explicit diagnostic capabilities",
-        ));
-    }
-    Ok(())
+/// Keep the checked operation bound to the exact descriptor through startup.
+pub(crate) struct TaskContract<'a> {
+    spec: &'a CallableSpec,
+    exchange: NumberExchange,
 }
-pub(crate) fn start(
-    spec: CallableSpec,
-    args: CallArguments,
-    limits: TaskLimits,
-    cancellation: TaskCancellation,
-    factory: fn(&PreparedInputs, OwnedTaskContext) -> NodeResult<NativeTask>,
-) -> NodeResult<NativeTask> {
-    let limits = limits.checked()?;
-    let mut budget = ValueBudget::new(limits.invocation);
-    let inputs = prepare_inputs(&spec, args, &mut budget)?;
-    let context = OwnedTaskContext(Rc::new(RefCell::new(State {
-        budget,
-        declared: spec.capabilities.iter().cloned().collect(),
-        limits,
-        cancellation,
-        fatal: None,
-        sequence: 0,
-        observation_bytes: 0,
-        work_units: 0,
-        outbox: Vec::new(),
-        public_write: None,
-        public_write_issued: false,
-        public_read: None,
-        public_read_issued: false,
-    })));
-    context.check()?;
-    let result = factory(&inputs, context.clone());
-    context.check()?;
-    let mut task = result.map_err(|e| validate_error(&spec, e, limits.invocation))?;
-    if !Rc::ptr_eq(&context.0, &task.context.0) {
-        return Err(NodeError::sdk(
-            NodeErrorKind::IdentityMismatch,
-            "factory returned a Task from another call",
-        ));
+
+impl<'a> TaskContract<'a> {
+    pub(crate) fn check(spec: &'a CallableSpec) -> NodeResult<Self> {
+        if spec.host_context
+            == Some(HostContextSpec::BoundObject {
+                object_kind: HostContextObjectKind::Animator,
+            })
+        {
+            return Err(NodeError::invalid_contract(
+                "legacy animator_host task profile was removed; use cell.node.v2",
+            ));
+        }
+        if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+            crate::native::require_scalar_contract(spec)?;
+            let invalid = || {
+                NodeError::invalid_contract(
+                    "public Number requires the exact restricted Task contract",
+                )
+            };
+            if spec.call_kind != CallableKind::Task
+                || spec.effect != CallableEffect::Write
+                || spec.query_epoch != QueryEpoch::None
+                || spec.state_model != CallableStateModel::Invocation
+                || !spec.parameters.is_empty()
+                || !spec.errors.is_empty()
+            {
+                return Err(invalid());
+            }
+            let operation = match (
+                spec.capabilities.as_slice(),
+                spec.inputs.as_slice(),
+                spec.outputs.as_slice(),
+            ) {
+                ([cap], [], [output])
+                    if cap == "ui.public_property.read"
+                        && output.value_type == ScalarType::Number =>
+                {
+                    NumberOperation::PublicRead
+                }
+                ([cap], [input], [])
+                    if cap == "ui.public_property.write"
+                        && input.value_type == ScalarType::Number =>
+                {
+                    NumberOperation::PublicWrite
+                }
+                _ => return Err(invalid()),
+            };
+            return Ok(Self {
+                spec,
+                exchange: NumberExchange::Required(operation),
+            });
+        }
+        crate::native::require_no_host_context(spec)?;
+        crate::native::require_scalar_contract(spec)?;
+        if spec.call_kind != CallableKind::Task
+            || spec.effect != CallableEffect::Compute
+            || spec.state_model != CallableStateModel::Invocation
+            || spec.capabilities.iter().any(|s| {
+                s != LOG_CAPABILITY && s != PROGRESS_CAPABILITY && s != HOST_PROGRESS_CAPABILITY
+            })
+        {
+            return Err(NodeError::invalid_contract(
+                "owned Task requires scalar compute/invocation and only explicit diagnostic capabilities",
+            ));
+        }
+        Ok(Self {
+            spec,
+            exchange: NumberExchange::NotRequired,
+        })
     }
-    task.spec = Some(spec);
-    Ok(task)
+    pub(crate) fn start(
+        self,
+        args: CallArguments,
+        limits: TaskLimits,
+        cancellation: TaskCancellation,
+        factory: fn(&PreparedInputs, OwnedTaskContext) -> NodeResult<NativeTask>,
+    ) -> NodeResult<NativeTask> {
+        let spec = self.spec.clone();
+        let limits = limits.checked()?;
+        let mut budget = ValueBudget::new(limits.invocation);
+        let inputs = prepare_inputs(&spec, args, &mut budget)?;
+        let context = OwnedTaskContext(Rc::new(RefCell::new(State {
+            budget,
+            declared: spec.capabilities.iter().cloned().collect(),
+            limits,
+            cancellation,
+            fatal: None,
+            sequence: 0,
+            observation_bytes: 0,
+            work_units: 0,
+            outbox: Vec::new(),
+            exchange: self.exchange,
+        })));
+        context.check()?;
+        let result = factory(&inputs, context.clone());
+        context.check()?;
+        let mut task = result.map_err(|e| validate_error(&spec, e, limits.invocation))?;
+        if !Rc::ptr_eq(&context.0, &task.context.0) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::IdentityMismatch,
+                "factory returned a Task from another call",
+            ));
+        }
+        task.spec = Some(spec);
+        Ok(task)
+    }
 }
 
 #[cfg(test)]
@@ -899,10 +907,7 @@ mod tests {
             observation_bytes: 0,
             work_units: 0,
             outbox: Vec::new(),
-            public_write: None,
-            public_write_issued: false,
-            public_read: None,
-            public_read_issued: false,
+            exchange: NumberExchange::NotRequired,
         })))
     }
     #[test]
@@ -933,6 +938,18 @@ mod tests {
         );
         assert!(matches!(t.poll(1), NativeTaskPoll::Consumed));
     }
+    #[test]
+    fn unaccepted_driver_leaves_the_shared_observation_queue_intact() {
+        let context = context(Default::default());
+        context.log("factory started").unwrap();
+        let mut other = context
+            .clone()
+            .finite_fold(1, (), |_, _, _| Ok(()), |_| 1i64)
+            .into_native(&["out"]);
+        assert!(other.drain_observations().is_empty());
+        assert_eq!(context.0.borrow().outbox.len(), 1);
+    }
+
     #[test]
     fn independent_folds_share_work_ledger_even_at_private_driver_boundary() {
         let c = context(TaskLimits {
@@ -969,23 +986,25 @@ mod tests {
         let spec = &mut library.functions[0];
         spec.call_kind = CallableKind::Task;
         let spec = spec.clone();
-        let _ = start(
-            spec.clone(),
-            Default::default(),
-            Default::default(),
-            TaskCancellation::new(),
-            factory,
-        )
-        .unwrap();
-        let error = start(
-            spec,
-            Default::default(),
-            Default::default(),
-            TaskCancellation::new(),
-            factory,
-        )
-        .err()
-        .unwrap();
+        let _ = TaskContract::check(&spec)
+            .unwrap()
+            .start(
+                Default::default(),
+                Default::default(),
+                TaskCancellation::new(),
+                factory,
+            )
+            .unwrap();
+        let error = TaskContract::check(&spec)
+            .unwrap()
+            .start(
+                Default::default(),
+                Default::default(),
+                TaskCancellation::new(),
+                factory,
+            )
+            .err()
+            .unwrap();
         assert_eq!(error.kind(), NodeErrorKind::IdentityMismatch);
     }
 }

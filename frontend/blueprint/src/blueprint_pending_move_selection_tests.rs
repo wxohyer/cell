@@ -190,7 +190,8 @@ fn accepted_move_survives_all_selection_routes() {
             views
                 .state
                 .borrow()
-                .pending.pending_move
+                .pending
+                .pending_move
                 .as_ref()
                 .is_some_and(|p| p.accepted),
             "accepted move lost after {route} selection"
@@ -359,7 +360,8 @@ fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .interaction.gesture
+            .interaction
+            .gesture
             .is_none()
     );
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
@@ -369,9 +371,64 @@ fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
         graph.node(second).unwrap().position + Vec2::new(40., 20.) / scale
     );
     assert_eq!(
-        views.state.borrow().pending.pending_move.as_ref().unwrap().node,
+        views
+            .state
+            .borrow()
+            .pending
+            .pending_move
+            .as_ref()
+            .unwrap()
+            .node,
         first
     );
-    assert!(views.state.borrow().pending.pending_move.as_ref().unwrap().accepted);
+    assert!(
+        views
+            .state
+            .borrow()
+            .pending
+            .pending_move
+            .as_ref()
+            .unwrap()
+            .accepted
+    );
     assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+}
+
+#[test]
+fn cancelled_drag_then_release_only_move_keeps_one_command_and_matching_pins() {
+    let (views, mut scene, graph, first, second) = fixture();
+    let geometry = views.canvas_geometry().unwrap();
+    let original = graph.node(first).unwrap().position;
+    let down = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
+    let delta = Vec2::new(64., 32.);
+    pointer(&mut scene, down, PointerEventKind::Down);
+    pointer(&mut scene, down + delta, PointerEventKind::Move);
+    assert_pose(
+        &scene,
+        &graph,
+        first,
+        second,
+        original + delta / geometry.scale,
+    );
+    pointer(&mut scene, down + delta, PointerEventKind::Cancel);
+    pointer(&mut scene, down + delta, PointerEventKind::Up);
+    assert!(views.take_edit_actions().is_empty());
+    assert_pose(&scene, &graph, first, second, original);
+
+    // Some hosts coalesce movement into the release. The next gesture must use
+    // its own displacement, even after the cancelled preview was painted.
+    let end = down + Vec2::new(26., 18.);
+    let expected = original + (end - down) / geometry.scale;
+    pointer(&mut scene, down, PointerEventKind::Down);
+    pointer(&mut scene, end, PointerEventKind::Up);
+    pointer(&mut scene, end, PointerEventKind::Up);
+    scene.update(SIZE, Default::default());
+    let actions = views.take_edit_actions();
+    assert!(matches!(
+        actions.as_slice(),
+        [BlueprintEditAction { kind: BlueprintEditKind::Move { node, position }, .. }]
+            if *node == first && *position == expected
+    ));
+    assert_pose(&scene, &graph, first, second, expected);
+    assert_eq!(graph.node(first).unwrap().position, original);
 }

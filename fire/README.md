@@ -7,6 +7,9 @@
 应用从 `cell_fire::library::fire_simulation::FireSimulation` 创建场景，使用对象 ID 配置发射器、力场和碰撞体。自定义表面使用 `EmitterShape::Mesh`，通过 `configure_emitter_preview_with_mesh` 提供局部三角形和碰撞开关。字形、模型解码和播放时序归调用方所有。
 
 稀疏瓦片目录达到容量时，求解器优先保留发射区域，缩小新分配范围，并通过 `SimulationStats::grid_limited` 报告预算受限。目录和对象覆盖范围均未改变时复用分箱结果。
+目录扩展时按 GPU 纹理容量直接构建哈希表，相邻新增槽位共用一批清零上传，保留已有槽位的数据。对象分箱的表头、全局索引和局部索引共用字数预算。
+发射器和碰撞体的刚性变换统一校验世界坐标范围，超出范围的矩阵在进入求解器前返回错误。
+场景点光源归约按实际 GPU 资源复用交替两帧的绑定，资源替换后重新匹配。
 
 运行引擎测试使用 `cargo test --locked -p cell_fire`。
 

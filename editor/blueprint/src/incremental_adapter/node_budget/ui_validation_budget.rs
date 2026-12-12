@@ -12,14 +12,8 @@ fn mul(a: u64, b: u64) -> Result<u64> {
 }
 
 fn tree<K, V>(count: u64) -> Result<u64> {
-    if count == 0 {
-        return Ok(0);
-    }
-    // Rust B-tree nodes have eleven inline entries and twelve child links.
-    // Every non-root node has at least five entries. Independently allocated
-    // small sets still pay their own leaf, including on validation failure.
-    let unit = (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64;
-    mul(1 + (count - 1) / 5, unit)
+    // Independently allocated small sets still pay their own leaf, including on failure.
+    cost_math::btree_bytes_ctx::<K, V>(count, "Definition validation allocation overflow")
 }
 
 fn set<K>(count: u64) -> Result<u64> {
@@ -172,9 +166,9 @@ impl Complex {
     fn stage(&self) -> Result<u64> {
         let shape = self.0;
         let count = sum(&[shape.items, shape.objects, shape.entries])?;
-        let unit = (11 * (4 * size_of::<cell_id::CellId>() + 2 * size_of::<usize>())
-            + 12 * size_of::<usize>()
-            + 256) as u64;
+        let unit = cost_math::btree_node_bytes_for_width(
+            4 * size_of::<cell_id::CellId>() + 2 * size_of::<usize>(),
+        );
         mul(mul(count, unit)?, 3)
     }
 }
@@ -572,6 +566,14 @@ mod tests {
     use super::*;
     use crate::program_adapter::incremental::wire_patch::tests::noalloc_wire_hooks::measured_allocated_bytes;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn validation_tree_preserves_overflow_diagnostic() {
+        assert_eq!(
+            set::<u64>(u64::MAX),
+            Err(invalid("Definition validation allocation overflow"))
+        );
+    }
 
     #[test]
     fn typed_validation_paths_cover_sparse_graphs_and_a_rejected_ancestor() {

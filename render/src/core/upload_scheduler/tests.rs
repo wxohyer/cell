@@ -2,6 +2,7 @@
 
 use super::scheduler::{Copy, chunk};
 use super::*;
+
 fn pattern(len: usize) -> Arc<[u8]> {
     (0..len)
         .map(|i| (i.wrapping_mul(37) % 251) as u8)

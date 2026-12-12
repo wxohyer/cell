@@ -96,6 +96,26 @@ fn direct_and_forwarded_library_nested_drafts_keep_real_ids_until_one_confirm() 
                 .unwrap(),
                 Some(None)
             ));
+            // Add and remove another complete row. The first row's edit and the
+            // fields following the array must keep their positions and identities.
+            path(&mut form, "值.rows");
+            let before_resize = form.value_candidate().unwrap();
+            for action in ["slot-add", "slot-remove"] {
+                assert!(matches!(activate(&mut form, action).unwrap(), Some(None)));
+                form.take_rebuild(&Theme::default());
+                let SlotEditorKind::Value { types, .. } = &form.entries[0].editor else {
+                    panic!()
+                };
+                let draft = form.draft.as_ref().unwrap();
+                let expected = ValuePath::root(draft, types).unwrap();
+                assert_eq!(form.paths.len(), expected.len());
+                for (actual, expected) in form.paths.iter().zip(expected) {
+                    assert_eq!(actual.label, expected.label);
+                    assert_eq!(at(draft, &actual.parts), at(draft, &expected.parts));
+                }
+                assert_eq!(form.paths[form.path].label, "值.rows");
+            }
+            assert_eq!(form.value_candidate().unwrap(), before_resize);
             path(&mut form, "值.rows[0].mode");
             assert_eq!(
                 form.choices()

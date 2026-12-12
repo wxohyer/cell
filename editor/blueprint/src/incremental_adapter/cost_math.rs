@@ -38,16 +38,53 @@ pub(crate) fn text_bytes(n: usize) -> Result<u64, ProjectCommandError> {
     add(n as u64, 64)
 }
 
-/// Rust `BTreeMap` / `BTreeSet` (B=6) structural node overhead upper bound.
+// Rust 1.99 BTreeMap / BTreeSet (B=6). Charge every node as an internal
+// node, including child links and the existing header/allocator allowance.
+pub(super) const BTREE_MIN_ENTRIES: u64 = 5;
+const BTREE_CAPACITY: usize = 11;
+const BTREE_OVERHEAD: usize = 12 * size_of::<usize>() + 256;
+
+/// One independent tree. Empty mutable maps with a retained leaf and forests
+/// with multiple roots must account for those roots at the call site.
 #[inline]
-pub(crate) fn btree_bytes<K, V>(n: u64) -> Result<u64, ProjectCommandError> {
+pub(super) const fn btree_nodes(entries: u64) -> u64 {
+    entries.div_ceil(BTREE_MIN_ENTRIES)
+}
+
+/// Static layout widths only. A tuple layout may include alignment padding
+/// that is absent when keys and values occupy separate arrays.
+#[inline]
+pub(super) const fn btree_node_bytes_for_width(width: usize) -> u64 {
+    (BTREE_CAPACITY * width + BTREE_OVERHEAD) as u64
+}
+
+#[inline]
+pub(super) const fn btree_node_bytes<K, V>() -> u64 {
+    btree_node_bytes_for_width(size_of::<K>() + size_of::<V>())
+}
+
+/// Width measured by a visitor. Leave overflow diagnostics to that visitor.
+#[inline]
+pub(super) fn checked_btree_node_bytes(width: u64) -> Option<u64> {
+    width
+        .checked_mul(BTREE_CAPACITY as u64)?
+        .checked_add(BTREE_OVERHEAD as u64)
+}
+
+#[inline]
+pub(super) fn btree_bytes_ctx<K, V>(
+    n: u64,
+    context: &'static str,
+) -> Result<u64, ProjectCommandError> {
     if n == 0 {
         return Ok(0);
     }
-    mul(
-        1 + (n - 1) / 5,
-        (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64,
-    )
+    mul_ctx(btree_nodes(n), btree_node_bytes::<K, V>(), context)
+}
+
+#[inline]
+pub(crate) fn btree_bytes<K, V>(n: u64) -> Result<u64, ProjectCommandError> {
+    btree_bytes_ctx::<K, V>(n, "blueprint budget multiplication overflow")
 }
 
 /// Owned native memory upper bound for one `SemanticRef`.
@@ -63,4 +100,47 @@ pub(crate) fn semantic_ref_native(reference: &SemanticRef) -> Result<u64, Projec
         text_bytes(reference.kind.as_str().len())?,
         identity_more,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn btree_bytes_match_map_set_and_padded_entry_layouts() {
+        let overhead = 12 * size_of::<usize>() as u64 + 256;
+        let map = 11 * (size_of::<u8>() + size_of::<u64>()) as u64 + overhead;
+        let set = 11 * size_of::<u64>() as u64 + overhead;
+        let tuple = 11 * size_of::<(u8, u64)>() as u64 + overhead;
+        assert_eq!(btree_node_bytes_for_width(size_of::<(u8, u64)>()), tuple);
+        assert_eq!(checked_btree_node_bytes(9), Some(map));
+        for (entries, nodes) in [(0, 0), (1, 1), (5, 1), (6, 2), (10, 2), (11, 3), (12, 3)] {
+            assert_eq!(btree_bytes::<u8, u64>(entries), Ok(nodes * map));
+            assert_eq!(btree_bytes::<u64, ()>(entries), Ok(nodes * set));
+            assert_eq!(btree_bytes::<(u8, u64), ()>(entries), Ok(nodes * tuple));
+        }
+    }
+
+    #[test]
+    fn btree_costs_reject_width_and_count_overflow_with_the_original_context() {
+        let overhead = 12 * size_of::<usize>() as u64 + 256;
+        let width = (u64::MAX - overhead) / 11;
+        assert_eq!(checked_btree_node_bytes(width), Some(width * 11 + overhead));
+        assert_eq!(checked_btree_node_bytes(width + 1), None);
+        assert_eq!(checked_btree_node_bytes(u64::MAX), None);
+
+        let unit = 11 * 8 + overhead;
+        let nodes = u64::MAX / unit;
+        let entries = nodes * 5;
+        assert_eq!(btree_bytes::<u64, ()>(entries), Ok(nodes * unit));
+        assert_eq!(
+            btree_bytes::<u64, ()>(entries + 1),
+            Err(invalid("blueprint budget multiplication overflow"))
+        );
+        assert_eq!(btree_nodes(u64::MAX), 1 + (u64::MAX - 1) / 5);
+        assert_eq!(
+            btree_bytes_ctx::<u64, ()>(u64::MAX, "caller context"),
+            Err(invalid("caller context"))
+        );
+    }
 }

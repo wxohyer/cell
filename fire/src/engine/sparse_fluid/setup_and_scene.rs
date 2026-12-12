@@ -289,10 +289,7 @@ impl SparseFluid {
             hash: make_texture(
                 "瓦片哈希",
                 HASH_ROW as u32,
-                (tiles * 2)
-                    .max(HASH_ROW as u32)
-                    .next_power_of_two()
-                    .div_ceil(HASH_ROW as u32),
+                (hash_capacity(tiles as usize) / HASH_ROW) as u32,
                 Rgba32Sint,
             ),
             entries: make_texture("砖块条目", TILE_BRICK_COUNT, tiles, R32Sint),
@@ -420,29 +417,16 @@ impl SparseFluid {
             RECORD_WORDS as u32 * 4,
             bytemuck::cast_slice(&table.records),
         );
-        // 着色器使用哈希纹理的实际尺寸作为掩码，表必须按同一容量建立。
-        let hash_capacity = self.tile.hash.raw.height() as usize * HASH_ROW;
-        let mut hash = vec![[-1_i32; 4]; hash_capacity];
-        for [x, y, z, slot] in table.hash.into_iter().filter(|slot| slot[3] >= 0) {
-            let address = x.wrapping_mul(73_856_093)
-                ^ y.wrapping_mul(19_349_663)
-                ^ z.wrapping_mul(83_492_791);
-            let mut i = address as usize & (hash_capacity - 1);
-            while hash[i][3] >= 0 {
-                i = (i + 1) & (hash_capacity - 1);
-            }
-            hash[i] = [x, y, z, slot];
-        }
         self.write_texture(
             &self.tile.hash,
             0,
             self.tile.hash.raw.height(),
             HASH_ROW as u32 * 16,
-            bytemuck::cast_slice(&hash),
+            bytemuck::cast_slice(&table.hash),
         );
-        let created = self.directory.take_created().collect::<Vec<_>>();
-        for slot in created {
-            self.clear_slots(slot as u32, 1);
+        let created = self.directory.take_created_ranges();
+        for (first, count) in created {
+            self.clear_slots(first as u32, count as u32);
         }
         self.geometry_dirty = true;
         self.pressure_solver.invalidate_geometry();
@@ -562,7 +546,11 @@ impl SparseFluid {
         self.activity_read.unmap();
     }
 
-    pub(super) fn scene_upload<T: bytemuck::Pod>(&mut self, binding: u32, values: &[T]) -> Result<bool> {
+    pub(super) fn scene_upload<T: bytemuck::Pod>(
+        &mut self,
+        binding: u32,
+        values: &[T],
+    ) -> Result<bool> {
         let bytes = bytemuck::cast_slice(values);
         let target = self.scene.get_mut(&binding).context("未知场景缓冲绑定")?;
         if target.contents == bytes {
@@ -902,7 +890,12 @@ impl SparseFluid {
         Ok(records)
     }
 
-    pub(super) fn parameters(&mut self, frame: &SimulationFrame, dt: f32, mesh_records: u32) -> Result<()> {
+    pub(super) fn parameters(
+        &mut self,
+        frame: &SimulationFrame,
+        dt: f32,
+        mesh_records: u32,
+    ) -> Result<()> {
         let options = frame.options;
         let cell = self.grid.voxel_size;
         let brick = self.grid.brick_size as u32;
@@ -997,5 +990,4 @@ impl SparseFluid {
         }
         Ok(())
     }
-
 }

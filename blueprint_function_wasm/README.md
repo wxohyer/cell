@@ -12,9 +12,24 @@
 | `cell.buffer.v1` | 有限 Bytes Task，只提供八个固定传输 imports。 |
 | `cell.typed.v1` | 无 imports 的有限复合值 Task，不接收 Bytes。 |
 | `cell.host.task.v1` | [受控进度 Task](docs/controlled-host-task.md)，显式让出并恢复，不开放任意 Host。 |
-| `cell.host.public_number.task.v1` | [公开 UI Number](docs/public-number-host-task.md)，一次有授权的 read 或 write；端点由宿主绑定。 |
-| `cell.host.animator.task.v1` | [Scene Animator](docs/animator-host-task.md)，一次受限的 read 或 seek；权限、短借用与安全点由宿主裁决。 |
 | `cell.sync-number.v1` / `cell.sync-number-errors.v1` | 独立的同步 Number Function；后者增加声明式业务错误。参见[同步合同](docs/sync-number-function-d2.md)、[错误合同](docs/sync-number-errors-d4.md)和[双端实现](docs/sync-business-backends-d4.md)。 |
+| `cell.node.v2` | 独立的节点清单与二进制调用帧，使用 [NodeContractV2](../blueprint_function/src/node_v2.rs) 声明能力。 |
+
+## Profile 注册与 ABI 边界
+
+| 入口 | Native 与 Web 的判定范围 |
+| --- | --- |
+| [ModuleSection](src/section.rs) 与 [ValidatedPackage](src/package.rs) | `cell.blueprint.functions.v1` 只接收 ABI 1，允许表中四种 v1 Task 和两种同步 Number。 |
+| [Editor 发布](../editor/host/src/publication_service.rs) 与 [Player Task](../player/src/application_runtime_host/function_tasks.rs) | 共用 [supports_task_or_node_release_profile](src/release_profile.rs)，注册四种 v1 Task 和 `cell.node.v2`。[发布构建](../publish/src/build.rs) 对程序调用和包内模块分别检查。 |
+| [Player 外层](../player/src/application_runtime_host.rs) | `supports_function_release_profile` 额外注册两种同步 Number，供[独立运行器准备](../app/cell/src/prepare.rs)核对实际调用。 |
+
+注册仅检查目标与名称。v2 节点经 [ValidatedNodeV2Module](src/unified_v2.rs) 校验，
+由 [PreparedNodeV2Libraries](../player/src/functions/unified_v2.rs) 单独登记。
+Native 执行器在调用时要求 ABI 2。v2 名称登记不使 v1 包接受 v2 模块，也不保证当前
+构建具备执行后端或运行授权。
+
+[公开 UI Number](docs/public-number-host-task.md) 与 [Scene Animator](docs/animator-host-task.md)
+记录旧版独立业务 profile。当前 v1 静态入口和上述产品注册均拒绝这两个旧名称。
 
 Profile 独立验证，不从旧 profile 推断新能力。同步后端默认 `Fresh`；Native 与 Web 的显式
 单槽复用需要相应资格、当前执行授权以及正确的调用身份，失败不得把污染实例归还池。

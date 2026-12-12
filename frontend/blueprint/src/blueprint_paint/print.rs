@@ -1,4 +1,8 @@
-use super::*;
+use blueprint_editor::{BlueprintNode, NodeTemplate};
+use eui::{Renderer, StrokeStyle};
+use math::{Color32, Rect, Vec2};
+
+use super::{BlueprintPaint, HEADER_HEIGHT, PIN_GAP, PIN_TOP};
 
 impl BlueprintPaint {
     // Print String 只折叠可选输入。执行、文本和后续执行引脚始终保留原始索引。

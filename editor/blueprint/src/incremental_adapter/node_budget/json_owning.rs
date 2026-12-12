@@ -34,14 +34,9 @@ impl JsonOwning {
     pub(super) fn map(&mut self, count: u64) -> Result<(), SizingError> {
         self.entries = self.entries.checked_add(count).ok_or(SizingError)?;
         self.objects = self.objects.checked_add(1).ok_or(SizingError)?;
-        let nodes = if count == 0 { 0 } else { 1 + (count - 1) / 5 };
         self.add(
-            nodes
-                .checked_mul(
-                    (11 * (size_of::<String>() + size_of::<serde_json::Value>())
-                        + 12 * size_of::<usize>()
-                        + 256) as u64,
-                )
+            cost_math::btree_nodes(count)
+                .checked_mul(cost_math::btree_node_bytes::<String, serde_json::Value>())
                 .ok_or(SizingError)?,
         )
     }

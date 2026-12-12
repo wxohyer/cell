@@ -273,3 +273,97 @@ fn bound_titles_follow_declaration_names_and_keep_custom_titles() {
     set.title = "Restore Health".into();
     assert_eq!(variable_access_title(&set, &renamed), None);
 }
+
+#[test]
+fn variable_drop_uses_pin_direction_and_rejects_conflicts_without_fallback() {
+    use blueprint_editor::{GraphDefinition, author_commands::ConnectedBinding};
+    let (views, mut scene, context, variable) = fixture();
+    let mut graph = BlueprintEditor::new();
+    let source = graph.add_node(NodeTemplate::Float, Vec2::new(30., 210.));
+    let add = graph.add_node(NodeTemplate::Add, Vec2::new(350., 200.));
+    let branch = graph.add_node(NodeTemplate::Branch, Vec2::new(420., 350.));
+    graph.connect(source, 0, add, 0).unwrap();
+    let GraphTarget::Definition {
+        definition,
+        graph: id,
+    } = context.graph;
+    let mut metadata = BlueprintDefinition::new(definition);
+    metadata.variables.push(VariableDeclaration {
+        id: variable,
+        name: "Health".into(),
+        data_type: PinType::Number,
+        default: AuthorValue::Number(42.),
+    });
+    metadata.graphs.push(GraphDefinition {
+        id,
+        name: "main".into(),
+        locals: vec![],
+        data: graph.to_graph_data().unwrap(),
+    });
+    let graph = Arc::new(graph);
+    views.sync_author_snapshot(graph.clone(), context, None, String::new());
+    views
+        .set_author_metadata_source(context, Some(Arc::new(metadata)), vec![], None)
+        .unwrap();
+    scene.update(SIZE, Default::default());
+    canvas(&scene).publish_geometry();
+    assert!(views.navigate_canvas(&mut scene, DROP_POINT, Vec2::new(8., 4.), 1.2, false));
+    scene.update(SIZE, Default::default());
+    canvas(&scene).publish_geometry();
+    let geometry = views.canvas_geometry().unwrap();
+    let mut release = |node: NodeId, index: usize, mode| {
+        let mut drop = drop_payload(&views, variable, mode);
+        drop.point = canvas(&scene).pin_position(
+            graph.node(node).unwrap(),
+            index,
+            geometry.origin,
+            geometry.scale,
+        );
+        let expected = drop.variable.clone();
+        assert!(views.drop_variable(drop, &mut scene));
+        assert!(!canvas(&scene).variable_access_menu.is_visible());
+        expected
+    };
+    for (slot, template) in [
+        (1, NodeTemplate::GetVariable),
+        (2, NodeTemplate::SetVariable),
+    ] {
+        let expected = release(add, slot, BlueprintVariableDropMode::Choose);
+        let actions = views.take_edit_actions();
+        let [
+            BlueprintEditAction {
+                kind:
+                    BlueprintEditKind::CreateConnected {
+                        template: t,
+                        node,
+                        pin,
+                        binding: ConnectedBinding::Variable(reference),
+                        position,
+                    },
+                ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("unexpected drop {actions:?}")
+        };
+        assert_eq!(*node, add);
+        assert_eq!(Some(*pin), graph.node(add).unwrap().pin_id(slot));
+        assert_eq!(*reference, expected);
+        assert_eq!(*t, template);
+        assert_eq!(position.x < graph.node(add).unwrap().position.x, slot == 1);
+        views.take_ui_feedback();
+    }
+    for (node, slot, mode) in [
+        (add, 0, BlueprintVariableDropMode::Choose),
+        (add, 1, BlueprintVariableDropMode::Set),
+        (add, 2, BlueprintVariableDropMode::Get),
+        (branch, 0, BlueprintVariableDropMode::Choose),
+        (branch, 1, BlueprintVariableDropMode::Choose),
+    ] {
+        release(node, slot, mode);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(views.take_ui_feedback().len(), 1);
+    }
+    assert_eq!(graph.nodes.len(), 3);
+    assert_eq!(graph.connections.len(), 1);
+}

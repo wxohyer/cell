@@ -154,7 +154,11 @@ impl ProgramCompileError {
             .find(|export| export.graph == Some(graph.id));
         let scope = callable.map_or_else(
             || format!("图“{}”", graph.name),
-            |export| format!("函数“{}”", export.name),
+            |export| match export.kind {
+                InterfaceKind::Task => format!("异步任务“{}”", export.name),
+                InterfaceKind::Command => format!("命令“{}”", export.name),
+                _ => format!("函数“{}”", export.name),
+            },
         );
         match self
             .node

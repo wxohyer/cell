@@ -22,28 +22,8 @@ impl BlueprintAuthorForm {
         self.original_function() == Some(&self.draft)
     }
 
-    pub(crate) fn edit_member_function(
-        context: DeclarationContext,
-        definition: Arc<BlueprintDefinition>,
-        id: ExportId,
-        theme: &Theme,
-    ) -> Result<(WidgetRef, Self), String> {
-        if definition.id != context.definition {
-            return Err("函数所属蓝图已改变".into());
-        }
-        let (root, mut form) = Self::new_member_function(context, definition, theme);
-        form.select_member(&AuthorMemberSelection {
-            context,
-            category: MemberCategory::Function,
-            target: Some(behavior::member_ref(
-                context.asset.into_raw(),
-                context.definition,
-                "interfaces",
-                id,
-            )),
-            graph: None,
-        })?;
-        Ok((root, form))
+    pub(crate) fn is_task(&self) -> bool {
+        self.category == MemberCategory::Task
     }
 
     pub(crate) fn function_purity_request(

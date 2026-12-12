@@ -1713,7 +1713,7 @@ pub(crate) fn argument_text<'a>(
     text_value(argument(request, name)?)
 }
 
-fn argument_number(
+pub(crate) fn argument_number(
     request: &SemanticActionRequest,
     name: &str,
 ) -> Result<f64, ProjectCommandError> {

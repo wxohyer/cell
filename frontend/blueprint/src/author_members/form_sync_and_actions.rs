@@ -975,7 +975,7 @@ impl BlueprintAuthorForm {
                 } else if exists {
                     "behavior.interface_set"
                 } else if self.category == MemberCategory::Task {
-                    "behavior.task_create"
+                    TASK_CREATE
                 } else {
                     FUNCTION_CREATE
                 }
@@ -1053,10 +1053,9 @@ impl BlueprintAuthorForm {
             self.category,
             MemberCategory::Function | MemberCategory::Task
         ) {
-            arguments.insert(
-                name("behavior.pure"),
-                SemanticValue::Bool(self.category == MemberCategory::Function && self.draft.pure),
-            );
+            if self.category == MemberCategory::Function {
+                arguments.insert(name("behavior.pure"), SemanticValue::Bool(self.draft.pure));
+            }
             arguments.insert(
                 name("behavior.visibility"),
                 SemanticValue::Text(
@@ -1082,7 +1081,12 @@ impl BlueprintAuthorForm {
                     name(reference_key),
                     SemanticValue::Reference(Box::new(reference.clone())),
                 );
-            } else if exists && self.category == MemberCategory::Function {
+            } else if exists
+                && matches!(
+                    self.category,
+                    MemberCategory::Function | MemberCategory::Task
+                )
+            {
                 // Omitted references support older callers that update by name.
                 // A freshly added row must not inherit a deleted same-name port.
                 value.insert(name(reference_key), SemanticValue::Null);

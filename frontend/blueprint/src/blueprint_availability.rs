@@ -58,6 +58,10 @@ pub struct BlueprintAvailability {
     /// 正在处理或核对来源；调用者仍须拒绝操作，静态目录可保留上次稳定外观。
     pub pending: bool,
     pub blocked_reason: Option<String>,
+    /// 文档宿主仅支持无折叠组图上的布局操作。其余宿主保留完整组织能力。
+    pub layout_only_organization: bool,
+    /// 宿主支持在单次 node_create 中绑定原引脚。
+    pub connected_create: bool,
     pub operations: BTreeMap<String, BlueprintOperationState>,
 }
 impl BlueprintAvailability {
@@ -89,7 +93,7 @@ pub(crate) fn operation_for_edit(
 ) -> &'static str {
     use crate::blueprint_actions::BlueprintEditKind::*;
     match kind {
-        Create { .. } | CreateVariableAccess { .. } => NODE_CREATE,
+        Create { .. } | CreateConnected { .. } | CreateVariableAccess { .. } => NODE_CREATE,
         CreateKeyEvent { .. } => "blueprint.key_event_create",
         CreateInputEvent { .. } => INPUT_EVENT_CREATE,
         SetKeyEventInput { .. } => KEY_EVENT_REBIND,

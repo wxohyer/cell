@@ -242,7 +242,7 @@ impl Working {
                 .prepare_topology_with_birth_capture(asset, revision, request, birth, candidate);
         }
         if request.operation.as_str() == "blueprint.organize" {
-            return self.prepare_organization(asset, revision, request);
+            return self.prepare_organization(asset, revision, request, candidate);
         }
         if request.operation.as_str() == "blueprint.library_error_mode" {
             if self.indexed_definition() {

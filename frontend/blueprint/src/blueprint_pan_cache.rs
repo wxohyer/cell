@@ -13,6 +13,7 @@ use std::{
 
 /// 视图局部节点/连线 Mesh 缓存，以弱来源和几何证明复用，不保活作者图。
 pub(crate) struct PanCache {
+    expanded_print: BTreeSet<NodeId>,
     node_meshes: BTreeMap<NodeId, NodeSlice>,
     wire_mesh: Arc<UiMesh>,
     pub node_rebuilds: u64,
@@ -45,6 +46,7 @@ struct NodeSlice {
 impl Default for PanCache {
     fn default() -> Self {
         Self {
+            expanded_print: BTreeSet::new(),
             node_meshes: BTreeMap::new(),
             wire_mesh: Arc::default(),
             node_rebuilds: 0,
@@ -68,6 +70,21 @@ impl Default for PanCache {
 }
 
 impl PanCache {
+    pub(crate) fn toggle_print(&mut self, id: NodeId) {
+        if !self.expanded_print.remove(&id) {
+            self.expanded_print.insert(id);
+        }
+        self.document = None;
+        self.node_meshes.remove(&id);
+    }
+
+    pub(crate) fn print_folded(&self, id: NodeId, document: &BlueprintEditor) -> bool {
+        !self.expanded_print.contains(&id)
+            && !document.connections.iter().any(|edge| {
+                edge.to_node == id && BlueprintPaint::PRINT_ADVANCED.contains(&edge.to_pin)
+            })
+    }
+
     #[cfg(test)]
     pub fn paint(
         &mut self,
@@ -246,7 +263,16 @@ impl PanCache {
                         && r.mesh_is_reusable(&cached.mesh)
                 });
                 if !valid {
+                    let projected = (node.template == blueprint_editor::NodeTemplate::PrintString)
+                        .then(|| {
+                            let mut copy = node.clone();
+                            let folded = !self.expanded_print.contains(&node.id)
+                                && !BlueprintPaint::PRINT_ADVANCED.clone().any(|i| pins.contains(&i));
+                            copy.size.y = BlueprintPaint::print_height(folded, node.size.y);
+                            copy
+                        });
                     let piece = r.capture_unclipped(|r| {
+                        let node = projected.as_ref().unwrap_or(node);
                         BlueprintPaint::draw_node_with_pin_state_and_header(
                             r,
                             &connected,

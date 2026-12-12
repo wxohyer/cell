@@ -185,7 +185,7 @@ impl WireDelta {
     }
 }
 impl Working {
-    fn resolve_wire_pin<'a>(
+    pub(super) fn resolve_wire_pin<'a>(
         &'a self,
         reference: &SemanticRef,
         target: GraphTarget,

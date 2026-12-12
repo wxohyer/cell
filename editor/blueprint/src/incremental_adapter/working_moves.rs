@@ -120,7 +120,11 @@ pub(super) fn requested_move_rows(
 }
 
 impl Working {
-    pub(super) fn apply_moves(&self, batch: &MoveBatch, reverse: bool) -> Result<Self, ProjectCommandError> {
+    pub(super) fn apply_moves(
+        &self,
+        batch: &MoveBatch,
+        reverse: bool,
+    ) -> Result<Self, ProjectCommandError> {
         let (owner, graph) = parse_graph_target(&batch.graph)
             .ok_or_else(|| invalid("complete move graph required"))?;
         let GraphTarget::Definition {
@@ -423,6 +427,7 @@ impl Working {
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         let Some((owner, target)) = parse_graph_target(&request.target) else {
             return Ok(None);
@@ -431,76 +436,83 @@ impl Working {
             return Err(invalid("organization graph belongs to another document"));
         }
         cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
-        let SemanticValue::Text(encoded) =
-            crate::project_adapter::argument(request, "blueprint.organization")?
-        else {
-            return Err(invalid("organization operation must be text"));
-        };
-        if encoded.len() > 1024 * 1024 {
-            return Err(invalid("organization request exceeds budget"));
-        }
-        let operation: organization::OrganizationOperation =
-            serde_json::from_str(encoded).map_err(|error| invalid(error.to_string()))?;
-        if !matches!(
-            operation,
-            organization::OrganizationOperation::AutoArrange { .. }
-                | organization::OrganizationOperation::Align { .. }
-                | organization::OrganizationOperation::Distribute { .. }
-        ) {
+        let operation = organization::OrganizationOperation::from_semantic_value(
+            crate::project_adapter::argument(request, organization::ORGANIZATION_ARGUMENT)?,
+        )
+        .map_err(|error| invalid(error.to_string()))?;
+        let Some(selected) = organization::layout_nodes(&operation) else {
             return Ok(None);
-        }
+        };
+        let all = selected.is_empty()
+            && matches!(
+                operation,
+                organization::OrganizationOperation::AutoArrange { .. }
+            );
         let GraphTarget::Definition { definition, graph } = target;
-        if definition != self.base.document.definition().id {
-            return Err(invalid("organization definition identity differs"));
+        if definition != self.base.document.definition().id
+            || asset != self.base.asset
+            || request.expected_revision != Some(revision)
+            || request.dry_run
+        {
+            return Err(invalid("organization definition or baseline differs"));
         }
-        let graph_index = self
-            .base
-            .document
-            .definition()
-            .graphs
-            .iter()
-            .position(|candidate| candidate.id == graph)
+        let members = self
+            .node_tables
+            .get(&graph)
             .ok_or_else(|| invalid("organization graph missing"))?;
         if !self.graph_groups(graph).is_empty() {
             return Ok(None);
         }
-        let mut current = self.base.document.definition().graphs[graph_index]
-            .data
-            .clone();
-        let members = self.node_tables.get(&graph).expect("checked graph members");
-        current.nodes = members
-            .iter()
-            .map(|(_, image)| image.node.as_ref().clone())
-            .collect();
-        current.presentation.nodes = members
-            .iter()
-            .filter_map(|(id, image)| image.presentation.as_ref().map(|p| (*id, p.clone())))
-            .collect();
-        if let Some(wires) = &self.wires {
-            wires.graph(graph).install(&mut current);
+        if selected.len() > DefinitionLimits::default().nodes {
+            return Err(invalid("organization selection exceeds budget"));
         }
-        let candidate = organization::reduce_organization(&current, &operation)
+        let mut layouts = GraphPresentation::default();
+        let effective = |image: &NodeImage| {
+            image
+                .presentation
+                .clone()
+                .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]))
+        };
+        if all {
+            layouts
+                .nodes
+                .extend(members.iter().map(|(id, row)| (*id, effective(row))));
+        } else {
+            for id in selected {
+                let row = members
+                    .get(id)
+                    .ok_or_else(|| invalid("organization selection node missing"))?;
+                layouts.nodes.insert(*id, effective(row));
+            }
+        }
+        let edges = match &self.wires {
+            Some(wires) => wire_state::ConnectionsIter::Program(wires.graph(graph).connections()),
+            None => wire_state::ConnectionsIter::Other(
+                self.base
+                    .document
+                    .definition()
+                    .graph(graph)
+                    .ok_or_else(|| invalid("organization graph absent"))?
+                    .connections
+                    .iter(),
+            ),
+        };
+        let layouts = organization::reduce_presentation(layouts, edges, &operation)
             .map_err(|error| invalid(error.to_string()))?;
-        let mut only_positions = current.presentation.clone();
-        only_positions.nodes = candidate.nodes.clone();
-        if only_positions != candidate {
-            return Ok(None);
-        }
         let mut nodes = Vec::new();
         let mut positions = Vec::new();
-        for node in &current.nodes {
-            let after = &candidate.nodes[&node.id];
-            let before = current.node_presentation(node);
-            if before.size != after.size {
-                return Ok(None);
+        for (id, after) in layouts.nodes {
+            if !organization::geometry_valid(after.position, after.size) {
+                return Err(invalid("invalid organization geometry"));
             }
-            if current.presentation.nodes.get(&node.id) == Some(after) {
+            let before = effective(members.get(&id).expect("checked organization member"));
+            if before == after {
                 continue;
             }
             nodes.push(SemanticValue::Reference(Box::new(node_semantic_ref(
                 asset.into_raw(),
                 target,
-                node.id,
+                id,
             ))));
             positions.push(SemanticValue::List(
                 after
@@ -511,7 +523,11 @@ impl Working {
             ));
         }
         if nodes.is_empty() {
-            return Ok(None);
+            return Ok(candidate.is_some().then(|| ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: SemanticDiff::default(),
+                reverse_diff: SemanticDiff::default(),
+            }));
         }
         let mut movement = request.clone();
         movement.operation = name("blueprint.nodes_move");
@@ -519,18 +535,10 @@ impl Working {
             (name("blueprint.nodes"), SemanticValue::List(nodes)),
             (name("blueprint.positions"), SemanticValue::List(positions)),
         ]);
-        self.prepare_moves(asset, revision, &movement).map(Some)
+        self.prepare_moves_with_noop_capture(asset, revision, &movement, candidate)
+            .map(|(result, _)| Some(result))
     }
 
-    pub(super) fn prepare_moves(
-        &self,
-        asset: AssetId,
-        revision: u64,
-        request: &SemanticActionRequest,
-    ) -> Result<ProjectDomainDeltaResult, ProjectCommandError> {
-        self.prepare_moves_with_noop(asset, revision, request)
-            .map(|(prepared, _)| prepared)
-    }
     pub(super) fn prepare_moves_with_noop(
         &self,
         asset: AssetId,

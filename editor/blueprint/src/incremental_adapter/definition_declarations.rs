@@ -9,6 +9,8 @@ use blueprint_definition::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "program_fragments.rs"]
+mod program_fragments;
 #[path = "program_functions.rs"]
 mod program_functions;
 

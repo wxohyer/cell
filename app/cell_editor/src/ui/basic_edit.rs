@@ -279,6 +279,9 @@ impl CellEditor {
             return Some("请先结束或取消当前交互".into());
         }
         if target.kind == HierarchyKind::Blueprint {
+            if let Some(reason) = self.blueprint_fragment_denial(&target, command) {
+                return Some(reason);
+            }
             let operation = match command {
                 CellEditorCommand::Copy | CellEditorCommand::SelectAll => None,
                 CellEditorCommand::Paste => Some("blueprint.fragment_paste"),
@@ -724,6 +727,25 @@ impl CellEditor {
         }
     }
 
+    fn blueprint_fragment_denial(
+        &self,
+        target: &AuthorTarget,
+        command: CellEditorCommand,
+    ) -> Option<String> {
+        let duplicate = match command {
+            CellEditorCommand::Duplicate => true,
+            CellEditorCommand::Copy | CellEditorCommand::Cut => false,
+            _ => return None,
+        };
+        self.hierarchy_views.fragment_disabled_reason(
+            self.declarative.runtime().scene(),
+            target.kind,
+            target.context,
+            &target.keys,
+            duplicate,
+        )
+    }
+
     fn execute_author_basic(
         &mut self,
         target: &AuthorTarget,
@@ -731,6 +753,12 @@ impl CellEditor {
         delivered: Option<String>,
         paste_parent: Option<String>,
     ) {
+        if target.kind == HierarchyKind::Blueprint
+            && let Some(reason) = self.blueprint_fragment_denial(target, command)
+        {
+            self.basic_status(reason);
+            return;
+        }
         match command {
             CellEditorCommand::Copy => {
                 self.begin_author_clipboard(target, ClipboardOperation::Copy, delivered, None)

@@ -23,18 +23,23 @@ impl BlueprintWorkingDefinition {
             )?;
             let function = self
                 .interface(id)
-                .filter(|function| {
-                    function.kind == InterfaceKind::Function && function.graph.is_some()
-                })
-                .ok_or_else(|| invalid("请选择独立蓝图中的函数"))?;
+                .filter(|row| row.graph.is_some())
+                .ok_or_else(|| invalid("请选择有实现图的函数或任务"))?;
+            let kind = match function.kind {
+                InterfaceKind::Function => "function",
+                InterfaceKind::Task => "task",
+                _ => return Err(invalid("请选择独立蓝图中的函数或任务")),
+            };
             if request
                 .arguments
                 .keys()
                 .any(|key| !crate::document_pages::function_edit_parameter(key.as_str()))
                 || behavior::optional_text(request, "behavior.kind")?
-                    .is_some_and(|kind| kind != "function")
+                    .is_some_and(|requested| requested != kind)
             {
-                return Err(invalid("函数编辑的参数限于名称、可见性、纯度和输入输出"));
+                return Err(invalid(
+                    "只能编辑同类声明的名称、可见性、输入输出和函数纯度",
+                ));
             }
             Some(function)
         } else {
@@ -68,7 +73,7 @@ impl BlueprintWorkingDefinition {
             {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::Unsupported,
-                    "无法核实跨文档调用，当前只支持修改公开函数的名称和纯度",
+                    "无法核实跨文档调用，当前只支持修改公开函数或任务的名称及函数纯度",
                 ));
             }
         }
@@ -109,7 +114,7 @@ struct WireChanges {
     routes: Vec<WireRoute>,
 }
 
-fn member_diffs(
+pub(super) fn member_diffs(
     before: &ProgramAttachment,
     after: &ProgramAttachment,
     payload: &Payload,
@@ -151,7 +156,7 @@ fn member_diffs(
                         behavior::interface_snapshot_nodes(owner, payload.definition, row)?;
                     for node in &mut nodes {
                         node.affordances.retain_mut(|action| {
-                            crate::document_pages::scope_function_edit(action);
+                            crate::document_pages::scope_function_edit(action, Some(row.kind));
                             action.operation.as_str() != "behavior.interface_delete"
                                 || row.visibility == InterfaceVisibility::Private
                         });
@@ -181,7 +186,7 @@ fn member_diffs(
                         node: Arc::new(node.clone()),
                         presentation: presentation.clone(),
                     });
-                    let family = BlueprintSemanticAdapter::new_for_graph(
+                    let mut family = BlueprintSemanticAdapter::new_for_graph(
                         owner,
                         target,
                         revision,
@@ -190,6 +195,9 @@ fn member_diffs(
                     )
                     .author_node_family_snapshot(state.schema_source(), node)
                     .ok_or_else(|| invalid("changed member consumer projection missing"))?;
+                    for row in &mut family.nodes {
+                        state.scope_paged_clone(row);
+                    }
                     result.nodes.extend(family.nodes);
                 }
                 _ => {}
@@ -351,13 +359,13 @@ fn member_diffs(
     Ok((forward, reverse))
 }
 
-fn record<T: Serialize>(row: &T) -> Result<SemanticValue, ProjectCommandError> {
+pub(super) fn record<T: Serialize>(row: &T) -> Result<SemanticValue, ProjectCommandError> {
     serde_json::to_string(row)
         .map(SemanticValue::Text)
         .map_err(|error| invalid(error.to_string()))
 }
 
-fn append_property(
+pub(super) fn append_property(
     forward: &mut SemanticDiff,
     reverse: &mut SemanticDiff,
     target: SemanticRef,

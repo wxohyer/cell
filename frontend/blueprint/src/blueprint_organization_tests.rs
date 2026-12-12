@@ -1827,3 +1827,47 @@ fn canvas_flow_add_pin_button_and_secondary_remove_pin_queue_unified_property_ed
         other => panic!("期望 SetProperty(blueprint.flow_outputs)，实际为 {other:?}"),
     }
 }
+
+#[test]
+fn layout_only_host_allows_preview_and_commit_but_not_comment_commands() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+    let (views, _scene, nodes) = fixture();
+    let context = views.state.borrow().author.context.unwrap();
+    let mut availability = BlueprintAvailability {
+        context: Some(context),
+        layout_only_organization: true,
+        ..Default::default()
+    };
+    availability.operations.insert(
+        "blueprint.organize".into(),
+        BlueprintOperationState {
+            enabled: true,
+            reason: None,
+        },
+    );
+    views.state.borrow_mut().availability = Some(availability);
+    let comment = OrganizationOperation::RemoveComment {
+        id: new_presentation_id(),
+    };
+    {
+        let mut state = views.state.borrow_mut();
+        assert!(
+            state
+                .organization_intent_denial(&OrganizationIntent::Edit(comment.clone()))
+                .is_some()
+        );
+        assert!(!state.queue_organization(context, comment));
+    }
+    assert!(views.preview_auto_arrange(context, nodes, OrganizationAxis::Horizontal));
+    assert!(views.take_edit_actions().is_empty());
+    assert!(views.state.borrow_mut().confirm_layout_preview());
+    assert!(matches!(
+        views.take_edit_actions().as_slice(),
+        [BlueprintEditAction {
+            kind: BlueprintEditKind::Organize {
+                operation: OrganizationOperation::AutoArrange { .. }
+            },
+            ..
+        }]
+    ));
+}

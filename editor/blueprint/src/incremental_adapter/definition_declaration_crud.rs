@@ -236,8 +236,13 @@ impl Builder<'_> {
             && let Some(((caller_graph, caller_node), _)) =
                 users.iter().find(|((owner, _), _)| *owner != graph)
         {
+            let kind = if function.kind == InterfaceKind::Task {
+                "任务"
+            } else {
+                "函数"
+            };
             return Err(invalid(format!(
-                "函数仍被调用，图 {caller_graph} 中的节点 {caller_node} 引用了它"
+                "{kind}仍被调用，图 {caller_graph} 中的节点 {caller_node} 引用了它"
             )));
         }
         self.remove(key)?;

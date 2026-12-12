@@ -4,7 +4,7 @@ use blueprint_editor::{
     AuthorValue, BehaviorAttachment, BlueprintEditor, BlueprintProgramDocument,
     BlueprintProjectAdapter, GraphData, GraphDefinition, GraphTarget, LocalVariableDeclaration,
     NodeData, NodeProperty, NodeTemplate, PinDirection, PinType, VariableDeclaration,
-    author_commands::{BlueprintAuthorPlan, BlueprintEditKind},
+    author_commands::{BlueprintAuthorPlan, BlueprintEditKind, ConnectedBinding},
     author_signature, behavior, decode_program, encode_program, graph_semantic_ref,
     local_authoring, node_semantic_ref, pin_semantic_ref,
 };
@@ -1171,5 +1171,254 @@ fn standalone_variable_cold_open_child() {
         assert!(author.dirty);
         let history = session.document_history(author.baseline).unwrap();
         assert_eq!((history.undo_len, history.redo_len), (0, 0));
+    });
+}
+
+#[test]
+fn connected_creation_and_promotion_are_atomic_and_survive_reopen() {
+    pollster::block_on(async {
+        let asset: AssetId = SystemIdGenerator.generate();
+        let location = std::env::temp_dir().join(format!("blueprint-connected-create-{asset}"));
+        std::fs::create_dir_all(&location).unwrap();
+        let behavior = behavior::deterministic_initial_behavior(asset.into_raw());
+        let graph = behavior.definition.graphs[0].id;
+        let document = BlueprintProgramDocument::new(
+            BehaviorAttachment::from_inline(SystemIdGenerator.generate(), behavior),
+            graph,
+        );
+        let store = provider(&location);
+        let session = ProjectLifecycleCommands::trusted_local(&store)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Variables".into(),
+                    locator: Some(locator(&location)),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(asset),
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Blueprint,
+                        path: AssetPath::new("Variables.bp").unwrap(),
+                        display_name: "Variables".into(),
+                        tags: Default::default(),
+                        message: "variable access fixture".into(),
+                        bytes: encode_program(&document).unwrap(),
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        let initial = session.open_document(asset).await.unwrap();
+        let document = decode_program(&initial.working.encode()).unwrap();
+        let definition = document.attachment.inline_definition().unwrap();
+        let graph = document.main_graph;
+        let graph_target = GraphTarget::Definition {
+            definition: definition.id,
+            graph,
+        };
+        let command = |snapshot: &ProjectDocumentSnapshot, kind| {
+            let current = decode_program(&snapshot.working.encode()).unwrap();
+            let data = current
+                .attachment
+                .inline_definition()
+                .unwrap()
+                .graph(graph)
+                .unwrap();
+            let editor = BlueprintEditor::from_graph_data(data).unwrap();
+            let plan = BlueprintAuthorPlan::from_kind_for_graph(asset, graph_target, &editor, kind)
+                .unwrap()
+                .unwrap();
+            let mut command = edit(snapshot, asset, &plan.operation, plan.target, []);
+            let ProjectCommand::ApplySemanticAction { request, .. } = &mut command else {
+                unreachable!()
+            };
+            request.arguments = plan.arguments;
+            command
+        };
+        let add = command(
+            &initial,
+            BlueprintEditKind::Create {
+                template: NodeTemplate::Add,
+                position: math::Vec2::ZERO,
+            },
+        );
+        accept(&session, &initial, add, 1, 0).await;
+        let first = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&first.working.encode()).unwrap();
+        let data = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        let add = data.nodes.last().unwrap();
+        let create =
+            |index: usize, template, value: Option<&str>| BlueprintEditKind::CreateConnected {
+                template,
+                node: add.id,
+                pin: add.pins[index],
+                position: math::Vec2::new(-280., 100. * index as f32),
+                binding: value.map_or(ConnectedBinding::FirstCompatible, |s| {
+                    ConnectedBinding::Literal(s.to_owned())
+                }),
+            };
+        for invalid in [
+            create(0, NodeTemplate::Float, Some("NaN")),
+            create(0, NodeTemplate::Boolean, None),
+        ] {
+            assert!(
+                session
+                    .execute_document_command(first.baseline, command(&first, invalid))
+                    .await
+                    .is_err()
+            );
+        }
+        accept(
+            &session,
+            &first,
+            command(&first, create(0, NodeTemplate::Float, Some("24.5"))),
+            2,
+            0,
+        )
+        .await;
+        let second = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&second.working.encode()).unwrap();
+        let literal = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap()
+            .nodes
+            .last()
+            .unwrap();
+        assert_eq!(literal.property, NodeProperty::Float(24.5));
+        let duplicate = command(&second, create(0, NodeTemplate::Float, Some("4")));
+        assert!(
+            session
+                .execute_document_command(second.baseline, duplicate)
+                .await
+                .is_err()
+        );
+        let receipt = accept(
+            &session,
+            &second,
+            command(&second, create(1, NodeTemplate::GetVariable, None)),
+            3,
+            0,
+        )
+        .await;
+        assert!(semantic_changes(&receipt,asset).iter().any(|change| matches!(change, SemanticChange::NodeAdded { node } if node.reference.kind.as_str()=="blueprint.variable")));
+        let third = session.current_open_document(asset).unwrap();
+        accept(&session, &third, ProjectCommand::Undo, 2, 1).await;
+        let undone = session.current_open_document(asset).unwrap();
+        assert_eq!(undone.working.encode(), second.working.encode());
+        accept(&session, &undone, ProjectCommand::Redo, 3, 0).await;
+        let redone = session.current_open_document(asset).unwrap();
+        assert_eq!(redone.working.encode(), third.working.encode());
+        accept(
+            &session,
+            &redone,
+            command(&redone, create(2, NodeTemplate::SetVariable, None)),
+            4,
+            0,
+        )
+        .await;
+        let wired = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&wired.working.encode()).unwrap();
+        let after = doc.attachment.inline_definition().unwrap();
+        assert_eq!(after.variables.len(), definition.variables.len() + 2);
+        let result = after.graph(graph).unwrap();
+        assert_eq!(result.connections.len(), data.connections.len() + 3);
+        assert_eq!(result.nodes.len(), data.nodes.len() + 3);
+        assert_eq!(
+            result.nodes.last().unwrap().property,
+            NodeProperty::Variable(Some(after.variables.last().unwrap().id))
+        );
+        let print = |key: &str| {
+            command(
+                &wired,
+                BlueprintEditKind::CreateConnected {
+                    template: NodeTemplate::PrintString,
+                    node: add.id,
+                    pin: add.pins[2],
+                    position: math::Vec2::new(300., 0.),
+                    binding: ConnectedBinding::Pin(key.into()),
+                },
+            )
+        };
+        for key in ["missing", "exec", "then"] {
+            assert!(
+                session
+                    .execute_document_command(wired.baseline, print(key))
+                    .await
+                    .is_err()
+            );
+        }
+        accept(&session, &wired, print("duration"), 5, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&wired.working.encode()).unwrap();
+        let data = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        let target = data.nodes.last().unwrap();
+        let edge = data.connections.last().unwrap();
+        assert_eq!(edge.to_node, target.id);
+        assert_eq!(
+            target
+                .pin(target.pin_index(edge.to_pin).unwrap())
+                .unwrap()
+                .id,
+            "duration"
+        );
+        let variable = after.variables.last().unwrap().id;
+        let reuse = command(
+            &wired,
+            BlueprintEditKind::CreateConnected {
+                template: NodeTemplate::SetVariable,
+                node: add.id,
+                pin: add.pins[2],
+                position: math::Vec2::new(520., 100.),
+                binding: ConnectedBinding::Variable(behavior::member_ref(
+                    asset.into_raw(),
+                    after.id,
+                    "variables",
+                    variable,
+                )),
+            },
+        );
+        accept(&session, &wired, reuse, 6, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&wired.working.encode()).unwrap();
+        let final_definition = doc.attachment.inline_definition().unwrap();
+        assert_eq!(final_definition.variables, after.variables);
+        let final_graph = final_definition.graph(graph).unwrap();
+        let new_node = final_graph.nodes.last().unwrap();
+        assert_eq!(new_node.property, NodeProperty::Variable(Some(variable)));
+        assert_eq!(final_graph.connections.last().unwrap().to_node, new_node.id);
+        session
+            .save_document_project(wired.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        drop(session);
+        drop(store);
+        let reopened = provider(&location)
+            .open_document_project(locator(&location), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .open_saved_document(asset)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            wired.working.encode()
+        );
+        drop(reopened);
+        std::fs::remove_dir_all(location).unwrap();
     });
 }

@@ -151,6 +151,7 @@ pub(super) struct Hierarchy {
     pub(super) pressed: bool,
     pub(super) suppress_pointer: bool,
     pub(super) paste_targets: std::collections::BTreeSet<String>,
+    pub(super) copy_disabled_reasons: BTreeMap<String, String>,
     pub(super) duplicate_disabled_reasons: BTreeMap<String, String>,
     pub(super) rename_input: TextInput,
     pub(super) rename_key: Option<String>,
@@ -236,6 +237,7 @@ impl Hierarchy {
             pressed: false,
             suppress_pointer: false,
             paste_targets: std::collections::BTreeSet::new(),
+            copy_disabled_reasons: BTreeMap::new(),
             duplicate_disabled_reasons: BTreeMap::new(),
             rename_input: {
                 let mut input = TextInput::with_style(rename_style(&theme, &tree_style));
@@ -373,6 +375,7 @@ impl Hierarchy {
             self.cancel();
         }
         if self.context != context {
+            self.copy_disabled_reasons.clear();
             self.duplicate_disabled_reasons.clear();
         }
         let changed = !same_document || !same_roots(&self.raw_roots, roots);
@@ -420,6 +423,25 @@ impl Hierarchy {
         self.context = context;
         self.writable = writable;
         self.paste_targets = paste_targets;
+    }
+
+    pub(super) fn fragment_disabled_reasons(&self, duplicate: bool) -> &BTreeMap<String, String> {
+        if duplicate {
+            &self.duplicate_disabled_reasons
+        } else {
+            &self.copy_disabled_reasons
+        }
+    }
+
+    pub(super) fn fragment_disabled_reason(
+        &self,
+        keys: &[String],
+        duplicate: bool,
+    ) -> Option<&str> {
+        let reasons = self.fragment_disabled_reasons(duplicate);
+        keys.iter()
+            .find_map(|key| reasons.get(key))
+            .map(String::as_str)
     }
 
     pub(super) fn rebuild_context_menu(&mut self, show_paste: bool) {
@@ -492,12 +514,16 @@ impl Hierarchy {
             item.enabled = self.context.is_some()
                 && !self.context_keys.is_empty()
                 && (command == HierarchyCommand::Copy || self.writable);
-            if command == HierarchyCommand::Duplicate
-                && let Some(reason) = self
-                    .context_keys
-                    .iter()
-                    .find_map(|key| self.duplicate_disabled_reasons.get(key))
-            {
+            let reason = match command {
+                HierarchyCommand::Cut | HierarchyCommand::Copy => {
+                    self.fragment_disabled_reason(&self.context_keys, false)
+                }
+                HierarchyCommand::Duplicate => {
+                    self.fragment_disabled_reason(&self.context_keys, true)
+                }
+                _ => None,
+            };
+            if let Some(reason) = reason {
                 item.enabled = false;
                 item.label = format!("{label}（{reason}）");
             }

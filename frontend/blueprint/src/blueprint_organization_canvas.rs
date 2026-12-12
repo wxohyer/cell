@@ -84,8 +84,17 @@ impl OrganizationControls {
         let preview = state.org.organization_layout.is_some();
         let group = state.org.group_scope.is_some();
         self.visible = Self::is_needed(state);
-        let can_confirm =
-            !state.read_only && state.operation_reason("blueprint.organize").is_none();
+        let can_confirm = !state.read_only
+            && state.operation_reason("blueprint.organize").is_none()
+            && state
+                .org
+                .organization_layout
+                .as_ref()
+                .is_some_and(|layout| {
+                    state
+                        .organization_scope_reason(Some(&layout.operation))
+                        .is_none()
+                });
         fn update(
             widget: &mut dyn Widget,
             template: &TemplateInstance,
@@ -174,6 +183,29 @@ pub(super) struct OrganizationPointDraft {
 }
 
 impl State {
+    pub(super) fn organization_scope_reason(
+        &self,
+        operation: Option<&OrganizationOperation>,
+    ) -> Option<String> {
+        if self
+            .availability
+            .as_ref()
+            .is_some_and(|value| value.layout_only_organization)
+        {
+            if !operation.is_some_and(blueprint_editor::organization::is_layout_operation) {
+                return Some("当前蓝图仅支持自动排列、对齐和分布".into());
+            }
+            if self
+                .author
+                .document
+                .as_ref()
+                .is_some_and(|doc| !doc.presentation.groups.is_empty())
+            {
+                return Some("含折叠组的图暂不支持布局整理".into());
+            }
+        }
+        None
+    }
     pub(super) fn queue_organization(
         &mut self,
         context: BlueprintEditContext,
@@ -190,6 +222,8 @@ impl State {
             || self.org.organization_properties.is_some()
             || !self.edits.is_empty()
             || self.author.document.is_none()
+            || self.operation_reason("blueprint.organize").is_some()
+            || self.organization_scope_reason(Some(&operation)).is_some()
         {
             return false;
         }
@@ -202,16 +236,22 @@ impl State {
     }
     fn organization_intent_denial(&self, intent: &OrganizationIntent) -> Option<String> {
         match intent {
-            OrganizationIntent::Preview(_)
-            | OrganizationIntent::Enter(_)
-            | OrganizationIntent::Leave => None,
+            OrganizationIntent::Preview(operation) => {
+                self.organization_scope_reason(Some(operation))
+            }
+            OrganizationIntent::Enter(_) | OrganizationIntent::Leave => None,
             OrganizationIntent::Extract { .. } => {
                 self.operation_reason("behavior.function_extract")
             }
             OrganizationIntent::RemoveFlowPin { .. } => {
                 self.operation_reason("blueprint.property_set")
             }
-            _ => self.operation_reason("blueprint.organize"),
+            OrganizationIntent::Edit(operation) => self
+                .operation_reason("blueprint.organize")
+                .or_else(|| self.organization_scope_reason(Some(operation))),
+            OrganizationIntent::Properties(_) | OrganizationIntent::RouteName(_) => self
+                .operation_reason("blueprint.organize")
+                .or_else(|| self.organization_scope_reason(None)),
         }
     }
     fn apply_organization_intent(
@@ -658,6 +698,14 @@ impl View {
         let Some((route, index, original)) = target else {
             return false;
         };
+        if self
+            .state
+            .borrow()
+            .organization_scope_reason(None)
+            .is_some()
+        {
+            return false;
+        }
         self.org.organization_point_draft = Some(OrganizationPointDraft {
             context,
             geometry,

@@ -249,7 +249,10 @@ impl BlueprintWorkingDefinition {
                 Some(&mut candidate),
             )?
         };
-        Ok(result.map(|result| {
+        Ok(result.map(|mut result| {
+            let next = candidate.as_ref().unwrap_or(&self.state);
+            self.state.scope_paged_clone_diff(next, &mut result.diff);
+            next.scope_paged_clone_diff(&self.state, &mut result.reverse_diff);
             let candidate =
                 candidate.map(|root| Arc::new(root) as Arc<dyn ProjectDomainWorkingState>);
             (result, candidate)
@@ -260,6 +263,32 @@ impl BlueprintWorkingDefinition {
     /// complete definition; warm projection delivery should use graph leases.
     pub fn materialize(&self) -> BlueprintDefinition {
         self.state.materialize_definition()
+    }
+}
+
+impl Working {
+    /// The shared row producer also serves embedded hosts. Only paged Program
+    /// receipts use the same-graph duplicate policy exposed by their query.
+    pub(super) fn scope_paged_clone(&self, row: &mut cell_semantics::SemanticNode) {
+        row.affordances.retain(|action| {
+            action.operation.as_str() != "blueprint.node_clone"
+                || self
+                    .image(&row.reference)
+                    .is_ok_and(|(_, image)| crate::fragment::can_duplicate_record(&image.node))
+        });
+    }
+
+    fn scope_paged_clone_diff(&self, next: &Self, diff: &mut SemanticDiff) {
+        for change in &mut diff.changes {
+            match change {
+                SemanticChange::NodeAdded { node } => next.scope_paged_clone(node),
+                SemanticChange::NodeUpdated { before, after } => {
+                    self.scope_paged_clone(before);
+                    next.scope_paged_clone(after);
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -299,6 +328,24 @@ impl BlueprintWorkingGraph {
         self.node_members()
             .iter()
             .map(|(_, image)| image.node.as_ref())
+    }
+    pub(crate) fn appended_nodes(&self, before: &Self) -> Result<Vec<NodeId>, ProjectCommandError> {
+        let rows = self.node_members();
+        let mut tail = rows.tail();
+        let mut added = Vec::new();
+        for _ in before.node_count()..self.node_count() {
+            let id = tail.ok_or_else(|| invalid("appended Program node order missing"))?;
+            if before.node(id).is_some() {
+                return Err(invalid("Program growth must append fresh nodes"));
+            }
+            added.push(id);
+            tail = rows.previous(&id).copied().flatten();
+        }
+        if tail != before.node_members().tail() {
+            return Err(invalid("Program append anchor differs"));
+        }
+        added.reverse();
+        Ok(added)
     }
     pub fn node_count(&self) -> usize {
         self.node_members().len()

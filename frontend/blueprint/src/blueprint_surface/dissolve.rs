@@ -145,7 +145,7 @@ impl Dissolves {
                 let rect = BlueprintPaint::get_rect(&g.node, g.title.as_deref(), p, scale);
                 (rect.min, rect.size())
             } else {
-                (p, g.node.size * scale)
+                (p, BlueprintPaint::compact_size(&g.node).unwrap_or(g.node.size) * scale)
             };
             let reverse = c.drift < 0.;
             let sign = if reverse { -1. } else { 1. };

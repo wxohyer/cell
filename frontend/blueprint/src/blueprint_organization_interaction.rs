@@ -45,6 +45,7 @@ impl State {
         mut operation: OrganizationOperation,
     ) -> bool {
         if self.author.context != Some(context)
+            || self.organization_scope_reason(Some(&operation)).is_some()
             || self.busy
             || self.org.organization_region_active
             || self.org.organization_point_draft
@@ -341,6 +342,14 @@ impl View {
         point: Vec2,
         document: &BlueprintEditor,
     ) {
+        if self
+            .state
+            .borrow()
+            .organization_scope_reason(None)
+            .is_some()
+        {
+            return;
+        }
         let context = self
             .state
             .borrow()

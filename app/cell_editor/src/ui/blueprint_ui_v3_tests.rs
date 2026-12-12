@@ -509,15 +509,23 @@ fn reference_ui_v3_async_rejection_preserves_confirmed_authority_and_recovers() 
     let context = app.project_controller.blueprint_edit_context().unwrap();
     app.apply_blueprint_action(BlueprintEditAction {
         context,
-        // 第四版已开放属性写入；使用仍未接入的节点克隆 producer 保留真实异步拒绝覆盖。
-        kind: BlueprintEditKind::Clone {
-            node: node.id,
-            position: Vec2::new(500., 320.),
+        // Simulate a stale UI submitting a comment. The document adapter only supports layouts.
+        kind: BlueprintEditKind::Organize {
+            operation: blueprint_editor::organization::OrganizationOperation::PutComment {
+                comment: blueprint_editor::CommentBox {
+                    id: blueprint_editor::organization::new_presentation_id(),
+                    title: "Note".into(),
+                    position: [340., 220.],
+                    size: [450., 280.],
+                    color: [0.2, 0.4, 0.8, 0.3],
+                    members: vec![node.id],
+                },
+            },
         },
     });
     assert!(
         app.project_controller.has_pending_operation(),
-        "valid source clone request must reach the asynchronous production command lane"
+        "valid comment request must reach the asynchronous production command lane"
     );
     assert!(app.blueprint_views.operation_feedback().is_none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -529,7 +537,7 @@ fn reference_ui_v3_async_rejection_preserves_confirmed_authority_and_recovers() 
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "asynchronous clone denial never retired"
+            "asynchronous comment denial never retired"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }

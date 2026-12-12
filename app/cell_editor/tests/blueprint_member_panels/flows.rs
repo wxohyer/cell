@@ -296,5 +296,72 @@ fn function_debug() {
     });
 }
 
+#[test]
+fn debug_new_function_implementation_directly() {
+    debug_new_member(
+        "flows::debug_new_function_implementation_directly",
+        "新建函数",
+        "EmptyFunction",
+        "非纯函数",
+    );
+}
+
+#[test]
+fn debug_new_task_implementation_directly() {
+    debug_new_member(
+        "flows::debug_new_task_implementation_directly",
+        "新建任务",
+        "EmptyTask",
+        "异步任务",
+    );
+}
+
+fn debug_new_member(test: &str, create: &str, member: &str, kind: &str) {
+    if std::env::var_os(CHILD).is_none() {
+        run_project(test, |bytes| bytes.to_vec());
+        return;
+    }
+    let (mut app, mut input) = open_blueprint();
+    let enabled = |app: &CellEditor, name| control(app, name).is_some_and(|node| node.enabled);
+    wait_for(&mut app, &mut input, create, |a| enabled(a, create));
+    click(&mut app, &mut input, create);
+    wait_for(&mut app, &mut input, "new member form", |a| {
+        control(a, "创建").is_some()
+    });
+    edit_function_text(&mut app, &mut input, "", member);
+    click(&mut app, &mut input, "创建");
+    wait_for(&mut app, &mut input, "created member implementation", |a| {
+        function_row(a, member, kind) && enabled(a, "打开实现图")
+    });
+    click(&mut app, &mut input, "打开实现图");
+    let graph_suffix = format!(" · {member}");
+    wait_for(&mut app, &mut input, "implementation graph ready", |a| {
+        enabled(a, "调试当前图")
+            && find_semantic(a, |node| {
+                node.semantics.description.as_deref() == Some("Current location")
+                    && node
+                        .semantics
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| label.ends_with(&graph_suffix))
+            })
+            .is_some()
+    });
+
+    click(&mut app, &mut input, "调试当前图");
+    let member_frame = format!("#1 · {member} · 帧");
+    wait_for(&mut app, &mut input, "paused in the selected member", |a| {
+        label(a, "已暂停").is_some()
+            && enabled(a, "继续运行")
+            && visible_labels(a).contains(&member_frame)
+    });
+    click(&mut app, &mut input, "继续运行");
+    wait_for(&mut app, &mut input, "member invocation completed", |a| {
+        label(a, "已完成").is_some()
+    });
+    let log = visible_labels(&app);
+    assert!(!log.contains("运行诊断"), "{log}");
+}
+
 #[path = "recursion.rs"]
 mod recursion;

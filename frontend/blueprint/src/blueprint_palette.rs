@@ -290,19 +290,35 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
     }
     groups
 }
+/// The built-in catalog is immutable. A keystroke must not reconstruct it once per row.
+pub(crate) fn search_registry() -> &'static BlueprintNodeRegistry {
+    static REGISTRY: std::sync::LazyLock<BlueprintNodeRegistry> =
+        std::sync::LazyLock::new(BlueprintNodeRegistry::new);
+    &REGISTRY
+}
+
 pub(crate) fn matches(template: NodeTemplate, query: &str) -> bool {
-    let registry = BlueprintNodeRegistry::new();
-    let d = registry.definition(template);
-    let text = format!(
-        "{} {} {} {:?} {}",
-        template.title(),
-        d.label,
-        d.description,
-        template,
-        d.aliases.join(" ")
-    )
-    .to_lowercase();
-    query.split_whitespace().all(|word| text.contains(word))
+    if query.trim().is_empty() {
+        return true;
+    }
+    let aliases = match template {
+        NodeTemplate::Add => "+ ＋ 加法 相加 求和 sum",
+        NodeTemplate::Subtract => "- − － 减法 相减 求差",
+        NodeTemplate::Multiply => "* × ＊ 乘法 相乘 乘积",
+        NodeTemplate::Divide => "/ ÷ ／ 除法 相除 商",
+        NodeTemplate::Not => "! ！ 逻辑非 取反",
+        NodeTemplate::Compare => "= == 等于 比较",
+        _ => "",
+    };
+    let d = search_registry().definition(template);
+    let text = format!("{} {} {} {:?} {}", template.title(), d.label, d.description, template, d.aliases.join(" ")).to_lowercase();
+    query.split_whitespace().all(|word| {
+        if matches!(word, "+" | "＋" | "-" | "−" | "－" | "*" | "×" | "＊" | "/" | "÷" | "／" | "!" | "！" | "=" | "==") {
+            aliases.split_whitespace().any(|alias| alias == word)
+        } else {
+            aliases.contains(word) || text.contains(word)
+        }
+    })
 }
 fn library_function(entry: &LibraryCatalogEntry) -> Option<&CallableSpec> {
     (entry.library.identity() == entry.reference.identity.library).then_some(())?;

@@ -68,8 +68,12 @@ impl BlueprintAuthorForm {
                         else { InterfaceKind::Function };
                     identity && item.kind == expected_kind
                         && expected_name == Some(&SemanticValue::Text(item.name.clone()))
-                        && request.arguments.get(&name("behavior.pure"))
-                            == Some(&SemanticValue::Bool(item.purity == FunctionPurity::Pure))
+                        && (if expected_kind == InterfaceKind::Task {
+                            !request.arguments.contains_key("behavior.pure") && item.purity == FunctionPurity::Impure
+                        } else {
+                            request.arguments.get(&name("behavior.pure"))
+                                == Some(&SemanticValue::Bool(item.purity == FunctionPurity::Pure))
+                        })
                         && request.arguments.get(&name("behavior.visibility"))
                             == Some(&SemanticValue::Text(if item.visibility == InterfaceVisibility::Public { "public" } else { "private" }.into()))
                         && [(&item.inputs, "behavior.inputs"), (&item.outputs, "behavior.outputs")].into_iter().all(|(ports, key)| {
@@ -531,12 +535,32 @@ impl BlueprintAuthorForm {
     pub(crate) fn new_member_function(
         context: DeclarationContext,
         definition: Arc<BlueprintDefinition>,
+        category: MemberCategory,
+        target: Option<ExportId>,
         theme: &Theme,
-    ) -> (WidgetRef, Self) {
+    ) -> Result<(WidgetRef, Self), String> {
+        if definition.id != context.definition {
+            return Err("声明所属蓝图已改变".into());
+        }
         let (root, mut form) =
             Self::new_form(context, definition, FormLayout::MemberFunction, theme);
-        form.draft.visibility = InterfaceVisibility::Private;
-        (root, form)
+        form.select_member(&AuthorMemberSelection {
+            context,
+            category,
+            target: target.map(|id| {
+                behavior::member_ref(
+                    context.asset.into_raw(),
+                    context.definition,
+                    "interfaces",
+                    id,
+                )
+            }),
+            graph: None,
+        })?;
+        if target.is_none() {
+            form.draft.visibility = InterfaceVisibility::Private;
+        }
+        Ok((root, form))
     }
     fn new_form(
         context: DeclarationContext,

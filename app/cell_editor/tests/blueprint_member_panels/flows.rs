@@ -295,3 +295,6 @@ fn function_debug() {
         visible_labels(a).contains("Alert 42 ")
     });
 }
+
+#[path = "recursion.rs"]
+mod recursion;

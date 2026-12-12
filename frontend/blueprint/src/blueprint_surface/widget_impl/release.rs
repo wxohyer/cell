@@ -14,6 +14,7 @@ impl View {
             let overscroll = self.pan_overscroll(document);
             if overscroll.length_squared() > 0.01 {
                 self.camera.pan_inertia.cancel();
+                self.camera.pan_bouncing = true;
                 self.state.borrow_mut().viewport.pan_inertia_active = true;
                 self.dirty = true;
                 ctx.request_paint();

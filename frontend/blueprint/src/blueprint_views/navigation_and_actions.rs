@@ -81,24 +81,28 @@ impl BlueprintViews {
                             && view.pan_overscroll(doc).length_squared() > 0.25
                         {
                             view.camera.pan_inertia.cancel();
+                            view.camera.pan_bouncing = true;
                         }
                     }
-                } else if view.interaction.drag.is_none() {
+                } else if view.camera.pan_bouncing && view.interaction.drag.is_none() {
                     if let Some(doc) = document.as_deref() {
                         let pan_bounds = view.canvas_pan_bounds(doc);
+                        let stepped = camera_motion::step_pan_bounce_back(
+                            &mut view.camera.pan,
+                            &mut view.camera.pan_bounce_velocity,
+                            pan_bounds,
+                            delta_seconds,
+                        );
+                        moved |= stepped;
                         if camera_motion::pan_overscroll(view.camera.pan, pan_bounds)
                             .length_squared()
-                            > 0.01
-                            || view.camera.pan_bounce_velocity != Vec2::ZERO
+                            <= 0.01
+                            && view.camera.pan_bounce_velocity == Vec2::ZERO
                         {
-                            moved |= camera_motion::step_pan_bounce_back(
-                                &mut view.camera.pan,
-                                &mut view.camera.pan_bounce_velocity,
-                                pan_bounds,
-                                delta_seconds,
-                            );
+                            view.camera.pan_bouncing = false;
                         }
                     } else {
+                        view.camera.pan_bouncing = false;
                         view.camera.pan_bounce_velocity = Vec2::ZERO;
                     }
                 }
@@ -319,7 +323,9 @@ impl BlueprintViews {
                 if pan != Vec2::ZERO {
                     if view.pan_overscroll(&document).length_squared() > 0.01 {
                         view.camera.pan_inertia.cancel();
+                        view.camera.pan_bouncing = true;
                     } else if applied != Vec2::ZERO {
+                        view.camera.pan_bouncing = false;
                         view.camera.pan_inertia.push(applied, 1. / 60.);
                     }
                 }

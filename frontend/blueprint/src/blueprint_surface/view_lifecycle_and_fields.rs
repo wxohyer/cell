@@ -56,6 +56,7 @@ impl View {
                 scroll: 0.,
                 pan: Vec2::ZERO,
                 pan_inertia: math::PanInertia::default(),
+                pan_bouncing: false,
                 pan_bounce_velocity: Vec2::ZERO,
                 pan_target: None,
                 zoom: 1.,

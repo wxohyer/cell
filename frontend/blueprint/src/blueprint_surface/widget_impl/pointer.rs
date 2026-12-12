@@ -28,6 +28,7 @@ impl View {
                     self.camera.drag_velocity_sample = None;
                     self.camera.hovered_return_pill = false;
                     if was_drag && self.pan_overscroll(document).length_squared() > 0.01 {
+                        self.camera.pan_bouncing = true;
                         self.state.borrow_mut().viewport.pan_inertia_active = true;
                     }
                     self.clear_hover();

@@ -576,6 +576,7 @@ struct ViewCameraState {
     scroll: f32,
     pan: Vec2,
     pan_inertia: math::PanInertia,
+    pan_bouncing: bool,
     pan_bounce_velocity: Vec2,
     pan_target: Option<Vec2>,
     zoom: f32,
@@ -593,6 +594,7 @@ struct ViewCameraState {
 impl ViewCameraState {
     fn cancel_animations(&mut self) {
         self.pan_inertia.cancel();
+        self.pan_bouncing = false;
         self.pan_bounce_velocity = Vec2::ZERO;
         self.pan_target = None;
         self.zoom_target = None;

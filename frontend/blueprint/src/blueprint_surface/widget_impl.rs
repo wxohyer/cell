@@ -169,7 +169,6 @@ impl Widget for View {
                     || self.has_unseen_debug_transitions()
                     || self.hover.pin_hover.needs_frame()
                     || self.debug_flow_active()
-                    || self.camera_motion_active()
                     || (matches!(self.kind, Kind::Canvas)
                         && self
                             .state

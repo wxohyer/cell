@@ -159,14 +159,15 @@ impl ModelTraceBatch {
 pub enum ModelTraceDisplay {
     HighlightCompress,
     LinearInspect,
+    Filmic,
 }
 
 impl ModelTraceDisplay {
     pub fn from_choice(index: usize) -> Self {
-        if index == 1 {
-            Self::LinearInspect
-        } else {
-            Self::HighlightCompress
+        match index {
+            1 => Self::LinearInspect,
+            2 => Self::Filmic,
+            _ => Self::HighlightCompress,
         }
     }
 
@@ -174,6 +175,7 @@ impl ModelTraceDisplay {
         match self {
             Self::HighlightCompress => 0,
             Self::LinearInspect => 1,
+            Self::Filmic => 2,
         }
     }
 }
@@ -533,7 +535,7 @@ pub fn action_schema() -> Value {
             object(json!({"action":{"const":"set_trace_bounces"},"bounces":{"type":"integer","minimum":1,"maximum":32}}), &["action","bounces"]),
             object(json!({"action":{"const":"set_trace_scale"},"preset":{"enum":["quarter","half","balanced","full"]}}), &["action","preset"]),
             object(json!({"action":{"const":"set_trace_batch"},"preset":{"enum":["preview","interactive","balanced","throughput"]}}), &["action","preset"]),
-            object(json!({"action":{"const":"set_trace_display"},"mode":{"enum":["highlight_compress","linear_inspect"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_display"},"mode":{"enum":["highlight_compress","linear_inspect","filmic"]}}), &["action","mode"]),
             object(json!({"action":{"const":"set_trace_diagnostic"},"mode":{"enum":["beauty","normal","depth"]}}), &["action","mode"]),
             object(json!({"action":{"const":"set_trace_background"},"mode":{"enum":["black","environment","white","mid_gray","transparent"]}}), &["action","mode"]),
             object(json!({"action":{"const":"trace_pause_toggle"}}), &["action"]),
@@ -620,6 +622,38 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn trace_display_choices_match_schema_and_control_receipts() {
+        let schema = action_schema();
+        let action = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["properties"]["action"]["const"] == "set_trace_display")
+            .unwrap();
+        let names = ["highlight_compress", "linear_inspect", "filmic"];
+        assert_eq!(action["properties"]["mode"]["enum"], json!(names));
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        let request = |name: &str| {
+            tool_request(
+                "model.preview.control",
+                json!({"asset":asset, "action":{"action":"set_trace_display","mode":name}}),
+            )
+        };
+        for (index, name) in names.into_iter().enumerate() {
+            let Request::ModelPreviewControl {
+                action: ModelPreviewAction::SetTraceDisplay { mode },
+                ..
+            } = request(name).unwrap()
+            else {
+                panic!("unexpected control")
+            };
+            assert_eq!(mode.choice_index(), index);
+            assert_eq!(json!(ModelTraceDisplay::from_choice(index)), name);
+        }
+        assert!(request("unknown").is_err());
+    }
 
     #[test]
     fn lighting_controls_keep_the_local_hdr_slot_reserved() {

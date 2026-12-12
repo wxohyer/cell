@@ -205,20 +205,37 @@ fn model_camera_reuses_uploaded_scene_and_exposure_only_resolves() {
     let before_move = output_pixels(&context, &images);
     assert_ne!(before_move, raw);
 
-    preview.set_model_display_profile(Some(
-        cell_3d::render_recipe::RecipeDisplayProfile::LinearClamp,
+    let mut switch = |profile| {
+        preview.set_model_display_profile(profile);
+        let work = frame(
+            &context,
+            &mut images,
+            &mut preview,
+            true,
+            Default::default(),
+        );
+        assert!(work.resolved && !work.encoded_batch);
+        assert_eq!(preview.status().completed_spp, 2);
+        assert_eq!(preview.status().working_epoch, Some(original.epoch));
+        output_pixels(&context, &images)
+    };
+    let filmic = switch(Some(TraceDisplayProfile::Filmic));
+    assert_ne!(filmic, before_move);
+    let linear = switch(Some(
+        cell_3d::render_recipe::RecipeDisplayProfile::LinearClamp.into(),
     ));
-    let work = frame(
+    assert_ne!(filmic, linear);
+    assert_eq!(switch(None), before_move);
+    let before_move = switch(Some(TraceDisplayProfile::Filmic));
+    assert_eq!(before_move, filmic);
+    let cached = frame(
         &context,
         &mut images,
         &mut preview,
         true,
         Default::default(),
     );
-    assert!(work.resolved && !work.encoded_batch);
-    assert_eq!(preview.status().completed_spp, 2);
-    assert_eq!(preview.status().working_epoch, Some(original.epoch));
-    let before_move = output_pixels(&context, &images);
+    assert!(!cached.resolved && !cached.encoded_batch);
 
     // A paused orbit edit holds the last Trace image and starts no new sample.
     preview.set_paused(true);

@@ -1004,6 +1004,38 @@ fn replacing_the_same_named_panorama_restarts_sampling_with_the_new_linear_pixel
 }
 
 #[test]
+fn display_choice_stays_local_while_waiting_for_the_scene() {
+    use crate::model_controls::ModelControlAction;
+    use render::pathtrace::tracer::TraceDisplayProfile;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(!doc.trace.view.qualified);
+    let requests = port.requests.clone();
+    assert!(!requests.is_empty());
+    let generation = doc.trace.generation;
+    assert_eq!(
+        doc.controls.trace_display_profile(),
+        TraceDisplayProfile::Filmic
+    );
+    for (index, expected) in [
+        (0, RecipeDisplayProfile::NarkowiczFit.into()),
+        (1, RecipeDisplayProfile::LinearClamp.into()),
+        (2, TraceDisplayProfile::Filmic),
+    ] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(TraceField::Display, index),
+            &mut port,
+            asset,
+        ));
+        assert_eq!(doc.controls.trace_display_profile(), expected);
+        assert_eq!(port.requests, requests);
+        assert_eq!(doc.trace.generation, generation);
+    }
+}
+
+#[test]
 fn trace_parameters_change_the_submitted_recipe() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
@@ -1031,7 +1063,11 @@ fn trace_parameters_change_the_submitted_recipe() {
         [(size.x / 4.).round() as u32, (size.y / 4.).round() as u32]
     );
     assert_eq!(p.output.batch_pixels, 65_536);
-    assert_eq!(p.output.display_profile, RecipeDisplayProfile::LinearClamp);
+    assert_eq!(p.output.display_profile, RecipeDisplayProfile::default());
+    assert_eq!(
+        doc.controls.trace_display_profile(),
+        RecipeDisplayProfile::LinearClamp.into()
+    );
     assert_eq!(p.output.denoise, RecipeDenoise::Off);
     assert_eq!(p.trace.sampling, RecipeSampling::Sobol4);
     assert_eq!(p.trace.normal_filter, RecipeNormalFilter::UnitMeanVmfGgx);

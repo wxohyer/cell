@@ -102,6 +102,31 @@ fn linear_to_srgb_channel(v: f32) -> f32 {
     return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
 }
 
+// Preview only. Stephen Hill's fitted ACES transform, with the 0.6
+// exposure calibration used by Three.js ACESFilmicToneMapping.
+fn resolve_display(rgb: vec3<f32>, profile: u32) -> vec3<f32> {
+    if profile != 2u {
+        return display_map(rgb, profile);
+    }
+    // Bound extreme HDR values before the quadratic fit. WGSL matrices
+    // are column-major. Both transforms operate on linear RGB.
+    let scene = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1e15));
+    let input_matrix = mat3x3<f32>(
+        vec3<f32>(0.59719, 0.07600, 0.02840),
+        vec3<f32>(0.35458, 0.90834, 0.13383),
+        vec3<f32>(0.04823, 0.01566, 0.83777)
+    );
+    let output_matrix = mat3x3<f32>(
+        vec3<f32>(1.60475, -0.10208, -0.00327),
+        vec3<f32>(-0.53108, 1.10813, -0.07276),
+        vec3<f32>(-0.07367, -0.00605, 1.07602)
+    );
+    let x = (input_matrix * scene) / 0.6;
+    let fit = (x * (x + 0.0245786) - 0.000090537) /
+              (x * (0.983729 * x + 0.432951) + 0.238081);
+    return clamp(output_matrix * fit, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // Work in perceptual brightness after tone mapping. Never borrow color or
 // coverage across a transparent boundary, including the shadow catcher.
 fn detail_brightness(rgb: vec3<f32>) -> f32 {
@@ -120,7 +145,7 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
         if composite && sample.a < 1.0 {
             return rgb;
         }
-        let y = detail_brightness(display_map(sample.rgb * resolve_params.exposure.x, resolve_params.modes.x));
+        let y = detail_brightness(resolve_display(sample.rgb * resolve_params.exposure.x, resolve_params.modes.x));
         low = min(low, y);
         high = max(high, y);
         sum += y;
@@ -160,7 +185,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
     var mapped = clamp(mean.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     if debug_mode == 0u {
-        mapped = display_map(fg_linear * scale, profile);
+        mapped = resolve_display(fg_linear * scale, profile);
         if resolve_params.exposure.y > 0.0 && coverage == 1.0 {
             mapped = sharpen_detail(vec2<i32>(position.xy), mapped, composite);
         }

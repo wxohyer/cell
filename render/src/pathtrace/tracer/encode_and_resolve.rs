@@ -573,7 +573,7 @@ impl PathTracer {
         budget: &mut FrameResourceBudget,
         target: TraceResolveTarget<'_>,
         exposure: f32,
-        profile: RecipeDisplayProfile,
+        profile: impl Into<TraceDisplayProfile>,
         filters: TraceResolveFilters,
     ) -> Result<(), String> {
         let TraceResolveFilters { denoise, sharpness } = filters;
@@ -762,9 +762,9 @@ impl PathTracer {
             }
         }
 
-        let profile_id = match profile {
-            RecipeDisplayProfile::NarkowiczFit => 0u32,
-            RecipeDisplayProfile::LinearClamp => 1u32,
+        let profile_id = match profile.into() {
+            TraceDisplayProfile::Recipe(recipe) => crate::display::profile_index(recipe),
+            TraceDisplayProfile::Filmic => 2,
         };
         let has_catcher = presented.settings.debug_mode == 0
             && presented.settings.background_mode != 0

@@ -6,7 +6,9 @@ use math::Rect;
 use render::pathtrace::{
     TraceCapabilities,
     job::{RenderJob, Wake},
-    tracer::{PresentedView, TraceImage, TraceResolveFilters, TraceResolveTarget},
+    tracer::{
+        PresentedView, TraceDisplayProfile, TraceImage, TraceResolveFilters, TraceResolveTarget,
+    },
 };
 use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
 use std::sync::{
@@ -136,7 +138,7 @@ impl ModelViewport {
 struct ModelResolve {
     spp: u32,
     exposure: f32,
-    profile: cell_3d::render_recipe::RecipeDisplayProfile,
+    profile: TraceDisplayProfile,
     denoise: render::pathtrace::GpuDenoiseMode,
 }
 
@@ -381,7 +383,7 @@ pub struct TraceRecipePreview {
     model_camera: Option<render::pathtrace::input::TraceCamera>,
     model_viewport: Option<ModelViewport>,
     model_exposure: Option<f32>,
-    model_display_profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
+    model_display_profile: Option<TraceDisplayProfile>,
     model_denoise: render::pathtrace::GpuDenoiseMode,
     model_anti_noise: Option<(f32, f32)>,
     active: Option<Active>,
@@ -477,10 +479,7 @@ impl TraceRecipePreview {
         self.model_exposure = Some(exposure);
     }
 
-    pub(crate) fn set_model_display_profile(
-        &mut self,
-        profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
-    ) {
+    pub(crate) fn set_model_display_profile(&mut self, profile: Option<TraceDisplayProfile>) {
         self.model_display_profile = profile;
     }
 
@@ -1136,7 +1135,7 @@ impl TraceRecipePreview {
             .unwrap_or(active.data.output().exposure_ev);
         let display_profile = self
             .model_display_profile
-            .unwrap_or(active.data.output().display_profile);
+            .unwrap_or_else(|| active.data.output().display_profile.into());
         active
             .publication
             .encoded(active.job.tracer.publication_pending());

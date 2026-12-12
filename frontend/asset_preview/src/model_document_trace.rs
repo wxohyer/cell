@@ -274,7 +274,6 @@ impl ModelDocument {
         p.trace.roulette_start = p.trace.max_bounces;
         p.output.samples_per_pixel = self.controls.trace_samples();
         p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
-        p.output.display_profile = RecipeDisplayProfile::ALL[choice(TraceField::Display)];
         p.stage = RecipeStage::Parts {
             recipe: self
                 .controls
@@ -488,16 +487,9 @@ impl ModelDocument {
         let mut ready = port.model_trace_preview_data(asset);
         let mut parameters = current.clone();
         if !phase_changed && let Some(submitted) = &self.trace.parameters {
-            // Camera and display-only edits do not supersede an in-flight or qualified scene
-            // input; convert the current camera and resolve profile directly on the GPU job.
+            // Camera edits do not supersede an in-flight or qualified scene.
+            // Exposure and the live display profile never enter the request.
             parameters.camera.clone_from(&submitted.camera);
-            if self.trace.view.qualified {
-                let mut display_probe = parameters.clone();
-                display_probe.output.display_profile = submitted.output.display_profile;
-                if &display_probe == submitted {
-                    parameters = display_probe;
-                }
-            }
         }
         if self.trace.parameters.as_ref() != Some(&parameters) {
             self.trace.generation = self
@@ -640,9 +632,10 @@ impl ModelDocument {
         }
         self.trace.view.producer.set_model_viewport(viewport);
         self.trace.view.producer.set_model_exposure(self.exposure);
-        self.trace.view.producer.set_model_display_profile(Some(
-            RecipeDisplayProfile::ALL[self.controls.trace_choice(TraceField::Display)],
-        ));
+        self.trace
+            .view
+            .producer
+            .set_model_display_profile(Some(self.controls.trace_display_profile()));
         self.trace
             .view
             .producer

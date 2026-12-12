@@ -119,6 +119,19 @@ pub enum GpuDenoiseMode {
     Strong,
 }
 
+/// Live preview curves do not extend the serialized recipe format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceDisplayProfile {
+    Recipe(RecipeDisplayProfile),
+    Filmic,
+}
+
+impl From<RecipeDisplayProfile> for TraceDisplayProfile {
+    fn from(profile: RecipeDisplayProfile) -> Self {
+        Self::Recipe(profile)
+    }
+}
+
 /// Display-only filters. Sharpening is applied only to native-size GPU
 /// denoised output, leaving raw, diagnostic and resampled views untouched.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

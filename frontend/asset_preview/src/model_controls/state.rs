@@ -130,7 +130,7 @@ impl TraceField {
                     "1,048,576 · 吞吐优先",
                 ],
             ),
-            Self::Display => ("输出曲线", &["高光压缩", "线性检查"]),
+            Self::Display => ("输出曲线", &["高光压缩", "线性检查", "电影感 · ACES"]),
             Self::Sampling => ("采样方式", &["独立随机 · PCG", "蓝噪低差异 · Sobol"]),
             Self::Normal => ("法线高光滤波", &["原有滤波", "高光抗锯齿 · 实验"]),
             Self::Mask => ("Mask 滤波", &["原有 mip", "基底超采样 · 实验"]),
@@ -175,9 +175,9 @@ impl Default for ModelControlState {
             stage_parameters: Default::default(),
             stage_color: DEFAULT_STAGE_COLOR,
             material_slot: 0,
-            // Samples=64, Scale=100%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
+            // Samples=64, Scale=100%, Batch=262k, Display=Filmic, Sampling=Sobol+BlueNoise,
             // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0
-            trace_choices: [1, 3, 2, 0, 1, 0, 0, 0, 2, 1, 2],
+            trace_choices: [1, 3, 2, 2, 1, 0, 0, 0, 2, 1, 2],
             trace_bounces: 6,
             trace_filter_glossy: 0.5,
         }
@@ -232,6 +232,17 @@ impl ModelControlState {
 
     pub fn trace_batch_pixels(&self) -> u32 {
         [4_096, 65_536, 262_144, 1_048_576][self.trace_choice(TraceField::Batch)]
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn trace_display_profile(&self) -> render::pathtrace::tracer::TraceDisplayProfile {
+        use cell_3d::render_recipe::RecipeDisplayProfile;
+        use render::pathtrace::tracer::TraceDisplayProfile;
+        [
+            RecipeDisplayProfile::NarkowiczFit.into(),
+            RecipeDisplayProfile::LinearClamp.into(),
+            TraceDisplayProfile::Filmic,
+        ][self.trace_choice(TraceField::Display)]
     }
 
     #[cfg(feature = "pathtrace")]

@@ -203,7 +203,11 @@ impl CellEditor {
                 availability,
             })
         });
-        if let Err(error) = tree.panel.set_author(&mut self.declarative, author) {
+        let result = match author {
+            Some(author) => tree.panel.set_author(&mut self.declarative, Some(author)),
+            None => tree.panel.clear_for_read_gap(&mut self.declarative),
+        };
+        if let Err(error) = result {
             self.set_status_left(error);
         }
     }

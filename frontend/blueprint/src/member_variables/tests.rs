@@ -735,3 +735,32 @@ fn named_struct_uses_declared_field_order_and_edits_the_original_field_ids() {
             .any(|(key, value)| key.as_str() == "behavior.value" && value == &expected)
     );
 }
+
+#[test]
+fn read_gap_restores_only_a_visible_selection_until_session_reset() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let id = author.definition.variables[0].id;
+    let row = panel.row_id(id).unwrap();
+    let grid = panel.control_id("member-grid").unwrap();
+    panel.action(
+        &mut ui,
+        &UiAction::new(grid, UiActionKind::SelectionChanged).with_value(UiActionValue::Item {
+            index: 1,
+            id: row,
+            key: None,
+        }),
+    );
+    for _ in 0..2 {
+        panel.clear_for_read_gap(&mut ui).unwrap();
+        assert!(panel.context().is_none());
+        assert!(panel.row_id(id).is_none());
+    }
+    std::sync::Arc::make_mut(&mut author.definition).variables[0].name = "Offset".into();
+    advance(&mut author);
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert_eq!(panel.selected, Some(id));
+    panel.clear_for_read_gap(&mut ui).unwrap();
+    panel.set_author(&mut ui, None).unwrap();
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert!(panel.selected.is_none());
+}

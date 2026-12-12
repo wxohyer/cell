@@ -124,6 +124,7 @@ pub struct MemberVariablesPanel {
     author: Option<MemberVariablesAuthor>,
     visible: Rc<BTreeMap<TreeGridRowId, VariableId>>,
     selected: Option<VariableId>,
+    selection_before_gap: Option<TreeGridRowId>,
     query: String,
     searching: bool,
     grid_width: f32,
@@ -152,6 +153,7 @@ impl MemberVariablesPanel {
                 author: None,
                 visible: Rc::default(),
                 selected: None,
+                selection_before_gap: None,
                 query: String::new(),
                 searching: false,
                 grid_width: 328.,
@@ -239,6 +241,17 @@ impl MemberVariablesPanel {
         self.visible.contains_key(&row).then_some(row)
     }
 
+    /// An unqualified projection must not keep any editable data. Preserve only
+    /// the scoped row key for the next authorized read in the same session.
+    pub fn clear_for_read_gap(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
+        if self.author.is_some() {
+            let selection = self.selected.and_then(|id| self.row_id(id));
+            self.set_author(ui, None)?;
+            self.selection_before_gap = selection;
+        }
+        Ok(())
+    }
+
     pub fn set_author(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -253,6 +266,9 @@ impl MemberVariablesPanel {
         {
             self.set_author(ui, None)?;
             return Err("当前蓝图与声明来源不一致".into());
+        }
+        if author.is_none() {
+            self.selection_before_gap = None;
         }
         let current = self.author.as_ref();
         if current.is_none() && author.is_none() {
@@ -529,6 +545,7 @@ impl MemberVariablesPanel {
                     .as_ref()
                     .map(|author| row_id(author.context, id))
             })
+            .or_else(|| self.selection_before_gap.take())
             .filter(|id| visible.contains_key(id));
         self.selected = selected.and_then(|id| visible.get(&id).copied());
         let grid_id = self.id("member-grid");

@@ -2,6 +2,7 @@
 
 use super::*;
 mod choices;
+mod pin_drop;
 pub(super) use choices::VariableChoice;
 use crate::blueprint_actions::{BlueprintVariableDrop, BlueprintVariableDropMode};
 use blueprint_editor::{
@@ -202,6 +203,13 @@ impl View {
     fn accept_variable_drop(&mut self, drop: BlueprintVariableDrop, position: Vec2) -> bool {
         if !self.variable_drop_geometry_valid(drop.geometry) {
             return false;
+        }
+        if let Some(result) = self.drop_on_pin(&drop) {
+            if let Err(reason) = result {
+                self.state.borrow_mut().ui_feedback.push(reason.to_owned());
+            }
+            // Consume a rejected pin drop too. It must never fall through to a blank-canvas creation.
+            return true;
         }
         match drop.mode {
             BlueprintVariableDropMode::Choose => self.open_variable_access_menu(drop, position),

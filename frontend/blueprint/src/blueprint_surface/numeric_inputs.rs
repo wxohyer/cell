@@ -178,23 +178,8 @@ impl View {
             .literal_template(lease, pin, value)
             .ok_or("请输入有效数值")?;
         let [w, h] = template.default_size_array();
-        let mut position =
-            node.position + Vec2::new(-w - 48., if index == 0 { -h - 4. } else { 12. });
-        // 跳过已有节点占用的纵向区间，两个输入生成的常量也不会互相叠放。
-        let mut spans: Vec<_> = document
-            .nodes
-            .iter()
-            .filter(|n| {
-                n.position.x < position.x + w + 12. && n.position.x + n.size.x > position.x - 12.
-            })
-            .map(|n| (n.position.y, n.position.y + n.size.y))
-            .collect();
-        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (top, bottom) in spans {
-            if position.y + h + 12. > top && position.y < bottom + 12. {
-                position.y = bottom + 12.;
-            }
-        }
+        let desired = node.position + Vec2::new(-w - 48., if index == 0 { -h - 4. } else { 12. });
+        let position = self.free_node_position(document, desired, template);
         Ok(BlueprintEditKind::CreateConnected {
             template,
             node: node.id,

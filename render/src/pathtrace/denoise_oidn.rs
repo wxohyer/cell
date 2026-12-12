@@ -869,6 +869,9 @@ mod native {
         !unsafe { &*user.cast::<AtomicBool>() }.load(Ordering::Acquire)
     }
 
+    #[cfg(all(test, target_os = "macos"))]
+    mod metal_probe;
+
     #[cfg(all(test, unix))]
     mod lifecycle_tests {
         use super::*;

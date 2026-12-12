@@ -127,7 +127,7 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
         var is_camera_ray = true;
         var diff_bounces = 0u;
         var glossy_bounces = 0u;
-        var max_roughness_seen = 0.0;
+        var roughness_floor = 0.0;
 
         var medium_stack = init_medium_stack();
         if FEAT_VOLUME || FEAT_SUBSURFACE {
@@ -291,7 +291,7 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
             }
 
-            let surf = evaluate_surface_record(hit, ray_dir, max_roughness_seen);
+            let surf = evaluate_surface_record(hit, ray_dir, roughness_floor);
 
             // Unlit material terminates immediately with its base color.
             if surf.unlit {
@@ -376,17 +376,16 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if diff_bounces > max_diff {
                     break;
                 }
-                max_roughness_seen = 1.0;
             } else {
                 glossy_bounces += 1u;
                 if glossy_bounces > max_glossy {
                     break;
                 }
-                if !surf.matched_ior {
-                    max_roughness_seen = max(max_roughness_seen, surf.roughness);
-                }
             }
 
+            // The strongest floor tracks the lowest glossy PDF along the path.
+            // MIS still uses the actual density of the most recent vertex.
+            roughness_floor = max(roughness_floor, glossy_roughness_floor(scatter));
             throughput *= scatter.color / scatter.pdf;
             prev_bsdf_pdf = scatter.pdf;
             is_camera_ray = false;

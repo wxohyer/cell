@@ -188,8 +188,10 @@ fn mis_power_heuristic(a: f32, b: f32) -> f32 {
     return (r * r) / (1.0 + r * r);
 }
 
-fn clamp_path_contribution(contrib: vec3<f32>, bounce: u32) -> vec3<f32> {
-    let raw_limit = select(params.env_and_clamp.w, params.cam_forward_clamp_dir.w, bounce == 0u);
+fn clamp_path_contribution(contrib: vec3<f32>, path_depth: u32) -> vec3<f32> {
+    // Visible sources (0) and light after a single scatter (1) are direct.
+    // NEE counts its shadow segment so it agrees with a BSDF hit on that light.
+    let raw_limit = select(params.env_and_clamp.w, params.cam_forward_clamp_dir.w, path_depth <= 1u);
     if raw_limit <= 0.0 {
         return contrib;
     }

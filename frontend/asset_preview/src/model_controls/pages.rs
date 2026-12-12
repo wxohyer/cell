@@ -10,6 +10,7 @@ use eui::{
     widgets::{Typography, TypographyEllipsis},
 };
 
+mod camera;
 mod stage;
 
 const GOLD: Color32 = Color32::from_rgb(237, 184, 110);
@@ -275,7 +276,7 @@ impl<'a> Page<'a> {
         body.set_spacing(0.);
         if matches!(
             state.tab,
-            ControlTab::Ray | ControlTab::Material | ControlTab::Animation | ControlTab::Camera
+            ControlTab::Ray | ControlTab::Material | ControlTab::Animation
         ) {
             let mut title = label(state.tab.labels().1, 12., false);
             title.style_mut().padding.x = 12.;
@@ -647,36 +648,6 @@ impl<'a> Page<'a> {
         block(&mut self.body, row, height);
     }
 
-    fn camera(&mut self) {
-        self.group("观察机位", true, |page| {
-            let mut views = HBox::new();
-            views.set_padding(Vec2::ZERO);
-            views.set_spacing(4.);
-            for (i, (name, _, _)) in CAMERA_PRESETS.into_iter().enumerate() {
-                let selected = camera_preset_selected(i, page.data.camera);
-                let b = page.command(name, None, selected, ModelControlAction::CameraPreset(i));
-                flexible(&mut views, b, 28.);
-            }
-            block(&mut page.body, views, 28.);
-        });
-        self.group("镜头", true, |page| {
-            page.camera_parameter("垂直视场角（°）", CameraField::Fov, "0.0");
-        });
-        self.group("轨道", true, |page| {
-            page.camera_parameter("方位角（°）", CameraField::Yaw, "0.0");
-            page.camera_parameter("仰角（°）", CameraField::Pitch, "0.0");
-            page.camera_parameter("观察距离", CameraField::Distance, "0.0000");
-            page.camera_parameter("目标高度", CameraField::Height, "0.0000");
-            let reset = page.command(
-                "恢复默认相机",
-                Some("cell/actions/reset"),
-                false,
-                ModelControlAction::ResetCamera,
-            );
-            block(&mut page.body, reset, 28.);
-        });
-    }
-
     fn group(&mut self, title: &str, expanded: bool, build: impl FnOnce(&mut Self)) {
         let mut content = VBox::new();
         content.set_padding(Vec2::ZERO);
@@ -688,11 +659,6 @@ impl<'a> Page<'a> {
         self.groups
             .add_item(CollapseItem::new(title, title, content).with_expanded(expanded))
             .expect("unique model inspector section");
-    }
-
-    fn camera_parameter(&mut self, title: &str, field: CameraField, format: &str) {
-        let (range, step) = field.range_and_step(self.data.camera_range);
-        self.scalar(title, Scalar::Camera(field), range, step, format, true);
     }
 
     fn animation(&mut self) {

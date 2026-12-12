@@ -19,12 +19,6 @@ use std::collections::BTreeMap;
 
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
 
-fn camera_preset_selected(preset: usize, camera: [f32; 5]) -> bool {
-    CAMERA_PRESETS.get(preset).is_some_and(|&(_, yaw, pitch)| {
-        (f64::from(camera[1]) - yaw).abs() < 0.5 && (f64::from(camera[2]) - pitch).abs() < 0.5
-    })
-}
-
 #[derive(Clone, Copy)]
 enum Scalar {
     Exposure,
@@ -67,6 +61,8 @@ impl Scalar {
 #[derive(Clone, Copy)]
 enum Binding {
     Button(ModelControlAction),
+    CameraHeading,
+    CameraCaption(usize),
     Scalar(Scalar),
     Choice(TraceField),
     TraceProgress,
@@ -116,6 +112,7 @@ impl Binding {
 #[derive(Default)]
 struct Art {
     lights: BTreeMap<usize, ImageSource>,
+    cameras: [Option<ImageSource>; CAMERA_PRESETS.len()],
     stages: [Option<ImageSource>; 3],
 }
 
@@ -187,10 +184,13 @@ impl Art {
                 }
             }
         }
-        for (slot, png) in art.stages.iter_mut().zip([
+        for (slot, png) in art.stages.iter_mut().chain(&mut art.cameras).zip([
             include_bytes!("model_controls/stage/podium.png").as_slice(),
             include_bytes!("model_controls/stage/plane.png").as_slice(),
             include_bytes!("model_controls/stage/sweep.png").as_slice(),
+            include_bytes!("model_controls/camera/front.png").as_slice(),
+            include_bytes!("model_controls/camera/three-quarter.png").as_slice(),
+            include_bytes!("model_controls/camera/right.png").as_slice(),
         ]) {
             if let Ok(image) = image::load_from_memory(png) {
                 *slot = insert(image.into_rgba8());
@@ -362,7 +362,10 @@ impl ModelControlsPanel {
             };
         if rebuild {
             if self.art.lights.is_empty()
-                && matches!(state.tab, ControlTab::Light | ControlTab::Stage)
+                && matches!(
+                    state.tab,
+                    ControlTab::Light | ControlTab::Stage | ControlTab::Camera
+                )
             {
                 self.art = Art::load(scene);
             }
@@ -404,17 +407,10 @@ impl ModelControlsPanel {
                 }
             });
         } else {
+            if state.tab == ControlTab::Camera {
+                self.sync_camera_preset(scene, details.camera);
+            }
             for &(id, binding) in &self.bindings {
-                if let Binding::Button(ModelControlAction::CameraPreset(index)) = binding {
-                    let selected = camera_preset_selected(index, details.camera);
-                    if selected != camera_preset_selected(index, self.details.camera) {
-                        scene.with_widget_mut_preserving_structure(id, |w| {
-                            if let Some(b) = w.as_any_mut().downcast_mut::<eui::Button>() {
-                                pages::set_button_selected(b, selected);
-                            }
-                        });
-                    }
-                }
                 if state.tab == ControlTab::Stage && state.stage_color != self.state.stage_color {
                     self.sync_stage_widget(scene, id, binding, state.stage_color);
                 }
@@ -784,6 +780,22 @@ mod tests {
         };
         let front = control_id(0);
         let diagonal = control_id(1);
+        let heading = panel
+            .bindings
+            .iter()
+            .find_map(|&(id, b)| matches!(b, Binding::CameraHeading).then_some(id))
+            .unwrap();
+        let title = |scene: &UiScene| {
+            scene
+                .with_widget(heading, |w| {
+                    w.as_any()
+                        .downcast_ref::<Label>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
+                })
+                .unwrap()
+        };
         let slider = panel
             .bindings
             .iter()
@@ -801,20 +813,24 @@ mod tests {
                         .unwrap()
                         .style()
                         .normal
-                        .background
+                        .border_color
+                        .unwrap()
                 })
                 .unwrap()
         }
         let on = color(&scene, front);
         let off = color(&scene, diagonal);
         assert_ne!(on, off);
+        assert_eq!(title(&scene), "正面机位");
         data.camera[1] = 45.;
         data.camera[2] = 18.;
         panel.sync_view(&mut scene, doc, state.clone(), data.clone());
         assert_eq!((color(&scene, front), color(&scene, diagonal)), (off, on));
+        assert_eq!(title(&scene), "四分之三机位");
         data.camera[1] = 60.;
         panel.sync_view(&mut scene, doc, state, data);
         assert_eq!((color(&scene, front), color(&scene, diagonal)), (off, off));
+        assert_eq!(title(&scene), "自由机位");
         assert_eq!(
             scene.with_widget(slider, |w| w
                 .as_any()

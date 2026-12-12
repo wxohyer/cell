@@ -24,7 +24,12 @@ impl View {
                 PointerPhase::Cancel | PointerPhase::Leave => {
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
                     self.interaction.gesture = None;
-                    self.interaction.drag = None;
+                    let was_drag = self.interaction.drag.take().is_some();
+                    self.camera.drag_velocity_sample = None;
+                    self.camera.hovered_return_pill = false;
+                    if was_drag && self.pan_overscroll(document).length_squared() > 0.01 {
+                        self.state.borrow_mut().viewport.pan_inertia_active = true;
+                    }
                     self.clear_hover();
                     self.dirty = true;
                     ctx.release_pointer();
@@ -148,8 +153,11 @@ impl View {
         document: &Arc<BlueprintEditor>,
     ) {
         if let Some(previous) = self.interaction.drag {
+            let delta = point - previous;
             self.interaction.drag = Some(point);
-            self.camera.pan += point - previous;
+            let applied = self.apply_rubber_band_pan(delta, document);
+            self.camera.drag_velocity_sample = Some((Instant::now(), applied));
+            self.camera.hovered_return_pill = false;
             self.clear_hover();
             self.dirty = true;
             ctx.request_paint();
@@ -188,6 +196,18 @@ impl View {
             ctx.request_paint();
             ctx.stop_propagation();
         } else if self.inline_editor.field.is_none() {
+            let pill_hovered = self.return_pill_visible(document)
+                && contains(camera_motion::return_to_nodes_pill_rect(self.bounds), point);
+            if self.camera.hovered_return_pill != pill_hovered {
+                self.camera.hovered_return_pill = pill_hovered;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            if pill_hovered {
+                ctx.set_cursor_icon(eui::CursorIcon::Pointer);
+                self.clear_hover();
+                return;
+            }
             let (origin, scale) = self.transform(document);
             self.update_organization_cursor(ctx, document, point, origin, scale);
             if self.update_hover(document, point, origin, scale) {

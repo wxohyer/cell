@@ -15,7 +15,7 @@ impl View {
             return;
         }
         self.interaction.released_fusion = None;
-        self.camera.pan_inertia.cancel();
+        self.camera.cancel_animations();
         if matches!(self.kind, Kind::Canvas) && self.begin_disconnect(ctx, pointer, document) {
             return;
         }
@@ -31,12 +31,23 @@ impl View {
             return;
         }
         match self.kind {
-            Kind::Canvas => self.begin_canvas_selection(
-                ctx,
-                document,
-                point,
-                editor_input::selection_intent(pointer),
-            ),
+            Kind::Canvas => {
+                if self.return_pill_visible(document)
+                    && contains(camera_motion::return_to_nodes_pill_rect(self.bounds), point)
+                {
+                    self.smooth_fit_canvas(document);
+                    ctx.request_focus();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+                self.begin_canvas_selection(
+                    ctx,
+                    document,
+                    point,
+                    editor_input::selection_intent(pointer),
+                )
+            }
             Kind::Hierarchy => {
                 self.inline_editor.last_value_click = None;
                 let y = point.y - self.bounds.min.y - 39. + self.camera.scroll;
@@ -45,6 +56,11 @@ impl View {
                 }
                 let selected = document.nodes.get((y / 28.) as usize).map(|n| n.id);
                 self.apply_pointer_selection(ctx, selected);
+                if let Some(node) = selected {
+                    let mut state = self.state.borrow_mut();
+                    state.viewport.pending_focus_node = Some(node);
+                    state.viewport.pan_inertia_active = true;
+                }
             }
         }
     }

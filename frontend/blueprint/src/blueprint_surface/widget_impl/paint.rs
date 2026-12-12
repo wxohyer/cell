@@ -144,6 +144,129 @@ impl View {
                 Some(stroke(Color32::from_rgb(80, 167, 240), 1.)),
             );
         }
+        self.paint_focus_pulse(r, d, origin, scale);
+        self.paint_overscroll_edge_glow(r, d);
+        self.paint_return_to_nodes_pill(r, d);
+    }
+
+    fn paint_focus_pulse(&self, r: &mut Renderer, d: &BlueprintEditor, origin: Vec2, scale: f32) {
+        let Some((node_id, elapsed)) = self.camera.focus_pulse else {
+            return;
+        };
+        let group_scope = self.state.borrow().org.group_scope;
+        if !crate::organization_view::node_visible(d, group_scope, node_id) {
+            return;
+        }
+        let Some(node) = d.node(node_id) else {
+            return;
+        };
+        let rect = self.node_rect(node, origin, scale);
+        if !rects_overlap(rect, self.bounds) {
+            return;
+        }
+        let t = (elapsed / camera_motion::FOCUS_PULSE_DURATION).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let expand = 4.0 + 14.0 * eased;
+        let alpha = ((1.0 - t).powi(2) * 210.0).round() as u8;
+        if alpha == 0 {
+            return;
+        }
+        let pulse_rect = Rect::from_min_max(
+            rect.min - Vec2::splat(expand),
+            rect.max + Vec2::splat(expand),
+        );
+        r.draw_rounded_rect(
+            pulse_rect,
+            10.0 * scale.clamp(0.6, 1.4),
+            None,
+            Some(stroke(Color32::from_rgba_unmultiplied(110, 185, 255, alpha), 2.0)),
+        );
+    }
+
+    fn paint_overscroll_edge_glow(&self, r: &mut Renderer, d: &BlueprintEditor) {
+        let over = self.pan_overscroll(d);
+        if over.x.abs() <= 1.0 && over.y.abs() <= 1.0 {
+            return;
+        }
+        let draw_band = |r: &mut Renderer, rect: Rect, amount: f32| {
+            let strength = (amount / 180.0).clamp(0.0, 1.0);
+            let alpha = (20.0 + strength * 52.0).round() as u8;
+            r.draw_rect(
+                rect,
+                Some(Color32::from_rgba_unmultiplied(92, 174, 255, alpha)),
+                None,
+            );
+        };
+        if over.x > 1.0 {
+            let w = (8.0 + (over.x / 180.0).min(1.0) * 14.0).min(self.bounds.width() * 0.2);
+            draw_band(
+                r,
+                Rect::from_min_max(
+                    self.bounds.min,
+                    Vec2::new(self.bounds.min.x + w, self.bounds.max.y),
+                ),
+                over.x,
+            );
+        } else if over.x < -1.0 {
+            let w = (8.0 + (-over.x / 180.0).min(1.0) * 14.0).min(self.bounds.width() * 0.2);
+            draw_band(
+                r,
+                Rect::from_min_max(
+                    Vec2::new(self.bounds.max.x - w, self.bounds.min.y),
+                    self.bounds.max,
+                ),
+                -over.x,
+            );
+        }
+        if over.y > 1.0 {
+            let h = (8.0 + (over.y / 180.0).min(1.0) * 14.0).min(self.bounds.height() * 0.2);
+            draw_band(
+                r,
+                Rect::from_min_max(
+                    self.bounds.min,
+                    Vec2::new(self.bounds.max.x, self.bounds.min.y + h),
+                ),
+                over.y,
+            );
+        } else if over.y < -1.0 {
+            let h = (8.0 + (-over.y / 180.0).min(1.0) * 14.0).min(self.bounds.height() * 0.2);
+            draw_band(
+                r,
+                Rect::from_min_max(
+                    Vec2::new(self.bounds.min.x, self.bounds.max.y - h),
+                    self.bounds.max,
+                ),
+                -over.y,
+            );
+        }
+    }
+
+    fn paint_return_to_nodes_pill(&self, r: &mut Renderer, d: &BlueprintEditor) {
+        if !self.return_pill_visible(d) {
+            return;
+        }
+        let pill = camera_motion::return_to_nodes_pill_rect(self.bounds);
+        if pill.width() <= 0.0 || pill.height() <= 0.0 {
+            return;
+        }
+        let bg = if self.camera.hovered_return_pill {
+            Color32::from_rgba_unmultiplied(46, 70, 102, 236)
+        } else {
+            Color32::from_rgba_unmultiplied(28, 34, 44, 224)
+        };
+        let border = if self.camera.hovered_return_pill {
+            Color32::from_rgba_unmultiplied(120, 190, 255, 220)
+        } else {
+            Color32::from_rgba_unmultiplied(90, 130, 178, 165)
+        };
+        r.draw_rounded_rect(pill, pill.height() * 0.5, Some(bg), Some(stroke(border, 1.0)));
+        r.draw_text(
+            pill.min + Vec2::new(22.0, 6.0),
+            "回到节点 (F)",
+            Color32::from_rgb(230, 238, 248),
+            12.0,
+            Some((pill.width() - 28.0).max(0.0)),
+        );
     }
 
     fn paint_graph_base(

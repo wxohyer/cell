@@ -364,6 +364,12 @@ impl CellEditor {
                                 .and_then(|s| s.parse::<ui_editor::UiNodeId>().ok())
                         })
                         .flatten();
+                    let selected_blueprint_node = (kind == HierarchyKind::Blueprint)
+                        .then(|| {
+                            key.as_deref()
+                                .and_then(|s| s.parse::<blueprint_editor::NodeId>().ok())
+                        })
+                        .flatten();
                     let outcome = match kind {
                         HierarchyKind::Scene => key
                             .and_then(|s| s.parse().ok())
@@ -383,6 +389,12 @@ impl CellEditor {
                     if let Some(node) = selected_ui_node {
                         self.focus_ui_node_if_outside_viewport(node);
                     }
+                    if let Some(node) = selected_blueprint_node {
+                        self.blueprint_views.focus_node_if_outside_viewport(
+                            self.declarative.runtime_mut().scene_mut(),
+                            node,
+                        );
+                    }
                 }
                 HierarchyAction::SelectMany { keys, primary, .. } => {
                     let selected_ui_node = (kind == HierarchyKind::Ui)
@@ -394,9 +406,24 @@ impl CellEditor {
                                 .and_then(|key| key.parse::<ui_editor::UiNodeId>().ok())
                         })
                         .flatten();
+                    let selected_blueprint_node = (kind == HierarchyKind::Blueprint)
+                        .then(|| {
+                            primary
+                                .as_deref()
+                                .filter(|key| keys.iter().any(|k| k == key))
+                                .or_else(|| keys.last().map(String::as_str))
+                                .and_then(|key| key.parse::<blueprint_editor::NodeId>().ok())
+                        })
+                        .flatten();
                     self.select_author_keys(kind, keys, primary);
                     if let Some(node) = selected_ui_node {
                         self.focus_ui_node_if_outside_viewport(node);
+                    }
+                    if let Some(node) = selected_blueprint_node {
+                        self.blueprint_views.focus_node_if_outside_viewport(
+                            self.declarative.runtime_mut().scene_mut(),
+                            node,
+                        );
                     }
                 }
                 HierarchyAction::LocateCanvas { key, point, .. } => {
@@ -557,6 +584,15 @@ impl CellEditor {
                         let outcome = self.project_controller.ui_select_node(node);
                         self.apply_project_outcome(outcome);
                         self.focus_ui_node_if_outside_viewport(node);
+                    } else if kind == HierarchyKind::Blueprint
+                        && let Ok(node) = key.parse::<blueprint_editor::NodeId>()
+                    {
+                        let outcome = self.project_controller.blueprint_select_node(Some(node));
+                        self.apply_project_outcome(outcome);
+                        self.blueprint_views.focus_node_if_outside_viewport(
+                            self.declarative.runtime_mut().scene_mut(),
+                            node,
+                        );
                     }
                 }
                 HierarchyAction::TreeDrop {

@@ -74,6 +74,12 @@ impl View {
         let Some(document) = document else {
             return;
         };
+        if matches!(self.kind, Kind::Canvas)
+            && self.inline_editor.field.is_none()
+            && self.route_canvas_camera_shortcut(ctx, event, &document)
+        {
+            return;
+        }
         if editor_input::is_key_event(event) && self.route_shortcut(ctx, event, &document) {
             return;
         }
@@ -148,9 +154,59 @@ impl View {
         self.cancel_pointer_intents(false);
         self.interaction.gesture = None;
         self.interaction.drag = None;
+        self.camera.drag_velocity_sample = None;
+        self.camera.hovered_return_pill = false;
         self.cancel_field();
         ctx.release_pointer();
         ctx.request_paint();
+    }
+
+    fn route_canvas_camera_shortcut(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        event: &UiEvent,
+        document: &BlueprintEditor,
+    ) -> bool {
+        if let Some(shortcut) = editor_input::zoom_shortcut(event) {
+            let center = (self.bounds.min + self.bounds.max) * 0.5;
+            match shortcut {
+                editor_input::ZoomShortcut::FitCanvas => {
+                    self.smooth_fit_canvas(document);
+                }
+                editor_input::ZoomShortcut::ResetZoom => {
+                    let (_, scale) = self.transform(document);
+                    if scale > 0.0 {
+                        self.zoom_by(center, 1.0 / scale, document);
+                        self.dirty = true;
+                    }
+                }
+                editor_input::ZoomShortcut::ZoomIn => {
+                    self.zoom_by(center, 1.15, document);
+                    self.dirty = true;
+                }
+                editor_input::ZoomShortcut::ZoomOut => {
+                    self.zoom_by(center, 1.0 / 1.15, document);
+                    self.dirty = true;
+                }
+            }
+            ctx.request_paint();
+            ctx.stop_propagation();
+            return true;
+        }
+        if editor_input::focus_shortcut(event) {
+            let selected = self.state.borrow().selection.selected_nodes.clone();
+            let handled = if !selected.is_empty() && self.smooth_focus_nodes(document, &selected) {
+                true
+            } else {
+                self.smooth_fit_canvas(document)
+            };
+            if handled {
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return true;
+            }
+        }
+        false
     }
 
     fn route_shortcut(
@@ -243,6 +299,10 @@ impl View {
             s.selection.selection_actions.clear();
             let selected = s.selection.selected;
             s.selection.actions.push(selected);
+            s.viewport.pending_focus_node = selected;
+            if selected.is_some() {
+                s.viewport.pan_inertia_active = true;
+            }
             s.epoch = s.epoch.wrapping_add(1);
         }
         self.camera.scroll = (index as f32 * 28. - (self.bounds.height() - 72.).max(0.)).max(0.);

@@ -96,6 +96,8 @@ use surface_models::{
     library_field_has_override, node_move_kind,
 };
 
+#[path = "blueprint_surface/camera_motion.rs"]
+mod camera_motion;
 #[path = "blueprint_surface/pin_effects_preview.rs"]
 mod pin_effects_preview;
 mod dissolve;
@@ -211,6 +213,7 @@ struct ViewportSurfaceState {
     grid: BlueprintGrid,
     suppress_wheel: bool,
     pan_inertia_active: bool,
+    pending_focus_node: Option<NodeId>,
     disconnect_cursor: Option<Vec2>,
 }
 
@@ -573,11 +576,29 @@ struct ViewCameraState {
     scroll: f32,
     pan: Vec2,
     pan_inertia: math::PanInertia,
+    pan_bounce_velocity: Vec2,
+    pan_target: Option<Vec2>,
     zoom: f32,
+    zoom_target: Option<f32>,
+    zoom_velocity: f32,
+    focus_pulse: Option<(NodeId, f32)>,
+    drag_velocity_sample: Option<(Instant, Vec2)>,
+    hovered_return_pill: bool,
     graph_view_key: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     graph_navigation:
         std::collections::BTreeMap<crate::blueprint_actions::BlueprintGraphViewKey, (Vec2, f32)>,
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
+}
+
+impl ViewCameraState {
+    fn cancel_animations(&mut self) {
+        self.pan_inertia.cancel();
+        self.pan_bounce_velocity = Vec2::ZERO;
+        self.pan_target = None;
+        self.zoom_target = None;
+        self.zoom_velocity = 0.0;
+        self.drag_velocity_sample = None;
+    }
 }
 
 /// 调试执行从一个节点流向下一个节点时，沿连线路径走动 1s 的流光脉冲。

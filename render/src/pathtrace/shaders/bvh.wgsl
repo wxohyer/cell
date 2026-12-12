@@ -157,12 +157,9 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
 
     var tlas_stack: array<u32, 32>;
     var tlas_sp = 0u;
-    tlas_stack[0] = 0u;
-    tlas_sp = 1u;
-
-    while tlas_sp > 0u {
-        tlas_sp -= 1u;
-        let tnode = scene_bvh[tlas_stack[tlas_sp]];
+    var tlas_idx = 0u;
+    loop {
+        let tnode = scene_bvh[tlas_idx];
         if tnode.count > 0u {
             for (var k = 0u; k < tnode.count; k++) {
                 let inst_idx = tnode.left_first + k;
@@ -193,12 +190,10 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
                 }
 
                 var blas_stack: array<u32, 32>;
-                var blas_sp = 1u;
-                blas_stack[0] = blas_root;
-
-                while blas_sp > 0u {
-                    blas_sp -= 1u;
-                    let bnode = scene_bvh[blas_stack[blas_sp]];
+                var blas_sp = 0u;
+                var blas_idx = blas_root;
+                loop {
+                    let bnode = scene_bvh[blas_idx];
                     if bnode.count > 0u {
                         for (var ti = 0u; ti < bnode.count; ti++) {
                             let local_tri_idx = bnode.left_first + ti;
@@ -243,23 +238,21 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
                         let n1 = scene_bvh[c1];
                         let d0 = intersect_aabb(local_orig, local_inv, n0.aabb_min, n0.aabb_max, t_min, best.t);
                         let d1 = intersect_aabb(local_orig, local_inv, n1.aabb_min, n1.aabb_max, t_min, best.t);
-                        if d0 >= 0.0 && d1 >= 0.0 && blas_sp + 2u <= 32u {
-                            if d0 < d1 {
-                                blas_stack[blas_sp] = c1;
-                                blas_stack[blas_sp + 1u] = c0;
-                            } else {
-                                blas_stack[blas_sp] = c0;
-                                blas_stack[blas_sp + 1u] = c1;
+                        // Descend immediately. Only a second, intersected child needs a stack slot.
+                        // Visit the right child first on ties to preserve stochastic alpha order.
+                        if d0 >= 0.0 || d1 >= 0.0 {
+                            let left_first = d1 < 0.0 || (d0 >= 0.0 && d0 < d1);
+                            if d0 >= 0.0 && d1 >= 0.0 {
+                                blas_stack[blas_sp] = select(c0, c1, left_first);
+                                blas_sp += 1u;
                             }
-                            blas_sp += 2u;
-                        } else if d0 >= 0.0 && blas_sp < 32u {
-                            blas_stack[blas_sp] = c0;
-                            blas_sp += 1u;
-                        } else if d1 >= 0.0 && blas_sp < 32u {
-                            blas_stack[blas_sp] = c1;
-                            blas_sp += 1u;
+                            blas_idx = select(c1, c0, left_first);
+                            continue;
                         }
                     }
+                    if blas_sp == 0u { break; }
+                    blas_sp -= 1u;
+                    blas_idx = blas_stack[blas_sp];
                 }
             }
         } else {
@@ -269,23 +262,21 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
             let n1 = scene_bvh[c1];
             let d0 = intersect_aabb(origin, world_inv, n0.aabb_min, n0.aabb_max, t_min, best.t);
             let d1 = intersect_aabb(origin, world_inv, n1.aabb_min, n1.aabb_max, t_min, best.t);
-            if d0 >= 0.0 && d1 >= 0.0 && tlas_sp + 2u <= 32u {
-                if d0 < d1 {
-                    tlas_stack[tlas_sp] = c1;
-                    tlas_stack[tlas_sp + 1u] = c0;
-                } else {
-                    tlas_stack[tlas_sp] = c0;
-                    tlas_stack[tlas_sp + 1u] = c1;
+            // Descend immediately. Only a second, intersected child needs a stack slot.
+            // Visit the right child first on ties to preserve stochastic alpha order.
+            if d0 >= 0.0 || d1 >= 0.0 {
+                let left_first = d1 < 0.0 || (d0 >= 0.0 && d0 < d1);
+                if d0 >= 0.0 && d1 >= 0.0 {
+                    tlas_stack[tlas_sp] = select(c0, c1, left_first);
+                    tlas_sp += 1u;
                 }
-                tlas_sp += 2u;
-            } else if d0 >= 0.0 && tlas_sp < 32u {
-                tlas_stack[tlas_sp] = c0;
-                tlas_sp += 1u;
-            } else if d1 >= 0.0 && tlas_sp < 32u {
-                tlas_stack[tlas_sp] = c1;
-                tlas_sp += 1u;
+                tlas_idx = select(c1, c0, left_first);
+                continue;
             }
         }
+        if tlas_sp == 0u { break; }
+        tlas_sp -= 1u;
+        tlas_idx = tlas_stack[tlas_sp];
     }
 
     if best.hit && !best.is_catcher {

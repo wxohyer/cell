@@ -157,7 +157,7 @@ fn direct_and_forwarded_library_nested_drafts_keep_real_ids_until_one_confirm() 
             assert_eq!(request.operation.as_str(), "behavior.slot_initial_set");
             assert_eq!(request.target, target);
             let candidate = blueprint_editor::behavior::parse_author_value(
-                &request.arguments[&name("behavior.value")],
+                &request.arguments[&name("behavior.value").unwrap()],
             )
             .unwrap();
             definition
@@ -380,7 +380,7 @@ fn actual_forwarded_public_property_constructor_draft_keeps_its_inner_library_co
         assert_eq!(request.target, target);
         assert_eq!(request.operation.as_str(), "behavior.slot_initial_set");
         let candidate = blueprint_editor::behavior::parse_author_value(
-            &request.arguments[&name("behavior.value")],
+            &request.arguments[&name("behavior.value").unwrap()],
         )
         .unwrap();
         let expected = AuthorValue::Array {

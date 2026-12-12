@@ -143,17 +143,44 @@ impl WireSource {
             NodeTemplate::GetLocal | NodeTemplate::SetLocal => return false,
             _ => {}
         }
-        let metadata = state
+        self.matching_pin(template, state).is_some()
+    }
+
+    fn matching_pin(
+        self,
+        template: NodeTemplate,
+        state: &State,
+    ) -> Option<&'static blueprint_editor::PinDefinition> {
+        let definition = state
             .qualified_inspector_metadata()
             .map(|m| m.definition.as_ref());
-        template.pins().iter().any(|pin| {
+        template.pins().iter().find(|pin| {
             let (target, source) = match (self.direction, pin.direction) {
                 (PinDirection::Output, PinDirection::Input) => (pin.data_type, self.ty),
                 (PinDirection::Input, PinDirection::Output) => (self.ty, pin.data_type),
                 _ => return false,
             };
-            wire_feedback::pin_types_compatible(metadata, target, source)
+            wire_feedback::pin_types_compatible(definition, target, source)
         })
+    }
+
+    fn offset(self, template: NodeTemplate, state: &State) -> Option<Vec2> {
+        if matches!(
+            template,
+            NodeTemplate::GetVariable
+                | NodeTemplate::SetVariable
+                | NodeTemplate::GetLocal
+                | NodeTemplate::SetLocal
+        ) {
+            return Some(BlueprintPaint::variable_data_offset(template));
+        }
+        let target = self.matching_pin(template, state)?;
+        // A transient geometry sample only. No ID is allocated or sent to Project.
+        // Dynamic templates can shorten the pin list, so resolve by pin key.
+        let sample = BlueprintNode::new(self.endpoint.0, template, Vec2::ZERO);
+        let slot =
+            (0..sample.pin_count()).find(|&i| sample.pin(i).is_some_and(|p| p.id == target.id))?;
+        BlueprintPaint::pin_offset(&sample, slot)
     }
 }
 
@@ -310,7 +337,7 @@ impl NodeSearch {
                 )
             });
         }
-        let registry = blueprint_editor::BlueprintNodeRegistry::new();
+        let registry = crate::blueprint_palette::search_registry();
         let function_graph = self
             .state
             .borrow()
@@ -344,7 +371,18 @@ impl NodeSearch {
                     (Some(_), Candidate::Template(NodeTemplate::SetVariable)) => {
                         "提升为实例变量 · Set（需连接执行线）".into()
                     }
-                    _ => candidate.caption(&registry),
+                    (Some(wire), Candidate::Template(template)) => {
+                        let mut title = candidate.caption(registry);
+                        if let Some(pin) = wire.matching_pin(*template, &self.state.borrow())
+                            && !pin.label.is_empty()
+                            && pin.data_type != PinType::Flow
+                        {
+                            title.push_str(" · ");
+                            title.push_str(&pin.label);
+                        }
+                        title
+                    }
+                    _ => candidate.caption(registry),
                 };
                 if !allowed {
                     caption.push_str(" · 当前图不可用");
@@ -475,16 +513,16 @@ impl NodeSearch {
                 self.close();
                 return;
             }
-            let width = if wire.direction == PinDirection::Input {
-                template.default_size_array()[0]
-            } else {
-                0.
+            let Some(offset) = wire.offset(template, &s) else {
+                drop(s);
+                self.close();
+                return;
             };
             BlueprintEditKind::CreateConnected {
                 template,
                 node,
                 pin,
-                position: self.point - Vec2::new(width, 48.),
+                position: self.point - offset,
                 initial: None,
             }
         } else {
@@ -747,6 +785,8 @@ impl eui::OverlayWidget for NodeSearch {
         }
         let text = if self.buttons.is_empty() {
             "没有匹配的节点"
+        } else if self.wire.is_some() {
+            "↑↓ 选择　Enter 创建并接线　Esc 取消"
         } else {
             "↑↓ 选择　Enter 添加　Esc 取消"
         };
@@ -919,6 +959,51 @@ mod tests {
         key(&mut scene, eui::UiKey::Enter);
         assert!(views.take_edit_actions().is_empty());
     }
+    #[test]
+    fn operator_shortcuts_and_wire_targets_use_real_pin_offsets() {
+        let (views, _) = fixture();
+        let state = views.state.borrow();
+        let node = &state.author.document.as_ref().unwrap().nodes[0];
+        let wire = WireSource {
+            endpoint: (node.id, node.pin_id(0).unwrap()),
+            direction: PinDirection::Output,
+            ty: PinType::Number,
+        };
+        for (query, expected) in [
+            ("加法", NodeTemplate::Add),
+            ("*", NodeTemplate::Multiply),
+            ("÷", NodeTemplate::Divide),
+            ("−", NodeTemplate::Subtract),
+        ] {
+            let matches: Vec<_> = NodeTemplate::ALL
+                .into_iter()
+                .filter(|t| Candidate::Template(*t).matches(query))
+                .collect();
+            assert_eq!(matches, vec![expected]);
+            assert_eq!(wire.offset(expected, &state), Some(Vec2::new(0., 16.)));
+            let reverse = WireSource {
+                direction: PinDirection::Input,
+                ..wire
+            };
+            assert_eq!(reverse.offset(expected, &state), Some(Vec2::new(120., 30.)));
+        }
+        // Print String accepts number-to-text conversion before its optional duration.
+        assert_eq!(
+            wire.offset(NodeTemplate::PrintString, &state),
+            Some(Vec2::new(0., 72.))
+        );
+        assert_eq!(
+            wire.offset(NodeTemplate::Delay, &state),
+            Some(Vec2::new(0., 72.))
+        );
+        let string = WireSource {
+            direction: PinDirection::Input,
+            ty: PinType::String,
+            ..wire
+        };
+        assert!(string.offset(NodeTemplate::FormatText, &state).is_some());
+    }
+
     #[test]
     fn wire_release_filters_search_and_queues_one_connected_edit() {
         for (query_text, expected) in [

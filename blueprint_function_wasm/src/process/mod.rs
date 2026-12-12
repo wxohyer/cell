@@ -188,6 +188,11 @@ impl Request {
             ));
         }
         let profile = match module.section().profile.as_str() {
+            cell_blueprint_function::node_v2::UNIFIED_NODE_V2_PROFILE
+                if module.object_module().is_some() =>
+            {
+                wire::Profile::Object
+            }
             crate::section::PROFILE => wire::Profile::Scalar,
             crate::section::TYPED_PROFILE => wire::Profile::Typed,
             crate::section::BUFFER_PROFILE => wire::Profile::Buffer,
@@ -251,7 +256,7 @@ impl Request {
         output_slots: usize,
     ) -> Result<Self, ProcessError> {
         let max = match self.header.profile {
-            wire::Profile::Scalar | wire::Profile::HostTask => 0,
+            wire::Profile::Scalar | wire::Profile::HostTask | wire::Profile::Object => 0,
             wire::Profile::Typed => 1024 * 1024,
             wire::Profile::Buffer => 16 * 1024 * 1024,
         };

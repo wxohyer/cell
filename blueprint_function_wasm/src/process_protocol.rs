@@ -71,6 +71,7 @@ pub enum Profile {
     Typed = 2,
     Buffer = 3,
     HostTask = 4,
+    Object = 5,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct JobHeader {
@@ -113,6 +114,7 @@ impl JobHeader {
             2 => Profile::Typed,
             3 => Profile::Buffer,
             4 => Profile::HostTask,
+            5 => Profile::Object,
             _ => return Err(invalid("unknown profile")),
         };
         let module_bytes = u32::from_le_bytes(bytes[5..9].try_into().unwrap());
@@ -128,7 +130,7 @@ impl JobHeader {
         let output_bytes = u32::from_le_bytes(bytes[133..137].try_into().unwrap());
         let output_slots = u32::from_le_bytes(bytes[137..141].try_into().unwrap());
         let max = match profile {
-            Profile::Scalar | Profile::HostTask => 0,
+            Profile::Scalar | Profile::HostTask | Profile::Object => 0,
             Profile::Typed => 1024 * 1024,
             Profile::Buffer => 16 * 1024 * 1024,
         };
@@ -136,8 +138,10 @@ impl JobHeader {
             || output_bytes as usize > max
             || input_slots > 256
             || output_slots > 256
-            || (matches!(profile, Profile::Scalar | Profile::HostTask)
-                && (input_slots != 0 || output_slots != 0))
+            || (matches!(
+                profile,
+                Profile::Scalar | Profile::HostTask | Profile::Object
+            ) && (input_slots != 0 || output_slots != 0))
             || (profile == Profile::Typed
                 && (control_bytes != 0 || input_slots > 1 || output_slots > 1))
         {
@@ -334,6 +338,32 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn object_jobs_allow_only_bounded_inline_frames() {
+        let mut job = JobHeader {
+            profile: Profile::Object,
+            entry: 0,
+            module_bytes: 1024,
+            control_bytes: MAX_CONTROL as u32,
+            module_digest: [1; 32],
+            package_digest: [2; 32],
+            source: [3; 48],
+            input_bytes: 0,
+            input_slots: 0,
+            output_bytes: 0,
+            output_slots: 0,
+        };
+        assert_eq!(JobHeader::decode(&job.encode()).unwrap(), job);
+        job.input_slots = 1;
+        assert!(JobHeader::decode(&job.encode()).is_err());
+        job.input_slots = 0;
+        job.output_bytes = 1;
+        assert!(JobHeader::decode(&job.encode()).is_err());
+        job.output_bytes = 0;
+        job.control_bytes += 1;
+        assert!(JobHeader::decode(&job.encode()).is_err());
+    }
+
     #[test]
     fn length_nonce_and_direction_refuse_before_payload_allocation() {
         for fault in 0..4 {

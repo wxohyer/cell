@@ -13,7 +13,9 @@ pub(in super::super) struct CreateProfile {
     pub(super) wire: u64,
 }
 
-pub(in super::super) fn library_creation_measure_work(text: usize) -> Result<u64, ProjectCommandError> {
+pub(in super::super) fn library_creation_measure_work(
+    text: usize,
+) -> Result<u64, ProjectCommandError> {
     sum(&[
         (size_of::<NodeData>() + 3 * size_of::<crate::node_row_schema_plan::RawJsonShape>()) as u64
             * 32,
@@ -151,20 +153,7 @@ pub(super) fn newborn_rows(
         .record_schemas()
         .fold(row, &mut rows, |_| Ok::<_, ProjectCommandError>(()))
         .map_err(super::node_projection_metrics::row_error)?;
-    let (node_ref, pin_ref, document_width) = property_growth::context(state)?;
-    let pins = environment
-        .pin_schema()
-        .signature_direction_upper(
-            shape.pins,
-            shape.inputs,
-            shape.outputs,
-            shape.id_bytes,
-            sum(&[shape.label_bytes, shape.id_bytes])?,
-            node_ref,
-            pin_ref,
-            document_width,
-        )
-        .map_err(invalid)?;
+    let pins = environment.signature_rows(state, shape, sum)?;
     Ok((row, rows, pins))
 }
 

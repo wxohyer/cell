@@ -1187,20 +1187,7 @@ impl BlueprintWorkingDefinition {
             .pin_definition_schema()
             .raw_shape_upper(shape.pins, shape.id_bytes, shape.label_bytes)
             .map_err(invalid)?;
-        let (n, p, width) = node_budget::symbolic_pin_reference_metrics(&self.state)?;
-        let pins = env
-            .pin_schema()
-            .signature_direction_upper(
-                shape.pins,
-                shape.inputs,
-                shape.outputs,
-                shape.id_bytes,
-                node_budget::sum(&[shape.label_bytes, shape.id_bytes])?,
-                n,
-                p,
-                width,
-            )
-            .map_err(invalid)?;
+        let pins = env.signature_rows(&self.state, shape, node_budget::sum)?;
         let uuids = shape
             .pins
             .checked_mul(64)

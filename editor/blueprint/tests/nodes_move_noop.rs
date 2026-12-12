@@ -1,8 +1,11 @@
 //! Real program move proofs; no Editor cache is used as author authority.
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectDomainDeltaResult, ProjectDomainWorkingState};
 use cell_semantics::{SemanticActionRequest, SemanticChange, SemanticValue};
+use format_environment::prepared_adapter;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -30,7 +33,7 @@ fn graph_mut(doc: &mut BlueprintProgramDocument, graph: GraphId) -> &mut GraphDa
 }
 fn starter() -> (db::AssetId, BlueprintProgramDocument) {
     let a = asset();
-    let bytes = BlueprintProjectAdapter::new().create_document(a).unwrap();
+    let bytes = prepared_adapter().create_document(a).unwrap();
     (a, decode_program(&bytes).unwrap())
 }
 fn node(doc: &BlueprintProgramDocument) -> NodeId {
@@ -79,7 +82,7 @@ fn request(
     }
 }
 fn open(a: db::AssetId, doc: &BlueprintProgramDocument) -> Arc<dyn ProjectDomainWorkingState> {
-    BlueprintProjectAdapter::new()
+    prepared_adapter()
         .open_working_state(a, &encode_program(doc).unwrap())
         .unwrap()
         .unwrap()
@@ -343,7 +346,7 @@ fn grouped_graph_is_outside_the_empty_group_proof() {
 fn descriptor_uses_real_canonical_codec_and_does_not_invent_body_ownership() {
     let _guard = WINDOW.lock().unwrap();
     let (a, doc) = starter();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = prepared_adapter();
     let d = adapter.persistence_descriptor().unwrap();
     assert_eq!(
         (d.canonical_codec, d.canonical_version),
@@ -355,6 +358,11 @@ fn descriptor_uses_real_canonical_codec_and_does_not_invent_body_ownership() {
         d.operations,
         &[
             "blueprint.node_create",
+            "blueprint.input_event_create",
+            "blueprint.key_event_create",
+            "blueprint.key_event_set_input",
+            "blueprint.key_event_set_modifiers",
+            "blueprint.library_call_create",
             "blueprint.node_move",
             "blueprint.nodes_move",
             "blueprint.node_delete",
@@ -362,6 +370,7 @@ fn descriptor_uses_real_canonical_codec_and_does_not_invent_body_ownership() {
             "blueprint.pin_connect",
             "blueprint.pin_disconnect",
             "blueprint.property_set",
+            "blueprint.library_error_mode",
         ]
     );
     assert_eq!(
@@ -640,6 +649,12 @@ mod session {
         calls: Arc<Calls>,
     }
     impl ProjectDomainAdapter for Adapter {
+        fn prepare_environment(
+            &self,
+            budget: &mut dyn ProjectDomainPreparationBudget,
+        ) -> Result<(), ProjectCommandError> {
+            self.inner.prepare_environment(budget)
+        }
         fn domain(&self) -> cell_semantics::SemanticName {
             self.inner.domain()
         }

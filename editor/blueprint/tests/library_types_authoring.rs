@@ -1,7 +1,12 @@
 //! Library values use formal author actions and exact static catalog provenance.
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::{author_commands::*, function_library::*, program_compiler::*, *};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
+use cell_project::{
+    ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainPrepareContext,
+    ProjectEditCursor,
+};
 use cell_semantics::*;
 use std::{collections::BTreeMap, sync::Arc};
 #[cfg(target_arch = "wasm32")]
@@ -69,7 +74,7 @@ fn fresh() -> (db::AssetId, Vec<u8>) {
     let asset = ids.generate();
     (
         asset,
-        BlueprintProjectAdapter::new()
+        format_environment::prepared_adapter()
             .create_document(asset)
             .unwrap(),
     )
@@ -108,7 +113,31 @@ fn apply(
     revision: u64,
     request: SemanticActionRequest,
 ) -> Vec<u8> {
-    let prepared = BlueprintProjectAdapter::new()
+    let adapter = format_environment::prepared_adapter();
+    // New nodes and dynamic pins need the original command's identity and cursor.
+    if matches!(
+        request.operation.as_str(),
+        "blueprint.node_create" | "blueprint.property_set"
+    ) {
+        let mut ids = SequenceIdGenerator::new(319_200_000);
+        let context = ProjectDomainPrepareContext::new(
+            ids.generate(),
+            asset,
+            cell_id::SystemIdGenerator.generate(),
+            ProjectEditCursor {
+                session: ids.generate(),
+                seq: revision,
+            },
+        );
+        let state = adapter.open_working_state(asset, bytes).unwrap().unwrap();
+        let prepared = state
+            .prepare_action_with_context(asset, revision, &request, Some(&context))
+            .unwrap()
+            .unwrap();
+        assert!(!prepared.diff.changes.is_empty());
+        return state.transition(&prepared.delta, false).unwrap().encode();
+    }
+    let prepared = adapter
         .apply_action(asset, bytes, revision, &request)
         .unwrap();
     assert!(!prepared.diff.changes.is_empty());
@@ -422,12 +451,20 @@ fn type_only_slots_and_constructor_use_verified_catalog_and_keep_external_symbol
     );
     let program = compile(asset, &bytes, &[entry.clone()]).unwrap();
     assert!(program.required_library_calls.is_empty());
-    assert_eq!(
-        program.types.len(),
-        1,
-        "unused full-contract declarations do not inflate reachable table"
-    );
+    // A fresh document also declares its own math types. Only Point should
+    // come from the library, even though its frozen contract includes Unused.
+    let PinType::LibraryType { import, type_id } = ty else {
+        panic!("expected a library type");
+    };
     assert_eq!(program.library_type_sources.len(), 1);
+    let source = &program.library_type_sources[&import];
+    let library_types: Vec<_> = program
+        .types
+        .keys()
+        .filter_map(|key| key.source.library().map(|owner| (owner, key.id)))
+        .collect();
+    assert_eq!(library_types, [(source, type_id)]);
+    assert_eq!(program.types.len(), def.types.len() + 1);
     assert!(
         compile(asset, &bytes, &[])
             .unwrap_err()
@@ -448,7 +485,7 @@ fn type_only_slots_and_constructor_use_verified_catalog_and_keep_external_symbol
         blueprint::Value::Struct(_)
     ));
     let destination: db::AssetId = cell_id::SystemIdGenerator.generate();
-    let copied = BlueprintProjectAdapter::new()
+    let copied = format_environment::prepared_adapter()
         .duplicate_document_with_identities(
             asset,
             destination,
@@ -1322,7 +1359,7 @@ fn numeric_library_values_are_normalized_by_formal_variable_local_and_slot_comma
         behavior::author_value_semantic(&author(2.0)),
     );
     assert!(
-        BlueprintProjectAdapter::new()
+        format_environment::prepared_adapter()
             .apply_action(asset, &bytes, 3, &invalid)
             .is_err()
     );

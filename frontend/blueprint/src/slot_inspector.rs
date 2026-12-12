@@ -1,4 +1,5 @@
 //! 类型化 Slot 草稿编辑器；嵌套路径来自已验证元数据，不接受裸 ID。
+use crate::form_projection as projection;
 use blueprint_editor::{
     AuthorValue, BlueprintDefinition, FieldId, ImportId, LibraryImport, LibraryImportId, PinType,
     PublicInterfaceSignature, TypeDeclaration, TypeDeclarationKind, VariantId,
@@ -7,7 +8,7 @@ use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     Button, DeclarativeUi, SelectOption, TextInput, Theme, UiAction, UiActionKind, UiActionValue,
-    UiSelectionKey, WidgetRef,
+    UiSelectionKey, WidgetId, WidgetRef,
 };
 use std::collections::BTreeMap;
 thread_local! {static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","slot-inspector",1,include_str!("../ui/slot-inspector.eui.xml"),"").expect("slot template");}
@@ -192,9 +193,52 @@ pub struct SlotRequest {
     pub operation: SemanticName,
     pub arguments: BTreeMap<SemanticName, SemanticValue>,
 }
+// Bind each template generation once. Delayed actions must match the current controls.
+struct SlotControls {
+    heading: WidgetId,
+    entry: WidgetId,
+    path: WidgetId,
+    choice: WidgetId,
+    value: WidgetId,
+    apply: WidgetId,
+    reset: WidgetId,
+    cancel: WidgetId,
+    add: WidgetId,
+    remove: WidgetId,
+    status: WidgetId,
+}
+
+impl SlotControls {
+    fn instantiate(theme: &Theme) -> Result<(TemplateInstance, Self), String> {
+        let template = FORM
+            .with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))
+            .map_err(|e| e.to_string())?;
+        let id = |key: &str| {
+            template
+                .id(key)
+                .ok_or_else(|| format!("实例参数模板缺少控件 {key}"))
+        };
+        let controls = Self {
+            heading: id("slot-heading")?,
+            entry: id("slot-entry")?,
+            path: id("slot-path")?,
+            choice: id("slot-choice")?,
+            value: id("slot-value")?,
+            apply: id("slot-apply")?,
+            reset: id("slot-reset")?,
+            cancel: id("slot-cancel")?,
+            add: id("slot-add")?,
+            remove: id("slot-remove")?,
+            status: id("slot-status")?,
+        };
+        Ok((template, controls))
+    }
+}
+
 /// 有界嵌套值保留式表单，持有本地候选、路径和校验反馈，确认前不写作者。
 pub struct SlotInspector {
     template: TemplateInstance,
+    controls: SlotControls,
     entries: Vec<SlotEntry>,
     selected: usize,
     draft: Option<AuthorValue>,
@@ -210,8 +254,8 @@ pub struct SlotInspector {
     original_values: Vec<Option<AuthorValue>>,
     declaration_mode: bool,
 }
-fn name(s: &str) -> SemanticName {
-    s.parse().unwrap()
+fn name(s: &str) -> Result<SemanticName, String> {
+    s.parse().map_err(|_| format!("无效的实例参数语义名 {s}"))
 }
 #[derive(Clone, Copy)]
 enum TypeContext {
@@ -402,6 +446,26 @@ fn scalar_text(value: &AuthorValue) -> Option<String> {
         _ => return None,
     })
 }
+fn components<T: std::str::FromStr + Copy + Default, const N: usize>(
+    text: &str,
+    finite: fn(T) -> bool,
+    error: &str,
+) -> Result<[T; N], String> {
+    let mut parts = text.split(',');
+    let mut result = [T::default(); N];
+    for component in &mut result {
+        *component = parts
+            .next()
+            .and_then(|part| part.trim().parse().ok())
+            .filter(|value| finite(*value))
+            .ok_or(error)?;
+    }
+    if parts.next().is_some() {
+        return Err(error.into());
+    }
+    Ok(result)
+}
+
 fn parse_scalar(old: &AuthorValue, text: &str) -> Result<AuthorValue, String> {
     Ok(match old {
         AuthorValue::Boolean(_) => {
@@ -419,24 +483,10 @@ fn parse_scalar(old: &AuthorValue, text: &str) -> Result<AuthorValue, String> {
         AuthorValue::Text(_) => AuthorValue::Text(text.into()),
         AuthorValue::Name(_) => AuthorValue::Name(text.into()),
         AuthorValue::Color(_) => {
-            let v = text
-                .split(',')
-                .map(|s| s.trim().parse::<f32>().map_err(|_| "颜色需要四个有限数值"))
-                .collect::<Result<Vec<_>, _>>()?;
-            if v.len() != 4 || v.iter().any(|v| !v.is_finite()) {
-                return Err("颜色需要四个有限数值".into());
-            }
-            AuthorValue::Color(v.try_into().unwrap())
+            AuthorValue::Color(components(text, f32::is_finite, "颜色需要四个有限数值")?)
         }
         AuthorValue::Vector(_) => {
-            let v = text
-                .split(',')
-                .map(|s| s.trim().parse::<f64>().map_err(|_| "向量需要三个有限数值"))
-                .collect::<Result<Vec<_>, _>>()?;
-            if v.len() != 3 || v.iter().any(|v| !v.is_finite()) {
-                return Err("向量需要三个有限数值".into());
-            }
-            AuthorValue::Vector(v.try_into().unwrap())
+            AuthorValue::Vector(components(text, f64::is_finite, "向量需要三个有限数值")?)
         }
         _ => return Err("请使用受约束的类型或对象选择".into()),
     })
@@ -446,9 +496,7 @@ impl SlotInspector {
         if entries.len() > 1024 {
             return Err("参数数量超出 1024 项预算".into());
         }
-        let mut template = FORM
-            .with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))
-            .map_err(|e| e.to_string())?;
+        let (mut template, controls) = SlotControls::instantiate(theme)?;
         let root = template.take_root();
         let baseline_choices = vec![None; entries.len()];
         let original_values = entries
@@ -460,6 +508,7 @@ impl SlotInspector {
             .collect();
         let mut value = Self {
             template,
+            controls,
             entries,
             selected: 0,
             draft: None,
@@ -486,10 +535,9 @@ impl SlotInspector {
         Some(self.rebuild_view(theme))
     }
     pub fn rebuild_view(&mut self, theme: &Theme) -> WidgetRef {
+        (self.template, self.controls) =
+            SlotControls::instantiate(theme).expect("validated slot template");
         self.rebuild = false;
-        self.template = FORM
-            .with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))
-            .expect("validated slot template");
         self.template.take_root()
     }
     pub fn needs_rebuild(&self) -> bool {
@@ -540,11 +588,9 @@ impl SlotInspector {
     }
     /// 仅结束本地输入法/编辑资格；外层 Host 仍可能持有已提交或未知请求的精确来源与模型。
     pub fn retire_input_composition(&mut self, ui: &mut DeclarativeUi) {
-        if let Some(id) = self.template.id("slot-value") {
-            ui.runtime_mut()
-                .scene_mut()
-                .retire_widget_edit_session(id, true);
-        }
+        ui.runtime_mut()
+            .scene_mut()
+            .retire_widget_edit_session(self.controls.value, true);
     }
     fn select(&mut self, index: usize) -> Result<(), String> {
         // Resolve the entire candidate before retiring the previous input session.
@@ -667,7 +713,7 @@ impl SlotInspector {
         }
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
-        use crate::form_projection as projection;
+        let ids = &self.controls;
         let choices = self.choices();
         let selected = self.choice.or_else(|| {
             if let Some(AuthorValue::Enum { variant, .. }) = self.current() {
@@ -680,27 +726,23 @@ impl SlotInspector {
         });
         let scene = ui.runtime_mut().scene_mut();
         if self.declaration_mode {
-            projection::label(
-                scene,
-                self.template.id("slot-heading").unwrap(),
-                "声明默认值",
-            );
-            for (key, label) in [
-                ("slot-apply", "暂存默认值"),
-                ("slot-reset", "恢复声明值"),
-                ("slot-cancel", "取消默认值修改"),
+            projection::label(scene, ids.heading, "声明默认值");
+            for (id, label) in [
+                (ids.apply, "暂存默认值"),
+                (ids.reset, "恢复声明值"),
+                (ids.cancel, "取消默认值修改"),
             ] {
                 projection::update::<Button>(
                     scene,
-                    self.template.id(key).unwrap(),
+                    id,
                     |w| w.label() != label,
                     |w| w.set_label(label),
                 );
             }
         }
-        for (key, options, index) in [
+        for (id, options, index) in [
             (
-                "slot-entry",
+                ids.entry,
                 self.entries
                     .iter()
                     .map(|e| e.label.clone())
@@ -708,12 +750,12 @@ impl SlotInspector {
                 (!self.entries.is_empty()).then_some(self.selected),
             ),
             (
-                "slot-path",
+                ids.path,
                 self.paths.iter().map(|p| p.label.clone()).collect(),
                 (!self.paths.is_empty()).then_some(self.path),
             ),
             (
-                "slot-choice",
+                ids.choice,
                 choices.iter().map(|(s, _)| s.clone()).collect(),
                 selected,
             ),
@@ -724,45 +766,26 @@ impl SlotInspector {
                 .map(|(i, s)| SelectOption::new(i.to_string(), s))
                 .collect();
             let enabled =
-                enabled && !options.is_empty() && !(self.declaration_mode && key == "slot-entry");
-            projection::select(
-                scene,
-                self.template.id(key).unwrap(),
-                options,
-                index,
-                enabled,
-            );
+                enabled && !options.is_empty() && !(self.declaration_mode && id == ids.entry);
+            projection::select(scene, id, options, index, enabled);
         }
         projection::input(
             scene,
-            self.template.id("slot-value").unwrap(),
+            ids.value,
             &self.input,
             !enabled || self.current().and_then(scalar_text).is_none(),
         );
-        for key in [
-            "slot-apply",
-            "slot-reset",
-            "slot-cancel",
-            "slot-add",
-            "slot-remove",
+        let array = enabled && matches!(self.current(), Some(AuthorValue::Array { .. }));
+        for (id, allowed) in [
+            (ids.apply, enabled && self.error.is_none()),
+            (ids.reset, enabled && self.draft.is_some()),
+            (ids.cancel, true),
+            (ids.add, array),
+            (ids.remove, array),
         ] {
-            let enabled = (enabled || key == "slot-cancel")
-                && !self.entries.is_empty()
-                && match key {
-                    "slot-add" | "slot-remove" => {
-                        matches!(self.current(), Some(AuthorValue::Array { .. }))
-                    }
-                    "slot-reset" => self.draft.is_some(),
-                    "slot-apply" => self.error.is_none(),
-                    _ => true,
-                };
-            projection::button(scene, self.template.id(key).unwrap(), enabled);
+            projection::button(scene, id, !self.entries.is_empty() && allowed);
         }
-        projection::label(
-            scene,
-            self.template.id("slot-status").unwrap(),
-            self.error.as_deref().unwrap_or(status),
-        );
+        projection::label(scene, ids.status, self.error.as_deref().unwrap_or(status));
     }
     fn edit_array(&mut self, add: bool) -> Result<(), String> {
         let Some(SlotEditorKind::Value { types, .. }) =
@@ -837,11 +860,8 @@ impl SlotInspector {
 
     pub fn is_navigation(&self, action: &UiAction) -> bool {
         action.kind == UiActionKind::SelectionChanged
-            && ["slot-entry", "slot-path"]
-                .iter()
-                .any(|id| self.template.id(id) == Some(action.source))
-            || action.kind == UiActionKind::Activated
-                && self.template.id("slot-cancel") == Some(action.source)
+            && [self.controls.entry, self.controls.path].contains(&action.source)
+            || action.kind == UiActionKind::Activated && action.source == self.controls.cancel
     }
     pub fn action(&mut self, action: &UiAction) -> Result<Option<Option<SlotRequest>>, String> {
         let selected = match &action.value {
@@ -852,7 +872,7 @@ impl SlotInspector {
             _ => None,
         };
         if let Some(index) = selected {
-            if Some(action.source) == self.template.id("slot-entry") {
+            if action.source == self.controls.entry {
                 if self.declaration_mode {
                     return Ok(None);
                 }
@@ -862,7 +882,7 @@ impl SlotInspector {
                 self.select(index)?;
                 return Ok(Some(None));
             }
-            if Some(action.source) == self.template.id("slot-path") {
+            if action.source == self.controls.path {
                 if index >= self.paths.len() {
                     return Err("值路径已退休".into());
                 }
@@ -871,7 +891,7 @@ impl SlotInspector {
                 self.refresh_input();
                 return Ok(Some(None));
             }
-            if Some(action.source) == self.template.id("slot-choice") {
+            if action.source == self.controls.choice {
                 let choices = self.choices();
                 let (_, choice) = choices.get(index).ok_or("参数选项已退休")?;
                 if let Some(AuthorValue::Enum { ty, .. }) = self.current() {
@@ -900,7 +920,7 @@ impl SlotInspector {
                 return Ok(Some(None));
             }
         }
-        if Some(action.source) == self.template.id("slot-value")
+        if action.source == self.controls.value
             && action.kind == UiActionKind::ValueChanged
             && let UiActionValue::Text(text) = &action.value
         {
@@ -932,22 +952,20 @@ impl SlotInspector {
         if action.kind != UiActionKind::Activated {
             return Ok(None);
         }
-        if Some(action.source) == self.template.id("slot-cancel") {
+        if action.source == self.controls.cancel {
             self.select(self.selected)?;
             return Ok(Some(None));
         }
-        let add = Some(action.source) == self.template.id("slot-add");
-        if add || Some(action.source) == self.template.id("slot-remove") {
+        let add = action.source == self.controls.add;
+        if add || action.source == self.controls.remove {
             self.edit_array(add)?;
             return Ok(Some(None));
         }
-        if Some(action.source) == self.template.id("slot-apply")
-            || Some(action.source) == self.template.id("slot-reset")
-        {
+        if action.source == self.controls.apply || action.source == self.controls.reset {
             if let Some(error) = &self.error {
                 return Err(error.clone());
             }
-            let reset = Some(action.source) == self.template.id("slot-reset");
+            let reset = action.source == self.controls.reset;
             if reset && self.staging {
                 let original = self
                     .original_values
@@ -972,7 +990,7 @@ impl SlotInspector {
                         (
                             "behavior.slot_initial_set",
                             [(
-                                name("behavior.value"),
+                                name("behavior.value")?,
                                 blueprint_editor::behavior::author_value_semantic(
                                     self.draft.as_ref().ok_or("实例值已退休")?,
                                 ),
@@ -991,19 +1009,19 @@ impl SlotInspector {
                     if matches!(entry.editor, SlotEditorKind::Resource(_)) {
                         (
                             "behavior.resource_bind",
-                            [(name("behavior.resource"), value)].into(),
+                            [(name("behavior.resource")?, value)].into(),
                         )
                     } else {
                         (
                             "behavior.local_bind",
-                            [(name("behavior.target"), value)].into(),
+                            [(name("behavior.target")?, value)].into(),
                         )
                     }
                 }
             };
             return Ok(Some(Some(SlotRequest {
                 target: entry.target.clone(),
-                operation: name(operation),
+                operation: name(operation)?,
                 arguments,
             })));
         }
@@ -1013,13 +1031,10 @@ impl SlotInspector {
 
 impl SlotInspector {
     pub fn has_composition(&self, scene: &eui::UiScene) -> bool {
-        scene
-            .with_widget(self.template.id("slot-value").unwrap(), |w| {
-                w.as_any()
-                    .downcast_ref::<TextInput>()
-                    .is_some_and(|input| !input.preedit().is_empty())
-            })
-            .unwrap_or(false)
+        projection::read(scene, self.controls.value, |input: &TextInput| {
+            !input.preedit().is_empty()
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -1031,6 +1046,26 @@ mod library_type_tests;
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn scalar_components_require_exact_width_and_finite_values() {
+        let vector = AuthorValue::Vector([0.; 3]);
+        let color = AuthorValue::Color([0.; 4]);
+        assert_eq!(
+            parse_scalar(&vector, " 1, -2, 3.5 ").unwrap(),
+            AuthorValue::Vector([1., -2., 3.5])
+        );
+        assert_eq!(
+            parse_scalar(&color, "0,0.5,1,1").unwrap(),
+            AuthorValue::Color([0., 0.5, 1., 1.])
+        );
+        for invalid in ["1,2", "1,2,3,", "NaN,2,3", "1,,3", "1,2,3,4"] {
+            assert!(parse_scalar(&vector, invalid).is_err());
+        }
+        for invalid in ["1,2,3", "1,2,3,4,5", "1,2,3,1e50", "1,2,3,-inf"] {
+            assert!(parse_scalar(&color, invalid).is_err());
+        }
+    }
+
     fn selection(id: eui::WidgetId, index: usize) -> UiAction {
         UiAction::new(id, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
             index,
@@ -1290,7 +1325,7 @@ mod tests {
         assert_eq!(request.target, target);
         assert_eq!(request.operation.as_str(), "behavior.slot_initial_set");
         let value = blueprint_editor::behavior::parse_author_value(
-            &request.arguments[&name("behavior.value")],
+            &request.arguments[&name("behavior.value").unwrap()],
         )
         .unwrap();
         assert_eq!(

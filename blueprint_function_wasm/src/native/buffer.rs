@@ -49,6 +49,7 @@ pub struct NativeBufferOutput {
     pub module_digest: String,
     outputs: CompletedOutputs,
     control: Vec<u8>,
+    #[cfg(all(unix, feature = "native-process-profiles"))]
     status: i32,
     pub timings: NativeTimings,
     pub stats: NativeBufferStats,
@@ -57,6 +58,7 @@ pub struct NativeBufferOutput {
     _output_budget: TransportBudget,
 }
 impl NativeBufferOutput {
+    #[cfg(all(unix, feature = "native-process-profiles"))]
     pub(crate) fn candidate_status(&self) -> i32 {
         self.status
     }
@@ -148,6 +150,7 @@ impl NativeBackend {
     ) -> Result<NativeBufferTask, NativeError> {
         self.submit_buffer_mode(verified, entry, host, execution_lease, output_lease, false)
     }
+    #[cfg(all(unix, feature = "native-process-profiles"))]
     pub(crate) fn submit_child_buffer_candidate(
         &self,
         verified: Arc<ValidatedModule>,
@@ -670,6 +673,7 @@ fn execute_buffer(
         module_digest: job.verified.digest().into(),
         outputs,
         control: state.control,
+        #[cfg(all(unix, feature = "native-process-profiles"))]
         status,
         timings: NativeTimings {
             queue,

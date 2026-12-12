@@ -526,7 +526,7 @@ impl Working {
             &self.base.registry,
         )
         .author_node_family_snapshot(self.schema_source(), &image.node)
-        .expect("created author node family");
+        .ok_or_else(|| invalid("inserted node family absent"))?;
         let empty = cell_semantics::SemanticSnapshot::new(snapshot.domain.clone(), revision);
         let mut forward = cell_semantics::diff_complete_snapshots(&empty, &snapshot)
             .map_err(|e| invalid(e.to_string()))?;
@@ -712,7 +712,7 @@ impl Working {
                 .presentations
                 .get(&graph)
                 .copied()
-                .expect("cold presentation count")
+                .ok_or_else(|| invalid("insert presentation count absent"))?
                 .checked_sub(usize::from(reverse))
                 .ok_or_else(|| invalid("inverse presentation count differs"))?;
             let body =

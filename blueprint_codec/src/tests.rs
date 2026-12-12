@@ -820,16 +820,22 @@ fn timeline_curve_survives_runtime_package_roundtrip() {
     let mut program = fixture();
     let graph = Arc::make_mut(program.graphs.values_mut().next().unwrap());
     let timeline = def::TimelineDefinition::parse(
-        "v2;2;0,0,1,0|F:track_0:Alpha:0,1,L;1,3,L;2,5,L|E:track_1:OnHalf:1",
+        "fcurve;2;0,0,1,0|F:track_0:Alpha:\
+         0,1,L,A,-0.3,1,C,0.3,1,C;1,3,L,A,0.7,3,C,1.3,3,C;2,5,L,A,1.7,5,C,2.3,5,C\
+         |E:track_1:OnHalf:1",
     )
     .unwrap();
-    graph.add_node(Node::new("timeline", NodeKind::Timeline(Arc::new(timeline.clone()))));
+    graph.add_node(Node::new(
+        "timeline",
+        NodeKind::Timeline(Arc::new(timeline.clone())),
+    ));
     let decoded = roundtrip(&program);
     let graph = decoded.graphs.values().next().unwrap();
     let NodeKind::Timeline(restored) = &graph.nodes["timeline"].kind else {
         panic!("Timeline package kind lost");
     };
     assert_eq!(restored.as_ref(), &timeline);
+    assert_eq!(restored.tracks[0].sample_float(0.5), Some(2.0));
     assert!(restored.has_event_track("track_1"));
 }
 

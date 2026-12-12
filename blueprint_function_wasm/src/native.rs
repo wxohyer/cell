@@ -110,10 +110,12 @@ pub struct NativeOutput {
     /// Exact validated guest bytes, useful for a same-byte Native/Web probe.
     pub wire: Vec<u8>,
     pub timings: NativeTimings,
+    #[cfg(all(unix, feature = "native-process-profiles"))]
     status: i32,
     _call_lease: Option<CallerLease>,
     _staging: StagingPermit,
 }
+#[cfg(all(unix, feature = "native-process-profiles"))]
 impl NativeOutput {
     pub(crate) fn candidate_status(&self) -> i32 {
         self.status
@@ -308,10 +310,12 @@ pub struct NativeTypedTask {
 }
 /// Crate-private child transport candidate. Unlike the public legacy API it
 /// preserves a fully validated Business response's original bytes and status.
+#[cfg(all(unix, feature = "native-process-profiles"))]
 pub(crate) struct NativeCandidateTask {
     inner: NativeTask,
     retired: Arc<CompletionNotification>,
 }
+#[cfg(all(unix, feature = "native-process-profiles"))]
 impl NativeCandidateTask {
     pub(crate) fn try_recv(&self) -> Option<Result<NativeOutput, NativeError>> {
         self.retired
@@ -687,6 +691,7 @@ impl NativeBackend {
             retired,
         })
     }
+    #[cfg(all(unix, feature = "native-process-profiles"))]
     pub(crate) fn submit_child_candidate(
         &self,
         verified: Arc<ValidatedModule>,
@@ -1417,6 +1422,7 @@ fn execute(
             cache_hit: prepared.info.cache_hit,
             fuel_consumed,
         },
+        #[cfg(all(unix, feature = "native-process-profiles"))]
         status,
         _call_lease: job.call_lease.take(),
         _staging: permit,

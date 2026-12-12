@@ -9,13 +9,14 @@ use std::{
     fmt,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
     time::Duration,
 };
 #[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
 use wasm_bindgen::prelude::wasm_bindgen;
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
 pub(crate) const MAX_FUEL: u64 = 64_000_000;
 pub(crate) const MAX_WALL: Duration = Duration::from_secs(2);
 
@@ -69,15 +70,6 @@ pub(crate) fn error(kind: FailureKind, message: impl AsRef<str>) -> SyncError {
         message: message.as_ref().chars().take(1024).collect(),
     }
 }
-pub(crate) fn business_error(index: u32) -> SyncError {
-    let mut failure = error(
-        FailureKind::Business,
-        "declared synchronous business signal",
-    );
-    failure.business_index = Some(index);
-    failure
-}
-
 /// Data supplied by the application's current authority adapter, never by a guest.
 /// The binding includes package/original module/contract/entry/policy/derived bytes.
 /// These opaque owner/source bytes do not mint a Run, grant, ticket, or TypeSource.
@@ -180,10 +172,6 @@ impl CallAdmission {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn deadline_ms(&self, wall: Duration) -> Result<f64, SyncError> {
-        web_deadline_from_admission(self.at_ms, wall)
-    }
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn web_window(&self, wall: Duration) -> Result<WebCallWindow, SyncError> {
         WebCallWindow::new(self.at_ms, wall)
     }
@@ -220,7 +208,11 @@ pub(crate) fn web_clock_ms() -> f64 {
 #[derive(Clone, Default)]
 pub struct Cancellation {
     state: Arc<AtomicU8>,
-    claimed: Arc<AtomicBool>,
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-backend"),
+        all(target_arch = "wasm32", feature = "web-backend")
+    ))]
+    claimed: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Cancellation {
     pub fn cancel(&self) {
@@ -230,30 +222,6 @@ impl Cancellation {
     }
     pub fn is_cancelled(&self) -> bool {
         self.state.load(Ordering::Acquire) == 1
-    }
-    pub(crate) fn is_active(&self) -> bool {
-        self.state.load(Ordering::Acquire) == 0
-    }
-    pub(crate) fn accept(&self) -> bool {
-        self.state
-            .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-    /// Exactly one invocation may ever bind this token, including failed/unwound calls.
-    pub(crate) fn claim(&self) -> Option<CancellationClaim> {
-        self.claimed
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| CancellationClaim(self.clone()))
-    }
-}
-pub(crate) struct CancellationClaim(Cancellation);
-impl Drop for CancellationClaim {
-    fn drop(&mut self) {
-        let _ = self
-            .0
-            .state
-            .compare_exchange(0, 3, Ordering::AcqRel, Ordering::Acquire);
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -304,14 +272,66 @@ impl Ledger {
     pub fn output_remaining_bytes(&self) -> u32 {
         self.output_remaining
     }
-    pub(crate) fn annotate(&self, mut failure: SyncError, used: u32) -> SyncError {
-        failure.gas_used = used;
-        failure.gas_remaining = self.gas_remaining;
-        failure.initialization_remaining = self.initialization_remaining;
-        failure.output_remaining_bytes = self.output_remaining;
+}
+
+// Static package validation has no executor and never claims a cancellation token.
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "native-backend"),
+    all(target_arch = "wasm32", feature = "web-backend")
+))]
+mod backend {
+    use super::*;
+    pub(crate) fn business_error(index: u32) -> SyncError {
+        let mut failure = error(
+            FailureKind::Business,
+            "declared synchronous business signal",
+        );
+        failure.business_index = Some(index);
         failure
     }
+
+    impl Cancellation {
+        pub(crate) fn is_active(&self) -> bool {
+            self.state.load(Ordering::Acquire) == 0
+        }
+        pub(crate) fn accept(&self) -> bool {
+            self.state
+                .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        }
+        /// Exactly one invocation may ever bind this token, including failed/unwound calls.
+        pub(crate) fn claim(&self) -> Option<CancellationClaim> {
+            self.claimed
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .ok()
+                .map(|_| CancellationClaim(self.clone()))
+        }
+    }
+    pub(crate) struct CancellationClaim(Cancellation);
+    impl Drop for CancellationClaim {
+        fn drop(&mut self) {
+            let _ = self
+                .0
+                .state
+                .compare_exchange(0, 3, Ordering::AcqRel, Ordering::Acquire);
+        }
+    }
+    impl Ledger {
+        pub(crate) fn annotate(&self, mut failure: SyncError, used: u32) -> SyncError {
+            failure.gas_used = used;
+            failure.gas_remaining = self.gas_remaining;
+            failure.initialization_remaining = self.initialization_remaining;
+            failure.output_remaining_bytes = self.output_remaining;
+            failure
+        }
+    }
 }
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "native-backend"),
+    all(target_arch = "wasm32", feature = "web-backend")
+))]
+pub(crate) use backend::business_error;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Statistics {
     pub instances_created: u64,

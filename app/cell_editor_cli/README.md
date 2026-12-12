@@ -21,7 +21,7 @@ cargo run --locked -p cell_editor_cli -- --help
 
 ## 原生文档分区工程
 
-本地创建、打开及下列读写命令默认使用 `cell-document-project` v3。`--document-project` 可显式选择这一命令路径，并不选择旧版本。正常打开拒绝 v2；v2 转换能力见[离线转换边界](#离线升级-v2-工程)。
+本地创建、打开及下列读写命令默认使用 `cell-document-project` v3。`--document-project` 可显式选择这一命令路径，并不选择旧版本。文档入口只接受[当前工程格式](../../project/README.md#当前工程格式与兼容边界)。
 
 ```bash
 cell_editor_cli --project /absolute/Empty.cell --name Empty --json project create
@@ -1028,11 +1028,6 @@ RecoveryRequired/Unknown 仍保留原未知状态与退出码 7。
 ## 验证与后续边界
 
 [CLI 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-progress.md)与[Agent 实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-cli-agent-progress.md)索引各阶段的候选、回归和实际运行范围；命令示例或源码不代替实测。`.cellapp` 的检查与运行见 [Cell](../cell/README.md)，配方 GPU、预算和输出合同见[无窗口配方命令](../cell_editor/docs/render-recipe-cli.md)。
-
-## 离线升级 v2 工程
-
-当前分支没有 `upgrade_v2_project` Cargo example，也没有对应 CLI 子命令。正常打开、GUI 和 Web 导入拒绝 v2。
-Native Provider 仍保留 [显式离线转换 API](../../project/src/store/desktop.rs)，由调用方负责选择未存在的独立目标，并保留源工程。
 
 ## 长会话回执边界
 

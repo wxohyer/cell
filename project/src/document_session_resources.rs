@@ -1,4 +1,4 @@
-//! Resolved v2 imports and exact immutable reads over the ordinary directory and segment graph.
+//! Resolved imports and exact immutable reads over the ordinary directory and segment graph.
 use super::*;
 use crate::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectResourceBlob,
@@ -420,7 +420,7 @@ impl<S: AsyncStorage> Session<S> {
             };
             (chunks, Some(reference))
         } else {
-            // The original v2 initialization stored nonpaged content in a
+            // Initialization stores nonpaged content in a
             // single role-0 group with zero bounds, or an empty index.
             let chunks = match groups.as_slice() {
                 [] => &[][..],

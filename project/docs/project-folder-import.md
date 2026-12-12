@@ -2,8 +2,7 @@
 
 在 Web 编辑器选择“文件 → 导入项目… → 选择项目目录…”，提交一个稳定、完整的
 `cell-document-project` v3 `.cell` 目录。选择的目录须包含 `project.json`、隐藏的
-`.cell/HEAD.json` 和所引用的不可变数据段。v2 不可直接导入；先按[离线升级说明](../README.md#当前工程格式与兼容边界)
-由桌面工具生成独立 v3 目录。导入流程不在浏览器升级旧项目。
+`.cell/HEAD.json` 和所引用的不可变数据段。导入只接受[当前文档工程格式](../README.md#当前工程格式与兼容边界)。
 
 导入由 `ProjectLifecycleCommands` 委托 Web `ProjectStoreProvider`，保留项目 ID、资产 ID
 和修订。共享文档会话校验 v3 Bootstrap、HEAD、检查点、已提交日志尾、命令结果索引和

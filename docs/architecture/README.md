@@ -25,7 +25,7 @@
 
 ## 查历史而不是查现行接口
 
-- [旧受管状态](project-state-format.md)、[旧 Reference](project-reference-state-format.md)、[Packed 封存对照](packed-project-format-design.md)保留各代布局与设计取舍。正式打开不尝试这些旧布局；文档工程 v2 → v3 的 Native 离线转换 API 是独立边界，本分支不含 CLI 示例。
+- [旧受管状态](project-state-format.md)、[旧 Reference](project-reference-state-format.md)、[Packed 封存对照](packed-project-format-design.md)保留各代布局与设计取舍。正式文档工程只读写当前布局，不提供旧数据转换。
 - [大文档 P0–P6 设计](large-document-authoring-and-storage-design.md)、[600～700 节点设计](blueprint-storage-700-design.md)与[早期内存优先方案](editor-memory-first-authoring-proposal-2026-09-23.md)保留原授权、机制和证据。其阶段号、预算、旧 wire 与验收数字不构成当前能力表。
 
 返回[文档中心](../README.md)。

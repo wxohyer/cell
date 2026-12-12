@@ -30,7 +30,7 @@ async fn portable_workspace() -> (ProjectId, AssetId, AssetRevisionId, ProjectIm
     manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
     manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
     let mut policies = PolicySet::new();
-    // The source uses the owner identity in existing Desktop v2 workspaces.
+    // The source uses the desktop workspace owner identity.
     let principal = crate::host::local_principal(project, "desktop");
     crate::host::bootstrap_local_policy(project, &mut policies, &principal, "desktop").unwrap();
     let publisher = ProjectPublisher::new(MemoryStorage::default());

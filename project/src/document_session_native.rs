@@ -243,60 +243,6 @@ pub(crate) async fn create(
         })
 }
 
-pub(crate) async fn upgrade_v2(
-    source_root: PathBuf,
-    destination_root: PathBuf,
-    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
-    transform_raw: &mut dyn FnMut(
-        RawResourceUpgradeInput,
-    ) -> runtime::Result<RawResourceUpgradeOutput>,
-) -> std::result::Result<DocumentProjectUpgradeReport, ProjectStoreError> {
-    let operation = "upgrade v2 document project";
-    let source_canonical = std::fs::canonicalize(&source_root).map_err(|error| {
-        let code = if error.kind() == std::io::ErrorKind::NotFound {
-            ProjectStoreErrorCode::NotFound
-        } else {
-            ProjectStoreErrorCode::InvalidLocator
-        };
-        ProjectStoreError::provider_with_code(code, operation, error)
-    })?;
-    let source_layout = ProjectLayout::new(source_canonical).map_err(|error| {
-        ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::InvalidLocator,
-            operation,
-            error,
-        )
-    })?;
-    if source_layout.root() == destination_root {
-        return Err(ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::InvalidRequest,
-            operation,
-            "destination path must be distinct from the read-only v2 source path",
-        ));
-    }
-    let source_storage = mount(source_layout.root(), ProjectAccessMode::ReadOnly)
-        .map_err(|e| store_error(operation, e))?;
-    let staging = CleanDocumentStaging::create(&destination_root, operation)?;
-    let dst_storage = mount(staging.path(), ProjectAccessMode::Writable)
-        .map_err(|e| store_error(operation, e))?;
-    let publisher = ProjectPublisher::new(dst_storage);
-    let report =
-        runtime::upgrade::upgrade_v2_storage(&source_storage, &publisher, &domains, transform_raw)
-            .await
-            .map_err(|e| store_error(operation, e))?;
-    drop(publisher);
-    staging.publish(operation)?;
-    let reopened = open(destination_root, ProjectAccessMode::ReadOnly, domains).await?;
-    if reopened.manifest().project_id != report.project {
-        return Err(ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::Internal,
-            operation,
-            "upgraded v3 project identity mismatch on verification reopen",
-        ));
-    }
-    Ok(report)
-}
-
 #[cfg(test)]
 #[path = "document_session_tests.rs"]
 mod tests;

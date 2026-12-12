@@ -81,5 +81,4 @@ exports/
 ## 创建与打开
 
 正式创建由 `ProjectLifecycleCommands` 编排，普通打开调用 Provider 的 `open_document_project`。
-Reader 先识别 Bootstrap 的确切格式和版本，不尝试旧布局，也不补造旧元数据。Native 的显式
-离线 v2 → v3 工具是单独入口；支持范围见[格式基线](format-baseline.md)。
+Reader 先识别 Bootstrap 的确切格式和版本，不尝试旧布局，也不补造旧元数据。支持范围见[格式基线](format-baseline.md)。

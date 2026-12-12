@@ -9316,17 +9316,6 @@
       ]
     },
     {
-      "owner": "project/src/document_session_upgrade.rs",
-      "function": "parse_v2_roots",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "Read-only offline upgrade verifies bounded v2 bootstrap and HEAD envelopes before converting pages to v3.",
-      "families": [
-        "cell-document-project",
-        "cell.document-project.head"
-      ]
-    },
-    {
       "owner": "project/src/domain_query.rs",
       "function": "query_selected_document",
       "serde_call": "serde_json::to_vec",

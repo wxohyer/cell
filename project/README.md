@@ -9,19 +9,14 @@ GUI、CLI、Agent 不另建作者状态或历史，不得绕过正式命令。
 | 格式 | 支持的入口 |
 | --- | --- |
 | `cell-document-project` v3 | 桌面及 Web 编辑器、本地 CLI 新建和编辑默认格式。文档 Provider 的普通可写和只读打开均使用 v3；浏览器也可导入完整的 v3 `.cell` 目录。 |
-| `cell-document-project` v2 | 普通打开（包括只读）和浏览器目录导入均拒绝。Native Provider 保留显式离线转换 API，从只读、稳定的源写入新的 v3 `.cell` 目录；当前分支不提供独立 CLI 示例。 |
-| `cell-document-project` v1、旧 Reference | 不属于当前文档 reader 或离线升级输入。 |
-| `cell-packed-project` v1 | 不属于当前文档 reader 或离线升级输入。独立的 packed 会话/Provider 仍存于源码；CLI 的非文档本地只读入口可对符合其严格格式和授权检查的 packed 工程工作。不把低层旧 API 当成当前产品作者入口。 |
+| 其他文档工程版本、旧 Reference 和 packed 工程 | 文档 Provider 拒绝打开与导入，不提供迁移工具。 |
+
+当前结构作为文档工程初始基线，保留现有的 wire 标识。独立 packed 会话仍供非文档入口使用，
+不参与文档工程的读取、写入或恢复。
 
 三层入口分别是 [v3 Bootstrap](../db/src/document_storage.rs)、[平台 Provider](src/store.rs) 和
 [生命周期命令](src/lifecycle.rs)。v3 Bootstrap、HEAD 的版本字段为整数 `3`；不可变段中
 的文档页使用 `CDP3`。这些版本独立于领域正文、`.cellpack` 和运行发行包。
-
-离线转换 API 为 [`DesktopProjectStoreProvider::upgrade_v2_document_project`](src/store/desktop.rs)。它从源 HEAD
-读取作者及 Saved，复用领域 Adapter 重包已分页文档，并可调用调用方注入的原始资源转换，
-保留项目、资产、作者和 Saved 身份。目标以源序号建立新检查点，不保留旧命令回执明细。
-报告与原始资源转换 DTO 的跨平台可见性不提供 Web 升级。
-当前分支没有 `upgrade_v2_project` Cargo example；不要把历史示例命令当作当前工具。
 
 ## 当前文档会话
 
@@ -83,14 +78,14 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 ```
 
 [Native 文档](src/document_session_tests.rs)、[恢复](src/document_storage_recovery.rs)、
-[离线升级](src/document_session_upgrade.rs)、[Web 文档创建/导入/重开](src/document_session_web_tests.rs)
+[Web 文档创建/导入/重开](src/document_session_web_tests.rs)
 与[首编验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/document-storage-baseline/README.md)分别覆盖对应范围。旧收据不能当作 v3
 的性能或双平台产品验收。
 
 ### 迁移前的领域材料验证
 
 旧 P1 的迁移注册表、升级、回退和半态恢复入口均已退役；其实际范围保留在
-[历史验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)，与上面的 v2 → v3 离线入口无关。
+[历史验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)。
 
 ## Publication 对象无损精简
 

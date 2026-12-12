@@ -279,7 +279,7 @@ impl ModelDocument {
         p.trace.glossy_bounces = p.trace.max_bounces;
         p.trace.roulette_start = p.trace.max_bounces;
         p.output.samples_per_pixel = self.controls.trace_samples();
-        p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
+        p.output.batch_pixels = self.controls.trace_batch_pixels();
         p.stage = RecipeStage::Parts {
             recipe: self
                 .controls
@@ -493,9 +493,13 @@ impl ModelDocument {
         let mut ready = port.model_trace_preview_data(asset);
         let mut parameters = current.clone();
         if !phase_changed && let Some(submitted) = &self.trace.parameters {
-            // Camera edits do not supersede an in-flight or qualified scene.
-            // Exposure and the live display profile never enter the request.
+            // Keep the exact request while the model producer applies camera and
+            // bounce edits. This also covers edits before the first reply arrives.
             parameters.camera.clone_from(&submitted.camera);
+            parameters.trace.max_bounces = submitted.trace.max_bounces;
+            parameters.trace.diffuse_bounces = submitted.trace.diffuse_bounces;
+            parameters.trace.glossy_bounces = submitted.trace.glossy_bounces;
+            parameters.trace.roulette_start = submitted.trace.roulette_start;
         }
         if self.trace.parameters.as_ref() != Some(&parameters) {
             self.trace.generation = self
@@ -555,10 +559,7 @@ impl ModelDocument {
                             .view
                             .producer
                             .set_model_denoise(self.controls.trace_denoise_mode());
-                        self.trace.view.producer.set_model_anti_noise(
-                            self.controls.trace_filter_glossy,
-                            self.controls.trace_clamp_indirect(),
-                        );
+                        self.trace.view.producer.set_model_sampling(&self.controls);
                         self.trace.issue = None;
                         self.trace.view.qualified = true;
                         self.trace.view.producer.set_paused(self.trace.view.paused);
@@ -627,7 +628,7 @@ impl ModelDocument {
             frame.scale_factor,
             frame.context.device().limits().max_texture_dimension_2d,
             self.controls.trace_scale(),
-            moving,
+            moving.then(|| self.controls.trace_batch_pixels()),
         ) else {
             return true;
         };
@@ -646,10 +647,7 @@ impl ModelDocument {
             .view
             .producer
             .set_model_denoise(viewport_denoise(self.controls.trace_denoise_mode(), moving));
-        self.trace.view.producer.set_model_anti_noise(
-            self.controls.trace_filter_glossy,
-            self.controls.trace_clamp_indirect(),
-        );
+        self.trace.view.producer.set_model_sampling(&self.controls);
         #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
         let previous = {
             let previous = self.trace.view.producer.final_status();

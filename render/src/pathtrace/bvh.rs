@@ -89,12 +89,14 @@ pub fn build_bvh(
 
     struct Task {
         node_idx: usize,
+        depth: u32,
         start: usize,
         end: usize,
     }
     let mut stack = Vec::with_capacity(64);
     stack.push(Task {
         node_idx: 0,
+        depth: 0,
         start: 0,
         end: prims.len(),
     });
@@ -114,7 +116,9 @@ pub fn build_bvh(
             cbounds.grow_point(p.centroid);
         }
 
-        if count <= max_leaf {
+        // The WGSL traversal can defer one sibling per level. At the stack
+        // limit keep the remaining primitives in one leaf instead of losing hits.
+        if count <= max_leaf || task.depth == 32 {
             nodes[task.node_idx] = GpuBvhNode {
                 aabb_min: bounds.min,
                 left_first: task.start as u32,
@@ -259,11 +263,13 @@ pub fn build_bvh(
         };
         // Push right first so left is processed first (cache-friendly preorder).
         stack.push(Task {
+            depth: task.depth + 1,
             node_idx: left_child + 1,
             start: split,
             end: task.end,
         });
         stack.push(Task {
+            depth: task.depth + 1,
             node_idx: left_child,
             start: task.start,
             end: split,
@@ -272,4 +278,40 @@ pub fn build_bvh(
 
     let order = prims.into_iter().map(|p| p.index).collect();
     Ok(BuiltBvh { nodes, order })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skewed_sah_tree_fits_gpu_stack_without_losing_primitives() {
+        let prims = (0..600)
+            .map(|index| {
+                let x = 2.0_f32.powf(index as f32 / 6.0 - 50.0);
+                BvhPrimitive {
+                    index,
+                    centroid: [x, 0., 0.],
+                    aabb_min: [x, -0.1, -0.1],
+                    aabb_max: [x, 0.1, 0.1],
+                }
+            })
+            .collect();
+        let tree = build_bvh(prims, 1, &|| false).unwrap();
+        let mut pending = vec![(0, 0)];
+        let mut indices = Vec::new();
+        while let Some((node, depth)) = pending.pop() {
+            let n = tree.nodes[node];
+            let start = n.left_first as usize;
+            if n.count == 0 {
+                assert!(depth < 32);
+                pending.push((start, depth + 1));
+                pending.push((start + 1, depth + 1));
+            } else {
+                indices.extend_from_slice(&tree.order[start..start + n.count as usize]);
+            }
+        }
+        indices.sort_unstable();
+        assert_eq!(indices, (0..600).collect::<Vec<_>>());
+    }
 }

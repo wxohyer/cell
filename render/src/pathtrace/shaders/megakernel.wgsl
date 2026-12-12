@@ -37,27 +37,29 @@ fn is_finite_vec3(v: vec3<f32>) -> bool {
     return all((bits & exp_mask) != exp_mask);
 }
 
+// Workgroup memory starts at zero. Keep silhouettes, thin detail and any
+// uncertain neighbour at full rate without reading another lane's texture.
+var<workgroup> needs_full_rate: atomic<u32>;
+
 @compute @workgroup_size(64, 1, 1)
 fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if gid.x >= params.dims_tile.w {
-        return;
-    }
     let width = params.dims_tile.x;
     let height = params.dims_tile.y;
     let pixel_linear = params.dims_tile.z + gid.x;
-    if pixel_linear >= width * height {
-        return;
-    }
+    let in_tile = gid.x < params.dims_tile.w && pixel_linear < width * height;
     // 8-row band bijection: every 64 consecutive threads form an exact 8x8 2D tile for BVH/texture coherence.
     let band_pixels = width * 8u;
     let band_idx = pixel_linear / band_pixels;
     let y0 = band_idx * 8u;
-    let band_h = min(8u, height - y0);
+    let band_h = max(1u, min(8u, height - y0));
     let in_band = pixel_linear - y0 * width;
     let pixel = vec2<u32>(in_band / band_h, y0 + (in_band % band_h));
     let ipixel = vec2<i32>(i32(pixel.x), i32(pixel.y));
 
-    let state = textureLoad(sample_count_target, ipixel).r;
+    var state = 0u;
+    if in_tile {
+        state = textureLoad(sample_count_target, ipixel).r;
+    }
     let prev_samples = state & SAMPLE_COUNT_MASK;
     var blend_span = state >> BLEND_SHIFT;
     let seed = params.sampling_flags.x;
@@ -71,6 +73,23 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let write_guides = params.sampling_flags.w != 0u;
     let has_catcher = params.shadow_catcher.w > 0.0 && debug_mode == 0u && bg_mode != 0u;
 
+    // With no Blend variation, the peak field is unused. Its low bit marks
+    // pixels that have seen only stable, unobstructed camera misses since reset.
+    let adaptive = (params.sampling_flags.z & 256u) != 0u;
+    var was_stable = blend_span == 0u && (state & PEAK_MASK) == (1u << PEAK_SHIFT);
+    // Vote once, immediately before committing the 32nd sample. All lanes
+    // participate, including padding lanes of the last partial workgroup.
+    if (params.sampling_flags.z & 1024u) != 0u {
+        if in_tile && !was_stable {
+            atomicStore(&needs_full_rate, 1u);
+        }
+        workgroupBarrier();
+        was_stable = atomicLoad(&needs_full_rate) == 0u;
+    }
+    if !in_tile || ((params.sampling_flags.z & 512u) != 0u && was_stable && prev_samples >= 32u) {
+        return;
+    }
+    var stable_background = false;
     rng_init(seed, pixel, prev_samples, sampling_mode);
 
     let cam_u = rand2(RNG_DIM_CAMERA);
@@ -251,6 +270,8 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             // Environment miss.
             if !hit.hit {
                 if is_camera_ray {
+                    stable_background = adaptive && bounce == 0u && !hit.stochastic_blend &&
+                        (prev_samples == 0u || was_stable);
                     radiance += clamp_path_contribution(eval_primary_miss_radiance(ray_orig, ray_dir, bg_mode), 0u);
                 } else {
                     let env_rad = evaluate_environment(ray_dir);
@@ -458,6 +479,12 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
         let pg = textureLoad(output_target, ipixel, 1).x;
         let pb = textureLoad(output_target, ipixel, 2).x;
         let pa = textureLoad(output_target, ipixel, 3).x;
+        if stable_background {
+            // Never decimate a high-contrast HDR feature or a coverage change.
+            let mean = vec3<f32>(pr, pg, pb);
+            stable_background = pa == sample_coverage &&
+                all(abs(radiance - mean) <= 0.005 * max(mean, vec3<f32>(0.01)));
+        }
         textureStore(output_target, ipixel, 0, vec4<f32>(pr + (radiance.x - pr) * weight, 0.0, 0.0, 0.0));
         textureStore(output_target, ipixel, 1, vec4<f32>(pg + (radiance.y - pg) * weight, 0.0, 0.0, 0.0));
         textureStore(output_target, ipixel, 2, vec4<f32>(pb + (radiance.z - pb) * weight, 0.0, 0.0, 0.0));
@@ -496,7 +523,10 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var next_state = next_samples | (blend_span << BLEND_SHIFT);
     if blend_span != 0u {
-        next_state |= max(state & PEAK_MASK, blend_peak_bits(luminance_rgb(radiance)));
+        let old_peak = select(0u, state & PEAK_MASK, (state >> BLEND_SHIFT) != 0u);
+        next_state |= max(old_peak, blend_peak_bits(luminance_rgb(radiance)));
+    } else if stable_background {
+        next_state |= 1u << PEAK_SHIFT;
     }
     textureStore(sample_count_target, ipixel, vec4<u32>(next_state, 0u, 0u, 0u));
 }

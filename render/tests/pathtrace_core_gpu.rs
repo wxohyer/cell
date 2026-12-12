@@ -172,7 +172,7 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
             })
             .expect("GPU poll failed");
         job.retire_completed().expect("retire_completed failed");
-        if job.is_complete() && !job.pending() {
+        if job.is_complete() && !job.pending() && !job.needs_encode() {
             break;
         }
         if !job.needs_encode() {
@@ -204,6 +204,68 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
         job.is_complete(),
         "Job did not complete within iteration cap"
     );
+}
+
+#[test]
+fn adaptive_viewport_skips_only_stable_background_and_resets_on_camera_change() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "center".into(),
+                geometry: make_cube_primitive(5.25),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial::default()],
+            default_camera: TraceCamera {
+                position: [0., 0., 20.],
+                target: [0.; 3],
+                projection: TraceProjection::Orthographic { half_height: 16. },
+                far: Some(100.),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let camera = prepared.default_camera();
+        let mut job = RenderJob::new(domain.clone(), prepared, camera, 33, 32, 64).unwrap();
+        job.settings.adaptive_background = true;
+        job.settings.background_mode = 4;
+        job.settings.sampling = RecipeSampling::Sobol4;
+        job.tile_pixels = 512;
+        // Even an explicitly requested optimization cannot reduce export samples.
+        pump_job_to_completion(&domain, &mut job);
+        let full = job.image.take().unwrap();
+        assert_eq!(full.min_spp(), 64);
+        job.set_viewport_presentation(true);
+        job.reset(camera, job.settings);
+        pump_job_to_completion(&domain, &mut job);
+        let serial = job.snapshot();
+        pump_job_to_completion(&domain, &mut job);
+        assert_eq!(job.snapshot_serial, serial);
+        let adaptive = job.image.take().unwrap();
+        assert_eq!(adaptive.pixels, full.pixels);
+        assert_eq!(adaptive.samples[0], 36);
+        assert_eq!(adaptive.samples[16 * 33 + 16], 64);
+        assert!(
+            adaptive
+                .pixels
+                .iter()
+                .zip(&adaptive.samples)
+                .all(|(rgba, &n)| rgba[3] == 0. || n == 64)
+        );
+        let mut zoom = camera;
+        zoom.projection = TraceProjection::Orthographic { half_height: 3. };
+        job.reset(zoom, job.settings);
+        pump_job_to_completion(&domain, &mut job);
+        job.snapshot();
+        pump_job_to_completion(&domain, &mut job);
+        assert_eq!(job.image.as_ref().unwrap().min_spp(), 64);
+    });
 }
 
 #[test]
@@ -361,26 +423,231 @@ fn sobol_blend_coverage_is_independent_across_layers_and_screen_tiles() {
     });
 }
 
+fn normal_map_material(uv_set: u8) -> TraceMaterial {
+    let mut material = TraceMaterial::default();
+    material.maps[2] = Some(TraceTextureBinding {
+        texture: 0,
+        uv_set,
+        transform: identity_uv(),
+        sampler: Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Nearest,
+            mag: FilterMode::Nearest,
+            mip: None,
+        },
+    });
+    material
+}
+
+fn render_normal_map(
+    domain: &Arc<DeviceResources>,
+    scene: &TraceScene,
+    height: u32,
+) -> Vec<[f32; 4]> {
+    let prepared = Arc::new(prepare(scene).unwrap());
+    let camera = prepared.default_camera();
+    let mut job = RenderJob::new_with_abi(
+        domain.clone(),
+        prepared,
+        camera,
+        32,
+        height,
+        1,
+        TraceAbi::Compact4,
+    )
+    .unwrap();
+    job.settings.debug_mode = 1;
+    pump_job_to_completion(domain, &mut job);
+    let image = job.image.take().unwrap();
+    image.validate_diagnostics().unwrap();
+    image.pixels.clone()
+}
+
+#[test]
+fn normal_map_keeps_convex_relief_across_mirrored_uv_seams() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // Four tiles share their seam vertices. Mirror one UV axis at a time.
+        // A 2x2 normal map encodes an outward tilt in each quadrant of each tile.
+        for (authored, flip_u, flip_v) in [
+            (true, false, false),
+            (false, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut positions = vec![];
+            let mut uv = vec![];
+            for y in 0..3 {
+                for x in 0..3 {
+                    positions.push([x as f32 - 1., y as f32 - 1., 0.]);
+                    uv.push([
+                        if flip_u { (x % 2) as f32 } else { x as f32 },
+                        if flip_v { (y % 2) as f32 } else { y as f32 },
+                    ]);
+                }
+            }
+            let mut indices = vec![];
+            for i in [0, 1, 3, 4] {
+                indices.extend([i, i + 1, i + 4, i, i + 4, i + 3]);
+            }
+            let geometry = DecodedPrimitive {
+                positions,
+                normals: Some(vec![[0., 0., 1.]; 9]),
+                tangents: authored.then(|| vec![[1., 0., 0., 1.]; 9]),
+                texcoords: vec![uv],
+                colors: None,
+                joints: None,
+                weights: None,
+                indices,
+            };
+            let material = normal_map_material(0);
+            let scene = TraceScene {
+                meshes: vec![TraceMesh {
+                    name: "UV tiles".into(),
+                    geometry,
+                }],
+                instances: vec![TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world: identity_matrix(),
+                }],
+                materials: vec![material],
+                textures: vec![TraceTexture::Authored {
+                    mips: vec![DecodedTextureMip::new_rgba8(
+                        2,
+                        2,
+                        vec![
+                            96, 106, 255, 255, 159, 106, 255, 255, 96, 149, 255, 255, 159, 149,
+                            255, 255,
+                        ],
+                    )],
+                }],
+                default_camera: TraceCamera {
+                    position: [0., 0., 4.],
+                    target: [0.; 3],
+                    projection: TraceProjection::Orthographic { half_height: 1. },
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let pixels = render_normal_map(&domain, &scene, 32);
+            let length = (63_f32.powi(2) + 43_f32.powi(2) + 255_f32.powi(2)).sqrt();
+            for y in [4, 12, 20, 28] {
+                for x in [4, 12, 20, 28] {
+                    let pixel = pixels[y * 32 + x];
+                    let expected = [
+                        if x % 16 < 8 { -63. } else { 63. },
+                        if y % 16 < 8 { 43. } else { -43. },
+                        255.,
+                    ];
+                    for k in 0..3 {
+                        assert!(
+                            (pixel[k] * 2. - 1. - expected[k] / length).abs() < 0.002,
+                            "authored={authored} mirror=({flip_u},{flip_v}) x={x} y={y} got {pixel:?} expected {expected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn shared_uv_scene() -> TraceScene {
+    let mut quad = make_cube_primitive(1.);
+    quad.indices.truncate(6);
+    let uv = quad.texcoords[0]
+        .iter()
+        .map(|[u, v]| [*u, 1. - v])
+        .collect();
+    quad.texcoords.push(uv);
+    let mut scene = TraceScene {
+        meshes: vec![TraceMesh {
+            name: "shared".into(),
+            geometry: quad,
+        }],
+        textures: vec![TraceTexture::Authored {
+            mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![128, 170, 255, 255])],
+        }],
+        default_camera: TraceCamera {
+            position: [0., 0., 4.],
+            target: [0.; 3],
+            projection: TraceProjection::Orthographic { half_height: 1. },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for uv_set in [0, 1] {
+        scene.materials.push(normal_map_material(uv_set));
+        scene.instances.push(TraceInstance {
+            mesh: 0,
+            material: uv_set as usize,
+            world: translation_matrix(if uv_set == 0 { -1. } else { 1. }, 0., 0.),
+        });
+    }
+    scene
+}
+
+#[test]
+fn tangent_variants_share_authored_frames_and_account_for_generated_geometry() {
+    use render::pathtrace::prepare::estimate_preparation_preflight_bytes;
+    let estimate =
+        |scene: &TraceScene| estimate_preparation_preflight_bytes(scene, &|| false).unwrap();
+    let mut scene = shared_uv_scene();
+    let two = estimate(&scene);
+    let prepared = prepare(&scene).unwrap();
+    assert_eq!(prepared.blas_count(), 2);
+    assert_eq!(prepared.triangle_count(), 4);
+    PreparedScene::prepare_instance_refit(
+        &prepared,
+        &[identity_matrix(), translation_matrix(2., 0., 0.)],
+        usize::MAX,
+        &|| false,
+    )
+    .unwrap();
+
+    scene.materials[1] = normal_map_material(0);
+    assert_eq!(prepare(&scene).unwrap().blas_count(), 1);
+    assert!(estimate(&scene) < two);
+    scene.materials[1] = normal_map_material(1);
+    let n = scene.meshes[0].geometry.positions.len();
+    scene.meshes[0].geometry.tangents = Some(vec![[1., 0., 0., -1.]; n]);
+    assert_eq!(prepare(&scene).unwrap().blas_count(), 1);
+    assert!(estimate(&scene) < two);
+
+    let quad = &mut scene.meshes[0].geometry;
+    quad.tangents = None;
+    quad.indices[0] = n as u32;
+    assert!(
+        prepare(&scene)
+            .err()
+            .unwrap()
+            .contains("index out of bounds")
+    );
+}
+
+#[test]
+fn normal_map_uses_per_instance_uv_sets_regardless_of_draw_order() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let mut scene = shared_uv_scene();
+        for _ in 0..2 {
+            let pixels = render_normal_map(&domain, &scene, 16);
+            for (x, sign) in [(8, -1.), (24, 1.)] {
+                let pixel = pixels[8 * 32 + x];
+                assert!((pixel[1] * 2. - 1.) * sign > 0.3, "x={x} normal={pixel:?}");
+            }
+            scene.instances.reverse();
+        }
+    });
+}
+
 #[test]
 fn normal_map_follows_scaled_and_mirrored_surface_axes() {
     pollster::block_on(async {
         let domain = gpu_domain().await;
-        let mut material = TraceMaterial {
-            double_sided: true,
-            ..Default::default()
-        };
-        material.maps[2] = Some(TraceTextureBinding {
-            texture: 0,
-            uv_set: 0,
-            transform: identity_uv(),
-            sampler: Sampler {
-                wrap_u: WrapMode::Repeat,
-                wrap_v: WrapMode::Repeat,
-                min: FilterMode::Nearest,
-                mag: FilterMode::Nearest,
-                mip: None,
-            },
-        });
+        let mut material = normal_map_material(0);
+        material.double_sided = true;
         // A diagonal +U distinguishes A*T from inverse-transpose(A)*T.
         // Nonzero red and green perturbations exercise both T and B.
         let d = std::f32::consts::FRAC_1_SQRT_2;
@@ -454,6 +721,96 @@ fn normal_map_follows_scaled_and_mirrored_surface_axes() {
                 assert!(
                     (pixel[i] * 2. - 1. - expected[i]).abs() < 0.002,
                     "mirror={mirror} side={side} generated={generated} pixel={pixel:?} expected normal={expected:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn grazing_metal_preserves_normal_detail_and_reflects_above_the_surface() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let mut sheet = make_cube_primitive(1.);
+        sheet.indices.truncate(6);
+        // On the +Z face +U points along +X and +V along -Y. The texel below
+        // therefore encodes a world-space tilt proportional to (153, 103).
+        let binding = TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: identity_uv(),
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: None,
+            },
+        };
+        let mut scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "metal sheet".into(),
+                geometry: sheet,
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                metallic: 1.,
+                roughness: 0.05,
+                ..Default::default()
+            }],
+            textures: vec![TraceTexture::Authored {
+                mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![204, 76, 157, 255])],
+            }],
+            default_camera: TraceCamera {
+                target: [0., 0., 1.],
+                projection: TraceProjection::Orthographic { half_height: 0.001 },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (mapped, scale, x, z) in [
+            (true, 0., 0., 1.),
+            (true, 0.2, 0., 1.),
+            (true, 3., 0.8, 0.6),
+            (true, 3., -0.8, 0.6),
+            (true, 1e24, 0., 1.), // squaring an unscaled perturbation would overflow f32
+            (false, 3., 0.8, 0.6),
+            (false, 3., -1., 0.005),
+        ] {
+            let unit = |v: [f32; 3]| {
+                let length = v[0].hypot(v[1]).hypot(v[2]);
+                v.map(|c| c / length)
+            };
+            let expected = unit([153. * scale, 103. * scale, 59.]);
+            let normal = if mapped { [0., 0., 1.] } else { expected };
+            scene.meshes[0].geometry.normals.as_mut().unwrap()[..4].fill(normal);
+            scene.materials[0].maps[2] = mapped.then(|| binding.clone());
+            scene.materials[0].normal_scale = scale;
+            scene.default_camera.position = [x, 0., 1. + z];
+            let prepared = Arc::new(prepare(&scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new(domain.clone(), prepared, camera, 8, 8, 1).unwrap();
+            job.settings.debug_mode = 1;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            let [nx, ny, nz, _] = image.pixels[36].map(|c| 2. * c - 1.);
+            if scale < 1. {
+                for (actual, wanted) in [nx, ny, nz].into_iter().zip(expected) {
+                    assert!((actual - wanted).abs() < 0.0002, "scale={scale}");
+                }
+            } else {
+                let [vx, _, vz] = unit([x, 0., z]);
+                let reflected_z = 2. * (nx * vx + nz * vz) * nz - vz;
+                assert!(nx > 0. && ny > 0. && nz > 0.);
+                assert!((nx * expected[1] - ny * expected[0]).abs() < 0.0002);
+                assert!(
+                    (reflected_z - (0.9 * vz).min(0.01)).abs() < 0.0002,
+                    "mapped={mapped}, view=({x},0,{z}), reflected_z={reflected_z}"
                 );
             }
         }
@@ -612,7 +969,10 @@ fn conservative_roulette_preserves_indirect_energy_and_primary_guides() {
         // Compare just the light after the third hit, without diluting errors with direct light.
         assert!(reference > base * 1.05, "{reference} vs {base}");
         let ratio = (estimate - base) / (reference - base);
-        assert!((0.95..=1.05).contains(&ratio), "indirect energy ratio {ratio}");
+        assert!(
+            (0.95..=1.05).contains(&ratio),
+            "indirect energy ratio {ratio}"
+        );
     });
 }
 
@@ -2059,12 +2419,17 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
             })
             .unwrap();
     };
+    let readback_bytes = std::cell::Cell::new(0_u64);
     let step = |job: &mut RenderJob, budget: &mut FrameResourceBudget| {
         let mut pins = domain.new_frame().unwrap();
         let mut encoder = device.create_command_encoder(&Default::default());
         let Some(batch) = job.encode_next(&mut encoder, &mut pins, budget).unwrap() else {
             return false;
         };
+        if let Some(readback) = batch.work_summary().readback {
+            assert!(readback.raw_bytes <= 8 * 1024 * 1024);
+            readback_bytes.set(readback_bytes.get() + readback.raw_bytes);
+        }
         assert!(batch.sampling_tile().is_none());
         assert!(job.pending());
         assert!(!job.needs_encode());
@@ -2083,6 +2448,7 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
     job.discard_viewport_snapshot();
     assert_eq!(job.pending_snapshot_cpu_bytes(), 0);
     assert!(!job.needs_encode());
+    readback_bytes.set(0);
     let serial = job.snapshot();
     for _ in 0..8 {
         assert!(step(&mut job, &mut FrameResourceBudget::default()));
@@ -2092,7 +2458,13 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
             break;
         }
     }
+    assert_eq!(readback_bytes.get(), u64::from(size.0 * size.1) * 56);
     let mut image = job.image.clone().unwrap();
+    assert!(image.samples.iter().all(|&spp| spp == 1));
+    assert_eq!(image.pixels.len(), (size.0 * size.1) as usize);
+    for plane in [&image.albedo, &image.normals, &image.shadow_catcher] {
+        assert_eq!(plane.as_ref().unwrap().len(), image.pixels.len());
+    }
     job.discard_viewport_snapshot();
     assert!(job.image.is_none() && job.is_complete());
     let input = Arc::make_mut(&mut image);
@@ -2121,11 +2493,39 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
         }
         // The dark flank would otherwise qualify x=14 for the same boost as x=4.
         input.pixels[start + 15] = [0.02, 0.02, 0.02, 0.5];
+
+        // Equal axial neighbors make a 45-degree thread indistinguishable
+        // from a speck until the four diagonal samples are inspected.
+        for (x, line, flank, reverse) in [
+            (18, 0.16, 0.09, false),
+            (22, 0.09, 0.16, true),
+            (26, 0.16, 0.09, false),
+        ] {
+            for col in 0..3 {
+                let i = start + x + col - 1;
+                let on_line = if reverse { col + row == 2 } else { col == row };
+                let value = if on_line { line } else { flank };
+                input.pixels[i] = [value, value, value, 1.];
+                input.shadow_catcher.as_mut().unwrap()[i] = [0.; 3];
+            }
+        }
+        // A transparent diagonal and an opaque, antialiased step respectively.
+        if row == 0 {
+            input.pixels[start + 25] = [0.08, 0.08, 0.08, 0.5];
+        }
+        for col in 0..3 {
+            let gray = match col + row {
+                0..=1 => 0.04,
+                2 => 0.25,
+                _ => 0.81,
+            };
+            input.pixels[start + 29 + col] = [gray, gray, gray, 1.];
+        }
     }
 
     let read_rows = |job: &RenderJob, output: (u32, u32), sharpness: f32| {
         let extent = wgpu::Extent3d {
-            width: output.0.min(16),
+            width: output.0.min(32),
             height: 2,
             depth_or_array_layers: 1,
         };
@@ -2258,11 +2658,11 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
     for strength in [0.4, 1.0] {
         let [_, detail] = read_rows(&job, size, strength);
         assert!(detail[0][0] < original[0][0]);
-        for (x, sign) in [(4, 1), (5, -1)] {
+        for (x, sign) in [(4, 1), (5, -1), (18, 1), (22, -1)] {
             let change = sign * (i32::from(detail[x][0]) - i32::from(original[x][0]));
             assert!((10..=32).contains(&change), "line {x} changed by {change}");
         }
-        for x in [8, 11, 14, 15] {
+        for x in [8, 11, 14, 15, 26, 30] {
             assert_eq!(detail[x], original[x], "unexpected detail at {x}");
         }
         for (a, b) in detail.iter().zip(&original) {

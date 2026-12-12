@@ -1044,7 +1044,7 @@ fn display_choice_stays_local_while_waiting_for_the_scene() {
 }
 
 #[test]
-fn trace_parameters_change_the_submitted_recipe() {
+fn trace_request_keeps_its_depth_when_bounces_change_before_handoff() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
@@ -1059,11 +1059,15 @@ fn trace_parameters_change_the_submitted_recipe() {
         TraceChoice(TraceField::Mask, 1),
         TraceChoice(TraceField::Diagnostic, 2),
         TraceChoice(TraceField::Background, 4),
-        TraceBounces(3),
     ] {
         assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
     }
-    let p = &port.requests.last().unwrap().0;
+    let submitted = port.requests.last().unwrap().clone();
+    assert!(doc.handle_control_action(&mut ui, TraceBounces(3), &mut port, asset));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert_eq!(port.requests.last().unwrap(), &submitted);
+    assert_eq!(doc.trace.generation, submitted.1);
+    let p = &submitted.0;
     assert_eq!(p.output.samples_per_pixel, 16);
     let size = doc.trace.view_size.unwrap();
     assert_eq!(
@@ -1082,10 +1086,12 @@ fn trace_parameters_change_the_submitted_recipe() {
     assert_eq!(p.trace.mask_filter, RecipeMaskFilter::PrimaryBase);
     assert_eq!(p.trace.diagnostic, RecipeDiagnostic::Depth);
     assert_eq!(p.trace.background, RecipeBackground::Transparent);
-    assert_eq!(p.trace.max_bounces, 3);
-    assert_eq!(p.trace.diffuse_bounces, 3);
-    assert_eq!(p.trace.glossy_bounces, 3);
-    assert_eq!(p.trace.roulette_start, 3);
+    assert_eq!(p.trace.max_bounces, 6);
+    let live = doc.trace_parameters(size).unwrap().trace;
+    assert_eq!(live.max_bounces, 3);
+    assert_eq!(live.diffuse_bounces, 3);
+    assert_eq!(live.glossy_bounces, 3);
+    assert_eq!(live.roulette_start, 3);
     assert_eq!(doc.trace_feedback().progress, (0, 16));
 }
 
@@ -1111,7 +1117,7 @@ fn host_qualification_size_remains_bounded_at_every_scale() {
 }
 
 #[test]
-fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
+fn model_sampling_and_denoise_controls_reuse_qualified_scene() {
     use crate::model_controls::ModelControlAction;
     use render::pathtrace::{
         GpuDenoiseMode,
@@ -1156,6 +1162,23 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.qualified);
     let request_count = port.requests.len();
+
+    for depth in [3, 3, 1, 32, 6] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceBounces(depth),
+            &mut port,
+            asset
+        ));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.trace.view.qualified);
+        assert_eq!(doc.trace.generation, generation);
+        assert_eq!(port.requests.len(), request_count);
+        assert!(Arc::ptr_eq(
+            doc.trace.view.producer.retained_inputs()[0],
+            &data
+        ));
+    }
 
     for index in [0, 1] {
         assert!(doc.handle_control_action(
@@ -1272,7 +1295,9 @@ fn model_sampling_tracks_physical_pixels_and_restores_the_selected_scale() {
         (0.5, [960, 600]),
         (0.25, [480, 300]),
     ] {
-        let viewport = |moving| ModelViewport::new(bounds, 2., 8192, scale, moving).unwrap();
+        let viewport = |moving: bool| {
+            ModelViewport::new(bounds, 2., 8192, scale, moving.then_some(262_144)).unwrap()
+        };
         let still = viewport(false);
         assert_eq!(still.display, (1920, 1200));
         assert_eq!(still.sample, expected);
@@ -1283,29 +1308,44 @@ fn model_sampling_tracks_physical_pixels_and_restores_the_selected_scale() {
         assert_eq!(viewport(false), still);
     }
     assert_eq!(
-        ModelViewport::new(bounds, 1.25, 8192, 1., false)
+        ModelViewport::new(bounds, 1.25, 8192, 1., None)
             .unwrap()
             .sample,
         [1200, 750]
     );
     assert_eq!(
-        ModelViewport::new(Vec2::new(1280., 720.), 2., 8192, 1., false)
+        ModelViewport::new(Vec2::new(1280., 720.), 2., 8192, 1., None)
             .unwrap()
             .sample,
         [2560, 1440]
     );
     assert_eq!(
-        ModelViewport::new(Vec2::new(3840., 2160.), 2., 8192, 1., false)
+        ModelViewport::new(Vec2::new(3840., 2160.), 2., 8192, 1., None)
             .unwrap()
             .sample,
         [3840, 2160]
     );
     assert_eq!(
-        ModelViewport::new(bounds, 2., 1024, 1., false)
+        ModelViewport::new(bounds, 2., 1024, 1., None)
             .unwrap()
             .sample,
         [1024, 640]
     );
-    assert!(ModelViewport::new(Vec2::ZERO, 2., 8192, 1., false).is_none());
-    assert!(ModelViewport::new(bounds, f32::NAN, 8192, 1., false).is_none());
+    assert!(ModelViewport::new(Vec2::ZERO, 2., 8192, 1., None).is_none());
+    assert!(ModelViewport::new(bounds, f32::NAN, 8192, 1., None).is_none());
+}
+
+#[test]
+fn drag_sweep_respects_the_selected_batch_and_preserves_display_size() {
+    for (batch, batches) in [(4_096u32, 4), (65_536, 1), (262_144, 1), (1_048_576, 1)] {
+        let bounds = Vec2::new(824., 531.);
+        let view = ModelViewport::new(bounds, 2., 8192, 1., Some(batch)).unwrap();
+        let [w, h] = view.sample;
+        assert_eq!(view.display, (1648, 1062));
+        assert!((w * h).div_ceil(batch) <= batches);
+        assert!((15_900..=131_072).contains(&(w * h)));
+        assert!((w as f32 / h as f32 - 824. / 531.).abs() < 0.02);
+        let settled = ModelViewport::new(bounds, 2., 8192, 1., None).unwrap();
+        assert_eq!(settled.sample, [1648, 1062]);
+    }
 }

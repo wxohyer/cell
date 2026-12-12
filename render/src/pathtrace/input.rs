@@ -195,6 +195,14 @@ impl TraceMaterial {
         }
     }
 
+    /// A single surface frame serves the base normal, anisotropy and coat layers.
+    pub(super) fn tangent_uv(&self) -> u8 {
+        self.binding_at(2)
+            .or_else(|| self.binding_at(12))
+            .or_else(|| self.binding_at(9))
+            .map_or(0, |binding| binding.uv_set)
+    }
+
     pub fn binding_at(&self, slot: usize) -> Option<&TraceTextureBinding> {
         match slot {
             0..=3 => self.maps[slot].as_ref(),

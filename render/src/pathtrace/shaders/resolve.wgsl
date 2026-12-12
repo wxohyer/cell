@@ -173,11 +173,40 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
         let ridge = max(turns.x, turns.y);
         let direction = smoothstep(0.012, 0.045, abs(turns.x - turns.y));
         let support = direction * (1.0 - smoothstep(0.30, 0.60, ridge));
-        // Allow a supported line to exceed the five-tap range, but bound
-        // the excursion by its weaker flank and keep dark lines off black.
+        // Axial taps alone cannot distinguish a diagonal thread from a speck.
+        // Look for a two-sided ridge across the thread and continuity along it.
+        var corners: vec4<f32>;
+        let diagonals = array(vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(1, 1), vec2<i32>(-1, 1));
+        for (var i = 0; i < 4; i++) {
+            var ignored: vec3<f32>;
+            let sample = load_accum_texel(clamp(ip + diagonals[i], vec2<i32>(0), last),
+                false, false, &ignored);
+            if composite && sample.a < 1.0 {
+                return rgb;
+            }
+            corners[i] = detail_brightness(resolve_display(sample.rgb * resolve_params.exposure.x, resolve_params.modes.x));
+        }
+        let diag_slopes = (center - corners) * sign(residual);
+        let diag_turns = min(diag_slopes.xy, diag_slopes.zw);
+        // Use the strongest two-sided contrast and the lowest average
+        // deviation on any axis. Equal values cancel on an isolated point.
+        let across = max(ridge, max(diag_turns.x, diag_turns.y));
+        let axial_cost = 0.5 * (abs(slopes.xz) + abs(slopes.yw));
+        let diag_cost = 0.5 * (abs(diag_slopes.xy) + abs(diag_slopes.zw));
+        let costs = min(axial_cost, diag_cost);
+        let along = min(costs.x, costs.y);
+        let line = max(across - along, 0.0);
+        let cmin = min(corners.xy, corners.zw);
+        let cmax = max(corners.xy, corners.zw);
+        let range = max(high, max(cmax.x, cmax.y)) - min(low, min(cmin.x, cmin.y));
+        // Fade out weak evidence and high-contrast 3x3 neighborhoods.
+        let fade = smoothstep(0.006, 0.025, line) * (1.0 - smoothstep(0.18, 0.34, range));
+        let thread = fade * min(7.0 * abs(residual), 6.0 * line);
+
+        // Bound the excursion and keep dark lines off black.
         let limit = min(0.10, 0.45 * center);
-        let boost = min(5.0 * abs(residual), 3.5 * ridge);
-        delta = sign(residual) * max(abs(delta), min(limit, resolve_params.exposure.y * support * boost));
+        let boost = support * min(5.0 * abs(residual), 3.5 * ridge);
+        delta = sign(residual) * max(abs(delta), min(limit, resolve_params.exposure.y * max(boost, thread)));
     }
     let gain = 1.0 + delta / max(center, 0.04);
     let peak = max(rgb.r, max(rgb.g, rgb.b));

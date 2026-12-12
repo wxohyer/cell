@@ -624,19 +624,18 @@ impl ModelDocument {
                 }
                 return true;
             }
-            A::TraceFilterGlossy(_) | A::TraceChoice(TraceField::ClampIndirect, _) => {
-                // 抗火萤与间接光钳制直接作用于当前 GPU 光追任务，无需重新请求 Host 场景。
+            A::TraceBounces(_)
+            | A::TraceFilterGlossy(_)
+            | A::TraceChoice(TraceField::ClampIndirect, _) => {
+                // 反弹上限和抗噪参数只重置当前任务的采样，保留已上传的场景。
                 self.controls.apply(&action);
                 #[cfg(feature = "pathtrace")]
                 if self.mode == DisplayMode::Trace {
-                    self.trace.view.producer.set_model_anti_noise(
-                        self.controls.trace_filter_glossy,
-                        self.controls.trace_clamp_indirect(),
-                    );
+                    self.trace.view.producer.set_model_sampling(&self.controls);
                 }
                 return true;
             }
-            A::TraceChoice(..) | A::TraceBounces(_) => {
+            A::TraceChoice(..) => {
                 self.controls.apply(&action);
                 #[cfg(feature = "pathtrace")]
                 if self.mode == DisplayMode::Trace {

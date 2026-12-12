@@ -96,7 +96,7 @@ impl ModelViewport {
         dpr: f32,
         limit: u32,
         scale: f32,
-        moving: bool,
+        motion_batch: Option<u32>,
     ) -> Option<Self> {
         let (w, h) = (
             f64::from(bounds.x) * f64::from(dpr),
@@ -128,14 +128,15 @@ impl ModelViewport {
         let display = (physical(w), physical(h));
         let (x, y) = (f64::from(display.0), f64::from(display.1));
         let mut factor = f64::from(scale);
-        if moving {
-            // Aim for one interactive quantum per moving view. Never increase
-            // the user's chosen sampling scale, even on small viewports.
-            let pixels = render::core::gpu_work::GpuWorkPriority::Interactive.pixel_quantum();
+        if let Some(batch) = motion_batch {
+            // Leave room for filtering and UI in a motion frame. At 4K pixels
+            // per batch allow four batches to avoid a postage-stamp preview.
+            let quantum = render::core::gpu_work::GpuWorkPriority::Interactive.pixel_quantum();
+            let pixels = batch.clamp(16_384, quantum / 2);
             factor = (factor * 0.5).min((f64::from(pixels) / (x * y)).sqrt());
         }
         let dim = |v: f64| {
-            if moving {
+            if motion_batch.is_some() {
                 (v * factor).floor().max(1.) as u32
             } else {
                 (v * factor).round().max(1.) as u32
@@ -404,6 +405,13 @@ impl PublicationOwners {
 fn retirement_drained(domain_valid: bool, pending: bool, publication_pending: bool) -> bool {
     !domain_valid || (!pending && !publication_pending)
 }
+#[derive(Clone, Copy, PartialEq)]
+struct ModelSampling {
+    bounces: u32,
+    filter_glossy: f32,
+    clamp_indirect: f32,
+}
+
 #[derive(Default)]
 /// 有界光追生产者，管理输入、active/retiring job、回执与显示，不提交 GPU 队列。
 pub struct TraceRecipePreview {
@@ -413,7 +421,7 @@ pub struct TraceRecipePreview {
     model_exposure: Option<f32>,
     model_display_profile: Option<TraceDisplayProfile>,
     model_denoise: render::pathtrace::GpuDenoiseMode,
-    model_anti_noise: Option<(f32, f32)>,
+    model_sampling: Option<ModelSampling>,
     #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
     final_requested: bool,
     active: Option<Active>,
@@ -446,15 +454,20 @@ impl TraceRecipePreview {
         // Leave the authorized input and authored recipe previews unchanged.
         if data.key().version.asset == data.key().model.asset {
             settings.hide_rect_lights_from_camera = true;
+            settings.adaptive_background = true;
+            if let Some(sampling) = self.model_sampling {
+                settings.max_bounces = sampling.bounces;
+                settings.diffuse_bounces = sampling.bounces;
+                settings.glossy_bounces = sampling.bounces;
+                settings.roulette_start = sampling.bounces;
+                settings.filter_glossy = sampling.filter_glossy;
+                settings.clamp_indirect = sampling.clamp_indirect;
+            }
             // Keep the first three hits, including the last possible OIDN guide fallback.
             if settings.max_bounces > 3 {
                 settings.roulette_start = 2;
                 settings.conservative_roulette = true;
             }
-        }
-        if let Some((filter_glossy, clamp_indirect)) = self.model_anti_noise {
-            settings.filter_glossy = filter_glossy.clamp(0.0, 1.0);
-            settings.clamp_indirect = clamp_indirect.max(0.0);
         }
         settings
     }
@@ -524,12 +537,19 @@ impl TraceRecipePreview {
         self.model_denoise = mode;
     }
 
-    pub(crate) fn set_model_anti_noise(&mut self, filter_glossy: f32, clamp_indirect: f32) {
-        let next = (filter_glossy.clamp(0.0, 1.0), clamp_indirect.max(0.0));
-        if self.model_anti_noise == Some(next) {
+    pub(crate) fn set_model_sampling(
+        &mut self,
+        controls: &crate::model_controls::ModelControlState,
+    ) {
+        let next = ModelSampling {
+            bounces: u32::from(controls.trace_bounces.clamp(1, 32)),
+            filter_glossy: controls.trace_filter_glossy.clamp(0.0, 1.0),
+            clamp_indirect: controls.trace_clamp_indirect(),
+        };
+        if self.model_sampling == Some(next) {
             return;
         }
-        self.model_anti_noise = Some(next);
+        self.model_sampling = Some(next);
         let Some(data) = self.interest.data().cloned() else {
             return;
         };

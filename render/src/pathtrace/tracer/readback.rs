@@ -60,6 +60,60 @@ pub(super) struct PartialSnapshot {
     pub(super) boxed_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
+// tally.wgsl writes contiguous RGBA, SPP, then optional RGB planes.
+// Every active output layer and the actual masked sample count use one word.
+pub(super) fn snapshot_pixel_bytes(debug_mode: u32, catcher: bool) -> usize {
+    (AccumulationTargets::required_layers(debug_mode, catcher) as usize + 1) * size_of::<u32>()
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SnapshotLayout {
+    pub(super) guides: bool,
+    pub(super) catcher: bool,
+    pub(super) pixel_bytes: usize,
+}
+
+impl SnapshotLayout {
+    pub(super) fn new(settings: TraceSettings) -> Self {
+        let guides = settings.debug_mode == 0;
+        let catcher = guides && settings.background_mode != 0 && settings.shadow_catcher.is_some();
+        Self {
+            guides,
+            catcher,
+            pixel_bytes: snapshot_pixel_bytes(settings.debug_mode, catcher),
+        }
+    }
+
+    pub(super) fn chunk_pixels(self) -> u32 {
+        (SNAPSHOT_CHUNK_BYTES / self.pixel_bytes) as u32
+    }
+}
+
+impl PartialSnapshot {
+    fn append_planes(&mut self, mapped: &[u8], count: usize) {
+        // The pack kernel already clamps coverage and all guides. The mapped
+        // range starts at zero and all planes are aligned to a 32-bit word.
+        let (rgba, rest) = mapped.split_at(count * size_of::<[f32; 4]>());
+        let (samples, mut rest) = rest.split_at(count * size_of::<u32>());
+        self.pixels.extend_from_slice(bytemuck::cast_slice(rgba));
+        self.samples
+            .extend_from_slice(bytemuck::cast_slice(samples));
+        for target in [
+            &mut self.albedo,
+            &mut self.normals,
+            &mut self.shadow_catcher,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let (data, tail) = rest.split_at(count * size_of::<[f32; 3]>());
+            target.extend_from_slice(bytemuck::cast_slice(data));
+            rest = tail;
+        }
+        debug_assert!(rest.is_empty());
+    }
+}
+
 pub struct ReadbackTicket {
     pub generation: u64,
     pub(super) width: u32,
@@ -69,6 +123,7 @@ pub struct ReadbackTicket {
     pub(super) settings: TraceSettings,
     pub(super) total_pixels: u32,
     pub(super) next_offset: u32,
+    pub(super) layout: SnapshotLayout,
     pub(super) pack_storage: ManagedBuffer,
     pub(super) inflight: Option<InflightChunk>,
     pub(super) partial: Option<PartialSnapshot>,
@@ -84,7 +139,9 @@ impl ReadbackTicket {
         !self.finished && self.inflight.is_none() && self.next_offset < self.total_pixels
     }
 
-    pub(in super::super::super) fn encoded_identity(&self) -> super::super::job_work::EncodedReadbackWork {
+    pub(in super::super::super) fn encoded_identity(
+        &self,
+    ) -> super::super::job_work::EncodedReadbackWork {
         let count = self
             .inflight
             .as_ref()
@@ -97,7 +154,7 @@ impl ReadbackTicket {
             epoch: self.epoch,
             width: self.width,
             height: self.height,
-            raw_bytes: count * SNAPSHOT_RECORD_BYTES as u64,
+            raw_bytes: count * self.layout.pixel_bytes as u64,
             requires_verified_sweep: false,
         }
     }
@@ -151,10 +208,8 @@ impl ReadbackTicket {
         }
 
         let chunk = self.inflight.take().expect("checked inflight chunk");
-        let has_guides = self.settings.debug_mode == 0;
-        let has_catcher = self.settings.debug_mode == 0
-            && self.settings.background_mode != 0
-            && self.settings.shadow_catcher.is_some();
+        let has_guides = self.layout.guides;
+        let has_catcher = self.layout.catcher;
 
         let mut single_guard: Option<G> = None;
         if self.partial.is_none() {
@@ -248,36 +303,9 @@ impl ReadbackTicket {
                 return Some(Err(format!("Failed to read mapped snapshot buffer: {e}")));
             }
         };
-        let records: &[SnapshotPixelRecordGpu] =
-            bytemuck::cast_slice(&mapped[..chunk.pixel_count as usize * SNAPSHOT_RECORD_BYTES]);
         let part = self.partial.as_mut().expect("initialized partial snapshot");
         debug_assert_eq!(part.pixels.len(), chunk.pixel_offset as usize);
-        for rec in records {
-            let cov = rec.rgba[3].clamp(0.0, 1.0);
-            part.pixels
-                .push([rec.rgba[0], rec.rgba[1], rec.rgba[2], cov]);
-            part.samples.push(rec.albedo_spp[3]);
-            if let Some(alb) = &mut part.albedo {
-                alb.push([
-                    f32::from_bits(rec.albedo_spp[0]).clamp(0.0, cov),
-                    f32::from_bits(rec.albedo_spp[1]).clamp(0.0, cov),
-                    f32::from_bits(rec.albedo_spp[2]).clamp(0.0, cov),
-                ]);
-            }
-            if let Some(nrm) = &mut part.normals {
-                nrm.push([
-                    rec.normal_pad[0].clamp(-cov, cov),
-                    rec.normal_pad[1].clamp(-cov, cov),
-                    rec.normal_pad[2].clamp(-cov, cov),
-                ]);
-            }
-            if let Some(cat) = &mut part.shadow_catcher {
-                let cu = rec.catcher_pad[0].max(0.0);
-                let cb = rec.catcher_pad[1].clamp(0.0, cu);
-                let cc = rec.catcher_pad[2].clamp(0.0, (1.0 - cov).max(0.0));
-                cat.push([cu, cb, cc]);
-            }
-        }
+        part.append_planes(&mapped, chunk.pixel_count as usize);
         drop(mapped);
         chunk.staging.unmap();
 
@@ -308,9 +336,9 @@ impl ReadbackTicket {
         &mut self,
         admit: &mut impl FnMut(usize) -> Result<G, String>,
     ) -> Option<Result<(TraceImage, G), String>> {
-        if self.total_pixels > SNAPSHOT_CHUNK_PIXELS {
+        if self.total_pixels > self.layout.chunk_pixels() {
             return Some(Err(
-                "Images exceeding 131072 pixels require owned readback admission".into(),
+                "Multi-chunk images require owned readback admission".into()
             ));
         }
         match self.consume_inflight_into_partial(admit, |_| None)? {
@@ -337,3 +365,67 @@ impl ReadbackTicket {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_chunks_charge_only_active_planes_and_fit_the_copy_budget() {
+        for (debug_mode, catcher, bytes) in
+            [(1, false, 20), (2, true, 20), (0, false, 44), (0, true, 56)]
+        {
+            let settings = TraceSettings {
+                debug_mode,
+                background_mode: 4,
+                shadow_catcher: catcher
+                    .then_some(cell_3d::render_recipe::ShadowCatcher { ground_height: 0. }),
+                ..Default::default()
+            };
+            let layout = SnapshotLayout::new(settings);
+            assert_eq!(layout.pixel_bytes, bytes);
+            assert_eq!(layout.catcher, catcher && debug_mode == 0);
+            assert_eq!(layout.guides, debug_mode == 0);
+            let cap = layout.chunk_pixels() as usize;
+            assert!(cap >= SNAPSHOT_CHUNK_PIXELS as usize);
+            assert!(cap * bytes <= SNAPSHOT_CHUNK_BYTES);
+            assert!((cap + 1) * bytes > SNAPSHOT_CHUNK_BYTES);
+            assert_eq!(
+                TraceImage::readback_layout_bytes_with_catcher(319, 243, debug_mode, catcher)
+                    .unwrap(),
+                size_of::<TraceImage>() + 319 * 243 * bytes,
+            );
+        }
+    }
+
+    #[test]
+    fn snapshot_planes_preserve_hdr_coverage_per_pixel_spp_and_short_tail() {
+        let mut part = PartialSnapshot {
+            pixels: Vec::with_capacity(3),
+            samples: Vec::with_capacity(3),
+            albedo: Some(Vec::with_capacity(3)),
+            normals: Some(Vec::with_capacity(3)),
+            shadow_catcher: Some(Vec::with_capacity(3)),
+            retained_bytes: 0,
+            boxed_guard: None,
+        };
+        let pixels = [[50.25_f32, 0.5, 0.25, 1.], [0.1, 0.2, 0.3, 0.5], [0.; 4]];
+        let samples = [65536_u32, 37, 0];
+        let albedo = [[1_f32, 0.1, 0.25], [0.2, 0.3, 0.4], [0.; 3]];
+        let normals = [[-1_f32, 0., 0.], [-0.2, 0.3, 0.1], [0.; 3]];
+        let catcher = [[0_f32; 3], [1., 0.5, 0.25], [2., 0.5, 1.]];
+        for range in [0..2, 2..3] {
+            let mut words = Vec::<u32>::new();
+            words.extend_from_slice(bytemuck::cast_slice(&pixels[range.clone()]));
+            words.extend_from_slice(&samples[range.clone()]);
+            for plane in [&albedo, &normals, &catcher] {
+                words.extend_from_slice(bytemuck::cast_slice(&plane[range.clone()]));
+            }
+            part.append_planes(bytemuck::cast_slice(&words), range.len());
+        }
+        assert_eq!(part.pixels, pixels);
+        assert_eq!(part.samples, samples);
+        assert_eq!(part.albedo.unwrap(), albedo);
+        assert_eq!(part.normals.unwrap(), normals);
+        assert_eq!(part.shadow_catcher.unwrap(), catcher);
+    }
+}

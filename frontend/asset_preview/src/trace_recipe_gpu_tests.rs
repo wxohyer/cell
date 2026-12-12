@@ -164,6 +164,58 @@ fn metal_context() -> RenderContext<'static> {
 
 #[test]
 #[ignore = "requires a real Metal device"]
+fn model_bounce_edits_only_restart_sampling_on_actual_changes() {
+    let context = metal_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut images = ui.external_images_mut();
+    let mut input = tests::fixture();
+    input.key.version.asset = input.key.model.asset;
+    let data = Arc::new(TraceRecipePreviewData::new_from_host(input, Arc::new(())).unwrap());
+    let mut preview = TraceRecipePreview::default();
+    let mut controls = crate::model_controls::ModelControlState::default();
+    preview.set_model_sampling(&controls);
+    preview.set_data(Some(data.clone())).unwrap();
+    preview.set_model_camera(data.camera());
+    let mut admitted = 0;
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    let original = output_pixels(&context, &images);
+    let mut front = preview.status().presented.unwrap();
+    let uploaded = preview
+        .active
+        .as_ref()
+        .unwrap()
+        .job
+        .tracer
+        .preparation_progress();
+    for depth in [3, 6] {
+        controls.trace_bounces = depth;
+        preview.set_model_sampling(&controls);
+        assert_eq!(preview.status().completed_spp, 0);
+        assert!(preview.status().presented.is_none());
+        assert!(preview.retiring.is_none());
+        let job = &preview.active.as_ref().unwrap().job;
+        assert_eq!(job.tracer.preparation_progress(), uploaded);
+        assert_eq!(job.settings.max_bounces, u32::from(depth));
+        assert_eq!(job.settings.diffuse_bounces, u32::from(depth));
+        assert_eq!(job.settings.glossy_bounces, u32::from(depth));
+        assert_eq!(job.settings.roulette_start, if depth == 3 { 3 } else { 2 });
+        assert_eq!(job.settings.conservative_roulette, depth > 3);
+        pump_complete(&context, &mut images, &mut preview, &mut admitted);
+        let next = preview.status().presented.unwrap();
+        assert!(next.epoch > front.epoch);
+        assert_eq!(next.host_view_tag, front.host_view_tag + 1);
+        assert!(Arc::ptr_eq(preview.retained_inputs()[0], &data));
+        preview.set_model_sampling(&controls);
+        assert_eq!(preview.status().working_epoch, Some(next.epoch));
+        assert_eq!(preview.status().completed_spp, 2);
+        front = next;
+    }
+    assert_eq!(output_pixels(&context, &images), original);
+}
+
+#[test]
+#[ignore = "requires a real Metal device"]
 fn model_camera_reuses_uploaded_scene_and_exposure_only_resolves() {
     let context = metal_context();
     let scope = context
@@ -751,7 +803,9 @@ fn model_interactive_resize_preserves_complete_front_and_restarts_at_physical_si
     preview.set_model_camera(camera);
     preview.set_model_exposure(0.);
     preview.set_model_denoise(render::pathtrace::GpuDenoiseMode::Standard);
-    let viewport = |moving| ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., moving).unwrap();
+    let viewport = |moving: bool| {
+        ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., moving.then_some(262_144)).unwrap()
+    };
     let allowance = TraceRecipeAllowance {
         start_job: true,
         encode_batch: true,
@@ -838,7 +892,7 @@ fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
     view.producer.set_model_camera(camera);
     // The Host authorizes 32² but the display and readback are 64².
     view.producer
-        .set_model_viewport(ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., false).unwrap());
+        .set_model_viewport(ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., None).unwrap());
     view.producer.set_model_denoise(GpuDenoiseMode::Standard);
     view.producer.set_model_exposure(0.);
     let blocked_upload = std::cell::Cell::new(false);

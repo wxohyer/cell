@@ -865,37 +865,46 @@ impl PathTracer {
         pins.retain_resources(&[&target.lease, &staging])
             .map_err(|e| e.to_string())?;
 
-        let mut packed = Vec::new();
-        packed
-            .try_reserve_exact(bytes as usize / 4)
-            .map_err(|_| "Denoised staging allocation failed")?;
-        packed.resize(bytes as usize / 4, 0.0f32);
-        for (channel, plane) in packed
-            .chunks_exact_mut(plane_bytes as usize / 4)
-            .enumerate()
+        // Pack directly into the leased staging buffer. Only the active row
+        // width is copied to the texture, so row padding needs no CPU writes.
+        let buffer = self.domain.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.pathtrace.denoised_upload"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
         {
-            for (row, dst) in plane.chunks_exact_mut(pitch as usize / 4).enumerate() {
-                let start = upload.next_pixel as usize + row * image.width as usize;
-                for (i, value) in dst[..width as usize].iter_mut().enumerate() {
-                    *value = if channel < 4 {
-                        image.pixels[start + i][channel]
+            let mut mapped = buffer
+                .get_mapped_range_mut(..)
+                .map_err(|e| format!("Denoised staging mapping failed: {e}"))?;
+            let mut words = mapped.slice(..).into_chunks::<4>().0;
+            for channel in 0..planes {
+                for row in 0..rows {
+                    let start = (upload.next_pixel + row * image.width) as usize;
+                    let source = start..start + width as usize;
+                    let offset = ((channel * plane_bytes + row * pitch) / 4) as usize;
+                    let dst = words.slice(offset..offset + width as usize);
+                    if channel < 4 {
+                        dst.write_iter(
+                            image.pixels[source]
+                                .iter()
+                                .map(|p| p[channel as usize].to_ne_bytes()),
+                        );
                     } else {
-                        image.shadow_catcher.as_ref().unwrap()[start + i][channel - 4]
-                    };
+                        let catcher = image.shadow_catcher.as_ref().unwrap();
+                        dst.write_iter(
+                            catcher[source]
+                                .iter()
+                                .map(|p| p[(channel - 4) as usize].to_ne_bytes()),
+                        );
+                    }
                 }
             }
         }
+        buffer.unmap();
         budget
             .report_cpu_prepared(bytes)
             .map_err(|e| e.to_string())?;
-        let buffer = self
-            .domain
-            .device()
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("render.pathtrace.denoised_upload"),
-                contents: bytemuck::cast_slice(&packed),
-                usage: wgpu::BufferUsages::COPY_SRC,
-            });
         // Encode copies on the host encoder so abandoning it cannot leak a
         // write into the next submission. Resolve reads catcher layers 10..13.
         for channel in 0..planes {

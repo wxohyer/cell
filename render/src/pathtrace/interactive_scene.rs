@@ -112,14 +112,10 @@ impl ProjectedTraceScene {
                     entry.insert(proof)
                 }
             };
-            let normal_uv = if proof.tangents.is_some() {
-                None
-            } else {
-                scene.materials[material]
-                    .binding_at(2)
-                    .or_else(|| scene.materials[material].binding_at(12))
-                    .map(|map| map.uv_set)
-            };
+            let normal_uv = proof
+                .tangents
+                .is_none()
+                .then(|| scene.materials[material].tangent_uv());
             let fingerprint = *proof.fingerprint().as_bytes();
             let mesh = *mesh_variants
                 .entry((fingerprint, normal_uv))

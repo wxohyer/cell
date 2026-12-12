@@ -7,17 +7,10 @@ struct UtilityParams {
     chunk: vec4<u32>,
 }
 
-struct SnapshotPixelRecord {
-    rgba: vec4<f32>,
-    albedo_spp: vec4<u32>,
-    normal_pad: vec4<f32>,
-    catcher_pad: vec4<f32>,
-}
-
 @group(0) @binding(0) var<uniform> util_params: UtilityParams;
 @group(0) @binding(1) var util_output_target: texture_storage_2d_array<r32float, read_write>;
 @group(0) @binding(2) var util_sample_count: texture_storage_2d<r32uint, read_write>;
-@group(0) @binding(3) var<storage, read_write> snapshot_out: array<SnapshotPixelRecord>;
+@group(0) @binding(3) var<storage, read_write> snapshot_out: array<u32>;
 
 @compute @workgroup_size(8, 8, 1)
 fn clear_targets(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -30,6 +23,14 @@ fn clear_targets(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var layer = 0u; layer < layers; layer = layer + 1u) {
         textureStore(util_output_target, ipixel, i32(layer), vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
+}
+
+// The mapped chunk matches the CPU vectors. Use scalar words to avoid
+// vec3 array padding. Plane offsets always use the current (possibly short) chunk.
+fn pack_rgb(base: u32, rgb: vec3<f32>) {
+    snapshot_out[base] = bitcast<u32>(rgb.x);
+    snapshot_out[base + 1u] = bitcast<u32>(rgb.y);
+    snapshot_out[base + 2u] = bitcast<u32>(rgb.z);
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -54,10 +55,13 @@ fn pack_snapshot_chunk(@builtin(global_invocation_id) gid: vec3<u32>) {
     let has_guides = (util_params.dims.w & 1u) != 0u;
     let has_catcher = (util_params.dims.w & 2u) != 0u;
 
-    var alb = vec3<f32>(0.0);
-    var nrm = vec3<f32>(0.0);
+    let n = util_params.chunk.y;
+    pack_rgb(4u * gid.x, max(vec3<f32>(r, g, b), vec3<f32>(0.0)));
+    snapshot_out[4u * gid.x + 3u] = bitcast<u32>(a);
+    snapshot_out[4u * n + gid.x] = spp;
+
     if has_guides {
-        alb = clamp(
+        let alb = clamp(
             vec3<f32>(
                 textureLoad(util_output_target, ipixel, 4).x,
                 textureLoad(util_output_target, ipixel, 5).x,
@@ -66,7 +70,7 @@ fn pack_snapshot_chunk(@builtin(global_invocation_id) gid: vec3<u32>) {
             vec3<f32>(0.0),
             vec3<f32>(a),
         );
-        nrm = clamp(
+        let nrm = clamp(
             vec3<f32>(
                 textureLoad(util_output_target, ipixel, 7).x,
                 textureLoad(util_output_target, ipixel, 8).x,
@@ -75,20 +79,14 @@ fn pack_snapshot_chunk(@builtin(global_invocation_id) gid: vec3<u32>) {
             vec3<f32>(-a),
             vec3<f32>(a),
         );
+        pack_rgb(5u * n + 3u * gid.x, alb);
+        pack_rgb(8u * n + 3u * gid.x, nrm);
     }
 
-    var cat = vec3<f32>(0.0);
     if has_catcher {
         let cu = max(textureLoad(util_output_target, ipixel, 10).x, 0.0);
         let cb = clamp(textureLoad(util_output_target, ipixel, 11).x, 0.0, cu);
         let cc = clamp(textureLoad(util_output_target, ipixel, 12).x, 0.0, max(1.0 - a, 0.0));
-        cat = vec3<f32>(cu, cb, cc);
+        pack_rgb(11u * n + 3u * gid.x, vec3<f32>(cu, cb, cc));
     }
-
-    snapshot_out[gid.x] = SnapshotPixelRecord(
-        vec4<f32>(max(r, 0.0), max(g, 0.0), max(b, 0.0), a),
-        vec4<u32>(bitcast<u32>(alb.x), bitcast<u32>(alb.y), bitcast<u32>(alb.z), spp),
-        vec4<f32>(nrm, 0.0),
-        vec4<f32>(cat, 0.0),
-    );
 }

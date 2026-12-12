@@ -6,8 +6,8 @@ use super::{
     bvh::{BvhPrimitive, GpuBvhNode, build_bvh},
     input::*,
     light_tree::{
-        BuiltLightAcceleration, EnvironmentCdfData, GpuEmissiveTriangle, build_environment_cdf,
-        MAX_EMISSIVE_TRIANGLES, build_light_tree, luminance, pack_analytic_lights,
+        BuiltLightAcceleration, EnvironmentCdfData, GpuEmissiveTriangle, MAX_EMISSIVE_TRIANGLES,
+        build_environment_cdf, build_light_tree, luminance, pack_analytic_lights,
     },
     material_input::validate_trace_material,
 };
@@ -214,6 +214,53 @@ impl PreparedScene {
     }
 }
 
+struct MeshPlan<'a> {
+    meshes: Vec<(&'a DecodedPrimitive, u8)>,
+    instances: Vec<(usize, usize)>,
+}
+
+// Keep the source slot for the first variant (also used for bounds). Only distinct
+// generated tangent frames need additional packed geometry. Never clone the input.
+fn mesh_plan<G: Borrow<DecodedPrimitive>>(scene: &TraceScene<G>) -> TraceResult<MeshPlan<'_>> {
+    let mut meshes: Vec<_> = scene
+        .meshes
+        .iter()
+        .map(|m| (m.geometry.borrow(), 0))
+        .collect();
+    let mut variants = vec![[None; 4]; meshes.len()];
+    let mut instances = Vec::with_capacity(scene.instances.len());
+    for inst in &scene.instances {
+        let slots = variants
+            .get_mut(inst.mesh)
+            .ok_or("Trace instance mesh index out of bounds")?;
+        let material = scene
+            .materials
+            .get(inst.material)
+            .ok_or("Trace instance material index out of bounds")?;
+        let geometry = meshes[inst.mesh].0;
+        let uv = if geometry.tangents.is_some() {
+            0
+        } else {
+            material.tangent_uv()
+        };
+        let first = slots.iter().all(Option::is_none);
+        let slot = slots
+            .get_mut(usize::from(uv))
+            .ok_or("Texture UV set out of bounds")?;
+        let index = *slot.get_or_insert_with(|| {
+            if first {
+                meshes[inst.mesh].1 = uv;
+                inst.mesh
+            } else {
+                meshes.push((geometry, uv));
+                meshes.len() - 1
+            }
+        });
+        instances.push((index, inst.material));
+    }
+    Ok(MeshPlan { meshes, instances })
+}
+
 pub fn estimate_preparation_preflight_bytes<G: Borrow<DecodedPrimitive>>(
     scene: &TraceScene<G>,
     cancelled: &dyn Fn() -> bool,
@@ -223,10 +270,16 @@ pub fn estimate_preparation_preflight_bytes<G: Borrow<DecodedPrimitive>>(
     }
     let mut tris = 0usize;
     let mut verts = 0usize;
-    for m in &scene.meshes {
-        let g = m.geometry.borrow();
+    for (g, _) in mesh_plan(scene)?.meshes {
+        // At most one extra vertex per shared index for the opposite UV orientation.
+        let copies = if g.tangents.is_none() && !g.texcoords.is_empty() {
+            g.positions.len().min(g.indices.len() / 2)
+        } else {
+            0
+        };
         verts = verts
             .checked_add(g.positions.len())
+            .and_then(|v| v.checked_add(copies))
             .ok_or("Vertex count overflow")?;
         tris = tris
             .checked_add(if g.indices.is_empty() {
@@ -308,31 +361,14 @@ pub fn prepare_with_limits<G: Borrow<DecodedPrimitive> + Send + Sync>(
         validate_trace_material(mat)?;
     }
     for inst in &scene.instances {
-        if inst.mesh >= scene.meshes.len() {
-            return Err("Trace instance mesh index out of bounds".into());
-        }
-        if inst.material >= scene.materials.len() {
-            return Err("Trace instance material index out of bounds".into());
-        }
         if inst.world.iter().flatten().any(|v| !v.is_finite()) {
             return Err("Trace instance world matrix contains non-finite entries".into());
         }
     }
 
-    // Determine which UV set each mesh needs for tangent generation if authored tangents are absent.
-    let mut mesh_tangent_uv = vec![0u8; scene.meshes.len()];
-    for inst in &scene.instances {
-        let mat = &scene.materials[inst.material];
-        let uv = mat
-            .binding_at(2)
-            .or_else(|| mat.binding_at(12))
-            .or_else(|| mat.binding_at(9))
-            .map_or(0, |b| b.uv_set);
-        mesh_tangent_uv[inst.mesh] = uv;
-    }
-
-    // Build per-mesh BLAS + compressed vertex/index buffers (parallel across meshes on Native).
-    let meshes = build_all_mesh_blas(&scene.meshes, &mesh_tangent_uv, cancelled)?;
+    let plan = mesh_plan(scene)?;
+    let meshes = build_all_mesh_blas(&plan.meshes, cancelled)?;
+    let instance_meshes = plan.instances;
 
     // Compute world bounds in f64 to derive a centered `origin` when coordinates are far from zero.
     let origin = compute_rebase_origin(&meshes, &scene.instances)?;
@@ -373,11 +409,6 @@ pub fn prepare_with_limits<G: Borrow<DecodedPrimitive> + Send + Sync>(
     let vert_vec4_offset =
         u32::try_from(inst_vec4_len + total_tri_vec4).map_err(|_| "Vertex offset overflow")?;
 
-    let instance_meshes: Vec<(usize, usize)> = scene
-        .instances
-        .iter()
-        .map(|i| (i.mesh, i.material))
-        .collect();
     let worlds: Vec<Matrix4> = scene.instances.iter().map(|i| i.world).collect();
 
     // Build TLAS first with provisional `blas_root = 0`, then shift `blas_root` by `tlas.len()`.
@@ -526,9 +557,8 @@ pub(crate) fn assemble_mat_light_stream(
     (out, tex_off, ana_off, emi_off, tree_off)
 }
 
-fn build_all_mesh_blas<G: Borrow<DecodedPrimitive> + Send + Sync>(
-    meshes: &[TraceMesh<G>],
-    tangent_uvs: &[u8],
+fn build_all_mesh_blas(
+    meshes: &[(&DecodedPrimitive, u8)],
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<Vec<MeshBlasRecord>> {
     if cancelled() {
@@ -545,15 +575,11 @@ fn build_all_mesh_blas<G: Borrow<DecodedPrimitive> + Send + Sync>(
             let mut results: Vec<Option<TraceResult<Vec<MeshBlasRecord>>>> =
                 (0..threads).map(|_| None).collect();
             std::thread::scope(|scope| {
-                for ((slot, mesh_chunk), uv_chunk) in results
-                    .iter_mut()
-                    .zip(meshes.chunks(chunk_size))
-                    .zip(tangent_uvs.chunks(chunk_size))
-                {
+                for (slot, mesh_chunk) in results.iter_mut().zip(meshes.chunks(chunk_size)) {
                     scope.spawn(move || {
                         let mut built = Vec::with_capacity(mesh_chunk.len());
-                        for (m, &uv) in mesh_chunk.iter().zip(uv_chunk) {
-                            match build_single_mesh(m.geometry.borrow(), uv, &|| false) {
+                        for &(geometry, uv) in mesh_chunk {
+                            match build_single_mesh(geometry, uv, &|| false) {
                                 Ok(rec) => built.push(rec),
                                 Err(err) => {
                                     *slot = Some(Err(err));
@@ -577,8 +603,8 @@ fn build_all_mesh_blas<G: Borrow<DecodedPrimitive> + Send + Sync>(
     }
 
     let mut all = Vec::with_capacity(meshes.len());
-    for (m, &uv) in meshes.iter().zip(tangent_uvs) {
-        all.push(build_single_mesh(m.geometry.borrow(), uv, cancelled)?);
+    for &(geometry, uv) in meshes {
+        all.push(build_single_mesh(geometry, uv, cancelled)?);
     }
     Ok(all)
 }
@@ -676,6 +702,11 @@ fn build_single_mesh(
         }
     }
 
+    // Normal and tangent generation both index source attributes before BVH packing.
+    if g.indices.iter().any(|&i| i as usize >= vert_count) {
+        return Err("Mesh triangle index out of bounds".into());
+    }
+
     let mut local_min = [f32::INFINITY; 3];
     let mut local_max = [f32::NEG_INFINITY; 3];
     for p in &g.positions {
@@ -699,24 +730,26 @@ fn build_single_mesh(
         .as_deref()
         .unwrap_or_else(|| generated_normals.as_deref().unwrap());
 
-    let generated_tangents = if g.tangents.is_none() {
-        Some(generate_lengyel_tangents(g, normals, tangent_uv, tri_count))
+    let generated;
+    let (tangents, indices, copies) = if let Some(authored) = &g.tangents {
+        (authored.as_slice(), g.indices.as_slice(), &[][..])
     } else {
-        None
+        generated = generate_lengyel_tangents(g, normals, tangent_uv, tri_count);
+        (
+            generated.tangents.as_slice(),
+            generated.indices.as_deref().unwrap_or(&g.indices),
+            generated.copies.as_slice(),
+        )
     };
-    let tangents = g
-        .tangents
-        .as_deref()
-        .unwrap_or_else(|| generated_tangents.as_deref().unwrap());
 
-    let mut vertices = Vec::with_capacity(vert_count * GPU_VERTEX_VEC4_STRIDE);
-    for v in 0..vert_count {
-        if v & 4095 == 0 && cancelled() {
+    let mut vertices = Vec::with_capacity(tangents.len() * GPU_VERTEX_VEC4_STRIDE);
+    let sources = (0..vert_count).chain(copies.iter().copied());
+    for (packed, (v, &tan)) in sources.zip(tangents).enumerate() {
+        if packed & 4095 == 0 && cancelled() {
             return Err("Mesh vertex packing cancelled".into());
         }
         let pos = g.positions[v];
         let nrm = normals[v];
-        let tan = tangents[v];
         let uv0 = g.texcoords.first().map_or([0.0, 0.0], |set| set[v]);
         let uv1 = g.texcoords.get(1).map_or(uv0, |set| set[v]);
         let uv2 = g.texcoords.get(2).map_or(uv0, |set| set[v]);
@@ -756,9 +789,6 @@ fn build_single_mesh(
         } else {
             (g.indices[t * 3], g.indices[t * 3 + 1], g.indices[t * 3 + 2])
         };
-        if i0 as usize >= vert_count || i1 as usize >= vert_count || i2 as usize >= vert_count {
-            return Err("Mesh triangle index out of bounds".into());
-        }
         let p0 = g.positions[i0 as usize];
         let p1 = g.positions[i1 as usize];
         let p2 = g.positions[i2 as usize];
@@ -766,7 +796,12 @@ fn build_single_mesh(
         let aabb_max = std::array::from_fn(|k| p0[k].max(p1[k]).max(p2[k]));
         let centroid = std::array::from_fn(|k| (p0[k] + p1[k] + p2[k]) * (1.0 / 3.0));
         let flags = u32::from(g.normals.is_none()); // bit 0: use flat geometric normal
-        raw_tris.push([i0, i1, i2, flags]);
+        let corners = if indices.is_empty() {
+            [i0, i1, i2]
+        } else {
+            [indices[3 * t], indices[3 * t + 1], indices[3 * t + 2]]
+        };
+        raw_tris.push([corners[0], corners[1], corners[2], flags]);
         bvh_prims.push(BvhPrimitive {
             index: t as u32,
             aabb_min,
@@ -831,20 +866,33 @@ fn generate_vertex_normals(g: &DecodedPrimitive, tri_count: usize) -> Vec<[f32; 
     normals
 }
 
+#[derive(Default)]
+struct GeneratedTangents {
+    tangents: Vec<[f32; 4]>,
+    // Only allocate a replacement index stream if a shared vertex needs both orientations.
+    indices: Option<Vec<u32>>,
+    copies: Vec<usize>,
+}
+
 fn generate_lengyel_tangents(
     g: &DecodedPrimitive,
     normals: &[[f32; 3]],
     uv_set: u8,
     tri_count: usize,
-) -> Vec<[f32; 4]> {
+) -> GeneratedTangents {
     let n_verts = g.positions.len();
     let Some(uvs) = g
         .texcoords
         .get(uv_set as usize)
         .or_else(|| g.texcoords.first())
     else {
-        return normals.iter().map(|&n| orthonormal_tangent(n)).collect();
+        return GeneratedTangents {
+            tangents: normals.iter().map(|&n| orthonormal_tangent(n)).collect(),
+            ..Default::default()
+        };
     };
+    let mut generated = GeneratedTangents::default();
+    let mut orientation = vec![(0i8, None::<u32>); if g.indices.is_empty() { 0 } else { n_verts }];
     let mut tan1 = vec![[0.0f32; 3]; n_verts];
     let mut tan2 = vec![[0.0f32; 3]; n_verts];
     for t in 0..tri_count {
@@ -888,16 +936,37 @@ fn generate_lengyel_tangents(
             (s1 * y2 - s2 * y1) * r,
             (s1 * z2 - s2 * z1) * r,
         ];
-        for idx in [i0, i1, i2] {
+        // A mirrored chart can share positions, normals and UVs along the fold.
+        // Keep the two derivative sums separate even if the UV seam is welded.
+        let sign = if denom < 0. { -1 } else { 1 };
+        for (corner, src) in [i0, i1, i2].into_iter().enumerate() {
+            let mut idx = src;
+            if !g.indices.is_empty() {
+                let (first, copy) = &mut orientation[src];
+                if *first == 0 {
+                    *first = sign;
+                } else if *first != sign {
+                    let split = *copy.get_or_insert_with(|| {
+                        generated.copies.push(src);
+                        tan1.push([0.; 3]);
+                        tan2.push([0.; 3]);
+                        (tan1.len() - 1) as u32
+                    });
+                    generated.indices.get_or_insert_with(|| g.indices.clone())[3 * t + corner] =
+                        split;
+                    idx = split as usize;
+                }
+            }
             for k in 0..3 {
                 tan1[idx][k] += sdir[k];
                 tan2[idx][k] += tdir[k];
             }
         }
     }
-    let mut out = Vec::with_capacity(n_verts);
-    for v in 0..n_verts {
-        let n = normals[v];
+    let mut out = Vec::with_capacity(tan1.len());
+    let sources = (0..n_verts).chain(generated.copies.iter().copied());
+    for (v, src) in sources.enumerate() {
+        let n = normals[src];
         let t = tan1[v];
         let n_dot_t = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
         let ortho = [
@@ -924,7 +993,8 @@ fn generate_lengyel_tangents(
             out.push(orthonormal_tangent(n));
         }
     }
-    out
+    generated.tangents = out;
+    generated
 }
 
 fn orthonormal_tangent(n: [f32; 3]) -> [f32; 4] {
@@ -1486,7 +1556,14 @@ mod emitter_registration_tests {
             ..Default::default()
         };
         let (_, _, _, mut emitted) = build_instances_and_tlas(
-            &[mesh], &[(0, 0)], &[IDENTITY], [0.; 3], &[0], &[(0, 0)], &[material], &|| false,
+            &[mesh],
+            &[(0, 0)],
+            &[IDENTITY],
+            [0.; 3],
+            &[0],
+            &[(0, 0)],
+            &[material],
+            &|| false,
         )
         .unwrap();
         assert_eq!(emitted.len(), MAX_EMISSIVE_TRIANGLES);

@@ -19,7 +19,7 @@
 
 节点库可搜索、拖放或激活添加；蓝图层级项拖到本画布定位已有节点，而不是复制节点。用兼容 Pin 拖连；按断线修饰键点击 Pin 或对应可见连线。节点移动和连接只在确认时提交一次，视觉融合动画不产生后续命令。文字字段按 Enter 或字段规则确认，Esc 可取消未提交输入。见[前端交互](../../../frontend/blueprint/README.md)、[连线反馈](blueprint-wire-feedback.md)、[颜色合成](blueprint-color-composition.md)和[属性提交响应](blueprint-property-latency.md)。
 
-打开独立蓝图时，右栏默认选中「变量」页。上方的「变量」和下方的「函数」可以分别折叠，内容区暂时留空。通过「视图 → 当前蓝图变量」或「视图 → 当前蓝图函数」可单独打开相应的声明编辑页。资源引用、共享库和实现可沿画布上的「打开所选引用 / 实现」导航；面包屑返回，固定历史版本只读。参见[变量作者契约](../../../docs/architecture/blueprint-variable-authoring.md)、[组合与导航](../../../docs/architecture/blueprint-instance-navigation.md)及[内嵌蓝图复用契约](../../../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
+打开独立蓝图时，右栏默认选中「变量」页。上方的「变量」和下方的「函数」是两张可以分别折叠的树表。上方可搜索、新建、编辑和删除变量。下方可新建和删除函数、修改纯度、增删输入输出参数及选择类型。确认后提交一次项目命令，取消会丢弃本次草稿。新建独立蓝图预置 Vector2、Quaternion 和 Matrix4x4 三个命名结构，变量及函数参数均可选择。已有作品保留自己的类型表。通过「视图 → 当前蓝图变量」或「视图 → 当前蓝图函数」可单独打开相应的声明编辑页。资源引用、共享库和实现可沿画布上的「打开所选引用 / 实现」导航；面包屑返回，固定历史版本只读。参见[变量作者契约](../../../docs/architecture/blueprint-variable-authoring.md)、[组合与导航](../../../docs/architecture/blueprint-instance-navigation.md)及[内嵌蓝图复用契约](../../../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
 
 内置库、外部 `.cellfn` 的实际节点从已注册目录发现，作者资产保存精确引用而不执行描述文本。开始使用及许可见[快速上手](blueprint-function-library-quickstart.md)、[项目函数库](function-libraries.md)和[Native helper](native-function-helper.md)。
 

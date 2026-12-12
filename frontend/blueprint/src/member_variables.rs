@@ -11,14 +11,14 @@ use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     Align, Button, DeclarativeUi, Message, Modal, OverlayPanel, OverlaySlot, Theme, TreeGrid,
     TreeGridColumn, TreeGridRow, TreeGridRowId, Typography, UiAction, UiActionKind, UiActionValue,
-    WidgetFactoryRegistry, WidgetId, WidgetRef,
+    WidgetExt, WidgetFactoryRegistry, WidgetId, WidgetRef, WidgetVisibility,
 };
 
 use crate::{
     author_members::{
         AuthorMemberRequest, AuthorMemberSelection, BlueprintAuthorForm, DeclarationContext,
-        MemberCategory, MemberFormEvent, VARIABLE_CREATE, VARIABLE_DELETE, VARIABLE_SET,
-        scalar_text,
+        MemberCategory, MemberFormEvent, PANEL_TYPES, VARIABLE_CREATE, VARIABLE_DELETE,
+        VARIABLE_SET, scalar_text,
     },
     blueprint_availability::BlueprintAvailability,
     form_projection as projection,
@@ -29,7 +29,8 @@ mod tests;
 
 thread_local! {
     static PANEL: ParsedTemplate = ParsedTemplate::parse(
-        "blueprint", "member-variables", 1, include_str!("../ui/member-variables.eui.xml"), "",
+        "blueprint", "member-variables", 2, include_str!("../ui/member-variables.eui.xml"),
+        include_str!("../ui/member-tools.eui.css"),
     ).expect("member variables panel");
     static DELETE: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "member-variable-delete", 1, include_str!("../ui/member-variable-delete.eui.xml"), "",
@@ -121,6 +122,8 @@ pub struct MemberVariablesPanel {
     visible: BTreeMap<TreeGridRowId, VariableId>,
     selected: Option<VariableId>,
     query: String,
+    searching: bool,
+    grid_width: f32,
     dialog: Option<Dialog>,
     pending: Option<Pending>,
 }
@@ -130,10 +133,7 @@ impl MemberVariablesPanel {
         let mut registry = WidgetFactoryRegistry::new();
         registry
             .register("MemberVariablesGrid", |_, _| {
-                Ok(Box::new(TreeGrid::new(vec![
-                    TreeGridColumn::new("名称", 172.0),
-                    TreeGridColumn::new("声明", 488.0),
-                ])))
+                Ok(Box::new(TreeGrid::new(columns(328.))))
             })
             .expect("member tree grid registration");
         let mut template = PANEL.with(|p| {
@@ -149,10 +149,59 @@ impl MemberVariablesPanel {
                 visible: BTreeMap::new(),
                 selected: None,
                 query: String::new(),
+                searching: false,
+                grid_width: 328.,
                 dialog: None,
                 pending: None,
             },
         )
+    }
+
+    pub fn outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
+        let mut outputs = vec![self.template.output_mut()];
+        if let Some(dialog) = &mut self.dialog {
+            match &mut dialog.content {
+                DialogContent::Edit { form, .. } => outputs.extend(form.outputs_mut()),
+                DialogContent::Delete { template, .. } => outputs.push(template.output_mut()),
+            }
+        }
+        outputs
+    }
+
+    pub fn has_draft(&self, scene: &eui::UiScene) -> bool {
+        matches!(self.dialog.as_ref().map(|dialog| &dialog.content),
+            Some(DialogContent::Edit { form, .. }) if form.has_draft(scene))
+    }
+
+    pub fn context(&self) -> Option<DeclarationContext> {
+        self.author.as_ref().map(|author| author.context)
+    }
+
+    pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) {
+        if self.pending.is_none() && self.dialog.is_some() {
+            if let Err(error) = self.close_dialog(ui) {
+                self.show_error(ui, &error);
+            }
+            self.sync(ui);
+        }
+    }
+
+    /// Preserve the current draft and input focus while the host is qualifying
+    /// the same source. A suspended view cannot submit a declaration.
+    pub fn suspend(&mut self, ui: &mut DeclarativeUi) {
+        if let Some(author) = &mut self.author {
+            author.availability.pending = true;
+            self.sync(ui);
+        }
+    }
+
+    /// Keep the definition's tree while discarding draft controls and any
+    /// selection change awaiting a receipt from the previous graph.
+    pub fn suspend_for_graph_change(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
+        self.close_dialog(ui)?;
+        self.pending = None;
+        self.suspend(ui);
+        Ok(())
     }
 
     /// Returns the currently mounted widget ID, including the active dialog's fields.
@@ -190,20 +239,23 @@ impl MemberVariablesPanel {
         if current.is_none() && author.is_none() {
             return Ok(());
         }
-        let same_scope = current.zip(author.as_ref()).is_some_and(|(a, b)| {
-            same_document(a.context, b.context) && a.context.graph == b.context.graph
-        });
-        let refresh_rows = !same_scope
-            || current.zip(author.as_ref()).is_some_and(|(a, b)| {
+        let pair = current.zip(author.as_ref());
+        let same_source = pair.is_some_and(|(a, b)| same_document(a.context, b.context));
+        let switched_graph = pair.is_some_and(|(a, b)| a.context.graph != b.context.graph);
+        let refresh_rows = !same_source
+            || pair.is_some_and(|(a, b)| {
                 !Arc::ptr_eq(&a.definition, &b.definition)
                     && (a.definition.variables != b.definition.variables
+                        || a.definition.bindings != b.definition.bindings
                         || a.definition.types != b.definition.types
                         || a.definition.imports != b.definition.imports
                         || a.definition.library_imports != b.definition.library_imports)
             });
-        if !same_scope && current.is_some() {
+        if current.is_some() && (!same_source || switched_graph) {
             self.close_dialog(ui)?;
             self.pending = None;
+        }
+        if self.author.is_some() && !same_source {
             self.selected = None;
             self.clear_search(ui);
             let feedback = self.id("member-feedback");
@@ -353,6 +405,21 @@ impl MemberVariablesPanel {
             }
             return Ok(Handled);
         }
+        if activated && action.source == self.id("member-toggle-search") {
+            if self.searching {
+                self.clear_search(ui);
+                self.refresh_rows(ui)?;
+            } else {
+                self.searching = true;
+            }
+            self.sync(ui);
+            if self.searching {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .request_focus(self.id("member-search"));
+            }
+            return Ok(Handled);
+        }
         if action.source == self.id("member-grid")
             && matches!(
                 action.kind,
@@ -392,6 +459,7 @@ impl MemberVariablesPanel {
 
     fn clear_search(&mut self, ui: &mut DeclarativeUi) {
         self.query.clear();
+        self.searching = false;
         let search = self.id("member-search");
         let scene = ui.runtime_mut().scene_mut();
         scene.retire_widget_edit_session(search, true);
@@ -401,29 +469,40 @@ impl MemberVariablesPanel {
     fn refresh_rows(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
         let mut rows = Vec::new();
         let mut visible = BTreeMap::new();
-        let group = self.author.as_ref().map(|author| {
-            let group = group_id(author.context);
-            rows.push(TreeGridRow::new(group, ["成员变量"]).with_expanded(true));
+        if let Some(author) = self.author.as_ref() {
             for variable in &author.definition.variables {
                 let declaration = nominal_type(&author.definition, variable.data_type);
                 let ty = declaration
                     .map(|item| item.name.as_str())
-                    .unwrap_or_else(|| variable.data_type.label());
+                    .unwrap_or_else(|| type_name(variable.data_type));
                 if !self.query.is_empty()
                     && !variable.name.to_lowercase().contains(&self.query)
                     && !ty.to_lowercase().contains(&self.query)
+                    && !variable
+                        .data_type
+                        .label()
+                        .to_lowercase()
+                        .contains(&self.query)
                 {
                     continue;
                 }
-                let summary = format!("{ty} = {}", default_caption(&variable.default, declaration));
+                let summary = default_caption(&variable.default, declaration, &author.definition);
                 let id = row_id(author.context, variable.id);
                 visible.insert(id, variable.id);
-                rows.push(
-                    TreeGridRow::new(id, [variable.name.clone(), summary]).with_parent(group),
+                rows.push(TreeGridRow::new(id, [variable.name.as_str(), ty, &summary]));
+                // Bounded preview only. The declaration editor still receives the
+                // complete validated value and its original field identities.
+                let limit = rows.len().saturating_add(64);
+                append_components(
+                    &mut rows,
+                    id,
+                    &variable.default,
+                    &author.definition,
+                    0,
+                    limit,
                 );
             }
-            group
-        });
+        }
         let selected = self
             .selected
             .and_then(|id| {
@@ -443,12 +522,6 @@ impl MemberVariablesPanel {
                         .downcast_mut::<TreeGrid>()
                         .expect("member grid");
                     grid.set_rows(rows).map_err(|error| error.to_string())?;
-                    if let Some(group) = group {
-                        // A selected member or a filtered match must be reachable.
-                        if selected.is_some() || !self.query.is_empty() {
-                            grid.set_expanded(group, true);
-                        }
-                    }
                     if grid.selected() != selected {
                         grid.set_selected(selected);
                     }
@@ -703,6 +776,30 @@ impl MemberVariablesPanel {
             .selected
             .map(|id| self.operation_reason(Operation::Delete(id)));
         let scene = ui.runtime_mut().scene_mut();
+        let grid = self.id("member-grid");
+        let width = scene
+            .with_widget(grid, |widget| widget.bounds().width().round())
+            .unwrap_or_default();
+        if width > 0. && width != self.grid_width {
+            self.grid_width = width;
+            scene.with_widget_mut_preserving_structure(grid, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .unwrap()
+                    .set_columns(columns(width));
+            });
+        }
+        let total = self
+            .author
+            .as_ref()
+            .map_or(0, |author| author.definition.variables.len());
+        let count = if self.query.is_empty() {
+            format!("实例变量  {total}")
+        } else {
+            format!("实例变量  {}/{total}", self.visible.len())
+        };
+        projection::label(scene, self.id("member-count"), &count);
         projection::button(scene, self.id("member-add"), create_reason.is_none());
         projection::button(scene, self.id("member-edit"), edit_reason == Some(None));
         projection::button(scene, self.id("member-remove"), delete_reason == Some(None));
@@ -714,9 +811,29 @@ impl MemberVariablesPanel {
                 .and_then(|reason| reason.as_deref())
                 .or_else(|| delete_reason.as_ref().and_then(|reason| reason.as_deref()))
                 .or(create_reason.as_deref())
-                .unwrap_or("")
+                .unwrap_or(if total == 0 {
+                    "暂无实例变量，点击 + 新建"
+                } else {
+                    ""
+                })
         };
         projection::label(scene, self.id("member-panel-status"), status);
+        for (key, visible) in [
+            ("member-search-visible", self.searching),
+            ("member-panel-status-visible", !status.is_empty()),
+        ] {
+            let visibility = if visible {
+                WidgetVisibility::Visible
+            } else {
+                WidgetVisibility::Collapsed
+            };
+            projection::update::<eui::Visibility>(
+                scene,
+                self.id(key),
+                |w| w.visibility() != visibility,
+                |w| w.set_visibility(visibility),
+            );
+        }
         self.sync_dialog(ui, false);
     }
 
@@ -740,6 +857,26 @@ impl MemberVariablesPanel {
                     "确认修改"
                 };
                 let scene = ui.runtime_mut().scene_mut();
+                let object = form.member_object_default();
+                let visibility = if object.is_some() {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                };
+                projection::update::<eui::Visibility>(
+                    scene,
+                    form.member_variable_control_id("member-object-visible")
+                        .unwrap(),
+                    |w| w.visibility() != visibility,
+                    |w| w.set_visibility(visibility),
+                );
+                if let Some(value) = object {
+                    projection::label(
+                        scene,
+                        form.member_variable_control_id("member-object").unwrap(),
+                        value,
+                    );
+                }
                 projection::update::<Button>(
                     scene,
                     button,
@@ -791,6 +928,90 @@ impl MemberVariablesPanel {
     }
 }
 
+fn columns(width: f32) -> Vec<TreeGridColumn> {
+    let usable = (width - 10.).max(0.);
+    let name = (usable * 0.39).round();
+    let ty = (usable * 0.27).round();
+    vec![
+        TreeGridColumn::new("名称", name),
+        TreeGridColumn::new("类型", ty),
+        TreeGridColumn::new("默认值", usable - name - ty),
+    ]
+}
+
+fn type_name(ty: PinType) -> &'static str {
+    PANEL_TYPES
+        .iter()
+        .find_map(|&(label, t)| (t == ty).then_some(label))
+        .unwrap_or_else(|| ty.label())
+}
+
+fn append_components(
+    rows: &mut Vec<TreeGridRow>,
+    parent: TreeGridRowId,
+    value: &AuthorValue,
+    definition: &BlueprintDefinition,
+    depth: usize,
+    limit: usize,
+) {
+    if depth >= 4 || rows.len() >= limit {
+        return;
+    }
+    let mut component = |name: &str, value: String| {
+        if rows.len() >= limit {
+            return;
+        }
+        let id = TreeGridRowId::new_v5(&parent, name.as_bytes());
+        rows.push(TreeGridRow::new(id, [name, "Float", &value]).with_parent(parent));
+    };
+    match value {
+        AuthorValue::Vector(values) => {
+            for (name, value) in ["X", "Y", "Z"].into_iter().zip(values) {
+                component(name, value.to_string());
+            }
+        }
+        AuthorValue::Color(values) => {
+            for (name, value) in ["R", "G", "B", "A"].into_iter().zip(values) {
+                component(name, value.to_string());
+            }
+        }
+        AuthorValue::Struct { ty, fields } => {
+            let Some(TypeDeclarationKind::Struct {
+                fields: declarations,
+            }) = nominal_type(definition, *ty).map(|item| &item.body)
+            else {
+                return;
+            };
+            for field in declarations {
+                if rows.len() >= limit {
+                    break;
+                }
+                let Some(child) = fields.get(&field.id) else {
+                    continue;
+                };
+                // The stored child carries its qualified imported/library type.
+                let child_ty = match child {
+                    AuthorValue::Array { ty, .. }
+                    | AuthorValue::Struct { ty, .. }
+                    | AuthorValue::Enum { ty, .. } => *ty,
+                    _ => field.data_type,
+                };
+                let declaration = nominal_type(definition, child_ty);
+                let label =
+                    declaration.map_or_else(|| type_name(child_ty), |item| item.name.as_str());
+                let caption = default_caption(child, declaration, definition);
+                let id = TreeGridRowId::new_v5(&parent, field.id.to_string().as_bytes());
+                rows.push(
+                    TreeGridRow::new(id, [field.name.as_str(), label, &caption])
+                        .with_parent(parent),
+                );
+                append_components(rows, id, child, definition, depth + 1, limit);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn same_document(a: DeclarationContext, b: DeclarationContext) -> bool {
     a.project == b.project && a.asset == b.asset && a.definition == b.definition
 }
@@ -837,10 +1058,30 @@ fn nominal_type(definition: &BlueprintDefinition, ty: PinType) -> Option<&TypeDe
     }
 }
 
-fn default_caption(value: &AuthorValue, declaration: Option<&TypeDeclaration>) -> String {
+fn default_caption(
+    value: &AuthorValue,
+    declaration: Option<&TypeDeclaration>,
+    definition: &BlueprintDefinition,
+) -> String {
     match value {
         AuthorValue::Array { items, .. } => format!("[{} 项]", items.len()),
-        AuthorValue::Struct { fields, .. } => format!("{{{} 个字段}}", fields.len()),
+        AuthorValue::Struct { fields, .. } => {
+            if let Some(TypeDeclarationKind::Struct {
+                fields: declarations,
+            }) = declaration.map(|item| &item.body)
+                && (2..=4).contains(&declarations.len())
+                && let Some(values) = declarations
+                    .iter()
+                    .map(|field| match fields.get(&field.id) {
+                        Some(AuthorValue::Number(value)) => Some(value.to_string()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+            {
+                return format!("({})", values.join(", "));
+            }
+            format!("{{{} 个字段}}", fields.len())
+        }
         AuthorValue::Enum { variant, .. } => {
             if let Some(TypeDeclarationKind::Enum { variants }) = declaration.map(|ty| &ty.body)
                 && let Some(item) = variants.iter().find(|item| item.id == *variant)
@@ -850,8 +1091,22 @@ fn default_caption(value: &AuthorValue, declaration: Option<&TypeDeclaration>) -
                 format!("枚举项 {variant}")
             }
         }
-        AuthorValue::Binding(id) => format!("绑定 {id}"),
-        AuthorValue::None => "空".into(),
+        AuthorValue::Binding(id) => definition
+            .bindings
+            .iter()
+            .find(|binding| binding.id == *id)
+            .map(|binding| binding.name.clone())
+            .unwrap_or_else(|| format!("绑定 {id}")),
+        AuthorValue::None => "None".into(),
+        AuthorValue::Vector([x, y, z]) => format!("({x}, {y}, {z})"),
+        AuthorValue::Color(values) if values.iter().all(|value| (0.0..=1.0).contains(value)) => {
+            let [r, g, b, a] = values.map(|value| (value * 255.).round() as u8);
+            if a == 255 {
+                format!("#{r:02X}{g:02X}{b:02X}")
+            } else {
+                format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+            }
+        }
         AuthorValue::String(text) | AuthorValue::Text(text) | AuthorValue::Name(text) => {
             let mut chars = text.chars();
             let mut preview: String = chars.by_ref().take(80).collect();

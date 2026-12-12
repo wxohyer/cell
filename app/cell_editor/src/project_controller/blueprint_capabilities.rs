@@ -105,6 +105,21 @@ impl ProjectController {
         self.blueprint_capabilities.retire();
     }
 
+    /// The v3 document command port rejects preparation during publication.
+    /// Keep projecting the accepted definition while the same writer is busy.
+    pub(crate) fn blueprint_member_availability(&mut self) -> BlueprintAvailability {
+        let mut availability = self.blueprint_operation_availability();
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|source| self.document_recovery.publishing_for(source))
+        {
+            availability.pending = true;
+            availability.blocked_reason = Some("正在同步上一笔修改…".into());
+        }
+        availability
+    }
+
     /// 只读能力按完整来源只派发一次；每帧仅比较缓存键，不同步查询文档或能力。
     pub(crate) fn blueprint_operation_availability(&mut self) -> BlueprintAvailability {
         let context = self.blueprint_edit_context();

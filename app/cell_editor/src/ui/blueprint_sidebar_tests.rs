@@ -54,7 +54,9 @@ fn active_key(app: &CellEditor) -> String {
         .unwrap()
 }
 
-fn assert_uninitialized(app: &CellEditor) {
+fn assert_member_trees(app: &CellEditor) {
+    assert!(app.variable_tree.is_some());
+    assert!(app.function_tree.is_some());
     assert!(app.blueprint_functions.is_none());
     assert!(app.blueprint_variables.is_none());
     assert_eq!(active_key(app), MEMBERS);
@@ -88,7 +90,7 @@ fn assert_uninitialized(app: &CellEditor) {
                         .unwrap()
                         .children()
                         .count(),
-                    0
+                    1
                 );
             })
             .unwrap();
@@ -205,14 +207,14 @@ fn open_from_menu(app: &mut CellEditor, key: &str) {
 }
 
 #[test]
-fn blueprint_opens_with_empty_stacked_views_and_tab_switching_keeps_them_empty() {
+fn blueprint_opens_with_stacked_member_trees_and_tab_switching_preserves_them() {
     let (_temporary, mut app, _) = fixture();
-    assert_uninitialized(&app);
+    assert_member_trees(&app);
     let before = author_state(&app);
     for key in ["properties", "debugger"] {
         click_secondary_tab(&mut app, key);
         click_secondary_tab(&mut app, MEMBERS);
-        assert_uninitialized(&app);
+        assert_member_trees(&app);
     }
     assert_eq!(author_state(&app), before);
 }
@@ -233,14 +235,14 @@ fn switching_documents_selects_members_only_for_blueprints() {
     open(&mut app, ui);
     assert_eq!(active_key(&app), "properties");
     open(&mut app, blueprint);
-    assert_uninitialized(&app);
+    assert_member_trees(&app);
 }
 
 #[test]
 fn sidebar_menu_and_pointer_keep_the_same_form_and_author_state() {
     for key in [FUNCTIONS, VARIABLES] {
         let (_temporary, mut app, _) = fixture();
-        assert_uninitialized(&app);
+        assert_member_trees(&app);
         let before = author_state(&app);
         open_from_menu(&mut app, key);
         let menu = panel_projection(&app, key);
@@ -269,14 +271,14 @@ fn sidebar_switching_preserves_dirty_author_revision_and_history() {
         },
     });
     settle(&mut app, None);
-    assert_uninitialized(&app);
+    assert_member_trees(&app);
     let before = author_state(&app);
     assert!(before.dirty);
     assert!(before.history.2 > 0);
     for key in ["properties", MEMBERS, "debugger", MEMBERS] {
         click_secondary_tab(&mut app, key);
         if key == MEMBERS {
-            assert_uninitialized(&app);
+            assert_member_trees(&app);
         }
         assert_eq!(author_state(&app), before);
     }

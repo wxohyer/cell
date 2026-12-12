@@ -1,23 +1,23 @@
 //! Independently mounted author view of a Blueprint's functions.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 
 use blueprint_editor::{
-    BlueprintDefinition, ExportId, GraphId, InterfaceDeclaration, InterfaceKind, NodeProperty,
-    PortDeclaration, behavior::member_ref,
+    BlueprintDefinition, ExportId, FunctionPurity, GraphId, InterfaceDeclaration, InterfaceKind,
+    InterfaceVisibility, NodeProperty, PortDeclaration, behavior::member_ref,
 };
 use cell_semantics::SemanticValue;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     Align, DeclarativeUi, Message, Modal, OverlayPanel, OverlaySlot, Theme, TreeGrid,
-    TreeGridColumn, TreeGridRow, TreeGridRowId, UiAction, UiActionKind, UiActionValue,
-    WidgetFactoryRegistry, WidgetId, WidgetRef,
+    TreeGridColumn, TreeGridRow, TreeGridRowId, UiAction, UiActionKind, UiActionValue, UiScene,
+    WidgetExt, WidgetFactoryRegistry, WidgetId, WidgetRef, WidgetVisibility,
 };
 
 use crate::{
     author_members::{
         AuthorMemberRequest, BlueprintAuthorForm, DeclarationContext, FUNCTION_CREATE,
-        INTERFACE_DELETE, MemberFormEvent,
+        INTERFACE_DELETE, MemberFormEvent, PANEL_TYPES,
     },
     blueprint_availability::BlueprintAvailability,
     form_projection as projection,
@@ -26,9 +26,13 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+const INTERFACE_SET: &str = "behavior.interface_set";
+const PUBLIC_FUNCTION_LIMIT: &str = "公开函数仅可修改名称和纯度";
+
 thread_local! {
     static PANEL: ParsedTemplate = ParsedTemplate::parse(
-        "blueprint", "member-functions", 1, include_str!("../ui/member-functions.eui.xml"), "",
+        "blueprint", "member-functions", 2, include_str!("../ui/member-functions.eui.xml"),
+        include_str!("../ui/member-tools.eui.css"),
     ).expect("member functions panel");
     static DELETE: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "member-function-delete", 1, include_str!("../ui/member-function-delete.eui.xml"), "",
@@ -65,7 +69,10 @@ pub enum MemberFunctionsOutcome {
 }
 
 enum DialogContent {
-    Create(Box<BlueprintAuthorForm>),
+    Signature {
+        form: Box<BlueprintAuthorForm>,
+        existing: bool,
+    },
     Delete {
         target: ExportId,
         template: TemplateInstance,
@@ -75,14 +82,15 @@ enum DialogContent {
 impl DialogContent {
     fn operation(&self) -> &'static str {
         match self {
-            Self::Create(_) => FUNCTION_CREATE,
+            Self::Signature { existing: true, .. } => INTERFACE_SET,
+            Self::Signature { .. } => FUNCTION_CREATE,
             Self::Delete { .. } => INTERFACE_DELETE,
         }
     }
 
     fn id(&self, key: &str) -> Option<WidgetId> {
         match self {
-            Self::Create(form) => form.member_function_control_id(key),
+            Self::Signature { form, .. } => form.member_function_control_id(key),
             Self::Delete { template, .. } => template.id(key),
         }
     }
@@ -105,6 +113,11 @@ pub struct MemberFunctionsPanel {
     template: TemplateInstance,
     author: Option<MemberFunctionsAuthor>,
     rows: BTreeMap<TreeGridRowId, ExportId>,
+    ports: BTreeMap<TreeGridRowId, (bool, usize)>,
+    total: usize,
+    visible_count: usize,
+    grid_width: Cell<f32>,
+    searching: bool,
     selected: Option<TreeGridRowId>,
     query: String,
     dialog: Option<Dialog>,
@@ -116,10 +129,7 @@ impl MemberFunctionsPanel {
         let mut registry = WidgetFactoryRegistry::new();
         registry
             .register("MemberFunctionsGrid", |_, _| {
-                Ok(Box::new(TreeGrid::new(vec![
-                    TreeGridColumn::new("名称", 172.0),
-                    TreeGridColumn::new("声明", 488.0),
-                ])))
+                Ok(Box::new(TreeGrid::new(columns(328.))))
             })
             .expect("function tree grid registration");
         let mut template = PANEL.with(|p| {
@@ -133,12 +143,68 @@ impl MemberFunctionsPanel {
                 template,
                 author: None,
                 rows: BTreeMap::new(),
+                ports: BTreeMap::new(),
+                total: 0,
+                visible_count: 0,
+                grid_width: Cell::new(0.),
+                searching: false,
                 selected: None,
                 query: String::new(),
                 dialog: None,
                 pending: None,
             },
         )
+    }
+
+    pub fn context(&self) -> Option<DeclarationContext> {
+        self.author.as_ref().map(|author| author.context)
+    }
+
+    pub fn outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
+        let mut outputs = vec![self.template.output_mut()];
+        if let Some(dialog) = self.dialog.as_mut() {
+            match &mut dialog.content {
+                DialogContent::Signature { form, .. } => outputs.extend(form.outputs_mut()),
+                DialogContent::Delete { template, .. } => outputs.push(template.output_mut()),
+            }
+        }
+        outputs
+    }
+
+    pub fn has_draft(&self, scene: &UiScene) -> bool {
+        self.dialog.as_ref().is_some_and(|dialog| {
+            matches!(&dialog.content, DialogContent::Signature { form, .. } if form.has_draft(scene))
+        })
+    }
+
+    pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if self.pending.is_some() || self.dialog.is_none() {
+            return false;
+        }
+        if let Err(error) = self.close_dialog(ui) {
+            self.show_error(ui, &error);
+            return false;
+        }
+        self.sync(ui);
+        true
+    }
+
+    /// Retain unsubmitted text across a temporary author read gap. Never
+    /// permit confirmation without the matching live author projection.
+    pub fn suspend(&mut self, ui: &mut DeclarativeUi) {
+        if let Some(author) = self.author.as_mut() {
+            author.availability.pending = true;
+        }
+        self.sync(ui);
+    }
+
+    /// Preserve definition-level navigation while the new graph is loading.
+    /// The host still owns the command receipt, but it must not retarget this tree.
+    pub fn suspend_for_graph_change(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
+        self.close_dialog(ui)?;
+        self.pending = None;
+        self.suspend(ui);
+        Ok(())
     }
 
     pub fn control_id(&self, key: &str) -> Option<WidgetId> {
@@ -149,7 +215,7 @@ impl MemberFunctionsPanel {
 
     /// Returns a field widget from a currently mounted signature row.
     pub fn port_control_id(&self, output: bool, index: usize, key: &str) -> Option<WidgetId> {
-        let DialogContent::Create(form) = &self.dialog.as_ref()?.content else {
+        let DialogContent::Signature { form, .. } = &self.dialog.as_ref()?.content else {
             return None;
         };
         form.port_control_id(output, index, key)
@@ -177,6 +243,7 @@ impl MemberFunctionsPanel {
             return Err("当前蓝图与函数声明来源不一致".into());
         }
         if self.author.is_none() && author.is_none() {
+            self.sync(ui);
             return Ok(());
         }
         let pair = self.author.as_ref().zip(author.as_ref());
@@ -196,10 +263,11 @@ impl MemberFunctionsPanel {
         let switched_graph = pair.is_some_and(|(a, b)| a.context.graph != b.context.graph);
         if self.author.is_some() && (!same_document || switched_graph) {
             self.close_dialog(ui)?;
+            self.pending = None;
         }
         if self.author.is_some() && !same_document {
-            self.pending = None;
             self.selected = None;
+            self.searching = false;
             self.clear_search(ui);
             ui.runtime_mut()
                 .scene_mut()
@@ -278,6 +346,42 @@ impl MemberFunctionsPanel {
         if self.dialog.is_some() {
             return self.dialog_action(ui, action);
         }
+        if action.source == self.id("function-toggle-search")
+            && action.kind == UiActionKind::Activated
+        {
+            self.searching = !self.searching;
+            if !self.searching {
+                self.clear_search(ui);
+                self.refresh_rows(ui)?;
+            }
+            self.sync(ui);
+            if self.searching {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .request_focus(self.id("function-search"));
+            }
+            return Ok(Handled);
+        }
+        if action.source == self.id("function-pure")
+            && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Bool(pure) = action.value
+        {
+            if let Some(reason) = self.operation_reason(INTERFACE_SET) {
+                return Err(reason);
+            }
+            let selected = self.selected_function().ok_or("请先选择函数")?;
+            if pure == (selected.purity == FunctionPurity::Pure) {
+                return Ok(Handled);
+            }
+            let author = self.author.as_ref().unwrap();
+            let (_, mut form) = BlueprintAuthorForm::edit_member_function(
+                author.context,
+                author.definition.clone(),
+                selected.id,
+                &ui.theme(),
+            )?;
+            return Ok(self.submit(ui, form.function_purity_request(pure)?));
+        }
         if action.source == self.id("function-search")
             && action.kind == UiActionKind::ValueChanged
             && let UiActionValue::Text(text) = &action.value
@@ -300,6 +404,10 @@ impl MemberFunctionsPanel {
             self.selected = self.rows.contains_key(&id).then_some(id);
             self.sync(ui);
             if action.kind == UiActionKind::Activated && self.selected.is_some() {
+                if self.ports.contains_key(&id) && self.operation_reason(INTERFACE_SET).is_none() {
+                    self.open_dialog(ui, INTERFACE_SET, None)?;
+                    return Ok(Handled);
+                }
                 return self.navigate();
             }
             return Ok(Handled);
@@ -311,10 +419,19 @@ impl MemberFunctionsPanel {
             return self.navigate();
         }
         if action.source == self.id("function-add") {
-            self.open_dialog(ui, None)?;
+            self.open_dialog(ui, FUNCTION_CREATE, None)?;
         } else if action.source == self.id("function-remove") {
-            let selected = self.selected_function().ok_or("请先选择函数")?;
-            self.open_dialog(ui, Some(selected.id))?;
+            self.open_dialog(ui, INTERFACE_DELETE, None)?;
+        } else if action.source == self.id("function-edit") {
+            self.open_dialog(ui, INTERFACE_SET, None)?;
+        } else if action.source == self.id("function-add-input")
+            || action.source == self.id("function-add-output")
+        {
+            self.open_dialog(
+                ui,
+                INTERFACE_SET,
+                Some(action.source == self.id("function-add-output")),
+            )?;
         } else {
             return Ok(Ignored);
         }
@@ -346,11 +463,31 @@ impl MemberFunctionsPanel {
         if let Some(reason) = self.dialog_reason() {
             return if apply { Err(reason) } else { Ok(Handled) };
         }
+        if apply
+            && let Some(Dialog {
+                content: DialogContent::Signature { form, .. },
+                ..
+            }) = &self.dialog
+            && !form.has_composition(ui.runtime().scene())
+            && form.unchanged_member_function()
+        {
+            self.close_dialog(ui)?;
+            self.sync(ui);
+            return Ok(Handled);
+        }
         let dialog = self.dialog.as_mut().expect("active dialog");
         let event = match &mut dialog.content {
-            DialogContent::Create(form) => {
+            DialogContent::Signature { form, .. } => {
                 if apply && form.has_composition(ui.runtime().scene()) {
-                    return Err("请先结束输入法组合再创建函数".into());
+                    return Err("请先结束输入法组合再确认函数".into());
+                }
+                if form.public_function_signature()
+                    && !apply
+                    && !["member-name", "member-pure"]
+                        .iter()
+                        .any(|key| form.member_function_control_id(key) == Some(action.source))
+                {
+                    return Ok(Ignored);
                 }
                 let action = form.action(action)?;
                 if matches!(action, Some(MemberFormEvent::Rebuild)) {
@@ -372,31 +509,36 @@ impl MemberFunctionsPanel {
             }),
         };
         match event {
-            Some(MemberFormEvent::Submit(request)) => {
-                let submission = MemberFunctionsSubmission {
-                    token: WidgetId::new_v4(),
-                    context: dialog.baseline,
-                    request,
-                };
-                self.pending = Some(Pending {
-                    submission: submission.clone(),
-                    accepted: false,
-                    before: self
-                        .author
-                        .as_ref()
-                        .expect("current author")
-                        .definition
-                        .clone(),
-                });
-                self.sync(ui);
-                Ok(MemberFunctionsEvent::Submit(submission))
-            }
+            Some(MemberFormEvent::Submit(request)) => Ok(self.submit(ui, request)),
             Some(MemberFormEvent::Changed | MemberFormEvent::Rebuild) => {
                 self.sync(ui);
                 Ok(Handled)
             }
             _ => Ok(Ignored),
         }
+    }
+
+    fn submit(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        request: AuthorMemberRequest,
+    ) -> MemberFunctionsEvent {
+        let author = self.author.as_ref().expect("checked declaration source");
+        let submission = MemberFunctionsSubmission {
+            token: WidgetId::new_v4(),
+            context: self
+                .dialog
+                .as_ref()
+                .map_or(author.context, |dialog| dialog.baseline),
+            request,
+        };
+        self.pending = Some(Pending {
+            submission: submission.clone(),
+            accepted: false,
+            before: author.definition.clone(),
+        });
+        self.sync(ui);
+        MemberFunctionsEvent::Submit(submission)
     }
 
     fn navigate(&self) -> Result<MemberFunctionsEvent, String> {
@@ -411,20 +553,25 @@ impl MemberFunctionsPanel {
     fn open_dialog(
         &mut self,
         ui: &mut DeclarativeUi,
-        target: Option<ExportId>,
+        operation: &'static str,
+        append: Option<bool>,
     ) -> Result<(), String> {
-        let operation = if target.is_some() {
-            INTERFACE_DELETE
-        } else {
-            FUNCTION_CREATE
-        };
         if let Some(reason) = self.operation_reason(operation) {
             return Err(reason);
         }
+        if (operation == INTERFACE_DELETE || append.is_some())
+            && self
+                .selected_function()
+                .is_some_and(|f| f.visibility == InterfaceVisibility::Public)
+        {
+            return Err(PUBLIC_FUNCTION_LIMIT.into());
+        }
         let author = self.author.as_ref().expect("enabled operation has author");
         let baseline = author.context;
-        let (title, content) = if let Some(target) = target {
-            let function = function(&author.definition, target).ok_or("函数已从当前蓝图移除")?;
+        let mut focus = self.selected.and_then(|id| self.ports.get(&id)).copied();
+        let (title, content) = if operation == INTERFACE_DELETE {
+            let function = self.selected_function().ok_or("请先选择函数")?;
+            let target = function.id;
             let mut template = DELETE.with(|p| {
                 p.instantiate(&WidgetFactoryRegistry::new(), &ui.theme())
                     .expect("member function confirmation")
@@ -461,14 +608,53 @@ impl MemberFunctionsPanel {
             }
             ("删除函数", DialogContent::Delete { target, template })
         } else {
-            let (root, mut form) = BlueprintAuthorForm::new_member_function(
-                baseline,
-                author.definition.clone(),
-                &ui.theme(),
-            );
+            let existing = operation == INTERFACE_SET;
+            let (root, mut form) = if existing {
+                let selected = self.selected_function().ok_or("请先选择函数")?;
+                BlueprintAuthorForm::edit_member_function(
+                    baseline,
+                    author.definition.clone(),
+                    selected.id,
+                    &ui.theme(),
+                )?
+            } else {
+                focus = None;
+                BlueprintAuthorForm::new_member_function(
+                    baseline,
+                    author.definition.clone(),
+                    &ui.theme(),
+                )
+            };
+            if let Some(output) = append {
+                let selected = self.selected_function().ok_or("请先选择函数")?;
+                focus = Some((
+                    output,
+                    if output {
+                        selected.outputs.len()
+                    } else {
+                        selected.inputs.len()
+                    },
+                ));
+                form.append_member_row(output)?;
+            }
+            if form.public_function_signature() {
+                focus = None;
+            }
             self.mount_dialog(ui, Some(root))?;
             form.install_rows(ui);
-            ("添加函数", DialogContent::Create(Box::new(form)))
+            let title = match append {
+                Some(true) => "添加输出参数",
+                Some(false) => "添加输入参数",
+                None if existing => "编辑函数",
+                _ => "新建函数",
+            };
+            (
+                title,
+                DialogContent::Signature {
+                    form: Box::new(form),
+                    existing,
+                },
+            )
         };
         self.dialog = Some(Dialog { baseline, content });
         projection::label(
@@ -477,7 +663,10 @@ impl MemberFunctionsPanel {
             title,
         );
         self.sync_dialog(ui);
-        if let Some(field) = self.control_id("member-name") {
+        if let Some(field) = focus
+            .and_then(|(output, index)| self.port_control_id(output, index, "row-name"))
+            .or_else(|| self.control_id("member-name"))
+        {
             ui.runtime_mut().scene_mut().request_focus(field);
         }
         Ok(())
@@ -485,7 +674,7 @@ impl MemberFunctionsPanel {
 
     fn close_dialog(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
         if let Some(dialog) = self.dialog.take() {
-            if let DialogContent::Create(mut form) = dialog.content {
+            if let DialogContent::Signature { mut form, .. } = dialog.content {
                 form.retire_input_composition(ui);
             }
             self.mount_dialog(ui, None)?;
@@ -560,16 +749,25 @@ impl MemberFunctionsPanel {
     fn refresh_rows(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
         let mut rows = Vec::new();
         let mut ids = BTreeMap::new();
-        let mut kind_rows = BTreeMap::new();
-        let group = self.author.as_ref().map(|author| {
-            let group = function_group(author.context);
-            rows.push(TreeGridRow::new(group, ["函数"]).with_expanded(true));
+        let mut ports = BTreeMap::new();
+        let mut first = None;
+        let mut selected_owner = None;
+        let mut total = 0;
+        let mut visible_count = 0;
+        if let Some(author) = self.author.as_ref() {
             let ty = |port: &PortDeclaration| {
-                author
-                    .definition
-                    .type_declaration(port.data_type)
-                    .map(|declaration| declaration.name.as_str())
-                    .unwrap_or_else(|_| port.data_type.label())
+                PANEL_TYPES
+                    .iter()
+                    .find(|(_, ty)| *ty == port.data_type)
+                    .map(|(name, _)| *name)
+                    .or_else(|| {
+                        author
+                            .definition
+                            .type_declaration(port.data_type)
+                            .ok()
+                            .map(|declaration| declaration.name.as_str())
+                    })
+                    .unwrap_or_else(|| port.data_type.label())
             };
             for function in author
                 .definition
@@ -577,49 +775,75 @@ impl MemberFunctionsPanel {
                 .iter()
                 .filter(|item| item.kind == InterfaceKind::Function)
             {
-                let signature = signature_caption(function, ty);
+                total += 1;
                 if !self.query.is_empty()
                     && !function.name.to_lowercase().contains(&self.query)
-                    && !signature.to_lowercase().contains(&self.query)
+                    && !signature_caption(function, ty)
+                        .to_lowercase()
+                        .contains(&self.query)
                 {
                     continue;
                 }
+                visible_count += 1;
                 let id = function_row(author.context, function.id);
+                first.get_or_insert(id);
+                if self.selected.and_then(|row| self.rows.get(&row)) == Some(&function.id) {
+                    selected_owner = Some(id);
+                }
                 ids.insert(id, function.id);
+                let purity = if function.purity == FunctionPurity::Pure {
+                    "纯函数"
+                } else {
+                    "非纯函数"
+                };
                 rows.push(
-                    TreeGridRow::new(id, [function.name.clone(), signature]).with_parent(group),
+                    TreeGridRow::new(id, [function.name.as_str(), purity]).with_expanded(
+                        first == Some(id) || !self.query.is_empty() || self.selected == Some(id),
+                    ),
                 );
-                for (side, ports) in [("输入", &function.inputs), ("返回", &function.outputs)] {
-                    for port in ports {
-                        let port_id =
-                            TreeGridRowId::new_v5(&id, format!("{side}/{}", port.id).as_bytes());
+                for (output, side, parameters) in [
+                    (false, "输入", &function.inputs),
+                    (true, "输出", &function.outputs),
+                ] {
+                    let group = TreeGridRowId::new_v5(&id, side.as_bytes());
+                    ids.insert(group, function.id);
+                    rows.push(
+                        TreeGridRow::new(group, [format!("{side}  {}", parameters.len())])
+                            .with_parent(id)
+                            .with_expanded(true),
+                    );
+                    for (index, port) in parameters.iter().enumerate() {
+                        let port_id = TreeGridRowId::new_v5(&group, port.id.to_string().as_bytes());
                         ids.insert(port_id, function.id);
-                        kind_rows.insert(port_id, id);
+                        ports.insert(port_id, (output, index));
                         rows.push(
-                            TreeGridRow::new(
-                                port_id,
-                                [format!("{side} · {}", port.name), ty(port).to_owned()],
-                            )
-                            .with_parent(id),
+                            TreeGridRow::new(port_id, [port.name.as_str(), ty(port)])
+                                .with_parent(group),
                         );
                     }
                 }
             }
-            group
-        });
-        let selected = self.selected.filter(|id| ids.contains_key(id));
+        }
+        // Removing a selected port should leave its function selected. Jumping
+        // to a different function would retarget the next toolbar action.
+        let selected = self
+            .selected
+            .filter(|id| ids.contains_key(id))
+            .or(selected_owner)
+            .or(first);
+        let search_result = selected_owner.or(first).filter(|_| !self.query.is_empty());
         self.selected = ui
             .runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.id("function-grid"), |widget| {
                 let grid = widget.as_any_mut().downcast_mut::<TreeGrid>().unwrap();
                 grid.set_rows(rows).map_err(|error| error.to_string())?;
-                if let Some(group) = group {
-                    if selected.is_some() || !self.query.is_empty() {
-                        grid.set_expanded(group, true);
-                    }
-                    if let Some(parent) = selected.and_then(|id| kind_rows.get(&id)) {
-                        grid.set_expanded(*parent, true);
+                // set_rows preserves a user's collapsed branches, even if the
+                // only match of a new query is a parameter inside one of them.
+                if let Some(id) = search_result {
+                    grid.set_expanded(id, true);
+                    for side in ["输入", "输出"] {
+                        grid.set_expanded(TreeGridRowId::new_v5(&id, side.as_bytes()), true);
                     }
                 }
                 if grid.selected() != selected {
@@ -629,6 +853,9 @@ impl MemberFunctionsPanel {
             })
             .ok_or("请先挂载蓝图函数面板")??;
         self.rows = ids;
+        self.ports = ports;
+        self.visible_count = visible_count;
+        self.total = total;
         Ok(())
     }
 
@@ -670,8 +897,51 @@ impl MemberFunctionsPanel {
     fn sync(&self, ui: &mut DeclarativeUi) {
         let create = self.operation_reason(FUNCTION_CREATE);
         let delete = self.operation_reason(INTERFACE_DELETE);
-        let selected = self.selected_function().is_some();
+        let selected = self.selected_function();
+        let update = self.operation_reason(INTERFACE_SET);
+        let editable = selected.is_some() && update.is_none();
+        let public = selected.is_some_and(|item| item.visibility == InterfaceVisibility::Public);
         let scene = ui.runtime_mut().scene_mut();
+        let grid = self.id("function-grid");
+        let width = scene
+            .with_widget(grid, |widget| widget.bounds().width().round())
+            .unwrap_or_default();
+        if width > 0. && width != self.grid_width.replace(width) {
+            scene.with_widget_mut_preserving_structure(grid, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .unwrap()
+                    .set_columns(columns(width));
+            });
+        }
+        let count = if self.query.is_empty() {
+            format!("函数  {}", self.total)
+        } else {
+            format!("函数  {}/{}", self.visible_count, self.total)
+        };
+        projection::label(scene, self.id("function-count"), &count);
+        let pure = selected.is_some_and(|item| item.purity == FunctionPurity::Pure);
+        projection::update::<eui::Checkbox>(
+            scene,
+            self.id("function-pure"),
+            |w| w.is_checked() != pure || w.is_enabled() != editable,
+            |w| {
+                w.set_checked(pure);
+                w.set_enabled(editable);
+            },
+        );
+        projection::button(scene, self.id("function-edit"), editable);
+        projection::button(
+            scene,
+            self.id("function-add-input"),
+            editable && !public && selected.is_some_and(|item| item.inputs.len() < 256),
+        );
+        projection::button(
+            scene,
+            self.id("function-add-output"),
+            editable && !public && selected.is_some_and(|item| item.outputs.len() < 256),
+        );
         projection::button(scene, self.id("function-add"), create.is_none());
         projection::button(
             scene,
@@ -681,16 +951,40 @@ impl MemberFunctionsPanel {
         projection::button(
             scene,
             self.id("function-remove"),
-            selected && delete.is_none(),
+            selected.is_some() && !public && delete.is_none(),
         );
         let status = if self.rows.is_empty() && !self.query.is_empty() {
             "没有匹配的函数"
         } else {
-            if selected { delete.as_deref() } else { None }
+            selected
+                .and(update.as_deref())
                 .or(create.as_deref())
-                .unwrap_or("")
+                .unwrap_or(if self.total == 0 {
+                    "暂无函数，点击 + 新建"
+                } else if public {
+                    PUBLIC_FUNCTION_LIMIT
+                } else {
+                    ""
+                })
         };
         projection::label(scene, self.id("function-panel-status"), status);
+        for (key, show) in [
+            ("function-search-visible", self.searching),
+            ("function-signature-visible", selected.is_some()),
+            ("function-panel-status-visible", !status.is_empty()),
+        ] {
+            let visibility = if show {
+                WidgetVisibility::Visible
+            } else {
+                WidgetVisibility::Collapsed
+            };
+            projection::update::<eui::Visibility>(
+                scene,
+                self.id(key),
+                |w| w.visibility() != visibility,
+                |w| w.set_visibility(visibility),
+            );
+        }
         self.sync_dialog(ui);
     }
 
@@ -702,7 +996,21 @@ impl MemberFunctionsPanel {
         let pending = self.pending.is_some();
         let status = reason.as_deref().unwrap_or("");
         match &dialog.content {
-            DialogContent::Create(form) => form.sync(ui, reason.is_none(), status),
+            DialogContent::Signature { form, existing } => {
+                let hint = if status.is_empty() && form.public_function_signature() {
+                    PUBLIC_FUNCTION_LIMIT
+                } else {
+                    status
+                };
+                form.sync(ui, reason.is_none(), hint);
+                let text = if *existing { "确认修改" } else { "创建" };
+                projection::update::<eui::Button>(
+                    ui.runtime_mut().scene_mut(),
+                    form.member_function_control_id("member-apply").unwrap(),
+                    |button| button.label() != text,
+                    |button| button.set_label(text),
+                );
+            }
             DialogContent::Delete { template, .. } => {
                 let scene = ui.runtime_mut().scene_mut();
                 projection::label(
@@ -753,6 +1061,15 @@ impl MemberFunctionsPanel {
     fn id(&self, key: &str) -> WidgetId {
         self.template.id(key).expect("function panel control")
     }
+}
+
+fn columns(width: f32) -> Vec<TreeGridColumn> {
+    let usable = (width - 10.).max(0.);
+    let name = (usable * 0.55).round();
+    vec![
+        TreeGridColumn::new("名称", name),
+        TreeGridColumn::new("类型", usable - name),
+    ]
 }
 
 fn function(definition: &BlueprintDefinition, id: ExportId) -> Option<&InterfaceDeclaration> {

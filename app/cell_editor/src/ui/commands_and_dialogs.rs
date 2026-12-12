@@ -1119,6 +1119,12 @@ impl CellEditor {
                     }
                 });
         }
+        if let Some(tree) = self.variable_tree.as_mut() {
+            tree.cancel_unconfirmed_draft(&mut self.declarative);
+        }
+        if let Some(tree) = self.function_tree.as_mut() {
+            tree.cancel_unconfirmed_draft(&mut self.declarative);
+        }
         for form in [&mut self.blueprint_variables, &mut self.blueprint_functions]
             .into_iter()
             .flatten()

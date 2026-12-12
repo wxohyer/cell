@@ -6,10 +6,16 @@ use blueprint_editor_frontend::author_members::{
 };
 use cell_id::IdGeneratorExt;
 
+#[path = "blueprint_functions/tree.rs"]
+mod tree;
+pub(super) use tree::FunctionTree;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum MemberPage {
     Functions,
     Variables,
+    FunctionTree,
+    VariableTree,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum MemberTerminal {
@@ -24,6 +30,7 @@ pub(super) struct MemberSubmission {
     before: DeclarationContext,
     cursor: Option<cell_project::ProjectEditCursor>,
     terminal: Option<MemberTerminal>,
+    rejection: Option<String>,
     receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     accepted: Option<(
         crate::blueprint_actions::BlueprintEditContext,
@@ -40,7 +47,7 @@ impl CellEditor {
         context: DeclarationContext,
         intent: AuthorMemberRequest,
     ) {
-        if matches!(page, MemberPage::Functions)
+        if matches!(page, MemberPage::Functions | MemberPage::FunctionTree)
             && !self
                 .project_controller
                 .blueprint_declaration_semantics_current()
@@ -51,28 +58,30 @@ impl CellEditor {
             });
             return;
         }
-        if matches!(page, MemberPage::Functions)
-            && (self.project_controller.blueprint_edit_context() != context.graph_context()
-                || !self
-                    .project_controller
-                    .blueprint_snapshot()
-                    .is_some_and(|snapshot| {
-                        snapshot.project == context.project
-                            && snapshot.asset == context.asset
-                            && snapshot
-                                .author_definition
-                                .as_ref()
-                                .is_some_and(|definition| definition.id == context.definition)
-                    })
-                || !self.author_surface_is_blueprint()
-                || self
-                    .project_controller
-                    .active_document()
-                    .is_none_or(|(asset, _)| asset != context.asset))
+        if matches!(
+            page,
+            MemberPage::Functions | MemberPage::FunctionTree | MemberPage::VariableTree
+        ) && (self.project_controller.blueprint_edit_context() != context.graph_context()
+            || !self
+                .project_controller
+                .blueprint_snapshot()
+                .is_some_and(|snapshot| {
+                    snapshot.project == context.project
+                        && snapshot.asset == context.asset
+                        && snapshot
+                            .author_definition
+                            .as_ref()
+                            .is_some_and(|definition| definition.id == context.definition)
+                })
+            || !self.author_surface_is_blueprint()
+            || self
+                .project_controller
+                .active_document()
+                .is_none_or(|(asset, _)| asset != context.asset))
         {
             self.with_workbench_mut(|workbench| {
                 workbench.chrome_mut().status_left =
-                    "函数表单来源已改变；请重新核对当前作者上下文。".into()
+                    "蓝图声明来源已改变，请重新核对当前作者上下文。".into()
             });
             return;
         }
@@ -95,6 +104,7 @@ impl CellEditor {
                         before: context,
                         cursor,
                         terminal: None,
+                        rejection: None,
                         receipt: None,
                         accepted: None,
                         #[cfg(test)]
@@ -108,11 +118,20 @@ impl CellEditor {
                 return;
             }
         };
-        let form = match page {
-            MemberPage::Functions => self.blueprint_functions.as_mut().unwrap(),
-            MemberPage::Variables => self.blueprint_variables.as_mut().unwrap(),
-        };
-        form.mark_submitted(&intent);
+        match page {
+            MemberPage::Functions => self
+                .blueprint_functions
+                .as_mut()
+                .unwrap()
+                .mark_submitted(&intent),
+            MemberPage::Variables => self
+                .blueprint_variables
+                .as_mut()
+                .unwrap()
+                .mark_submitted(&intent),
+            // The tree panels freeze their own Draft and submission token before dispatch.
+            MemberPage::FunctionTree | MemberPage::VariableTree => {}
+        }
         let request_id = submission.request;
         self.blueprint_member_submission = Some(submission);
         let request = cell_semantics::SemanticActionRequest {
@@ -124,8 +143,8 @@ impl CellEditor {
             dry_run: false,
         };
         let label = match page {
-            MemberPage::Functions => "修改蓝图函数",
-            MemberPage::Variables => "修改蓝图变量",
+            MemberPage::Functions | MemberPage::FunctionTree => "修改蓝图函数",
+            MemberPage::Variables | MemberPage::VariableTree => "修改蓝图变量",
         };
         let outcome = self.project_controller.apply_behavior_author_request(
             context.graph_context().expect("verified declaration graph"),
@@ -171,6 +190,7 @@ impl CellEditor {
                     if pending.terminal != Some(MemberTerminal::Accepted) =>
                 {
                     pending.terminal = Some(MemberTerminal::Rejected);
+                    pending.rejection = Some(outcome.status.clone());
                 }
                 _ => {}
             }
@@ -182,6 +202,17 @@ impl CellEditor {
         let Some(pending) = self.blueprint_member_submission.as_ref() else {
             return;
         };
+        if pending.generation != self.project_controller.application_session_generation()
+            && matches!(
+                pending.page,
+                MemberPage::FunctionTree | MemberPage::VariableTree
+            )
+        {
+            // The controller owns late command results. A retired panel token
+            // cannot be delivered to a new session or block its edits.
+            self.blueprint_member_submission = None;
+            return;
+        }
         if !self
             .project_controller
             .application_source_is_current(&pending.source, pending.generation)
@@ -201,12 +232,45 @@ impl CellEditor {
         let Some(terminal) = pending.terminal else {
             return;
         };
+        // The panel correlates this receipt with its frozen submission. Its row data
+        // still waits for set_author, including when the active graph has since changed.
+        if matches!(
+            pending.page,
+            MemberPage::FunctionTree | MemberPage::VariableTree
+        ) {
+            let result = match terminal {
+                MemberTerminal::Rejected => Err(pending.rejection.clone().unwrap_or_default()),
+                MemberTerminal::Accepted => {
+                    let Some((before, _)) = pending.accepted else {
+                        return;
+                    };
+                    if before.project != pending.before.project
+                        || before.asset != pending.before.asset
+                        || Some(before.graph)
+                            != pending.before.graph_context().map(|scope| scope.graph)
+                        || before.document_revision != pending.before.document_revision
+                    {
+                        return;
+                    }
+                    Ok(())
+                }
+            };
+            let page = pending.page;
+            self.blueprint_member_submission = None;
+            if page == MemberPage::FunctionTree {
+                self.finish_function_tree_submission(result);
+            } else {
+                self.finish_variable_tree_submission(result);
+            }
+            return;
+        }
         if terminal == MemberTerminal::Rejected {
             let page = pending.page;
             self.blueprint_member_submission = None;
             let form = match page {
                 MemberPage::Functions => self.blueprint_functions.as_mut(),
                 MemberPage::Variables => self.blueprint_variables.as_mut(),
+                MemberPage::FunctionTree | MemberPage::VariableTree => unreachable!(),
             };
             if let Some(form) = form {
                 form.reject_submission();
@@ -275,6 +339,7 @@ impl CellEditor {
         let form = match page {
             MemberPage::Functions => self.blueprint_functions.as_mut(),
             MemberPage::Variables => self.blueprint_variables.as_mut(),
+            MemberPage::FunctionTree | MemberPage::VariableTree => unreachable!(),
         };
         if form.is_some_and(|form| form.accept_submission(before, after, definition)) {
             self.blueprint_member_submission = None;
@@ -333,6 +398,8 @@ impl CellEditor {
             MemberPage::Variables => self
                 .open_blueprint_variables()
                 .map(|()| "variable-declarations"),
+            MemberPage::FunctionTree => Ok("blueprint-functions"),
+            MemberPage::VariableTree => Ok("blueprint-variables"),
         };
         match result {
             Ok(key) => self.show_blueprint_sidebar_view(key),
@@ -480,17 +547,10 @@ impl CellEditor {
     }
 
     fn sync_blueprint_functions(&mut self) {
-        let availability = self.project_controller.blueprint_operation_availability();
+        let availability = self.project_controller.blueprint_member_availability();
         let context = self.project_controller.blueprint_edit_context();
-        let unavailable = [
-            "behavior.function_create",
-            "behavior.task_create",
-            "behavior.interface_set",
-            "behavior.interface_delete",
-        ]
-        .into_iter()
-        .find_map(|op| availability.reason(context, op));
         if let Some(form) = &self.blueprint_functions {
+            let unavailable = availability.reason(context, form.declaration_operation(false));
             let enabled = unavailable.is_none()
                 && self.project_controller.can_modify_project()
                 && self

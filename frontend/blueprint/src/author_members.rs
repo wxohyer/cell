@@ -19,8 +19,8 @@ thread_local! {
  static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",1,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"#row-type { width: 80; }").expect("members row");
  static MEMBER_FUNCTION_ROW: ParsedTemplate = ParsedTemplate::parse(
-     "blueprint", "member-function-row", 1, include_str!("../ui/author-member-row.eui.xml"),
-     "#row-type { width: 152; }",
+     "blueprint", "member-function-row", 1, include_str!("../ui/member-function-row.eui.xml"),
+     "",
  ).expect("member function row");
 }
 /// 编辑 Definition 声明不需要虚构画布图。
@@ -157,6 +157,19 @@ pub(crate) const VARIABLE_SET: &str = "behavior.variable_set";
 pub(crate) const VARIABLE_DELETE: &str = "behavior.variable_delete";
 pub(crate) const FUNCTION_CREATE: &str = "behavior.function_create";
 pub(crate) const INTERFACE_DELETE: &str = "behavior.interface_delete";
+
+/// The two member panels use the same display names and author types.
+pub const PANEL_TYPES: &[(&str, PinType)] = &[
+    ("Bool", PinType::Boolean),
+    ("Int", PinType::Integer),
+    ("Float", PinType::Number),
+    ("String", PinType::String),
+    ("Text", PinType::Text),
+    ("Name", PinType::Name),
+    ("Color", PinType::Color),
+    ("Vector3", PinType::Vector),
+    ("Object", PinType::Object),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormLayout {
@@ -340,6 +353,7 @@ fn convert_default(value: &AuthorValue, from: PinType, to: PinType) -> Option<Au
 
 mod form_lifecycle;
 mod form_sync_and_actions;
+mod function_tree;
 mod library_source;
 
 pub use library_source::{LibraryFormIntent, LibraryFormState, LibrarySourceView};

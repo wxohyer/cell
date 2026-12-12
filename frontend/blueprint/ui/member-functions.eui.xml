@@ -1,21 +1,42 @@
 <OverlayPanel>
-  <VBox padding="12" spacing="8" slot-align-x="stretch" slot-align-y="stretch">
-    <HBox spacing="8" slot-cross-align="stretch">
-      <Label text="蓝图成员" slot-grow="1"/>
-      <Button id="function-add" text="添加函数" icon-ref="cell/actions/add" disabled="true"/>
-      <Button id="function-open" text="打开实现图" disabled="true"/>
-      <Button id="function-remove" text="删除…" danger="true" disabled="true"/>
+  <VBox padding="0" spacing="0" slot-align-x="stretch" slot-align-y="stretch">
+    <HBox class="member-tools" spacing="2" slot-cross-align="stretch">
+      <Label id="function-count" text="函数  0" font-size="12" font-weight="semibold" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+      <Tooltip title="搜索函数" slot-cross-align="center">
+        <Button id="function-toggle-search" class="member-tool" icon-ref="cell/navigation/search" semantics-label="搜索函数"/>
+      </Tooltip>
+      <Button id="function-edit" class="member-tool member-edit" text="编辑" semantics-label="编辑函数" disabled="true" slot-cross-align="center"/>
+      <Tooltip title="打开实现图" slot-cross-align="center">
+        <Button id="function-open" class="member-tool" icon-ref="cell/editor/function" semantics-label="打开实现图" disabled="true"/>
+      </Tooltip>
+      <Tooltip title="删除选中函数" slot-cross-align="center">
+        <Button id="function-remove" class="member-tool" icon-ref="cell/actions/trash" semantics-label="删除选中函数" disabled="true"/>
+      </Tooltip>
+      <Tooltip title="新建函数" slot-cross-align="center">
+        <Button id="function-add" class="member-tool member-add" icon-ref="cell/actions/add" semantics-label="新建函数" disabled="true"/>
+      </Tooltip>
     </HBox>
-    <TextInput id="function-search" placeholder="搜索函数名称或签名" slot-cross-align="stretch"/>
+    <Visibility id="function-search-visible" state="collapsed" slot-cross-align="stretch">
+      <TextInput id="function-search" placeholder="搜索函数、参数名或类型" height="28" font-size="12"/>
+    </Visibility>
     <MemberFunctionsGrid id="function-grid" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
-    <Label id="function-panel-status" text="打开蓝图后查看其函数" slot-cross-align="stretch"/>
+    <Visibility id="function-signature-visible" state="collapsed" slot-cross-align="stretch">
+      <HBox class="member-tools" spacing="2">
+        <Checkbox id="function-pure" text="纯函数" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+        <Button id="function-add-input" class="member-tool member-port" text="输入" icon-ref="cell/actions/add" semantics-label="添加输入参数"/>
+        <Button id="function-add-output" class="member-tool member-port" text="输出" icon-ref="cell/actions/add" semantics-label="添加输出参数"/>
+      </HBox>
+    </Visibility>
+    <Visibility id="function-panel-status-visible" slot-cross-align="stretch">
+      <Label id="function-panel-status" text="打开蓝图后查看其函数" font-size="12" color="token(color.muted)" padding="6"/>
+    </Visibility>
   </VBox>
-  <Modal id="function-modal" open="false" dismiss-on-background="false">
-    <Frame frame-role="window" padding="16">
-      <SizeBox width="460">
-        <VBox padding="0" spacing="12">
-          <Label id="function-dialog-title"/>
-          <OverlayPanel id="function-dialog-content" slot-grow="1" slot-cross-align="stretch"/>
+  <Modal id="function-modal" open="false" dismiss-on-background="false" padding="2">
+    <Frame frame-role="window" padding="10">
+      <SizeBox width="400">
+        <VBox padding="0" spacing="8">
+          <Label id="function-dialog-title" font-size="13" font-weight="semibold"/>
+          <OverlayPanel id="function-dialog-content" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
         </VBox>
       </SizeBox>
     </Frame>

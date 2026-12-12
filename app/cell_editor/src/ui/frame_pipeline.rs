@@ -32,6 +32,8 @@ impl CellEditor {
         self.poll_function_libraries();
         self.poll_behavior_reuse();
         self.poll_blueprint_declarations();
+        self.sync_variable_tree(self.ids.blueprint_variables_panel);
+        self.sync_function_tree(self.ids.blueprint_functions_panel);
         self.sync_run_output();
         self.poll_ui_resource_author();
         self.poll_plot_author();
@@ -868,6 +870,11 @@ impl CellEditor {
             if self.recovery_prompt.handle_action(action) {
                 self.project_controller
                     .set_recovery_pending(self.recovery_prompt.blocks_authoring());
+                changed = true;
+                continue;
+            }
+            if self.handle_variable_tree_action(action) || self.handle_function_tree_action(action)
+            {
                 changed = true;
                 continue;
             }

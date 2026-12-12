@@ -15,6 +15,12 @@ impl CellEditor {
             mounted_rows.push(output);
         }
         mounted_rows.extend(self.behavior_reuse.outputs_mut());
+        if let Some(tree) = &mut self.variable_tree {
+            mounted_rows.extend(tree.outputs_mut());
+        }
+        if let Some(tree) = &mut self.function_tree {
+            mounted_rows.extend(tree.outputs_mut());
+        }
         if let Some(form) = &mut self.blueprint_variables {
             mounted_rows.extend(form.outputs_mut());
         }
@@ -354,6 +360,8 @@ impl CellEditor {
             breakpoint_binding: Default::default(),
             breakpoint_canvas: Default::default(),
             behavior_reuse: Default::default(),
+            variable_tree: None,
+            function_tree: None,
             blueprint_variables: None,
             blueprint_functions: None,
             detached_declarations: Vec::new(),
@@ -607,6 +615,8 @@ impl CellEditorIds {
             project_switch_modal: id("project-switch-modal")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,
+            blueprint_variables_panel: id("blueprint-variables-panel")?,
+            blueprint_functions_panel: id("blueprint-functions-panel")?,
             variable_declarations_panel: id("variable-declarations-panel")?,
             function_declarations_panel: id("function-declarations-panel")?,
             function_library_panel: id("function-library-panel")?,

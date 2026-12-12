@@ -496,6 +496,7 @@ pub(crate) fn empty_with_host(
 ) -> Result<Vec<u8>, ProjectCommandError> {
     let ids = cell_id::NamespacedIdGenerator::new(asset.into_raw());
     let mut body = behavior::deterministic_initial_behavior(asset.into_raw());
+    body.definition.types = crate::math_structs::initial_types(body.definition.id);
     let main = body.definition.graphs[0].id;
     body.definition.main_event_graph = Some(main);
     let event = ids.derive("behavior/ready-event");

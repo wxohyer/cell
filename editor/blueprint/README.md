@@ -22,7 +22,8 @@
 正式 JSON 写入使用两空格缩进，保留当前声明和数组次序，检查实际输出字节预算。
 
 `BlueprintProjectAdapter::new/default` 直接创建一个 Inline attachment、共享事件主画布和
-`blueprint.ready` 入口。`decode_program` / `encode_program` 是唯一 standalone codec。
+`blueprint.ready` 入口，以及本地命名结构 Vector2、Quaternion 和 Matrix4x4。三个结构各自使用当前 Definition 派生的类型和字段身份，矩阵按列排列。新建变量的四元数和矩阵预填单位值。旧作品按原有声明读取，同名自定义结构不会因此改变默认值。
+`decode_program` / `encode_program` 是唯一 standalone codec。
 `decode_graph(bytes, requested)` 的省略目标仅从已解析的实际正文选择 main_graph；
 Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作者文档编码入口。
 

@@ -1,32 +1,37 @@
-<VBox padding="0" spacing="10">
-  <ScrollView id="member-form-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-cross-align="stretch">
-    <VBox padding="0" spacing="8">
-      <Label id="member-name-label" text="名称"/>
-      <TextInput id="member-name" slot-cross-align="stretch"/>
-      <HBox padding="0" spacing="8" slot-cross-align="stretch">
-        <Label text="输入参数" slot-grow="1"/>
-        <Button id="member-add-input" text="添加输入" icon-ref="cell/actions/add"/>
+<VBox padding="0" spacing="6">
+  <ScrollView id="member-form-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <VBox padding="0" spacing="6">
+      <HBox padding="0" spacing="6" slot-cross-align="stretch">
+        <Label id="member-name-label" text="名称" font-size="12" slot-cross-align="center"/>
+        <TextInput id="member-name" placeholder="输入函数名" height="28" font-size="12" slot-grow="1" slot-min-width="0px"/>
+        <Checkbox id="member-pure" text="纯函数" slot-cross-align="center"/>
       </HBox>
-      <VBox id="member-inputs" padding="0" spacing="6" slot-cross-align="stretch"/>
-      <HBox padding="0" spacing="8" slot-cross-align="stretch">
-        <Label text="返回值" slot-grow="1"/>
-        <Button id="member-add-output" text="添加返回值" icon-ref="cell/actions/add"/>
+      <HBox padding="0" spacing="6" slot-cross-align="stretch">
+        <Label text="输入参数" font-size="12" slot-grow="1" slot-cross-align="center"/>
+        <Button id="member-add-input" text="添加输入" size="small" icon-ref="cell/actions/add"/>
       </HBox>
-      <VBox id="member-outputs" padding="0" spacing="6" slot-cross-align="stretch"/>
-      <Collapse id="member-advanced" bordered="false" slot-cross-align="stretch">
+      <VBox id="member-inputs" padding="0" spacing="4" slot-cross-align="stretch"/>
+      <HBox padding="0" spacing="6" slot-cross-align="stretch">
+        <Label text="输出参数" font-size="12" slot-grow="1" slot-cross-align="center"/>
+        <Button id="member-add-output" text="添加输出" size="small" icon-ref="cell/actions/add"/>
+      </HBox>
+      <VBox id="member-outputs" padding="0" spacing="4" slot-cross-align="stretch"/>
+      <Collapse id="member-advanced" bordered="false" header-height="28" header-padding="4" body-padding="4" font-size="12" slot-cross-align="stretch">
         <CollapseItem key="advanced" label="高级选项">
-          <VBox padding="8" spacing="6">
-            <Checkbox id="member-pure" text="纯函数"/>
-            <Label text="可见性"/>
-            <Select id="member-visibility"/>
-          </VBox>
+          <HBox padding="0" spacing="6">
+            <Label text="可见性" font-size="12" slot-cross-align="center"/>
+            <Visibility slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+              <Select id="member-visibility" height="26" font-size="12"/>
+            </Visibility>
+          </HBox>
         </CollapseItem>
       </Collapse>
     </VBox>
   </ScrollView>
-  <Label id="member-status" slot-cross-align="stretch"/>
-  <HBox padding="0" spacing="8">
-    <Button id="member-apply" text="创建" kind="primary"/>
-    <Button id="member-cancel" text="取消"/>
+  <Label id="member-status" font-size="12" color="token(color.muted)" slot-cross-align="stretch"/>
+  <HBox padding="0" spacing="8" slot-cross-align="stretch">
+    <Label slot-grow="1"/>
+    <Button id="member-cancel" text="取消" size="small"/>
+    <Button id="member-apply" text="创建" kind="primary" size="small"/>
   </HBox>
 </VBox>

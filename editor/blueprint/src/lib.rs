@@ -163,7 +163,9 @@ pub use library_project_adapter::BlueprintLibraryProjectAdapter;
 
 pub mod local_authoring;
 
+mod math_structs;
 pub mod program_document;
+pub use math_structs::initial_math_value;
 pub use program_document::{BlueprintProgramDocument, decode_program, encode_program};
 
 mod document_pages;

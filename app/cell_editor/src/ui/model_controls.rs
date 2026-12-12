@@ -1,6 +1,7 @@
 //! Contextual right dock for the active model. Only preview state is editable here.
 use super::CellEditor;
 use asset_preview::model_controls::{ModelControlAction, ModelControlsPanel};
+use asset_preview::model_lighting::{SKY_PRESET, is_builtin_panorama};
 use eui::{TabBarVisibility, UiAction};
 use eui_components::{ActivityIcon, SideBarHost, SideBarPage, WorkbenchRegion};
 #[path = "model_controls/environment.rs"]
@@ -163,6 +164,16 @@ impl CellEditor {
             .active_model_mut()
             .map(|model| model.image());
         self.model_controls.environment.set_active_model(image);
+        // Resume a sky edit if the user switched tabs during asynchronous convolution.
+        if !self.model_controls.environment.has_owner()
+            && let Some(model) = self.editor_documents.active_model_mut()
+            && model.sky_pending()
+        {
+            self.model_controls.environment.request(
+                model.image(),
+                EnvironmentSource::Sky(model.control_state().sky),
+            );
+        }
         let active = image.is_some();
         self.set_model_controls_context(active);
         if !active {
@@ -223,9 +234,19 @@ impl CellEditor {
                 loader.request(model.image(), source);
                 true
             }
-            ModelControlAction::Light(i @ 3..=5) => {
+            ModelControlAction::Light(i) if is_builtin_panorama(i) => {
                 loader.cancel();
-                if let Some(env) = loader.presets[i - 3].clone() {
+                if i == SKY_PRESET {
+                    if model.control_state().light != SKY_PRESET || model.sky_pending() {
+                        loader.request(
+                            model.image(),
+                            EnvironmentSource::Sky(model.control_state().sky),
+                        );
+                        if model.control_state().light != SKY_PRESET {
+                            loader.status = "正在生成天空环境…".into();
+                        }
+                    }
+                } else if let Some(env) = loader.cached(i) {
                     if model.control_state().light != i {
                         model.apply_light_environment(
                             &mut self.declarative,
@@ -237,7 +258,7 @@ impl CellEditor {
                         );
                     }
                 } else {
-                    loader.request(model.image(), EnvironmentSource::Procedural(i));
+                    loader.request(model.image(), EnvironmentSource::Preset(i));
                 }
                 true
             }
@@ -245,12 +266,28 @@ impl CellEditor {
                 if matches!(intent, ModelControlAction::Light(_)) {
                     loader.cancel();
                 }
-                model.handle_control_action(
+                let handled = model.handle_control_action(
                     &mut self.declarative,
                     intent,
                     &mut self.project_controller,
                     asset,
-                )
+                );
+                if handled
+                    && model.control_state().light == SKY_PRESET
+                    && matches!(
+                        intent,
+                        ModelControlAction::Sky(..) | ModelControlAction::ResetLighting
+                    )
+                {
+                    loader.cancel();
+                    if model.sky_pending() {
+                        loader.request(
+                            model.image(),
+                            EnvironmentSource::Sky(model.control_state().sky),
+                        );
+                    }
+                }
+                handled
             }
         };
         self.sync_model_controls();
@@ -299,7 +336,12 @@ impl CellEditor {
                 }
             }
             Err(message) => {
-                self.with_workbench_mut(|w| w.chrome_mut().status_left = message);
+                self.show_project_message(
+                    "model-environment",
+                    &message,
+                    eui::MessageKind::Error,
+                    false,
+                );
             }
             Ok(None) => {}
         }

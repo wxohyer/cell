@@ -112,9 +112,17 @@ impl BlueprintWorkingDefinition {
                 _ => return Err(invalid("expected a constant template")),
             };
         }
+        let requested = request
+            .arguments
+            .contains_key("blueprint.new_pin")
+            .then(|| argument_text(request, "blueprint.new_pin"))
+            .transpose()?;
         let slot = (0..node.pin_count())
             .find(|&i| {
                 node.pin(i).is_some_and(|candidate| {
+                    if requested.is_some_and(|key| candidate.id != key) {
+                        return false;
+                    }
                     candidate.direction != source.direction && {
                         let (to, from) = if input {
                             (source, candidate)

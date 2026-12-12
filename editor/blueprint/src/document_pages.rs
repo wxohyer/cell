@@ -146,6 +146,12 @@ fn describe_variable_access(action: &mut SemanticActionDescriptor) {
             schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
         });
         action.parameters.push(SemanticParameter {
+            name: "blueprint.new_pin".parse().expect("static parameter"),
+            label: "新节点引脚".into(),
+            description: Some("Optional stable pin key on the newly created node. Reject unavailable or incompatible pins.".into()),
+            schema: SemanticValueSchema::of_kind(SemanticValueKind::Text),
+        });
+        action.parameters.push(SemanticParameter {
             name: "blueprint.initial_value".parse().expect("static parameter"),
             label: "常量初值".into(),
             description: Some("Literal for a newly connected constant on an input pin.".into()),
@@ -640,8 +646,11 @@ pub(crate) fn prepare(
     );
     let connected = request.operation.as_str() == "blueprint.node_create"
         && request.arguments.contains_key("blueprint.connect_pin");
-    if !connected && request.arguments.contains_key("blueprint.initial_value") {
-        return Err(invalid("a literal requires a connection"));
+    if !connected
+        && (request.arguments.contains_key("blueprint.initial_value")
+            || request.arguments.contains_key("blueprint.new_pin"))
+    {
+        return Err(invalid("an input literal or new pin requires a connection"));
     }
     let (result, attachment) = if connected
         || matches!(

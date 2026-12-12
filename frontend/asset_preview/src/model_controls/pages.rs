@@ -3,15 +3,22 @@ use super::*;
 use cell_3d::asset::TextureUsage;
 use eui::BoundedSemanticsWidget;
 use eui::{
-    Align, Button, Checkbox, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox,
-    Image, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select,
-    SizeBox, VBox,
+    Align, Button, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox, Image,
+    ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select, SizeBox,
+    VBox,
     layout::LinearDistribution,
     widgets::{Typography, TypographyEllipsis},
 };
 
+mod animation;
+mod camera;
+mod stage;
+
+const GOLD: Color32 = Color32::from_rgb(237, 184, 110);
+const WARM_TEXT: Color32 = Color32::from_rgb(255, 221, 167);
+
 // Stable preview IDs are shared with model.preview.control. Slot 6 is local HDR.
-const LIGHTS: [(&str, &str); 10] = [
+const LIGHTS: [(&str, &str); 14] = [
     ("柔光三点", "宽幅主光与冷色补光，显出结构层次"),
     ("蝴蝶光", "上下柔光包围，适合陶瓷与柔和曲面"),
     ("冷暖轮廓", "琥珀与蓝色逆光，勾勒剪影"),
@@ -22,6 +29,10 @@ const LIGHTS: [(&str, &str); 10] = [
     ("金属条光", "窄长高光，适合拉丝金属与倒角"),
     ("高调白棚", "四面柔光，适合浅色产品展示"),
     ("伦勃朗", "斜上方暖光，保留深色阴影"),
+    ("林间晨光", "松林漫射与斑驳日光，适合自然材质"),
+    ("水城暮色", "暖色夕阳与冷色水面，拉开金属明暗"),
+    ("纱帘日光", "室内侧窗与柔和反射，适合家具和瓷器"),
+    ("程序化天空", "调节太阳与大气，旋转环境改变光线方位"),
 ];
 
 pub(super) type Bindings = Vec<(WidgetId, Binding)>;
@@ -122,18 +133,36 @@ pub(super) fn set_button_selected(b: &mut Button, selected: bool) {
     }
 }
 
-pub(super) fn clip_playing(details: &ModelControlDetails, index: usize) -> bool {
-    details.active_clip == Some(index) && details.playing
+fn set_card_selected(hit: &mut Button, selected: bool) {
+    let style = hit.style_mut();
+    let border = if selected {
+        GOLD
+    } else {
+        Color32::from_rgb(55, 65, 78)
+    };
+    style.normal.background = Color32::transparent();
+    style.normal.border_color = Some(border);
+    style.border_width = if selected { 2. } else { 1. };
+    style.focus.background = Color32::transparent();
+    style.focus.border_color = Some(border);
+    style.hover.border_color = Some(GOLD);
+    style.hover.background = Color32::from_rgba_unmultiplied(255, 222, 170, 22);
+    style.pressed.background = Color32::from_rgba_unmultiplied(255, 222, 170, 44);
+    style.shadow = None;
 }
 
-pub(super) fn set_clip_play_button(button: &mut Button, name: &str, playing: bool) {
-    let (verb, icon) = if playing {
-        ("暂停", "cell/actions/pause")
+fn set_card_caption(caption: &mut Label, selected: bool) {
+    let style = caption.style_mut();
+    style.background = Some(if selected {
+        Color32::from_rgb(68, 52, 34)
     } else {
-        ("播放", "cell/actions/play")
+        Color32::from_rgb(29, 36, 46)
+    });
+    style.text_color = if selected {
+        WARM_TEXT
+    } else {
+        Color32::from_rgb(214, 222, 232)
     };
-    button.set_icon_ref(Some(IconRef::from_static(icon)));
-    button.set_semantics_label(Some(format!("{verb} {name}")));
 }
 
 pub(super) fn sync_trace_button(
@@ -162,26 +191,6 @@ pub(super) fn sync_trace_button(
     }
 }
 
-fn clip_duration(details: &ModelControlDetails) -> f64 {
-    details
-        .active_clip
-        .and_then(|index| details.clips.get(index))
-        .map_or(0., |clip| clip.1)
-}
-
-pub(super) fn clip_progress(details: &ModelControlDetails) -> f32 {
-    let duration = clip_duration(details);
-    if duration > 0. {
-        (details.clip_time / duration).clamp(0., 1.) as f32
-    } else {
-        0.
-    }
-}
-
-pub(super) fn clip_time_label(details: &ModelControlDetails) -> String {
-    format!("{:.2} / {:.2} s", details.clip_time, clip_duration(details))
-}
-
 pub(super) fn trace_samples_label((completed, target): (u32, u32)) -> String {
     format!("{completed} / {target} SPP")
 }
@@ -191,13 +200,6 @@ pub(super) fn trace_size_label(size: Option<[u32; 2]>) -> String {
         Some([width, height]) => format!("{width} × {height} px"),
         None => "—".into(),
     }
-}
-
-pub(super) fn clip_speed_index(details: &ModelControlDetails) -> usize {
-    SPEEDS
-        .iter()
-        .position(|&speed| speed == details.speed)
-        .unwrap_or(2)
 }
 
 fn inspector_groups() -> Collapse {
@@ -232,7 +234,7 @@ impl<'a> Page<'a> {
         let mut body = VBox::new();
         body.set_padding(Vec2::ZERO);
         body.set_spacing(0.);
-        if state.tab != ControlTab::Light {
+        if matches!(state.tab, ControlTab::Ray | ControlTab::Material) {
             let mut title = label(state.tab.labels().1, 12., false);
             title.style_mut().padding.x = 12.;
             title.style_mut().text_color = eui::Theme::default().palette.muted;
@@ -341,90 +343,49 @@ impl<'a> Page<'a> {
         block(&mut self.body, row, 28.);
     }
 
-    fn preset_row(&mut self, labels: [&str; 3], start: usize, stage: bool) {
+    fn preset_card(
+        &mut self,
+        content: impl Widget + 'static,
+        name: &str,
+        selected: bool,
+        action: ModelControlAction,
+    ) -> OverlayPanel {
+        let mut overlay = OverlayPanel::new();
+        let fill = OverlaySlot {
+            horizontal: Align::Stretch,
+            vertical: Align::Stretch,
+            ..Default::default()
+        };
+        overlay.push(content, fill).expect("card background");
+        let mut hit = self.command("", None, false, action);
+        hit.set_semantics_label(Some(name.to_owned()));
+        set_card_selected(&mut hit, selected);
+        overlay.push(hit, fill).expect("card button");
+        overlay
+    }
+
+    fn light_row<const N: usize>(&mut self, labels: [&str; N], start: usize) {
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(5.);
         for (i, name) in labels.into_iter().enumerate() {
             let index = start + i;
-            let (source, selected, action) = if stage {
-                (
-                    self.art.stages[i],
-                    self.state.stage == i,
-                    ModelControlAction::Stage(i),
-                )
-            } else {
-                (
-                    self.art.lights.get(&index).copied(),
-                    self.state.light == index,
-                    ModelControlAction::Light(index),
-                )
-            };
+            let selected = self.state.light == index;
             let mut card = VBox::new();
             card.set_padding(Vec2::ZERO);
             card.set_spacing(0.);
-            let mut image = Image::new(source);
-            image.style_mut().draw = ImageDrawType::Simple(if stage {
-                ImageFit::Contain
-            } else {
-                ImageFit::Cover
-            });
+            let mut image = Image::new(self.art.lights.get(&index).copied());
+            image.style_mut().draw = ImageDrawType::Simple(ImageFit::Cover);
             image.style_mut().background = Some(Color32::from_rgb(48, 57, 53));
             image.style_mut().desired_size = Some(Vec2::new(512., 51.));
             block(&mut card, image, 51.);
-            let mut caption = label(name, 11., false);
-            caption.style_mut().padding = Vec2::new(4., 2.);
-            if !stage {
-                let style = caption.style_mut();
-                style.text_align = eui::widgets::HorizontalAlignment::Center;
-                style.font_weight = FontWeight::SEMIBOLD;
-                style.background = Some(if selected {
-                    Color32::from_rgb(68, 52, 34)
-                } else {
-                    Color32::from_rgb(29, 36, 46)
-                });
-                style.text_color = if selected {
-                    Color32::from_rgb(255, 221, 167)
-                } else {
-                    Color32::from_rgb(214, 222, 232)
-                };
-            }
+            let mut caption = label(name, 11., true);
+            let style = caption.style_mut();
+            style.padding = Vec2::new(4., 2.);
+            style.text_align = eui::widgets::HorizontalAlignment::Center;
+            set_card_caption(&mut caption, selected);
             block(&mut card, caption, 21.);
-            let mut overlay = OverlayPanel::new();
-            let fill = OverlaySlot {
-                horizontal: Align::Stretch,
-                vertical: Align::Stretch,
-                ..Default::default()
-            };
-            overlay.push(card, fill).expect("card background");
-            let mut hit = self.command("", None, false, action);
-            hit.set_semantics_label(Some(name.to_owned()));
-            let style = hit.style_mut();
-            style.normal.background = Color32::transparent();
-            style.normal.border_color = Some(if selected {
-                Color32::from_rgb(134, 200, 172)
-            } else {
-                Color32::from_rgb(68, 77, 72)
-            });
-            style.border_width = if selected { 2. } else { 1. };
-            style.hover.background = Color32::from_rgba_unmultiplied(128, 180, 150, 25);
-            style.pressed.background = Color32::from_rgba_unmultiplied(128, 180, 150, 48);
-            style.focus.background = Color32::transparent();
-            style.shadow = None;
-            if !stage {
-                let gold = Color32::from_rgb(237, 184, 110);
-                let border = if selected {
-                    gold
-                } else {
-                    Color32::from_rgb(55, 65, 78)
-                };
-                style.normal.border_color = Some(border);
-                style.focus.border_color = Some(border);
-                style.hover.border_color = Some(gold);
-                style.hover.background = Color32::from_rgba_unmultiplied(255, 222, 170, 22);
-                style.pressed.background = Color32::from_rgba_unmultiplied(255, 222, 170, 44);
-            }
-            overlay.push(hit, fill).expect("card button");
+            let overlay = self.preset_card(card, name, selected, ModelControlAction::Light(index));
             flexible(&mut row, overlay, 72.);
         }
         block(&mut self.body, row, 72.);
@@ -450,13 +411,15 @@ impl<'a> Page<'a> {
         note.style_mut().padding.x = 12.;
         note.style_mut().text_color = eui::Theme::default().palette.muted;
         block(&mut self.body, note, 23.);
-        let names = |start: usize| std::array::from_fn(|i| LIGHTS[start + i].0);
+        let names = |start: usize| -> [&str; 3] { std::array::from_fn(|i| LIGHTS[start + i].0) };
         self.group("影棚布光", true, |page| {
-            page.preset_row(names(0), 0, false);
-            page.preset_row(names(7), 7, false);
+            page.light_row(names(0), 0);
+            page.light_row(names(7), 7);
         });
         self.group("HDR 全景环境", true, |page| {
-            page.preset_row(names(3), 3, false);
+            page.light_row(names(10), 10);
+            page.light_row(names(3), 3);
+            page.light_row([LIGHTS[SKY_PRESET].0], SKY_PRESET);
             let import = page.command(
                 "导入 HDR / EXR",
                 Some("cell/actions/add"),
@@ -477,6 +440,22 @@ impl<'a> Page<'a> {
                 page.note(page.data.lighting_status.clone());
             }
         });
+        if self.state.light == SKY_PRESET {
+            self.group("太阳与大气", true, |page| {
+                for field in SkyField::ALL {
+                    let (label, step, format) = match field {
+                        SkyField::Elevation => ("太阳高度（°）", 1., "0"),
+                        SkyField::Size => ("太阳直径（°）", 0.5, "0.0"),
+                        SkyField::Sun => ("太阳强度", 0.05, "0.00"),
+                        SkyField::Sky => ("天空亮度", 0.05, "0.00"),
+                        SkyField::Haze => ("雾霭", 0.01, "0.00"),
+                        SkyField::Warmth => ("冷暖", 0.01, "0.00"),
+                        SkyField::Ground => ("地面反射率", 0.01, "0.00"),
+                    };
+                    page.scalar(label, Scalar::Sky(field), field.range(), step, format, true);
+                }
+            });
+        }
         self.group("光照调整", true, |page| {
             let studio = crate::model_lighting::studio_profile(page.state.light).is_some();
             page.scalar("曝光（EV）", Scalar::Exposure, (-4., 4.), 0.1, "0.0", true);
@@ -507,22 +486,6 @@ impl<'a> Page<'a> {
                 "0",
                 true,
             );
-        });
-    }
-
-    fn stage(&mut self) {
-        self.group("表面形状", true, |page| {
-            page.preset_row(["圆形展台", "平面地面", "弧形摄影棚"], 0, true);
-        });
-        self.group("表面外观", true, |page| {
-            let mut row = field_label("表面颜色");
-            let mut color = ColorPicker::new();
-            color.set_color(page.state.stage_color);
-            color.set_show_alpha(false);
-            color.set_show_text(true);
-            page.bindings.push((color.id(), Binding::Color));
-            flexible(&mut row, color, 28.);
-            block(&mut page.body, row, 28.);
         });
     }
 
@@ -642,36 +605,6 @@ impl<'a> Page<'a> {
         block(&mut self.body, row, height);
     }
 
-    fn camera(&mut self) {
-        self.group("观察机位", true, |page| {
-            let mut views = HBox::new();
-            views.set_padding(Vec2::ZERO);
-            views.set_spacing(4.);
-            for (i, (name, _, _)) in CAMERA_PRESETS.into_iter().enumerate() {
-                let selected = camera_preset_selected(i, page.data.camera);
-                let b = page.command(name, None, selected, ModelControlAction::CameraPreset(i));
-                flexible(&mut views, b, 28.);
-            }
-            block(&mut page.body, views, 28.);
-        });
-        self.group("镜头", true, |page| {
-            page.camera_parameter("垂直视场角（°）", CameraField::Fov, "0.0");
-        });
-        self.group("轨道", true, |page| {
-            page.camera_parameter("方位角（°）", CameraField::Yaw, "0.0");
-            page.camera_parameter("仰角（°）", CameraField::Pitch, "0.0");
-            page.camera_parameter("观察距离", CameraField::Distance, "0.0000");
-            page.camera_parameter("目标高度", CameraField::Height, "0.0000");
-            let reset = page.command(
-                "恢复默认相机",
-                Some("cell/actions/reset"),
-                false,
-                ModelControlAction::ResetCamera,
-            );
-            block(&mut page.body, reset, 28.);
-        });
-    }
-
     fn group(&mut self, title: &str, expanded: bool, build: impl FnOnce(&mut Self)) {
         let mut content = VBox::new();
         content.set_padding(Vec2::ZERO);
@@ -683,64 +616,6 @@ impl<'a> Page<'a> {
         self.groups
             .add_item(CollapseItem::new(title, title, content).with_expanded(expanded))
             .expect("unique model inspector section");
-    }
-
-    fn camera_parameter(&mut self, title: &str, field: CameraField, format: &str) {
-        let (range, step) = field.range_and_step(self.data.camera_range);
-        self.scalar(title, Scalar::Camera(field), range, step, format, true);
-    }
-
-    fn animation(&mut self) {
-        self.group("模型自带片段", true, |page| {
-            if page.data.clips.is_empty() {
-                page.note("这个模型没有动画片段。");
-                return;
-            }
-            for (i, (name, duration)) in page.data.clips.iter().enumerate() {
-                let mut select = page.command(
-                    &format!("{name}    {duration:.2} s"),
-                    None,
-                    page.data.active_clip == Some(i),
-                    ModelControlAction::SelectClip(i),
-                );
-                select.set_semantics_label(Some(format!("选择 {name}")));
-                let mut play = page.command("", None, false, ModelControlAction::PlayClip(i));
-                set_clip_play_button(&mut play, name, clip_playing(page.data, i));
-                play.set_enabled(*duration > 0.);
-                let mut row = HBox::new();
-                row.set_padding(Vec2::ZERO);
-                row.set_spacing(5.);
-                flexible(&mut row, select, 34.);
-                row.push(sized(play, Some(36.), 34.));
-                block(&mut page.body, row, 34.);
-            }
-        });
-        if self.data.clips.is_empty() {
-            return;
-        }
-        self.group("播放设置", true, |page| {
-            let mut time = field_label("播放进度");
-            let value = label(clip_time_label(page.data), 12., false);
-            page.bindings.push((value.id(), Binding::ClipTime));
-            flexible(&mut time, value, 24.);
-            block(&mut page.body, time, 24.);
-            let mut bar = ProgressBar::new(0., 1.);
-            bar.set_show_info(false);
-            bar.set_animate(false);
-            bar.set_value(clip_progress(page.data));
-            page.bindings.push((bar.id(), Binding::ClipProgress));
-            block(&mut page.body, bar, 10.);
-            page.select(
-                "速度",
-                &["0.25×", "0.5×", "1×", "2×"],
-                clip_speed_index(page.data),
-                Binding::Speed,
-            );
-            let mut looping = Checkbox::new("循环当前片段");
-            looping.set_checked(page.data.looping);
-            page.bindings.push((looping.id(), Binding::Loop));
-            block(&mut page.body, looping, 28.);
-        });
     }
 
     fn trace_select(&mut self, field: TraceField) {

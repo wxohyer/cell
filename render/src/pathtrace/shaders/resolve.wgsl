@@ -8,7 +8,7 @@ struct ResolveParams {
     // x: display_profile, y: background_mode, z: debug_mode,
     // w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf, bit 2 = use_denoised_src)
     modes: vec4<u32>,
-    // x: exposure_scale, yzw: unused
+    // x: exposure_scale, y: native denoised detail strength, zw: unused
     exposure: vec4<f32>,
 }
 
@@ -102,6 +102,65 @@ fn linear_to_srgb_channel(v: f32) -> f32 {
     return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
 }
 
+// Preview only. Stephen Hill's fitted ACES transform, with the 0.6
+// exposure calibration used by Three.js ACESFilmicToneMapping.
+fn resolve_display(rgb: vec3<f32>, profile: u32) -> vec3<f32> {
+    if profile != 2u {
+        return display_map(rgb, profile);
+    }
+    // Bound extreme HDR values before the quadratic fit. WGSL matrices
+    // are column-major. Both transforms operate on linear RGB.
+    let scene = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1e15));
+    let input_matrix = mat3x3<f32>(
+        vec3<f32>(0.59719, 0.07600, 0.02840),
+        vec3<f32>(0.35458, 0.90834, 0.13383),
+        vec3<f32>(0.04823, 0.01566, 0.83777)
+    );
+    let output_matrix = mat3x3<f32>(
+        vec3<f32>(1.60475, -0.10208, -0.00327),
+        vec3<f32>(-0.53108, 1.10813, -0.07276),
+        vec3<f32>(-0.07367, -0.00605, 1.07602)
+    );
+    let x = (input_matrix * scene) / 0.6;
+    let fit = (x * (x + 0.0245786) - 0.000090537) /
+              (x * (0.983729 * x + 0.432951) + 0.238081);
+    return clamp(output_matrix * fit, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Work in perceptual brightness after tone mapping. Never borrow color or
+// coverage across a transparent boundary, including the shadow catcher.
+fn detail_brightness(rgb: vec3<f32>) -> f32 {
+    return sqrt(dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
+}
+
+fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
+    let last = vec2<i32>(resolve_params.sizes.xy) - vec2<i32>(1);
+    let center = detail_brightness(rgb);
+    var low = center;
+    var high = center;
+    var sum = 0.0;
+    let offsets = array(vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1));
+    for (var i = 0; i < 4; i++) {
+        let sample = textureLoad(denoised_src, clamp(ip + offsets[i], vec2<i32>(0), last), 0);
+        if composite && sample.a < 1.0 {
+            return rgb;
+        }
+        let y = detail_brightness(resolve_display(sample.rgb * resolve_params.exposure.x, resolve_params.modes.x));
+        low = min(low, y);
+        high = max(high, y);
+        sum += y;
+    }
+    // At an opaque material boundary alpha is still one. Preserve the
+    // subpixel color mix there instead of sharpening it into a staircase.
+    let span = high - low;
+    let detail = smoothstep(0.025, 0.10, span) * (1.0 - smoothstep(0.10, 0.22, span));
+    let weight = resolve_params.exposure.y * detail;
+    let delta = clamp((center - 0.25 * sum) * weight, max(low - center, -0.055), min(high - center, 0.055));
+    let gain = 1.0 + delta / max(center, 0.04);
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    return rgb * min(gain * gain, 1.0 / max(peak, 0.001));
+}
+
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let profile = resolve_params.modes.x;
@@ -129,7 +188,10 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
     var mapped = clamp(mean.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     if debug_mode == 0u {
-        mapped = display_map(fg_linear * scale, profile);
+        mapped = resolve_display(fg_linear * scale, profile);
+        if resolve_params.exposure.y > 0.0 && coverage == 1.0 {
+            mapped = sharpen_detail(vec2<i32>(position.xy), mapped, composite);
+        }
     }
 
     var out_rgb = mapped;

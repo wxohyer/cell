@@ -151,6 +151,31 @@ impl View {
             && self.print_folded(node, &self.state.borrow())
     }
 
+    /// Find the nearest unobstructed vertical slot in document space, including on zoomed canvases.
+    pub(super) fn free_node_position(
+        &self, document: &BlueprintEditor, desired: Vec2, template: blueprint_editor::NodeTemplate,
+    ) -> Vec2 {
+        let [w, h] = template.default_size_array();
+        let mut blocked = Vec::new();
+        for n in &document.nodes {
+            let r = self.node_rect(n, Vec2::ZERO, 1.);
+            if r.min.x < desired.x + w + 12. && r.max.x > desired.x - 12. {
+                blocked.push((r.min.y - h - 12., r.max.y + 12.));
+            }
+        }
+        blocked.sort_by(|a,b| a.0.total_cmp(&b.0));
+        let mut below = desired.y;
+        for &(min,max) in &blocked {
+            if min < below && below < max {below = max;}
+        }
+        if below == desired.y {return desired;}
+        let mut above = desired.y;
+        for &(min,max) in blocked.iter().rev() {
+            if min < above && above < max {above = min;}
+        }
+        Vec2::new(desired.x, if desired.y - above < below - desired.y {above} else {below})
+    }
+
     pub(super) fn node_size(&self, node: &BlueprintNode) -> Vec2 {
         let state = self.state.borrow();
         let mut size = state
@@ -387,6 +412,7 @@ impl View {
                 )),
             );
         }
+        self.draw_input_chips(renderer, document, state, origin, scale);
         if let Some(node) = self.hover.hovered_value.and_then(|node| document.node(node)) {
             let painted = self.previewed_node(node, state);
             let drawn = painted.as_ref().unwrap_or(node);

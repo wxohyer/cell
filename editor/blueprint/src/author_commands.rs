@@ -18,6 +18,15 @@ pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
     "blueprint.input_shift",
 ];
 
+/// The new endpoint or data required by a connected node creation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectedBinding {
+    FirstCompatible,
+    Pin(String),
+    Literal(String),
+    Variable(SemanticRef),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlueprintEditKind {
     Organize {
@@ -33,13 +42,13 @@ pub enum BlueprintEditKind {
         template: NodeTemplate,
         position: Vec2,
     },
-    /// Create a node and bind its first compatible pin in a single Program edit.
+    /// Create a node and bind a compatible pin in a single Program edit.
     CreateConnected {
         template: NodeTemplate,
         position: Vec2,
         node: NodeId,
         pin: BlueprintPinId,
-        initial: Option<String>,
+        binding: ConnectedBinding,
     },
     CreateVariableAccess {
         template: NodeTemplate,
@@ -319,7 +328,7 @@ impl BlueprintAuthorPlan {
                     return Err(invalid("节点位置无效或已超过节点预算"));
                 }
                 if let BlueprintEditKind::CreateConnected {
-                    node, pin, initial, ..
+                    node, pin, binding, ..
                 } = create
                 {
                     if document.node(node).and_then(|n| n.pin_index(pin)).is_none() {
@@ -329,9 +338,23 @@ impl BlueprintAuthorPlan {
                         name("blueprint.connect_pin"),
                         SemanticValue::Reference(Box::new(pin_ref(node, pin))),
                     );
-                    if let Some(value) = initial {
-                        arguments
-                            .insert(name("blueprint.initial_value"), SemanticValue::Text(value));
+                    match binding {
+                        ConnectedBinding::FirstCompatible => {}
+                        ConnectedBinding::Pin(key) => {
+                            arguments.insert(name("blueprint.new_pin"), SemanticValue::Text(key));
+                        }
+                        ConnectedBinding::Literal(value) => {
+                            arguments.insert(
+                                name("blueprint.initial_value"),
+                                SemanticValue::Text(value),
+                            );
+                        }
+                        ConnectedBinding::Variable(variable) => {
+                            arguments.insert(
+                                name(NODE_CREATE_VARIABLE_ARGUMENT),
+                                SemanticValue::Reference(Box::new(variable)),
+                            );
+                        }
                     }
                 } else if let BlueprintEditKind::CreateVariableAccess { variable, .. } = create {
                     arguments.insert(

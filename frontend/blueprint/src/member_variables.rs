@@ -72,13 +72,13 @@ pub enum MemberVariablesOutcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MemberKey {
+pub(crate) enum MemberKey {
     Instance(VariableId),
     Local(GraphId, LocalVariableId),
 }
 
 impl MemberKey {
-    fn reference(self, context: DeclarationContext) -> cell_semantics::SemanticRef {
+    pub(crate) fn reference(self, context: DeclarationContext) -> cell_semantics::SemanticRef {
         match self {
             Self::Instance(id) => variable_ref(context, id),
             Self::Local(graph, id) => blueprint_editor::local_authoring::local_ref(

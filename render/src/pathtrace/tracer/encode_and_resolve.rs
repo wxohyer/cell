@@ -551,6 +551,35 @@ impl PathTracer {
         profile: RecipeDisplayProfile,
         denoise: GpuDenoiseMode,
     ) -> Result<(), String> {
+        self.encode_resolve_filtered(
+            encoder,
+            pins,
+            budget,
+            target,
+            exposure,
+            profile,
+            TraceResolveFilters {
+                denoise,
+                sharpness: 0.0,
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_resolve_filtered(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        target: TraceResolveTarget<'_>,
+        exposure: f32,
+        profile: impl Into<TraceDisplayProfile>,
+        filters: TraceResolveFilters,
+    ) -> Result<(), String> {
+        let TraceResolveFilters { denoise, sharpness } = filters;
+        if !(0.0..=1.0).contains(&sharpness) {
+            return Err("Resolve sharpness must be in [0, 1]".into());
+        }
         if target.size.0 == 0 || target.size.1 == 0 {
             return Err("Resolve target dimensions must be non-zero".into());
         }
@@ -611,7 +640,9 @@ impl PathTracer {
                         .map_err(|e| e.to_string())?;
 
                     let premult = u32::from(presented.settings.background_mode != 0);
-                    let dn_flags = premult | (1u32 << 1); // bit 1 = structure-aware firefly suppression
+                    // Bit 1 suppresses fireflies. Bit 2 enables line protection and bounded detail recovery.
+                    let protect_detail = u32::from(denoise == GpuDenoiseMode::Standard);
+                    let dn_flags = premult | (1 << 1) | (protect_detail << 2);
                     let weights = denoise.weights();
                     let gx = active_src.width.div_ceil(8);
                     let gy = active_src.height.div_ceil(8);
@@ -733,9 +764,9 @@ impl PathTracer {
             }
         }
 
-        let profile_id = match profile {
-            RecipeDisplayProfile::NarkowiczFit => 0u32,
-            RecipeDisplayProfile::LinearClamp => 1u32,
+        let profile_id = match profile.into() {
+            TraceDisplayProfile::Recipe(recipe) => crate::display::profile_index(recipe),
+            TraceDisplayProfile::Filmic => 2,
         };
         let has_catcher = presented.settings.debug_mode == 0
             && presented.settings.background_mode != 0
@@ -749,6 +780,11 @@ impl PathTracer {
         let flags =
             u32::from(has_catcher) | (u32::from(encode_srgb) << 1) | (u32::from(use_denoised) << 2);
 
+        let detail = if use_denoised && target.size == (active_src.width, active_src.height) {
+            sharpness
+        } else {
+            0.0
+        };
         let resolve_u = ResolveParamsGpu {
             sizes: [
                 active_src.width,
@@ -762,7 +798,7 @@ impl PathTracer {
                 presented.settings.debug_mode,
                 flags,
             ],
-            exposure: [scale, 0.0, 0.0, 0.0],
+            exposure: [scale, detail, 0.0, 0.0],
         };
         let u_lease = lease(&self.domain, &self.consumer, ResourceClass::Upload, u_bytes)?;
         let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

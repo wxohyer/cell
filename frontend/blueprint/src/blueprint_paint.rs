@@ -142,6 +142,15 @@ struct PinDrawParams<'a> {
 
 impl BlueprintPaint {
     const GET_HEIGHT: f32 = 28.0;
+    const SET_DATA_Y: f32 = 46.0;
+
+    pub(crate) fn variable_data_offset(template: NodeTemplate) -> Vec2 {
+        if matches!(template, NodeTemplate::GetVariable | NodeTemplate::GetLocal) {
+            Vec2::new(template.default_size_array()[0], Self::GET_HEIGHT * 0.5)
+        } else {
+            Vec2::new(0., Self::SET_DATA_Y)
+        }
+    }
 
     pub(super) fn is_get(node: &BlueprintNode) -> bool {
         matches!(
@@ -630,7 +639,7 @@ impl BlueprintPaint {
         if let Some(size) = Self::compact_size(node) {
             let output = pin.direction == PinDirection::Output;
             let y = if Self::is_set(node) {
-                if pin.data_type == PinType::Flow { 16. } else { 46. }
+                if pin.data_type == PinType::Flow { 16. } else { Self::SET_DATA_Y }
             } else if output || node.template == NodeTemplate::Not {
                 size.y * 0.5
             } else {

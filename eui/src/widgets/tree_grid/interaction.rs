@@ -17,9 +17,24 @@ pub(super) struct RowHit {
 }
 
 pub(super) enum Press {
-    Row { hit: RowHit, drag: Option<RowDrag> },
-    Scrollbar { grab_offset: f32 },
+    Row {
+        hit: RowHit,
+        drag: Option<RowDrag>,
+    },
+    Scrollbar {
+        grab_offset: f32,
+    },
+    ColumnResize {
+        left: usize,
+        right: usize,
+        start_x: f32,
+        start_left_width: f32,
+        start_right_width: f32,
+        was_customized: bool,
+    },
 }
+
+const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
 
 pub(super) struct RowDrag {
     start: Vec2,
@@ -171,7 +186,25 @@ impl TreeGrid {
                 if pointer.kind == PointerEventKind::Enter {
                     self.pointer_inside = true;
                 }
-                if let Some(Press::Scrollbar { grab_offset }) = self.press {
+                if let Some(Press::ColumnResize {
+                    left,
+                    right,
+                    start_x,
+                    start_left_width,
+                    start_right_width,
+                    ..
+                }) = self.press
+                {
+                    self.resize_column_pair(
+                        left,
+                        right,
+                        start_left_width,
+                        start_right_width,
+                        point.x - start_x,
+                    );
+                    ctx.set_cursor_icon(CursorIcon::EwResize);
+                    ctx.stop_propagation();
+                } else if let Some(Press::Scrollbar { grab_offset }) = self.press {
                     self.drag_scrollbar(point.y, grab_offset);
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
                 } else if let Some(Press::Row {
@@ -180,17 +213,25 @@ impl TreeGrid {
                     && drag.follow(scene_point, point)
                 {
                     self.set_hover(None);
+                    self.set_hovered_divider(None);
                     self.request_paint();
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
                     ctx.stop_propagation();
                 } else if self.pointer_inside {
-                    self.set_hover(self.row_hit(point));
-                    if self.hover.is_some_and(|hit| hit.disclosure)
-                        || self
-                            .scrollbar()
-                            .is_some_and(|bar| contains(bar.track, point))
-                    {
-                        ctx.set_cursor_icon(CursorIcon::Pointer);
+                    if let Some((left, _)) = self.divider_hit(point) {
+                        self.set_hover(None);
+                        self.set_hovered_divider(Some(left));
+                        ctx.set_cursor_icon(CursorIcon::EwResize);
+                    } else {
+                        self.set_hovered_divider(None);
+                        self.set_hover(self.row_hit(point));
+                        if self.hover.is_some_and(|hit| hit.disclosure)
+                            || self
+                                .scrollbar()
+                                .is_some_and(|bar| contains(bar.track, point))
+                        {
+                            ctx.set_cursor_icon(CursorIcon::Pointer);
+                        }
                     }
                 }
             }
@@ -199,16 +240,52 @@ impl TreeGrid {
                 // 因而不能仅凭自身矩形确认。
                 self.pointer_inside = false;
                 self.set_hover(None);
+                if !matches!(self.press, Some(Press::ColumnResize { .. })) {
+                    self.set_hovered_divider(None);
+                }
             }
             PointerEventKind::Cancel => {
-                self.press = None;
+                if let Some(Press::ColumnResize {
+                    left,
+                    right,
+                    start_left_width,
+                    start_right_width,
+                    was_customized,
+                    ..
+                }) = self.press.take()
+                {
+                    if let Some(col) = self.columns.get_mut(left) {
+                        col.width = start_left_width;
+                    }
+                    if let Some(col) = self.columns.get_mut(right) {
+                        col.width = start_right_width;
+                    }
+                    self.column_widths_customized = was_customized;
+                }
                 self.set_hover(None);
+                self.set_hovered_divider(None);
                 ctx.release_pointer();
                 self.request_paint();
             }
             PointerEventKind::Down if pointer.button == PointerButton::Primary => {
                 self.pointer_inside = true;
-                if let Some(bar) = self.scrollbar().filter(|bar| contains(bar.track, point)) {
+                if let Some((left, right)) = self.divider_hit(point) {
+                    self.press = Some(Press::ColumnResize {
+                        left,
+                        right,
+                        start_x: point.x,
+                        start_left_width: self.columns[left].width,
+                        start_right_width: self.columns[right].width,
+                        was_customized: self.column_widths_customized,
+                    });
+                    self.set_hover(None);
+                    self.set_hovered_divider(Some(left));
+                    ctx.set_cursor_icon(CursorIcon::EwResize);
+                    ctx.capture_pointer();
+                    self.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                } else if let Some(bar) = self.scrollbar().filter(|bar| contains(bar.track, point)) {
                     let grab_offset = if contains(bar.thumb, point) {
                         point.y - bar.thumb.min.y
                     } else {
@@ -242,6 +319,31 @@ impl TreeGrid {
                     self.request_paint();
                 }
                 match press {
+                    Some(Press::ColumnResize {
+                        left,
+                        right,
+                        start_x,
+                        start_left_width,
+                        start_right_width,
+                        ..
+                    }) => {
+                        self.resize_column_pair(
+                            left,
+                            right,
+                            start_left_width,
+                            start_right_width,
+                            point.x - start_x,
+                        );
+                        let hovered = self
+                            .pointer_inside
+                            .then(|| self.divider_hit(point).map(|(index, _)| index))
+                            .flatten();
+                        self.set_hovered_divider(hovered);
+                        if hovered.is_some() {
+                            ctx.set_cursor_icon(CursorIcon::EwResize);
+                        }
+                        ctx.stop_propagation();
+                    }
                     Some(Press::Scrollbar { grab_offset }) => {
                         self.drag_scrollbar(point.y, grab_offset)
                     }
@@ -276,6 +378,72 @@ impl TreeGrid {
     fn set_hover(&mut self, hover: Option<RowHit>) {
         if self.hover != hover {
             self.hover = hover;
+            self.request_paint();
+        }
+    }
+
+    fn set_hovered_divider(&mut self, divider: Option<usize>) {
+        if self.hovered_divider != divider {
+            self.hovered_divider = divider;
+            self.request_paint();
+        }
+    }
+
+    fn divider_hit(&self, point: Vec2) -> Option<(usize, usize)> {
+        let content = self.header_content_bounds();
+        if point.y < content.min.y || point.y >= content.max.y {
+            return None;
+        }
+        let visible: Vec<(usize, Rect)> = self
+            .column_rects(content)
+            .filter(|(_, rect)| rect.width() > 0.0)
+            .collect();
+        let mut best: Option<(f32, usize, usize)> = None;
+        for pair in visible.windows(2) {
+            let (left, left_rect) = pair[0];
+            let (right, _) = pair[1];
+            let distance = (point.x - left_rect.max.x).abs();
+            if distance <= DIVIDER_HIT_HALF_WIDTH
+                && best.is_none_or(|(best_distance, _, _)| distance < best_distance)
+            {
+                best = Some((distance, left, right));
+            }
+        }
+        best.map(|(_, left, right)| (left, right))
+    }
+
+    fn resize_column_pair(
+        &mut self,
+        left: usize,
+        right: usize,
+        start_left_width: f32,
+        start_right_width: f32,
+        delta: f32,
+    ) {
+        if !delta.is_finite() {
+            return;
+        }
+        let total = start_left_width + start_right_width;
+        let mut min_left = self.columns[left].min_width.min(start_left_width);
+        let mut min_right = self.columns[right].min_width.min(start_right_width);
+        if min_left + min_right > total {
+            let scale = if total > 0.0 {
+                total / (min_left + min_right)
+            } else {
+                0.0
+            };
+            min_left *= scale;
+            min_right *= scale;
+        }
+        let max_left = (total - min_right).max(min_left);
+        let new_left = (start_left_width + delta).clamp(min_left, max_left);
+        let new_right = (total - new_left).max(0.0);
+        if (self.columns[left].width - new_left).abs() > f32::EPSILON
+            || (self.columns[right].width - new_right).abs() > f32::EPSILON
+        {
+            self.columns[left].width = new_left;
+            self.columns[right].width = new_right;
+            self.column_widths_customized = true;
             self.request_paint();
         }
     }

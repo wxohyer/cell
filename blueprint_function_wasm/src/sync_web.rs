@@ -4,7 +4,7 @@ use crate::sync_execution::{FailureKind, SyncError, error};
 use crate::sync_policy::CertifiedSyncModule;
 use crate::sync_web_pool::UnboundHostBindings;
 use std::cell::RefCell;
-use wasm_bindgen::{JsCast, prelude::*};
+use wasm_bindgen::JsCast;
 
 pub struct PreparedSyncCode {
     module: js_sys::WebAssembly::Module,

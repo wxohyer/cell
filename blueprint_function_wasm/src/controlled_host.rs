@@ -77,7 +77,9 @@ impl Response {
         }
         Ok(Self {
             context: request.context,
-            guest: bytes[TOKEN_BYTES..].try_into().unwrap(),
+            guest: bytes[TOKEN_BYTES..]
+                .try_into()
+                .map_err(|_| invalid("Host reply length differs"))?,
         })
     }
     pub fn accepted(&self) -> NodeResult<bool> {
@@ -85,6 +87,11 @@ impl Response {
     }
 }
 /// One admitted call's transport budget; no second queue and no Runtime handles.
+#[cfg(any(
+    test,
+    all(unix, not(target_arch = "wasm32"), feature = "native-process"),
+    all(target_arch = "wasm32", feature = "web-backend")
+))]
 pub(crate) struct Session {
     context: Context,
     count: u32,
@@ -92,6 +99,11 @@ pub(crate) struct Session {
     total: Option<u64>,
     bytes: usize,
 }
+#[cfg(any(
+    test,
+    all(unix, not(target_arch = "wasm32"), feature = "native-process"),
+    all(target_arch = "wasm32", feature = "web-backend")
+))]
 impl Session {
     pub(crate) fn new(context: Context) -> Self {
         Self {
@@ -125,9 +137,12 @@ impl Session {
         self.bytes = charged;
         Ok(Request {
             context: self.context,
-            guest: bytes[TOKEN_BYTES..].try_into().unwrap(),
+            guest: bytes[TOKEN_BYTES..]
+                .try_into()
+                .map_err(|_| invalid("Host request length differs"))?,
         })
     }
+    #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process-profiles"))]
     pub(crate) fn guest_request(&mut self, guest: &[u8]) -> NodeResult<Request> {
         if guest.len() != 24 {
             return Err(invalid("guest Host request length differs"));

@@ -423,26 +423,231 @@ fn sobol_blend_coverage_is_independent_across_layers_and_screen_tiles() {
     });
 }
 
+fn normal_map_material(uv_set: u8) -> TraceMaterial {
+    let mut material = TraceMaterial::default();
+    material.maps[2] = Some(TraceTextureBinding {
+        texture: 0,
+        uv_set,
+        transform: identity_uv(),
+        sampler: Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Nearest,
+            mag: FilterMode::Nearest,
+            mip: None,
+        },
+    });
+    material
+}
+
+fn render_normal_map(
+    domain: &Arc<DeviceResources>,
+    scene: &TraceScene,
+    height: u32,
+) -> Vec<[f32; 4]> {
+    let prepared = Arc::new(prepare(scene).unwrap());
+    let camera = prepared.default_camera();
+    let mut job = RenderJob::new_with_abi(
+        domain.clone(),
+        prepared,
+        camera,
+        32,
+        height,
+        1,
+        TraceAbi::Compact4,
+    )
+    .unwrap();
+    job.settings.debug_mode = 1;
+    pump_job_to_completion(domain, &mut job);
+    let image = job.image.take().unwrap();
+    image.validate_diagnostics().unwrap();
+    image.pixels.clone()
+}
+
+#[test]
+fn normal_map_keeps_convex_relief_across_mirrored_uv_seams() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // Four tiles share their seam vertices. Mirror one UV axis at a time.
+        // A 2x2 normal map encodes an outward tilt in each quadrant of each tile.
+        for (authored, flip_u, flip_v) in [
+            (true, false, false),
+            (false, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut positions = vec![];
+            let mut uv = vec![];
+            for y in 0..3 {
+                for x in 0..3 {
+                    positions.push([x as f32 - 1., y as f32 - 1., 0.]);
+                    uv.push([
+                        if flip_u { (x % 2) as f32 } else { x as f32 },
+                        if flip_v { (y % 2) as f32 } else { y as f32 },
+                    ]);
+                }
+            }
+            let mut indices = vec![];
+            for i in [0, 1, 3, 4] {
+                indices.extend([i, i + 1, i + 4, i, i + 4, i + 3]);
+            }
+            let geometry = DecodedPrimitive {
+                positions,
+                normals: Some(vec![[0., 0., 1.]; 9]),
+                tangents: authored.then(|| vec![[1., 0., 0., 1.]; 9]),
+                texcoords: vec![uv],
+                colors: None,
+                joints: None,
+                weights: None,
+                indices,
+            };
+            let material = normal_map_material(0);
+            let scene = TraceScene {
+                meshes: vec![TraceMesh {
+                    name: "UV tiles".into(),
+                    geometry,
+                }],
+                instances: vec![TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world: identity_matrix(),
+                }],
+                materials: vec![material],
+                textures: vec![TraceTexture::Authored {
+                    mips: vec![DecodedTextureMip::new_rgba8(
+                        2,
+                        2,
+                        vec![
+                            96, 106, 255, 255, 159, 106, 255, 255, 96, 149, 255, 255, 159, 149,
+                            255, 255,
+                        ],
+                    )],
+                }],
+                default_camera: TraceCamera {
+                    position: [0., 0., 4.],
+                    target: [0.; 3],
+                    projection: TraceProjection::Orthographic { half_height: 1. },
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let pixels = render_normal_map(&domain, &scene, 32);
+            let length = (63_f32.powi(2) + 43_f32.powi(2) + 255_f32.powi(2)).sqrt();
+            for y in [4, 12, 20, 28] {
+                for x in [4, 12, 20, 28] {
+                    let pixel = pixels[y * 32 + x];
+                    let expected = [
+                        if x % 16 < 8 { -63. } else { 63. },
+                        if y % 16 < 8 { 43. } else { -43. },
+                        255.,
+                    ];
+                    for k in 0..3 {
+                        assert!(
+                            (pixel[k] * 2. - 1. - expected[k] / length).abs() < 0.002,
+                            "authored={authored} mirror=({flip_u},{flip_v}) x={x} y={y} got {pixel:?} expected {expected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn shared_uv_scene() -> TraceScene {
+    let mut quad = make_cube_primitive(1.);
+    quad.indices.truncate(6);
+    let uv = quad.texcoords[0]
+        .iter()
+        .map(|[u, v]| [*u, 1. - v])
+        .collect();
+    quad.texcoords.push(uv);
+    let mut scene = TraceScene {
+        meshes: vec![TraceMesh {
+            name: "shared".into(),
+            geometry: quad,
+        }],
+        textures: vec![TraceTexture::Authored {
+            mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![128, 170, 255, 255])],
+        }],
+        default_camera: TraceCamera {
+            position: [0., 0., 4.],
+            target: [0.; 3],
+            projection: TraceProjection::Orthographic { half_height: 1. },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for uv_set in [0, 1] {
+        scene.materials.push(normal_map_material(uv_set));
+        scene.instances.push(TraceInstance {
+            mesh: 0,
+            material: uv_set as usize,
+            world: translation_matrix(if uv_set == 0 { -1. } else { 1. }, 0., 0.),
+        });
+    }
+    scene
+}
+
+#[test]
+fn tangent_variants_share_authored_frames_and_account_for_generated_geometry() {
+    use render::pathtrace::prepare::estimate_preparation_preflight_bytes;
+    let estimate =
+        |scene: &TraceScene| estimate_preparation_preflight_bytes(scene, &|| false).unwrap();
+    let mut scene = shared_uv_scene();
+    let two = estimate(&scene);
+    let prepared = prepare(&scene).unwrap();
+    assert_eq!(prepared.blas_count(), 2);
+    assert_eq!(prepared.triangle_count(), 4);
+    PreparedScene::prepare_instance_refit(
+        &prepared,
+        &[identity_matrix(), translation_matrix(2., 0., 0.)],
+        usize::MAX,
+        &|| false,
+    )
+    .unwrap();
+
+    scene.materials[1] = normal_map_material(0);
+    assert_eq!(prepare(&scene).unwrap().blas_count(), 1);
+    assert!(estimate(&scene) < two);
+    scene.materials[1] = normal_map_material(1);
+    let n = scene.meshes[0].geometry.positions.len();
+    scene.meshes[0].geometry.tangents = Some(vec![[1., 0., 0., -1.]; n]);
+    assert_eq!(prepare(&scene).unwrap().blas_count(), 1);
+    assert!(estimate(&scene) < two);
+
+    let quad = &mut scene.meshes[0].geometry;
+    quad.tangents = None;
+    quad.indices[0] = n as u32;
+    assert!(
+        prepare(&scene)
+            .err()
+            .unwrap()
+            .contains("index out of bounds")
+    );
+}
+
+#[test]
+fn normal_map_uses_per_instance_uv_sets_regardless_of_draw_order() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let mut scene = shared_uv_scene();
+        for _ in 0..2 {
+            let pixels = render_normal_map(&domain, &scene, 16);
+            for (x, sign) in [(8, -1.), (24, 1.)] {
+                let pixel = pixels[8 * 32 + x];
+                assert!((pixel[1] * 2. - 1.) * sign > 0.3, "x={x} normal={pixel:?}");
+            }
+            scene.instances.reverse();
+        }
+    });
+}
+
 #[test]
 fn normal_map_follows_scaled_and_mirrored_surface_axes() {
     pollster::block_on(async {
         let domain = gpu_domain().await;
-        let mut material = TraceMaterial {
-            double_sided: true,
-            ..Default::default()
-        };
-        material.maps[2] = Some(TraceTextureBinding {
-            texture: 0,
-            uv_set: 0,
-            transform: identity_uv(),
-            sampler: Sampler {
-                wrap_u: WrapMode::Repeat,
-                wrap_v: WrapMode::Repeat,
-                min: FilterMode::Nearest,
-                mag: FilterMode::Nearest,
-                mip: None,
-            },
-        });
+        let mut material = normal_map_material(0);
+        material.double_sided = true;
         // A diagonal +U distinguishes A*T from inverse-transpose(A)*T.
         // Nonzero red and green perturbations exercise both T and B.
         let d = std::f32::consts::FRAC_1_SQRT_2;

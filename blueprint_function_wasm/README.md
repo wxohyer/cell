@@ -21,6 +21,24 @@
 具名 JSON 对象，所有字段必填，未知字段、重复键、同方向端口重名、重复能力与重复错误码均拒绝。
 没有声明的能力、输入、输出、错误码写成空数组。不同语言生成的 Wasm 使用同一清单。
 
+使用 `cell-function-pack seal-node INPUT.wasm MANIFEST.json OUTPUT.wasm` 将清单写入
+Core Wasm。输入模块和成品各限 8 MiB，清单限 512 KiB。输出必须是新文件。
+`cell-function-pack inspect OUTPUT.wasm` 按自定义段选择协议。两条命令对统一节点都返回
+包含 `digest` 和完整 `manifest` 的 JSON，不实例化模块，不授予执行权限。
+成品是独立 Wasm，项目的 `.cellfn` 导入入口仍要求完整函数包。
+
+[静态校验](src/unified_v2.rs) 要求导出本模块的内存和以下三个本地函数。
+所有函数均返回单个 i32，宿主导入还须声明对应能力，同一操作只能导入一次。
+
+| 函数 | 参数 |
+| --- | --- |
+| `cell_node_v2_abi_version` | 无 |
+| `cell_node_v2_alloc` | i32 |
+| `cell_node_v2_invoke` | i32 × 4 |
+| `cell.cap.bytes.read`、`cell.cap.object.call` | i32 × 4 |
+| `cell.cap.bytes.write` | i32 × 2 |
+| `cell.cap.progress.report` | f32、i32、i32 |
+
 [原生执行器](src/unified_v2/native_executor.rs) 在进入客体前核对所选节点的输入数量和类型，
 返回后核对输出或声明的业务错误码。模块的导入集合用于链接，实际宿主回调还要求所选节点声明
 相应能力，并由运行宿主授权。复合值端口只检查顶层类别，内部结构由具体合同处理。
@@ -60,7 +78,7 @@ Profile 独立验证，不从旧 profile 推断新能力。同步后端默认 `F
   `cell.blueprint.functions.v1` section，再重验最终模块。全程不实例化、不调用客体。
 - `ValidatedPackage` 校验 manifest、nodes、index 与每一文件的长度和 SHA-256，以及模块间
   唯一函数分布和合同一致性。ZIP 和目录输入都经过同一包校验；许可文件必须被索引。
-- `cell-function-pack` 提供 `seal`、`pack`、`pack-dir`、`inspect`。创建输出使用新路径，
+- `cell-function-pack` 提供 `seal`、`seal-node`、`pack`、`pack-dir`、`inspect`。创建输出使用新路径，
   不覆盖已有发布物。包摘要绑定规范索引，模块摘要绑定最终原始 WASM 字节。
 
 包上限为 128 文件、展开总量 16 MiB、单模块 8 MiB、nodes 1 MiB、index 64 KiB、解压比

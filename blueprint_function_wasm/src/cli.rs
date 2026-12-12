@@ -5,6 +5,10 @@ use crate::package::{
     ValidatedPackage, read_zip, validate_path, write_zip,
 };
 use crate::profile::{MAX_MODULE_BYTES, ValidatedModule};
+use crate::unified_v2::{
+    MAX_NODE_V2_MANIFEST_BYTES, MAX_NODE_V2_MODULE_BYTES, NODE_V2_SECTION_NAME,
+    ValidatedNodeV2Module, seal_node_v2_module,
+};
 use std::{
     fs,
     io::{Read, Write},
@@ -18,7 +22,7 @@ fn io(error: impl std::fmt::Display) -> PackageError {
 fn usage() -> PackageError {
     PackageError::new(
         PackageErrorKind::Malformed,
-        "usage: cell-function-pack seal INPUT.wasm OUTPUT.wasm | pack OUTPUT.cellfn --license license.txt=SOURCE --module code/name.wasm=SOURCE [--module ...] [--file docs/name.txt=SOURCE] | pack-dir OUTPUT_DIR <same options> | inspect PATH",
+        "usage: cell-function-pack seal INPUT.wasm OUTPUT.wasm | seal-node INPUT.wasm MANIFEST.json OUTPUT.wasm | pack OUTPUT.cellfn --license license.txt=SOURCE --module code/name.wasm=SOURCE [--module ...] [--file docs/name.txt=SOURCE] | pack-dir OUTPUT_DIR <same options> | inspect PATH",
     )
 }
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, PackageError> {
@@ -169,6 +173,39 @@ fn package_report(package: &ValidatedPackage) -> String {
     report
 }
 
+fn node_report(module: &ValidatedNodeV2Module) -> String {
+    let report = serde_json::json!({"digest": module.digest(), "manifest": module.manifest()});
+    format!("{report}\n")
+}
+
+fn inspect_module(bytes: Arc<[u8]>) -> Result<String, PackageError> {
+    if bytes.len() > MAX_MODULE_BYTES.max(MAX_NODE_V2_MODULE_BYTES) {
+        return Err(PackageError::new(
+            PackageErrorKind::Budget,
+            "module exceeds byte budget",
+        ));
+    }
+    // Select the contract by its section. Never retry a rejected module under another ABI.
+    for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
+        let payload = payload.map_err(crate::profile::ModuleError::from)?;
+        if let wasmparser::Payload::CustomSection(section) = payload
+            && section.name() == NODE_V2_SECTION_NAME
+        {
+            return Ok(node_report(&ValidatedNodeV2Module::validate(
+                bytes.clone(),
+            )?));
+        }
+    }
+    let module = ValidatedModule::validate(bytes)?;
+    Ok(format!(
+        "module {}\nlibrary {} {}\nfunctions {}\n",
+        module.digest(),
+        module.section().library.id,
+        module.section().library.version,
+        module.section().library.functions.len()
+    ))
+}
+
 pub fn run(args: impl IntoIterator<Item = String>) -> Result<String, PackageError> {
     let args: Vec<_> = args.into_iter().collect();
     match args.first().map(String::as_str) {
@@ -182,6 +219,15 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<String, PackageErro
                 module.section().library.functions.len()
             ))
         }
+        Some("seal-node") if args.len() == 4 => {
+            let bytes = read_bounded(Path::new(&args[1]), MAX_NODE_V2_MODULE_BYTES)?;
+            let json = read_bounded(Path::new(&args[2]), MAX_NODE_V2_MANIFEST_BYTES)?;
+            let manifest = serde_json::from_slice(&json)
+                .map_err(|e| PackageError::new(PackageErrorKind::Contract, e.to_string()))?;
+            let module = seal_node_v2_module(&bytes, &manifest)?;
+            write_new(Path::new(&args[3]), module.bytes())?;
+            Ok(node_report(&module))
+        }
         Some("inspect") if args.len() == 2 => {
             let path = Path::new(&args[1]);
             if path.is_dir() {
@@ -189,14 +235,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<String, PackageErro
             }
             let bytes = read_bounded(path, MAX_PACKAGE_BYTES + 256 * 1024)?;
             if bytes.starts_with(b"\0asm") {
-                let module = ValidatedModule::validate(Arc::from(bytes))?;
-                Ok(format!(
-                    "module {}\nlibrary {} {}\nfunctions {}\n",
-                    module.digest(),
-                    module.section().library.id,
-                    module.section().library.version,
-                    module.section().library.functions.len()
-                ))
+                inspect_module(Arc::from(bytes))
             } else {
                 Ok(package_report(&read_zip(&bytes)?))
             }

@@ -12,7 +12,11 @@ use std::{
     sync::Arc,
 };
 use wasm_encoder::{CustomSection, RawSection};
-use wasmparser::{ExternalKind, Parser, Payload, Validator};
+use wasmparser::{
+    ExternalKind, Parser, Payload, TypeRef,
+    ValType::{F32, I32},
+    Validator,
+};
 
 pub const NODE_V2_SECTION_NAME: &str = "cell.node.v2";
 pub const MAX_NODE_V2_MODULE_BYTES: usize = 8 * 1024 * 1024;
@@ -24,6 +28,18 @@ pub fn seal_node_v2_module(
     raw_wasm: &[u8],
     manifest: &NodeModuleManifestV2,
 ) -> Result<ValidatedNodeV2Module, ModuleError> {
+    if raw_wasm.len() > MAX_NODE_V2_MODULE_BYTES {
+        return Err(ModuleError::new(
+            ModuleErrorKind::Budget,
+            "raw module exceeds 8 MiB",
+        ));
+    }
+    if !Parser::is_core_wasm(raw_wasm) {
+        return Err(ModuleError::new(
+            ModuleErrorKind::Profile,
+            "expected a core WASM module",
+        ));
+    }
     manifest.validate()?;
     let manifest_bytes = serde_json_canonicalizer::to_vec(manifest)
         .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?;
@@ -178,7 +194,7 @@ impl ValidatedNodeV2Module {
         let mut manifest: Option<NodeModuleManifestV2> = None;
         let mut memory_count = 0usize;
         let mut exports = BTreeMap::new();
-        let mut import_modules = BTreeSet::new();
+        let mut imports = Vec::new();
         let mut parser = Parser::new(0);
         parser.set_features(scalar_features());
 
@@ -219,20 +235,34 @@ impl ValidatedNodeV2Module {
                 Payload::ImportSection(reader) => {
                     for import in reader.into_imports() {
                         let import = import?;
-                        import_modules.insert(import.module.to_owned());
+                        let key = (import.module, import.name);
+                        if !matches!(import.ty, TypeRef::Func(_)) || imports.contains(&key) {
+                            return Err(ModuleError::new(
+                                ModuleErrorKind::Profile,
+                                "host imports must be unique functions",
+                            ));
+                        }
+                        // Four host operations exist. Bound the list even before validation.
+                        if imports.len() >= 4 {
+                            return Err(ModuleError::new(
+                                ModuleErrorKind::Profile,
+                                "too many cell.node.v2 host imports",
+                            ));
+                        }
+                        imports.push(key);
                     }
                 }
                 Payload::ExportSection(reader) => {
                     for export in reader {
                         let export = export?;
-                        if exports
-                            .insert(export.name.to_owned(), export.kind)
-                            .is_some()
-                        {
-                            return Err(ModuleError::new(
-                                ModuleErrorKind::Profile,
-                                "duplicate export name",
-                            ));
+                        if matches!(
+                            export.name,
+                            "memory"
+                                | "cell_node_v2_abi_version"
+                                | "cell_node_v2_alloc"
+                                | "cell_node_v2_invoke"
+                        ) {
+                            exports.insert(export.name, (export.kind, export.index));
                         }
                     }
                 }
@@ -254,11 +284,17 @@ impl ValidatedNodeV2Module {
                     decoded.validate()?;
                     manifest = Some(decoded);
                 }
+                Payload::CustomSection(custom) if custom.name().starts_with("cell.") => {
+                    return Err(ModuleError::new(
+                        ModuleErrorKind::Section,
+                        "unexpected Cell custom section in unified node module",
+                    ));
+                }
                 _ => {}
             }
         }
 
-        Validator::new_with_features(scalar_features())
+        let validated = Validator::new_with_features(scalar_features())
             .validate_all(&bytes)
             .map_err(|e| ModuleError::new(ModuleErrorKind::Profile, e.to_string()))?;
 
@@ -275,41 +311,59 @@ impl ValidatedNodeV2Module {
             ));
         }
 
-        // Gate every imported host module strictly by declared capabilities.
-        let mut allowed_import_modules = BTreeSet::new();
-        for cap in &manifest.capabilities {
-            match cap {
-                Capability::Bytes => {
-                    allowed_import_modules.insert("cell.cap.bytes");
+        // Only index functions from the validated module. Every host operation and
+        // guest entry point returns exactly one i32, regardless of guest language.
+        let types = validated.as_ref();
+        let signature_matches = |index: u32, params: &[wasmparser::ValType]| {
+            let ty = types[types.core_function_at(index)].unwrap_func();
+            ty.params() == params && ty.results() == [I32]
+        };
+        for (index, &(module, name)) in imports.iter().enumerate() {
+            let caps = &manifest.capabilities;
+            let params: &[wasmparser::ValType] = match (module, name) {
+                ("cell.cap.bytes", "read") if caps.contains(&Capability::Bytes) => &[I32; 4],
+                ("cell.cap.bytes", "write") if caps.contains(&Capability::Bytes) => &[I32; 2],
+                ("cell.cap.progress", "report") if caps.contains(&Capability::Progress) => {
+                    &[F32, I32, I32]
                 }
-                Capability::Progress => {
-                    allowed_import_modules.insert("cell.cap.progress");
+                ("cell.cap.object", "call")
+                    if caps
+                        .iter()
+                        .any(|cap| matches!(cap, Capability::BoundObject(_))) =>
+                {
+                    &[I32; 4]
                 }
-                Capability::BoundObject(_) => {
-                    allowed_import_modules.insert("cell.cap.object");
+                _ => {
+                    return Err(ModuleError::new(
+                        ModuleErrorKind::Profile,
+                        "unknown or undeclared cell.node.v2 host operation",
+                    ));
                 }
-            }
-        }
-        for module_name in &import_modules {
-            if !allowed_import_modules.contains(module_name.as_str()) {
+            };
+            if !signature_matches(index as u32, params) {
                 return Err(ModuleError::new(
                     ModuleErrorKind::Profile,
-                    format!("undeclared host capability import module `{module_name}`"),
+                    format!("wrong signature for host import `{module}.{name}`"),
                 ));
             }
         }
-
-        // Verify required unified exports.
-        for (name, expected_kind) in [
-            ("memory", ExternalKind::Memory),
-            ("cell_node_v2_abi_version", ExternalKind::Func),
-            ("cell_node_v2_alloc", ExternalKind::Func),
-            ("cell_node_v2_invoke", ExternalKind::Func),
+        if exports.get("memory") != Some(&(ExternalKind::Memory, 0)) {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Profile,
+                "missing memory export",
+            ));
+        }
+        for (name, params) in [
+            ("cell_node_v2_abi_version", &[][..]),
+            ("cell_node_v2_alloc", &[I32][..]),
+            ("cell_node_v2_invoke", &[I32; 4][..]),
         ] {
-            if exports.get(name) != Some(&expected_kind) {
+            if !matches!(exports.get(name), Some(&(ExternalKind::Func, index))
+                if index >= imports.len() as u32 && signature_matches(index, params))
+            {
                 return Err(ModuleError::new(
                     ModuleErrorKind::Profile,
-                    format!("missing or mismatched required export `{name}`"),
+                    format!("missing or mismatched guest export `{name}`"),
                 ));
             }
         }

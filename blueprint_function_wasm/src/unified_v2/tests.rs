@@ -64,7 +64,7 @@ fn minimal_module(
 
     let import_count = if let Some(mod_name) = extra_import_module {
         let mut imports = ImportSection::new();
-        imports.import(mod_name, "op", wasm_encoder::EntityType::Function(0));
+        imports.import(mod_name, "read", wasm_encoder::EntityType::Function(2));
         module.section(&imports);
         1u32
     } else {
@@ -271,6 +271,91 @@ fn validator_gates_imports_strictly_by_declared_capabilities() {
         UNIFIED_NODE_V2_ABI_VERSION,
     );
     assert!(ValidatedNodeV2Module::validate(Arc::from(good)).is_ok());
+}
+
+#[test]
+fn admission_checks_host_names_and_both_sides_of_the_abi_before_execution() {
+    let valid = build_minimal_v2_wasm(
+        &sample_manifest(vec![Capability::Bytes]),
+        Some("cell.cap.bytes"),
+        &[],
+        UNIFIED_NODE_V2_ABI_VERSION,
+    );
+    // These fixtures use single-byte indices. Each mutation remains valid core Wasm.
+    for (symbol, replacement) in [
+        ("read", &b"noop"[..]),
+        ("read", &b"read\x00\x01"[..]), // host read with the alloc signature
+        (
+            "cell_node_v2_abi_version",
+            &b"cell_node_v2_abi_version\x00\x02"[..],
+        ),
+        ("cell_node_v2_alloc", &b"cell_node_v2_alloc\x00\x01"[..]),
+        ("cell_node_v2_invoke", &b"cell_node_v2_invoke\x00\x02"[..]),
+        ("cell_node_v2_invoke", &b"cell_node_v2_invoke\x00\x00"[..]), // re-export host read
+    ] {
+        let mut bytes = valid.clone();
+        let pos = bytes
+            .windows(symbol.len())
+            .position(|w| w == symbol.as_bytes())
+            .unwrap();
+        bytes[pos..pos + replacement.len()].copy_from_slice(replacement);
+        Validator::new_with_features(scalar_features())
+            .validate_all(&bytes)
+            .unwrap();
+        assert!(
+            ValidatedNodeV2Module::validate(bytes.into()).is_err(),
+            "{symbol}"
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cli_seals_and_inspects_without_executing_guest_or_overwriting_output() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!(
+        "cell-node-pack-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("guest.wasm");
+    let manifest = root.join("manifest.json");
+    let output = root.join("sealed.wasm");
+    let schema = sample_manifest(vec![]);
+    fs::write(&input, minimal_module(None, &[], -1).finish()).unwrap();
+    fs::write(&manifest, serde_json::to_vec(&schema).unwrap()).unwrap();
+    let args = [
+        "seal-node".into(),
+        input.display().to_string(),
+        manifest.display().to_string(),
+        output.display().to_string(),
+    ];
+    let sealed = crate::cli::run(args.clone()).unwrap();
+    let inspected = crate::cli::run(["inspect".into(), output.display().to_string()]).unwrap();
+    assert_eq!(sealed, inspected);
+    let report: serde_json::Value = serde_json::from_str(&sealed).unwrap();
+    assert_eq!(report["manifest"], serde_json::to_value(schema).unwrap());
+    let bytes = fs::read(&output).unwrap();
+    assert_eq!(report["digest"], crate::profile::sha256(&bytes));
+    assert!(crate::cli::run(args).is_err());
+    assert_eq!(fs::read(&output).unwrap(), bytes);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn sealing_rejects_non_core_inputs_and_competing_cell_sections() {
+    let manifest = sample_manifest(vec![]);
+    assert!(seal_node_v2_module(b"\0asm\x0d\0\x01\0", &manifest).is_err());
+    let mut module = minimal_module(None, &[], UNIFIED_NODE_V2_ABI_VERSION);
+    module.section(&CustomSection {
+        name: crate::section::SECTION_NAME.into(),
+        data: (&b"{}"[..]).into(),
+    });
+    assert!(seal_node_v2_module(&module.finish(), &manifest).is_err());
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]

@@ -172,6 +172,12 @@ impl RuntimeMessage {
     }
 }
 pub trait Host {
+    /// 单调的调度时钟，与 Delay 使用同一时间轴，暂停期间不推进。
+    /// 不提供时钟的独立宿主按每次 Delay 恰好按时恢复处理。
+    fn active_time(&self) -> Option<Duration> {
+        None
+    }
+
     /// 正式宿主按实例、图和节点保存流程状态。独立执行器可使用帧内状态。
     fn flow_state(
         &mut self,

@@ -4614,3 +4614,6 @@ mod library_tests;
 
 #[path = "tests/demand_clock_contract.rs"]
 mod demand_clock_contract;
+
+#[path = "tests/timeline_clock.rs"]
+mod timeline_clock;

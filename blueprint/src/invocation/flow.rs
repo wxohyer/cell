@@ -7,8 +7,12 @@ use std::{
     time::Duration,
 };
 
-/// Timeline 步进采样间隔（60 FPS，约 16.67ms）。
-const TIMELINE_STEP_SECS: f64 = 1.0 / 60.0;
+/// 60 Hz 的三个采样间隔恰好占 50 ms。逐次向上取整会让第 3 个样本错过 50 ms 的宿主帧。
+const TIMELINE_STEPS: [Duration; 3] = [
+    Duration::from_nanos(16_666_667),
+    Duration::from_nanos(16_666_666),
+    Duration::from_nanos(16_666_667),
+];
 const TIMELINE_EPS: f64 = 1e-9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,14 +74,23 @@ pub(super) enum Continuation {
         node: Arc<Node>,
         node_idx: usize,
         generation: u64,
+        sample_at: Duration,
+        phase: usize,
     },
     /// Timeline 恢复 Delay 后推进时间，或在循环边界立即采样新一轮的起点。
     TimelineAdvance {
         node: Arc<Node>,
         node_idx: usize,
         generation: u64,
-        step: Option<Duration>,
+        sample_at: Duration,
+        step: Option<TimelineStep>,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct TimelineStep {
+    duration: Duration,
+    next_phase: usize,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -86,7 +99,7 @@ enum DelayRoute {
     Timeline {
         node_idx: usize,
         generation: u64,
-        step: Duration,
+        step: TimelineStep,
     },
 }
 
@@ -114,12 +127,12 @@ impl Frame {
         &mut self,
         node: &Node,
         ordinal: u64,
+        start: Duration,
         duration: Duration,
         route: DelayRoute,
         budget: &RunBudget,
     ) -> Result<(), String> {
-        let deadline = self
-            .delay_clock
+        let deadline = start
             .checked_add(duration)
             .ok_or("flow delay time overflow")?;
         budget.retain(2 * std::mem::size_of::<DelayedPath>() + node.id.len())?;
@@ -255,12 +268,22 @@ impl ProgramInvocation {
         node: &Node,
         ordinal: u64,
         duration: Duration,
+        host: &dyn Host,
     ) -> Result<bool, String> {
         let frame = &mut self.frames[index];
         if frame.continuations.is_empty() && frame.delayed_paths.is_empty() {
             return Ok(false);
         }
-        frame.queue_delay(node, ordinal, duration, DelayRoute::Completed, &self.budget)?;
+        // A new Delay starts when its branch executes, even during late playback.
+        let now = host.active_time().unwrap_or(frame.delay_clock);
+        frame.queue_delay(
+            node,
+            ordinal,
+            now,
+            duration,
+            DelayRoute::Completed,
+            &self.budget,
+        )?;
         frame.next = None;
         Ok(true)
     }
@@ -339,6 +362,8 @@ impl ProgramInvocation {
                         node: node.clone(),
                         node_idx: eval.node_idx,
                         generation,
+                        sample_at: host.active_time().unwrap_or(frame.delay_clock),
+                        phase: 0,
                     },
                     &self.budget,
                 )?;
@@ -401,6 +426,8 @@ impl ProgramInvocation {
                 node,
                 node_idx,
                 generation,
+                sample_at,
+                phase,
             }) => {
                 let NodeKind::Timeline(def) = &node.kind else {
                     return Err("invalid timeline continuation".into());
@@ -431,22 +458,30 @@ impl ProgramInvocation {
                             node,
                             node_idx,
                             generation,
+                            sample_at,
                             step: None,
                         },
                         &self.budget,
                     )?;
                 } else {
                     let remaining = if forward { length - current } else { current };
-                    let step = Duration::from_secs_f64(remaining.min(TIMELINE_STEP_SECS));
+                    let interval = TIMELINE_STEPS[phase];
+                    let step = TimelineStep {
+                        duration: Duration::from_secs_f64(remaining.min(interval.as_secs_f64())),
+                        next_phase: (phase + 1) % TIMELINE_STEPS.len(),
+                    };
                     let ordinal = frame
                         .effects
                         .get(&node.id)
                         .ok_or("missing Timeline sample")?
                         .ordinal;
+                    // Advance the planned sample time, not the late wake-up time.
+                    // Each due sample still goes through the VM's normal step budget.
                     frame.queue_delay(
                         &node,
                         ordinal,
-                        step,
+                        sample_at,
+                        step.duration,
                         DelayRoute::Timeline {
                             node_idx,
                             generation,
@@ -460,6 +495,7 @@ impl ProgramInvocation {
                 node,
                 node_idx,
                 generation,
+                sample_at,
                 step,
             }) => {
                 let NodeKind::Timeline(def) = &node.kind else {
@@ -475,17 +511,20 @@ impl ProgramInvocation {
                 }
                 let forward = state.timeline_forward;
                 let (prev, next_time) = if let Some(step) = step {
-                    let dt = step.as_secs_f64();
                     let prev = state.timeline_time().clamp(0.0, length);
+                    // Use the same nanosecond grid for crossing an exact event key
+                    // and its timer (e.g. six samples must reach 0.1, not 0.09999…).
+                    let position = Duration::try_from_secs_f64(prev)
+                        .map_err(|_| "invalid Timeline position")?;
                     let next_time = if forward {
-                        let candidate = (prev + dt).min(length);
+                        let candidate = position.saturating_add(step.duration).as_secs_f64();
                         if length - candidate <= TIMELINE_EPS {
                             length
                         } else {
                             candidate
                         }
                     } else {
-                        let candidate = (prev - dt).max(0.0);
+                        let candidate = position.saturating_sub(step.duration).as_secs_f64();
                         if candidate <= TIMELINE_EPS {
                             0.0
                         } else {
@@ -518,6 +557,8 @@ impl ProgramInvocation {
                         node: node.clone(),
                         node_idx,
                         generation,
+                        sample_at,
+                        phase: step.map_or(0, |step| step.next_phase),
                     },
                     &self.budget,
                 )?;
@@ -572,13 +613,15 @@ impl ProgramInvocation {
                                 node: frame.layout.indexed[node_idx].node.clone(),
                                 node_idx,
                                 generation,
+                                sample_at: path.deadline,
                                 step: Some(step),
                             },
                             &self.budget,
                         )?;
                     }
                 }
-                let duration = path.deadline - frame.delay_clock;
+                let now = host.active_time().unwrap_or(frame.delay_clock);
+                let duration = path.deadline.saturating_sub(now);
                 frame.delay_clock = path.deadline;
                 self.last_source = self
                     .prepared
@@ -591,7 +634,7 @@ impl ProgramInvocation {
                     ordinal: path.ordinal,
                 };
                 if duration.is_zero() {
-                    // Another path already advanced the virtual clock to this deadline.
+                    // A shared deadline or a late wake-up needs no additional timer.
                     if !has_sample {
                         self.record_debug_wait(&call);
                     }

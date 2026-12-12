@@ -251,6 +251,7 @@ fn looping_timeline_samples_both_boundaries_and_fires_each_event_once_per_pass()
             graph.connect_execution("timeline", pin, pin).unwrap();
         }
 
+        let mut late = vm(graph.clone(), "entry");
         let mut vm = vm(graph, "entry");
         let mut host = FakeHost::default();
         let mut expected = start.to_vec();
@@ -265,6 +266,33 @@ fn looping_timeline_samples_both_boundaries_and_fires_each_event_once_per_pass()
             expected.extend(end);
             expected.extend(start);
         }
+
+        // A single late wake crosses the same three wraps, with 5 ms to spare.
+        let mut host = FakeHost {
+            active_time: Some(std::time::Duration::from_secs(2)),
+            ..Default::default()
+        };
+        assert_eq!(
+            complete(&mut late, &mut host, 1),
+            InvocationState::Suspended(Suspension::Delay(expected_delay))
+        );
+        host.active_time = Some(std::time::Duration::from_millis(2035));
+        late.resume(ResumePayload::DelayElapsed).unwrap();
+        assert_eq!(
+            complete(&mut late, &mut host, 1),
+            InvocationState::Suspended(Suspension::Delay(expected_delay / 2))
+        );
+        assert_eq!(messages(&host), expected, "{input}");
+
+        // Even a huge backlog cannot consume more than the slice or outlive cancellation.
+        host.active_time = Some(std::time::Duration::from_secs(3600));
+        late.resume(ResumePayload::DelayElapsed).unwrap();
+        let step = late.step(&mut host, 2);
+        assert_eq!(step.steps_consumed, 2);
+        assert_eq!(step.state, InvocationState::Yielded);
+        late.cancel(&mut host);
+        assert_eq!(late.step(&mut host, 100).state, InvocationState::Cancelled);
+        assert_eq!(messages(&host), expected, "{input}");
     }
 }
 

@@ -11,6 +11,7 @@ mod function_tests;
 mod public_sync_tests;
 #[derive(Default)]
 struct FakeHost {
+    active_time: Option<std::time::Duration>,
     variables: HashMap<VariableId, Value>,
     epoch: u64,
     commands: usize,
@@ -28,6 +29,10 @@ struct FakeHost {
     last_install: Option<DebugInstallIdentity>,
 }
 impl Host for FakeHost {
+    fn active_time(&self) -> Option<std::time::Duration> {
+        self.active_time
+    }
+
     fn debug_install_identity(
         &self,
         _: &InvocationScope,

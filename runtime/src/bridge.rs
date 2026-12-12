@@ -95,6 +95,10 @@ impl RuntimeHost<'_> {
     }
 }
 impl Host for RuntimeHost<'_> {
+    fn active_time(&self) -> Option<std::time::Duration> {
+        Some(self.session.active_time)
+    }
+
     fn flow_state(
         &mut self,
         scope: &InvocationScope,

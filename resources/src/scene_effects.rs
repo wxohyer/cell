@@ -417,10 +417,12 @@ impl SceneEffectView<'_> {
         };
         let mut renderers = BTreeMap::new();
         for draw in &projection.draws {
-            if belongs(draw.entity) && draw.geometry.model().is_some() {
+            if belongs(draw.entity)
+                && let Some(model_geo) = draw.geometry.model()
+            {
                 renderers
                     .entry(draw.id.component)
-                    .or_insert((draw.entity, draw.geometry.model().unwrap().model));
+                    .or_insert((draw.entity, model_geo.model));
             }
         }
         if renderers.len() != 1 {
@@ -428,7 +430,11 @@ impl SceneEffectView<'_> {
                 "Animator subtree must contain exactly one renderer",
             ));
         }
-        let (component, (entity, model)) = renderers.into_iter().next().unwrap();
+        let Some((component, (entity, model))) = renderers.into_iter().next() else {
+            return Err(invalid(
+                "Animator subtree must contain exactly one renderer",
+            ));
+        };
         let clip = self
             .animations
             .get(&version)

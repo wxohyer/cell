@@ -25,17 +25,17 @@ impl ResourceCache {
         let gate = lock(&scope.inner.gate);
         {
             let mut state = lock(&self.state);
-            if state.ready.contains_key(&key) || state.flights.contains_key(&key) {
+            let next_tick = state.tick.wrapping_add(1);
+            if let Some(entry) = state.ready.get_mut(&key) {
+                entry.used = next_tick;
+                let value = entry.value.clone();
+                state.tick = next_tick;
+                state.stats.cache_hits = state.stats.cache_hits.wrapping_add(1);
+                return Ok(Admission::Ready(value));
+            }
+            if let Some(flight) = state.flights.get(&key).cloned() {
                 state.tick = state.tick.wrapping_add(1);
-                let tick = state.tick;
-                if let Some(entry) = state.ready.get_mut(&key) {
-                    entry.used = tick;
-                    let value = entry.value.clone();
-                    state.stats.cache_hits = state.stats.cache_hits.wrapping_add(1);
-                    return Ok(Admission::Ready(value));
-                }
                 let waiter = state.next_waiter.checked_add(1).ok_or_else(budget_error)?;
-                let flight = state.flights.get(&key).unwrap().clone();
                 {
                     let mut f = lock(&flight.state);
                     if flight.context.cancellation.is_cancelled() {
@@ -383,17 +383,11 @@ impl ReadGuard<'_> {
                 state
                     .waiters
                     .get_mut(&self.waiter)
-                    .unwrap()
-                    .waker
-                    .replace(fresh)
+                    .and_then(|entry| entry.waker.replace(fresh))
             };
             drop(retired); // arbitrary RawWaker Drop occurs outside flight/cache locks
-        } else {
-            lock(&self.flight.state)
-                .waiters
-                .get_mut(&self.waiter)
-                .unwrap()
-                .waker = Some(waker.clone());
+        } else if let Some(entry) = lock(&self.flight.state).waiters.get_mut(&self.waiter) {
+            entry.waker = Some(waker.clone());
         }
     }
 }

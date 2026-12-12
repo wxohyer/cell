@@ -258,7 +258,7 @@ struct State {
     manager: FontManager,
     stamp: MeasurementStamp,
     catalog_stale: bool,
-    layouts: lru::LruCache<Arc<TextLayoutKey>, CachedMeasurement>,
+    layouts: lru::LruCache<crate::SharedTextLayoutKey, CachedMeasurement>,
     bytes: usize,
     glyphs: usize,
     hits: u64,
@@ -480,11 +480,14 @@ impl LogicalMeasurementService {
         let is_canonical_mru = state
             .layouts
             .peek_mru()
-            .is_some_and(|(head_key, _)| Arc::ptr_eq(head_key, &key));
+            .is_some_and(|(head_key, _)| Arc::ptr_eq(&head_key.0, &key));
         let entry: Option<&CachedMeasurement> = if is_canonical_mru {
             state.layouts.peek_mru().map(|(_, entry)| entry)
         } else {
-            state.layouts.get_mut(key.as_ref()).map(|entry| &*entry)
+            state
+                .layouts
+                .get_mut(key.as_ref() as &dyn crate::TextLayoutKeyView)
+                .map(|entry| &*entry)
         };
         let Some(entry) = entry else {
             return Ok(None);
@@ -520,7 +523,9 @@ impl LogicalMeasurementService {
         if state.catalog_stale || state.stamp != measured.stamp {
             return None;
         }
-        let entry = state.layouts.peek(key.as_ref())?;
+        let entry = state
+            .layouts
+            .peek(key.as_ref() as &dyn crate::TextLayoutKeyView)?;
         if entry.serial != locator.serial || !std::ptr::eq(entry.value.as_ref(), measured) {
             return None;
         }
@@ -563,7 +568,10 @@ impl LogicalMeasurementService {
         {
             return;
         }
-        let Some(entry) = state.layouts.peek(key.as_ref()) else {
+        let Some(entry) = state
+            .layouts
+            .peek(key.as_ref() as &dyn crate::TextLayoutKeyView)
+        else {
             return;
         };
         if entry.serial != locator.serial || !std::ptr::eq(entry.value.as_ref(), measured) {
@@ -590,7 +598,9 @@ impl LogicalMeasurementService {
         else {
             return;
         };
-        state.layouts.promote(key.as_ref());
+        state
+            .layouts
+            .promote(key.as_ref() as &dyn crate::TextLayoutKeyView);
         let mut total = total;
         while total > state.max_bytes {
             // 目标为 MRU 且自身可容纳，因此只驱逐其他条目。
@@ -603,7 +613,7 @@ impl LogicalMeasurementService {
         }
         let entry = state
             .layouts
-            .peek_mut(key.as_ref())
+            .peek_mut(key.as_ref() as &dyn crate::TextLayoutKeyView)
             .expect("projection target remains MRU");
         entry.bytes = new_bytes;
         entry.projection = Some(projection);
@@ -677,24 +687,24 @@ impl LogicalMeasurementService {
                     cache_locator: None,
                 }));
             }
-            let mut key = TextLayoutKey {
-                text: text.to_owned(),
+            let mut lookup = crate::TextLayoutLookup {
+                text,
                 font_size_bits: font_size.to_bits(),
                 max_width_bits: None,
                 line_height_bits: line_height.to_bits(),
-                chain: chain.into(),
+                chain,
             };
             let scale = f32::from_bits(state.stamp.scale_bits);
             if let Some(width) = max_width
                 && !state
                     .layouts
-                    .peek(&key)
+                    .peek(&lookup as &dyn crate::TextLayoutKeyView)
                     .and_then(|entry| entry.single_line_fit_px)
                     .is_some_and(|required| required <= width * scale)
             {
-                key.max_width_bits = Some(width.to_bits());
+                lookup.max_width_bits = Some(width.to_bits());
             }
-            if let Some(cached) = state.layouts.get(&key) {
+            if let Some(cached) = state.layouts.get(&lookup as &dyn crate::TextLayoutKeyView) {
                 let value = cached.value.clone();
                 state.hits = state.hits.saturating_add(1);
                 return Ok(value);
@@ -749,7 +759,7 @@ impl LogicalMeasurementService {
             )
             .map_err(backend_error)?;
             if raw.single_line_fit_px.is_some() {
-                key.max_width_bits = None;
+                lookup.max_width_bits = None;
             }
             let mut glyphs = Vec::new();
             glyphs
@@ -805,9 +815,9 @@ impl LogicalMeasurementService {
             // 动态 Vec 容量只在绘制时计费。
             let bytes = value
                 .checked_conservative_bytes()
-                .and_then(|n| n.checked_add(key.text.capacity()))
+                .and_then(|n| n.checked_add(text.len()))
                 .and_then(|n| {
-                    key.chain
+                    chain
                         .len()
                         .checked_mul(std::mem::size_of::<FontId>())
                         .and_then(|b| n.checked_add(b))
@@ -826,12 +836,18 @@ impl LogicalMeasurementService {
             let admission = admission.map(|(bytes, next)| {
                 let serial = state.next_serial;
                 state.next_serial = next;
-                let key = Arc::new(key);
+                let key = Arc::new(TextLayoutKey {
+                    text: text.to_owned(),
+                    font_size_bits: lookup.font_size_bits,
+                    max_width_bits: lookup.max_width_bits,
+                    line_height_bits: lookup.line_height_bits,
+                    chain: chain.into(),
+                });
                 value.cache_locator = Some(MeasurementLocator {
                     key: Arc::downgrade(&key),
                     serial,
                 });
-                (key, bytes, serial)
+                (crate::SharedTextLayoutKey(key), bytes, serial)
             });
             let value = Arc::new(value);
             if let Some((key, bytes, serial)) = admission {
@@ -971,7 +987,7 @@ mod tests {
             state.bytes = bytes;
             state.glyphs = glyphs;
             state.layouts.put(
-                Arc::new(key),
+                crate::SharedTextLayoutKey(Arc::new(key)),
                 CachedMeasurement {
                     single_line_fit_px: None,
                     value: fallback.clone(),

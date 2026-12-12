@@ -163,9 +163,25 @@ impl DesktopFsStorage {
             }
             let entry = entry.map_err(|error| StorageError::io("list entry", error))?;
             let entry_path = entry.path();
-            reject_symlink_components(&mount.root, &entry_path, directory, true)?;
+            // Ancestors up to `native` were already validated by `resolve_existing(directory)`.
+            // Inspect only the direct child with a single `symlink_metadata` call instead of
+            // re-walking the entire path from `mount.root` twice per entry.
+            let metadata = fs::symlink_metadata(&entry_path)
+                .map_err(|error| map_not_found(directory, "list metadata", error))?;
+            if metadata.file_type().is_symlink() {
+                return Err(StorageError::PathEscape(directory.clone()));
+            }
             let path = self.path_from_native(directory.scheme(), &mount.root, &entry_path)?;
-            entries.push(self.metadata(&path)?);
+            entries.push(StorageMetadata {
+                path,
+                len: if metadata.is_file() {
+                    metadata.len()
+                } else {
+                    0
+                },
+                is_directory: metadata.is_dir(),
+                read_only: mount.read_only,
+            });
         }
         entries.sort_by(|left, right| left.path.cmp(&right.path));
         Ok(entries)
@@ -187,15 +203,26 @@ impl DesktopFsStorage {
         let parent = resolved
             .parent()
             .ok_or_else(|| StorageError::PathEscape(path.clone()))?;
-        reject_symlink_components(&mount.root, parent, path, false)?;
-        fs::create_dir_all(parent)
-            .map_err(|error| StorageError::io("create parent directories", error))?;
-        reject_symlink_components(&mount.root, parent, path, true)?;
-        if resolved.exists() {
-            reject_symlink_components(&mount.root, &resolved, path, true)?;
-            if resolved.is_dir() {
+        let (parent_meta, parent_complete) =
+            inspect_path_components_with_status(&mount.root, parent, path, false)?;
+        let parent_ready = parent_complete
+            && (parent == mount.root || parent_meta.as_ref().is_some_and(fs::Metadata::is_dir));
+        if !parent_ready {
+            fs::create_dir_all(parent)
+                .map_err(|error| StorageError::io("create parent directories", error))?;
+            reject_symlink_components(&mount.root, parent, path, true)?;
+        }
+        // `parent` is verified symlink-free; inspect only the leaf entry once.
+        match fs::symlink_metadata(&resolved) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(StorageError::PathEscape(path.clone()));
+            }
+            Ok(metadata) if metadata.is_dir() => {
                 return Err(StorageError::IsDirectory(path.clone()));
             }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(StorageError::io("inspect path", error)),
         }
         Ok(resolved)
     }
@@ -332,7 +359,7 @@ impl Storage for DesktopFsStorage {
             range_read: true,
             atomic_replace: true,
             atomic_batch: false,
-            durable_flush: true,
+            durable_flush: cfg!(unix),
             change_observation: false,
         })
     }
@@ -508,13 +535,48 @@ impl Storage for DesktopFsStorage {
         destination: &VirtualPath,
         context: &OperationContext,
     ) -> Result<(), StorageError> {
-        self.ensure_writable(source)?;
-        self.ensure_writable(destination)?;
+        let source_mount = self.ensure_writable(source)?;
+        let destination_mount = self.ensure_writable(destination)?;
+        context.check(0)?;
+        let src_native = self.resolve_existing(source)?;
+        let src_meta = fs::metadata(&src_native)
+            .map_err(|error| map_not_found(source, "metadata", error))?;
+        if src_meta.is_dir() {
+            return Err(StorageError::IsDirectory(source.clone()));
+        }
+        let len = src_meta.len();
+        self.check_size(len)?;
+        context.check(len)?;
         if source == destination {
-            // Preserve source validation (including cancellation and budget), but
-            // never copy then remove the only file for an identity move.
-            self.read(source, context)?;
+            // Source existence, type, size limit, cancellation, and budget are validated
+            // without reading the entire payload into memory.
             return Ok(());
+        }
+        if source.scheme() == destination.scheme() {
+            let dst_native = self.resolve_write(destination)?;
+            if self.fail_next_replace.swap(false, Ordering::AcqRel) {
+                return Err(StorageError::InjectedFailure("desktop atomic replace"));
+            }
+            match fs::rename(&src_native, &dst_native) {
+                Ok(()) => {
+                    let dst_parent = dst_native
+                        .parent()
+                        .expect("validated storage destination has a parent");
+                    sync_directory_ancestors(dst_parent, &destination_mount.root, sync_directory)
+                        .map_err(|error| StorageError::io("flush destination directory", error))?;
+                    if let Some(src_parent) = src_native.parent()
+                        && src_parent != dst_parent
+                    {
+                        sync_directory_ancestors(src_parent, &source_mount.root, sync_directory)
+                            .map_err(|error| StorageError::io("flush source directory", error))?;
+                    }
+                    return Ok(());
+                }
+                Err(error) if is_cross_device_link(&error) => {
+                    // Fall through to copy + remove across filesystems.
+                }
+                Err(error) => return Err(StorageError::io("move path", error)),
+            }
         }
         self.copy(source, destination, context)?;
         self.remove(source)
@@ -627,12 +689,34 @@ fn reject_symlink_components(
     inspect_path_components(root, target, virtual_path, require_all).map(|_| ())
 }
 
+fn is_cross_device_link(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::EXDEV)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 fn inspect_path_components(
     root: &Path,
     target: &Path,
     virtual_path: &VirtualPath,
     require_all: bool,
 ) -> Result<Option<fs::Metadata>, StorageError> {
+    inspect_path_components_with_status(root, target, virtual_path, require_all)
+        .map(|(metadata, _)| metadata)
+}
+
+fn inspect_path_components_with_status(
+    root: &Path,
+    target: &Path,
+    virtual_path: &VirtualPath,
+    require_all: bool,
+) -> Result<(Option<fs::Metadata>, bool), StorageError> {
     #[cfg(test)]
     conditional_read_tests::record_path_inspection();
     let relative = target
@@ -640,6 +724,7 @@ fn inspect_path_components(
         .map_err(|_| StorageError::PathEscape(virtual_path.clone()))?;
     let mut current = root.to_owned();
     let mut last = None;
+    let mut all_existed = true;
     for component in relative.components() {
         current.push(component);
         match fs::symlink_metadata(&current) {
@@ -647,14 +732,17 @@ fn inspect_path_components(
                 return Err(StorageError::PathEscape(virtual_path.clone()));
             }
             Ok(metadata) => last = Some(metadata),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !require_all => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !require_all => {
+                all_existed = false;
+                break;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(StorageError::NotFound(virtual_path.clone()));
             }
             Err(error) => return Err(StorageError::io("inspect path", error)),
         }
     }
-    Ok(last)
+    Ok((last, all_existed))
 }
 
 #[cfg(test)]

@@ -1056,7 +1056,9 @@ impl UiOwningWorking {
         // Preserve the full reducer's final uniqueness semantics: the final
         // candidate is validated atomically, so exchanging two names is legal.
         for id in changed.keys() {
-            let old = self.raw_node(*id).unwrap();
+            let old = self
+                .raw_node(*id)
+                .ok_or_else(|| invalid("UI working node missing"))?;
             let key = next
                 .names
                 .get_key_value_borrowed(old.name.as_str())
@@ -1085,7 +1087,9 @@ impl UiOwningWorking {
                 .collection_edit_stats
                 .checked_add(stats)
                 .map_err(|_| budget("collection work overflow"))?;
-            let old = self.raw_node(*id).unwrap();
+            let old = self
+                .raw_node(*id)
+                .ok_or_else(|| invalid("UI working node missing"))?;
             next.full_metadata.update_node(Some(old), Some(node))?;
             next.tree.replace_fields(Some(old), Some(node))?;
             next.text_bytes = next

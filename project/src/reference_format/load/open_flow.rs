@@ -684,6 +684,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     } else {
         false
     };
+    drop(images);
+    // Do not lend a history-dependent root to the raw Full opener cache.
+    reanchored_identities::restore(&mut current, ready_audit.as_ref(), domains, b)?;
     let clean_saved_entrypoint = if let Some(audit) = &saved_entrypoint_audit {
         CleanSavedEntrypointSource::capture(
             &current,
@@ -700,7 +703,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     };
     // Saved 已拥有自己的不可变 Arc，且最后一次当前规则复核已完成。
     // 验证期载体到此结束，避免与下方历史投影／运行态组装同时占用峰值。
-    drop(images);
     drop(image_catalog);
     drop(physical_owners);
     drop(current.resolved_images);

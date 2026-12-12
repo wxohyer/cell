@@ -130,6 +130,51 @@ async fn command(s: &ProjectSessionHandle, c: ProjectCommand) -> ProjectSessionE
     );
     r
 }
+fn identity_inventory(
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+    author: &ProjectAuthorDocument,
+) -> serde_json::Value {
+    let raw = bytes(author);
+    // Complete author reads return byte projections. Borrow their actual
+    // Core-owned typed root through the original qualified lease instead.
+    let lease = session
+        .session_author_root_lease(
+            session.manifest().project_id,
+            asset,
+            author.project_revision,
+            session.edit_cursor().unwrap(),
+            LIMIT as u64,
+        )
+        .unwrap();
+    assert_eq!(lease.author_revision(), author.document.revision);
+    assert_eq!(lease.materialize(session.as_ref(), LIMIT).unwrap(), raw);
+    let component = lease
+        .read_component(
+            session.as_ref(),
+            BlueprintProjectAdapter::new()
+                .working_state_schema()
+                .unwrap(),
+        )
+        .unwrap()
+        .expect("actual current Blueprint component");
+    let root = working_definition_from_component(component)
+        .expect("actual current Blueprint Working root");
+    let graphs = root
+        .graph_targets()
+        .map(|target| {
+            let graph = root.graph(target).unwrap();
+            serde_json::json!({"target":target,
+                "live_order":graph.nodes().map(|node|node.id).collect::<Vec<_>>(),
+                "known_records":graph.known_node_records().collect::<Vec<_>>()})
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({"graphs":graphs,
+            "known_nodes":root.known_node_identities().unwrap().collect::<Vec<_>>(),
+            "known_pins":root.known_pin_identities().unwrap().collect::<Vec<_>>(),
+            "known_handlers":root.known_handler_records().collect::<Vec<_>>(),
+            "accepted_insert_proofs":root.accepted_insert_proofs().unwrap().collect::<Vec<_>>()})
+}
 async fn case() {
     #[cfg(not(target_arch = "wasm32"))]
     let (directory, p, locator) = {
@@ -239,6 +284,14 @@ async fn case() {
     );
     assert_eq!(saved.saved_through, at);
     s.flush_session_recovery().await.unwrap();
+    let inventory = identity_inventory(&s, asset, &author(&s, asset).await);
+    assert!(
+        inventory["known_nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row[0] == serde_json::json!(node.id) && row[2] == false)
+    );
     let final_cursor = s.edit_cursor().unwrap();
     let final_history = s.history_state().unwrap();
     drop(initial);
@@ -263,7 +316,9 @@ async fn case() {
         .open_project(locator, ProjectAccessMode::Writable)
         .await
         .unwrap();
-    assert_eq!(bytes(&author(&reopened, asset).await), removed);
+    let restored = author(&reopened, asset).await;
+    assert_eq!(bytes(&restored), removed);
+    assert_eq!(identity_inventory(&reopened, asset, &restored), inventory);
     assert_eq!(reopened.edit_cursor().unwrap(), final_cursor);
     assert_eq!(reopened.history_state().unwrap(), final_history);
     assert_eq!(
@@ -374,39 +429,8 @@ mod new_process {
             .author_snapshot(asset, &raw, author.document.revision)
             .unwrap();
         assert!(snapshot.scope.is_none() && snapshot.next_cursor.is_none());
-        // Complete author reads return byte projections. Borrow their actual
-        // Core-owned typed root through the original qualified lease instead.
-        let lease = session
-            .session_author_root_lease(
-                session.manifest().project_id,
-                asset,
-                author.project_revision,
-                session.edit_cursor().unwrap(),
-                LIMIT as u64,
-            )
-            .unwrap();
-        assert_eq!(lease.author_revision(), author.document.revision);
-        assert_eq!(lease.materialize(session.as_ref(), LIMIT).unwrap(), raw);
-        let component = lease
-            .read_component(session.as_ref(), adapter.working_state_schema().unwrap())
-            .unwrap()
-            .expect("actual current Blueprint component");
-        let root = working_definition_from_component(component)
-            .expect("actual current Blueprint Working root");
-        let graphs = root
-            .graph_targets()
-            .map(|target| {
-                let graph = root.graph(target).unwrap();
-                serde_json::json!({"target":target,
-                "live_order":graph.nodes().map(|node|node.id).collect::<Vec<_>>(),
-                "known_records":graph.known_node_records().collect::<Vec<_>>()})
-            })
-            .collect::<Vec<_>>();
-        let value = serde_json::json!({"snapshot":snapshot,"graphs":graphs,
-            "known_nodes":root.known_node_identities().unwrap().collect::<Vec<_>>(),
-            "known_pins":root.known_pin_identities().unwrap().collect::<Vec<_>>(),
-            "known_handlers":root.known_handler_records().collect::<Vec<_>>(),
-            "accepted_insert_proofs":root.accepted_insert_proofs().unwrap().collect::<Vec<_>>()});
+        let mut value = identity_inventory(session, asset, author);
+        value["snapshot"] = serde_json::to_value(snapshot).unwrap();
         assert!(serde_json::to_vec(&value).unwrap().len() <= LIMIT);
         value
     }

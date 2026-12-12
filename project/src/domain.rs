@@ -64,6 +64,13 @@ pub trait ProjectDomainWorkingState: Send + Sync {
     ) -> Result<bool, ProjectCommandError> {
         Ok(false)
     }
+    /// A saved Full body omits derived identities carried by this domain's
+    /// typed transitions. Opt in only for bounded, deterministic reducers whose
+    /// replay preserves the author projection and exact asset references.
+    /// This flag must be constant-time and allocation-free.
+    fn recover_reanchored_identities(&self) -> bool {
+        false
+    }
     /// Default false preserves the existing decoder/encoding order and charges.
     /// True requires the complete preflight and retained-root contracts below.
     fn requires_transition_budget(&self) -> bool {

@@ -643,7 +643,7 @@ impl TraceRecipePreview {
         }
         if let Some(active) = self.active.as_mut() {
             #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
-            active.reset_final();
+            active.stop_final();
             // 强制 reset 使已映射图沿不解码的退休路径排空。
             active.job.reset(active.job.camera, active.job.settings);
             active.job.cancel();
@@ -657,7 +657,7 @@ impl TraceRecipePreview {
         if let Some(active) = &mut self.active {
             #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
             if paused {
-                active.reset_final();
+                active.stop_final();
             }
             active.job.paused = paused;
         }

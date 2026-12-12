@@ -4,7 +4,7 @@
 三维入口见[静态 Scene/Model 预览](docs/static-scene-preview.md)，领域边界见 [ADR-0027](../docs/adr/0027-three-d-domain-and-effects.md)。
 
 `render` 默认不启用 Cargo feature；`pathtrace` 提供光追核心，`pathtrace-denoise-oidn` 在
-Native 上增加 CPU OIDN 适配。Editor 默认构建包含 `pathtrace`，模型预览光追在系统设置里默认关闭。
+Native 上提供 CPU OIDN，并为 macOS 模型视口提供[Metal 完成帧降噪](docs/path-tracing.md)。Editor 默认构建包含 `pathtrace`，模型预览光追在系统设置里默认关闭。
 RenderRecipe GUI 与单配方 CLI 复用同一核心；GUI 预览只提供 Denoise Off，Native CLI 支持 PNG／线性 EXR 与可选 CPU OIDN。启用模型预览光追后，Model 浏览器在动画未播放时使用临时光追（节点动画按暂停帧取样）。Material/Scene 视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围。
 当前逐材质支持域、实时近似及入口限制见[支持表与收尾计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-closeout-plan-2026-10-12.md)，
 CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.md)。

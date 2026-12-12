@@ -1208,6 +1208,8 @@ impl RecipeTraceView {
         self.wake = Some(wake);
     }
     pub(crate) fn withdraw(&mut self) {
+        #[cfg(all(feature = "pathtrace-denoise-oidn", target_os = "macos"))]
+        self.producer.withdraw_metal_warmup();
         if let Some((_, client)) = &self.admission {
             client.withdraw();
         }
@@ -1320,6 +1322,8 @@ impl RecipeTraceView {
             frame.images.unregister(image);
             return Ok(false);
         }
+        #[cfg(all(feature = "pathtrace-denoise-oidn", target_os = "macos"))]
+        self.producer.prepare_metal();
         #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
         if self.producer.needs_final_admission()
             && let Ok(budget) = self.cpu_snapshot()

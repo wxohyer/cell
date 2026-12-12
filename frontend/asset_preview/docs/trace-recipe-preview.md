@@ -85,9 +85,13 @@ working、pending 和 front 各保留真实源 DTO；旧 front 可在热切相�
 
 ## 模型完成帧降噪
 
-桌面 Host 在打开工程前为 [模型降噪](../src/model_oidn.rs) 指定可信 OIDN 2 库。只有启用了实时降噪、相机已静止且当前视角完整渲染达到目标轮次 时，生产者才会申请一次快照。每个任务的回读序号、视图标记、采样 epoch、实际采样尺寸与私有结果通道共同隔离不同画面。运动、隐藏、重置、切换模型、修改目标样本数或关闭选项会取消旧处理。曝光与显示曲线直接复用线性结果。
+桌面 Host 在打开工程前为 [模型降噪](../src/model_oidn.rs) 指定可信 OIDN 2 库。只有启用了实时降噪、相机已静止且当前视角完整渲染达到目标轮次时，生产者才会申请一次快照。每个任务的回读序号、视图标记、采样 epoch、实际采样尺寸与私有结果通道共同隔离不同画面。运动、隐藏、重置、切换模型、修改目标样本数或关闭选项会取消旧处理。曝光与显示曲线直接复用线性结果。
 
-Host 按实际像素尺寸将一张独占快照计入多文档共享的 512 MiB CPU 预算。视口在原有色彩与引导缓冲上就地降噪，保留透明度、样本和阴影信息。取消时保留在途预算，关闭标签页后仍计入共享总额，直到后台工作释放缓冲。SDK 内部分配不含在 Rust 布局上界中。快照按块回读，CPU 线程在原始 HDR、反照率与法线上运行 RT 过滤，完成时唤醒 Host。结果逐批上传，在最后一批 GPU 回执到达后才更新显示。缺库、处理失败或预算不足时保留原有预览。Web 继续使用 GPU 降噪，配方预览不接入此流程。
+macOS 模型视口的[后台预热](../src/model_oidn/metal.rs)等首张实时画面提交完成，再为静止分辨率准备一个独立工作线程和一个 OIDN 过滤器。线程在编辑器已有的 Metal 队列上用私有缓冲预跑一次，不读取当前模型的未完成采样。预热按后台优先级排队，完成帧按交互优先级申请执行。同步执行期间占用离屏调度许可，给 Host 的上传与呈现留出两个提交名额。预热可请求取消，已进入 SDK 的工作需要等同步调用返回才能退还资源。
+
+拖动时取消未完成的预热，已就绪的静止尺寸过滤器可在松手后复用。关闭完成帧降噪、暂停或更换静止尺寸时退役旧过滤器。设备内存准入见[渲染侧约定](../../../render/docs/path-tracing.md)。预热未就绪、GPU 忙、预算不足或 Metal 插件不可用时，工作线程直接使用 CPU。Metal 过滤或结果验证失败时，对同一份未修改快照重试一次 CPU。已取消的结果不再发布。界面仅在成功回传后显示实际使用的 Metal 或 CPU。
+
+Host 按实际像素尺寸将一张独占快照计入多文档共享的 512 MiB CPU 预算。取消后仍计入在途预算，关闭标签页后继续计费直到工作线程释放缓冲。SDK 内部分配不含在 Rust 布局上界中。快照按块回读，RT 过滤保留透明度、样本和阴影信息。工作线程完成后唤醒 Host，结果逐批上传，在最后一批 GPU 回执到达后更新显示。缺库、CPU 也失败或快照预算不足时保留实时预览。Web 和配方预览沿用原有流程。
 
 ## 验证入口
 
@@ -97,5 +101,5 @@ cargo test --locked -p asset_preview --features pathtrace --lib trace_recipe
 
 CPU 生命周期检查完整键、两槽压力、取消/过期 Ready、未知失败和一次进展信号；
 显式 GPU/浏览器检查真实编译、共享帧、完成/放弃、回读与空闲唤醒。
-在 macOS 上设置 `CELL_OIDN_LIBRARY` 为可信动态库绝对路径，运行 `cargo test --locked -p asset_preview --features pathtrace-denoise-oidn --lib model_final_oidn -- --ignored` 复核真实 Metal 回读、取消和切换。
+在 macOS 上设置 `CELL_OIDN_LIBRARY` 为带 CPU 和 Metal 插件的可信动态库绝对路径，运行 `cargo test --locked -p asset_preview --features pathtrace-denoise-oidn --lib model_final_oidn -- --ignored --test-threads=1` 复核真实 Metal 回读、预热复用、取消和 GPU 忙时的 CPU 回退。
 文档层集成见[光追模式](trace-recipe-document.md)。

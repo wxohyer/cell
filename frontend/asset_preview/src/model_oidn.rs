@@ -1,5 +1,9 @@
 //! Optional final pass for the transient model viewport. Keep the GPU front live
-//! through readback, filtering and upload. Only the Host submits or polls the GPU.
+//! through readback, filtering and upload. The Host owns wgpu submissions.
+//! Metal OIDN shares the host queue and holds admission through synchronous completion.
+#[cfg(target_os = "macos")]
+#[path = "model_oidn/metal.rs"]
+mod metal;
 use super::{Active, TraceImage, TraceRecipePreview, Wake};
 use render::pathtrace::denoise_oidn::{OidnBackend, OidnWorker};
 use std::{
@@ -31,8 +35,8 @@ enum Stage {
     Reading(u64),
     Draining,
     Filtering,
-    Uploading,
-    Displayed,
+    Uploading(Backend),
+    Displayed(Backend),
     Fallback(&'static str),
 }
 
@@ -40,11 +44,22 @@ enum Stage {
 pub(super) struct FinalPass {
     stage: Stage,
     worker: Option<Worker>,
+    #[cfg(target_os = "macos")]
+    metal: Option<metal::Preparation>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Cpu,
+    #[cfg(target_os = "macos")]
+    Metal,
+}
+
+type Outcome = Result<(TraceImage, Backend), String>;
 
 struct Worker {
     cancel: Arc<AtomicBool>,
-    rx: Receiver<Result<TraceImage, String>>,
+    rx: Receiver<Outcome>,
     reserved: u64,
     retirement: Arc<Retirement>,
 }
@@ -81,55 +96,88 @@ fn peak_bytes([w, h]: [u32; 2], catcher: bool) -> Result<u64, String> {
     Ok(image + 4 * size_of::<usize>() as u64 + size_of::<OidnWorker>() as u64)
 }
 
+fn backend() -> Result<&'static OidnBackend, String> {
+    static BACKEND: OnceLock<Result<OidnBackend, String>> = OnceLock::new();
+    let path = LIBRARY.get().ok_or("OIDN library not configured")?;
+    BACKEND
+        .get_or_init(|| OidnBackend::load(path))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+struct Notify(Option<Wake>);
+impl Drop for Notify {
+    fn drop(&mut self) {
+        if let Some(wake) = &self.0 {
+            wake();
+        }
+    }
+}
+
+// A private reply and cancellation flag per snapshot, including CPU retries.
+// Drop image, disconnect and retire before waking, even on worker unwind.
+struct Task {
+    image: TraceImage,
+    cancel: Arc<AtomicBool>,
+    tx: mpsc::Sender<Outcome>,
+    _charge: Arc<Retirement>,
+    _notify: Notify,
+}
+
+impl Task {
+    fn cpu(self) {
+        let result = if self.cancel.load(Ordering::Acquire) {
+            Err("OIDN cancelled".into())
+        } else {
+            backend()
+                .and_then(|api| api.denoise_viewport(self.image, &self.cancel))
+                .map(|image| (image, Backend::Cpu))
+        };
+        let _ = self.tx.send(result);
+    }
+}
+
 impl Worker {
-    fn spawn(image: Arc<TraceImage>, reserved: u64, wake: Option<Wake>) -> Result<Self, String> {
-        let path = LIBRARY.get().ok_or("OIDN library not configured")?;
+    fn spawn(
+        image: Arc<TraceImage>,
+        reserved: u64,
+        wake: Option<Wake>,
+        #[cfg(target_os = "macos")] lane: Option<&metal::Lane>,
+    ) -> Result<Self, String> {
         let image = Arc::try_unwrap(image).map_err(|_| "OIDN snapshot is shared")?;
         if image.retained_layout_bytes()? as u64 + size_of::<OidnWorker>() as u64 > reserved {
             return Err("OIDN layout exceeds reservation".into());
         }
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let stop = cancel.clone();
         let retirement = Arc::new(Retirement::default());
-        let charge = retirement.clone();
-        std::thread::Builder::new()
-            .name("model-oidn".into())
-            .spawn(move || {
-                // Wake on success, failure or unwinding.
-                struct Notify(Option<Wake>);
-                impl Drop for Notify {
-                    fn drop(&mut self) {
-                        if let Some(wake) = &self.0 {
-                            wake();
-                        }
-                    }
-                }
-                let _notify = Notify(wake);
-                let _charge = charge;
-                let tx = tx; // Disconnect before notifying even if the SDK wrapper panics.
-                let result = (|| {
-                    if stop.load(Ordering::Acquire) {
-                        return Err("OIDN cancelled".into());
-                    }
-                    // Keep the native module alive across camera changes. Only
-                    // immutable symbols are shared, never the filter or device.
-                    static BACKEND: OnceLock<Result<OidnBackend, String>> = OnceLock::new();
-                    let backend = BACKEND
-                        .get_or_init(|| OidnBackend::load(path))
-                        .as_ref()
-                        .map_err(Clone::clone)?;
-                    backend.denoise_viewport(image, &stop)
-                })();
-                let _ = tx.send(result);
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
+        let task = Task {
+            image,
+            tx,
+            cancel: cancel.clone(),
+            _charge: retirement.clone(),
+            _notify: Notify(wake),
+        };
+        let worker = Self {
             cancel,
             rx,
             reserved,
             retirement,
-        })
+        };
+        #[cfg(target_os = "macos")]
+        let task = if let Some(lane) = lane {
+            match lane.try_dispatch(task) {
+                None => return Ok(worker),
+                Some(task) => task,
+            }
+        } else {
+            task
+        };
+        std::thread::Builder::new()
+            .name("model-oidn".into())
+            .spawn(move || task.cpu())
+            .map_err(|e| e.to_string())?;
+        Ok(worker)
     }
 }
 
@@ -162,12 +210,20 @@ fn closing_view_keeps_worker_memory_charged_until_return() {
 }
 
 impl Active {
+    pub(super) fn stop_final(&mut self) {
+        self.reset_final();
+        #[cfg(target_os = "macos")]
+        {
+            self.finish.metal = None;
+        }
+    }
+
     pub(super) fn reset_final(&mut self) {
         if let Some(worker) = &self.finish.worker {
             // Keep the slot and its charge until the real worker exits.
             worker.cancel.store(true, Ordering::Release);
         }
-        if matches!(self.finish.stage, Stage::Uploading | Stage::Displayed) {
+        if matches!(self.finish.stage, Stage::Uploading(_) | Stage::Displayed(_)) {
             self.job.restore_raw_presentation();
             self.last_model_resolve = None;
         }
@@ -203,7 +259,7 @@ impl Active {
         match self.finish.stage {
             Stage::Reading(_) => self.fallback("回读失败，保留实时效果"),
             Stage::Draining => self.reset_final(),
-            Stage::Uploading => self.fallback("回传失败，保留实时效果"),
+            Stage::Uploading(_) => self.fallback("回传失败，保留实时效果"),
             _ => return false,
         }
         true
@@ -214,8 +270,10 @@ impl Active {
             self.reset_final();
             return true;
         }
-        if self.finish.stage == Stage::Uploading && self.job.tracer.has_denoised_image() {
-            self.finish.stage = Stage::Displayed;
+        if let Stage::Uploading(backend) = self.finish.stage
+            && self.job.tracer.has_denoised_image()
+        {
+            self.finish.stage = Stage::Displayed(backend);
             self.last_model_resolve = None;
             return true;
         }
@@ -234,7 +292,7 @@ impl Active {
         if cancelled || self.finish.stage != Stage::Filtering {
             return true;
         }
-        if let Ok(image) = result
+        if let Ok((image, backend)) = result
             && self.job.is_complete()
             && !self.job.cancelled
             && !self.job.paused
@@ -243,7 +301,7 @@ impl Active {
             && self.sampling_size == [image.width, image.height]
             && self.job.present_denoised(Arc::new(image)).is_ok()
         {
-            self.finish.stage = Stage::Uploading;
+            self.finish.stage = Stage::Uploading(backend);
         } else {
             self.fallback("OIDN 不可用，保留实时效果");
         }
@@ -259,12 +317,19 @@ impl TraceRecipePreview {
             .map(|a| a.sampling_size)
     }
 
-    pub(crate) fn set_final_denoise(&mut self, enabled: bool) {
-        self.final_requested = enabled && model_oidn_available();
+    pub(crate) fn set_final_denoise(&mut self, enabled: bool, moving: bool) {
+        self.final_requested = enabled && !moving && model_oidn_available();
         if !self.final_requested
             && let Some(a) = &mut self.active
         {
-            a.reset_final();
+            // Keep a fully warmed filter across transient resolution drops.
+            // Never make an interactive movement wait for a cold start.
+            #[cfg(target_os = "macos")]
+            if enabled && moving && a.metal_ready() {
+                a.reset_final();
+                return;
+            }
+            a.stop_final();
         }
     }
 
@@ -292,8 +357,12 @@ impl TraceRecipePreview {
         match self.active.as_ref().map(|a| &a.finish.stage) {
             Some(Stage::Reading(_)) => "OIDN · 正在读取完成帧…",
             Some(Stage::Filtering) => "OIDN · 正在降噪…",
-            Some(Stage::Uploading) => "OIDN · 正在更新画面…",
-            Some(Stage::Displayed) => "采样完成 · OIDN 高质量",
+            Some(Stage::Uploading(_)) => "OIDN · 正在更新画面…",
+            Some(Stage::Displayed(backend)) => match backend {
+                Backend::Cpu => "采样完成 · OIDN 高质量 · CPU",
+                #[cfg(target_os = "macos")]
+                Backend::Metal => "采样完成 · OIDN 高质量 · Metal",
+            },
             Some(Stage::Fallback(reason)) => reason,
             _ => "采样完成",
         }
@@ -334,7 +403,13 @@ impl TraceRecipePreview {
             a.reset_final();
             return;
         }
-        match Worker::spawn(image, peak, self.wake.clone()) {
+        match Worker::spawn(
+            image,
+            peak,
+            self.wake.clone(),
+            #[cfg(target_os = "macos")]
+            a.finish.metal.as_ref().and_then(|p| p.lane.as_ref()),
+        ) {
             Ok(worker) => {
                 a.finish.worker = Some(worker);
                 a.finish.stage = Stage::Filtering;

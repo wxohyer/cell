@@ -860,7 +860,20 @@ fn model_interactive_resize_preserves_complete_front_and_restarts_at_physical_si
 #[test]
 #[ignore = "requires Metal and CELL_OIDN_LIBRARY pointing to a trusted OIDN 2 library"]
 fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
+    exercise_model_final_oidn(false);
+}
+
+#[cfg(feature = "pathtrace-denoise-oidn")]
+#[test]
+#[ignore = "requires Apple Silicon and CELL_OIDN_LIBRARY with Metal and CPU plugins"]
+fn model_final_oidn_metal_reuses_warm_filter_and_falls_back_when_busy() {
+    exercise_model_final_oidn(true);
+}
+
+#[cfg(feature = "pathtrace-denoise-oidn")]
+fn exercise_model_final_oidn(require_metal: bool) {
     use crate::render_recipe_document::RecipeTraceView;
+    use render::core::gpu_work::{GpuWorkPriority, GpuWorkScheduler};
     use render::pathtrace::GpuDenoiseMode;
     use std::sync::atomic::AtomicUsize;
 
@@ -896,9 +909,24 @@ fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
     view.producer.set_model_denoise(GpuDenoiseMode::Standard);
     view.producer.set_model_exposure(0.);
     let blocked_upload = std::cell::Cell::new(false);
+    let block_filter = std::cell::Cell::new(false);
+    let held = std::cell::Cell::new(None);
     let tick = |v: &mut RecipeTraceView, images: &mut ExternalImageRegistry| {
         poll(&context);
         v.retire_after_host_poll().unwrap();
+        if block_filter.get()
+            && v.producer
+                .active
+                .as_ref()
+                .is_some_and(|a| a.reading_final() && a.job.image.is_some())
+        {
+            let client = context
+                .device_resources()
+                .shared(GpuWorkScheduler::default)
+                .register(GpuWorkPriority::Interactive);
+            held.set(Some(client.try_acquire().expect("other viewport owns GPU")));
+            block_filter.set(false);
+        }
         let mut encoder = context.device().create_command_encoder(&Default::default());
         let mut pins = context.device_resources().new_frame().unwrap();
         let mut resources = FrameResourceBudget::new(Default::default());
@@ -965,20 +993,20 @@ fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
     let raw = output_pixels(&context, &images);
     let original = view.producer.status().presented.unwrap();
     // A denied optional operation must keep the live frame and avoid retries.
-    view.producer.set_final_denoise(true);
+    view.producer.set_final_denoise(true, false);
     view.producer.prepare_final(0);
     assert!(view.producer.final_status().contains("预算"));
     assert!(!tick(&mut view, &mut images));
     assert_eq!(output_pixels(&context, &images), raw);
-    view.producer.set_final_denoise(false);
-    view.producer.set_final_denoise(true);
+    view.producer.set_final_denoise(false, false);
+    view.producer.set_final_denoise(true, false);
     until(&mut view, &mut images, |a| !a.worker_idle());
     assert!(!view.frame_demand(true).cpu_preparation_pending);
     assert_eq!(output_pixels(&context, &images), raw);
     // Move before consuming the result, including when it is already queued.
     camera.position[0] += 0.4;
     view.producer.set_model_camera(camera);
-    view.producer.set_final_denoise(false);
+    view.producer.set_final_denoise(false, false);
     until(&mut view, &mut images, |a| {
         a.job.is_complete() && a.worker_idle()
     });
@@ -997,7 +1025,20 @@ fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
             .has_denoised_image()
     );
     let epoch = view.producer.status().working_epoch;
-    view.producer.set_final_denoise(true);
+    poll(&context);
+    view.producer.set_final_denoise(true, false);
+    if require_metal {
+        // Control the cold-start race independently of sample count, then
+        // check that the same-size session survives a navigation gesture.
+        view.producer.prepare_metal();
+        while !view.producer.active.as_ref().unwrap().metal_ready() {
+            assert!(std::time::Instant::now() < deadline, "Metal did not warm");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        view.producer.set_final_denoise(true, true);
+        assert!(view.producer.active.as_ref().unwrap().metal_ready());
+        view.producer.set_final_denoise(true, false);
+    }
     until(&mut view, &mut images, |a| !a.worker_idle());
     assert!(until(&mut view, &mut images, |a| a
         .job
@@ -1010,13 +1051,32 @@ fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
     assert_eq!(view.producer.retained_image_cpu_bytes().unwrap(), 0);
     assert!(!tick(&mut view, &mut images));
     assert!(!view.producer.needs_encode());
-    view.producer.set_final_denoise(false);
+    eprintln!("First displayed frame: {}", view.producer.final_status());
+    if require_metal {
+        assert!(view.producer.final_status().ends_with("Metal"));
+        view.producer.set_final_denoise(true, true);
+        assert!(tick(&mut view, &mut images));
+        view.producer.set_final_denoise(true, false);
+        block_filter.set(true);
+        until(&mut view, &mut images, |a| !a.worker_idle());
+        assert!(!block_filter.get());
+        until(&mut view, &mut images, |a| a.worker_idle());
+        drop(held.take().expect("keep GPU busy through CPU retry"));
+        until(&mut view, &mut images, |a| {
+            a.job.tracer.has_denoised_image()
+        });
+        assert!(view.producer.final_status().ends_with("CPU"));
+        assert_eq!(view.producer.status().completed_spp, 2);
+        assert!(view.producer.active.as_ref().unwrap().metal_ready());
+    }
+    view.producer.set_final_denoise(false, false);
+    assert!(!view.producer.active.as_ref().unwrap().metal_ready());
     assert!(tick(&mut view, &mut images));
     assert_eq!(output_pixels(&context, &images), gpu);
     assert_eq!(view.producer.status().working_epoch, epoch);
     assert_eq!(
         view.producer.active.as_ref().unwrap().job.snapshot_serial,
-        2
+        if require_metal { 3 } else { 2 }
     );
     assert!(wakes.load(Ordering::Relaxed) > 0);
     assert!(pollster::block_on(scope.pop()).is_none());

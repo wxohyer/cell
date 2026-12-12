@@ -156,7 +156,7 @@ impl GpuDenoiseMode {
         match self {
             Self::Off => [0.0, 64.0, 0.25, 0.0],
             Self::Light => [1.6, 96.0, 0.20, 0.78],
-            Self::Standard => [2.6, 72.0, 0.25, 0.96],
+            Self::Standard => [2.6, 72.0, 0.25, 0.92],
             Self::Strong => [4.0, 48.0, 0.35, 1.0],
         }
     }

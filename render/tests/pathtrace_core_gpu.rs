@@ -1129,6 +1129,76 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             "GPU À-Trous denoiser must significantly reduce low-SPP variance (raw_var={raw_var:.2}, light_var={light_var:.2}, std_var={std_var:.2}, strong_var={str_var:.2})"
         );
 
+        // Measure the high-frequency residual on a smooth face separately
+        // from its lighting gradient. Fixed raw blending leaks grain back in.
+        let residual = |pixels: &[[u8; 4]]| {
+            let green = |i: usize| f64::from(pixels[i][1]);
+            let stride = w as usize;
+            let mut energy = 0.;
+            for y in 20..44 {
+                for x in 20..44 {
+                    let i = y * stride + x;
+                    let mean =
+                        (green(i - 1) + green(i + 1) + green(i - stride) + green(i + stride))
+                            * 0.25;
+                    energy += (green(i) - mean).powi(2);
+                }
+            }
+            (energy / (24. * 24.)).sqrt()
+        };
+        let grain = residual(&standard);
+        let original = residual(&raw_a);
+        assert!(
+            grain < original * 0.03,
+            "flat-field residual {grain}, raw {original}"
+        );
+
+        // A two-pixel softbox reflection on polished metal has no albedo
+        // or normal edge to protect it. Check the unsharpened resolve.
+        let mut metal = scene.clone();
+        metal.instances.truncate(1);
+        metal.materials[0].metallic = 1.;
+        metal.materials[0].roughness = 0.04;
+        metal.lights = vec![TraceLight::Rectangle {
+            corner: [-0.034, 1., 1.9],
+            u: [0.068, 0., 0.],
+            v: [0., -2., 0.],
+            radiance: [1.; 3],
+        }];
+        metal.environment = TraceEnvironment {
+            pixels: vec![[0.2; 3]],
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&metal).unwrap());
+        let mut mirror = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        mirror.settings.hide_rect_lights_from_camera = true;
+        mirror.settings.sampling = RecipeSampling::Sobol4;
+        pump_job_to_completion(&domain, &mut mirror);
+        let reflection_contrast = |mode| {
+            let pixels = resolve_and_read(&mirror, mode);
+            let column = |x: usize| {
+                (20..44)
+                    .map(|y| f64::from(pixels[y * w as usize + x][1]))
+                    .sum::<f64>()
+                    / 24.
+            };
+            (column(31) + column(32) - column(30) - column(33)) * 0.5
+        };
+        let peak = reflection_contrast(GpuDenoiseMode::Off);
+        let preserved = reflection_contrast(GpuDenoiseMode::Standard);
+        assert!(
+            peak > 50. && preserved > peak * 0.88,
+            "metal reflection contrast {preserved}, raw {peak}"
+        );
+
         // A thin bar outside the camera frustum casts a four-pixel stripe on
         // the uniform receiver. Normals and albedo cannot identify this edge.
         let mut shadow = scene;

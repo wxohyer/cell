@@ -6,7 +6,7 @@
 // for 100% Native Metal/Vulkan/DX12 and Browser WebGPU (wasm32) compatibility.
 
 struct DenoiseParams {
-    // x: width, y: height, z: step_size (1, 2, 4, 8, 16), w: flags (bit 0 = premult_bg, bit 1 = firefly_suppress)
+    // x: width, y: height, z: step_size (1, 2, 4, 8, 16), w: flags (bit 0 = premult_bg, bit 1 = firefly_suppress, bit 2 = protect_detail)
     dims_step: vec4<u32>,
     // x: sigma_luma, y: phi_normal, z: sigma_albedo, w: blend_strength
     weights: vec4<f32>,
@@ -169,6 +169,29 @@ fn denoise_prepare(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(ping_out, ip, vec4<f32>(irr, f32(spp)));
 }
 
+// A narrow reflection can run across a flat normal and albedo field. Look
+// for comparable irradiance on both sides along one axis before letting the
+// first pass preserve its contrast. A lone bright sample has no such support.
+fn dn_line_support(ip: vec2<i32>, center: vec3<f32>) -> f32 {
+    let size = vec2<i32>(denoise_params.dims_step.xy);
+    let axes = array(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, -1));
+    let l = dn_luma(center);
+    var closest = l + 0.04;
+    for (var i = 0; i < 4; i++) {
+        let axis = axes[i];
+        let edge = abs(axis);
+        if any(ip < edge) || any(ip + edge >= size) {
+            continue;
+        }
+        let a = textureLoad(ping_in, ip - axis, 0);
+        let b = textureLoad(ping_in, ip + axis, 0);
+        if min(a.w, b.w) > 0.0 {
+            closest = min(closest, max(abs(dn_luma(a.rgb) - l), abs(dn_luma(b.rgb) - l)));
+        }
+    }
+    return 1.0 - smoothstep(0.08, 0.20, closest / (l + 0.04));
+}
+
 // Passes 1..N: Edge-avoiding 5x5 B3-spline À-Trous wavelet step on demodulated irradiance.
 @compute @workgroup_size(8, 8, 1)
 fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -202,7 +225,11 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     // can still cross a narrow contact shadow on a single, uniform surface.
     // Tighten the relative contrast threshold as samples and tap spacing grow.
     let contrast_limit = max(0.08, 1.15 * inverseSqrt(spp_p * f32(step_size)));
-    let contrast_scale = select(0.0, 1.0 / contrast_limit, step_size > 1);
+    var contrast_scale = select(0.0, 1.0 / contrast_limit, step_size > 1);
+    if step_size == 1 && (denoise_params.dims_step.w & 4u) != 0u && spp_p > 4.0 {
+        let confidence = smoothstep(4.0, 16.0, spp_p) * dn_line_support(ip, center.rgb);
+        contrast_scale = confidence / contrast_limit;
+    }
     let phi_n = max(denoise_params.weights.y, 1.0);
     let sigma_a = max(denoise_params.weights.z, 0.02);
     let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
@@ -297,7 +324,24 @@ fn denoise_remodulate(@builtin(global_invocation_id) gid: vec3<u32>) {
     let remod = max(filtered.rgb * demod, vec3<f32>(0.0));
     let raw_fg = dn_fg_radiance(raw, premult);
     let blend = clamp(denoise_params.weights.w, 0.0, 1.0);
-    let final_fg = mix(raw_fg, remod, blend);
+    // Keep the detail residual within the local filtered irradiance range.
+    // Flat areas have no range to reintroduce raw grain or clipped fireflies.
+    var detail = raw_fg;
+    if (denoise_params.dims_step.w & 4u) != 0u {
+        var lo = filtered.rgb;
+        var hi = filtered.rgb;
+        let offsets = array(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(-1, 0), vec2<i32>(0, -1));
+        let last = vec2<i32>(denoise_params.dims_step.xy) - vec2<i32>(1);
+        for (var i = 0; i < 4; i++) {
+            let q = textureLoad(ping_in, clamp(ip + offsets[i], vec2<i32>(0), last), 0);
+            if q.w > 0.0 {
+                lo = min(lo, q.rgb);
+                hi = max(hi, q.rgb);
+            }
+        }
+        detail = clamp(raw_fg, lo * demod, hi * demod);
+    }
+    let final_fg = mix(detail, remod, blend);
     let out_rgb = select(final_fg, final_fg * raw.a, premult);
     textureStore(
         ping_out,

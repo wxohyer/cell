@@ -640,7 +640,9 @@ impl PathTracer {
                         .map_err(|e| e.to_string())?;
 
                     let premult = u32::from(presented.settings.background_mode != 0);
-                    let dn_flags = premult | (1u32 << 1); // bit 1 = structure-aware firefly suppression
+                    // Bit 1 suppresses fireflies. Bit 2 enables line protection and bounded detail recovery.
+                    let protect_detail = u32::from(denoise == GpuDenoiseMode::Standard);
+                    let dn_flags = premult | (1 << 1) | (protect_detail << 2);
                     let weights = denoise.weights();
                     let gx = active_src.width.div_ceil(8);
                     let gy = active_src.height.div_ceil(8);

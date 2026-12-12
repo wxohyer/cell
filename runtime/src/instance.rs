@@ -6,6 +6,7 @@ use blueprint_definition::{BindingId, GraphId, VariableId};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) struct BehaviorInstance {
+    pub snapshots: BTreeMap<cell_id::CellId, crate::snapshot::Snapshot>,
     pub handle: InstanceHandle,
     pub program: Arc<CompiledProgram>,
     pub prepared: Arc<PreparedProgram>,
@@ -111,6 +112,7 @@ impl BehaviorInstance {
             ));
         }
         Ok(Self {
+            snapshots: Default::default(),
             handle,
             program,
             prepared,

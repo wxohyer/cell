@@ -60,8 +60,10 @@ mod observation;
 pub use observation::{OwnerObservation, PublicInterfaceObservation};
 mod host;
 mod session;
+mod snapshot;
 pub use host::{HostDispatcher, LibraryHostPolicy, NullHost};
 pub use session::{RunObservation, RunSession, RunState, TickReport};
+pub use snapshot::SnapshotHandle;
 
 mod bridge;
 mod scheduler;

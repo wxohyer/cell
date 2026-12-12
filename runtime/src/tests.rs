@@ -4617,3 +4617,72 @@ mod demand_clock_contract;
 
 #[path = "tests/timeline_clock.rs"]
 mod timeline_clock;
+
+#[test]
+fn snapshot_routes_only_new_local_calls_and_commits_all_or_nothing() {
+    let mut ids = SequenceIdGenerator::new(7821);
+    let (program, var, event, _) = counter(&mut ids);
+    let mut host = NullHost;
+    let mut session = RunSession::new(
+        RunLimits {
+            queued_events: 2,
+            ..Default::default()
+        },
+        Default::default(),
+    )
+    .unwrap();
+    let instance = instance(&mut session, &mut host, OwnerKind::Ui, program);
+    session.emit(instance, event, Default::default()).unwrap();
+    let object = session
+        .install_snapshot(instance, Box::new([1]), [event].into())
+        .unwrap();
+    let seq = session.emit(instance, event, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.snapshot_request(&object).unwrap().unwrap().0, seq);
+    let mut other = RunSession::new(Default::default(), Default::default()).unwrap();
+    assert!(other.release_snapshot(&object).is_err());
+    session.pause().unwrap();
+    assert!(
+        session
+            .complete_snapshot(&object, seq, Some(Box::new([2])), vec![])
+            .is_err()
+    );
+    session.resume().unwrap();
+    session.emit(instance, event, Default::default()).unwrap();
+    let before = session.events.last_sequence;
+    let batch = vec![(event, NamedValues::new()); 2];
+    assert_eq!(
+        session
+            .complete_snapshot(&object, seq, Some(Box::new([2])), batch)
+            .unwrap_err()
+            .kind,
+        RuntimeErrorKind::Budget
+    );
+    assert_eq!(session.events.last_sequence, before);
+    assert_eq!(session.events.events.len(), 1);
+    assert_eq!(session.snapshot_state(&object).unwrap(), &[1]);
+    session
+        .complete_snapshot(
+            &object,
+            seq,
+            Some(Box::new([2])),
+            vec![(event, NamedValues::new())],
+        )
+        .unwrap();
+    assert_eq!(session.snapshot_state(&object).unwrap(), &[2]);
+    assert!(
+        session
+            .complete_snapshot(&object, seq, None, vec![])
+            .is_err()
+    );
+    session.release_snapshot(&object).unwrap();
+    assert!(session.snapshot_state(&object).is_err());
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(instance, var).unwrap(), Value::Int(4));
+    let replacement = session
+        .install_snapshot(instance, Box::new([3]), [event].into())
+        .unwrap();
+    assert!(session.snapshot_state(&object).is_err());
+    session.close_owner(instance.owner, &mut host).unwrap();
+    assert!(session.snapshot_state(&replacement).is_err());
+}

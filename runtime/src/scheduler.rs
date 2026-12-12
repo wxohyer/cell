@@ -397,6 +397,11 @@ impl RunSession {
                 "complete Host event group fanout cannot fit; no partial delivery",
             ));
         }
+        let available = allocation_limit
+            .min(self.limits.live_bytes.saturating_sub(self.live_bytes()))
+            .saturating_sub(bytes);
+        let bytes =
+            bytes + self.route_snapshot_group(candidates.iter().map(|c| &c.event), available)?;
         let wake = candidates
             .iter()
             .flat_map(|candidate| candidate.waiters.iter().map(|(_, task)| *task))
@@ -1260,6 +1265,7 @@ impl RunSession {
         }
         self.events.retain(|event| event.target != instance);
         if let Some(record) = self.instances.get_mut(&instance.instance) {
+            record.snapshots.clear();
             record.faulted = true;
         }
     }
@@ -1273,6 +1279,7 @@ impl RunSession {
             && self.scheduler.tasks.is_empty()
             && self.numeric_batches.active() == 0
             && self.service_count() == 0
+            && self.pending_snapshot_count() == 0
             && self.events.events.is_empty()
         {
             self.state = RunState::Completed;
@@ -1302,7 +1309,7 @@ impl RunSession {
             waiting: self.scheduler.waiters.len()
                 + self.scheduler.timers.len()
                 + self.scheduler.host_tickets.len(),
-            queued_events: self.events.events.len(),
+            queued_events: self.events.events.len() + self.pending_snapshot_count(),
             ready_items: self
                 .scheduler
                 .ready_count()

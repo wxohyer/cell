@@ -123,12 +123,24 @@ Stop分段与实际外部图像退休低频记录。默认关闭时不创建新�
   固定资源版本、共享行为来源、公开接口及每个 UI 实例的预编译构造值保持完整身份。
 - 运行授权由本地宿主启动动作与能力策略创建，包中不存“已批准”标记。检查模式不授予执行权。
   外部函数继续使用正式 `.cellfn` ZIP 校验、受控后端和独立 Native helper。
+  对于 `cell.node.v2` 对象，构造与方法共享核验过的模块，每个调用入口分别授权。
+  同一模块中没有被程序引用的方法只提供合同信息。重新打开同一发行包需要新的本地安装授权。
 - Native helper 使用共享固定安装布局和构建时 `CELL_FUNCTION_HELPER_SHA256` 固定摘要；不从 PATH、
   用户环境或包内路径猜 helper，不以运行时自算摘要批准执行。helper 的实际签名/安装验收另列。
 - macOS 项目捆绑复用同一运行器与 `.cellapp`，项目位于 Resources，函数 helper 位于 Helpers。
   运行时只从自身固定位置找项目，不读取打包回执的 `source_path`，不搜索作者工程或工作目录。
   内嵌声明存在但项目缺失时明确失败；回执有 64 KiB/结构预算，仅作存在性声明，不替代签名、
   载荷核验或运行授权。正式发行签名、其他平台和 Web 验收按后续阶段推进。
+
+## 对象发行授权回归
+
+将[四冲程对象示例](../../examples/blueprint/object/README.md)的 Rust 或 C 函数包导入项目。
+在独立蓝图主入口依次调用 `create` 和 `advance`，保留 `read_angle` 未引用，保存并发布。
+用该发行包验证逐入口授权、撤销和替换归档后的拒绝行为。
+
+```bash
+CELL_OBJECT_RELEASE=/path/to/engine.cellapp cargo test --locked -p cell --lib object_release_tests -- --ignored
+```
 
 ## Web 运行入口
 

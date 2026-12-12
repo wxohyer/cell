@@ -519,3 +519,33 @@ mod policy_admission_tests {
         assert_eq!(first.drain_state(), second.drain_state());
     }
 }
+
+pub(super) struct ObjectTask(Task);
+impl Backend {
+    pub(super) fn submit_object(
+        &mut self,
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        request: Vec<u8>,
+    ) -> Result<ObjectTask, LibraryCallError> {
+        self.submit(module, entry, "", request).map(ObjectTask)
+    }
+}
+impl ObjectTask {
+    pub(super) fn poll(
+        &mut self,
+    ) -> Option<Result<cell_blueprint_function::node_v2::NodeCallOutcome, LibraryCallError>> {
+        self.0
+            .poll()
+            .map(|receipt| match receipt?.0.output.outcome() {
+                CheckedOutcome::Object(outcome) => Ok(outcome.clone()),
+                _ => Err(object::protocol("unexpected object helper receipt")),
+            })
+    }
+    pub(super) fn set_completion_waker(&mut self, wake: Option<crate::platform::RuntimeWaker>) {
+        self.0.set_completion_waker(wake);
+    }
+    pub(super) fn cancel(&self) {
+        self.0.cancel();
+    }
+}

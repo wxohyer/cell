@@ -165,6 +165,87 @@ impl RunSession {
     pub fn snapshot_state(&self, handle: &SnapshotHandle) -> RuntimeResult<&[u8]> {
         Ok(&self.snapshot(handle)?.state)
     }
+    /// Commit the private receiver and the original library ticket together.
+    /// A temporary swap is invisible outside this exclusive borrow. Roll back
+    /// both FIFO refusals and successes normalized into errors by the VM.
+    pub fn complete_snapshot_task(
+        &mut self,
+        ticket: blueprint::HostTaskHandle,
+        current: Option<&SnapshotHandle>,
+        state: Box<[u8]>,
+        outputs: blueprint::HostValues,
+    ) -> RuntimeResult<(crate::LibraryTaskCompletionOutcome, Option<SnapshotHandle>)> {
+        let instance = ticket.instance;
+        self.completion_scope(ticket, true)?;
+        // An exhausted object table cannot be relieved by ticking the ready
+        // queue. Admit a bounded failure rather than retrying the same create.
+        if current.is_none() {
+            self.prune_snapshots();
+            if self.snapshot_count() >= self.limits.objects {
+                return self
+                    .complete_library_task_with_outcome(
+                        ticket,
+                        Err(blueprint::LibraryCallError::new(
+                            blueprint::LibraryCallErrorKind::Budget,
+                            "cell.library.object_limit",
+                            "object capacity exceeded",
+                        )),
+                    )
+                    .map(|receipt| (receipt, None));
+            }
+        }
+        let mut created = None;
+        let previous = if let Some(handle) = current {
+            let old = self.snapshot(handle)?;
+            if handle.instance != instance || !old.subscriptions.is_empty() {
+                return Err(stale());
+            }
+            if state.len() > self.limits.event_bytes
+                || self
+                    .live_bytes()
+                    .saturating_sub(old.state.len())
+                    .saturating_add(state.len())
+                    > self.limits.live_bytes
+            {
+                return Err(budget());
+            }
+            Some((
+                handle.id,
+                self.swap_task_snapshot(instance, handle.id, state),
+            ))
+        } else {
+            created = Some(self.install_snapshot(instance, state, BTreeSet::new())?);
+            None
+        };
+        let outcome = self.complete_library_task_with_outcome(ticket, Ok(outputs));
+        if !matches!(&outcome, Ok(receipt) if receipt.error_kind.is_none()) {
+            if let Some((id, state)) = previous {
+                self.swap_task_snapshot(instance, id, state);
+            }
+            if let Some(handle) = created.take() {
+                self.release_snapshot(&handle)?;
+            }
+        }
+        outcome.map(|receipt| (receipt, created))
+    }
+
+    fn swap_task_snapshot(
+        &mut self,
+        instance: InstanceHandle,
+        id: CellId,
+        state: Box<[u8]>,
+    ) -> Box<[u8]> {
+        let slot = self
+            .instances
+            .get_mut(&instance.instance)
+            .unwrap()
+            .snapshots
+            .get_mut(&id)
+            .unwrap();
+        slot.bytes = slot.bytes - slot.state.len() + state.len();
+        std::mem::replace(&mut slot.state, state)
+    }
+
     pub fn snapshot_request(
         &self,
         handle: &SnapshotHandle,

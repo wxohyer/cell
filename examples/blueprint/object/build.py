@@ -56,3 +56,11 @@ for lang, description in [("rust", api), ("c", here / "engine.api.json")]:
     print(lang, report.pop("digest"))
     reports.append(report)
 assert reports[0] == reports[1]
+
+license_path = out / "license.txt"
+license_path.write_text("Cell snapshot object QA fixture. No additional license or redistribution rights granted.\n")
+for lang in ("rust", "c"):
+    archive = out / f"{lang}.cellfn"
+    run(pack, "pack", archive, "--license", f"license.txt={license_path}",
+        "--module", f"code/engine.wasm={out / (lang + '.sealed.wasm')}")
+    print(run(pack, "inspect", archive))

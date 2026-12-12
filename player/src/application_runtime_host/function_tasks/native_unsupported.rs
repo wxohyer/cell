@@ -110,3 +110,28 @@ impl Task {
         Err(unsupported())
     }
 }
+
+pub(super) enum ObjectTask {}
+impl Backend {
+    pub(super) fn submit_object(
+        &mut self,
+        _: Arc<ValidatedModule>,
+        _: u32,
+        _: Vec<u8>,
+    ) -> Result<ObjectTask, LibraryCallError> {
+        Err(unsupported())
+    }
+}
+impl ObjectTask {
+    pub(super) fn poll(
+        &mut self,
+    ) -> Option<Result<cell_blueprint_function::node_v2::NodeCallOutcome, LibraryCallError>> {
+        match *self {}
+    }
+    pub(super) fn set_completion_waker(&mut self, _: Option<crate::platform::RuntimeWaker>) {
+        match *self {}
+    }
+    pub(super) fn cancel(&self) {
+        match *self {}
+    }
+}

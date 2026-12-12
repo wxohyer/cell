@@ -148,10 +148,7 @@ impl TreeGrid {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
 
         let viewport = self.row_viewport();
-        let header = Rect::from_min_max(
-            self.bounds.min,
-            Vec2::new(self.bounds.max.x, viewport.min.y),
-        );
+        let header = self.header_bounds();
         if intersect(header, clip).is_some() {
             self.paint_header(renderer, header, viewport.max.x);
         }
@@ -167,6 +164,17 @@ impl TreeGrid {
                 stats.visited_rows += 1;
                 let rect = self.row_rect(position);
                 stats.laid_out_cells += self.paint_row(renderer, row, rect, body_clip, &request);
+            }
+            if let Some(Press::ColumnResize { left, .. }) = self.press
+                && let Some((_, col_rect)) = self
+                    .column_rects(viewport)
+                    .find(|(index, _)| *index == left)
+            {
+                let guide = Rect::from_min_max(
+                    Vec2::new(col_rect.max.x - 0.5, viewport.min.y),
+                    Vec2::new(col_rect.max.x + 0.5, viewport.max.y),
+                );
+                renderer.draw_rect(guide, Some(multiply_alpha(self.style.focus, 0.45)), None);
             }
             self.paint_stats.set(stats);
             renderer.pop_clip();
@@ -195,6 +203,11 @@ impl TreeGrid {
             ..FontRequest::role(self.style.font_role)
         };
         let content = Rect::from_min_max(header.min, Vec2::new(content_right, header.max.y));
+        let active_divider = match self.press {
+            Some(Press::ColumnResize { left, .. }) => Some(left),
+            _ if self.enabled => self.hovered_divider,
+            _ => None,
+        };
         for (index, rect) in self.column_rects(content) {
             self.paint_text(
                 renderer,
@@ -205,8 +218,17 @@ impl TreeGrid {
                 &request,
             );
             if rect.width() >= 1.0 && rect.max.x < content.max.x {
-                let border = Rect::from_min_max(Vec2::new(rect.max.x - 1.0, rect.min.y), rect.max);
-                renderer.draw_rect(border, Some(self.style.border), None);
+                if active_divider == Some(index) {
+                    let highlight = Rect::from_min_max(
+                        Vec2::new(rect.max.x - 1.5, rect.min.y),
+                        Vec2::new((rect.max.x + 0.5).min(content.max.x), rect.max.y),
+                    );
+                    renderer.draw_rect(highlight, Some(self.style.focus), None);
+                } else {
+                    let border =
+                        Rect::from_min_max(Vec2::new(rect.max.x - 1.0, rect.min.y), rect.max);
+                    renderer.draw_rect(border, Some(self.style.border), None);
+                }
             }
         }
         let bottom_border =
@@ -277,22 +299,6 @@ impl TreeGrid {
             }
         }
         laid_out_cells
-    }
-
-    fn column_rects(&self, row: Rect) -> impl Iterator<Item = (usize, Rect)> + '_ {
-        self.columns
-            .iter()
-            .enumerate()
-            .scan(row.min.x, move |left, (index, column)| {
-                if *left >= row.max.x {
-                    return None;
-                }
-                let right = (*left + column.width).min(row.max.x);
-                let rect =
-                    Rect::from_min_max(Vec2::new(*left, row.min.y), Vec2::new(right, row.max.y));
-                *left = right;
-                Some((index, rect))
-            })
     }
 
     fn paint_text(

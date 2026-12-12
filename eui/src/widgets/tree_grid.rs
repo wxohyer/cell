@@ -32,11 +32,22 @@ pub trait TreeGridRowDragHandler {
     fn drop_row(&mut self, row: TreeGridRowId, position: Vec2, modifiers: UiModifiers);
 }
 
-/// 固定宽度的显示列。首列承载树缩进和展开按钮。
+const DEFAULT_MIN_COLUMN_WIDTH: f32 = 24.0;
+
+fn sanitize_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// 可通过表头分隔线调节宽度的显示列。首列承载树缩进和展开按钮。
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeGridColumn {
     title: String,
     width: f32,
+    min_width: f32,
 }
 
 impl TreeGridColumn {
@@ -44,12 +55,30 @@ impl TreeGridColumn {
     pub fn new(title: impl Into<String>, width: f32) -> Self {
         Self {
             title: title.into(),
-            width: if width.is_finite() {
-                width.max(0.0)
-            } else {
-                0.0
-            },
+            width: sanitize_width(width),
+            min_width: DEFAULT_MIN_COLUMN_WIDTH,
         }
+    }
+
+    /// 设置表头拖拽时的最小列宽（逻辑像素）。
+    pub fn with_min_width(mut self, min_width: f32) -> Self {
+        self.min_width = sanitize_width(min_width);
+        self
+    }
+
+    /// 列标题。
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// 当前列宽（逻辑像素）。
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    /// 最小列宽（逻辑像素）。
+    pub fn min_width(&self) -> f32 {
+        self.min_width
     }
 }
 
@@ -291,7 +320,9 @@ pub struct TreeGrid {
     focus_visible: bool,
     pointer_inside: bool,
     hover: Option<interaction::RowHit>,
+    hovered_divider: Option<usize>,
     press: Option<Press>,
+    column_widths_customized: bool,
     row_drag_handler: Option<Box<dyn TreeGridRowDragHandler>>,
     invalidation: WidgetInvalidation,
     visible_index_revision: u64,
@@ -328,7 +359,9 @@ impl TreeGrid {
             focus_visible: false,
             pointer_inside: false,
             hover: None,
+            hovered_divider: None,
             press: None,
+            column_widths_customized: false,
             row_drag_handler: None,
             invalidation: WidgetInvalidation::Layout,
             visible_index_revision: 0,
@@ -349,11 +382,88 @@ impl TreeGrid {
         }
     }
 
+    /// 当前列定义（含用户通过表头拖拽后的实时列宽）。
+    pub fn columns(&self) -> &[TreeGridColumn] {
+        &self.columns
+    }
+
+    /// 查询指定列当前宽度（逻辑像素）。
+    pub fn column_width(&self, index: usize) -> Option<f32> {
+        self.columns.get(index).map(|col| col.width)
+    }
+
+    /// 主动设置单列宽度；宽度受列最小宽度约束，并标记列宽已被自定义。
+    pub fn set_column_width(&mut self, index: usize, width: f32) -> bool {
+        let Some(column) = self.columns.get_mut(index) else {
+            return false;
+        };
+        let next = sanitize_width(width).max(column.min_width);
+        if (column.width - next).abs() <= f32::EPSILON {
+            return false;
+        }
+        column.width = next;
+        self.column_widths_customized = true;
+        self.invalidation = WidgetInvalidation::Layout;
+        true
+    }
+
     /// 静默替换表头与列宽，保留行和交互身份，重新测量控件宽度。
+    /// 若列结构未变且用户已通过表头调节列宽，则按新总宽等比保留用户列宽比例。
     pub fn set_columns(&mut self, columns: Vec<TreeGridColumn>) {
+        if self.column_widths_customized
+            && self.columns.len() == columns.len()
+            && self
+                .columns
+                .iter()
+                .zip(&columns)
+                .all(|(old, new)| old.title == new.title && (old.width > 0.0) == (new.width > 0.0))
+        {
+            let old_total: f32 = self.columns.iter().map(|col| col.width).sum();
+            let new_total: f32 = columns.iter().map(|col| col.width).sum();
+            if old_total > 0.0 && new_total > 0.0 {
+                if (new_total - old_total).abs() <= 0.5 {
+                    let mut min_changed = false;
+                    for (old, new) in self.columns.iter_mut().zip(&columns) {
+                        if old.min_width != new.min_width {
+                            old.min_width = new.min_width;
+                            min_changed = true;
+                        }
+                    }
+                    if min_changed {
+                        self.request_paint();
+                    }
+                    return;
+                }
+                let scale = new_total / old_total;
+                let last_visible = self.columns.iter().rposition(|col| col.width > 0.0);
+                let mut assigned = 0.0;
+                for (index, (old, new)) in self.columns.iter_mut().zip(&columns).enumerate() {
+                    old.min_width = new.min_width;
+                    if old.width <= 0.0 {
+                        continue;
+                    }
+                    if Some(index) == last_visible {
+                        old.width = (new_total - assigned).max(0.0);
+                    } else {
+                        let scaled = (old.width * scale).round().max(0.0);
+                        old.width = scaled;
+                        assigned += scaled;
+                    }
+                }
+                self.hover = None;
+                self.hovered_divider = None;
+                if !matches!(self.press, Some(Press::ColumnResize { .. })) {
+                    self.press = None;
+                }
+                self.invalidation = WidgetInvalidation::Layout;
+                return;
+            }
+        }
         if self.columns != columns {
             self.columns = columns;
+            self.column_widths_customized = false;
             self.hover = None;
+            self.hovered_divider = None;
             self.press = None;
             self.invalidation = WidgetInvalidation::Layout;
         }
@@ -447,6 +557,7 @@ impl TreeGrid {
             self.enabled = enabled;
             self.press = None;
             self.hover = None;
+            self.hovered_divider = None;
             self.pointer_inside = false;
             self.focused = false;
             self.focus_visible = false;
@@ -467,6 +578,36 @@ impl TreeGrid {
     /// 最近一次实际 TreeGrid 绘制的行工作量。
     pub fn paint_stats(&self) -> TreeGridPaintStats {
         self.paint_stats.get()
+    }
+
+    /// 固定表头区域。
+    pub fn header_bounds(&self) -> Rect {
+        let bottom = (self.bounds.min.y + self.style.header_height).min(self.bounds.max.y);
+        Rect::from_min_max(self.bounds.min, Vec2::new(self.bounds.max.x, bottom))
+    }
+
+    pub(super) fn header_content_bounds(&self) -> Rect {
+        let header = self.header_bounds();
+        Rect::from_min_max(
+            header.min,
+            Vec2::new(self.row_viewport().max.x, header.max.y),
+        )
+    }
+
+    pub(super) fn column_rects(&self, row: Rect) -> impl Iterator<Item = (usize, Rect)> + '_ {
+        self.columns
+            .iter()
+            .enumerate()
+            .scan(row.min.x, move |left, (index, column)| {
+                if *left >= row.max.x {
+                    return None;
+                }
+                let right = (*left + column.width).min(row.max.x);
+                let rect =
+                    Rect::from_min_max(Vec2::new(*left, row.min.y), Vec2::new(right, row.max.y));
+                *left = right;
+                Some((index, rect))
+            })
     }
 
     /// 表头下方的滚动体，含滚动条占用的区域。
@@ -647,6 +788,7 @@ impl Widget for TreeGrid {
         if bounds != self.bounds {
             self.bounds = bounds;
             self.hover = None;
+            self.hovered_divider = None;
             self.press = None;
             self.request_paint();
         }
@@ -674,6 +816,7 @@ impl Widget for TreeGrid {
             let anchor = self.scroll_anchor();
             self.style = TreeGridStyle::from_theme(theme).normalized();
             self.hover = None;
+            self.hovered_divider = None;
             self.press = None;
             if let Some((id, inset)) = anchor
                 && let Some(position) = self.rows.position(id)

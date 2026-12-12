@@ -530,3 +530,106 @@ fn ancestor_clip_bounds_row_visits_and_text_paint() {
         assert!(glyph.clip_min.y >= ancestor.min.y && glyph.clip_max.y <= ancestor.max.y);
     }
 }
+
+#[test]
+fn dragging_header_divider_resizes_adjacent_columns_and_sets_cursor() {
+    use crate::CursorIcon;
+
+    let (mut runtime, mut input) = mount((1..=5).map(|number| member(number, "Sample")).collect());
+    update(&mut runtime, &mut input);
+    let header = grid(&runtime).header_bounds();
+    let divider = Vec2::new(180.0, center(header).y);
+
+    input.pointer_moved(divider);
+    let hovered = update(&mut runtime, &mut input);
+    assert_eq!(hovered.cursor_icon, Some(CursorIcon::EwResize));
+    assert!(action_rows(&hovered, UiActionKind::SelectionChanged).is_empty());
+
+    input.primary_pressed();
+    input.pointer_moved(Vec2::new(divider.x + 35.0, divider.y));
+    let dragging = update(&mut runtime, &mut input);
+    assert_eq!(dragging.cursor_icon, Some(CursorIcon::EwResize));
+    assert!(dragging.mesh_changed);
+    assert_eq!(grid(&runtime).column_width(0), Some(215.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(105.0));
+
+    input.primary_released();
+    let released = update(&mut runtime, &mut input);
+    assert!(action_rows(&released, UiActionKind::SelectionChanged).is_empty());
+    assert_eq!(grid(&runtime).column_width(0), Some(215.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(105.0));
+}
+
+#[test]
+fn header_column_resize_clamps_to_min_width_and_escape_reverts() {
+    let mut tree = TreeGrid::new(vec![
+        TreeGridColumn::new("Name", 180.0).with_min_width(60.0),
+        TreeGridColumn::new("Value", 140.0).with_min_width(50.0),
+    ]);
+    tree.set_rows(vec![member(1, "Alpha")]).unwrap();
+    let mut runtime = UiRuntime::new(UiScene::new(tree));
+    let mut input = UiInputCollector::default();
+    update(&mut runtime, &mut input);
+
+    let y = center(grid(&runtime).header_bounds()).y;
+    input.pointer_moved(Vec2::new(180.0, y));
+    input.primary_pressed();
+    input.pointer_moved(Vec2::new(10.0, y));
+    update(&mut runtime, &mut input);
+    assert_eq!(grid(&runtime).column_width(0), Some(60.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(260.0));
+
+    input.pointer_moved(Vec2::new(350.0, y));
+    update(&mut runtime, &mut input);
+    assert_eq!(grid(&runtime).column_width(0), Some(270.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(50.0));
+
+    // Escape cancels pointer capture and restores pre-drag column widths.
+    key(&mut runtime, &mut input, UiInputKey::Escape);
+    assert_eq!(grid(&runtime).column_width(0), Some(180.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(140.0));
+}
+
+#[test]
+fn set_columns_preserves_user_resized_column_ratios_across_layout_updates() {
+    let (mut runtime, mut input) = mount(vec![member(1, "Alpha")]);
+    update(&mut runtime, &mut input);
+    let y = center(grid(&runtime).header_bounds()).y;
+    input.pointer_moved(Vec2::new(180.0, y));
+    input.primary_pressed();
+    input.pointer_moved(Vec2::new(240.0, y));
+    input.primary_released();
+    update(&mut runtime, &mut input);
+    assert_eq!(grid(&runtime).column_width(0), Some(240.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(80.0));
+
+    // Same total width & titles: keeps exact user widths untouched.
+    change_grid(&mut runtime, |tree| {
+        tree.set_columns(vec![
+            TreeGridColumn::new("Name", 180.0),
+            TreeGridColumn::new("Value", 140.0),
+        ]);
+    });
+    assert_eq!(grid(&runtime).column_width(0), Some(240.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(80.0));
+
+    // Container resized to 400 total usable width: scales 3:1 ratio proportionally.
+    change_grid(&mut runtime, |tree| {
+        tree.set_columns(vec![
+            TreeGridColumn::new("Name", 220.0),
+            TreeGridColumn::new("Value", 180.0),
+        ]);
+    });
+    assert_eq!(grid(&runtime).column_width(0), Some(300.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(100.0));
+
+    // Different column schema resets customization.
+    change_grid(&mut runtime, |tree| {
+        tree.set_columns(vec![
+            TreeGridColumn::new("Key", 120.0),
+            TreeGridColumn::new("Value", 200.0),
+        ]);
+    });
+    assert_eq!(grid(&runtime).column_width(0), Some(120.0));
+    assert_eq!(grid(&runtime).column_width(1), Some(200.0));
+}

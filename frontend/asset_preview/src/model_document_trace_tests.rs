@@ -1044,7 +1044,7 @@ fn display_choice_stays_local_while_waiting_for_the_scene() {
 }
 
 #[test]
-fn trace_parameters_change_the_submitted_recipe() {
+fn trace_request_keeps_its_depth_when_bounces_change_before_handoff() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
@@ -1059,11 +1059,15 @@ fn trace_parameters_change_the_submitted_recipe() {
         TraceChoice(TraceField::Mask, 1),
         TraceChoice(TraceField::Diagnostic, 2),
         TraceChoice(TraceField::Background, 4),
-        TraceBounces(3),
     ] {
         assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
     }
-    let p = &port.requests.last().unwrap().0;
+    let submitted = port.requests.last().unwrap().clone();
+    assert!(doc.handle_control_action(&mut ui, TraceBounces(3), &mut port, asset));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert_eq!(port.requests.last().unwrap(), &submitted);
+    assert_eq!(doc.trace.generation, submitted.1);
+    let p = &submitted.0;
     assert_eq!(p.output.samples_per_pixel, 16);
     let size = doc.trace.view_size.unwrap();
     assert_eq!(
@@ -1082,10 +1086,12 @@ fn trace_parameters_change_the_submitted_recipe() {
     assert_eq!(p.trace.mask_filter, RecipeMaskFilter::PrimaryBase);
     assert_eq!(p.trace.diagnostic, RecipeDiagnostic::Depth);
     assert_eq!(p.trace.background, RecipeBackground::Transparent);
-    assert_eq!(p.trace.max_bounces, 3);
-    assert_eq!(p.trace.diffuse_bounces, 3);
-    assert_eq!(p.trace.glossy_bounces, 3);
-    assert_eq!(p.trace.roulette_start, 3);
+    assert_eq!(p.trace.max_bounces, 6);
+    let live = doc.trace_parameters(size).unwrap().trace;
+    assert_eq!(live.max_bounces, 3);
+    assert_eq!(live.diffuse_bounces, 3);
+    assert_eq!(live.glossy_bounces, 3);
+    assert_eq!(live.roulette_start, 3);
     assert_eq!(doc.trace_feedback().progress, (0, 16));
 }
 
@@ -1111,7 +1117,7 @@ fn host_qualification_size_remains_bounded_at_every_scale() {
 }
 
 #[test]
-fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
+fn model_sampling_and_denoise_controls_reuse_qualified_scene() {
     use crate::model_controls::ModelControlAction;
     use render::pathtrace::{
         GpuDenoiseMode,
@@ -1156,6 +1162,23 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.qualified);
     let request_count = port.requests.len();
+
+    for depth in [3, 3, 1, 32, 6] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceBounces(depth),
+            &mut port,
+            asset
+        ));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.trace.view.qualified);
+        assert_eq!(doc.trace.generation, generation);
+        assert_eq!(port.requests.len(), request_count);
+        assert!(Arc::ptr_eq(
+            doc.trace.view.producer.retained_inputs()[0],
+            &data
+        ));
+    }
 
     for index in [0, 1] {
         assert!(doc.handle_control_action(

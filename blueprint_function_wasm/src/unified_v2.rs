@@ -216,6 +216,8 @@ pub struct ValidatedNodeV2Module {
     digest: String,
     manifest: NodeModuleManifestV2,
     object: Option<ObjectApi>,
+    #[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+    worker_check: Result<(), &'static str>,
 }
 
 impl ValidatedNodeV2Module {
@@ -378,6 +380,27 @@ impl ValidatedNodeV2Module {
         // Only index functions from the validated module. Every host operation and
         // guest entry point returns exactly one i32, regardless of guest language.
         let types = validated.as_ref();
+        // A browser Worker has no StoreLimits callback. Check the validated
+        // table shape once, before a portable object can enter a project.
+        let worker_check = if !imports.is_empty() {
+            Err("node Worker forbids imports")
+        } else if types.table_count() > 1 {
+            Err("node Worker allows at most one table")
+        } else if types.table_count() == 1
+            && types
+                .table_at(0)
+                .maximum
+                .is_none_or(|max| max > crate::profile::MAX_TABLE_ELEMENTS)
+        {
+            Err("node Worker table must be bounded to 4096 entries")
+        } else {
+            Ok(())
+        };
+        if object.is_some()
+            && let Err(reason) = worker_check
+        {
+            return Err(ModuleError::new(ModuleErrorKind::Budget, reason));
+        }
         let signature_matches = |index: u32, params: &[wasmparser::ValType]| {
             let ty = types[types.core_function_at(index)].unwrap_func();
             ty.params() == params && ty.results() == [I32]
@@ -438,6 +461,8 @@ impl ValidatedNodeV2Module {
             digest,
             manifest,
             object,
+            #[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+            worker_check,
         })
     }
 

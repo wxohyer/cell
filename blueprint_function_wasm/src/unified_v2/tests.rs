@@ -51,6 +51,15 @@ fn minimal_module(
     canned_response: &[u8],
     abi_version: i32,
 ) -> Module {
+    module_with_tables(extra_import_module, canned_response, abi_version, &[])
+}
+
+fn module_with_tables(
+    extra_import_module: Option<&str>,
+    canned_response: &[u8],
+    abi_version: i32,
+    maxima: &[Option<u64>],
+) -> Module {
     let mut module = Module::new();
 
     let mut types = TypeSection::new();
@@ -77,6 +86,19 @@ fn minimal_module(
     funcs.function(2);
     module.section(&funcs);
 
+    if !maxima.is_empty() {
+        let mut tables = wasm_encoder::TableSection::new();
+        for &maximum in maxima {
+            tables.table(wasm_encoder::TableType {
+                element_type: wasm_encoder::RefType::FUNCREF,
+                table64: false,
+                minimum: 0,
+                maximum,
+                shared: false,
+            });
+        }
+        module.section(&tables);
+    }
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: 1,
@@ -836,6 +858,20 @@ fn object_api() -> ObjectApi {
             errors: vec![],
         }],
     }
+}
+
+#[test]
+fn object_table_budget_is_checked_before_packaging() {
+    let api = object_api();
+    let seal = |maxima: &[Option<u64>]| {
+        let raw = module_with_tables(None, &[], 2, maxima).finish();
+        seal_object_module(&raw, &api)
+    };
+    seal(&[Some(4096)]).unwrap();
+    for maximum in [None, Some(4097)] {
+        assert_eq!(seal(&[maximum]).unwrap_err().kind, ModuleErrorKind::Budget);
+    }
+    assert!(seal(&[Some(1), Some(1)]).is_err());
 }
 
 #[test]

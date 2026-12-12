@@ -11,7 +11,6 @@ use js_sys::{Promise, Uint8Array};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use wasmparser::{Parser, Payload};
 
 #[wasm_bindgen(module = "/web/node-task.js")]
 extern "C" {
@@ -27,36 +26,6 @@ extern "C" {
     fn result(this: &Task) -> Promise;
     #[wasm_bindgen(method)]
     fn close(this: &Task) -> bool;
-}
-
-// Browser engines have no StoreLimits callback. Reject imported operations and
-// unbounded tables before instantiation. Static validation already bounds memory.
-fn check_worker_limits(module: &ValidatedNodeV2Module) -> Result<(), String> {
-    for payload in Parser::new(0).parse_all(module.bytes()) {
-        match payload.map_err(|e| e.to_string())? {
-            Payload::ImportSection(imports) if imports.count() != 0 => {
-                return Err("node Worker forbids imports".into());
-            }
-            Payload::TableSection(tables) => {
-                if tables.count() > 1 {
-                    return Err("node Worker allows at most one table".into());
-                }
-                for table in tables {
-                    if table
-                        .map_err(|e| e.to_string())?
-                        .ty
-                        .maximum
-                        .is_none_or(|max| max > 4096)
-                    {
-                        return Err("node Worker table must be bounded to 4096 entries".into());
-                    }
-                }
-            }
-            Payload::CodeSectionStart { .. } => break,
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// An isolated invocation. Dropping or cancelling the task retires its Worker.
@@ -86,7 +55,7 @@ impl WebNodeTask {
             api.check_request(entry, inputs)
                 .map_err(|e| e.to_string())?;
         }
-        check_worker_limits(module)?;
+        module.worker_check.map_err(str::to_owned)?;
         let limits = FrameLimits::default();
         let request = encode_request_frame(inputs, limits).map_err(|e| e.to_string())?;
         let task = start_task(

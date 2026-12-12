@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod call_outputs;
 mod host_signature_types;
 mod trial;
 pub use host_signature_types::{
@@ -1821,9 +1822,10 @@ fn stage4_verify_program(
     program: &CompiledProgram,
 ) -> Result<(), ProgramCompileError> {
     validate_sync_entries(definition)?;
+    let mut flow_work = call_outputs::Work::default();
     for entry in program.entries.values() {
         let graph = &program.graphs[&entry.graph];
-        let reachable = entry_data_closure(graph, entry, &program.sources)?;
+        let reachable = entry_data_closure(graph, entry, &program.sources, &mut flow_work)?;
         for id in reachable {
             let node = &graph.nodes[id];
             if let NodeKind::Input { name, .. } = &node.kind
@@ -1858,6 +1860,7 @@ fn entry_data_closure<'a>(
     graph: &'a Graph,
     entry: &'a CompiledEntry,
     sources: &SourceMap,
+    work: &mut call_outputs::Work,
 ) -> Result<BTreeSet<&'a str>, ProgramCompileError> {
     let mut executed = BTreeSet::new();
     let mut pending = vec![entry.node.as_str()];
@@ -1872,7 +1875,7 @@ fn entry_data_closure<'a>(
         pending.extend(node.execution_outputs.values().map(String::as_str));
     }
     let mut reachable = BTreeSet::new();
-    let mut unexecuted_calls = BTreeSet::new();
+    let mut consumed_calls = BTreeSet::new();
     pending.extend(executed.iter().copied());
     while let Some(id) = pending.pop() {
         if !reachable.insert(id) {
@@ -1882,63 +1885,42 @@ fn entry_data_closure<'a>(
             .nodes
             .get(id)
             .ok_or_else(|| error("entry data dependency references a missing node"))?;
-        if matches!(
-            node.kind,
-            NodeKind::CallFunction {
-                purity: FunctionPurity::Impure,
-                ..
+        for (source, _) in node.inputs.values() {
+            let input = graph
+                .nodes
+                .get(source)
+                .ok_or_else(|| error("entry data dependency references a missing node"))?;
+            if matches!(
+                input.kind,
+                NodeKind::CallFunction {
+                    purity: FunctionPurity::Impure,
+                    ..
+                } | NodeKind::CallTask { .. }
+            ) {
+                consumed_calls.insert(source.as_str());
             }
-        ) && !executed.contains(id)
-        {
-            unexecuted_calls.insert(id);
+            pending.push(source.as_str());
         }
-        pending.extend(node.inputs.values().map(|(source, _)| source.as_str()));
     }
-    if !unexecuted_calls.is_empty()
-        && let Some(call) = unreadable_call(graph, &entry.node, &unexecuted_calls)
-    {
+    for call in consumed_calls {
+        if !call_outputs::read_before_call(graph, &entry.node, call, executed.contains(call), work)?
+        {
+            continue;
+        }
         return Err(ProgramCompileError {
             graph: Some(entry.graph),
             node: sources
                 .nodes
                 .get(&(entry.graph, call.to_owned()))
                 .and_then(|source| source.node),
-            message: "当前入口的执行流无法到达此非纯函数调用，请先连接执行引脚再读取返回值".into(),
+            message: if matches!(graph.nodes[call].kind, NodeKind::CallTask { .. }) {
+                "存在未执行此任务就读取返回值的路径，请检查执行流和分支顺序".into()
+            } else {
+                "存在未执行此非纯函数就读取返回值的路径，请检查执行流和分支顺序".into()
+            },
         });
     }
     Ok(reachable)
-}
-
-/// The parameter closure includes control-only visits (Reset, Break, etc.).
-/// Only diagnose reads from ordinary flow inputs, following pure dependencies
-/// up to the first effect. One walk covers all suspect calls for this entry.
-fn unreadable_call<'a>(
-    graph: &'a Graph,
-    entry: &'a str,
-    unexecuted: &BTreeSet<&str>,
-) -> Option<&'a str> {
-    let mut pending = vec![entry];
-    let mut visited = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let node = &graph.nodes[id];
-        for (pin, target) in &node.execution_outputs {
-            if !node.execution_input_pins.contains_key(pin) {
-                pending.push(target);
-            }
-        }
-        for (source, _) in node.inputs.values() {
-            if unexecuted.contains(source.as_str()) {
-                return Some(source);
-            }
-            if !graph.nodes[source].kind.is_effect() {
-                pending.push(source);
-            }
-        }
-    }
-    None
 }
 
 #[doc(hidden)]

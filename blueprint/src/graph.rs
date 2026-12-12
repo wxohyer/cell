@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::value::{Value, ValueType};
 
 mod flow_returns;
-pub use flow_returns::nodes_with_implicit_exit;
+pub use flow_returns::{implicit_exits_before, literal_loop_nonempty, nodes_with_implicit_exit};
 
 pub type NodeId = String;
 

@@ -226,7 +226,12 @@ fn prepare_trial(
     let mut seen_entries = std::collections::BTreeSet::new();
     let entries = program.entries.iter().filter(|(key, entry)| {
         entry.graph == graph
-            && matches!(key, blueprint::EntryKey::Handler(_))
+            && (matches!(key, blueprint::EntryKey::Handler(_))
+                || interactive
+                    && matches!(
+                        key,
+                        blueprint::EntryKey::Function(_) | blueprint::EntryKey::Task(_)
+                    ))
             && program
                 .sources
                 .nodes

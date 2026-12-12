@@ -17,6 +17,34 @@ pub fn graph_run_definition(
     entry_closure(definition, graph, selected, true)
 }
 
+fn callable_entry(
+    definition: &BlueprintDefinition,
+    export: &InterfaceDeclaration,
+) -> Result<(GraphId, NodeId), ProgramCompileError> {
+    let graph = export
+        .graph
+        .ok_or_else(|| error("函数或任务尚未绑定实现图"))?;
+    let data = definition
+        .graph(graph)
+        .ok_or_else(|| error("函数或任务的实现图不存在"))?;
+    let template = if export.kind == InterfaceKind::Function {
+        NodeTemplate::FunctionEntry
+    } else {
+        NodeTemplate::BeginPlay
+    };
+    let mut nodes = data
+        .nodes
+        .iter()
+        .filter(|n| n.enabled && n.template == template);
+    let entry = nodes
+        .next()
+        .ok_or_else(|| error(format!("“{}”缺少启用的入口节点", export.name)))?;
+    if nodes.next().is_some() {
+        return Err(error(format!("“{}”必须只有一个入口节点", export.name)));
+    }
+    Ok((graph, entry.id))
+}
+
 fn entry_closure(
     definition: &BlueprintDefinition,
     graph: GraphId,
@@ -69,14 +97,41 @@ fn entry_closure(
         .iter()
         .map(|handler| handler.entry)
         .collect::<BTreeSet<_>>();
-    if !interactive && entries.len() != 1 {
+    let mut pending: Vec<_> = entries.into_iter().map(|node| (graph, node)).collect();
+    let mut closures: BTreeMap<GraphId, BTreeSet<NodeId>> = BTreeMap::new();
+    let mut exports = BTreeSet::new();
+    if allow_input
+        && let Some(export) = definition.interfaces.iter().find(|export| {
+            export.graph == Some(graph)
+                && matches!(export.kind, InterfaceKind::Function | InterfaceKind::Task)
+        })
+    {
+        let (_, entry) = callable_entry(definition, export)?;
+        if selected.is_some_and(|id| id != entry) {
+            return Err(error("所选节点不是当前实现图的入口"));
+        }
+        if !export.inputs.is_empty() {
+            return Err(ProgramCompileError {
+                graph: Some(graph),
+                node: Some(entry),
+                message: format!(
+                    "“{}”需要 {} 个输入参数。请在调用它的图中连接参数，从调用方试跑或调试并步入。",
+                    export.name,
+                    export.inputs.len()
+                ),
+            });
+        }
+        exports.insert(export.id);
+        pending.push((graph, entry));
+        // Keep the document's main graph identity, without executing its Ready handler.
+        if let Some(main) = definition.main_event_graph {
+            closures.entry(main).or_default();
+        }
+    } else if !interactive && pending.len() != 1 {
         return Err(error(
             "请选择一个零参数事件入口进行试跑；带参数事件请通过实际界面交互触发",
         ));
     }
-    let mut pending: Vec<_> = entries.into_iter().map(|node| (graph, node)).collect();
-    let mut closures: BTreeMap<GraphId, BTreeSet<NodeId>> = BTreeMap::new();
-    let mut exports = BTreeSet::new();
     while let Some((graph_id, entry)) = pending.pop() {
         let data = definition
             .graph(graph_id)
@@ -129,8 +184,8 @@ fn entry_closure(
                 queue.extend(dependencies.get(&id).into_iter().flatten().copied());
             }
         }
-        if nodes[&entry].template == NodeTemplate::FunctionEntry {
-            // A void function can fall through, but its definition still owns a Return node.
+        if definition.main_event_graph != Some(graph_id) {
+            // A void callable can fall through, but its definition still owns a Return node.
             reachable.extend(
                 nodes
                     .values()
@@ -171,28 +226,7 @@ fn entry_closure(
                         node: Some(node.id),
                         message: "调用的函数或任务声明不存在".into(),
                     })?;
-                let called_graph = export
-                    .graph
-                    .ok_or_else(|| error("调用的函数尚未绑定函数体"))?;
-                let data = definition
-                    .graph(called_graph)
-                    .ok_or_else(|| error("调用的函数体不存在"))?;
-                let mut entry_nodes = data.nodes.iter().filter(|node| {
-                    node.enabled
-                        && node.template
-                            == (if export.kind == InterfaceKind::Function {
-                                NodeTemplate::FunctionEntry
-                            } else {
-                                NodeTemplate::BeginPlay
-                            })
-                });
-                let entry_node = entry_nodes
-                    .next()
-                    .ok_or_else(|| error(format!("函数“{}”缺少入口节点", export.name)))?;
-                if entry_nodes.next().is_some() {
-                    return Err(error(format!("函数“{}”必须只有一个入口节点", export.name)));
-                }
-                pending.push((called_graph, entry_node.id));
+                pending.push(callable_entry(definition, export)?);
             }
         }
         closures.entry(graph_id).or_default().extend(reachable);

@@ -654,8 +654,34 @@ fn impure_call_output_requires_flow_even_through_pure_data_nodes() {
         wire(&range, "loop_body", &call, "exec"),
         wire(&range, "completed", ret, "exec"),
     ];
+    let mut start = NodeData::new(ids.generate(), NodeTemplate::Integer);
+    start.property = NodeProperty::Integer(1);
+    // The default last index is zero, so the body cannot supply a result.
+    let mut empty_loop = looped.to_vec();
+    empty_loop.push(wire(&start, "value", &range, "first_index"));
+    let mut branch = NodeData::new(ids.generate(), NodeTemplate::Branch);
+    branch.property = NodeProperty::Boolean(false);
+    let merge = [
+        wire(entry, "then", &branch, "exec"),
+        wire(&branch, "true", &call, "exec"),
+        wire(&call, "then", ret, "exec"),
+        wire(&branch, "false", ret, "exec"),
+    ];
+    let both = wire(&branch, "false", &call, "exec");
+    let reversed = [
+        ordered[0].clone(),
+        wire(&sequence, "out_0", ret, "exec"),
+        wire(&sequence, "out_1", &call, "exec"),
+    ];
+    let skipped = [
+        ordered[0].clone(),
+        wire(&sequence, "out_0", &branch, "exec"),
+        wire(&branch, "true", &call, "exec"),
+        ordered[2].clone(),
+    ];
     let id = call.id;
-    body.nodes.extend([call, sum, sequence, range]);
+    body.nodes
+        .extend([call, sum, sequence, range, start, branch]);
     // A wire from an unreachable Sequence cannot supply an execution either.
     let mut disconnected = indirect.to_vec();
     disconnected.push(ordered[1].clone());
@@ -671,6 +697,43 @@ fn impure_call_output_requires_flow_even_through_pure_data_nodes() {
             assert_eq!((error.graph, error.node), (Some(graph), Some(id)));
             assert!(error.message.contains("执行流"));
         }
+    }
+
+    // Reachability is insufficient when a branch bypasses the call, or a
+    // Sequence reads a result before visiting the output that supplies it.
+    for flow in [
+        merge.to_vec(),
+        reversed.to_vec(),
+        skipped.to_vec(),
+        empty_loop,
+    ] {
+        definition.graphs[2].data.connections = flow.into_iter().chain(indirect.clone()).collect();
+        for projected in [
+            &definition,
+            &trial_definition(&definition, main, None).unwrap(),
+            &graph_run_definition(&definition, main, None).unwrap(),
+        ] {
+            let result = compile(projected, owner, source);
+            if let Ok(program) = result {
+                let (step, _) = run_startup_vm(program);
+                panic!("accepted a read before its call: {:?}", step.state);
+            }
+            let error = result.unwrap_err();
+            assert_eq!((error.graph, error.node), (Some(graph), Some(id)));
+            assert!(error.message.contains("执行流"), "{error:?}");
+        }
+    }
+    let mut joined = merge;
+    joined[3] = both;
+    for condition in [true, false] {
+        let data = &mut definition.graphs[2].data;
+        data.nodes.last_mut().unwrap().property = NodeProperty::Boolean(condition);
+        data.connections = joined.iter().chain(&indirect).cloned().collect();
+        let (step, _) = run_startup_vm(compile(&definition, owner, source).unwrap());
+        assert!(matches!(
+            step.state,
+            blueprint::InvocationState::Completed(_)
+        ));
     }
 
     // A later Sequence output or loop completion may consume an earlier result.
@@ -710,6 +773,109 @@ fn impure_call_output_requires_flow_even_through_pure_data_nodes() {
     definition.graphs[0].data.connections[0] = enter;
     let error = compile(&definition, owner, source).unwrap_err();
     assert_eq!((error.graph, error.node), (Some(main), Some(draft_id)));
+}
+
+#[test]
+fn a_task_result_requires_the_completed_path_before_reading() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_910_000);
+    let main = definition.main_event_graph.unwrap();
+    let output = PortDeclaration {
+        id: ids.generate(),
+        name: "Result".into(),
+        data_type: PinType::Integer,
+    };
+    let pin = output.id.to_string();
+    let (_, export) = add_function(&mut definition, &mut ids, "Work", vec![output]);
+    definition.interfaces[0].kind = InterfaceKind::Task;
+    definition.interfaces[0].visibility = InterfaceVisibility::Private;
+    let body = &mut definition.graphs[1].data;
+    body.nodes[0] = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+    let mut value = NodeData::new(ids.generate(), NodeTemplate::Integer);
+    value.property = NodeProperty::Integer(42);
+    body.connections = vec![
+        wire(&body.nodes[0], "then", &body.nodes[1], "exec"),
+        wire(&value, "value", &body.nodes[1], &pin),
+    ];
+    body.nodes.push(value);
+    let task = export_node(&definition, &mut ids, main, NodeTemplate::CallTask, export);
+    let data = &mut definition.graphs[0].data;
+    let print = &data.nodes[1];
+    let call = wire(&data.nodes[0], "then", &task, "exec");
+    let completed = wire(&task, "completed", print, "exec");
+    let read = wire(&task, &pin, print, "value");
+    let id = task.id;
+    data.nodes.push(task);
+    data.connections.push(read.clone());
+    for projected in [
+        &definition,
+        &trial_definition(&definition, main, None).unwrap(),
+        &graph_run_definition(&definition, main, None).unwrap(),
+    ] {
+        let err = compile(projected, owner, source).unwrap_err();
+        assert_eq!((err.graph, err.node), (Some(main), Some(id)), "{err:?}");
+        assert!(err.message.contains("任务"), "{err:?}");
+    }
+    definition.graphs[0].data.connections = vec![call, completed, read];
+    let (step, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
+    assert!(matches!(step.state, blueprint::InvocationState::Completed(_)));
+    assert_eq!(host.console_messages, ["42"]);
+}
+
+#[test]
+fn direct_trial_isolates_zero_argument_callables_and_requires_real_inputs() {
+    for kind in [InterfaceKind::Function, InterfaceKind::Task] {
+        let (mut definition, owner, source) = fixture();
+        let mut ids = SequenceIdGenerator::new(98_899_000);
+        let (graph, export) = add_void_function(&mut definition, &mut ids);
+        let declaration = &mut definition.interfaces[0];
+        declaration.kind = kind;
+        declaration.visibility = InterfaceVisibility::Private;
+        let data = &mut definition.graphs[1].data;
+        let key = if kind == InterfaceKind::Task {
+            data.nodes[0] = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+            blueprint::EntryKey::Task(export)
+        } else {
+            blueprint::EntryKey::Function(export)
+        };
+        let entry = data.nodes[0].id;
+        let ret = data.nodes[1].id;
+        data.connections = vec![wire(&data.nodes[0], "then", &data.nodes[1], "exec")];
+        for selected in [None, Some(entry)] {
+            let trial = graph_run_definition(&definition, graph, selected).unwrap();
+            let compiled = compile(&trial, owner, source).unwrap();
+            assert!(compiled.handlers.is_empty() && compiled.startup.is_empty());
+            assert_eq!(compiled.entries.len(), 1);
+            let (step, host) = run_vm(std::sync::Arc::new(compiled), key);
+            assert!(matches!(
+                step.state,
+                blueprint::InvocationState::Completed(_)
+            ));
+            assert!(host.console_messages.is_empty());
+        }
+        assert!(graph_run_definition(&definition, graph, Some(ret)).is_err());
+        assert!(trial_definition(&definition, graph, Some(entry)).is_err());
+        definition.interfaces[0].inputs.push(PortDeclaration {
+            id: ids.generate(),
+            name: "Operand".into(),
+            data_type: PinType::Integer,
+        });
+        if kind == InterfaceKind::Function {
+            let node = export_node(
+                &definition,
+                &mut ids,
+                graph,
+                NodeTemplate::FunctionEntry,
+                export,
+            );
+            let body = &mut definition.graphs[1].data;
+            body.nodes[0] = node;
+            body.connections = vec![wire(&body.nodes[0], "then", &body.nodes[1], "exec")];
+        }
+        let err = graph_run_definition(&definition, graph, None).unwrap_err();
+        assert_eq!(err.graph, Some(graph), "{err:?}");
+        assert!(err.message.contains("调用方"), "{err:?}");
+    }
 }
 
 #[test]

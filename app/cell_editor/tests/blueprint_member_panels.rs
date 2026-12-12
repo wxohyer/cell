@@ -20,6 +20,9 @@ const SIZE: Vec2 = Vec2::new(1440., 1000.);
 const CHILD: &str = "CELL_MEMBER_PANELS_TEST_CHILD";
 const PROFILE: &str = "cell.qa.blueprint-member-panels.v1";
 
+#[path = "blueprint_member_panels/flows.rs"]
+mod flows;
+
 #[test]
 fn blueprint_member_panels_use_the_production_workbench() {
     if std::env::var_os(CHILD).is_some() {
@@ -27,6 +30,13 @@ fn blueprint_member_panels_use_the_production_workbench() {
         return;
     }
 
+    run_project(
+        "blueprint_member_panels_use_the_production_workbench",
+        variable_trial,
+    );
+}
+
+fn run_project(test: &str, build: impl FnOnce(&[u8]) -> Vec<u8>) {
     let temporary = tempfile::tempdir().unwrap();
     let project = temporary.path().join("Panels.cell");
     let user_state = temporary.path().join("user-state");
@@ -58,7 +68,7 @@ fn blueprint_member_panels_use_the_production_workbench() {
                     display_name: "QA".into(),
                     tags: Default::default(),
                     message: "Blueprint panels".into(),
-                    bytes: variable_trial(&template.create_document(0, asset).unwrap()),
+                    bytes: build(&template.create_document(0, asset).unwrap()),
                 }],
             },
         ),
@@ -70,11 +80,7 @@ fn blueprint_member_panels_use_the_production_workbench() {
     // Editor startup reads its documented environment. Give only the child
     // these values so the test process never mutates shared process state.
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "blueprint_member_panels_use_the_production_workbench",
-            "--nocapture",
-        ])
+        .args(["--exact", test, "--nocapture"])
         .env(CHILD, "1")
         .env("CELL_PROJECT_PATH", project)
         .env("CELL_PROJECT_ACCESS", "writable")
@@ -82,7 +88,7 @@ fn blueprint_member_panels_use_the_production_workbench() {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -154,7 +160,7 @@ fn variable_trial(bytes: &[u8]) -> Vec<u8> {
     encode_program(&doc).unwrap()
 }
 
-fn check_workbench() {
+fn open_blueprint() -> (CellEditor, UiInputCollector) {
     let mut app = CellEditor::new();
     app.set_host_waker(Arc::new(|| {}));
     let mut input = UiInputCollector::default();
@@ -178,6 +184,11 @@ fn check_workbench() {
                 && control(app, "调试当前图").is_some_and(|node| node.enabled)
         },
     );
+    (app, input)
+}
+
+fn check_workbench() {
+    let (mut app, mut input) = open_blueprint();
     secondary(&app, |side| {
         let key = "blueprint-variables";
         assert_eq!(side.view_keys(key).unwrap(), [key, "blueprint-functions"]);

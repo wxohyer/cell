@@ -1,0 +1,262 @@
+//! 行内值和动态执行引脚按钮。画布命中与绘制使用同一份字段资格和区域。
+use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
+use blueprint_editor::{BlueprintNode, NodeTemplate, PinDirection, PinType};
+use eui::{Renderer, StrokeStyle};
+use math::{Color32, Rect, Vec2};
+
+use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
+
+impl BlueprintPaint {
+    /// 节点内属性展示与命中共享此几何，避免画布接纳绘制值范围之外的编辑。
+    pub(crate) fn draw_value_label(
+        renderer: &mut Renderer,
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+        label: &str,
+    ) {
+        if let Some(pill) = Self::value_rect(node, position, origin, scale) {
+            renderer.draw_rounded_rect(
+                pill,
+                4.0 * scale,
+                Some(Color32::from_rgb(17, 19, 24)),
+                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
+            );
+            let color_inset = crate::node_color_preview::paint(renderer, node, pill, scale);
+            draw_zoomed_text(
+                renderer,
+                Vec2::new(
+                    pill.min.x + 8.0 * scale + color_inset,
+                    pill.min.y + 4.0 * scale,
+                ),
+                label,
+                Color32::from_rgb(190, 198, 210),
+                12.0,
+                scale,
+                Some(pill.width() - 16.0 * scale - color_inset),
+            );
+        }
+    }
+
+    pub(crate) fn inline_value_field(node: &BlueprintNode) -> Option<FieldSpec> {
+        let field = match node.template {
+            NodeTemplate::PrintString => Field::PrintText,
+            NodeTemplate::MathExpression => Field::MathExpression,
+            _ => Field::Value,
+        };
+        inspector_schema::field(node, field)
+    }
+
+    pub fn value_rect(
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<Rect> {
+        Self::inline_value_field(node)?;
+        let min_x = 12.0;
+        let max_x = node.size.x - 12.0;
+        let min_y = if node.template == NodeTemplate::PrintString {
+            let key = (0..node.pin_count())
+                .find(|&index| node.pin(index).is_some_and(|pin| pin.id == "key"))?;
+            (Self::pin_offset(node, key)?.y + 17.0).min(node.size.y - 34.0)
+        } else {
+            node.size.y - 34.0
+        };
+        let max_y = min_y + 24.0;
+        if max_x - min_x <= 16.0 || min_y < 0.0 || max_y > node.size.y - 4.0 {
+            return None;
+        }
+        let min = origin + position * scale;
+        Some(Rect::from_min_max(
+            min + Vec2::new(min_x, min_y) * scale,
+            min + Vec2::new(max_x, max_y) * scale,
+        ))
+    }
+
+    /// 动态输出流程节点（Switch on Int / Switch on String / MultiGate / Sequence）底部右侧的「+ 添加引脚」画布按钮区域。
+    pub fn flow_add_pin_rect(
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<Rect> {
+        inspector_schema::field(node, Field::FlowAdd)?;
+        let min_x = (node.size.x - 96.0).max(12.0);
+        let max_x = node.size.x - 10.0;
+        let min_y = node.size.y - 28.0;
+        let max_y = node.size.y - 8.0;
+        if max_x - min_x <= 24.0 || min_y < HEADER_HEIGHT + 4.0 {
+            return None;
+        }
+        let min = origin + position * scale;
+        Some(Rect::from_min_max(
+            min + Vec2::new(min_x, min_y) * scale,
+            min + Vec2::new(max_x, max_y) * scale,
+        ))
+    }
+
+    /// 识别节点上可从画布右键菜单移除的动态执行输出引脚，返回 `(分支键, 显示标签)`。
+    pub(crate) fn removable_flow_output_pin(
+        node: &BlueprintNode,
+        pin_index: usize,
+    ) -> Option<(u32, String)> {
+        let pin = node.pin(pin_index)?;
+        if pin.direction != PinDirection::Output || pin.data_type != PinType::Flow {
+            return None;
+        }
+        let blueprint_editor::NodeProperty::FlowOutputs(layout) = &node.property else {
+            return None;
+        };
+        if !(node.template.is_flow_switch() || layout.outputs.len() > 1) {
+            return None;
+        }
+        layout
+            .outputs
+            .iter()
+            .enumerate()
+            .find(|(_, output)| &*pin.id == output.role(node.template))
+            .map(|(index, output)| {
+                let label = layout
+                    .pin_label(node.template, index)
+                    .unwrap_or_else(|| pin.label.to_string());
+                (output.key, label)
+            })
+    }
+
+    /// 在动态输出流程节点右下角绘制与 UE 一致的「+ 添加引脚」按钮。
+    pub(super) fn draw_flow_add_pin_button(
+        renderer: &mut Renderer,
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        let Some(rect) = Self::flow_add_pin_rect(node, position, origin, scale) else {
+            return;
+        };
+        let fill = if node.enabled {
+            Color32::from_rgb(34, 41, 52)
+        } else {
+            Color32::from_rgb(33, 35, 39)
+        };
+        let border = if node.enabled {
+            Color32::from_rgb(76, 90, 110)
+        } else {
+            Color32::from_rgb(64, 67, 73)
+        };
+        let foreground = if node.enabled {
+            Color32::from_rgb(220, 229, 240)
+        } else {
+            Color32::from_rgb(148, 152, 160)
+        };
+        renderer.draw_rounded_rect(
+            rect,
+            4.0 * scale,
+            Some(fill),
+            Some(StrokeStyle::new(border, scale)),
+        );
+        draw_zoomed_text(
+            renderer,
+            Vec2::new(rect.min.x + 8.0 * scale, rect.min.y + 3.0 * scale),
+            "+ 添加引脚",
+            foreground,
+            11.5,
+            scale,
+            Some((rect.width() - 12.0 * scale).max(0.0)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::default_header_icon;
+    use super::*;
+    use blueprint_editor::BlueprintEditor;
+
+    #[test]
+    fn flow_add_pin_button_and_removable_pin_match_dynamic_flow_nodes() {
+        let mut document = BlueprintEditor::new();
+        for template in [
+            NodeTemplate::SwitchOnInt,
+            NodeTemplate::SwitchOnString,
+            NodeTemplate::MultiGate,
+            NodeTemplate::Sequence,
+        ] {
+            let id = document.add_node(template, Vec2::new(100.0, 120.0));
+            let node = document.node(id).unwrap();
+            let rect = BlueprintPaint::flow_add_pin_rect(node, node.position, Vec2::ZERO, 1.0)
+                .expect("动态输出节点应显示添加引脚按钮");
+            assert!(rect.min.x >= node.position.x + 12.0);
+            assert!(rect.max.x <= node.position.x + node.size.x);
+            assert!(rect.max.y <= node.position.y + node.size.y);
+            // 按钮应位于最后一个引脚下方，避免遮挡引脚命中。
+            let last_pin_y = (0..node.pin_count())
+                .filter_map(|index| {
+                    BlueprintPaint::pin_screen_position(node, node.position, index, Vec2::ZERO, 1.0)
+                })
+                .map(|point| point.y)
+                .fold(0.0_f32, f32::max);
+            assert!(rect.min.y >= last_pin_y + 10.0);
+
+            let removable: Vec<_> = (0..node.pin_count())
+                .filter_map(|index| BlueprintPaint::removable_flow_output_pin(node, index))
+                .collect();
+            if template.is_flow_switch() {
+                // Switch 节点初始仅含 Default，默认无可移除的动态分支引脚。
+                assert!(removable.is_empty());
+            } else {
+                // Sequence / MultiGate 默认自带 2 个可移除的动态执行输出引脚。
+                assert_eq!(removable.len(), 2);
+            }
+            // 输入引脚不可被识别为可移除动态输出引脚。
+            assert!(BlueprintPaint::removable_flow_output_pin(node, 0).is_none());
+        }
+
+        for fixed in [
+            NodeTemplate::Branch,
+            NodeTemplate::DoOnce,
+            NodeTemplate::Gate,
+        ] {
+            let id = document.add_node(fixed, Vec2::new(100.0, 120.0));
+            let node = document.node(id).unwrap();
+            assert!(
+                BlueprintPaint::flow_add_pin_rect(node, node.position, Vec2::ZERO, 1.0).is_none()
+            );
+            assert!(
+                (0..node.pin_count())
+                    .all(|index| BlueprintPaint::removable_flow_output_pin(node, index).is_none())
+            );
+        }
+    }
+
+    #[test]
+    fn math_expression_node_has_header_icon_and_non_overlapping_formula_pill() {
+        let mut document = BlueprintEditor::new();
+        let id = document.add_node(NodeTemplate::MathExpression, Vec2::new(100.0, 120.0));
+        let node = document.node(id).unwrap();
+
+        assert_eq!(
+            default_header_icon(NodeTemplate::MathExpression),
+            Some(cell_icons::builtin::editor::MATH_EXPRESSION)
+        );
+        let field =
+            BlueprintPaint::inline_value_field(node).expect("数学表达式节点应支持内联公式字段");
+        assert_eq!(field.field, Field::MathExpression);
+
+        let pill = BlueprintPaint::value_rect(node, node.position, Vec2::ZERO, 1.0)
+            .expect("数学表达式节点应绘制底部公式预览条");
+        let last_pin_y = (0..node.pin_count())
+            .filter_map(|index| {
+                BlueprintPaint::pin_screen_position(node, node.position, index, Vec2::ZERO, 1.0)
+            })
+            .map(|point| point.y)
+            .fold(0.0_f32, f32::max);
+        assert!(
+            pill.min.y >= last_pin_y + 10.0,
+            "公式预览条不得遮挡任何引脚"
+        );
+        assert!(pill.max.y <= node.position.y + node.size.y - 4.0);
+    }
+}

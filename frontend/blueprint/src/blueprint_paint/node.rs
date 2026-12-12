@@ -1,0 +1,356 @@
+//! 整节点与单个引脚重绘使用同一套可见性和布局。调用方提供当前连接状态。
+use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate};
+use eui::{Renderer, Shadow, StrokeStyle};
+use math::{Color32, Rect, Vec2};
+
+use super::{BlueprintPaint, HEADER_HEIGHT, default_header_icon, draw_zoomed_text, template_color};
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NodeHeader<'a> {
+    pub icon: Option<&'a eui::IconRef>,
+    pub title: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Card {
+    Standard,
+    Compact,
+    Get,
+    Method,
+}
+
+/// 只借用本帧节点。Get 的裁剪仍取作者矩形，名称只改变胶囊左边缘。
+pub(super) struct VisibleNode<'a> {
+    pub node: &'a BlueprintNode,
+    pub position: Vec2,
+    pub origin: Vec2,
+    pub scale: f32,
+    pub rect: Rect,
+    pub card: Card,
+}
+
+impl<'a> VisibleNode<'a> {
+    pub(super) fn new(
+        viewport: Rect,
+        node: &'a BlueprintNode,
+        position: Vec2,
+        (origin, scale): (Vec2, f32),
+    ) -> Option<Self> {
+        let compact = BlueprintPaint::compact_size(node);
+        let min = origin + position * scale;
+        let size = compact.unwrap_or(node.size) * scale;
+        let rect = Rect::from_min_max(min, min + size);
+        // 裁剪留出阴影和突出端口的空间，动态与保留绘制共用。
+        let margin = 24. * scale + 1.;
+        if rect.max.x + margin < viewport.min.x
+            || rect.max.y + margin < viewport.min.y
+            || rect.min.x - margin > viewport.max.x
+            || rect.min.y - margin > viewport.max.y
+        {
+            return None;
+        }
+        let card = if compact.is_some() {
+            Card::Compact
+        } else if BlueprintPaint::is_get(node) {
+            Card::Get
+        } else if BlueprintPaint::is_method_boundary(node.template) {
+            Card::Method
+        } else {
+            Card::Standard
+        };
+        Some(Self {
+            node,
+            position,
+            origin,
+            scale,
+            rect,
+            card,
+        })
+    }
+}
+
+impl BlueprintPaint {
+    pub fn draw_node(
+        renderer: &mut Renderer<'_>,
+        editor: &BlueprintEditor,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+    ) {
+        Self::draw_node_with_header(
+            renderer,
+            editor,
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            NodeHeader::default(),
+        );
+    }
+
+    pub(crate) fn draw_node_with_header(
+        renderer: &mut Renderer<'_>,
+        editor: &BlueprintEditor,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        header: NodeHeader<'_>,
+    ) {
+        Self::draw_node_with_connectivity(
+            renderer,
+            |pin| {
+                editor.connections.iter().any(|edge| {
+                    (edge.from_node == node.id && edge.from_pin == pin)
+                        || (edge.to_node == node.id && edge.to_pin == pin)
+                })
+            },
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            header,
+            None,
+        );
+    }
+
+    pub fn draw_node_with_pin_state(
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+    ) {
+        Self::draw_node_with_pin_state_and_header(
+            renderer,
+            connected,
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            NodeHeader::default(),
+        );
+    }
+
+    pub(crate) fn draw_node_with_pin_state_and_header(
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        header: NodeHeader<'_>,
+    ) {
+        Self::draw_node_with_pin_state_and_header_skipping(
+            renderer, connected, viewport, node, selected, position, transform, header, None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_node_with_pin_state_and_header_skipping(
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        header: NodeHeader<'_>,
+        skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
+    ) {
+        Self::draw_node_with_connectivity(
+            renderer,
+            |pin| connected.contains(&(node.id, pin)),
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            header,
+            skip_pins,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_node_with_connectivity(
+        renderer: &mut Renderer<'_>,
+        is_connected: impl Fn(usize) -> bool,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        heading: NodeHeader<'_>,
+        skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
+    ) {
+        let Some(view) = VisibleNode::new(viewport, node, position, transform) else {
+            return;
+        };
+        let VisibleNode {
+            rect, scale, card, ..
+        } = view;
+        match card {
+            Card::Compact => {
+                Self::draw_compact(renderer, node, rect, heading.title, selected, scale)
+            }
+            Card::Get => Self::draw_get(renderer, node, rect.min, heading.title, selected, scale),
+            Card::Method => Self::draw_method_card(renderer, node, rect, selected, scale),
+            Card::Standard => {
+                Self::draw_standard_card(renderer, &view, selected, heading, &is_connected)
+            }
+        }
+        view.draw_pins(renderer, is_connected, skip_pins);
+
+        // 普通卡片的禁用提示位于引脚上方。
+        if card == Card::Standard && !node.enabled {
+            draw_zoomed_text(
+                renderer,
+                Vec2::new(rect.max.x - 58.0 * scale, rect.min.y + 10.0 * scale),
+                "禁用",
+                Color32::from_rgb(172, 176, 184),
+                11.0,
+                scale,
+                Some(48.0 * scale),
+            );
+        }
+    }
+
+    fn draw_standard_card(
+        renderer: &mut Renderer<'_>,
+        view: &VisibleNode<'_>,
+        selected: bool,
+        heading: NodeHeader<'_>,
+        is_connected: &impl Fn(usize) -> bool,
+    ) {
+        let VisibleNode {
+            node,
+            position,
+            origin,
+            scale,
+            rect,
+            ..
+        } = *view;
+        let stroke_color = if selected {
+            Color32::from_rgb(81, 202, 237)
+        } else if !node.enabled {
+            Color32::from_rgb(78, 82, 90)
+        } else {
+            Color32::from_rgb(58, 64, 74)
+        };
+        let border_width = (if selected { 2.0 } else { 1.2 }) * scale;
+        renderer.draw_rounded_rect_with_shadow(
+            rect,
+            7.0 * scale,
+            Some(if node.enabled {
+                Color32::from_rgb(25, 28, 34)
+            } else {
+                Color32::from_rgb(30, 30, 31)
+            }),
+            Some(StrokeStyle::new(stroke_color, border_width)),
+            Some(Shadow {
+                offset: Vec2::new(0.0, 3.0) * scale,
+                spread: 0.0,
+                blur: 6.0 * scale,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+            }),
+        );
+
+        let header = Rect::from_min_max(
+            rect.min,
+            Vec2::new(rect.max.x, rect.min.y + HEADER_HEIGHT * scale),
+        );
+        Self::draw_header_fill(
+            renderer,
+            header,
+            7.0 * scale,
+            border_width,
+            template_color(node.template, node.enabled),
+        );
+
+        let icon_slot = if let Some(icon) = heading
+            .icon
+            .cloned()
+            .or_else(|| default_header_icon(node.template))
+        {
+            let min = rect.min + Vec2::new(11.0, 7.0) * scale;
+            renderer.draw_icon(
+                &icon,
+                Rect::from_min_max(min, min + Vec2::new(16.0, 16.0) * scale),
+                if node.enabled {
+                    Color32::white()
+                } else {
+                    Color32::from_rgb(156, 160, 168)
+                },
+            );
+            22.0 * scale
+        } else {
+            0.0
+        };
+        draw_zoomed_text(
+            renderer,
+            Vec2::new(
+                rect.min.x + 13.0 * scale + icon_slot,
+                rect.min.y + 6.0 * scale,
+            ),
+            heading.title.unwrap_or(&node.title),
+            if node.enabled {
+                Color32::from_rgb(242, 246, 252)
+            } else {
+                Color32::from_rgb(156, 160, 168)
+            },
+            14.5,
+            scale,
+            Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
+        );
+
+        if node.template == NodeTemplate::PrintString
+            && !Self::PRINT_ADVANCED.clone().any(is_connected)
+        {
+            Self::draw_print_toggle(renderer, rect, scale, node);
+        }
+        Self::draw_value_label(
+            renderer,
+            node,
+            position,
+            origin,
+            scale,
+            &node.property.display_value(),
+        );
+
+        Self::draw_flow_add_pin_button(renderer, node, position, origin, scale);
+    }
+
+    pub(super) fn draw_header_fill(
+        renderer: &mut Renderer,
+        header: Rect,
+        radius: f32,
+        border_width: f32,
+        color: Color32,
+    ) {
+        // EUI 描边以轮廓为中心，填充边缘贴合描边的内沿。
+        let inset = border_width * 0.5;
+        let inner = Rect::from_min_max(
+            header.min + Vec2::splat(inset),
+            header.max - Vec2::new(inset, 0.0),
+        );
+        if inner.width() > 0.0 && inner.height() > 0.0 {
+            let radius = (radius - inset).max(0.0);
+            renderer.draw_rounded_rect(inner, radius, Some(color), None);
+            // 用同宽的色块展平底角，避免缓存网格携带额外的局部裁剪。
+            if inner.height() >= 2.0 * radius {
+                let bottom =
+                    Rect::from_min_max(Vec2::new(inner.min.x, inner.max.y - radius), inner.max);
+                renderer.draw_rect(bottom, Some(color), None);
+            }
+        }
+    }
+}

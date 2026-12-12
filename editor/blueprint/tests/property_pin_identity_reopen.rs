@@ -2,6 +2,8 @@
 //! Fresh Provider means same-process reconstruction, never a fresh OS process.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 use cell_project::*;
@@ -42,7 +44,7 @@ impl ProjectCreationTemplate for FormatTemplate {
                 "Pin identity template supports exactly one asset",
             ));
         }
-        let adapter = BlueprintProjectAdapter::new();
+        let adapter = format_environment::prepared_adapter();
         let mut document = decode_program(&adapter.create_document(asset)?)?;
         let graph = document.main_graph;
         let node = NodeData::new(

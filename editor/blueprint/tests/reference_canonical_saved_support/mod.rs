@@ -709,8 +709,14 @@ async fn two_coverage_checkpoints() {
     let auto = session.current_catalog().unwrap().assets[&a]
         .current_revision
         .unwrap();
-    assert_ne!(manual, auto);
-    let auto_record = capture_anchor(&session, &audit, a, auto, &expected).await;
+    // UndoSave changed the logical selection only. The physical revision still
+    // owns this exact image and author revision, so Preserve must reuse it.
+    assert_eq!(auto, manual);
+    assert_eq!(author(&session, a).await.saved_revision, Some(manual));
+    assert_eq!(
+        capture_anchor(&session, &audit, a, auto, &expected).await,
+        manual_record
+    );
     let physical_head = audit.head().await;
     let physical_publication = physical_head["root_view"]["published_commit"].clone();
     let preserve_cp = audit.checkpoint(&physical_head).await;
@@ -806,10 +812,6 @@ async fn two_coverage_checkpoints() {
     assert_eq!(
         audit.head().await["root_view"]["published_commit"],
         physical_publication
-    );
-    assert_eq!(
-        capture_anchor(&session, &audit, a, auto, &expected).await,
-        auto_record
     );
     assert_eq!(
         capture_anchor(&session, &audit, a, manual, &expected).await,

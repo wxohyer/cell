@@ -3,11 +3,13 @@ use super::*;
 use crate::pin_effects::DissolveConfig;
 
 const MAX_GHOSTS: usize = 8;
+const MAX_WIRES: usize = 32;
 const MAX_PARTICLES: usize = 3200;
 
 #[derive(Default)]
 pub(super) struct Dissolves {
     ghosts: Vec<Ghost>,
+    wires: Vec<RetractingWire>,
     looping: bool,
 }
 
@@ -63,9 +65,79 @@ impl State {
                 break;
             }
         }
+        // 删除节点时，同步让与存活节点相连的连线从被删节点一端执行 0.5s 收回淡出动画。
+        let mut removed_wires = Vec::new();
+        if !removed.is_empty()
+            && let Some(g) = self.viewport.geometry.as_ref()
+        {
+            let scope = self.org.group_scope;
+            for edge in &old.connections {
+                let from_removed = !live.contains(&edge.from_node);
+                let to_removed = !live.contains(&edge.to_node);
+                if from_removed == to_removed {
+                    continue;
+                }
+                let (Some(from), Some(to)) = (old.node(edge.from_node), old.node(edge.to_node))
+                else {
+                    continue;
+                };
+                let (Some(start), Some(end)) = (
+                    BlueprintPaint::pin_screen_position(
+                        from,
+                        from.position,
+                        edge.from_pin,
+                        g.origin,
+                        g.scale,
+                    ),
+                    BlueprintPaint::pin_screen_position(
+                        to,
+                        to.position,
+                        edge.to_pin,
+                        g.origin,
+                        g.scale,
+                    ),
+                ) else {
+                    continue;
+                };
+                let Some((start, end)) = crate::organization_view::wire_endpoints(
+                    old, scope, edge, start, end, g.origin, g.scale,
+                ) else {
+                    continue;
+                };
+                let route = crate::organization_view::route_for_edge(old, edge)
+                    .filter(|_| crate::organization_view::edge_inside_scope(old, scope, edge));
+                let paths =
+                    crate::organization_view::wire_paths(start, end, route, g.origin, g.scale);
+                if paths.is_empty() {
+                    continue;
+                }
+                let data_type = from
+                    .pin(edge.from_pin)
+                    .map(|p| p.data_type)
+                    .unwrap_or(blueprint_editor::PinType::Any);
+                removed_wires.push(RetractingWire {
+                    context,
+                    paths,
+                    data_type,
+                    origin: g.origin,
+                    scale: g.scale,
+                    bounds: g.bounds,
+                    retract_from_start: from_removed,
+                    elapsed: 0.,
+                });
+                if removed_wires.len() == MAX_WIRES {
+                    break;
+                }
+            }
+        }
         let fx = &mut self.pin_effects.dissolve;
         fx.ghosts.truncate(MAX_GHOSTS - removed.len());
         fx.ghosts.extend(removed.into_iter().rev());
+        if !removed_wires.is_empty() {
+            fx.wires
+                .truncate(MAX_WIRES.saturating_sub(removed_wires.len()));
+            fx.wires.extend(removed_wires);
+        }
     }
 }
 
@@ -88,6 +160,7 @@ impl BlueprintViews {
         s.pin_effects.dissolve = Dissolves {
             looping: fx.is_some(),
             ghosts: fx.into_iter().collect(),
+            wires: Vec::new(),
         };
         s.pin_effects.epoch = s.pin_effects.epoch.wrapping_add(1);
     }
@@ -101,7 +174,7 @@ impl Dissolves {
             .map(|g| g.node.id)
     }
     pub(super) fn active(&self) -> bool {
-        !self.ghosts.is_empty()
+        !self.ghosts.is_empty() || !self.wires.is_empty()
     }
     pub(super) fn advance(&mut self, delta: f32, theme: eui::MotionTheme, duration: f32) -> bool {
         if !self.active() {
@@ -111,14 +184,21 @@ impl Dissolves {
             *self = Self::default();
             return true;
         }
+        let step = if delta.is_finite() {
+            delta.clamp(0., 0.1)
+        } else {
+            0.
+        };
         self.ghosts.retain_mut(|g| {
-            if delta.is_finite() {
-                g.elapsed += delta.clamp(0., 0.1);
-            }
+            g.elapsed += step;
             if self.looping && g.elapsed > duration + 0.35 {
                 g.elapsed = -0.42
             }
             self.looping || g.elapsed < duration
+        });
+        self.wires.retain_mut(|w| {
+            w.elapsed += step;
+            w.elapsed < RetractingWire::DURATION
         });
         true
     }
@@ -132,6 +212,20 @@ impl Dissolves {
         c: DissolveConfig,
     ) {
         if !self.active() {
+            return;
+        }
+        for wire in &self.wires {
+            if (wire.origin - origin).length_squared() >= 1.0
+                || (wire.scale - scale).abs() >= 0.001
+            {
+                continue;
+            }
+            let opacity = wire.opacity();
+            for path in wire.retracted_paths() {
+                BlueprintPaint::draw_wire_polyline(r, &path, wire.data_type, opacity);
+            }
+        }
+        if self.ghosts.is_empty() {
             return;
         }
         let count = (c.particles as usize).min(MAX_PARTICLES / self.ghosts.len());

@@ -944,7 +944,7 @@ fn camera_inside_absorbing_volume_and_instance_refit_and_zero_ms_resolve() {
 
 #[test]
 fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
-    use render::pathtrace::GpuDenoiseMode;
+    use render::pathtrace::{GpuDenoiseMode, tracer::TraceDisplayProfile};
 
     pollster::block_on(async {
         let domain = gpu_domain().await;
@@ -1035,7 +1035,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         pump_job_to_completion(&domain, &mut job);
         assert_eq!(job.completed_spp(), 2);
 
-        let read_filtered = |job: &RenderJob, mode, sharpness, w: u32| {
+        let read_profile = |job: &RenderJob, mode, sharpness, w: u32, profile| {
             let scope = domain
                 .device()
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1077,7 +1077,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                         size: (w, h),
                     },
                     0.0,
-                    RecipeDisplayProfile::NarkowiczFit,
+                    profile,
                     TraceResolveFilters {
                         denoise: mode,
                         sharpness,
@@ -1139,6 +1139,15 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             out
         };
 
+        let read_filtered = |job: &RenderJob, mode, sharpness, w| {
+            read_profile(
+                job,
+                mode,
+                sharpness,
+                w,
+                TraceDisplayProfile::Recipe(RecipeDisplayProfile::NarkowiczFit),
+            )
+        };
         let resolve_and_read = |job: &RenderJob, mode| read_filtered(job, mode, 0., w);
         let raw_a = resolve_and_read(&job, GpuDenoiseMode::Off);
         let light = resolve_and_read(&job, GpuDenoiseMode::Light);
@@ -1264,6 +1273,60 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             peak > 50. && preserved > peak * 0.88,
             "metal reflection contrast {preserved}, raw {peak}"
         );
+
+        // A 2:1 diagonal between opaque unlit surfaces has fractional color
+        // coverage but alpha = 1. The albedo matches the radiance, so the
+        // denoiser sees constant irradiance on both sides of the transition.
+        let mut edge = scene.clone();
+        edge.instances[1].world = identity_matrix();
+        edge.meshes[1].geometry = DecodedPrimitive {
+            positions: vec![[-1., -0.5, 1.2], [1., 0.5, 1.2], [-1., 1., 1.2]],
+            indices: vec![0, 1, 2],
+            normals: None,
+            tangents: None,
+            texcoords: vec![],
+            colors: None,
+            joints: None,
+            weights: None,
+        };
+        for (mat, gray) in edge.materials.iter_mut().zip([0.05, 0.95]) {
+            *mat = TraceMaterial {
+                unlit: true,
+                base_color: [gray, gray, gray, 1.],
+                ..Default::default()
+            };
+        }
+        let prepared = Arc::new(prepare(&edge).unwrap());
+        let mut diagonal = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        diagonal.settings.sampling = RecipeSampling::Sobol4;
+        pump_job_to_completion(&domain, &mut diagonal);
+        let filmic = |mode, strength| {
+            read_profile(&diagonal, mode, strength, w, TraceDisplayProfile::Filmic)
+        };
+        let reference = filmic(GpuDenoiseMode::Off, 0.);
+        let preview = filmic(GpuDenoiseMode::Standard, 0.4);
+        let mut mixed = 0;
+        for (i, px) in diagonal.image.as_ref().unwrap().pixels.iter().enumerate() {
+            if (12..52).contains(&(i % w as usize)) && (0.06..0.94).contains(&px[0]) {
+                mixed += 1;
+                assert_eq!(preview[i][3], 255);
+                assert!(
+                    preview[i][1].abs_diff(reference[i][1]) <= 1,
+                    "sharpened subpixel transition at {i}: {:?} vs {:?}",
+                    preview[i],
+                    reference[i]
+                );
+            }
+        }
+        assert!(mixed >= 32, "only {mixed} mixed pixels on diagonal");
 
         // A thin bar outside the camera frustum casts a four-pixel stripe on
         // the uniform receiver. Normals and albedo cannot identify this edge.

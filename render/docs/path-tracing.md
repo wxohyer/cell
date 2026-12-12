@@ -21,7 +21,7 @@ render = { path = "../render", features = ["pathtrace"] }
 - **渐进累积与零延迟 Resolve（`tracer.rs` + `shaders/resolve.wgsl`）**：`output_target` 使用 `texture_storage_2d_array<r32float, read_write>`（4 层诊断 / 10 层 Beauty+Coverage+OIDN Guides / 13 层 +ShadowCatcher）；曝光 EV 与显示色调映射曲线（`RecipeDisplayProfile`）仅在全屏 `resolve.wgsl` 片段着色器中实时执行，无需重启采样。
 - **GPU 实时降噪（`shaders/denoise_atrous.wgsl`）** 在独立缓冲区进行 À-trous 滤波。首轮抑制局部噪声，后续大步长滤波根据采样数与步长收紧相对亮度差阈值，避免抹平同一材质表面的窄接触阴影。标准档从第 5 个样本开始逐步保护连续窄高光，到 16 SPP 达到完整强度。首轮检查水平、垂直与两条对角线上的相对像素对，仅当某一方向两侧亮度均接近中心时才加强对比保护。末轮在反照率还原前取中心和相邻四点的滤波范围，用中心反照率还原范围后将原始信号限制在其中，再混合 8% 的受限细节。背景、未采样像素不参与范围估计。原始光追累积保持不变。
 - **模型预览输出曲线（`shaders/resolve.wgsl`）** 默认采用 `TraceDisplayProfile::Filmic`。在曝光之后、细节锐化之前，着色器对线性 RGB 做输入矩阵变换、按 0.6 校准曝光、应用 Stephen Hill 的 ACES 拟合曲线，再经输出矩阵转回显示色域。锐化时中心与邻域使用相同曲线。诊断视图跳过色调映射。此选项仅用于 GPU 预览，不扩展序列化的 `RecipeDisplayProfile`。
-- **显示锐化（`shaders/resolve.wgsl`）** 由调用方通过 `TraceResolveFilters` 显式启用，仅在 GPU 降噪输出与显示目标同尺寸时生效。色调映射后按中心和上下左右四点的亮度调整 RGB 增益，限制在局部亮度范围内。合成背景时跳过含部分覆盖或透明像素的邻域。该步骤不改变 HDR 累积、降噪缓存或透明度。
+- **显示锐化（`shaders/resolve.wgsl`）** 由调用方通过 `TraceResolveFilters` 显式启用，仅在 GPU 降噪输出与显示目标同尺寸时生效。色调映射后按中心和上下左右四点的感知亮度调整 RGB 增益，限制在局部亮度范围内。邻域亮度跨度从 0.025 到 0.10 时逐渐增强锐化，从 0.10 到 0.22 时平滑减弱，更高反差时保留采样得到的过渡色，避免将不透明表面之间的斜边重新锐化成台阶。合成背景时跳过含部分覆盖或透明像素的邻域。该步骤不改变 HDR 累积、降噪缓存或透明度。
 - **任务与宿主生命周期（`job.rs` + `pipelines.rs`）**：`RenderJob` 管理有界分块采样、首轮与终轮回读、静态配方 profile 校验及取消排空；`PathTracer::prepare_pipeline` 复用设备级异步管线缓存（Native 后台线程 / Web 异步编译）。
 
 ## 几何与贴图准入

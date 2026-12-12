@@ -150,8 +150,11 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
         high = max(high, y);
         sum += y;
     }
-    // Reject flat-field grain and keep edges within their existing extrema.
-    let weight = resolve_params.exposure.y * smoothstep(0.025, 0.10, high - low);
+    // At an opaque material boundary alpha is still one. Preserve the
+    // subpixel color mix there instead of sharpening it into a staircase.
+    let span = high - low;
+    let detail = smoothstep(0.025, 0.10, span) * (1.0 - smoothstep(0.10, 0.22, span));
+    let weight = resolve_params.exposure.y * detail;
     let delta = clamp((center - 0.25 * sum) * weight, max(low - center, -0.055), min(high - center, 0.055));
     let gain = 1.0 + delta / max(center, 0.04);
     let peak = max(rgb.r, max(rgb.g, rgb.b));

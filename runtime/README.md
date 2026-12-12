@@ -574,8 +574,4 @@ SDK 终态失败退役尚未执行的 setter，即使最终 completion FIFO 满�
 Target 退役给原 SDK Task 结构化失败。原公共节点仅在旧 Host 完成边界转换为文本；内部
 公共回执、Number FIFO 和 LibraryTask 完成保留错误分类，不解析 Display 还原权限或预算。
 
-M6C3d Animator外部Task使用原allocation/ticket签发的私有owned identity capture。完整plan
-在预算预留后复制，原program Arc/BindingId/source/object/作用域冻结；opaque permit无构造器、
-Clone或serde。每次safe point重验原VM悬挂后构造短借用对象context，仅Scene可用；并等待
-同Owner其它同步段释放。seek预留checked caller/global epoch，callback后失败也失效。
-完成、取消、调试退休及 Owner/Run 关闭均沿原 Task 生命周期清理捕获身份和信用。
+Animator 绑定对象只在同步 Query 或 Write 函数调用期间借用。Task 不接受绑定对象上下文。

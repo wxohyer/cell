@@ -113,23 +113,13 @@ struct State {
     exchange: NumberExchange,
 }
 
-// Factory methods select an operation, never a capability string. The legacy
-// Animator methods remain callable for source compatibility but no owned Task
-// contract admits either operation.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum NumberOperation {
-    PublicRead,
-    PublicWrite,
-    AnimatorRead,
-    AnimatorSeek,
-}
-
 // One invocation has at most one exchange. Only consuming a dispatched,
 // acknowledged request can reach Complete.
 #[derive(Clone, Copy)]
 enum NumberExchange {
     NotRequired,
-    Required(NumberOperation),
+    ReadRequired,
+    WriteRequired,
     ReadQueued,
     ReadDispatched,
     ReadAcknowledged(f64),
@@ -254,36 +244,10 @@ impl OwnedTaskContext {
         });
         Ok(())
     }
-    /// Legacy Animator Task operation. This profile is no longer admitted.
-    pub fn animator_read(self) -> BlueprintTask<f64> {
-        BlueprintTask {
-            context: self,
-            fold: Box::new(PublicNumberReadWork {
-                value: None,
-                operation: NumberOperation::AnimatorRead,
-            }),
-            progress: None,
-        }
-    }
-    /// Legacy Animator Task operation. This profile is no longer admitted.
-    pub fn animator_seek(self, value: f64) -> BlueprintTask<()> {
-        BlueprintTask {
-            context: self,
-            fold: Box::new(PublicNumberWriteWork {
-                value,
-                operation: NumberOperation::AnimatorSeek,
-                completed: false,
-            }),
-            progress: None,
-        }
-    }
     pub fn public_number_read(self) -> BlueprintTask<f64> {
         BlueprintTask {
             context: self,
-            fold: Box::new(PublicNumberReadWork {
-                value: None,
-                operation: NumberOperation::PublicRead,
-            }),
+            fold: Box::new(PublicNumberReadWork { value: None }),
             progress: None,
         }
     }
@@ -294,7 +258,6 @@ impl OwnedTaskContext {
             context: self,
             fold: Box::new(PublicNumberWriteWork {
                 value,
-                operation: NumberOperation::PublicWrite,
                 completed: false,
             }),
             progress: None,
@@ -366,7 +329,6 @@ where
 }
 struct PublicNumberWriteWork {
     value: f64,
-    operation: NumberOperation,
     completed: bool,
 }
 impl Work<()> for PublicNumberWriteWork {
@@ -384,9 +346,7 @@ impl Work<()> for PublicNumberWriteWork {
             self.completed = true;
             return Ok(());
         }
-        if !matches!(s.exchange, NumberExchange::Required(op) if op == self.operation)
-            || !self.value.is_finite()
-        {
+        if !matches!(s.exchange, NumberExchange::WriteRequired) || !self.value.is_finite() {
             drop(s);
             return c.fail(NodeError::invalid_contract(
                 "public write requires one finite Number request and declared capability",
@@ -409,7 +369,6 @@ impl Work<()> for PublicNumberWriteWork {
 }
 struct PublicNumberReadWork {
     value: Option<f64>,
-    operation: NumberOperation,
 }
 impl Work<f64> for PublicNumberReadWork {
     fn completed(&self) -> u64 {
@@ -426,7 +385,7 @@ impl Work<f64> for PublicNumberReadWork {
             self.value = Some(value);
             return Ok(());
         }
-        if !matches!(s.exchange, NumberExchange::Required(op) if op == self.operation) {
+        if !matches!(s.exchange, NumberExchange::ReadRequired) {
             drop(s);
             return c.fail(NodeError::invalid_contract(
                 "public read requires original once-only capability",

@@ -272,18 +272,7 @@ impl CallableSpec {
             budget.text(text, &path)?;
         }
         if let Some(HostContextSpec::BoundObject { object_kind }) = self.host_context {
-            let animator_task = object_kind == HostContextObjectKind::Animator
-                && self.call_kind == CallableKind::Task
-                && self.effect == CallableEffect::Write
-                && self.parameters.is_empty()
-                && self.errors.is_empty()
-                && ((self.capabilities == ["animator.get_phase"]
-                    && self.inputs.is_empty()
-                    && self.outputs.len() == 1)
-                    || (self.capabilities == ["animator.seek"]
-                        && self.inputs.len() == 1
-                        && self.outputs.is_empty()));
-            if (!animator_task && self.call_kind != CallableKind::Function)
+            if self.call_kind != CallableKind::Function
                 || !matches!(self.effect, CallableEffect::Query | CallableEffect::Write)
                 || self.state_model != CallableStateModel::Invocation
                 || self

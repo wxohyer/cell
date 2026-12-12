@@ -311,8 +311,7 @@ Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收
 
 [公开 Number 外部 Task](docs-public-number-host-task.md) 和 [Animator 外部 Task](docs-animator-host-task.md)
 记录旧版外部协议。当前 `GuestLibrary::new_host_task` 仅接纳进度协议。上述公开 Number 读写
-由内置 `NativeLibrary` 提供。SDK 保留 `animator_read` 和 `animator_seek` 的 Rust 接口，
-但拒绝注册旧版 Animator Task；同步 Animator Query/Effect 仍沿用原合同。
+由内置 `NativeLibrary` 提供。Animator 绑定对象仅支持同步 Query 和 Write 函数。
 
 ## 有界同步 Number 源语言
 

@@ -257,7 +257,7 @@ impl DocumentStaging {
             .await
             .map_err(|error| web_store_error(operation, error.into()))?;
         let attempt: ProjectCommandId = SystemIdGenerator.generate();
-        let database = format!("cell-document-v2-project-{project}-{attempt}");
+        let database = format!("cell-document-project-{project}-{attempt}");
         let storage = WebHybridStorage::open(&database)
             .await
             .map_err(|error| web_store_error(operation, error.into()))?;

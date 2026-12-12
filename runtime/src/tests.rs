@@ -3292,7 +3292,13 @@ fn debug_variable_snapshots_are_readonly_bounded_and_stale_after_epoch_or_owner_
             .value,
         Some(Value::Int(7))
     );
+    let epoch = session.query_epoch;
+    let (live, _, _) = session.debug_instance_variables(a, 0, 16, 65536).unwrap();
+    assert_eq!(live[0].value, Some(Value::Int(7)));
+    assert_eq!(session.query_epoch, epoch);
+    assert!(session.debug_instance_variables(a, 0, 0, 65536).is_err());
     session.close_owner(a.owner, &mut host).unwrap();
+    assert!(session.debug_instance_variables(a, 0, 16, 65536).is_err());
     assert!(session.debug_variables(&fresh, 0, 16, 65536).is_err());
 }
 

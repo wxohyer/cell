@@ -59,17 +59,25 @@ pub struct TreeGridRow {
     id: TreeGridRowId,
     parent: Option<TreeGridRowId>,
     cells: Vec<String>,
+    emphasized: bool,
     expanded: bool,
     has_children: bool,
 }
 
 impl TreeGridRow {
+    /// Emphasize a row independently of keyboard focus and selection.
+    pub fn with_emphasis(mut self, emphasized: bool) -> Self {
+        self.emphasized = emphasized;
+        self
+    }
+
     /// 创建默认折叠的根行，使用宿主提供的 ID；缺少的单元格显示为空。
     pub fn new(id: TreeGridRowId, cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             id,
             parent: None,
             cells: cells.into_iter().map(Into::into).collect(),
+            emphasized: false,
             expanded: false,
             has_children: false,
         }

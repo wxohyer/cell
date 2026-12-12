@@ -173,13 +173,17 @@ impl ValueGrid {
                     let path = bounded_text(&row.name, 96, 1).0;
                     self.detail = Some(format!("{path}  ·  {ty}  ·  {value}  ·  {state}"));
                 }
+                let changed = state == "已改变";
                 let display = if value.is_empty() || state == "未求值" {
                     state
                 } else {
                     value
                 };
-                self.rows
-                    .push(TreeGridRow::new(id, [name, ty, display]).with_parent(parent));
+                self.rows.push(
+                    TreeGridRow::new(id, [name, ty, display])
+                        .with_parent(parent)
+                        .with_emphasis(changed),
+                );
             }
         }
     }

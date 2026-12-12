@@ -58,7 +58,7 @@ fn blueprint_member_panels_use_the_production_workbench() {
                     display_name: "QA".into(),
                     tags: Default::default(),
                     message: "Blueprint panels".into(),
-                    bytes: template.create_document(0, asset).unwrap(),
+                    bytes: variable_trial(&template.create_document(0, asset).unwrap()),
                 }],
             },
         ),
@@ -87,6 +87,71 @@ fn blueprint_member_panels_use_the_production_workbench() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+// Keep a real instance alive after the Ready invocation returns.
+fn variable_trial(bytes: &[u8]) -> Vec<u8> {
+    use blueprint_editor::{
+        AuthorValue, ConnectionData, NodeData, NodeProperty, NodeTemplate, PinType,
+        VariableDeclaration, author_signature, decode_program, encode_program,
+    };
+    let mut doc = decode_program(bytes).unwrap();
+    let graph = doc.main_graph;
+    let definition = doc.attachment.inline_definition_mut().unwrap();
+    let variable = SystemIdGenerator.generate();
+    definition.variables.push(VariableDeclaration {
+        id: variable,
+        name: "Counter".into(),
+        data_type: PinType::Integer,
+        default: AuthorValue::Integer(0),
+    });
+    let setter = SystemIdGenerator.generate();
+    let source = SystemIdGenerator.generate();
+    let data = &mut definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    let mut number = NodeData::new(source, NodeTemplate::Integer);
+    number.property = NodeProperty::Integer(7);
+    data.push_node(number, [60., 240.]);
+    data.push_node(
+        NodeData::new(setter, NodeTemplate::SetVariable),
+        [330., 60.],
+    );
+    author_signature::configure_nodes(
+        definition,
+        &[(graph, setter, NodeProperty::Variable(Some(variable)))],
+        &blueprint::builtin_operation_specs(),
+    )
+    .unwrap();
+    let data = &mut definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    let set = data.nodes.iter().find(|n| n.id == setter).unwrap();
+    for (template, pin) in [
+        (NodeTemplate::BeginPlay, 0),
+        (
+            NodeTemplate::Integer,
+            set.dynamic_pins
+                .iter()
+                .position(|p| p.id == "value")
+                .unwrap(),
+        ),
+    ] {
+        let from = data.nodes.iter().find(|n| n.template == template).unwrap();
+        data.connections.push(ConnectionData {
+            from_node: from.id,
+            from_pin: from.pins[0],
+            to_node: setter,
+            to_pin: set.pins[pin],
+        });
+    }
+    encode_program(&doc).unwrap()
 }
 
 fn check_workbench() {
@@ -159,12 +224,29 @@ fn check_workbench() {
             && secondary(app, |side| side.active_key() == Some("debugger"))
     });
     click(&mut app, &mut input, "步过");
-    // The seed has only its Ready node. Stepping it retires the live pause.
+    let counter = |app: &CellEditor, value: &str| {
+        find_semantic(app, |node| {
+            node.semantics.role == SemanticsRole::TreeItem
+                && node.semantics.label.as_deref() == Some("Counter")
+                && node
+                    .semantics
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v.ends_with(value))
+        })
+        .is_some()
+    };
+    wait_for(&mut app, &mut input, "before Set", |app| {
+        counter(app, "当前值: 0") && control(app, "步过").is_some_and(|n| n.enabled)
+    });
+    click(&mut app, &mut input, "继续运行");
     wait_for(
         &mut app,
         &mut input,
-        "step completed the Ready node",
-        |app| control(app, "步过").is_some_and(|node| !node.enabled),
+        "Set completed and the instance still shows its changed value",
+        |app| {
+            control(app, "步过").is_some_and(|node| !node.enabled) && counter(app, "当前值: 0 → 7")
+        },
     );
 }
 

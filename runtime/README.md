@@ -225,6 +225,7 @@ Continue 才恢复普通调度。另一个任务占用同 Owner 同步段时不�
 
 `debug_frames`、`debug_frame` 和 `debug_variables` 只读选定暂停现场，按显式条数和字节
 预算返回真实参数、栈、临时值、lexical locals、实例变量；不为观察重新求值。
+已授权的调试器可在两次事件之间用 `debug_instance_variables` 读取仍有效的实例，受相同的行数和字节预算限制。它不返回帧或控制租约，也不代替历史快照。
 帧租约不得跨 Invocation；代际／query epoch／Owner 改变后旧租约拒绝。
 这些私有接口供已授权调试适配器使用，不能拼入公开 observe；适配器必须对受保护文本脱敏。
 

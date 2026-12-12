@@ -346,9 +346,12 @@ impl CellEditor {
                     .last()
                     .filter(|_| visible_diagnostic.is_none())
             {
+                let detail = diagnostic.message.strip_prefix("effect ").and_then(|text| {
+                    text.strip_suffix(" must execute through flow before its data output is read")
+                }).map(|source| format!("读取了尚未执行的节点输出。请检查执行线，读取变量可改用 Get。节点 {source}"));
                 let message = super::automation_runtime::bounded_start_diagnostic(&format!(
                     "运行诊断：{}",
-                    diagnostic.message
+                    detail.as_deref().unwrap_or(&diagnostic.message)
                 ));
                 self.application_run_ui.status = message.clone();
                 visible_diagnostic = Some(message);

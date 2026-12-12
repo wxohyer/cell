@@ -903,13 +903,32 @@ impl RunSession {
         max_bytes: usize,
     ) -> RuntimeResult<DebugVariablePage> {
         self.validate_debug_lease(lease)?;
+        let (values, next_offset, bytes) =
+            self.debug_instance_variables(lease.scope.instance, offset, limit, max_bytes)?;
+        Ok(DebugVariablePage {
+            lease: lease.clone(),
+            values,
+            next_offset,
+            bytes,
+        })
+    }
+
+    /// Read the current instance between invocations. This never reads retained fault data
+    /// or supplies a task lease for frame, watch or control operations.
+    pub fn debug_instance_variables(
+        &self,
+        instance: InstanceHandle,
+        offset: usize,
+        limit: usize,
+        max_bytes: usize,
+    ) -> RuntimeResult<(Vec<DebugVariableRow>, Option<usize>, usize)> {
         if limit == 0 || limit > 256 || max_bytes == 0 || max_bytes > 1024 * 1024 {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
                 "private debug variable query exceeds limits",
             ));
         }
-        let record = self.instance(lease.scope.instance)?;
+        let record = self.instance(instance)?;
         let mut bytes = 0usize;
         let mut values = Vec::new();
         for (id, value) in record.variables.iter().skip(offset).take(limit) {
@@ -926,12 +945,11 @@ impl RunSession {
             });
         }
         let next = offset.saturating_add(values.len());
-        Ok(DebugVariablePage {
-            lease: lease.clone(),
+        Ok((
             values,
-            next_offset: (next < record.variables.len()).then_some(next),
+            (next < record.variables.len()).then_some(next),
             bytes,
-        })
+        ))
     }
 }
 #[derive(Clone, Debug)]

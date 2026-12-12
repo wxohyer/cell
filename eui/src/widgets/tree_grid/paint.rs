@@ -246,7 +246,9 @@ impl TreeGrid {
         {
             self.paint_disclosure(renderer, rect, row.data.expanded);
         }
-        let color = if self.enabled {
+        let color = if self.enabled && row.data.emphasized && self.selected != Some(id) {
+            self.style.focus
+        } else if self.enabled {
             self.style.text
         } else {
             self.style.muted

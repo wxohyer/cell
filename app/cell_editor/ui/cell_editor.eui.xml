@@ -59,6 +59,7 @@
             </SubMenu>
             <SubMenu key="menu.run" label="运行">
               <MenuItem key="run.project" label="运行项目" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.debug-project" label="调试项目"/>
               <MenuItem key="run.preview-resource" label="预览当前资源" icon-ref="cell/actions/play"/>
               <MenuItem key="run.test-ui" label="测试当前界面" icon-ref="cell/actions/play"/>
               <MenuItem key="run.pause" label="暂停运行" icon-ref="cell/actions/pause"/>

@@ -1,6 +1,7 @@
 //! 全局命令上下文与执行、快捷导航、Web 项目弹窗、字体失败回退及导出文件轮询。
 
 use super::*;
+use blueprint_editor_frontend::debugger::DebuggerIntent;
 
 impl CellEditor {
     pub(super) fn handle_project_activity_action(&mut self, kind: UiActionKind) -> bool {
@@ -194,14 +195,18 @@ impl CellEditor {
         if matches!(
             command,
             CellEditorCommand::RunProject
+                | CellEditorCommand::DebugProject
                 | CellEditorCommand::PauseProject
                 | CellEditorCommand::ResumeProject
                 | CellEditorCommand::StopProject
         ) {
             let result = match command {
                 CellEditorCommand::RunProject => self.start_application_run(),
+                CellEditorCommand::DebugProject => {
+                    self.execute_titlebar_debugger_intent(DebuggerIntent::StartProject)
+                }
                 CellEditorCommand::PauseProject => self.pause_application_run(),
-                CellEditorCommand::ResumeProject => self.resume_application_run(),
+                CellEditorCommand::ResumeProject => self.continue_from_titlebar(),
                 CellEditorCommand::StopProject => {
                     self.stop_application_run();
                     Ok(())
@@ -511,13 +516,14 @@ impl CellEditor {
         if matches!(
             command,
             CellEditorCommand::RunProject
+                | CellEditorCommand::DebugProject
                 | CellEditorCommand::PauseProject
                 | CellEditorCommand::ResumeProject
                 | CellEditorCommand::StopProject
         ) {
             let shared = self.application_run_ui.shared.borrow();
             return match command {
-                CellEditorCommand::RunProject => {
+                CellEditorCommand::RunProject | CellEditorCommand::DebugProject => {
                     self.project_controller.current_project_id().is_some()
                         && !self.application_run_ui.running()
                         && !self.application_run_ui.tasks.is_pending()

@@ -1,0 +1,580 @@
+//! Production CellEditor workbench and graph debugger on a private native project.
+#![cfg(all(not(target_arch = "wasm32"), feature = "memory-first-authoring"))]
+
+use cell_editor::CellEditor;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_project::{
+    DesktopProjectStoreProvider, ProjectCreateRequest, ProjectCreationTemplate,
+    ProjectDocumentInitialState, ProjectLifecycleCommands, ProjectLocator, ProjectTemplateAsset,
+};
+use eui::{SemanticsAction, SemanticsActionRequest, SemanticsNode, SemanticsRole, Widget};
+use eui_components::{SideBarHost, Workbench};
+use eui_winit::EuiApplication;
+use input::UiInputCollector;
+use math::Vec2;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const SIZE: Vec2 = Vec2::new(1440., 1000.);
+const CHILD: &str = "CELL_MEMBER_PANELS_TEST_CHILD";
+const PROFILE: &str = "cell.qa.blueprint-member-panels.v1";
+
+#[test]
+fn blueprint_member_panels_use_the_production_workbench() {
+    if std::env::var_os(CHILD).is_some() {
+        check_workbench();
+        return;
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let project = temporary.path().join("Panels.cell");
+    let user_state = temporary.path().join("user-state");
+    let provider = DesktopProjectStoreProvider::with_user_state_root(&user_state);
+    cell_editor::session_api::configure_product_provider(&provider).unwrap();
+    let asset = SystemIdGenerator.generate();
+    let path = db::AssetPath::new("QA.bp").unwrap();
+    let template = blueprint_editor::BlueprintCreationTemplate::new(
+        PROFILE,
+        vec![ProjectTemplateAsset {
+            kind: db::AssetKind::Blueprint,
+            path: path.clone(),
+            display_name: "QA".into(),
+        }],
+    )
+    .unwrap();
+    let session = pollster::block_on(
+        ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+            ProjectCreateRequest {
+                name: "Panels".into(),
+                locator: Some(ProjectLocator::DesktopPath(project.clone())),
+            },
+            ProjectDocumentInitialState {
+                main: Some(asset),
+                assets: vec![db::AssetImport {
+                    id: asset,
+                    kind: db::AssetKind::Blueprint,
+                    path,
+                    display_name: "QA".into(),
+                    tags: Default::default(),
+                    message: "Blueprint panels".into(),
+                    bytes: template.create_document(0, asset).unwrap(),
+                }],
+            },
+        ),
+    )
+    .unwrap();
+    drop(session);
+    drop(provider);
+
+    // Editor startup reads its documented environment. Give only the child
+    // these values so the test process never mutates shared process state.
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "blueprint_member_panels_use_the_production_workbench",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("CELL_PROJECT_PATH", project)
+        .env("CELL_PROJECT_ACCESS", "writable")
+        .env("CELL_USER_DATA_PATH", user_state)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn check_workbench() {
+    let mut app = CellEditor::new();
+    app.set_host_waker(Arc::new(|| {}));
+    let mut input = UiInputCollector::default();
+    wait_for(&mut app, &mut input, "project browser asset", |app| {
+        asset(app).is_some()
+    });
+    let target = asset(&app).unwrap().id;
+    app.perform_accessibility_action_after_input(
+        SemanticsActionRequest {
+            target,
+            action: SemanticsAction::Activate,
+        },
+        0,
+    );
+    wait_for(
+        &mut app,
+        &mut input,
+        "Blueprint editor and right-hand views",
+        |app| {
+            secondary(app, |side| side.active_key() == Some("blueprint-variables"))
+                && control(app, "调试当前图").is_some_and(|node| node.enabled)
+        },
+    );
+    secondary(&app, |side| {
+        let key = "blueprint-variables";
+        assert_eq!(side.view_keys(key).unwrap(), [key, "blueprint-functions"]);
+        let variables = side.view_content_bounds(key, key).unwrap();
+        let functions = side
+            .view_content_bounds(key, "blueprint-functions")
+            .unwrap();
+        assert!(variables.height() > 0. && functions.height() > 0.);
+        assert!(variables.max.y <= functions.min.y);
+    });
+
+    check_variable_tree(&mut app, &mut input);
+    check_function_tree(&mut app, &mut input);
+
+    for (command, key) in [
+        ("view.blueprint-variables", "variable-declarations"),
+        ("view.blueprint-functions", "function-declarations"),
+    ] {
+        assert!(app.handle_native_menu_command(command));
+        wait_for(&mut app, &mut input, key, |app| {
+            secondary(app, |side| side.active_key() == Some(key))
+        });
+    }
+
+    click(&mut app, &mut input, "调试");
+    wait_for(&mut app, &mut input, "offline debugger", |app| {
+        secondary(app, |side| side.active_key() == Some("debugger"))
+            && label(app, "未运行").is_some()
+    });
+    for name in ["变量", "监视 (Watch)", "断点", "调用堆栈"] {
+        let header = find_semantic(&app, |node| {
+            node.semantics.role == SemanticsRole::Button
+                && node.semantics.label.as_deref() == Some(name)
+                && node.semantics.expanded.is_some()
+        })
+        .unwrap_or_else(|| panic!("missing debugger header {name}"));
+        assert_eq!(header.semantics.expanded, Some(true), "{name}");
+    }
+
+    click(&mut app, &mut input, "调试当前图");
+    wait_for(&mut app, &mut input, "real graph debug pause", |app| {
+        control(app, "步过").is_some_and(|node| node.enabled)
+            && secondary(app, |side| side.active_key() == Some("debugger"))
+    });
+    click(&mut app, &mut input, "步过");
+    // The seed has only its Ready node. Stepping it retires the live pause.
+    wait_for(
+        &mut app,
+        &mut input,
+        "step completed the Ready node",
+        |app| control(app, "步过").is_some_and(|node| !node.enabled),
+    );
+}
+
+fn frame(app: &mut CellEditor, input: &mut UiInputCollector) {
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(frame, SIZE);
+    app.observe_host_frame(Default::default());
+}
+
+fn wait_for(
+    app: &mut CellEditor,
+    input: &mut UiInputCollector,
+    description: &str,
+    predicate: impl Fn(&CellEditor) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        app.service_host_work();
+        frame(app, input);
+        if predicate(app) {
+            return;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "timed out waiting for {description}\n{}",
+                visible_labels(app)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn click(app: &mut CellEditor, input: &mut UiInputCollector, name: &str) {
+    let node = control(app, name)
+        .unwrap_or_else(|| panic!("missing control {name}\n{}", visible_labels(app)));
+    assert!(node.enabled, "disabled control {name}");
+    input.pointer_moved((node.bounds.min + node.bounds.max) * 0.5);
+    input.primary_pressed();
+    frame(app, input);
+    input.primary_released();
+    frame(app, input);
+}
+
+fn asset(app: &CellEditor) -> Option<SemanticsNode> {
+    find_semantic(app, |node| {
+        node.semantics.role == SemanticsRole::ListItem
+            && matches!(node.semantics.label.as_deref(), Some("QA" | "QA.bp"))
+    })
+}
+
+fn label(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
+    find_semantic(app, |node| node.semantics.label.as_deref() == Some(name))
+}
+
+fn control(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
+    find_semantic(app, |node| {
+        node.semantics.label.as_deref() == Some(name)
+            && matches!(
+                node.semantics.role,
+                SemanticsRole::Button | SemanticsRole::Tab
+            )
+    })
+}
+
+fn find_semantic(
+    app: &CellEditor,
+    predicate: impl Fn(&SemanticsNode) -> bool,
+) -> Option<SemanticsNode> {
+    fn visit(
+        node: SemanticsNode,
+        predicate: &impl Fn(&SemanticsNode) -> bool,
+    ) -> Option<SemanticsNode> {
+        if node.bounds.width() > 0. && node.bounds.height() > 0. && predicate(&node) {
+            return Some(node);
+        }
+        node.children
+            .into_iter()
+            .find_map(|child| visit(child, predicate))
+    }
+    visit(app.accessibility_tree()?, &predicate)
+}
+
+fn secondary<T>(app: &CellEditor, read: impl FnOnce(&SideBarHost) -> T) -> T {
+    fn find_workbench(widget: &dyn Widget) -> Option<eui::WidgetId> {
+        if widget.as_any().is::<Workbench>() {
+            return Some(widget.id());
+        }
+        let mut found = None;
+        widget.visit_all_children(&mut |child| {
+            if found.is_none() {
+                found = find_workbench(child);
+            }
+        });
+        found
+    }
+    let scene = app.runtime().scene();
+    let id = find_workbench(scene.root()).expect("production Workbench");
+    scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let sidebar = workbench
+                .secondary_side_bar()
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap();
+            read(sidebar)
+        })
+        .unwrap()
+}
+
+fn visible_labels(app: &CellEditor) -> String {
+    fn collect(node: &SemanticsNode, labels: &mut Vec<String>) {
+        if let Some(label) = &node.semantics.label {
+            labels.push(format!(
+                "{:?} {label} {:?} [{}]",
+                node.semantics.role, node.semantics.value, node.enabled
+            ));
+        }
+        for child in &node.children {
+            collect(child, labels);
+        }
+    }
+    fn status(widget: &dyn Widget, labels: &mut Vec<String>) {
+        if let Some(workbench) = widget.as_any().downcast_ref::<Workbench>() {
+            labels.push(format!("Workbench {}", workbench.chrome().status_left));
+        }
+        widget.visit_all_children(&mut |child| status(child, labels));
+    }
+    let mut labels = vec![];
+    status(app.runtime().scene().root(), &mut labels);
+    if let Some(root) = app.accessibility_tree() {
+        collect(&root, &mut labels);
+    }
+    labels.join(" | ")
+}
+
+fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
+    fn field(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
+        find_semantic(app, |node| {
+            node.semantics.label.as_deref() == Some(name)
+                && matches!(
+                    node.semantics.role,
+                    SemanticsRole::TextInput | SemanticsRole::ComboBox
+                )
+        })
+    }
+    fn set(app: &mut CellEditor, input: &mut UiInputCollector, name: &str, value: &str) {
+        wait_for(app, input, name, |app| {
+            field(app, name).is_some_and(|node| node.enabled && !node.semantics.read_only)
+        });
+        let target = field(app, name).unwrap().id;
+        // Select's accessibility value is its stable option key, not its label.
+        let key = if name == "类型" {
+            app.runtime()
+                .scene()
+                .with_widget(target, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Select>()
+                        .unwrap()
+                        .options()
+                        .iter()
+                        .find(|option| option.label() == value)
+                        .expect("available variable type")
+                        .value()
+                        .to_owned()
+                })
+                .unwrap()
+        } else {
+            value.to_owned()
+        };
+        app.perform_accessibility_action_after_input(
+            SemanticsActionRequest {
+                target,
+                action: SemanticsAction::SetValue(key),
+            },
+            0,
+        );
+        wait_for(app, input, name, |app| {
+            field(app, name).is_some_and(|node| node.semantics.value.as_deref() == Some(value))
+        });
+    }
+    fn row(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
+        find_semantic(app, |node| {
+            node.semantics.role == SemanticsRole::TreeItem
+                && node.semantics.label.as_deref() == Some(name)
+                && node
+                    .semantics
+                    .value
+                    .as_deref()
+                    .is_some_and(|value| value.contains("类型: Vector3"))
+        })
+    }
+    let ready = |app: &CellEditor| control(app, "新建变量").is_some_and(|node| node.enabled);
+    wait_for(app, input, "variable commands ready", ready);
+    click(app, input, "新建变量");
+    set(app, input, "名称", "Position");
+    set(app, input, "类型", "Vector3");
+    set(app, input, "默认值", "1, 2, 3");
+    click(app, input, "创建");
+    wait_for(app, input, "accepted Vector3 default", |app| {
+        ready(app)
+            && row(app, "Position").is_some_and(|node| {
+                node.semantics
+                    .value
+                    .unwrap_or_default()
+                    .contains("默认值: (1, 2, 3)")
+            })
+    });
+    let target = row(app, "Position").unwrap().id;
+    app.perform_accessibility_action_after_input(
+        SemanticsActionRequest {
+            target,
+            action: SemanticsAction::Activate,
+        },
+        0,
+    );
+    set(app, input, "名称", "Offset");
+    set(app, input, "默认值", "4, 5, 6");
+    click(app, input, "确认修改");
+    wait_for(app, input, "rename preserved variable identity", |app| {
+        row(app, "Position").is_none()
+            && row(app, "Offset").is_some_and(|node| {
+                node.id == target
+                    && node
+                        .semantics
+                        .value
+                        .unwrap_or_default()
+                        .contains("默认值: (4, 5, 6)")
+            })
+            && control(app, "删除选中变量").is_some_and(|node| node.enabled)
+    });
+    click(app, input, "删除选中变量");
+    wait_for(app, input, "delete confirmation", |app| {
+        control(app, "确认删除").is_some_and(|node| node.enabled)
+    });
+    click(app, input, "取消");
+    wait_for(app, input, "cancel kept variable", |app| {
+        row(app, "Offset").is_some_and(|node| node.id == target)
+            && control(app, "确认删除").is_none()
+    });
+    click(app, input, "删除选中变量");
+    wait_for(app, input, "delete re-confirmation", |app| {
+        control(app, "确认删除").is_some_and(|node| node.enabled)
+    });
+    click(app, input, "确认删除");
+    wait_for(app, input, "accepted variable deletion", |app| {
+        ready(app)
+            && row(app, "Offset").is_none()
+            && control(app, "确认删除").is_none()
+            && control(app, "删除选中变量").is_some_and(|node| !node.enabled)
+    });
+
+    // The document template supplies this nominal structure. Exercise the real
+    // type picker and verify the accepted default uses the W component.
+    click(app, input, "新建变量");
+    set(app, input, "名称", "Rotation");
+    set(app, input, "类型", "Quaternion");
+    click(app, input, "创建");
+    wait_for(app, input, "accepted identity quaternion", |app| {
+        ready(app)
+            && find_semantic(app, |node| {
+                node.semantics.role == SemanticsRole::TreeItem
+                    && node.semantics.label.as_deref() == Some("Rotation")
+                    && node.semantics.value.as_deref().is_some_and(|value| {
+                        value.contains("类型: Quaternion") && value.contains("(0, 0, 0, 1)")
+                    })
+            })
+            .is_some()
+    });
+}
+
+fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
+    fn row(app: &CellEditor, name: &str, kind: &str) -> bool {
+        let expected = format!("类型: {kind}");
+        find_semantic(app, |node| {
+            node.semantics.role == SemanticsRole::TreeItem
+                && node.semantics.label.as_deref() == Some(name)
+                && node.semantics.value.as_deref() == Some(expected.as_str())
+        })
+        .is_some()
+    }
+
+    fn apply(
+        app: &mut CellEditor,
+        input: &mut UiInputCollector,
+        node: SemanticsNode,
+        action: SemanticsAction,
+    ) {
+        assert!(
+            node.enabled,
+            "disabled function control: {}",
+            visible_labels(app)
+        );
+        app.perform_accessibility_action_after_input(
+            SemanticsActionRequest {
+                target: node.id,
+                action,
+            },
+            0,
+        );
+        frame(app, input);
+    }
+
+    fn edit_text(app: &mut CellEditor, input: &mut UiInputCollector, initial: &str, text: &str) {
+        let field = find_semantic(app, |node| {
+            node.semantics.role == SemanticsRole::TextInput
+                && !node.semantics.read_only
+                && node.semantics.value.as_deref() == Some(initial)
+                && (!initial.is_empty()
+                    || matches!(node.semantics.label.as_deref(), Some("名称" | "输入函数名")))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "missing editable function field {initial:?}: {}",
+                visible_labels(app)
+            )
+        });
+        apply(app, input, field, SemanticsAction::SetValue(text.into()));
+    }
+
+    let editable = |app: &CellEditor| control(app, "编辑函数").is_some_and(|node| node.enabled);
+    wait_for(app, input, "create function capability", |app| {
+        control(app, "新建函数").is_some_and(|node| node.enabled)
+    });
+    click(app, input, "新建函数");
+    wait_for(app, input, "new function form", |app| {
+        control(app, "创建").is_some()
+    });
+    edit_text(app, input, "", "MoveDistance");
+    click(app, input, "创建");
+    wait_for(app, input, "new private function projection", |app| {
+        row(app, "MoveDistance", "非纯函数") && editable(app)
+    });
+
+    // The default new port is Int. Drive the real Select via its stable option key.
+    for (operation, name, kind) in [
+        ("添加输入参数", "Speed", "Float"),
+        ("添加输出参数", "Distance", "Float"),
+    ] {
+        click(app, input, operation);
+        wait_for(app, input, "new parameter form", |app| {
+            control(app, "确认修改").is_some()
+        });
+        edit_text(app, input, "value1", name);
+        let combo = find_semantic(app, |node| {
+            node.semantics.role == SemanticsRole::ComboBox
+                && node.semantics.value.as_deref() == Some("Int")
+        })
+        .unwrap_or_else(|| panic!("missing parameter type: {}", visible_labels(app)));
+        let index = blueprint_editor_frontend::author_members::PANEL_TYPES
+            .iter()
+            .position(|(title, _)| *title == kind)
+            .unwrap();
+        apply(
+            app,
+            input,
+            combo,
+            SemanticsAction::SetValue(index.to_string()),
+        );
+        click(app, input, "确认修改");
+        wait_for(app, input, name, |app| {
+            row(app, name, kind) && editable(app)
+        });
+    }
+
+    let toggle = find_semantic(app, |node| {
+        node.semantics.role == SemanticsRole::CheckBox
+            && node.semantics.label.as_deref() == Some("纯函数")
+    })
+    .expect("purity control");
+    apply(app, input, toggle, SemanticsAction::Activate);
+    wait_for(
+        app,
+        input,
+        "pure function with both parameter identities",
+        |app| {
+            row(app, "MoveDistance", "纯函数")
+                && row(app, "Speed", "Float")
+                && row(app, "Distance", "Float")
+                && editable(app)
+        },
+    );
+
+    // Removing a row in the signature form remains a draft until confirmation.
+    click(app, input, "编辑函数");
+    wait_for(app, input, "signature editor", |app| {
+        control(app, "移除参数").is_some()
+    });
+    click(app, input, "移除参数");
+    click(app, input, "取消");
+    wait_for(app, input, "discarded parameter edit", |app| {
+        row(app, "Speed", "Float") && row(app, "Distance", "Float") && editable(app)
+    });
+    click(app, input, "编辑函数");
+    wait_for(app, input, "signature editor", |app| {
+        control(app, "移除参数").is_some()
+    });
+    click(app, input, "移除参数");
+    click(app, input, "确认修改");
+    wait_for(app, input, "remove input parameter", |app| {
+        !row(app, "Speed", "Float") && row(app, "Distance", "Float") && editable(app)
+    });
+    click(app, input, "删除选中函数");
+    wait_for(app, input, "delete function confirmation", |app| {
+        control(app, "确认删除").is_some()
+    });
+    click(app, input, "确认删除");
+    wait_for(app, input, "function removed", |app| {
+        label(app, "函数  0").is_some()
+            && !row(app, "MoveDistance", "纯函数")
+            && control(app, "新建函数").is_some_and(|node| node.enabled)
+    });
+}

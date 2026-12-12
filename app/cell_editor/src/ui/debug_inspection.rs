@@ -28,7 +28,7 @@ fn caption(text: &str) -> String {
         .take(64)
         .collect()
 }
-fn short_id(id: impl std::fmt::Display) -> String {
+pub(super) fn short_id(id: impl std::fmt::Display) -> String {
     id.to_string()
         .chars()
         .rev()
@@ -326,6 +326,24 @@ pub(super) struct InspectionUi {
     source_view: Option<SourceView>,
 }
 impl InspectionUi {
+    pub(super) fn breakpoint_name(
+        &self,
+        target: crate::debug_breakpoints::BreakpointTarget,
+    ) -> Option<&str> {
+        let source = self.code?;
+        if self.names_key != Some((self.proof?.run, source))
+            || db::ProjectId::from_raw(source.resource.project) != target.project
+            || db::AssetId::from_raw(source.resource.resource) != target.asset
+            || source.definition != target.definition
+        {
+            return None;
+        }
+        self.names
+            .nodes
+            .get(&(target.graph, target.node))
+            .map(String::as_str)
+    }
+
     pub(super) fn terminal_status(&self) -> Option<&'static str> {
         let selected = self.selected_history.as_ref()?;
         let entry = self.history.iter().find(|entry| &entry.lease == selected)?;
@@ -369,6 +387,7 @@ fn value_rows(
         _ => redacted_value(value),
     };
     rows.push(DebugValueRow {
+        depth,
         group: group.into(),
         name: caption(name),
         type_name: type_name(ty).into(),
@@ -912,7 +931,17 @@ impl CellEditor {
                 .as_ref()
                 .map(pin_description)
                 .unwrap_or_else(|| "不可用 · 此帧已返回或未保留该值".into());
-            model.watches.push(format!("{} · {value}", watch.label));
+            let summary = captured.as_ref().map_or_else(
+                || "不可用".into(),
+                |pin| {
+                    format!(
+                        "{} · {}",
+                        redacted_value(pin.value.as_ref()),
+                        pin_state(pin)
+                    )
+                },
+            );
+            model.watches.push(format!("{} = {summary}", watch.label));
             if state.selected_watch == Some(index) {
                 model.watch_detail =
                     format!("{}\n帧 {}\n{value}", watch.label, short_id(watch.frame));
@@ -1210,9 +1239,14 @@ impl CellEditor {
                         .or_else(|| state.pause.as_ref().map(|lease| lease.scope))
                         .ok_or("没有可观察调用")?;
                     let code = state.code.ok_or("缺少冻结代码版本")?;
-                    if !state.watches.iter().any(|watch| {
-                        watch.scope == scope && watch.frame == frame && watch.source == source
+                    if let Some(index) = state.watches.iter().position(|watch| {
+                        watch.scope == scope
+                            && watch.code == code
+                            && watch.frame == frame
+                            && watch.source == source
                     }) {
+                        state.selected_watch = Some(index);
+                    } else {
                         if state.watches.len() >= WATCH_LIMIT {
                             return Err("Pin 监视已达 64 项上限".into());
                         }
@@ -1222,12 +1256,7 @@ impl CellEditor {
                             .find(|pin| pin.source == source)
                             .map(|pin| state.names.pin_name(&pin.source, &pin.pin))
                             .unwrap_or_default();
-                        let label = format!(
-                            "{}.{} · 帧 {}",
-                            state.names.node(&source),
-                            name,
-                            short_id(frame)
-                        );
+                        let label = format!("{}.{name}", state.names.node(&source));
                         state.watches.push(Watch {
                             scope,
                             code,
@@ -1235,8 +1264,8 @@ impl CellEditor {
                             source,
                             label,
                         });
+                        state.selected_watch = state.watches.len().checked_sub(1);
                     }
-                    state.selected_watch = state.watches.len().checked_sub(1);
                 }
                 DebuggerIntent::SelectWatch(index) => {
                     if index >= state.watches.len() {

@@ -987,7 +987,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .any(|item| item.command == "file.import-project")
     );
     assert_eq!(groups[1].items.len(), 9);
-    assert_eq!(groups[2].items.len(), 7);
+    assert_eq!(groups[2].items.len(), 8);
     assert_eq!(
         groups[3]
             .items
@@ -1014,6 +1014,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
     );
     for command in [
         "run.project",
+        "run.debug-project",
         "run.preview-resource",
         "run.test-ui",
         "run.pause",

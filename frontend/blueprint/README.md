@@ -30,7 +30,7 @@
 | [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 可独立挂载的蓝图成员变量树表。使用宿主投影的能力及版本，复用声明表单并提交一次作者意图 |
 | [`member_functions`](src/member_functions.rs) | `MemberFunctionsPanel` | 可独立挂载的函数树表、签名草稿、精确图导航与删除确认 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
-| [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
+| [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 按变量、监视 (Watch)、断点和调用堆栈分区，折叠展示轨迹和故障，输出 `DebuggerIntent` |
 | [`variable_inspection`](src/variable_inspection.rs) | `BlueprintVariableInspection` | 向独立变量查看器提供已授权调用帧、实例成员、Pin 与故障快照的展示投影 |
 | [`blueprint_debug`](src/blueprint_debug.rs) | `BlueprintDebugContext`、`BlueprintDebugRequest`、`BlueprintBreakpointMarker` | 精确冻结源码上的断点意图及标记，不进入作者历史 |
 | [`blueprint_messages`](src/blueprint_messages.rs) | `BlueprintMessages` | 将 Host 已授权的运行输出投影为消息 |
@@ -171,7 +171,7 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 续租必须证明完整来源和相应 readset 不变；来源不匹配、旧快照仍被强持或语义资格失效时拒绝热补丁。
 隐藏面板只延后 Widget 投影，不阻止 Host 消费命令、运行和授权结果；相同展示不反复请求布局或重绘。
 
-断点请求绑定冻结源码和个人配置代际；调试模型只展示 Host 提供的帧、值、监视与轨迹。
+运行控制位于宿主工具栏。断点请求绑定冻结源码和个人配置代际，调试模型只展示 Host 提供的帧、值、监视与轨迹。
 暂停光标不等于已配置断点；定位源码、控制运行及权限判断仍由 Host 执行，前端不创建调试租约。
 运行准备失败、运行诊断和操作提示使用工作台的标准 Message。控制台保留运行记录，状态栏保留运行状态。
 Print String 的屏幕输出继续使用各运行区域的 Message。

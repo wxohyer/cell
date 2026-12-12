@@ -326,7 +326,9 @@ fn titlebar_graph_trial_steps_a_real_pause_and_reset_starts_a_fresh_run() {
     let (_temporary, mut app, _) = fixture();
     install_delayed_graph(&mut app);
     let context = app.project_controller.blueprint_edit_context().unwrap();
-    app.start_application_graph_debug(context).unwrap();
+    let debug = action_id(&mut app, PrimaryAction::BlueprintDebug);
+    assert!(enabled(&app, debug));
+    assert!(activate(&mut app, debug));
     wait_graph_trial(&mut app);
 
     let over = action_id(&mut app, PrimaryAction::GraphTrialStepOver);

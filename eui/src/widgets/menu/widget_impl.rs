@@ -230,7 +230,7 @@ impl Widget for Menu {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: crate::widgets::widget::FocusPolicy::Strong,
             activation_focus_policy: self.activation_focus_policy,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }

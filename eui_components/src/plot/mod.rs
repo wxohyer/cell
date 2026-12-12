@@ -775,8 +775,8 @@ impl Plot {
                         s.status = PlotStatus::Error(e.to_string());
                         break;
                     }
-                } else {
-                    let curve = s.job.take().unwrap().finish().expect("finished sampler");
+                } else if let Some(job) = s.job.take() {
+                    let curve = job.finish().expect("finished sampler");
                     s.status = if curve.limited {
                         PlotStatus::Limited
                     } else {
@@ -784,6 +784,8 @@ impl Plot {
                     };
                     s.curve = Arc::new(curve);
                     self.dirty = true;
+                    break;
+                } else {
                     break;
                 }
             }
@@ -939,8 +941,7 @@ impl Widget for Plot {
                     }
                     ctx.stop_propagation();
                 }
-                PointerEventKind::Move | PointerEventKind::Up if self.drag.is_some() => {
-                    let d = self.drag.unwrap();
+                PointerEventKind::Move | PointerEventKind::Up if let Some(d) = self.drag => {
                     if p.kind == PointerEventKind::Up && p.button != d.button {
                         ctx.stop_propagation();
                         return;

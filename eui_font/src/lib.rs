@@ -219,13 +219,127 @@ struct GlyphPlacement {
 }
 
 /// 逻辑布局缓存 key，保存文本、精确浮点位表示与管理器本地字体链。
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug)]
 struct TextLayoutKey {
     text: String,
     font_size_bits: u32,
     max_width_bits: Option<u32>,
     line_height_bits: u32,
     chain: Box<[FontId]>,
+}
+
+trait TextLayoutKeyView {
+    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, &[FontId]);
+}
+
+impl TextLayoutKeyView for TextLayoutKey {
+    #[inline]
+    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, &[FontId]) {
+        (
+            self.text.as_str(),
+            self.font_size_bits,
+            self.max_width_bits,
+            self.line_height_bits,
+            &self.chain,
+        )
+    }
+}
+
+impl PartialEq for dyn TextLayoutKeyView + '_ {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for dyn TextLayoutKeyView + '_ {}
+
+impl std::hash::Hash for dyn TextLayoutKeyView + '_ {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_parts().hash(state);
+    }
+}
+
+impl PartialEq for TextLayoutKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for TextLayoutKey {}
+
+impl std::hash::Hash for TextLayoutKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_parts().hash(state);
+    }
+}
+
+/// 零额外开销透明包装，使 `LruCache` 支持按借用视图 `&dyn TextLayoutKeyView` 零分配查询。
+#[repr(transparent)]
+#[derive(Clone, Debug)]
+struct SharedTextLayoutKey(std::sync::Arc<TextLayoutKey>);
+
+impl PartialEq for SharedTextLayoutKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.0.key_parts() == other.0.key_parts()
+    }
+}
+
+impl Eq for SharedTextLayoutKey {}
+
+impl std::hash::Hash for SharedTextLayoutKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.key_parts().hash(state);
+    }
+}
+
+impl std::ops::Deref for SharedTextLayoutKey {
+    type Target = std::sync::Arc<TextLayoutKey>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<TextLayoutKey> for SharedTextLayoutKey {
+    #[inline]
+    fn borrow(&self) -> &TextLayoutKey {
+        self.0.as_ref()
+    }
+}
+
+impl<'a> std::borrow::Borrow<dyn TextLayoutKeyView + 'a> for SharedTextLayoutKey {
+    #[inline]
+    fn borrow(&self) -> &(dyn TextLayoutKeyView + 'a) {
+        self.0.as_ref()
+    }
+}
+
+struct TextLayoutLookup<'a> {
+    text: &'a str,
+    font_size_bits: u32,
+    max_width_bits: Option<u32>,
+    line_height_bits: u32,
+    chain: &'a [FontId],
+}
+
+impl TextLayoutKeyView for TextLayoutLookup<'_> {
+    #[inline]
+    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, &[FontId]) {
+        (
+            self.text,
+            self.font_size_bits,
+            self.max_width_bits,
+            self.line_height_bits,
+            self.chain,
+        )
+    }
 }
 
 /// 可访问的向量容量与哈希条目下界，不是进程占用。

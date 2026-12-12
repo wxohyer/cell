@@ -207,19 +207,26 @@ fn preview_pixels(
         if cancelled() {
             return Err("已取消环境准备".into());
         }
-        let (top, bottom) = (y * height / h, (y + 1) * height / h);
+        // Integer subpixel bounds avoid dropping fractional overlaps when
+        // the source width/height isn't divisible by the preview resolution.
+        // A latitude strip covers cos(top) - cos(bottom) on the unit sphere.
+        let (top, bottom) = (y * height, (y + 1) * height);
+        let latitude = |v: usize| (std::f64::consts::PI * v as f64 / (height * h) as f64).cos();
+        let strip = latitude(top) - latitude(bottom);
         for x in 0..w {
-            let (left, right) = (x * width / w, (x + 1) * width / w);
+            let (left, right) = (x * width, (x + 1) * width);
             let mut sum = [0_f64; 3];
-            for row in top..bottom {
-                for color in &source[row * width + left..row * width + right] {
+            for row in top / h..bottom.div_ceil(h) {
+                let dy = latitude(top.max(row * h)) - latitude(bottom.min((row + 1) * h));
+                for col in left / w..right.div_ceil(w) {
+                    let dx = right.min((col + 1) * w) - left.max(col * w);
+                    let color = source[row * width + col];
                     for c in 0..3 {
-                        sum[c] += f64::from(color[c]);
+                        sum[c] += f64::from(color[c]) * dx as f64 * dy;
                     }
                 }
             }
-            let count = ((bottom - top) * (right - left)) as f64;
-            pixels.push(sum.map(|v| (v / count) as f32));
+            pixels.push(sum.map(|v| (v / (width as f64 * strip)) as f32));
         }
     }
     Ok((w as u32, h as u32, pixels))
@@ -297,6 +304,25 @@ mod tests {
             assert!(env.pixels().iter().flatten().any(|v| *v > 4.));
             assert!(digests.insert(env.prepared().digest()));
         }
+    }
+
+    #[test]
+    fn panorama_reduction_conserves_fractional_emitters_and_polar_energy() {
+        let mut rgb = image::Rgb32FImage::new(1536, 1);
+        rgb.put_pixel(1, 0, image::Rgb([96., 48., 12.]));
+        let (_, _, pixels) = preview_pixels(rgb, &|| false).unwrap();
+        assert_eq!(pixels[0], [32., 16., 4.]);
+        assert_eq!(pixels[1], pixels[0]);
+
+        let mut rgb = image::Rgb32FImage::new(2048, 4);
+        for x in 0..2048 {
+            rgb.put_pixel(x, 0, image::Rgb([100., 0., 0.]));
+        }
+        let (_, h, pixels) = preview_pixels(rgb, &|| false).unwrap();
+        assert_eq!(h, 2);
+        let expected = 100. * (1. - std::f32::consts::FRAC_1_SQRT_2);
+        assert!((pixels[0][0] - expected).abs() < 1e-5);
+        assert_eq!(pixels[1024], [0.; 3]);
     }
 
     #[test]

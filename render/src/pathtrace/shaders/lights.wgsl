@@ -15,8 +15,9 @@ fn unrotate_env_dir(dir: vec3<f32>) -> vec3<f32> {
 
 fn dir_to_equirect_uv(dir_world: vec3<f32>) -> vec2<f32> {
     let d = rotate_env_dir(dir_world);
-    let u = fract(atan2(d.z, d.x) * INV_TWO_PI + 0.5);
-    let v = clamp(acos(clamp(d.y, -1.0, 1.0)) * INV_PI, 0.0, 1.0);
+    let radius = length(d.xz);
+    let u = fract(atan2(d.z, select(d.x, 1.0, radius == 0.0)) * INV_TWO_PI + 0.5);
+    let v = clamp(atan2(radius, d.y) * INV_PI, 0.0, 1.0);
     return vec2<f32>(u, v);
 }
 
@@ -77,7 +78,7 @@ fn search_env_cdf(r: f32, offset: u32, count: u32, out_frac: ptr<function, f32>)
     }
     let a = read_env_cdf_entry(offset + lo);
     let b = read_env_cdf_entry(offset + lo + 1u);
-    *out_frac = select(0.5, clamp((r - a) / max(b - a, 1e-8), 0.0, 1.0), b > a);
+    *out_frac = clamp((r - a) / select(1.0, b - a, b > a), 0.0, 1.0);
     return lo;
 }
 
@@ -91,8 +92,20 @@ fn pdf_environment(dir: vec3<f32>) -> f32 {
     let h = params.env_cdf_info.y;
     let x = min(u32(uv.x * f32(w)), w - 1u);
     let y = min(u32(uv.y * f32(h)), h - 1u);
-    let lum = luminance_rgb(textureLoad(env_tex, vec2<u32>(x, y), 0).rgb);
-    return lum / max(total_integral, 1e-8);
+    return textureLoad(env_tex, vec2<u32>(x, y), 0).a;
+}
+
+// Uniform solid angle within one CDF cell means uniform cos(theta).
+// Interpolate sin²(theta/2) from the nearer pole to avoid subtracting
+// nearly identical f32 cosines in the first/last rows of a large map.
+fn environment_row_v(row: u32, height: u32, fraction: f32) -> f32 {
+    let south = row * 2u >= height;
+    let i = select(row, height - 1u - row, south);
+    let bounds = sin(vec2<f32>(f32(i), f32(i + 1u)) * (0.5 * PI / f32(height)));
+    let t = select(fraction, 1.0 - fraction, south);
+    let cap = mix(bounds.x * bounds.x, bounds.y * bounds.y, t);
+    let v = 2.0 * INV_PI * asin(sqrt(clamp(cap, 0.0, 1.0)));
+    return select(v, 1.0 - v, south);
 }
 
 fn sample_environment_light(ruv: vec2<f32>) -> LightSample {
@@ -111,11 +124,11 @@ fn sample_environment_light(ruv: vec2<f32>) -> LightSample {
     var fx = 0.5;
     let col = search_env_cdf(ruv.x, cond_off, w, &fx);
 
-    let uv = vec2<f32>((f32(col) + fx) / f32(w), (f32(row) + fy) / f32(h));
+    let uv = vec2<f32>((f32(col) + fx) / f32(w), environment_row_v(row, h, fy));
     let dir = equirect_uv_to_dir(uv);
     let rad = sample_env_bilinear(uv);
-    let pdf = pdf_environment(dir);
-    if pdf <= 1e-8 {
+    let pdf = textureLoad(env_tex, vec2<u32>(col, row), 0).a;
+    if pdf <= 0.0 {
         return ls;
     }
     ls.valid = true;

@@ -50,3 +50,13 @@ cargo check --locked -p render --features pathtrace --target wasm32-unknown-unkn
 ```
 
 真实 Metal GPU 集成测试位于 [pathtrace_core_gpu.rs](../tests/pathtrace_core_gpu.rs) 与 [material_preview_gpu.rs](../tests/material_preview_gpu.rs)，WGSL 编译验证位于 [shader_validation.rs](../tests/shader_validation.rs)。
+
+## 模型表面和环境采样
+
+反射方向落入几何表面时，基础层和清漆层沿法线原有的倾斜方向向几何法线修正，保留扰动方位。
+作者切线和生成切线都沿用 glTF 的法线贴图 Y 轴约定。
+
+环境重要性表按经纬度单元的球面面积积分双线性亮度。单元内按立体角均匀抽样，
+纹理的 RGB 保存线性辐射，A 保存由实际浮点 CDF 区间计算的单位立体角概率密度。
+直接光与反射命中共用该密度。常量白色环境的总积分为 4π。
+模型浏览器缩小全景图时按源像素重叠面积及纬度加权，保留跨像素边界的亮点能量。

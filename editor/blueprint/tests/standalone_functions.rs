@@ -1,5 +1,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+use blueprint::{
+    EffectCallId, HostOperation, HostOperationSpec, HostTaskHandle, HostValues, InvocationScope,
+    InvocationState, ProgramInvocation, Value,
+};
 use blueprint_editor::{
     BehaviorAttachment, BlueprintProgramDocument, BlueprintProjectAdapter, CollapsedGroup,
     ConnectionData, FunctionPurity, GraphData, GraphDefinition, GraphTarget, GroupPin,
@@ -755,24 +759,28 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
         std::fs::write(location.join("recovery.bp"), recovery.working.encode()).unwrap();
         drop(session);
         drop(provider);
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "standalone_function_cold_open_child",
-            ])
-            .env(COLD_ROOT, &location)
-            .env(COLD_ASSET, asset.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "cold reopen failed\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        std::fs::remove_dir_all(location).unwrap();
+        check_cold_reopen(&location, asset);
     });
+}
+
+fn check_cold_reopen(location: &Path, asset: AssetId) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "standalone_function_cold_open_child",
+        ])
+        .env(COLD_ROOT, location)
+        .env(COLD_ASSET, asset.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "cold reopen failed\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(location).unwrap();
 }
 
 #[test]
@@ -799,5 +807,512 @@ fn standalone_function_cold_open_child() {
         assert!(author.dirty);
         let history = session.document_history(author.baseline).unwrap();
         assert_eq!((history.undo_len, history.redo_len), (0, 0));
+    });
+}
+
+// This graph has no external operations. A local CallTask must enter the
+// compiled task in the VM without dispatching to a host service.
+struct LocalTaskHost;
+
+impl blueprint::Host for LocalTaskHost {
+    fn state_epoch(&self, _: &InvocationScope) -> u64 {
+        0
+    }
+
+    fn variable_get(
+        &mut self,
+        _: &InvocationScope,
+        _: blueprint_editor::VariableId,
+    ) -> Result<Value, String> {
+        Err("unexpected variable read".into())
+    }
+
+    fn variable_set(
+        &mut self,
+        _: &InvocationScope,
+        _: blueprint_editor::VariableId,
+        _: Value,
+    ) -> Result<(), String> {
+        Err("unexpected variable write".into())
+    }
+
+    fn self_value(&mut self, _: &InvocationScope) -> Result<Value, String> {
+        Err("unexpected instance lookup".into())
+    }
+
+    fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
+        None
+    }
+
+    fn query(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        Err("unexpected host query".into())
+    }
+
+    fn command(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        Err("unexpected host command".into())
+    }
+
+    fn begin_task(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostTaskHandle, String> {
+        Err("unexpected host task".into())
+    }
+}
+
+fn assert_task_execution(compiled: blueprint::CompiledProgram, task: &InterfaceDeclaration) {
+    let program = Arc::new(compiled);
+    let run = SystemIdGenerator.generate();
+    let owner = blueprint::OwnerHandle {
+        run,
+        owner: SystemIdGenerator.generate(),
+        generation: 1,
+    };
+    let instance = blueprint::InstanceHandle {
+        owner,
+        instance: SystemIdGenerator.generate(),
+        generation: 1,
+    };
+    // Use values distinct from the integer node's default and from one another.
+    // The task must read the argument and return it through a different PortId.
+    for (entry, inputs, outputs) in [
+        (
+            program.startup[0],
+            blueprint::NamedValues::new(),
+            blueprint::NamedValues::new(),
+        ),
+        (
+            blueprint::EntryKey::Task(task.id),
+            [(task.inputs[0].id, Value::Int(37))].into(),
+            [(task.outputs[0].id, Value::Int(37))].into(),
+        ),
+        (
+            blueprint::EntryKey::Task(task.id),
+            [(task.inputs[0].id, Value::Int(-12))].into(),
+            [(task.outputs[0].id, Value::Int(-12))].into(),
+        ),
+    ] {
+        let scope = InvocationScope {
+            run,
+            owner,
+            instance,
+            invocation: SystemIdGenerator.generate(),
+            task: SystemIdGenerator.generate(),
+        };
+        let mut vm =
+            ProgramInvocation::new(program.clone(), entry, scope, inputs, Default::default())
+                .unwrap();
+        assert_eq!(
+            vm.step(&mut LocalTaskHost, 1024).state,
+            InvocationState::Completed(outputs)
+        );
+    }
+}
+
+#[test]
+fn standalone_tasks_bind_callers_and_parameters_through_document_commands() {
+    pollster::block_on(async {
+        let asset: AssetId = SystemIdGenerator.generate();
+        let owner = asset.into_raw();
+        let location = std::env::temp_dir().join(format!("standalone-tasks-{asset}"));
+        std::fs::create_dir_all(&location).unwrap();
+        use cell_project::{ProjectCreationTemplate, ProjectTemplateAsset};
+        let template = blueprint_editor::BlueprintCreationTemplate::new(
+            "test.tasks",
+            vec![ProjectTemplateAsset {
+                kind: AssetKind::Blueprint,
+                path: AssetPath::new("Tasks.bp").unwrap(),
+                display_name: "Tasks".into(),
+            }],
+        )
+        .unwrap();
+        let bytes = template.create_document(0, asset).unwrap();
+        let document = decode_program(&bytes).unwrap();
+        let main = document.main_graph;
+        let definition = document.attachment.inline_definition().unwrap().id;
+        let provider = provider(&location);
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Tasks".into(),
+                    locator: Some(locator(&location)),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(asset),
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Blueprint,
+                        path: AssetPath::new("Tasks.bp").unwrap(),
+                        display_name: "Tasks".into(),
+                        tags: Default::default(),
+                        message: "Standalone task fixture".into(),
+                        bytes,
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        let initial = session.open_document(asset).await.unwrap();
+        let current = || session.current_open_document(asset).unwrap();
+        let create = edit(
+            &initial,
+            asset,
+            "behavior.task_create",
+            behavior::definition_ref(owner, definition),
+            [
+                ("behavior.name", text("Load")),
+                ("behavior.visibility", text("private")),
+                ("behavior.inputs", port("index", "integer")),
+                ("behavior.outputs", port("result", "integer")),
+            ],
+        );
+        let prepared = session
+            .prepare_document_command(
+                initial.baseline,
+                SystemIdGenerator.generate(),
+                create.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(!prepared.preview().changes.is_empty());
+        drop(prepared);
+        assert_unchanged(&session, &initial, (0, 0));
+
+        let creation = accept(&session, &initial, create, 1, 0).await;
+        let created = current();
+        let program = decode_program(&created.working.encode()).unwrap();
+        let source = program.attachment.inline_definition().unwrap();
+        let task = source
+            .interfaces
+            .iter()
+            .find(|row| row.name == "Load")
+            .unwrap();
+        assert_eq!(task.kind, InterfaceKind::Task);
+        assert_eq!(task.purity, FunctionPurity::Impure);
+        assert_eq!(task.visibility, InterfaceVisibility::Private);
+        let graph = task.graph.unwrap();
+        let graph_target = |graph| GraphTarget::Definition { definition, graph };
+        let interface = behavior::member_ref(owner, definition, "interfaces", task.id);
+        let input = behavior::declaration_port_ref(
+            owner,
+            definition,
+            "interfaces",
+            task.id,
+            task.inputs[0].id,
+        );
+        let body = source.graph(graph).unwrap();
+        assert_eq!(body.nodes.len(), 2);
+        let entry = &body.nodes[0];
+        let returned = &body.nodes[1];
+        assert_eq!(entry.template, NodeTemplate::BeginPlay);
+        assert_eq!(returned.template, NodeTemplate::Return);
+        assert_eq!(returned.property, NodeProperty::Export(Some(task.id)));
+        assert_eq!(returned.pin(1).unwrap().port, Some(task.outputs[0].id));
+        assert_eq!(
+            body.connections,
+            [ConnectionData {
+                from_node: entry.id,
+                from_pin: entry.pins[0],
+                to_node: returned.id,
+                to_pin: returned.pins[0],
+            }]
+        );
+        for endpoint in [entry, returned] {
+            let reference = node_semantic_ref(owner, graph_target(graph), endpoint.id);
+            let row = semantic_changes(&creation, asset)
+                .iter()
+                .find_map(|change| match change {
+                    SemanticChange::NodeAdded { node } if node.reference == reference => Some(node),
+                    _ => None,
+                })
+                .expect("creation diff includes the task endpoints");
+            assert!(
+                row.affordances
+                    .iter()
+                    .all(|action| action.operation.as_str() != "blueprint.node_clone")
+            );
+        }
+        for reference in [
+            &interface,
+            &input,
+            &graph_semantic_ref(owner, graph_target(graph)),
+        ] {
+            assert!(
+                semantic_changes(&creation, asset)
+                    .iter()
+                    .any(|change| matches!(
+                        change, SemanticChange::NodeAdded { node } if &node.reference == reference
+                    ))
+            );
+        }
+
+        let delete = |snapshot| {
+            edit(
+                snapshot,
+                asset,
+                "behavior.interface_delete",
+                interface.clone(),
+                [],
+            )
+        };
+        let deleted = accept(&session, &created, delete(&created), 2, 0).await;
+        assert!(
+            semantic_changes(&deleted, asset)
+                .iter()
+                .any(|change| matches!(
+                    change, SemanticChange::NodeRemoved { target } if *target == interface
+                ))
+        );
+        assert_eq!(current().working.encode(), initial.working.encode());
+        accept(&session, &current(), ProjectCommand::Undo, 1, 1).await;
+        assert_eq!(current().working.encode(), created.working.encode());
+
+        // Both nodes are created and bound from a fresh in-memory declaration,
+        // before any save or reopen can rebuild the signature indexes.
+        for (target, kind, reference, count) in [
+            (graph, "blueprint.program.event_parameter", input.clone(), 2),
+            (main, "blueprint.program.call_task", interface.clone(), 4),
+        ] {
+            let snapshot = current();
+            let create = edit(
+                &snapshot,
+                asset,
+                "blueprint.node_create",
+                graph_semantic_ref(owner, graph_target(target)),
+                [("blueprint.node_kind", text(kind))],
+            );
+            accept(&session, &snapshot, create, count, 0).await;
+            let snapshot = current();
+            let document = decode_program(&snapshot.working.encode()).unwrap();
+            let node = document
+                .attachment
+                .inline_definition()
+                .unwrap()
+                .graph(target)
+                .unwrap()
+                .nodes
+                .last()
+                .unwrap();
+            let bind = edit(
+                &snapshot,
+                asset,
+                "blueprint.property_set",
+                node_semantic_ref(owner, graph_target(target), node.id),
+                [
+                    ("blueprint.property_name", text("blueprint.symbol")),
+                    (
+                        "blueprint.property_value",
+                        SemanticValue::Reference(Box::new(reference)),
+                    ),
+                ],
+            );
+            accept(&session, &snapshot, bind, count + 1, 0).await;
+        }
+        let bound = current();
+        let program = decode_program(&bound.working.encode()).unwrap();
+        let source = program.attachment.inline_definition().unwrap();
+        let parameter = source.graph(graph).unwrap().nodes.last().unwrap();
+        let call = source.graph(main).unwrap().nodes.last().unwrap();
+        assert_eq!(
+            parameter.property,
+            NodeProperty::Parameter(Some(task.inputs[0].id))
+        );
+        assert_eq!(call.property, NodeProperty::Export(Some(task.id)));
+        assert_eq!(call.dynamic_pins[1].port, Some(task.inputs[0].id));
+        assert_eq!(call.dynamic_pins[2].id.as_ref(), "completed");
+        assert_eq!(call.dynamic_pins[3].port, Some(task.outputs[0].id));
+        let integer = edit(
+            &bound,
+            asset,
+            "blueprint.node_create",
+            graph_semantic_ref(owner, graph_target(main)),
+            [("blueprint.node_kind", text("blueprint.data.integer"))],
+        );
+        accept(&session, &bound, integer, 6, 0).await;
+        let with_value = decode_program(&current().working.encode()).unwrap();
+        let main_graph = with_value
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(main)
+            .unwrap();
+        let ready = &main_graph.nodes[0];
+        let value = main_graph.nodes.last().unwrap();
+        for (target, from, to, index, count) in [
+            (graph, parameter, returned, 1, 7),
+            (main, ready, call, 0, 8),
+            (main, value, call, 1, 9),
+        ] {
+            let snapshot = current();
+            let wire = edit(
+                &snapshot,
+                asset,
+                "blueprint.pin_connect",
+                pin_semantic_ref(owner, graph_target(target), from.id, from.pins[0]),
+                [(
+                    "blueprint.target_pin",
+                    SemanticValue::Reference(Box::new(pin_semantic_ref(
+                        owner,
+                        graph_target(target),
+                        to.id,
+                        to.pins[index],
+                    ))),
+                )],
+            );
+            accept(&session, &snapshot, wire, count, 0).await;
+        }
+        let wired = current();
+        let document = decode_program(&wired.working.encode()).unwrap();
+        let trial = blueprint_editor::program_compiler::trial_definition(
+            document.attachment.inline_definition().unwrap(),
+            main,
+            Some(ready.id),
+        )
+        .unwrap();
+        let code_owner = blueprint::SourceOwner {
+            project: wired.baseline.project().into_raw(),
+            resource: owner,
+            definition,
+        };
+        let compiled =
+            blueprint_editor::compile_definition(blueprint_editor::CompileDefinitionInput {
+                owner: code_owner,
+                definition: &trial,
+                source: blueprint::DefinitionSourceKey {
+                    definition,
+                    resource: blueprint::FrozenResourceRef {
+                        project: code_owner.project,
+                        resource: owner,
+                        kind: blueprint::ResourceKind::Blueprint,
+                        version: blueprint::ResourceVersion::Author {
+                            project_revision: wired.baseline.project_revision().value(),
+                            document_revision: wired.baseline.document_revision(),
+                            fingerprint: *db::BlobId::for_bytes(&wired.working.encode()).as_bytes(),
+                        },
+                    },
+                },
+                module: blueprint_editor::CompileModuleKind::Blueprint { main_graph: main },
+                imports: &Default::default(),
+                required_bindings: &Default::default(),
+                host_specs: &[],
+                library_catalog: &[],
+            })
+            .unwrap();
+        assert_eq!(
+            compiled.entries[&blueprint::EntryKey::Task(task.id)].graph,
+            graph
+        );
+        assert_eq!(compiled.startup.len(), 1);
+        assert_task_execution(compiled, task);
+        session
+            .save_document_project(wired.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        let saved = current();
+        let set = |key, value| {
+            edit(
+                &saved,
+                asset,
+                "behavior.interface_set",
+                interface.clone(),
+                [(key, value)],
+            )
+        };
+        for command in [
+            delete(&saved),
+            set("behavior.pure", SemanticValue::Bool(true)),
+            set("behavior.kind", text("function")),
+            set("behavior.inputs", SemanticValue::List(vec![])),
+        ] {
+            let rejected = session
+                .execute_document_command(saved.baseline, command)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(rejected.code(), ProjectSessionErrorCode::InvalidRequest);
+            assert_unchanged(&session, &saved, (9, 0));
+        }
+        let update = edit(
+            &saved,
+            asset,
+            "behavior.interface_set",
+            interface.clone(),
+            [
+                ("behavior.kind", text("task")),
+                ("behavior.name", text("Fetch")),
+                (
+                    "behavior.inputs",
+                    SemanticValue::List(vec![port_edit("key", "boolean", Some(input))]),
+                ),
+            ],
+        );
+        let receipt = accept(&session, &saved, update, 10, 0).await;
+        let edited = current();
+        let program = decode_program(&edited.working.encode()).unwrap();
+        let source = program.attachment.inline_definition().unwrap();
+        let updated = source
+            .interfaces
+            .iter()
+            .find(|row| row.id == task.id)
+            .unwrap();
+        assert_eq!(updated.name, "Fetch");
+        assert_eq!(updated.graph, Some(graph));
+        assert_eq!(updated.inputs[0].id, task.inputs[0].id);
+        assert_eq!(updated.inputs[0].data_type, PinType::Boolean);
+        let implementation = source.graph(graph).unwrap();
+        assert_eq!(implementation.connections, body.connections);
+        let next_parameter = implementation.nodes.last().unwrap();
+        let caller = source.graph(main).unwrap();
+        assert_eq!(caller.connections.len(), 1);
+        assert_eq!(caller.connections[0].from_node, ready.id);
+        let next_call = caller.nodes.iter().find(|n| n.id == call.id).unwrap();
+        assert_eq!(next_parameter.id, parameter.id);
+        assert_eq!(next_call.id, call.id);
+        assert_eq!(next_parameter.dynamic_pins[0].data_type, PinType::Boolean);
+        assert_eq!(next_call.dynamic_pins[1].data_type, PinType::Boolean);
+        assert_eq!(next_call.pins[0], call.pins[0]);
+        assert_eq!(next_call.pins[2..], call.pins[2..]);
+        for (target, old, new, index) in [
+            (graph, parameter, next_parameter, 0),
+            (main, call, next_call, 1),
+        ] {
+            assert_ne!(old.pins[index], new.pins[index]);
+            let retired = pin_semantic_ref(owner, graph_target(target), old.id, old.pins[index]);
+            assert!(
+                semantic_changes(&receipt, asset)
+                    .iter()
+                    .any(|change| matches!(
+                        change, SemanticChange::NodeRemoved { target } if *target == retired
+                    ))
+            );
+        }
+        accept(&session, &edited, ProjectCommand::Undo, 9, 1).await;
+        assert_eq!(current().working.encode(), saved.working.encode());
+        let redone = accept(&session, &current(), ProjectCommand::Redo, 10, 0).await;
+        assert_eq!(
+            semantic_changes(&redone, asset),
+            semantic_changes(&receipt, asset)
+        );
+        assert_eq!(current().working.encode(), edited.working.encode());
+        std::fs::write(location.join("saved.bp"), saved.working.encode()).unwrap();
+        std::fs::write(location.join("recovery.bp"), edited.working.encode()).unwrap();
+        drop(session);
+        drop(provider);
+        check_cold_reopen(&location, asset);
     });
 }

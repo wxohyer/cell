@@ -22,7 +22,10 @@ impl BlueprintWorkingDefinition {
         ),
         ProjectCommandError,
     > {
-        let create = request.operation.as_str() == "behavior.function_create";
+        let create = matches!(
+            request.operation.as_str(),
+            "behavior.function_create" | "behavior.task_create"
+        );
         let (function, graph, next) = behavior::author_identity::with_confirmed_behavior_ids(
             self.asset(),
             revision,
@@ -63,7 +66,7 @@ impl BlueprintWorkingDefinition {
         };
         let (diff, reverse_diff) = live.function_diffs(function, graph, revision, create)?;
         let attachment = attachment.with_definition(next)?;
-        // Birth adds only checked Function endpoints; retirement removes the
+        // Birth adds only checked callable endpoints; retirement removes the
         // entire graph. Host-bound rows and the Slot are unchanged.
         attachment.validate_affected_host(&host, [], None, None)?;
         Ok((
@@ -91,19 +94,17 @@ impl BlueprintWorkingDefinition {
         )?;
         let function = self
             .interface(id)
-            .ok_or_else(|| invalid("函数声明不存在"))?;
-        if function.kind != InterfaceKind::Function {
-            return Err(invalid("此命令只删除独立蓝图中的函数"));
-        }
+            .filter(|row| matches!(row.kind, InterfaceKind::Function | InterfaceKind::Task))
+            .ok_or_else(|| invalid("请选择独立蓝图中的函数或任务"))?;
         if function.visibility != InterfaceVisibility::Private {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
-                "无法核实跨文档调用，当前不能删除公开函数",
+                "无法核实跨文档调用，当前不能删除公开函数或任务",
             ));
         }
         let graph = function
             .graph
-            .ok_or_else(|| invalid("函数没有专属实现图"))?;
+            .ok_or_else(|| invalid("函数或任务没有专属实现图"))?;
         if self.main_graph() == Some(graph)
             || self.main_event_graph() == Some(graph)
             || self
@@ -111,7 +112,7 @@ impl BlueprintWorkingDefinition {
                 .any(|row| row.id != id && row.graph == Some(graph))
             || self.handlers().any(|row| row.graph == graph)
         {
-            return Err(invalid("函数图仍有其他声明或处理器使用"));
+            return Err(invalid("实现图仍有其他声明或处理器使用"));
         }
         let mut plan = Builder {
             original: None,
@@ -211,8 +212,10 @@ impl BlueprintWorkingDefinition {
         };
         crate::local_authoring::append_snapshot(&mut live, owner, &scope)?;
         for node in &mut live.nodes {
+            self.state.scope_paged_clone(node);
             node.affordances.retain_mut(|action| {
-                crate::document_pages::scope_function_edit(action);
+                crate::document_pages::describe_graph_action(action);
+                crate::document_pages::scope_function_edit(action, Some(function.kind));
                 let operation = action.operation.as_str();
                 crate::document_pages::supports_operation(operation)
                     && (operation != "behavior.interface_delete"
@@ -291,7 +294,7 @@ impl BlueprintWorkingDefinition {
         if json_len(&presence).saturating_add(json_len(&absence)) > MAX_MOVE_DIFF_BYTES {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::BudgetExceeded,
-                "函数变更超过语义记录字节预算",
+                "函数或任务变更超过语义记录字节预算",
             ));
         }
         Ok(if create {

@@ -44,6 +44,7 @@ const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
     "behavior.function_create",
+    "behavior.task_create",
     "behavior.interface_set",
     "behavior.interface_delete",
     "behavior.variable_create",
@@ -61,6 +62,10 @@ const OPERATIONS: &[&str] = &[
     "blueprint.nodes_delete",
     "blueprint.node_move",
     "blueprint.nodes_move",
+    "blueprint.organize",
+    "blueprint.node_clone",
+    "blueprint.nodes_duplicate",
+    "blueprint.fragment_paste",
     "blueprint.property_set",
     "blueprint.pin_connect",
     "blueprint.pin_disconnect",
@@ -83,23 +88,53 @@ pub(crate) fn function_edit_parameter(parameter: &str) -> bool {
     )
 }
 
-pub(crate) fn scope_function_edit(action: &mut SemanticActionDescriptor) {
+pub(crate) fn scope_function_edit(
+    action: &mut SemanticActionDescriptor,
+    callable: Option<crate::InterfaceKind>,
+) {
     if action.operation.as_str() == "behavior.interface_set" {
         action.description = Some(
-            "Update an existing Program function and its local callers. Changing the ports or visibility of a public function requires a verified cross-document usage scope."
+            "Update a Program function or task and its local callers. Only functions support purity. Changing public ports or visibility requires a verified cross-document usage scope."
                 .into(),
         );
-        action
-            .parameters
-            .retain(|parameter| function_edit_parameter(parameter.name.as_str()));
+        action.parameters.retain(|parameter| {
+            function_edit_parameter(parameter.name.as_str())
+                && !(callable == Some(crate::InterfaceKind::Task)
+                    && parameter.name.as_str() == "behavior.pure")
+        });
         if let Some(kind) = action
             .parameters
             .iter_mut()
             .find(|parameter| parameter.name.as_str() == "behavior.kind")
         {
-            kind.schema.allowed = vec![SemanticValue::Text("function".into())];
+            kind.schema.allowed = match callable {
+                Some(crate::InterfaceKind::Function) => {
+                    vec![SemanticValue::Text("function".into())]
+                }
+                Some(crate::InterfaceKind::Task) => vec![SemanticValue::Text("task".into())],
+                _ => vec![
+                    SemanticValue::Text("function".into()),
+                    SemanticValue::Text("task".into()),
+                ],
+            };
         }
     }
+}
+
+pub(crate) fn describe_graph_action(action: &mut SemanticActionDescriptor) {
+    let description = match action.operation.as_str() {
+        "blueprint.organize" => {
+            "Auto-arrange, align or distribute nodes on a graph without collapsed groups."
+        }
+        "blueprint.node_clone" | "blueprint.nodes_duplicate" => {
+            "Duplicate self-contained nodes and variable accesses within this graph. Keep their internal connections and existing variable bindings."
+        }
+        "blueprint.fragment_paste" => {
+            "Paste a self-contained fragment. Exact library dependencies must already be retained by this Program."
+        }
+        _ => return,
+    };
+    action.description = Some(description.into());
 }
 
 fn describe_variable_access(action: &mut SemanticActionDescriptor) {
@@ -224,7 +259,8 @@ pub(crate) fn schema(mut schema: ProjectDomainSchema) -> ProjectDomainSchema {
         .operations
         .retain(|op| supports_operation(op.action.operation.as_str()));
     for operation in &mut schema.operations {
-        scope_function_edit(&mut operation.action);
+        scope_function_edit(&mut operation.action, None);
+        describe_graph_action(&mut operation.action);
         describe_variable_access(&mut operation.action);
     }
     schema
@@ -269,15 +305,30 @@ pub(crate) fn query(
     )?;
     for node in &mut snapshot.nodes {
         node.affordances.retain_mut(|action| {
-            scope_function_edit(action);
+            describe_graph_action(action);
             describe_variable_access(action);
             let operation = action.operation.as_str();
+            if operation == "blueprint.organize" {
+                return parse_graph_target(&node.reference)
+                    .and_then(|(_, target)| root.definition().graph(target))
+                    .is_some_and(|graph| graph.groups_iter().len() == 0);
+            }
+            if operation == "blueprint.node_clone" {
+                return parse_node_target(&node.reference).is_some_and(|(_, target, id)| {
+                    root.definition().graph(target).is_some_and(|graph| {
+                        graph
+                            .node(id)
+                            .is_some_and(crate::fragment::can_duplicate_record)
+                    })
+                });
+            }
             if !matches!(
                 operation,
                 "behavior.interface_set" | "behavior.interface_delete"
             ) {
                 return supports_operation(operation);
             }
+            let set = operation == "behavior.interface_set";
             let definition = root.definition();
             crate::behavior::member_id(
                 &node.reference,
@@ -288,10 +339,12 @@ pub(crate) fn query(
             .ok()
             .and_then(|id| definition.interface(id))
             .is_some_and(|row| {
-                row.kind == crate::InterfaceKind::Function
-                    && row.graph.is_some()
-                    && (operation == "behavior.interface_set"
-                        || row.visibility == crate::InterfaceVisibility::Private)
+                scope_function_edit(action, Some(row.kind));
+                matches!(
+                    row.kind,
+                    crate::InterfaceKind::Function | crate::InterfaceKind::Task
+                ) && row.graph.is_some()
+                    && (set || row.visibility == crate::InterfaceVisibility::Private)
             })
         });
     }
@@ -559,7 +612,7 @@ pub(crate) fn prepare(
     let current = definition(root, asset)?;
     if matches!(
         request.operation.as_str(),
-        "behavior.function_create" | "behavior.interface_delete"
+        "behavior.function_create" | "behavior.task_create" | "behavior.interface_delete"
     ) {
         return prepare_function(root, &current, revision, pages, request, context);
     }
@@ -573,7 +626,12 @@ pub(crate) fn prepare(
             | "behavior.local_delete"
             | "behavior.interface_set"
     );
-    let (result, attachment) = if member_edit {
+    let (result, attachment) = if matches!(
+        request.operation.as_str(),
+        "blueprint.node_clone" | "blueprint.nodes_duplicate" | "blueprint.fragment_paste"
+    ) {
+        current.prepare_paged_fragment(&root.attachment, revision, request, context)?
+    } else if member_edit {
         let (result, attachment) =
             current.prepare_paged_member(&root.attachment, revision, request, context)?;
         if result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty() {
@@ -587,7 +645,8 @@ pub(crate) fn prepare(
             .ok_or_else(|| unsupported("action has no local Program effect"))?;
         if result.diff.changes.is_empty()
             && result.reverse_diff.changes.is_empty()
-            && current_state.is_noop_action(asset, revision, request, &result)?
+            && (request.operation.as_str() == "blueprint.organize"
+                || current_state.is_noop_action(asset, revision, request, &result)?)
         {
             return Ok(noop(source, result));
         }
@@ -631,23 +690,22 @@ pub(crate) fn prepare(
             .next_ordinals
             .get(&graph)
             .ok_or_else(|| invalid("Program graph order is missing"))?;
-        let appended = after.node_count() == before.node_count() + 1;
-        if appended {
-            let next_ordinal = ordinal
-                .checked_add(1)
-                .ok_or_else(|| budget("Program node order exhausted"))?;
-            Arc::make_mut(&mut next_ordinals).insert(graph, next_ordinal);
+        let mut nodes: BTreeMap<_, _> = footprint.nodes.into_iter().map(|id| (id, None)).collect();
+        if after.node_count() > before.node_count() {
+            // Page keys are sorted by identity. Author order follows the
+            // accepted member chain, independent of key and Diff ordering.
+            let mut next = ordinal;
+            for id in after.appended_nodes(&before)? {
+                let slot = nodes
+                    .get_mut(&id)
+                    .ok_or_else(|| invalid("new Program node missing from semantic effect"))?;
+                *slot = Some(next);
+                next = next
+                    .checked_add(1)
+                    .ok_or_else(|| budget("Program node order exhausted"))?;
+            }
+            Arc::make_mut(&mut next_ordinals).insert(graph, next);
         }
-        let nodes = footprint
-            .nodes
-            .into_iter()
-            .map(|id| {
-                (
-                    id,
-                    (appended && before.node(id).is_none()).then_some(ordinal),
-                )
-            })
-            .collect();
         edited_nodes.push(GraphNodeEdits {
             graph,
             before: Some(before),

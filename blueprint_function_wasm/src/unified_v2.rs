@@ -6,7 +6,6 @@
 
 use crate::profile::{ModuleError, ModuleErrorKind, scalar_features};
 use cell_blueprint_function::node_v2::{Capability, NodeContractV2, UNIFIED_NODE_V2_PROFILE};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -113,12 +112,13 @@ impl CapabilityGate for Box<dyn CapabilityGate> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeModuleManifestV2 {
-    pub profile: String,
-    #[serde(default)]
-    pub capabilities: Vec<Capability>,
-    pub nodes: Vec<NodeContractV2>,
+crate::section::object_struct! {
+    #[derive(Eq)]
+    pub struct NodeModuleManifestV2 {
+        pub profile: String,
+        pub capabilities: Vec<Capability>,
+        pub nodes: Vec<NodeContractV2>,
+    }
 }
 
 impl NodeModuleManifestV2 {
@@ -135,6 +135,8 @@ impl NodeModuleManifestV2 {
                 "manifest must declare 1..=256 nodes",
             ));
         }
+        cell_blueprint_function::node_v2::validate_capabilities(&self.capabilities)
+            .map_err(|e| ModuleError::new(ModuleErrorKind::Contract, e.to_string()))?;
         let mut seen_ids = BTreeSet::new();
         for node in &self.nodes {
             node.validate()

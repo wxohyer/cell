@@ -1,11 +1,9 @@
 use super::*;
 use cell_blueprint_function::node_v2::{
-    FrameLimits, FrameValue, NodeCallOutcome, UNIFIED_NODE_V2_ABI_VERSION,
-    decode_response_frame, encode_request_frame,
+    FrameLimits, FrameValue, NodeCallOutcome, UNIFIED_NODE_V2_ABI_VERSION, decode_response_frame,
+    encode_request_frame,
 };
-use wasmtime::{
-    Caller, Engine, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
-};
+use wasmtime::{Caller, Engine, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 pub const DEFAULT_FUEL: u64 = 20_000_000;
 
@@ -23,6 +21,7 @@ impl std::error::Error for UnifiedExecError {}
 struct StoreData<G> {
     limits: StoreLimits,
     gate: G,
+    undeclared_import: bool,
 }
 
 /// Single-engine bounded native executor for `cell.node.v2` modules with
@@ -34,18 +33,14 @@ pub struct UnifiedV2Executor {
 
 impl UnifiedV2Executor {
     pub fn new() -> Result<Self, UnifiedExecError> {
-        let engine =
-            crate::wasmtime_engine::new_epoch_task_engine().map_err(UnifiedExecError)?;
+        let engine = crate::wasmtime_engine::new_epoch_task_engine().map_err(UnifiedExecError)?;
         Ok(Self {
             engine,
             cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
-    fn compiled_module(
-        &self,
-        module: &ValidatedNodeV2Module,
-    ) -> Result<Module, UnifiedExecError> {
+    fn compiled_module(&self, module: &ValidatedNodeV2Module) -> Result<Module, UnifiedExecError> {
         {
             let cache = self
                 .cache
@@ -93,12 +88,16 @@ impl UnifiedV2Executor {
         fuel: u64,
         gate: G,
     ) -> Result<NodeCallOutcome, UnifiedExecError> {
-        if (entry_index as usize) >= module.manifest().nodes.len() {
-            return Err(UnifiedExecError("entry_index out of bounds".into()));
-        }
-        let limits = FrameLimits::default();
-        let request_bytes = encode_request_frame(inputs, limits)
+        let node = module
+            .manifest()
+            .nodes
+            .get(entry_index as usize)
+            .ok_or_else(|| UnifiedExecError("entry_index out of bounds".into()))?;
+        node.validate_inputs(inputs)
             .map_err(|e| UnifiedExecError(e.to_string()))?;
+        let limits = FrameLimits::default();
+        let request_bytes =
+            encode_request_frame(inputs, limits).map_err(|e| UnifiedExecError(e.to_string()))?;
 
         let compiled = self.compiled_module(module)?;
         let store_limits: StoreLimits = StoreLimitsBuilder::new()
@@ -110,20 +109,26 @@ impl UnifiedV2Executor {
             .build();
 
         let mut linker: Linker<StoreData<G>> = Linker::new(&self.engine);
+        // The linker must satisfy the whole module, but a sibling entry's
+        // declaration must never authorize a callback for this invocation.
         let caps = &module.manifest().capabilities;
         if caps.contains(&Capability::Bytes) {
+            let allowed = node.capabilities.contains(&Capability::Bytes);
             linker
                 .func_wrap(
                     "cell.cap.bytes",
                     "read",
-                    |mut caller: Caller<'_, StoreData<G>>,
-                     handle: i32,
-                     offset: i32,
-                     len: i32,
-                     out_ptr: i32|
-                     -> i32 {
-                        let Some(mem) =
-                            caller.get_export("memory").and_then(|e| e.into_memory())
+                    move |mut caller: Caller<'_, StoreData<G>>,
+                          handle: i32,
+                          offset: i32,
+                          len: i32,
+                          out_ptr: i32|
+                          -> i32 {
+                        if !allowed {
+                            caller.data_mut().undeclared_import = true;
+                            return -1;
+                        }
+                        let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory())
                         else {
                             return -1;
                         };
@@ -138,8 +143,7 @@ impl UnifiedV2Executor {
                         if len > 16 * 1024 * 1024 {
                             return -1;
                         }
-                        let Ok(bytes) =
-                            caller.data_mut().gate.on_bytes_read(handle, offset, len)
+                        let Ok(bytes) = caller.data_mut().gate.on_bytes_read(handle, offset, len)
                         else {
                             return -1;
                         };
@@ -153,16 +157,20 @@ impl UnifiedV2Executor {
                     },
                 )
                 .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let allowed = node.capabilities.contains(&Capability::Bytes);
             linker
                 .func_wrap(
                     "cell.cap.bytes",
                     "write",
-                    |mut caller: Caller<'_, StoreData<G>>,
-                     data_ptr: i32,
-                     data_len: i32|
-                     -> i32 {
-                        let Some(mem) =
-                            caller.get_export("memory").and_then(|e| e.into_memory())
+                    move |mut caller: Caller<'_, StoreData<G>>,
+                          data_ptr: i32,
+                          data_len: i32|
+                          -> i32 {
+                        if !allowed {
+                            caller.data_mut().undeclared_import = true;
+                            return -1;
+                        }
+                        let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory())
                         else {
                             return -1;
                         };
@@ -187,17 +195,21 @@ impl UnifiedV2Executor {
                 .map_err(|e| UnifiedExecError(e.to_string()))?;
         }
         if caps.contains(&Capability::Progress) {
+            let allowed = node.capabilities.contains(&Capability::Progress);
             linker
                 .func_wrap(
                     "cell.cap.progress",
                     "report",
-                    |mut caller: Caller<'_, StoreData<G>>,
-                     fraction: f32,
-                     label_ptr: i32,
-                     label_len: i32|
-                     -> i32 {
-                        let Some(mem) =
-                            caller.get_export("memory").and_then(|e| e.into_memory())
+                    move |mut caller: Caller<'_, StoreData<G>>,
+                          fraction: f32,
+                          label_ptr: i32,
+                          label_len: i32|
+                          -> i32 {
+                        if !allowed {
+                            caller.data_mut().undeclared_import = true;
+                            return 1;
+                        }
+                        let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory())
                         else {
                             return 1;
                         };
@@ -229,18 +241,25 @@ impl UnifiedV2Executor {
             .iter()
             .any(|cap| matches!(cap, Capability::BoundObject(_)))
         {
+            let allowed = node
+                .capabilities
+                .iter()
+                .any(|cap| matches!(cap, Capability::BoundObject(_)));
             linker
                 .func_wrap(
                     "cell.cap.object",
                     "call",
-                    |mut caller: Caller<'_, StoreData<G>>,
-                     op_ptr: i32,
-                     op_len: i32,
-                     args_ptr: i32,
-                     args_len: i32|
-                     -> i32 {
-                        let Some(mem) =
-                            caller.get_export("memory").and_then(|e| e.into_memory())
+                    move |mut caller: Caller<'_, StoreData<G>>,
+                          op_ptr: i32,
+                          op_len: i32,
+                          args_ptr: i32,
+                          args_len: i32|
+                          -> i32 {
+                        if !allowed {
+                            caller.data_mut().undeclared_import = true;
+                            return 1;
+                        }
+                        let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory())
                         else {
                             return 1;
                         };
@@ -291,6 +310,7 @@ impl UnifiedV2Executor {
             StoreData {
                 limits: store_limits,
                 gate,
+                undeclared_import: false,
             },
         );
         store.limiter(|data| &mut data.limits);
@@ -345,6 +365,11 @@ impl UnifiedV2Executor {
         let status = invoke
             .call(&mut store, (entry_index as i32, req_ptr, req_len, desc_ptr))
             .map_err(|e| UnifiedExecError(e.to_string()))?;
+        if store.data().undeclared_import {
+            return Err(UnifiedExecError(
+                "host import not declared by selected node".into(),
+            ));
+        }
         if status != 0 {
             return Err(UnifiedExecError(format!(
                 "guest invoke failed with ABI status {status}"
@@ -367,6 +392,10 @@ impl UnifiedV2Executor {
             .read(&store, resp_ptr, &mut resp_bytes)
             .map_err(|e| UnifiedExecError(e.to_string()))?;
 
-        decode_response_frame(&resp_bytes, limits).map_err(|e| UnifiedExecError(e.to_string()))
+        let outcome = decode_response_frame(&resp_bytes, limits)
+            .map_err(|e| UnifiedExecError(e.to_string()))?;
+        node.validate_outcome(&outcome)
+            .map_err(|e| UnifiedExecError(e.to_string()))?;
+        Ok(outcome)
     }
 }

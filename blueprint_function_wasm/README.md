@@ -15,6 +15,16 @@
 | `cell.sync-number.v1` / `cell.sync-number-errors.v1` | 独立的同步 Number Function；后者增加声明式业务错误。参见[同步合同](docs/sync-number-function-d2.md)、[错误合同](docs/sync-number-errors-d4.md)和[双端实现](docs/sync-business-backends-d4.md)。 |
 | `cell.node.v2` | 独立的节点清单与二进制调用帧，使用 [NodeContractV2](../blueprint_function/src/node_v2.rs) 声明能力。 |
 
+## 节点清单与调用
+
+`cell.node.v2` 是节点二进制帧的协议标识。当前清单是唯一输入格式。模块、节点和端口都使用
+具名 JSON 对象，所有字段必填，未知字段、重复键、同方向端口重名、重复能力与重复错误码均拒绝。
+没有声明的能力、输入、输出、错误码写成空数组。不同语言生成的 Wasm 使用同一清单。
+
+[原生执行器](src/unified_v2/native_executor.rs) 在进入客体前核对所选节点的输入数量和类型，
+返回后核对输出或声明的业务错误码。模块的导入集合用于链接，实际宿主回调还要求所选节点声明
+相应能力，并由运行宿主授权。复合值端口只检查顶层类别，内部结构由具体合同处理。
+
 ## Profile 注册与 ABI 边界
 
 作者引用、静态包和发布注册共用 [v1 名称分类](../blueprint_definition/src/function_library.rs)。

@@ -447,17 +447,20 @@ pub(crate) fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 macro_rules! envelope {
-    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
-        #[derive(Serialize)] struct $name { $($field: $ty),* }
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self,D::Error> {
-                #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Fields { $($field: $ty),* }
-                let fields: Fields = map_only(deserializer)?;
+    ($(#[$meta:meta])* $vis:vis $name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+        $(#[$meta])*
+        #[derive(serde::Serialize)]
+        $vis struct $name { $($vis $field: $ty),* }
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self,D::Error> {
+                #[derive(serde::Deserialize)] #[serde(deny_unknown_fields)] struct Fields { $($field: $ty),* }
+                let fields: Fields = $crate::wire::map_only(deserializer)?;
                 Ok(Self { $($field: fields.$field),* })
             }
         }
     };
 }
+pub(crate) use envelope;
 envelope!(RequestEnvelope {
     wire_version: u32,
     inputs: Values,

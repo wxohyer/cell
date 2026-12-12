@@ -36,6 +36,21 @@ fn build_minimal_v2_wasm(
     canned_response: &[u8],
     abi_version: i32,
 ) -> Vec<u8> {
+    let mut module = minimal_module(extra_import_module, canned_response, abi_version);
+    let manifest_bytes = serde_json::to_vec(manifest).unwrap();
+    module.section(&CustomSection {
+        name: std::borrow::Cow::Borrowed(NODE_V2_SECTION_NAME),
+        data: std::borrow::Cow::Owned(manifest_bytes),
+    });
+
+    module.finish()
+}
+
+fn minimal_module(
+    extra_import_module: Option<&str>,
+    canned_response: &[u8],
+    abi_version: i32,
+) -> Module {
     let mut module = Module::new();
 
     let mut types = TypeSection::new();
@@ -145,13 +160,90 @@ fn build_minimal_v2_wasm(
 
     module.section(&code);
 
-    let manifest_bytes = serde_json::to_vec(manifest).unwrap();
-    module.section(&CustomSection {
-        name: std::borrow::Cow::Borrowed(NODE_V2_SECTION_NAME),
-        data: std::borrow::Cow::Owned(manifest_bytes),
-    });
+    module
+}
 
-    module.finish()
+#[test]
+fn manifest_requires_current_named_fields_at_every_level() {
+    let manifest = sample_manifest(vec![]);
+    let sealed = seal_node_v2_module(
+        &minimal_module(None, &[], UNIFIED_NODE_V2_ABI_VERSION).finish(),
+        &manifest,
+    )
+    .unwrap();
+    assert_eq!(sealed.manifest(), &manifest);
+    let original = serde_json::to_value(&manifest).unwrap();
+    let reject = |value: serde_json::Value| {
+        let mut module = minimal_module(None, &[], UNIFIED_NODE_V2_ABI_VERSION);
+        module.section(&CustomSection {
+            name: NODE_V2_SECTION_NAME.into(),
+            data: serde_json::to_vec(&value).unwrap().into(),
+        });
+        assert_eq!(
+            ValidatedNodeV2Module::validate(module.finish().into())
+                .unwrap_err()
+                .kind,
+            ModuleErrorKind::Section
+        );
+    };
+    for path in ["", "/nodes/0", "/nodes/0/inputs/0", "/nodes/0/outputs/0"] {
+        let fields = original.pointer(path).unwrap().as_object().unwrap();
+        for name in fields.keys() {
+            let mut bad = original.clone();
+            bad.pointer_mut(path)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(name);
+            reject(bad);
+        }
+        let mut bad = original.clone();
+        bad.pointer_mut(path).unwrap()["extra"] = true.into();
+        reject(bad);
+    }
+    let mut positional = original;
+    positional["nodes"][0]["inputs"][0] = serde_json::json!(["x", "int"]);
+    reject(positional);
+}
+
+#[test]
+fn duplicate_declarations_are_not_ambiguous() {
+    let mut manifest = sample_manifest(vec![Capability::Bytes, Capability::Bytes]);
+    assert!(manifest.validate().is_err());
+    manifest.capabilities.pop();
+    let node = &mut manifest.nodes[0];
+    node.inputs.push(node.inputs[0].clone());
+    assert!(node.validate().is_err());
+    node.inputs.pop();
+    node.error_codes = vec!["bad".into(), "bad".into()];
+    assert!(node.validate().is_err());
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+#[test]
+fn invocation_checks_arity_types_and_business_errors_against_the_selected_node() {
+    use cell_blueprint_function::node_v2::NodeBusinessError;
+    let executor = native_executor::UnifiedV2Executor::new().unwrap();
+    let mut manifest = sample_manifest(vec![]);
+    manifest.nodes[0].error_codes.push("invalid".into());
+    let invoke = |inputs: &[FrameValue], result: NodeCallOutcome| {
+        let canned = encode_response_frame(&result, FrameLimits::default()).unwrap();
+        let wasm = build_minimal_v2_wasm(&manifest, None, &canned, UNIFIED_NODE_V2_ABI_VERSION);
+        let module = ValidatedNodeV2Module::validate(wasm.into()).unwrap();
+        executor.invoke_host_free(&module, 0, inputs, native_executor::DEFAULT_FUEL)
+    };
+    let ok = NodeCallOutcome::Ok(vec![FrameValue::Int(1)]);
+    assert!(invoke(&[], ok.clone()).is_err());
+    assert!(invoke(&[FrameValue::Float(1.0)], ok).is_err());
+    let inputs = [FrameValue::Int(1)];
+    assert!(invoke(&inputs, NodeCallOutcome::Ok(vec![])).is_err());
+    assert!(invoke(&inputs, NodeCallOutcome::Ok(vec![FrameValue::Bool(true)])).is_err());
+    let failure = |code| NodeCallOutcome::BusinessError(NodeBusinessError::new(code, "detail"));
+    assert!(invoke(&inputs, failure("unlisted")).is_err());
+    assert_eq!(
+        invoke(&inputs, failure("invalid")).unwrap(),
+        failure("invalid")
+    );
 }
 
 #[test]
@@ -399,7 +491,7 @@ fn native_executor_wires_bound_object_capability_gate_end_to_end() {
     code.function(&f2);
     module.section(&code);
 
-    let manifest = NodeModuleManifestV2 {
+    let mut manifest = NodeModuleManifestV2 {
         profile: UNIFIED_NODE_V2_PROFILE.into(),
         capabilities: vec![Capability::BoundObject(
             blueprint_definition::function_library::HostContextObjectKind::Animator,
@@ -419,8 +511,25 @@ fn native_executor_wires_bound_object_capability_gate_end_to_end() {
             error_codes: vec![],
         }],
     };
+    let mut sibling = manifest.nodes[0].clone();
+    sibling.id.push_str("_no_access");
+    sibling.capabilities.clear();
+    manifest.nodes.push(sibling);
     let sealed = seal_node_v2_module(&module.finish(), &manifest).unwrap();
     let executor = native_executor::UnifiedV2Executor::new().unwrap();
+    let denied = executor
+        .invoke_with_gate(
+            &sealed,
+            1,
+            &[],
+            native_executor::DEFAULT_FUEL,
+            RecordingGate {
+                calls: calls.clone(),
+            },
+        )
+        .unwrap_err();
+    assert!(denied.0.contains("not declared by selected node"));
+    assert!(calls.lock().unwrap().is_empty());
     let gate = RecordingGate {
         calls: std::sync::Arc::clone(&calls),
     };
@@ -443,12 +552,7 @@ fn native_executor_wires_bytes_capability_gate_end_to_end() {
         written: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     }
     impl CapabilityGate for BytesGate {
-        fn on_bytes_read(
-            &mut self,
-            handle: u32,
-            offset: u32,
-            len: u32,
-        ) -> Result<Vec<u8>, String> {
+        fn on_bytes_read(&mut self, handle: u32, offset: u32, len: u32) -> Result<Vec<u8>, String> {
             if handle != 7 {
                 return Err("unknown handle".into());
             }

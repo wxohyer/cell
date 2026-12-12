@@ -551,6 +551,35 @@ impl PathTracer {
         profile: RecipeDisplayProfile,
         denoise: GpuDenoiseMode,
     ) -> Result<(), String> {
+        self.encode_resolve_filtered(
+            encoder,
+            pins,
+            budget,
+            target,
+            exposure,
+            profile,
+            TraceResolveFilters {
+                denoise,
+                sharpness: 0.0,
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_resolve_filtered(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        target: TraceResolveTarget<'_>,
+        exposure: f32,
+        profile: RecipeDisplayProfile,
+        filters: TraceResolveFilters,
+    ) -> Result<(), String> {
+        let TraceResolveFilters { denoise, sharpness } = filters;
+        if !(0.0..=1.0).contains(&sharpness) {
+            return Err("Resolve sharpness must be in [0, 1]".into());
+        }
         if target.size.0 == 0 || target.size.1 == 0 {
             return Err("Resolve target dimensions must be non-zero".into());
         }
@@ -749,6 +778,11 @@ impl PathTracer {
         let flags =
             u32::from(has_catcher) | (u32::from(encode_srgb) << 1) | (u32::from(use_denoised) << 2);
 
+        let detail = if use_denoised && target.size == (active_src.width, active_src.height) {
+            sharpness
+        } else {
+            0.0
+        };
         let resolve_u = ResolveParamsGpu {
             sizes: [
                 active_src.width,
@@ -762,7 +796,7 @@ impl PathTracer {
                 presented.settings.debug_mode,
                 flags,
             ],
-            exposure: [scale, 0.0, 0.0, 0.0],
+            exposure: [scale, detail, 0.0, 0.0],
         };
         let u_lease = lease(&self.domain, &self.consumer, ResourceClass::Upload, u_bytes)?;
         let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -19,6 +19,7 @@ render = { path = "../render", features = ["pathtrace"] }
   - 移除一切旧版人为材质互斥限制与 `RecipeRenderPlan` / `RendererManagedPlan` 分叉路径；`Compact4` 与 `Extended8` ABI 共用同一 3 个只读 storage buffer + 2 张 storage texture 的紧凑绑定布局，原生兼容 WebGPU `downlevel_defaults()`。
 - **渐进累积与零延迟 Resolve（`tracer.rs` + `shaders/resolve.wgsl`）**：`output_target` 使用 `texture_storage_2d_array<r32float, read_write>`（4 层诊断 / 10 层 Beauty+Coverage+OIDN Guides / 13 层 +ShadowCatcher）；曝光 EV 与显示色调映射曲线（`RecipeDisplayProfile`）仅在全屏 `resolve.wgsl` 片段着色器中实时执行，无需重启采样。
 - **GPU 实时降噪（`shaders/denoise_atrous.wgsl`）** 在独立缓冲区进行 À-trous 滤波。首轮抑制局部噪声，后续大步长滤波根据采样数与步长收紧相对亮度差阈值，避免抹平同一材质表面的窄接触阴影。原始光追累积保持不变。
+- **显示锐化（`shaders/resolve.wgsl`）** 由调用方通过 `TraceResolveFilters` 显式启用，仅在 GPU 降噪输出与显示目标同尺寸时生效。色调映射后按中心和上下左右四点的亮度调整 RGB 增益，限制在局部亮度范围内。合成背景时跳过含部分覆盖或透明像素的邻域。该步骤不改变 HDR 累积、降噪缓存或透明度。
 - **任务与宿主生命周期（`job.rs` + `pipelines.rs`）**：`RenderJob` 管理有界分块采样、首轮与终轮回读、静态配方 profile 校验及取消排空；`PathTracer::prepare_pipeline` 复用设备级异步管线缓存（Native 后台线程 / Web 异步编译）。
 
 ## 几何与贴图准入

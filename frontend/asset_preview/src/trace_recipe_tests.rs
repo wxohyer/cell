@@ -21,6 +21,22 @@ use render::{
     },
     three_d::*,
 };
+
+#[test]
+fn model_detail_fades_in_only_on_native_completed_sweeps() {
+    let view = |scale, moving| {
+        ModelViewport::new(math::Vec2::splat(512.), 2., 8192, scale, moving).unwrap()
+    };
+    let native = view(1., false);
+    assert_eq!(native.detail_strength(0), 0.);
+    assert_eq!(native.detail_strength(4), 0.);
+    assert_eq!(native.detail_strength(10), 0.2);
+    assert_eq!(native.detail_strength(16), 0.4);
+    assert_eq!(native.detail_strength(1024), 0.4);
+    assert_eq!(view(1., true).detail_strength(64), 0.);
+    assert_eq!(view(0.65, false).detail_strength(64), 0.);
+}
+
 /// 测试中向正式桥提供真实验证几何和模型 owner 的资源源。
 struct Source {
     geometry: geometry::PreviewGeometry,

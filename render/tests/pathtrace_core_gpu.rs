@@ -25,7 +25,7 @@ use render::{
         },
         job::RenderJob,
         prepare::{PreparedScene, prepare},
-        tracer::{TraceResolveTarget, TraceSettings, validate_catcher_mean},
+        tracer::{TraceResolveFilters, TraceResolveTarget, TraceSettings, validate_catcher_mean},
         validate_scene_settings,
     },
 };
@@ -781,7 +781,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         pump_job_to_completion(&domain, &mut job);
         assert_eq!(job.completed_spp(), 2);
 
-        let resolve_and_read = |job: &RenderJob, mode: GpuDenoiseMode| -> Vec<[u8; 4]> {
+        let read_filtered = |job: &RenderJob, mode, sharpness, w: u32| {
             let scope = domain
                 .device()
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -813,7 +813,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                 .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             job.tracer
-                .encode_resolve_profile_with_denoise(
+                .encode_resolve_filtered(
                     &mut enc,
                     &mut pins,
                     &mut budget,
@@ -824,9 +824,12 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                     },
                     0.0,
                     RecipeDisplayProfile::NarkowiczFit,
-                    mode,
+                    TraceResolveFilters {
+                        denoise: mode,
+                        sharpness,
+                    },
                 )
-                .expect("encode_resolve_profile_with_denoise");
+                .expect("encode_resolve_filtered");
             enc.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
                     texture: &tex,
@@ -882,6 +885,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             out
         };
 
+        let resolve_and_read = |job: &RenderJob, mode| read_filtered(job, mode, 0., w);
         let raw_a = resolve_and_read(&job, GpuDenoiseMode::Off);
         let light = resolve_and_read(&job, GpuDenoiseMode::Light);
         let standard = resolve_and_read(&job, GpuDenoiseMode::Standard);
@@ -981,6 +985,45 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             raw > 40. && filtered > 0.75 * raw,
             "standard denoise lost the narrow shadow: raw={raw}, filtered={filtered}"
         );
+
+        // Detail is display-only. Exercise both bypasses and re-resolve the
+        // same denoised frame after sharpening to catch cache contamination.
+        let off = GpuDenoiseMode::Off;
+        let mode = GpuDenoiseMode::Standard;
+        assert_eq!(
+            read_filtered(&job, off, 0.4, w),
+            resolve_and_read(&job, off)
+        );
+        assert_eq!(
+            read_filtered(&job, mode, 0.4, w * 2),
+            read_filtered(&job, mode, 0., w * 2)
+        );
+        let before = resolve_and_read(&job, mode);
+        let detail = read_filtered(&job, mode, 0.4, w);
+        assert_ne!(detail, before);
+        assert_eq!(resolve_and_read(&job, mode), before);
+        assert_eq!(job.completed_spp(), 16);
+        for (i, pixel) in detail.iter().enumerate() {
+            assert_eq!(pixel[3], before[i][3]);
+            let x = i % w as usize;
+            let y = i / w as usize;
+            let lum =
+                |p: [u8; 4]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+            let mut lo = lum(before[i]);
+            let mut hi = lo;
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x.saturating_add_signed(dx).min(w as usize - 1);
+                let ny = y.saturating_add_signed(dy).min(h as usize - 1);
+                let value = lum(before[ny * w as usize + nx]);
+                lo = lo.min(value);
+                hi = hi.max(value);
+            }
+            // Allow one code value for the two 8-bit quantizations.
+            assert!(
+                (lo - 1.0..=hi + 1.0).contains(&lum(*pixel)),
+                "halo at ({x},{y})"
+            );
+        }
     });
 }
 

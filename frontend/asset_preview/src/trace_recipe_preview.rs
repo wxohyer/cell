@@ -6,7 +6,7 @@ use math::Rect;
 use render::pathtrace::{
     TraceCapabilities,
     job::{RenderJob, Wake},
-    tracer::{PresentedView, TraceImage, TraceResolveTarget},
+    tracer::{PresentedView, TraceImage, TraceResolveFilters, TraceResolveTarget},
 };
 use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
 use std::sync::{
@@ -66,6 +66,15 @@ pub(crate) struct ModelViewport {
 }
 
 impl ModelViewport {
+    // Fade in only on completed sweeps. Sharpening early noise or a
+    // reduced interaction frame makes fine lines shimmer while orbiting.
+    fn detail_strength(self, spp: u32) -> f32 {
+        if self.sample != [self.display.0, self.display.1] {
+            return 0.0;
+        }
+        0.40 * (spp.saturating_sub(4).min(12) as f32 / 12.0)
+    }
+
     pub(crate) fn new(
         bounds: math::Vec2,
         dpr: f32,
@@ -1204,7 +1213,7 @@ impl TraceRecipePreview {
                 .map_err(|e| e.to_string())?,
         };
         target.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        active.job.tracer.encode_resolve_profile_with_denoise(
+        active.job.tracer.encode_resolve_filtered(
             frame.encoder,
             frame.pins,
             frame.resources,
@@ -1215,7 +1224,12 @@ impl TraceRecipePreview {
             },
             exposure,
             display_profile,
-            self.model_denoise,
+            TraceResolveFilters {
+                denoise: self.model_denoise,
+                sharpness: self
+                    .model_viewport
+                    .map_or(0.0, |v| v.detail_strength(resolve.spp)),
+            },
         )?;
         if self.model_camera.is_some() {
             // An encoder may be abandoned before submission. Only a confirmed

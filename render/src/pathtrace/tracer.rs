@@ -119,6 +119,15 @@ pub enum GpuDenoiseMode {
     Strong,
 }
 
+/// Display-only filters. Sharpening is applied only to native-size GPU
+/// denoised output, leaving raw, diagnostic and resampled views untouched.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TraceResolveFilters {
+    pub denoise: GpuDenoiseMode,
+    /// Contrast-limited detail strength in [0, 1]. Zero disables it.
+    pub sharpness: f32,
+}
+
 impl GpuDenoiseMode {
     fn steps(self) -> &'static [u32] {
         match self {

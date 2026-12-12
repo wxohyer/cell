@@ -676,7 +676,13 @@ mod new_process {
             saved,
             "new PID redo all seven original delete deltas"
         );
+        // The eighth step restores the logical Saved selection, separately
+        // from the seven authored deletes already checked above.
+        assert_eq!(saved_bytes(&s, asset).await, before);
+        command(&s, ProjectCommand::Redo).await;
+        assert_eq!(saved_bytes(&s, asset).await, saved);
         let current = author(&s, asset).await;
+        assert_eq!(proof(&s, asset, &current), expected);
         let document = decode_program(&bytes(&current)).unwrap();
         let node = call(&document);
         let target = GraphTarget::Definition {

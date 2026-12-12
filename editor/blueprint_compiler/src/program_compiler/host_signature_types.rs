@@ -139,3 +139,81 @@ pub fn host_signatures_with_context(
         ))
     })
 }
+
+/// Validate the complete catalog without erasing nominal type contracts.
+pub fn validate_host_catalog(specs: &[HostOperationSpec]) -> Result<(), ProgramCompileError> {
+    let mut seen = BTreeSet::new();
+    if specs.len() > HostOperation::ALL.len() {
+        return Err(error("host catalog exceeds operation budget"));
+    }
+    for spec in specs {
+        spec.validate().map_err(error)?;
+        let mut names = BTreeSet::new();
+        if !seen.insert(spec.operation) {
+            return Err(error("ambiguous host operation catalog"));
+        }
+        if spec.inputs.len() > 256
+            || spec.outputs.len() > 256
+            || spec.inputs.iter().chain(&spec.outputs).any(|p| {
+                p.name.len() > 256
+                    || matches!(p.name.as_str(), "exec" | "then" | "completed")
+                    || !names.insert(&p.name)
+            })
+        {
+            return Err(error("host port identity or budget is invalid"));
+        }
+    }
+    Ok(())
+}
+/// Compatibility inventory for scalar Host ports. Nominal operations require
+/// `host_signatures_for_definition` or the exact frozen context variant.
+pub fn host_signatures(
+    specs: &[HostOperationSpec],
+) -> Result<Vec<HostSignature>, ProgramCompileError> {
+    validate_host_catalog(specs)?;
+    let scalar = specs
+        .iter()
+        .filter(|s| {
+            !s.inputs
+                .iter()
+                .chain(&s.outputs)
+                .any(|p| matches!(p.ty, ValueType::Typed(_)))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    host_signatures_using(&scalar, &author_type)
+}
+fn host_signatures_using(
+    specs: &[HostOperationSpec],
+    resolve: &impl Fn(&ValueType) -> Result<PinType, ProgramCompileError>,
+) -> Result<Vec<HostSignature>, ProgramCompileError> {
+    validate_host_catalog(specs)?;
+    specs
+        .iter()
+        .map(|s| {
+            let convert = |p: &blueprint::HostParameter, d| {
+                Ok(PinDefinition {
+                    id: p.name.clone().into(),
+                    label: p.name.clone().into(),
+                    data_type: resolve(&p.ty)?,
+                    direction: d,
+                    port: None,
+                })
+            };
+            Ok(HostSignature {
+                operation: s.operation,
+                version: s.version,
+                inputs: s
+                    .inputs
+                    .iter()
+                    .map(|p| convert(p, PinDirection::Input))
+                    .collect::<Result<_, ProgramCompileError>>()?,
+                outputs: s
+                    .outputs
+                    .iter()
+                    .map(|p| convert(p, PinDirection::Output))
+                    .collect::<Result<_, ProgramCompileError>>()?,
+            })
+        })
+        .collect()
+}

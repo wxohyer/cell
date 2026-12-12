@@ -250,3 +250,111 @@ impl ObjectApi {
         check_values(&method.outputs, values)
     }
 }
+
+/// Scalar conversions are shared by record fields, arguments and return ports.
+pub fn scalar_field(key: &str, kind: PortValueKind) -> Result<Field, FrameError> {
+    let ty = match kind {
+        PortValueKind::Bool => ScalarType::Boolean,
+        PortValueKind::Int => ScalarType::Integer,
+        PortValueKind::Float => ScalarType::Number,
+        PortValueKind::String => ScalarType::String,
+        _ => return Err(FrameError::InvalidContract("unsupported object scalar")),
+    };
+    Ok(Field {
+        key: key.into(),
+        ty,
+        constraints: if ty == ScalarType::String {
+            ScalarConstraints::String {
+                max_bytes: MAX_TEXT as u32,
+            }
+        } else {
+            ScalarConstraints::None
+        },
+    })
+}
+
+pub trait BlueprintSnapshot: FrameCodec {
+    fn fields() -> Result<Vec<Field>, FrameError>;
+    fn construct(values: Vec<FrameValue>) -> Result<Self, FrameError>;
+}
+
+pub trait BlueprintObject: BlueprintSnapshot {
+    fn api() -> Result<ObjectApi, FrameError>;
+    const ENTRIES: &'static [NodeGuestEntryV2];
+}
+
+/// Method-local collector. No subscription identity or host access crosses the ABI.
+pub struct ObjectEvents {
+    allowed: &'static [&'static str],
+    values: Vec<FrameValue>,
+    failed: bool,
+}
+impl ObjectEvents {
+    pub fn new(allowed: &'static [&'static str]) -> Self {
+        Self {
+            allowed,
+            values: vec![],
+            failed: false,
+        }
+    }
+    pub fn emit(&mut self, key: &str) {
+        if let Some(index) = self.allowed.iter().position(|s| *s == key)
+            && self.values.len() < MAX_EVENTS
+        {
+            self.values.push(FrameValue::Int(index as i64));
+        } else {
+            self.failed = true;
+        }
+    }
+    pub fn finish(
+        self,
+        mut result: NodeCallOutcome,
+        state: Option<FrameValue>,
+    ) -> Result<NodeCallOutcome, FrameError> {
+        if self.failed {
+            return Err(FrameError::InvalidContract(
+                "undeclared or excessive object event",
+            ));
+        }
+        if let NodeCallOutcome::Ok(values) = &mut result {
+            if let Some(state) = state {
+                values.insert(0, state);
+            }
+            if !self.allowed.is_empty() {
+                values.push(FrameValue::Array(self.values));
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// Applies the same checks when a Rust adapter is called directly or through Wasm.
+pub fn invoke<T: BlueprintObject>(
+    index: usize,
+    request: &[u8],
+    call: impl FnOnce(Vec<FrameValue>) -> Result<NodeCallOutcome, FrameError>,
+) -> Result<Vec<u8>, FrameError> {
+    let api = T::api()?;
+    let values = decode_request_frame(request, FrameLimits::default())?;
+    api.check_request(index, &values)?;
+    let result = call(values)?;
+    match &result {
+        NodeCallOutcome::Ok(outputs) => api.check_success(index, outputs)?,
+        NodeCallOutcome::BusinessError(error)
+            if index == 0 || !api.methods[index - 1].errors.contains(&error.code) =>
+        {
+            return Err(FrameError::TypeMismatch("undeclared business error"));
+        }
+        _ => {}
+    }
+    encode_response_frame(&result, FrameLimits::default())
+}
+
+#[macro_export]
+macro_rules! export_object_guest {
+    ($ty:ty) => {
+        pub const CELL_NODE_V2_ENTRIES: &[$crate::node_v2::NodeGuestEntryV2] =
+            <$ty as $crate::object::BlueprintObject>::ENTRIES;
+        $crate::export_node_v2_abi!();
+    };
+}

@@ -1,0 +1,69 @@
+{
+  "constructor": "create",
+  "events": [
+    "cycle_completed"
+  ],
+  "fields": [
+    {
+      "constraints": {
+        "kind": "number",
+        "max": 719.9999999999999,
+        "min": 0
+      },
+      "key": "angle",
+      "ty": "number"
+    },
+    {
+      "constraints": {
+        "kind": "integer",
+        "min": "0"
+      },
+      "key": "cycles",
+      "ty": "integer"
+    }
+  ],
+  "key": "engine",
+  "library": {
+    "id": "org.example.fourstroke",
+    "namespace": "9bfd35be-f288-4be4-8ab9-b4a61a80fc37",
+    "version": "1.0.0"
+  },
+  "methods": [
+    {
+      "emits": [
+        "cycle_completed"
+      ],
+      "errors": [
+        "invalid_step"
+      ],
+      "id": "advance",
+      "inputs": [
+        {
+          "constraints": {
+            "kind": "none"
+          },
+          "key": "delta",
+          "ty": "number"
+        }
+      ],
+      "outputs": [],
+      "receiver": "write"
+    },
+    {
+      "emits": [],
+      "errors": [],
+      "id": "read_angle",
+      "inputs": [],
+      "outputs": [
+        {
+          "constraints": {
+            "kind": "none"
+          },
+          "key": "result",
+          "ty": "number"
+        }
+      ],
+      "receiver": "read"
+    }
+  ]
+}

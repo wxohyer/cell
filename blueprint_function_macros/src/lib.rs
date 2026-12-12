@@ -69,3 +69,20 @@ pub fn blueprint_sync_number_try(input: TokenStream) -> TokenStream {
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
+
+mod object;
+#[proc_macro_derive(BlueprintSnapshot, attributes(snapshot))]
+pub fn blueprint_snapshot(item: TokenStream) -> TokenStream {
+    syn::parse(item)
+        .and_then(object::snapshot)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+#[proc_macro_attribute]
+pub fn blueprint_object(attr: TokenStream, item: TokenStream) -> TokenStream {
+    syn::parse(item)
+        .and_then(|item| object::expand(attr, item))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}

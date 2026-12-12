@@ -956,6 +956,14 @@ macro_rules! export_node_v2_guest {
             )+
         ];
 
+        $crate::export_node_v2_abi!();
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! export_node_v2_abi {
+    () => {
         #[cfg(target_arch = "wasm32")]
         #[unsafe(no_mangle)]
         pub extern "C" fn cell_node_v2_abi_version() -> i32 {

@@ -332,3 +332,18 @@ field=None。原 sync_number 源码及旧 profile 保持原规则；完整 API�
 `LibraryCatalogEntry` 由 SDK 唯一声明，包含完整 `LibrarySpec`、`ExactCallableRef` 与可选精确
 `LibraryPackageSource`；compiler、发布构建与 Player 共享该类型，运行器无需依赖作者编译器。
 `validate` 只核验结构与来源自洽，不授予执行权限；组合根仍需核验实际实现、摘要、目标平台和能力。
+
+## 快照对象
+
+[发动机示例](../examples/blueprint/object/engine.rs) 用 `#[derive(BlueprintSnapshot)]`
+将具名结构的字段按声明顺序映射到只读属性和构造参数。字段可用
+`#[snapshot(key = "angle", constraints = ...)]` 固定外部名称和标量范围。
+`#[blueprint_object(...)]` 只收集当前 impl 中有 `#[method(id = "...")]` 的方法。
+`&self` 用于查询，`&mut self` 用于修改。声明 `emits` 时最后一个参数必须接收
+`&mut ObjectEvents`。它只在调用内有效，业务失败会丢弃候选状态和事件。
+返回值支持空、单个标量或对应的 `Result<T, NodeBusinessError>`。
+
+`BlueprintObject::api()` 和 `export_object_guest!` 共用同一方法顺序。
+[构建脚本](../examples/blueprint/object/build.py) 将受信任的 Rust 示例编译为描述工具和
+Wasm，独立编译 [C 实现](../examples/blueprint/object/engine.c)，然后封装并比较两份成品。
+接收外部成品时仅使用 [inspect](../blueprint_function_wasm/README.md)，无需执行描述工具。

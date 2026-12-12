@@ -1,6 +1,6 @@
 //! Product profile registration shared by publication and Player's Task adapter.
 
-use crate::section::{BUFFER_PROFILE, HOST_TASK_PROFILE, PROFILE, TYPED_PROFILE};
+use blueprint_definition::function_library::is_v1_task_profile;
 use cell_blueprint_function::{LibraryTarget, node_v2::UNIFIED_NODE_V2_PROFILE};
 
 /// Checks only the target and profile name. The v1 callable section and the
@@ -8,10 +8,9 @@ use cell_blueprint_function::{LibraryTarget, node_v2::UNIFIED_NODE_V2_PROFILE};
 /// Player registers synchronous Number functions separately.
 pub fn supports_task_or_node_release_profile(target: LibraryTarget, profile: &str) -> bool {
     match target {
-        LibraryTarget::Native | LibraryTarget::Web => matches!(
-            profile,
-            PROFILE | BUFFER_PROFILE | TYPED_PROFILE | HOST_TASK_PROFILE | UNIFIED_NODE_V2_PROFILE
-        ),
+        LibraryTarget::Native | LibraryTarget::Web => {
+            is_v1_task_profile(profile) || profile == UNIFIED_NODE_V2_PROFILE
+        }
     }
 }
 

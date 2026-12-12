@@ -14,21 +14,10 @@ pub const SYNC_NUMBER_PROFILE: &str =
     blueprint_definition::function_library::SYNC_NUMBER_WASM_PROFILE;
 pub const SYNC_NUMBER_ERRORS_PROFILE: &str =
     blueprint_definition::function_library::SYNC_NUMBER_ERRORS_WASM_PROFILE;
-pub fn is_sync_number_profile(profile: &str) -> bool {
-    matches!(profile, SYNC_NUMBER_PROFILE | SYNC_NUMBER_ERRORS_PROFILE)
-}
-/// Profiles understood by the v1 callable section, independent of release targets.
-pub fn supported_profile(profile: &str) -> bool {
-    matches!(
-        profile,
-        PROFILE
-            | BUFFER_PROFILE
-            | TYPED_PROFILE
-            | HOST_TASK_PROFILE
-            | SYNC_NUMBER_PROFILE
-            | SYNC_NUMBER_ERRORS_PROFILE
-    )
-}
+
+pub use blueprint_definition::function_library::{
+    is_sync_number_profile, is_v1_callable_profile as supported_profile,
+};
 
 pub(crate) fn supported_abi_profile(abi_version: u32, profile: &str) -> bool {
     abi_version == cell_blueprint_function::guest::ABI_VERSION && supported_profile(profile)

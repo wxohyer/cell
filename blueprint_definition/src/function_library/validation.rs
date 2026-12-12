@@ -767,17 +767,7 @@ impl ExactCallableRef {
             } => {
                 digest(package_digest, "implementation.package_digest")?;
                 digest(module_digest, "implementation.module_digest")?;
-                if *abi_version != 1
-                    || !matches!(
-                        profile.as_str(),
-                        SCALAR_WASM_PROFILE
-                            | BUFFER_WASM_PROFILE
-                            | TYPED_WASM_PROFILE
-                            | HOST_TASK_WASM_PROFILE
-                            | SYNC_NUMBER_WASM_PROFILE
-                            | SYNC_NUMBER_ERRORS_WASM_PROFILE
-                    )
-                {
+                if *abi_version != 1 || !is_v1_callable_profile(profile) {
                     return Err(reject(
                         LibraryErrorCode::InvalidImplementation,
                         "implementation",
@@ -850,10 +840,7 @@ pub fn validate_wasm_library_profile(library: &LibrarySpec, profile: &str) -> Re
 }
 /// Author snapshots and exact resolved calls share the same profile semantics.
 pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> Result {
-    if matches!(
-        profile,
-        SYNC_NUMBER_WASM_PROFILE | SYNC_NUMBER_ERRORS_WASM_PROFILE
-    ) {
+    if is_sync_number_profile(profile) {
         let number = |ports: &[CallablePortSpec]| {
             ports.len() == 1 && ports[0].value_type == ScalarType::Number
         };
@@ -931,10 +918,8 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
         }
         return Ok(());
     }
-    if !matches!(
-        profile,
-        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE | HOST_TASK_WASM_PROFILE
-    ) || function.call_kind != CallableKind::Task
+    if !is_v1_task_profile(profile)
+        || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()
         || function.host_context.is_some()

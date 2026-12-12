@@ -17,6 +17,9 @@
 
 ## Profile 注册与 ABI 边界
 
+作者引用、静态包和发布注册共用 [v1 名称分类](../blueprint_definition/src/function_library.rs)。
+只做静态校验的构建无需创建执行器的取消令牌占用状态或进度会话。
+
 | 入口 | Native 与 Web 的判定范围 |
 | --- | --- |
 | [ModuleSection](src/section.rs) 与 [ValidatedPackage](src/package.rs) | `cell.blueprint.functions.v1` 只接收 ABI 1，允许表中四种 v1 Task 和两种同步 Number。 |

@@ -40,6 +40,25 @@ pub const SYNC_NUMBER_WASM_PROFILE: &str = "cell.sync-number.v1";
 /// Direct Number Function with an indexed, declared business-failure channel.
 pub const SYNC_NUMBER_ERRORS_WASM_PROFILE: &str = "cell.sync-number-errors.v1";
 
+/// Name classification only. Call shape, ABI and execution grants are checked separately.
+pub fn is_v1_task_profile(profile: &str) -> bool {
+    matches!(
+        profile,
+        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE | HOST_TASK_WASM_PROFILE
+    )
+}
+
+pub fn is_sync_number_profile(profile: &str) -> bool {
+    matches!(
+        profile,
+        SYNC_NUMBER_WASM_PROFILE | SYNC_NUMBER_ERRORS_WASM_PROFILE
+    )
+}
+
+pub fn is_v1_callable_profile(profile: &str) -> bool {
+    is_v1_task_profile(profile) || is_sync_number_profile(profile)
+}
+
 strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

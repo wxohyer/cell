@@ -132,10 +132,7 @@ impl CellEditor {
         });
         if toolbar_draft
             || self.behavior_reuse.has_unconfirmed_draft(scene)
-            || self
-                .blueprint_variables
-                .as_ref()
-                .is_some_and(|form| form.has_draft(scene))
+            || self.has_blueprint_member_draft()
             || self.ui_resource_author.has_unconfirmed_draft(scene)
             || self.inspector_host.ui.has_unconfirmed_draft(scene)
             || self.author_views.has_unconfirmed_canvas_draft(scene)

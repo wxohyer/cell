@@ -3,9 +3,18 @@
 `blueprint_editor_frontend`（`frontend/blueprint`）负责蓝图的可视化编辑：画布、节点库、
 属性、声明表单、图组织和调试展示。它将交互转为带身份与版本的意图，由 Host 执行正式命令。
 
+## 声明面板
+
+变量和函数共用侧栏。函数树中可以新建函数或异步任务，编辑名称、输入和输出参数，确认后提交一次声明命令。取消会丢弃草稿。只有函数显示纯度开关。公开任务仅允许改名，存在调用方时不允许直接删除。
+
 ## 节点操作
 
-- `Timeline` 双击打开 Float 曲线面板；以外部时间取样，不自行播放。参见 [Timeline](../../docs/architecture/blueprint-timeline.md)。
+- 变量读取使用单行胶囊，赋值和常用算术、比较、逻辑节点使用紧凑布局。Print String 默认只显示执行、文本和后续执行引脚，点击标题右侧箭头可展开高级输入。高级输入已接线时保持展开。折叠只影响当前画布，不写入作品或历史。
+
+- 独立文档支持在原图内生成节点副本，变量读写节点保留原声明绑定。跨图剪贴板只接受不依赖原图声明的片段。
+- 独立文档的整理操作限于不含折叠组的图，支持自动排列、对齐和分布。自动排列在画布中预览，确认后才提交。
+
+- `Timeline` 双击打开曲线面板。播放、循环、事件和等待由 VM 驱动。自动播放和忽略时间膨胀仅保留文件字段，面板不提供无效开关。参见 [Timeline](../../docs/architecture/blueprint-timeline.md)。
 - 支持动态执行输出的 Switch、Sequence 与 MultiGate 可以在节点上添加引脚、右键移除动态引脚，沿用正式属性命令路径；固定引脚不走这条移除路径。
 
 ## 职责、范围与边界
@@ -27,10 +36,10 @@
 | [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按工作台、项目、资产、图、节点和字段身份挂载属性行，管理输入草稿、租约和确认反馈 |
 | [`node_inspector_domain`](src/node_inspector_domain.rs) | `NodeInspectorFrame`、`NodeInspectorCursor` | 从已交付作者投影定位选中节点，按来源、代次和字段分发变化 |
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
-| [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 可独立挂载的蓝图成员变量树表。使用宿主投影的能力及版本，复用声明表单并提交一次作者意图 |
+| [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 按实例与当前图分组的变量树表。创建、修改、删除以及拖入画布创建 Get / Set 均按来源图和声明身份提交一次命令。切图会丢弃旧图草稿与局部选择 |
 | [`member_functions`](src/member_functions.rs) | `MemberFunctionsPanel` | 可独立挂载的函数树表、签名草稿、精确图导航与删除确认 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
-| [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
+| [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 按变量、监视 (Watch)、断点和调用堆栈分区，折叠展示轨迹和故障，输出 `DebuggerIntent` |
 | [`variable_inspection`](src/variable_inspection.rs) | `BlueprintVariableInspection` | 向独立变量查看器提供已授权调用帧、实例成员、Pin 与故障快照的展示投影 |
 | [`blueprint_debug`](src/blueprint_debug.rs) | `BlueprintDebugContext`、`BlueprintDebugRequest`、`BlueprintBreakpointMarker` | 精确冻结源码上的断点意图及标记，不进入作者历史 |
 | [`blueprint_messages`](src/blueprint_messages.rs) | `BlueprintMessages` | 将 Host 已授权的运行输出投影为消息 |
@@ -171,7 +180,7 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 续租必须证明完整来源和相应 readset 不变；来源不匹配、旧快照仍被强持或语义资格失效时拒绝热补丁。
 隐藏面板只延后 Widget 投影，不阻止 Host 消费命令、运行和授权结果；相同展示不反复请求布局或重绘。
 
-断点请求绑定冻结源码和个人配置代际；调试模型只展示 Host 提供的帧、值、监视与轨迹。
+运行控制位于宿主工具栏。断点请求绑定冻结源码和个人配置代际，调试模型只展示 Host 提供的帧、值、监视与轨迹。
 暂停光标不等于已配置断点；定位源码、控制运行及权限判断仍由 Host 执行，前端不创建调试租约。
 运行准备失败、运行诊断和操作提示使用工作台的标准 Message。控制台保留运行记录，状态栏保留运行状态。
 Print String 的屏幕输出继续使用各运行区域的 Message。

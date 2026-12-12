@@ -200,8 +200,8 @@ pub use tree::{
     TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle,
 };
 pub use tree_grid::{
-    TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow, TreeGridRowId,
-    TreeGridStyle,
+    TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow,
+    TreeGridRowDragHandler, TreeGridRowId, TreeGridStyle,
 };
 pub use typography::{
     Typography, TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,

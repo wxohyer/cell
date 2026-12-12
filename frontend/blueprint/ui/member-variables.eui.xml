@@ -1,21 +1,35 @@
 <OverlayPanel>
-  <VBox padding="12" spacing="8" slot-align-x="stretch" slot-align-y="stretch">
-    <HBox spacing="8" slot-cross-align="stretch">
-      <Label text="蓝图成员" slot-grow="1"/>
-      <Button id="member-add" text="添加变量" icon-ref="cell/actions/add" disabled="true"/>
-      <Button id="member-edit" text="编辑" disabled="true"/>
-      <Button id="member-remove" text="删除…" danger="true" disabled="true"/>
+  <VBox padding="0" spacing="0" slot-align-x="stretch" slot-align-y="stretch">
+    <HBox class="member-tools" spacing="2" slot-cross-align="stretch">
+      <Label id="member-count" text="变量  0" font-size="12" font-weight="semibold" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+      <Tooltip title="搜索变量" slot-cross-align="center">
+        <Button id="member-toggle-search" class="member-tool" icon-ref="cell/navigation/search" semantics-label="搜索变量"/>
+      </Tooltip>
+      <Button id="member-edit" class="member-tool member-edit" text="编辑" disabled="true" slot-cross-align="center"/>
+      <Tooltip title="删除选中变量" slot-cross-align="center">
+        <Button id="member-remove" class="member-tool" icon-ref="cell/actions/trash" semantics-label="删除选中变量" disabled="true"/>
+      </Tooltip>
+      <Tooltip title="新建实例变量" slot-cross-align="center">
+        <Button id="member-add" class="member-tool member-add member-port" text="+ 实例" semantics-label="新建变量" disabled="true"/>
+      </Tooltip>
+      <Tooltip title="新建当前图的局部变量" slot-cross-align="center">
+        <Button id="member-add-local" class="member-tool member-add member-port" text="+ 局部" semantics-label="新建局部变量" disabled="true"/>
+      </Tooltip>
     </HBox>
-    <TextInput id="member-search" placeholder="搜索变量名称或类型" slot-cross-align="stretch"/>
-    <MemberVariablesGrid id="member-grid" slot-grow="1" slot-cross-align="stretch"/>
-    <Label id="member-panel-status" text="打开蓝图后查看其成员变量" slot-cross-align="stretch"/>
+    <Visibility id="member-search-visible" state="collapsed" slot-cross-align="stretch">
+      <TextInput id="member-search" placeholder="搜索变量名称或类型" height="28" font-size="12"/>
+    </Visibility>
+    <MemberVariablesGrid id="member-grid" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
+    <Visibility id="member-panel-status-visible" slot-cross-align="stretch">
+      <Label id="member-panel-status" text="打开蓝图后查看变量" font-size="12" color="token(color.muted)" padding="6"/>
+    </Visibility>
   </VBox>
-  <Modal id="member-modal" open="false" dismiss-on-background="false">
-    <Frame frame-role="window" padding="16">
-      <SizeBox width="460">
-        <VBox padding="0" spacing="12">
-          <Label id="member-dialog-title"/>
-          <OverlayPanel id="member-dialog-content" slot-grow="1" slot-cross-align="stretch"/>
+  <Modal id="member-modal" open="false" dismiss-on-background="false" padding="2">
+    <Frame frame-role="window" padding="10">
+      <SizeBox width="400">
+        <VBox padding="0" spacing="8">
+          <Label id="member-dialog-title" font-size="13" font-weight="semibold"/>
+          <OverlayPanel id="member-dialog-content" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
         </VBox>
       </SizeBox>
     </Frame>

@@ -1,5 +1,23 @@
 //! Nonblocking debug protocol. Scheduling and installation permits remain owned by Runtime.
 use crate::*;
+
+/// Recognize only the VM's execution limits, not arbitrary host budget errors.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutionLimitFault {
+    Depth,
+    Steps,
+}
+
+impl ExecutionLimitFault {
+    pub fn from_message(message: &str) -> Option<Self> {
+        match message {
+            "execution call depth exhausted" => Some(Self::Depth),
+            "execution step budget exhausted" => Some(Self::Steps),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum DebugSourceKind {
     Authored,
@@ -171,11 +189,7 @@ impl DebugCapturePolicy {
         Self {
             trace_events: 128,
             trace_bytes: 32 * 1024,
-            fault_limits: DebugSnapshotLimits {
-                frames: 16,
-                values: 64,
-                bytes: 16 * 1024,
-            },
+            fault_limits: DebugSnapshotLimits::default(),
             capture_faults: true,
         }
     }

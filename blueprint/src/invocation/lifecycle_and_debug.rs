@@ -397,6 +397,14 @@ impl ProgramInvocation {
     }
     pub(super) fn capture_debug_wait(&mut self, host: &dyn Host, call: &EffectCallId) -> Result<(), String> {
         self.record_debug_wait(call);
+        self.capture_debug_wait_pause(host, call)
+    }
+
+    pub(super) fn capture_debug_wait_pause(
+        &mut self,
+        host: &dyn Host,
+        call: &EffectCallId,
+    ) -> Result<(), String> {
         if self.debug.as_ref().is_none_or(|debug| {
             !matches!(
                 debug.request,

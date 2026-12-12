@@ -1080,6 +1080,8 @@ impl RunSession {
                     self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
                 InvocationState::Faulted(message) => {
+                    let pause = self.debug.pause_on_execution_limit
+                        && ExecutionLimitFault::from_message(&message).is_some();
                     self.library_observations.retire_task(task_id);
                     self.library_animator_tasks.retire_task(task_id);
                     self.library_bytes_inputs
@@ -1103,6 +1105,9 @@ impl RunSession {
                     }
                     self.record_instance_fault(task.scope.instance, false, host);
                     report.faults += 1;
+                    if pause {
+                        self.state = RunState::Paused;
+                    }
                 }
             }
             if self
@@ -1113,9 +1118,13 @@ impl RunSession {
             {
                 self.scheduler.mark_ready(owner);
             }
-            if host.safe_point_required() {
+            if self.state == RunState::Paused || host.safe_point_required() {
                 break;
             }
+        }
+        if self.state == RunState::Paused {
+            self.prune_prepared_programs();
+            return Ok(report);
         }
         while report.steps < self.limits.frame_steps as u64
             && tick_allocated < self.limits.allocation_bytes_per_tick

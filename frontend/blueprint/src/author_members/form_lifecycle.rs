@@ -68,8 +68,12 @@ impl BlueprintAuthorForm {
                         else { InterfaceKind::Function };
                     identity && item.kind == expected_kind
                         && expected_name == Some(&SemanticValue::Text(item.name.clone()))
-                        && request.arguments.get(&name("behavior.pure"))
-                            == Some(&SemanticValue::Bool(item.purity == FunctionPurity::Pure))
+                        && (if expected_kind == InterfaceKind::Task {
+                            !request.arguments.contains_key("behavior.pure") && item.purity == FunctionPurity::Impure
+                        } else {
+                            request.arguments.get(&name("behavior.pure"))
+                                == Some(&SemanticValue::Bool(item.purity == FunctionPurity::Pure))
+                        })
                         && request.arguments.get(&name("behavior.visibility"))
                             == Some(&SemanticValue::Text(if item.visibility == InterfaceVisibility::Public { "public" } else { "private" }.into()))
                         && [(&item.inputs, "behavior.inputs"), (&item.outputs, "behavior.outputs")].into_iter().all(|(ports, key)| {
@@ -79,6 +83,11 @@ impl BlueprintAuthorForm {
                                 row.get(&name("behavior.name")) == Some(&SemanticValue::Text(port.name.clone()))
                                     && row.get(&name("behavior.type")) == Some(&blueprint_editor::public_interface::pin_type_semantic(port.data_type))
                                     && row.get(&name("behavior.port")).is_none_or(|reference| {
+                                        if *reference == SemanticValue::Null {
+                                            return existing.is_some_and(|old| {
+                                                old.inputs.iter().chain(&old.outputs).all(|previous| previous.id != port.id)
+                                            });
+                                        }
                                         reference == &SemanticValue::Reference(Box::new(blueprint_editor::behavior::declaration_port_ref(
                                             after.asset.into_raw(), after.definition, "interfaces", item.id, port.id)))
                                     })
@@ -506,15 +515,52 @@ impl BlueprintAuthorForm {
         form.select_member(selection)?;
         Ok((root, form))
     }
+    /// The object default is read-only here. Never replace an existing binding
+    /// with an empty value when displaying or renaming a variable.
+    pub(crate) fn member_object_default(&self) -> Option<&str> {
+        if self.draft.ty != PinType::Object {
+            return None;
+        }
+        Some(match self.draft.original.as_ref() {
+            Some(AuthorValue::Binding(id)) => self
+                .definition
+                .bindings
+                .iter()
+                .find(|binding| binding.id == *id)
+                .map_or("未解析的绑定", |binding| binding.name.as_str()),
+            _ => "None",
+        })
+    }
+
     pub(crate) fn new_member_function(
         context: DeclarationContext,
         definition: Arc<BlueprintDefinition>,
+        category: MemberCategory,
+        target: Option<ExportId>,
         theme: &Theme,
-    ) -> (WidgetRef, Self) {
+    ) -> Result<(WidgetRef, Self), String> {
+        if definition.id != context.definition {
+            return Err("声明所属蓝图已改变".into());
+        }
         let (root, mut form) =
             Self::new_form(context, definition, FormLayout::MemberFunction, theme);
-        form.draft.visibility = InterfaceVisibility::Private;
-        (root, form)
+        form.select_member(&AuthorMemberSelection {
+            context,
+            category,
+            target: target.map(|id| {
+                behavior::member_ref(
+                    context.asset.into_raw(),
+                    context.definition,
+                    "interfaces",
+                    id,
+                )
+            }),
+            graph: None,
+        })?;
+        if target.is_none() {
+            form.draft.visibility = InterfaceVisibility::Private;
+        }
+        Ok((root, form))
     }
     fn new_form(
         context: DeclarationContext,
@@ -572,6 +618,9 @@ impl BlueprintAuthorForm {
                 .unwrap_or(self.draft.ty);
             return convert_default(original, old_type, self.draft.ty)
                 .ok_or_else(|| "默认值不能安全转换到所选类型；原值未改变".into());
+        }
+        if let Some(value) = initial_math_value(&self.definition, self.draft.ty) {
+            return Ok(value);
         }
         crate::slot_inspector::default_value(&self.default_types()?, self.draft.ty, 0)
     }

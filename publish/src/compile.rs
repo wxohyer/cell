@@ -226,7 +226,12 @@ fn prepare_trial(
     let mut seen_entries = std::collections::BTreeSet::new();
     let entries = program.entries.iter().filter(|(key, entry)| {
         entry.graph == graph
-            && matches!(key, blueprint::EntryKey::Handler(_))
+            && (matches!(key, blueprint::EntryKey::Handler(_))
+                || interactive
+                    && matches!(
+                        key,
+                        blueprint::EntryKey::Function(_) | blueprint::EntryKey::Task(_)
+                    ))
             && program
                 .sources
                 .nodes
@@ -626,7 +631,7 @@ mod tests {
     use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
     #[test]
     fn public_catalog_does_not_reject_existing_local_object_exports() {
-        use cell_project::ProjectDomainAdapter;
+        use cell_project::{ProjectCreationTemplate, ProjectTemplateAsset};
         let mut ids = SequenceIdGenerator::new(16_200_000);
         let project = ids.generate();
         let asset = ids.generate();
@@ -634,9 +639,18 @@ mod tests {
             asset,
             pinned: None,
         };
-        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
+        let path = db::AssetPath::new("Blueprints/Main.cellbp").unwrap();
+        let template = blueprint_editor::BlueprintCreationTemplate::new(
+            "cell.publish.local-object",
+            vec![ProjectTemplateAsset {
+                kind: AssetKind::Blueprint,
+                path: path.clone(),
+                display_name: "Main".into(),
+            }],
+        )
+        .unwrap();
         let mut document =
-            blueprint_editor::decode_program(&adapter.create_document(asset).unwrap()).unwrap();
+            blueprint_editor::decode_program(&template.create_document(0, asset).unwrap()).unwrap();
         let callable = ids.generate();
         document
             .attachment
@@ -681,7 +695,7 @@ mod tests {
                 key,
                 FrozenRunAsset {
                     key,
-                    path: db::AssetPath::new("Blueprints/Main.cellbp").unwrap(),
+                    path,
                     kind: AssetKind::Blueprint,
                     domain: "cell.blueprint".into(),
                     saved_revision: None,

@@ -7,8 +7,12 @@ use std::{
     time::Duration,
 };
 
-/// Timeline 步进采样间隔（60 FPS，约 16.67ms）。
-const TIMELINE_STEP_SECS: f64 = 1.0 / 60.0;
+/// 60 Hz 的三个采样间隔恰好占 50 ms。逐次向上取整会让第 3 个样本错过 50 ms 的宿主帧。
+const TIMELINE_STEPS: [Duration; 3] = [
+    Duration::from_nanos(16_666_667),
+    Duration::from_nanos(16_666_666),
+    Duration::from_nanos(16_666_667),
+];
 const TIMELINE_EPS: f64 = 1e-9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,13 +74,32 @@ pub(super) enum Continuation {
         node: Arc<Node>,
         node_idx: usize,
         generation: u64,
+        sample_at: Duration,
+        phase: usize,
     },
-    /// Timeline 挂起 Delay 恢复后推进时间并输出新一帧的 Update 与跨越事件。
+    /// Timeline 恢复 Delay 后推进时间，或在循环边界立即采样新一轮的起点。
     TimelineAdvance {
         node: Arc<Node>,
         node_idx: usize,
         generation: u64,
-        dt: f64,
+        sample_at: Duration,
+        step: Option<TimelineStep>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct TimelineStep {
+    duration: Duration,
+    next_phase: usize,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum DelayRoute {
+    Completed,
+    Timeline {
+        node_idx: usize,
+        generation: u64,
+        step: TimelineStep,
     },
 }
 
@@ -85,6 +108,7 @@ pub(super) struct DelayedPath {
     deadline: Duration,
     ordinal: u64,
     node: NodeId,
+    route: DelayRoute,
 }
 
 impl Frame {
@@ -96,6 +120,28 @@ impl Frame {
     fn continue_with(&mut self, item: Continuation, budget: &RunBudget) -> Result<(), String> {
         budget.retain(std::mem::size_of::<Continuation>() * 2)?;
         self.continuations.push(item);
+        Ok(())
+    }
+
+    fn queue_delay(
+        &mut self,
+        node: &Node,
+        ordinal: u64,
+        start: Duration,
+        duration: Duration,
+        route: DelayRoute,
+        budget: &RunBudget,
+    ) -> Result<(), String> {
+        let deadline = start
+            .checked_add(duration)
+            .ok_or("flow delay time overflow")?;
+        budget.retain(2 * std::mem::size_of::<DelayedPath>() + node.id.len())?;
+        self.delayed_paths.push(Reverse(DelayedPath {
+            deadline,
+            ordinal,
+            node: node.id.clone(),
+            route,
+        }));
         Ok(())
     }
 }
@@ -220,21 +266,24 @@ impl ProgramInvocation {
         &mut self,
         index: usize,
         node: &Node,
+        ordinal: u64,
         duration: Duration,
+        host: &dyn Host,
     ) -> Result<bool, String> {
         let frame = &mut self.frames[index];
         if frame.continuations.is_empty() && frame.delayed_paths.is_empty() {
             return Ok(false);
         }
-        let deadline = frame.delay_clock
-            .checked_add(duration)
-            .ok_or("flow delay time overflow")?;
-        self.budget.retain(2 * std::mem::size_of::<DelayedPath>() + node.id.len())?;
-        frame.delayed_paths.push(Reverse(DelayedPath {
-            deadline,
-            ordinal: frame.ordinal,
-            node: node.id.clone(),
-        }));
+        // A new Delay starts when its branch executes, even during late playback.
+        let now = host.active_time().unwrap_or(frame.delay_clock);
+        frame.queue_delay(
+            node,
+            ordinal,
+            now,
+            duration,
+            DelayRoute::Completed,
+            &self.budget,
+        )?;
         frame.next = None;
         Ok(true)
     }
@@ -313,6 +362,8 @@ impl ProgramInvocation {
                         node: node.clone(),
                         node_idx: eval.node_idx,
                         generation,
+                        sample_at: host.active_time().unwrap_or(frame.delay_clock),
+                        phase: 0,
                     },
                     &self.budget,
                 )?;
@@ -371,7 +422,13 @@ impl ProgramInvocation {
                     }
                 }
             }
-            Some(Continuation::TimelineWait { node, node_idx, generation }) => {
+            Some(Continuation::TimelineWait {
+                node,
+                node_idx,
+                generation,
+                sample_at,
+                phase,
+            }) => {
                 let NodeKind::Timeline(def) = &node.kind else {
                     return Err("invalid timeline continuation".into());
                 };
@@ -390,51 +447,57 @@ impl ProgramInvocation {
                 } else {
                     current <= TIMELINE_EPS
                 };
+                if at_end && (!def.looping || length <= TIMELINE_EPS) {
+                    state.timeline_playing = false;
+                    frame.route(&node, "finished");
+                    return Ok(true);
+                }
                 if at_end {
-                    if def.looping && length > TIMELINE_EPS {
-                        let wrapped = if forward { 0.0 } else { length };
-                        state.set_timeline_time(wrapped);
-                        let step_dt = length.min(TIMELINE_STEP_SECS);
-                        frame.continue_with(
-                            Continuation::TimelineAdvance {
-                                node: node.clone(),
-                                node_idx,
-                                generation,
-                                dt: step_dt,
-                            },
-                            &self.budget,
-                        )?;
-                        let delay = Duration::from_secs_f64(step_dt);
-                        self.suspended_node = Some(node.id.clone());
-                        self.suspended_outputs.clear();
-                        self.state = InvocationState::Suspended(Suspension::Delay(delay));
-                    } else {
-                        state.timeline_playing = false;
-                        frame.route(&node, "finished");
-                    }
-                } else {
-                    let remaining = if forward {
-                        (length - current).max(0.0)
-                    } else {
-                        current.max(0.0)
-                    };
-                    let step_dt = remaining.min(TIMELINE_STEP_SECS);
                     frame.continue_with(
                         Continuation::TimelineAdvance {
-                            node: node.clone(),
+                            node,
                             node_idx,
                             generation,
-                            dt: step_dt,
+                            sample_at,
+                            step: None,
                         },
                         &self.budget,
                     )?;
-                    let delay = Duration::from_secs_f64(step_dt);
-                    self.suspended_node = Some(node.id.clone());
-                    self.suspended_outputs.clear();
-                    self.state = InvocationState::Suspended(Suspension::Delay(delay));
+                } else {
+                    let remaining = if forward { length - current } else { current };
+                    let interval = TIMELINE_STEPS[phase];
+                    let step = TimelineStep {
+                        duration: Duration::from_secs_f64(remaining.min(interval.as_secs_f64())),
+                        next_phase: (phase + 1) % TIMELINE_STEPS.len(),
+                    };
+                    let ordinal = frame
+                        .effects
+                        .get(&node.id)
+                        .ok_or("missing Timeline sample")?
+                        .ordinal;
+                    // Advance the planned sample time, not the late wake-up time.
+                    // Each due sample still goes through the VM's normal step budget.
+                    frame.queue_delay(
+                        &node,
+                        ordinal,
+                        sample_at,
+                        step.duration,
+                        DelayRoute::Timeline {
+                            node_idx,
+                            generation,
+                            step,
+                        },
+                        &self.budget,
+                    )?;
                 }
             }
-            Some(Continuation::TimelineAdvance { node, node_idx, generation, dt }) => {
+            Some(Continuation::TimelineAdvance {
+                node,
+                node_idx,
+                generation,
+                sample_at,
+                step,
+            }) => {
                 let NodeKind::Timeline(def) = &node.kind else {
                     return Err("invalid timeline advance continuation".into());
                 };
@@ -447,16 +510,38 @@ impl ProgramInvocation {
                     return Ok(true);
                 }
                 let forward = state.timeline_forward;
-                let prev = state.timeline_time().clamp(0.0, length);
-                let next_time = if forward {
-                    let candidate = (prev + dt).min(length);
-                    if length - candidate <= TIMELINE_EPS { length } else { candidate }
+                let (prev, next_time) = if let Some(step) = step {
+                    let prev = state.timeline_time().clamp(0.0, length);
+                    // Use the same nanosecond grid for crossing an exact event key
+                    // and its timer (e.g. six samples must reach 0.1, not 0.09999…).
+                    let position = Duration::try_from_secs_f64(prev)
+                        .map_err(|_| "invalid Timeline position")?;
+                    let next_time = if forward {
+                        let candidate = position.saturating_add(step.duration).as_secs_f64();
+                        if length - candidate <= TIMELINE_EPS {
+                            length
+                        } else {
+                            candidate
+                        }
+                    } else {
+                        let candidate = position.saturating_sub(step.duration).as_secs_f64();
+                        if candidate <= TIMELINE_EPS {
+                            0.0
+                        } else {
+                            candidate
+                        }
+                    };
+                    (prev, next_time)
                 } else {
-                    let candidate = (prev - dt).max(0.0);
-                    if candidate <= TIMELINE_EPS { 0.0 } else { candidate }
+                    let wrapped = if forward { 0.0 } else { length };
+                    (wrapped, wrapped)
                 };
+                frame.ordinal = frame
+                    .ordinal
+                    .checked_add(1)
+                    .ok_or("execution ordinal overflow")?;
                 state.set_timeline_time(next_time);
-                let crossed: Vec<String> = def.crossed_events(prev, next_time, forward, false);
+                let crossed = def.crossed_events(prev, next_time, forward, step.is_none());
                 let mut values = HostValues::new();
                 sample_timeline_outputs(def, next_time, forward, &mut values);
                 frame.latest_outputs = values.clone();
@@ -472,6 +557,8 @@ impl ProgramInvocation {
                         node: node.clone(),
                         node_idx,
                         generation,
+                        sample_at,
+                        phase: step.map_or(0, |step| step.next_phase),
                     },
                     &self.budget,
                 )?;
@@ -486,15 +573,60 @@ impl ProgramInvocation {
                     )?;
                 }
                 frame.route(&node, "update");
+                let (frame_id, graph, ordinal) = (frame.id, frame.graph_id, frame.ordinal);
+                if self.trace_enabled() {
+                    let cursor = self.make_debug_cursor(
+                        frame_id,
+                        graph,
+                        &node.id,
+                        ordinal,
+                        crate::DebugPhase::AfterEffect,
+                    );
+                    self.record_debug_trace(&cursor);
+                }
             }
             None => {
                 let Some(Reverse(path)) = frame.delayed_paths.pop() else {
                     return Ok(false);
                 };
-                let graph = frame.graph.clone();
-                frame.route(&graph.nodes[&path.node], "completed");
-                let duration = path.deadline - frame.delay_clock;
+                let has_sample = matches!(path.route, DelayRoute::Timeline { .. });
+                match path.route {
+                    DelayRoute::Completed => {
+                        let graph = frame.graph.clone();
+                        frame.route(&graph.nodes[&path.node], "completed");
+                    }
+                    DelayRoute::Timeline {
+                        node_idx,
+                        generation,
+                        step,
+                    } => {
+                        let state =
+                            match host.flow_state(&self.scope, frame.graph_id, &path.node)? {
+                                Some(state) => state,
+                                None => frame.flow_states.entry(node_idx).or_default(),
+                            };
+                        if !state.timeline_playing || state.timeline_generation != generation {
+                            return Ok(true);
+                        }
+                        frame.continue_with(
+                            Continuation::TimelineAdvance {
+                                node: frame.layout.indexed[node_idx].node.clone(),
+                                node_idx,
+                                generation,
+                                sample_at: path.deadline,
+                                step: Some(step),
+                            },
+                            &self.budget,
+                        )?;
+                    }
+                }
+                let now = host.active_time().unwrap_or(frame.delay_clock);
+                let duration = path.deadline.saturating_sub(now);
                 frame.delay_clock = path.deadline;
+                self.last_source = self
+                    .prepared
+                    .source_location(frame.graph_id, &path.node)
+                    .cloned();
                 let call = EffectCallId {
                     invocation: self.scope.invocation,
                     frame: frame.id,
@@ -502,14 +634,21 @@ impl ProgramInvocation {
                     ordinal: path.ordinal,
                 };
                 if duration.is_zero() {
-                    // Another path already advanced the virtual clock to this deadline.
-                    self.record_debug_wait(&call);
+                    // A shared deadline or a late wake-up needs no additional timer.
+                    if !has_sample {
+                        self.record_debug_wait(&call);
+                    }
                 } else {
                     self.suspended_node = Some(call.node.clone());
                     self.deferred_wait_ordinal = Some(call.ordinal);
                     self.suspended_outputs.clear();
                     self.state = InvocationState::Suspended(Suspension::Delay(duration));
-                    self.capture_debug_wait(host, &call)?;
+                    if has_sample {
+                        // The publication already traced this visit before the other ready paths ran.
+                        self.capture_debug_wait_pause(host, &call)?;
+                    } else {
+                        self.capture_debug_wait(host, &call)?;
+                    }
                 }
             }
         }

@@ -543,7 +543,20 @@ fn paused_bridge_denies_foreign_scope_and_allows_only_exact_selected_scope() {
 }
 
 #[test]
-fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
+fn public_function_lifecycle_commands_are_rejected_before_dispatch() {
+    for (operation, child_kind) in [
+        (HostOperation::SceneDestroyPrefab, OwnerKind::Prefab),
+        (HostOperation::BlueprintStart, OwnerKind::Blueprint),
+        (HostOperation::BlueprintClose, OwnerKind::Blueprint),
+    ] {
+        assert_public_function_rejects_lifecycle_command(operation, child_kind);
+    }
+}
+
+fn assert_public_function_rejects_lifecycle_command(
+    operation: HostOperation,
+    child_kind: OwnerKind,
+) {
     let mut ids = SequenceIdGenerator::new(98_591_000);
     let mut host = BoundaryHost::default();
     let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
@@ -565,7 +578,7 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         kind: InterfaceKind::Function,
         inputs: vec![PortDeclaration {
             id: argument,
-            name: "prefab".into(),
+            name: "child".into(),
             data_type: PinType::Handle,
         }],
         outputs: vec![],
@@ -580,10 +593,9 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
     };
     session.freeze_resources(vec![resource]).unwrap();
     let mut target = CompiledProgram::new(owner);
-    let spec = boundary_spec(HostOperation::SceneDestroyPrefab);
+    let spec = boundary_spec(operation);
     assert_eq!(spec.kind, HostOperationKind::Command);
     assert_eq!(spec.inputs.len(), 1);
-    assert_eq!(spec.inputs[0].name, "target");
     assert_eq!(spec.inputs[0].ty, ValueType::Handle);
     assert!(spec.outputs.is_empty());
     target.required_specs.push(spec.clone());
@@ -597,7 +609,7 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         },
     ));
     graph.add_node(Node::new(
-        "destroy",
+        "lifecycle",
         NodeKind::HostCommand {
             operation: spec.operation,
             inputs: spec
@@ -609,9 +621,11 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         },
     ));
     graph
-        .connect("argument", "out", "destroy", "target")
+        .connect("argument", "out", "lifecycle", &spec.inputs[0].name)
         .unwrap();
-    graph.connect_execution("begin", "then", "destroy").unwrap();
+    graph
+        .connect_execution("begin", "then", "lifecycle")
+        .unwrap();
     let target_key = EntryKey::Function(export);
     add_entry(
         &mut ids,
@@ -620,7 +634,7 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         target_key,
         vec![EntryPort {
             id: argument,
-            name: "prefab".into(),
+            name: "child".into(),
             ty: ValueType::Handle,
         }],
     );
@@ -637,10 +651,10 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         .unwrap();
     session.attach_source_resource(target, resource).unwrap();
     session.mount_owner(target_owner, &mut host).unwrap();
-    let prefab = session
-        .create_owner(OwnerKind::Prefab, Some(target.owner))
+    let child = session
+        .create_owner(child_kind, Some(target.owner))
         .unwrap();
-    session.mount_owner(prefab, &mut host).unwrap();
+    session.mount_owner(child, &mut host).unwrap();
     let mut caller = CompiledProgram::new(source_owner(&mut ids));
     caller.imports.insert(
         import,
@@ -658,9 +672,9 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         },
     ));
     graph.add_node(Node::new(
-        "prefab",
+        "child",
         NodeKind::Const {
-            value: Value::Handle(RuntimeHandle::Owner(prefab)),
+            value: Value::Handle(RuntimeHandle::Owner(child)),
         },
     ));
     graph.add_node(Node::new(
@@ -677,7 +691,7 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
     ));
     graph.connect("target", "out", "call", "target").unwrap();
     graph
-        .connect("prefab", "out", "call", &argument.to_string())
+        .connect("child", "out", "call", &argument.to_string())
         .unwrap();
     graph.connect_execution("begin", "then", "call").unwrap();
     let key = EntryKey::Task(ids.generate());
@@ -696,29 +710,21 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         "public failure receipt must retire its caller"
     );
     assert!(session.observe_public_calls().is_empty());
-    assert!(session.observe().diagnostics.iter().any(|error| {
-        error
-            .message
-            .contains("public synchronous function cannot queue a lifecycle boundary")
-    }));
-    assert_eq!(
-        host.command_calls
-            .iter()
-            .filter(|operation| **operation == HostOperation::SceneDestroyPrefab)
-            .count(),
-        0
+    assert!(
+        session.observe().diagnostics.iter().any(|error| {
+            error
+                .message
+                .contains("public synchronous function cannot queue a lifecycle boundary")
+        }),
+        "missing lifecycle rejection for {operation:?}"
     );
     assert!(host.command_calls.is_empty());
     assert_eq!(host.task_calls, 0);
-    assert!(
-        session
-            .validate_handle(RuntimeHandle::Owner(prefab))
-            .is_ok()
-    );
+    assert!(session.validate_handle(RuntimeHandle::Owner(child)).is_ok());
 }
 
 #[test]
-fn synchronous_cleanup_destroy_prefab_is_rejected_before_dispatcher_command() {
+fn synchronous_cleanup_lifecycle_commands_are_rejected_before_dispatch() {
     let mut fixture = Fixture::paused(HostOperation::RuntimeLog);
     let scope = fixture.lease.scope;
     fixture.session.cleanup_owner = Some(scope.owner);
@@ -727,15 +733,19 @@ fn synchronous_cleanup_destroy_prefab_is_rejected_before_dispatcher_command() {
         dispatcher: &mut fixture.host,
     };
     let call = effect_call(scope);
-    let args = [(
-        "target".into(),
-        Value::Handle(RuntimeHandle::Owner(scope.owner)),
-    )]
-    .into();
-    let error = bridge
-        .command(&scope, &call, HostOperation::SceneDestroyPrefab, args)
-        .unwrap_err();
-    assert!(error.contains("lifecycle operations cannot recurse during synchronous cleanup"));
+    for operation in [
+        HostOperation::SceneDestroyPrefab,
+        HostOperation::BlueprintStart,
+        HostOperation::BlueprintClose,
+    ] {
+        let args = [(
+            boundary_spec(operation).inputs[0].name.clone(),
+            Value::Handle(RuntimeHandle::Owner(scope.owner)),
+        )]
+        .into();
+        let error = bridge.command(&scope, &call, operation, args).unwrap_err();
+        assert!(error.contains("lifecycle operations cannot recurse during synchronous cleanup"));
+    }
     assert!(
         bridge
             .begin_task(&scope, &call, HostOperation::UiCreate, Default::default())

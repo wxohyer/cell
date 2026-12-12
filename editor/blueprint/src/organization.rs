@@ -81,6 +81,21 @@ pub enum OrganizationOperation {
     },
 }
 
+/// The paged Program layout producer handles these operations on graphs
+/// without collapsed groups. The command rechecks the current graph.
+pub fn is_layout_operation(operation: &OrganizationOperation) -> bool {
+    layout_nodes(operation).is_some()
+}
+
+pub(crate) fn layout_nodes(operation: &OrganizationOperation) -> Option<&[NodeId]> {
+    match operation {
+        OrganizationOperation::AutoArrange { nodes, .. }
+        | OrganizationOperation::Align { nodes, .. }
+        | OrganizationOperation::Distribute { nodes, .. } => Some(nodes),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrganizationError(pub &'static str);
 impl std::fmt::Display for OrganizationError {
@@ -298,6 +313,18 @@ pub fn reduce_organization(
             .entry(node.id)
             .or_insert_with(|| graph.node_presentation(node));
     }
+    let next = reduce_presentation(next, graph.connections.iter(), operation)?;
+    validate_organization(graph, &next)?;
+    Ok(next)
+}
+
+/// The paged producer supplies only selected geometry and current edges for
+/// layout. The full editor also uses this reducer for presentation metadata.
+pub(crate) fn reduce_presentation<'a>(
+    mut next: GraphPresentation,
+    connections: impl Iterator<Item = &'a crate::ConnectionData>,
+    operation: &OrganizationOperation,
+) -> Result<GraphPresentation> {
     match operation {
         OrganizationOperation::AutoArrange {
             nodes,
@@ -312,15 +339,13 @@ pub fn reduce_organization(
                 "invalid layout spacing",
             )?;
             let nodes = if nodes.is_empty() {
-                graph.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
+                next.nodes.keys().copied().collect::<Vec<_>>()
             } else {
                 nodes.clone()
             };
             let chosen = selected(&next, &nodes, 1)?;
             let ids: BTreeSet<_> = nodes.iter().copied().collect();
-            let edges: BTreeSet<_> = graph
-                .connections
-                .iter()
+            let edges: BTreeSet<_> = connections
                 .filter(|edge| ids.contains(&edge.from_node) && ids.contains(&edge.to_node))
                 .map(|edge| (edge.from_node, edge.to_node))
                 .collect();
@@ -535,7 +560,6 @@ pub fn reduce_organization(
             require(next.routes.remove(id).is_some(), "route missing")?;
         }
     }
-    validate_organization(graph, &next)?;
     Ok(next)
 }
 

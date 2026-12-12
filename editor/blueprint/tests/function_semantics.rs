@@ -617,3 +617,76 @@ fn scope() -> blueprint::InvocationScope {
         task: ids.generate(),
     }
 }
+
+#[test]
+fn public_pure_recursion_keeps_its_signature_and_shares_invocation_limits() {
+    let mut fixture = Fixture::new();
+    fixture.definition.interfaces[0].visibility = InterfaceVisibility::Public;
+    let export = fixture.export;
+    let call = fixture.add(
+        NodeTemplate::CallFunction,
+        NodeProperty::Export(Some(export)),
+    );
+    let ret = fixture.add(NodeTemplate::Return, NodeProperty::Export(Some(export)));
+    let output = fixture.output.to_string();
+    fixture.wire(call, &output, ret, &output);
+    let program = std::sync::Arc::new(fixture.compile().unwrap());
+    assert!(program.public_signatures.contains_key(&export));
+    assert!(program.public_interfaces.contains_key(&export));
+
+    for (depth, steps, expected) in [
+        (4, 1_000, "execution call depth exhausted"),
+        (64, 20, "execution step budget exhausted"),
+    ] {
+        let mut vm = ProgramInvocation::new(
+            program.clone(),
+            EntryKey::Function(export),
+            scope(),
+            Default::default(),
+            blueprint::ExecutionLimits {
+                depth,
+                steps,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        vm.set_debug_capture_policy(blueprint::DebugCapturePolicy::editor())
+            .unwrap();
+        let mut host = TestHost;
+        let mut stopped = false;
+        for _ in 0..=steps {
+            match vm.step(&mut host, 1).state {
+                blueprint::InvocationState::Ready | blueprint::InvocationState::Yielded => continue,
+                blueprint::InvocationState::Faulted(message) => {
+                    assert_eq!(message, expected);
+                    let snapshot = vm
+                        .debug_failure_snapshot(&message, Default::default())
+                        .unwrap();
+                    assert!(!snapshot.frames.is_empty());
+                    if depth == 4 {
+                        assert_eq!(snapshot.frames.len(), depth);
+                        assert_eq!(snapshot.source.unwrap().node, Some(call));
+                    }
+                    stopped = true;
+                    break;
+                }
+                other => panic!("unexpected recursive invocation state {other:?}"),
+            }
+        }
+        assert!(stopped);
+    }
+
+    // Reaching a back edge must not skip validation of later nodes.
+    fixture.add(
+        NodeTemplate::Delay,
+        NodeProperty::for_template(NodeTemplate::Delay),
+    );
+    let qualified = QualifiedInterface {
+        project: fixture.owner.project,
+        owner_asset: fixture.owner.resource,
+        definition: fixture.definition.id,
+        export,
+    };
+    assert!(public_interface_signature(&fixture.definition, qualified).is_err());
+    assert!(fixture.compile().is_err());
+}

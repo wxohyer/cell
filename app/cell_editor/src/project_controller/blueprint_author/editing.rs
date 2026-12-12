@@ -961,6 +961,7 @@ impl ProjectController {
                 yield_blueprint_feedback_frame().await;
                 #[cfg(target_arch = "wasm32")]
                 let web_started = js_sys::Date::now();
+                let mut apply_started = false;
                 let result = async {
                     let check = || {
                         if guard.load(Ordering::Acquire) == generation {
@@ -988,6 +989,7 @@ impl ProjectController {
                     #[cfg(target_arch = "wasm32")]
                     let prepared_at = js_sys::Date::now();
                     check()?;
+                    apply_started = true;
                     let result = session.apply_prepared(prepared).await;
                     #[cfg(not(target_arch = "wasm32"))]
                     log::debug!(target: "cell_editor::blueprint_latency",
@@ -1058,7 +1060,11 @@ impl ProjectController {
                                     cursor: None,
                                 }
                             }
-                            Err(error) if definite_blueprint_rejection(error.code()) => {
+                            // Before apply no mutation has been submitted, even on Busy.
+                            // Never infer rejection from an unknown write result.
+                            Err(error)
+                                if !apply_started || definite_blueprint_rejection(error.code()) =>
+                            {
                                 BlueprintSubmissionResult::Rejected
                             }
                             _ => return None,

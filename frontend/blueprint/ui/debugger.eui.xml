@@ -1,99 +1,159 @@
-<VBox padding="8" spacing="6">
-  <HBox spacing="6">
-    <Button id="debug-start-project" text="调试项目" width="108" height="26"/>
-    <Button id="debug-start-graph" text="调试当前图" width="108" height="26"/>
+<VBox padding="4" spacing="4">
+  <HBox padding="4" spacing="8" slot-cross-align="stretch">
+    <Label id="debug-run" text="未运行" font-size="12" font-weight="semibold"/>
+    <Visibility id="debug-target-visible" state="collapsed" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+      <Select id="debug-target" placeholder="选择调用" height="26" font-size="12"/>
+    </Visibility>
   </HBox>
-  <Label id="debug-run" text="运行调试"/>
-  <Select id="debug-target"/>
-  <HBox spacing="6">
-    <Button id="debug-pause" text="暂停" width="68" height="26"/>
-    <Button id="debug-continue" text="继续" width="68" height="26"/>
-    <Button id="debug-refresh" text="刷新" width="68" height="26"/>
-  </HBox>
-  <HBox spacing="6">
-    <Button id="debug-into" text="步入" width="68" height="26"/>
-    <Button id="debug-over" text="步过" width="68" height="26"/>
-    <Button id="debug-out" text="步出" width="68" height="26"/>
-  </HBox>
-  <HBox spacing="6">
-    <Button id="debug-breakpoint" text="当前节点断点" width="116" height="26"/>
-    <Button id="debug-inspect-live" text="实时现场" width="100" height="26"/>
-  </HBox>
-  <ScrollView slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
-    <VBox padding="4" spacing="8">
-      <Label id="debug-status" text="选择运行调用。调试会暂停整个运行。"/>
-      <Label id="debug-inspection-status" text="值只读，文本由宿主脱敏。"/>
-      <Label text="因果来源 · 与真实调用帧分开展示"/>
-      <Select id="debug-causal-list"/>
-      <SizeBox height="120" padding="0">
-        <ScrollView>
-          <Label id="debug-causal-detail" text="没有已捕获的公开调用来源。"/>
-        </ScrollView>
-      </SizeBox>
-      <Button id="debug-select-caller" text="选择真实调用方" height="26"/>
-      <Label text="等待来源 · 只读"/>
-      <SizeBox height="90" padding="0">
-        <ScrollView>
-          <Label id="debug-wait-detail" text="当前调用没有已安装的异步等待。"/>
-        </ScrollView>
-      </SizeBox>
-      <Label text="调用栈 · 选择帧"/>
-      <Select id="debug-frame"/>
-      <Button id="debug-reveal-source" text="定位所选现场源码" height="26"/>
-      <SizeBox height="180" padding="0">
-        <ScrollView>
-          <TreeView compact="true" id="debug-frame-values"/>
-        </ScrollView>
-      </SizeBox>
-      <Label text="实例变量 · 只读"/>
-      <SizeBox height="110" padding="0">
-        <ScrollView>
-          <TreeView compact="true" id="debug-instance-values"/>
-        </ScrollView>
-      </SizeBox>
-      <Label text="Pin 监视"/>
-      <Select id="debug-watch-pin"/>
-      <HBox spacing="6">
-        <Button id="debug-watch-add" text="添加监视" width="108" height="26"/>
-        <Button id="debug-watch-remove" text="移除选中" width="108" height="26"/>
-      </HBox>
-      <Select id="debug-watch-list"/>
-      <SizeBox height="90" padding="0">
-        <ScrollView>
-          <Label id="debug-watch-detail" text="选择监视项以查看值与状态。"/>
-        </ScrollView>
-      </SizeBox>
-      <Label text="执行轨迹"/>
-      <HBox spacing="6">
-        <Button id="debug-trace-toggle" text="开始记录" width="108" height="26"/>
-        <Button id="debug-trace-clear" text="清空轨迹" width="108" height="26"/>
-      </HBox>
-      <Select id="debug-trace-list"/>
-      <SizeBox height="110" padding="0">
-        <ScrollView>
-          <Label id="debug-trace-detail" text="选择轨迹记录以查看位置与阶段。"/>
-        </ScrollView>
-      </SizeBox>
-      <Label text="保留现场 / 故障历史"/>
-      <Select id="debug-history-list"/>
-      <SizeBox height="130" padding="0">
-        <ScrollView>
-          <Label id="debug-fault-detail" text="无故障现场。"/>
-        </ScrollView>
-      </SizeBox>
-      <Label text="个人断点 · 不修改作品"/>
-      <Label id="debug-breakpoint-summary" text="正在读取个人配置。"/>
-      <Select id="debug-breakpoint-list"/>
-      <HBox spacing="6">
-        <Button id="debug-breakpoint-toggle" text="启用 / 禁用" width="108" height="26"/>
-        <Button id="debug-breakpoint-remove" text="移除选中" width="108" height="26"/>
-      </HBox>
-      <Button id="debug-breakpoint-clear" text="清空全部个人断点" height="26"/>
-      <HBox spacing="6">
-        <Button id="debug-breakpoint-previous" text="上一页" width="68" height="26"/>
-        <Button id="debug-breakpoint-next" text="下一页" width="68" height="26"/>
-        <Button id="debug-breakpoint-retry" text="重试保存" width="68" height="26"/>
-      </HBox>
-    </VBox>
+  <Visibility id="debug-status-visible" state="collapsed" slot-cross-align="stretch">
+    <Label id="debug-status" font-size="11" color="token(color.muted)" padding="3"/>
+  </Visibility>
+  <ScrollView id="debug-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <Collapse id="debug-sections" bordered="false" header-height="30" header-padding="8" body-padding="5" font-size="12" extra-font-size="11" corner-radius="0">
+      <CollapseItem key="variables" label="变量" expanded="true">
+        <VBox padding="0" spacing="4">
+          <Visibility id="debug-variables-visible" state="collapsed" slot-cross-align="stretch">
+            <SizeBox id="debug-variables-size" height="218" padding="0">
+              <DebugVariablesGrid id="debug-variables"/>
+            </SizeBox>
+          </Visibility>
+          <Visibility id="debug-variables-empty-visible" slot-cross-align="stretch">
+            <Label id="debug-variables-empty" text="暂停后可查看变量" font-size="12" color="token(color.muted)" padding="5"/>
+          </Visibility>
+          <Visibility id="debug-value-detail-visible" state="collapsed" slot-cross-align="stretch">
+            <ScrollView padding="0" horizontal-scroll="true" vertical-scroll="false">
+              <Label id="debug-value-detail" font-size="11" color="token(color.muted)" padding="2"/>
+            </ScrollView>
+          </Visibility>
+          <Visibility id="debug-variables-truncated" state="collapsed" slot-cross-align="stretch">
+            <Label text="部分现场数据已截断" font-size="11" color="token(color.muted)"/>
+          </Visibility>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="watch" label="监视 (Watch)" expanded="true">
+        <VBox padding="0" spacing="4">
+          <Visibility id="debug-watch-tools" state="collapsed" slot-cross-align="stretch">
+            <HBox padding="0" spacing="4">
+              <Visibility slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+                <Select id="debug-watch-pin" placeholder="选择要监视的引脚" height="25" font-size="12"/>
+              </Visibility>
+              <Button id="debug-watch-add" text="添加" size="small" icon-ref="cell/actions/add"/>
+              <Visibility id="debug-watch-remove-visible" state="collapsed">
+                <Button id="debug-watch-remove" text="移除" size="small"/>
+              </Visibility>
+            </HBox>
+          </Visibility>
+          <Visibility id="debug-watch-visible" state="collapsed" slot-cross-align="stretch">
+            <SizeBox max-height="79" padding="0">
+              <ScrollView padding="0" horizontal-scroll="false">
+                <ListView id="debug-watch-list" row-height="25" row-spacing="0" padding="2" font-size="12" border-width="0"/>
+              </ScrollView>
+            </SizeBox>
+          </Visibility>
+          <Visibility id="debug-watch-empty-visible" slot-cross-align="stretch">
+            <Label text="暂停后可添加引脚监视" font-size="12" color="token(color.muted)" padding="5"/>
+          </Visibility>
+          <Visibility id="debug-watch-detail-visible" state="collapsed" slot-cross-align="stretch">
+            <SizeBox max-height="54" padding="0">
+              <ScrollView padding="0" horizontal-scroll="true">
+                <Label id="debug-watch-detail" font-size="11" color="token(color.muted)" padding="2"/>
+              </ScrollView>
+            </SizeBox>
+          </Visibility>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="breakpoints" label="断点" expanded="true">
+        <VBox padding="0" spacing="4">
+          <Label id="debug-breakpoint-summary" font-size="12" color="token(color.muted)" padding="3"/>
+          <Visibility id="debug-breakpoints-visible" state="collapsed" slot-cross-align="stretch">
+            <SizeBox max-height="104" padding="0">
+              <ScrollView id="debug-breakpoint-scroll" padding="0" horizontal-scroll="false">
+                <ListView id="debug-breakpoint-list" row-height="25" row-spacing="0" padding="2" font-size="12" border-width="0"/>
+              </ScrollView>
+            </SizeBox>
+          </Visibility>
+          <Visibility id="debug-breakpoint-tools" state="collapsed" slot-cross-align="stretch">
+            <HBox padding="0" spacing="4">
+              <Visibility id="debug-breakpoint-current-visible" state="collapsed">
+                <Button id="debug-breakpoint" text="切换当前断点" size="small"/>
+              </Visibility>
+              <Visibility id="debug-breakpoint-actions" state="collapsed">
+                <HBox padding="0" spacing="4">
+                  <Button id="debug-breakpoint-toggle" text="停用" size="small"/>
+                  <Button id="debug-breakpoint-remove" text="移除" size="small"/>
+                </HBox>
+              </Visibility>
+              <Visibility id="debug-breakpoint-clear-visible" state="collapsed">
+                <Button id="debug-breakpoint-clear" text="全部移除" size="small" danger="true"/>
+              </Visibility>
+            </HBox>
+          </Visibility>
+          <Visibility id="debug-breakpoint-pages" state="collapsed" slot-cross-align="stretch">
+            <HBox padding="0" spacing="4">
+              <Button id="debug-breakpoint-previous" text="上一页" size="small"/>
+              <Button id="debug-breakpoint-next" text="下一页" size="small"/>
+            </HBox>
+          </Visibility>
+          <Visibility id="debug-breakpoint-retry-visible" state="collapsed">
+            <Button id="debug-breakpoint-retry" text="重试保存" size="small"/>
+          </Visibility>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="stack" label="调用堆栈" expanded="true">
+        <VBox padding="0" spacing="4">
+          <Visibility id="debug-frames-visible" state="collapsed" slot-cross-align="stretch">
+            <SizeBox max-height="104" padding="0">
+              <ScrollView id="debug-frame-scroll" padding="0" horizontal-scroll="false">
+                <ListView id="debug-frame" row-height="25" row-spacing="0" padding="2" font-size="12" border-width="0"/>
+              </ScrollView>
+            </SizeBox>
+          </Visibility>
+          <Visibility id="debug-frames-empty-visible" slot-cross-align="stretch">
+            <Label id="debug-frames-empty" text="暂停后可查看调用堆栈" font-size="12" color="token(color.muted)" padding="5"/>
+          </Visibility>
+          <Visibility id="debug-reveal-visible" state="collapsed">
+            <Button id="debug-reveal-source" text="定位源码" size="small"/>
+          </Visibility>
+          <Collapse id="debug-more" bordered="false" ghost="true" header-height="26" body-padding="2" font-size="12" slot-cross-align="stretch">
+            <CollapseItem key="details" label="更多现场" expanded="false">
+              <VBox padding="2" spacing="6">
+                <Label id="debug-inspection-status" font-size="11" color="token(color.muted)"/>
+                <Label text="保留现场"/>
+                <Visibility slot-cross-align="stretch">
+                  <Select id="debug-history-list" placeholder="选择保留现场"/>
+                </Visibility>
+                <Button id="debug-inspect-live" text="返回实时现场" size="small"/>
+                <SizeBox max-height="96" padding="0" slot-cross-align="stretch">
+                  <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-fault-detail" font-size="12"/></ScrollView>
+                </SizeBox>
+                <Label text="执行轨迹"/>
+                <HBox padding="0" spacing="4">
+                  <Button id="debug-trace-toggle" text="开始记录" size="small"/>
+                  <Button id="debug-trace-clear" text="清空轨迹" size="small"/>
+                </HBox>
+                <Visibility slot-cross-align="stretch">
+                  <Select id="debug-trace-list" placeholder="选择轨迹记录"/>
+                </Visibility>
+                <SizeBox max-height="96" padding="0" slot-cross-align="stretch">
+                  <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-trace-detail" font-size="12"/></ScrollView>
+                </SizeBox>
+                <Label text="调用来源"/>
+                <Visibility slot-cross-align="stretch">
+                  <Select id="debug-causal-list" placeholder="选择调用来源"/>
+                </Visibility>
+                <Button id="debug-select-caller" text="选择调用方" size="small"/>
+                <SizeBox max-height="96" padding="0" slot-cross-align="stretch">
+                  <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-causal-detail" font-size="12"/></ScrollView>
+                </SizeBox>
+                <Label text="等待来源"/>
+                <SizeBox max-height="96" padding="0" slot-cross-align="stretch">
+                  <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-wait-detail" font-size="12"/></ScrollView>
+                </SizeBox>
+              </VBox>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </CollapseItem>
+    </Collapse>
   </ScrollView>
 </VBox>

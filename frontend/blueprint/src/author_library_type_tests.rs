@@ -7,7 +7,7 @@ use cell_project::ProjectDomainAdapter;
 fn readonly_library_type_picker_variable_draft_cancel_and_command_reopen_keep_source() {
     let metadata = LibraryTypes::new(82_000_000);
     let mut ids = SequenceIdGenerator::new(82_001_000);
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = crate::test_support::prepared_adapter();
     let asset = ids.generate();
     let mut document = decode_program(&adapter.create_document(asset).unwrap()).unwrap();
     let definition = document.attachment.inline_definition_mut().unwrap();

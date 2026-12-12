@@ -321,10 +321,24 @@ fn topology_rejects_tampering_wrong_scope_and_stale_base() {
         .unwrap();
     let mut tampered = prepared.delta.clone();
     tampered["node_insert"]["node"]["title"] = serde_json::json!("unrelated");
-    assert!(super::super::node_insert::validate_persisted(asset, &tampered).is_err());
+    // A valid title can still differ from the node reconstructed by the
+    // owning creation rules. Check forward and cold inverse replay.
+    super::super::node_insert::validate_persisted(asset, &tampered).unwrap();
+    assert!(body.transition(&tampered, false).is_err());
+    assert_eq!(body.encode(), bytes);
+    let mut wrong_birth = prepared.delta.clone();
+    wrong_birth["node_insert"]["node"]["id"] =
+        serde_json::json!(cell_id::SystemIdGenerator.generate::<NodeId>());
+    assert!(super::super::node_insert::validate_persisted(asset, &wrong_birth).is_err());
     let foreign: AssetId = cell_id::SystemIdGenerator.generate();
     assert!(super::super::node_insert::validate_persisted(foreign, &prepared.delta).is_err());
     let next = body.transition(&prepared.delta, false).unwrap();
+    let reopened = open_program(asset, &next.encode()).unwrap().unwrap();
+    assert!(reopened.transition(&tampered, true).is_err());
+    assert_eq!(
+        reopened.transition(&prepared.delta, true).unwrap().encode(),
+        bytes
+    );
     assert!(next.transition(&prepared.delta, false).is_err());
     let mut stale = action;
     stale.expected_revision = Some(9);

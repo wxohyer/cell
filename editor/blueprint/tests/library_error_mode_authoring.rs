@@ -1,7 +1,12 @@
 //! Business capture changes one actual author node through the common Command.
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::{author_commands::BlueprintAuthorPlan, function_library::*, *};
-use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator, SystemIdGenerator};
+use cell_project::{
+    ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainPrepareContext,
+    ProjectEditCursor,
+};
 use cell_semantics::{SemanticActionRequest, SemanticName, SemanticValue};
 use std::{collections::BTreeMap, sync::Arc};
 #[cfg(target_arch = "wasm32")]
@@ -125,9 +130,35 @@ fn print(doc: &BlueprintProgramDocument) -> &NodeData {
 fn fresh(task: bool, errors: bool) -> (db::AssetId, Vec<u8>) {
     fresh_entry(entry(task, errors))
 }
+fn context(asset: db::AssetId, revision: u64) -> ProjectDomainPrepareContext {
+    let mut ids = SequenceIdGenerator::new(601_100_000);
+    ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        SystemIdGenerator.generate(),
+        ProjectEditCursor {
+            session: ids.generate(),
+            seq: revision,
+        },
+    )
+}
+fn apply_with_new_ids(
+    adapter: &BlueprintProjectAdapter,
+    asset: db::AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+) -> Vec<u8> {
+    let state = adapter.open_working_state(asset, bytes).unwrap().unwrap();
+    let prepared = state
+        .prepare_action_with_context(asset, revision, request, Some(&context(asset, revision)))
+        .unwrap()
+        .unwrap();
+    state.transition(&prepared.delta, false).unwrap().encode()
+}
 fn fresh_entry(entry: LibraryCatalogEntry) -> (db::AssetId, Vec<u8>) {
     let asset = SequenceIdGenerator::new(601_000_000).generate();
-    let a = BlueprintProjectAdapter::new();
+    let a = format_environment::prepared_adapter();
     let bytes = a.create_document(asset).unwrap();
     let r = request(
         asset,
@@ -148,7 +179,7 @@ fn fresh_entry(entry: LibraryCatalogEntry) -> (db::AssetId, Vec<u8>) {
             position: math::Vec2::new(700., 40.),
         },
     );
-    let bytes = a.apply_action(asset, &bytes, 1, &r).unwrap().bytes;
+    let bytes = apply_with_new_ids(&a, asset, &bytes, 1, &r);
     (asset, bytes)
 }
 fn mode_request(
@@ -221,7 +252,7 @@ fn mode_plan_query_noop_and_invalid_targets_keep_the_original_authority() {
         "all embedded-host fixtures retain the actual frozen callable contract"
     );
     let (asset, bytes) = fresh(true, true);
-    let a = BlueprintProjectAdapter::new();
+    let a = format_environment::prepared_adapter();
     let doc = decode_program(&bytes).unwrap();
     let node = call(&doc);
     let r = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
@@ -288,7 +319,10 @@ fn mode_plan_query_noop_and_invalid_targets_keep_the_original_authority() {
             .unwrap(),
         "the ephemeral proof is bound to the exact request identity"
     );
-    let mut hidden_change = working.prepare_action(asset, 2, &r).unwrap().unwrap();
+    let mut hidden_change = working
+        .prepare_action_with_context(asset, 2, &r, Some(&context(asset, 2)))
+        .unwrap()
+        .unwrap();
     hidden_change.diff.changes.clear();
     hidden_change.reverse_diff.changes.clear();
     assert!(
@@ -349,12 +383,12 @@ fn mode_plan_query_noop_and_invalid_targets_keep_the_original_authority() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn capture_sparse_delta_retains_original_pins_and_exact_undo_redo_images() {
     let (asset, bytes) = fresh(true, true);
-    let a = BlueprintProjectAdapter::new();
+    let a = format_environment::prepared_adapter();
     let before = decode_program(&bytes).unwrap();
     let r = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
     let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
     let delta = state
-        .prepare_action(asset, 2, &r)
+        .prepare_action_with_context(asset, 2, &r, Some(&context(asset, 2)))
         .unwrap()
         .expect("signature-only edit has one sparse node delta");
     assert_eq!(
@@ -397,8 +431,21 @@ fn capture_sparse_delta_retains_original_pins_and_exact_undo_redo_images() {
             .encode(),
         encoded
     );
-    let full = a.apply_action(asset, &bytes, 2, &r).unwrap();
-    let full_doc = decode_program(&full.bytes).unwrap();
+    // The full attachment reducer provides an independent signature oracle.
+    // Only the confirmed Program path above can allocate persistent Pin IDs.
+    let mut full_doc = before.clone();
+    full_doc.attachment = attachment_authoring::apply_attachment_request(
+        asset.into_raw(),
+        2,
+        Some(&before.attachment),
+        &r,
+        None,
+        &StandaloneBehaviorHost,
+    )
+    .unwrap()
+    .attachment
+    .unwrap();
+    let full_doc = decode_program(&encode_program(&full_doc).unwrap()).unwrap();
     assert_eq!(call(&full_doc).property, call(&next).property);
     assert_eq!(call(&full_doc).dynamic_pins, call(&next).dynamic_pins);
     same_original_pins(call(&before), call(&full_doc));
@@ -415,8 +462,8 @@ fn capture_sparse_delta_retains_original_pins_and_exact_undo_redo_images() {
     assert_eq!(reopened.encode(), encoded);
     assert_eq!(encode_program(&next).unwrap(), encoded);
     let mut forged = delta.delta.clone();
-    let mode = forged.get_mut("edit").unwrap();
-    mode["after"]["pins"][0] = serde_json::to_value(print(&before).pins[0]).unwrap();
+    let pin = forged.pointer_mut("/pin_shape/after/node/pins/0").unwrap();
+    *pin = serde_json::to_value(print(&before).pins[0]).unwrap();
     assert!(state.transition(&forged, false).is_err());
     assert_eq!(state.encode(), bytes);
 }
@@ -426,9 +473,9 @@ fn capture_sparse_delta_retains_original_pins_and_exact_undo_redo_images() {
 fn every_connected_capture_output_refuses_disable_without_losing_a_wire_or_value() {
     for key in ["failed", "code", "message", "field"] {
         let (asset, bytes) = fresh(true, true);
-        let a = BlueprintProjectAdapter::new();
+        let a = format_environment::prepared_adapter();
         let r = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
-        let bytes = a.apply_action(asset, &bytes, 2, &r).unwrap().bytes;
+        let bytes = apply_with_new_ids(&a, asset, &bytes, 2, &r);
         let doc = decode_program(&bytes).unwrap();
         let output = if key == "failed" {
             "failed".into()
@@ -483,16 +530,9 @@ fn every_connected_capture_output_refuses_disable_without_losing_a_wire_or_value
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn captured_fragment_and_whole_document_copy_keep_reserved_port_contracts() {
     let (asset, bytes) = fresh(true, true);
-    let a = BlueprintProjectAdapter::new();
-    let bytes = a
-        .apply_action(
-            asset,
-            &bytes,
-            2,
-            &mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness),
-        )
-        .unwrap()
-        .bytes;
+    let a = format_environment::prepared_adapter();
+    let enable = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
+    let bytes = apply_with_new_ids(&a, asset, &bytes, 2, &enable);
     let d = decode_program(&bytes).unwrap();
     let original = call(&d).clone();
     let fragment = copy_blueprint_fragment_for_definition(
@@ -552,11 +592,14 @@ fn captured_fragment_and_whole_document_copy_keep_reserved_port_contracts() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn m6d_sync_capture_command_retains_pins_and_sparse_undo_redo_reopen() {
     let (asset, bytes) = fresh_entry(sync_entry());
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let before = decode_program(&bytes).unwrap();
     let state = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
     let request = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
-    let delta = state.prepare_action(asset, 2, &request).unwrap().unwrap();
+    let delta = state
+        .prepare_action_with_context(asset, 2, &request, Some(&context(asset, 2)))
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state.encode(),
         bytes,
@@ -609,12 +652,9 @@ fn m6d_sync_capture_command_retains_pins_and_sparse_undo_redo_reopen() {
 fn m6d_sync_capture_disable_refuses_all_removed_flow_and_error_wires_atomically() {
     for key in ["then", "failed", "code", "message", "field"] {
         let (asset, bytes) = fresh_entry(sync_entry());
-        let adapter = BlueprintProjectAdapter::new();
+        let adapter = format_environment::prepared_adapter();
         let enable = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
-        let bytes = adapter
-            .apply_action(asset, &bytes, 2, &enable)
-            .unwrap()
-            .bytes;
+        let bytes = apply_with_new_ids(&adapter, asset, &bytes, 2, &enable);
         let doc = decode_program(&bytes).unwrap();
         let flow = matches!(key, "then" | "failed");
         let output = if flow {

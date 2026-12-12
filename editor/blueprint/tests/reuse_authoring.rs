@@ -1,3 +1,5 @@
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
@@ -37,7 +39,7 @@ fn builtin_catalog_and_all_templates_have_unique_real_pin_and_kind_identities() 
 fn lexical_author_commands_scope_refs_copy_and_reject_binding_defaults() {
     let mut ids = SequenceIdGenerator::new(100_210_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let bytes = adapter.create_document(asset).unwrap();
     let doc = decode_program(&bytes).unwrap();
     let definition = doc.attachment.source.definition_id();
@@ -105,7 +107,7 @@ fn lexical_author_commands_scope_refs_copy_and_reject_binding_defaults() {
 fn atomic_function_creation_retains_port_identity_during_rename() {
     let mut ids = SequenceIdGenerator::new(100_310_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let bytes = adapter.create_document(asset).unwrap();
     let doc = decode_program(&bytes).unwrap();
     let def = doc.attachment.source.definition_id();

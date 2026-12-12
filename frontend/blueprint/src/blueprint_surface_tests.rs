@@ -2293,6 +2293,36 @@ mod tests {
             .is_some_and(|c| c.compatible));
     }
 
+    fn expand_print(scene: &mut eui::UiScene, graph: &BlueprintEditor, print: NodeId, geometry: CanvasGeometry) {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let source = graph.node(print).unwrap();
+        let rect = view.node_rect(source, geometry.origin, geometry.scale);
+        assert!(view.hidden_pin(source, 2));
+        assert!(!view.hidden_pin(source, 1));
+        let toggle = BlueprintPaint::print_toggle(rect, geometry.scale);
+        let at = (toggle.min + toggle.max) * 0.5;
+        pointer_event(scene, at, PointerEventKind::Down, false);
+        pointer_event(scene, at, PointerEventKind::Up, false);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(!view.hidden_pin(source, 2));
+        assert!(view.node_rect(source, geometry.origin, geometry.scale).height() > rect.height());
+    }
+
+    #[test]
+    fn wired_print_keeps_advanced_inputs_visible() {
+        let mut graph = BlueprintEditor::new();
+        let source = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let print = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(300., 0.));
+        graph.connect(source, 0, print, 2).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        let view = View::new(Kind::Canvas, views.state.clone());
+        let node = graph.node(print).unwrap();
+        assert!(!view.hidden_pin(node, 2));
+        assert_eq!(view.node_size(node), node.size);
+    }
+
     #[test]
     fn short_wire_drag_at_print_to_screen_pin_stays_between_the_endpoints() {
         let mut graph = BlueprintEditor::new();
@@ -2309,6 +2339,8 @@ mod tests {
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         view.publish_geometry();
         let geometry = views.canvas_geometry().unwrap();
+        expand_print(&mut scene, &graph, print, geometry);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         let print = graph.node(print).unwrap();
         let pin = 2;
         let definition = print.pin(pin).unwrap();
@@ -3007,6 +3039,7 @@ mod tests {
             .unwrap()
             .publish_geometry();
         let geometry = views.canvas_geometry().unwrap();
+        expand_print(&mut scene, &graph, id, geometry);
         let key_index = (0..node.pin_count())
             .find(|&index| node.pin(index).unwrap().id == "key")
             .unwrap();

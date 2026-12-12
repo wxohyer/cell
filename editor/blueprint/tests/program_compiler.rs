@@ -1127,7 +1127,7 @@ fn incomplete_program_is_saveable_but_not_executable() {
 }
 
 #[test]
-fn functions_reject_transitive_waits_and_recursive_calls() {
+fn functions_reject_transitive_waits_but_allow_local_mutual_recursion() {
     let (mut ids, mut def, owner) = fixture();
     let a = ids.generate();
     let b = ids.generate();
@@ -1178,12 +1178,7 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
     let recursive = add(&mut ids, &mut def, b, T::CallFunction);
     author_signature::configure_node(&mut def, b, recursive, NodeProperty::Export(Some(ea)), &[])
         .unwrap();
-    assert!(
-        compile(&def, owner, CompileModuleKind::Ui)
-            .unwrap_err()
-            .message
-            .contains("recursive")
-    );
+    compile(&def, owner, CompileModuleKind::Ui).unwrap();
 }
 #[test]
 fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
@@ -1419,6 +1414,7 @@ fn current_program_and_fragment_reject_incomplete_symbol_transfer() {
 fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
     let (mut ids, mut def, _) = fixture();
     let g = ids.generate();
+    def.main_event_graph = Some(g);
     def.graphs.push(GraphDefinition {
         locals: Vec::new(),
         id: g,
@@ -1429,7 +1425,32 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
         if template == T::FunctionEntry {
             continue;
         }
-        add(&mut ids, &mut def, g, template);
+        let entry = add(&mut ids, &mut def, g, template);
+        if template == T::InputEvent {
+            for phase in [BlueprintInputPhase::Pressed, BlueprintInputPhase::Released] {
+                let edge = BlueprintInputEvent {
+                    input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+                    phase,
+                    modifiers: Default::default(),
+                };
+                let event = ids.generate();
+                def.events.push(EventDeclaration {
+                    id: event,
+                    name: edge.label(),
+                    parameters: vec![],
+                    host_event: Some(edge.host_event()),
+                    entry: Some(entry),
+                });
+                def.handlers.push(EventHandlerDeclaration {
+                    id: ids.generate(),
+                    graph: g,
+                    event,
+                    entry,
+                    target: None,
+                    host_event: edge.host_event(),
+                });
+            }
+        }
     }
     let callable = ids.generate();
     let export = ids.generate();
@@ -1496,9 +1517,9 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
             .iter()
             .find(|node| node["template"] == tag)
             .unwrap_or_else(|| panic!("缺少模板 {template:?}"));
-        let expected = template
-            .has_editable_flow_outputs()
-            .then(|| serde_json::to_value(template.pins()).unwrap());
+        let expected = (template.has_editable_flow_outputs()
+            || matches!(template, T::Timeline | T::MathExpression))
+        .then(|| serde_json::to_value(template.pins()).unwrap());
         assert_eq!(node.get("dynamic_pins"), expected.as_ref(), "{template:?}");
     }
 }

@@ -219,22 +219,71 @@ pub(crate) fn validate_coordinate(value: f64) -> Result<(), ProjectCommandError>
     Ok(())
 }
 
+/// Eligibility on a paged Program projection. The Command also checks the
+/// current graph, exact library dependencies, selection and aggregate limits.
+pub fn can_copy_fragment_node(node: &BlueprintNode) -> bool {
+    portable(node.template, &node.property, &node.dynamic_pins)
+}
+
+/// Same-graph duplicates keep current variable references without accepting
+/// any such references from external clipboard payloads.
+pub fn can_duplicate_node(node: &BlueprintNode) -> bool {
+    variable_access(&node.property) || can_copy_fragment_node(node)
+}
+
+pub(crate) fn can_duplicate_record(node: &crate::NodeData) -> bool {
+    variable_access(&node.property) || portable(node.template, &node.property, &node.dynamic_pins)
+}
+
+fn variable_access(property: &NodeProperty) -> bool {
+    matches!(
+        property,
+        NodeProperty::Local(Some(_)) | NodeProperty::Variable(Some(_))
+    )
+}
+
+fn portable(
+    template: NodeTemplate,
+    property: &NodeProperty,
+    pins: &[crate::PinDefinition],
+) -> bool {
+    !matches!(
+        template,
+        NodeTemplate::BeginPlay
+            | NodeTemplate::InputEvent
+            | NodeTemplate::FunctionEntry
+            | NodeTemplate::Return
+            | NodeTemplate::EventParameter
+    ) && !declaration_bound(property)
+        && fragment_library_imports(property, pins).is_ok()
+}
+
+fn declaration_bound(property: &NodeProperty) -> bool {
+    matches!(
+        property,
+        NodeProperty::Local(Some(_))
+            | NodeProperty::Variable(Some(_))
+            | NodeProperty::Event(Some(_))
+            | NodeProperty::Parameter(Some(_))
+            | NodeProperty::Binding(Some(_))
+            | NodeProperty::Export(Some(_))
+            | NodeProperty::PublicInterface(_)
+            | NodeProperty::HostCall(crate::HostCallProperty {
+                operation: Some(_),
+                ..
+            })
+            | NodeProperty::Collection(crate::CollectionProperty { body: Some(_), .. })
+            | NodeProperty::LibraryCall(blueprint_definition::LibraryCallProperty {
+                context_target: Some(_),
+                ..
+            })
+    )
+}
+
 fn validate_node(node: &BlueprintNode) -> Result<(), ProjectCommandError> {
     if node.template == crate::NodeTemplate::InputEvent
         || (node.template == crate::NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
-        || matches!(
-            node.property,
-            NodeProperty::Variable(Some(_))
-                | NodeProperty::Event(Some(_))
-                | NodeProperty::Parameter(Some(_))
-                | NodeProperty::Binding(Some(_))
-                | NodeProperty::Export(Some(_))
-                | NodeProperty::PublicInterface(_)
-                | NodeProperty::HostCall(crate::HostCallProperty {
-                    operation: Some(_),
-                    ..
-                })
-        )
+        || declaration_bound(&node.property)
     {
         return Err(invalid(
             "symbol-bound fragments require definition closure copy; use whole asset duplication",
@@ -530,6 +579,73 @@ pub(crate) fn paste_blueprint_fragment_for_definition(
     Ok(inserted)
 }
 
+/// Only the fragment is materialized. A clipboard grants no permission to
+/// install a new library, change a package source, or add a callable.
+pub(crate) fn confirmed_fragment(
+    payload: &str,
+    retained: &[blueprint_definition::LibraryImport],
+    offset: [f64; 2],
+) -> Result<crate::GraphData, ProjectCommandError> {
+    let mut decoded = decode_fragment(payload)?;
+    let mut mapping = BTreeMap::new();
+    for import in &decoded.imports {
+        let existing = retained
+            .iter()
+            .find(|row| {
+                row.package_source == import.package_source
+                    && row.reference_owner == import.reference_owner
+                    && row.library == import.library
+                    && import
+                        .callables
+                        .iter()
+                        .all(|call| row.callables.contains(call))
+            })
+            .ok_or_else(|| invalid("fragment requires an exact retained library and callable"))?;
+        mapping.insert(import.id, existing.id);
+    }
+    for node in &mut decoded.graph.nodes {
+        remap_fragment_library_imports(&mut node.property, &mut node.dynamic_pins, &mapping)?;
+        if !can_copy_fragment_node(node) {
+            return Err(invalid(
+                "fragment requires its owning declaration or graph entry",
+            ));
+        }
+    }
+    remap_confirmed(decoded.graph, offset)
+}
+
+pub(crate) fn confirmed_duplicate(
+    subset: &crate::GraphData,
+    offset: [f64; 2],
+    single: bool,
+) -> Result<crate::GraphData, ProjectCommandError> {
+    // Count the actual selected records before projecting them. No external
+    // bindings are decoded and no unrelated graph or declaration is copied.
+    serde_json::to_writer(BoundedBytes(Vec::new()), subset).map_err(|e| invalid(e.to_string()))?;
+    let mut graph = BlueprintEditor::from_graph_data(subset).map_err(|e| invalid(e.to_string()))?;
+    if single {
+        let [node] = graph.nodes.as_mut_slice() else {
+            return Err(invalid("clone requires one current node"));
+        };
+        node.title.push_str(" Copy");
+    }
+    remap_confirmed(graph, offset)
+}
+
+fn remap_confirmed(
+    graph: BlueprintEditor,
+    offset: [f64; 2],
+) -> Result<crate::GraphData, ProjectCommandError> {
+    if crate::behavior::author_identity::current_context().is_none() {
+        return Err(invalid("fragment insertion requires Project confirmation"));
+    }
+    validate_coordinate(offset[0])?;
+    validate_coordinate(offset[1])?;
+    let mut editor = BlueprintEditor::new();
+    paste_graph(&mut editor, graph, offset[0], offset[1])?;
+    editor.to_graph_data().map_err(|e| invalid(e.to_string()))
+}
+
 fn paste_graph(
     document: &mut BlueprintEditor,
     mut graph: BlueprintEditor,
@@ -598,7 +714,7 @@ fn paste_graph(
 
 fn fresh_node_id(used: &mut BTreeSet<NodeId>) -> Result<NodeId, ProjectCommandError> {
     for _ in 0..16 {
-        let id = SystemIdGenerator.generate();
+        let id = crate::behavior::author_identity::fresh("fragment-node");
         if used.insert(id) {
             return Ok(id);
         }
@@ -612,7 +728,7 @@ fn fresh_pin_id(
     used: &mut BTreeSet<BlueprintPinId>,
 ) -> Result<BlueprintPinId, ProjectCommandError> {
     for _ in 0..16 {
-        let id = SystemIdGenerator.generate();
+        let id = crate::behavior::author_identity::fresh("fragment-pin");
         if used.insert(id) {
             return Ok(id);
         }
@@ -838,6 +954,9 @@ fn fragment_library_imports(
     for pin in pins {
         add(pin.data_type)?;
     }
+    if let NodeProperty::Type(ty) = property {
+        add(*ty)?;
+    }
     if let NodeProperty::Collection(p) = property
         && let Some(ty) = p.ty
     {
@@ -865,6 +984,9 @@ fn remap_fragment_library_imports(
     };
     for pin in pins {
         remap(&mut pin.data_type)?;
+    }
+    if let NodeProperty::Type(ty) = property {
+        remap(ty)?;
     }
     if let NodeProperty::Collection(p) = property
         && let Some(ty) = &mut p.ty

@@ -179,19 +179,21 @@ fn process_first_tab_selection(app: &mut CellEditor, action: eui::UiAction) {
         app.debugger_ui.view.is_some(),
         "first selection must mount before a second input/update"
     );
-    let start = app
+    let breakpoint_list = app
         .debugger_ui
         .template_output_mut()
         .unwrap()
-        .id("debug-start-project")
+        .id("debug-breakpoint-list")
         .unwrap();
-    assert_eq!(
+    assert!(
         app.declarative
             .runtime()
             .scene()
-            .with_widget(start, |widget| widget.semantics().label),
-        Some(Some("调试项目".into())),
-        "the first processed frame must expose the actual debugger controls"
+            .with_widget(breakpoint_list, |widget| {
+                widget.as_any().is::<eui::widgets::ListView>()
+            })
+            .unwrap(),
+        "the first processed frame must expose the actual breakpoint list"
     );
     assert!(app.breakpoint_list_model().available);
     assert!(app.debugger_ui.proof.is_none());
@@ -505,9 +507,9 @@ fn hidden_debugger_defers_projection_but_consumes_breakpoint_changes_and_restore
                 .unwrap(),
             |widget| widget
                 .as_any()
-                .downcast_ref::<eui::Select>()
+                .downcast_ref::<eui::ListView>()
                 .unwrap()
-                .options()
+                .items()
                 .len()
         ),
         Some(1)

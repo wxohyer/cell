@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod call_outputs;
 mod host_signature_types;
 mod trial;
 pub use host_signature_types::{
@@ -153,7 +154,11 @@ impl ProgramCompileError {
             .find(|export| export.graph == Some(graph.id));
         let scope = callable.map_or_else(
             || format!("图“{}”", graph.name),
-            |export| format!("函数“{}”", export.name),
+            |export| match export.kind {
+                InterfaceKind::Task => format!("异步任务“{}”", export.name),
+                InterfaceKind::Command => format!("命令“{}”", export.name),
+                _ => format!("函数“{}”", export.name),
+            },
         );
         match self
             .node
@@ -1821,10 +1826,12 @@ fn stage4_verify_program(
     program: &CompiledProgram,
 ) -> Result<(), ProgramCompileError> {
     validate_sync_entries(definition)?;
+    let mut flow_work = call_outputs::Work::default();
     for entry in program.entries.values() {
         let graph = &program.graphs[&entry.graph];
-        let reachable = entry_data_closure(graph, &entry.node)?;
-        for node in graph.nodes.values().filter(|n| reachable.contains(&n.id)) {
+        let reachable = entry_data_closure(graph, entry, &program.sources, &mut flow_work)?;
+        for id in reachable {
+            let node = &graph.nodes[id];
             if let NodeKind::Input { name, .. } = &node.kind
                 && !entry.inputs.iter().any(|p| p.id.to_string() == *name)
             {
@@ -1853,60 +1860,97 @@ fn stage4_verify_program(
 /// a transitive data dependency, whose flow successors are not executed by that
 /// read. Keep the two walks separate so another handler's unrelated parameters
 /// do not leak into this entry's parameter contract.
-fn entry_data_closure(graph: &Graph, entry: &str) -> Result<BTreeSet<String>, ProgramCompileError> {
+fn entry_data_closure<'a>(
+    graph: &'a Graph,
+    entry: &'a CompiledEntry,
+    sources: &SourceMap,
+    work: &mut call_outputs::Work,
+) -> Result<BTreeSet<&'a str>, ProgramCompileError> {
     let mut executed = BTreeSet::new();
-    let mut pending = vec![entry.to_owned()];
+    let mut pending = vec![entry.node.as_str()];
     while let Some(id) = pending.pop() {
-        if !executed.insert(id.clone()) {
+        if !executed.insert(id) {
             continue;
         }
         let node = graph
             .nodes
-            .get(&id)
+            .get(id)
             .ok_or_else(|| error("execution entry references a missing node"))?;
-        pending.extend(node.execution_outputs.values().cloned());
+        pending.extend(node.execution_outputs.values().map(String::as_str));
     }
     let mut reachable = BTreeSet::new();
-    pending.extend(executed);
+    let mut consumed_calls = BTreeSet::new();
+    pending.extend(executed.iter().copied());
     while let Some(id) = pending.pop() {
-        if !reachable.insert(id.clone()) {
+        if !reachable.insert(id) {
             continue;
         }
         let node = graph
             .nodes
-            .get(&id)
+            .get(id)
             .ok_or_else(|| error("entry data dependency references a missing node"))?;
-        pending.extend(node.inputs.values().map(|(source, _)| source.clone()));
+        for (source, _) in node.inputs.values() {
+            let input = graph
+                .nodes
+                .get(source)
+                .ok_or_else(|| error("entry data dependency references a missing node"))?;
+            if matches!(
+                input.kind,
+                NodeKind::CallFunction {
+                    purity: FunctionPurity::Impure,
+                    ..
+                } | NodeKind::CallTask { .. }
+            ) {
+                consumed_calls.insert(source.as_str());
+            }
+            pending.push(source.as_str());
+        }
+    }
+    for call in consumed_calls {
+        if !call_outputs::read_before_call(graph, &entry.node, call, executed.contains(call), work)?
+        {
+            continue;
+        }
+        return Err(ProgramCompileError {
+            graph: Some(entry.graph),
+            node: sources
+                .nodes
+                .get(&(entry.graph, call.to_owned()))
+                .and_then(|source| source.node),
+            message: if matches!(graph.nodes[call].kind, NodeKind::CallTask { .. }) {
+                "存在未执行此任务就读取返回值的路径，请检查执行流和分支顺序".into()
+            } else {
+                "存在未执行此非纯函数就读取返回值的路径，请检查执行流和分支顺序".into()
+            },
+        });
     }
     Ok(reachable)
 }
+
 #[doc(hidden)]
 pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), ProgramCompileError> {
-    fn visit(
-        def: &BlueprintDefinition,
-        id: ExportId,
-        active: &mut BTreeSet<ExportId>,
-        done: &mut BTreeSet<ExportId>,
-    ) -> Result<(), ProgramCompileError> {
-        if done.contains(&id) {
-            return Ok(());
+    let def = definition;
+    let interfaces: BTreeMap<_, _> = def.interfaces.iter().map(|item| (item.id, item)).collect();
+    let graphs: BTreeMap<_, _> = def
+        .graphs
+        .iter()
+        .map(|item| (item.id, &item.data))
+        .collect();
+    let mut calls = blueprint_definition::SyncCallGraph::default();
+    for export in &def.interfaces {
+        if !matches!(
+            export.kind,
+            InterfaceKind::Function | InterfaceKind::Command
+        ) {
+            continue;
         }
-        if !active.insert(id) {
-            return Err(error("recursive synchronous function cycle"));
-        }
-        let export = def
-            .interfaces
-            .iter()
-            .find(|e| e.id == id)
-            .ok_or_else(|| error("function is missing"))?;
-        let graph = def
-            .graph(
-                export
-                    .graph
-                    .ok_or_else(|| error("function graph is missing"))?,
-            )
+        let graph = export
+            .graph
+            .ok_or_else(|| error("function graph is missing"))?;
+        let data = graphs
+            .get(&graph)
             .ok_or_else(|| error("function graph missing"))?;
-        for node in graph.nodes.iter().filter(|n| n.enabled) {
+        for node in data.nodes.iter().filter(|node| node.enabled) {
             let child = match &node.property {
                 NodeProperty::Export(Some(id)) if node.template == NodeTemplate::CallFunction => {
                     Some(*id)
@@ -1926,7 +1970,7 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     });
                 }
                 if child.is_some_and(|id| {
-                    def.interfaces.iter().find(|i| i.id == id).is_none_or(|i| {
+                    interfaces.get(&id).is_none_or(|i| {
                         i.kind != InterfaceKind::Function || i.purity != FunctionPurity::Pure
                     })
                 }) {
@@ -1949,25 +1993,10 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     });
                 }
             }
-            let synchronous_public_call = node.template == NodeTemplate::PublicCall
-                && matches!(&node.property, NodeProperty::PublicInterface(property)
-                    if property.import.and_then(|id| def.imports.iter().find(|import| import.id == id))
-                        .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
-            if (blueprint_definition::node_semantics(def, node)
-                .map_err(|e| error(e.to_string()))?
+            if blueprint_definition::node_semantics(def, node)
+                .map_err(|e| node_error(graph, node.id, e.to_string()))?
                 .may_suspend
-                || matches!(
-                    node.template,
-                    NodeTemplate::Delay
-                        | NodeTemplate::Timeline
-                        | NodeTemplate::WaitEvent
-                        | NodeTemplate::HostTask
-                        | NodeTemplate::CallTask
-                        | NodeTemplate::PublicCall
-                        | NodeTemplate::SetPublicProperty
-                        | NodeTemplate::SubscribePublicSignal
-                ))
-                && !synchronous_public_call
+                || node.template == NodeTemplate::SubscribePublicSignal
             {
                 return Err(ProgramCompileError {
                     graph: export.graph,
@@ -1976,21 +2005,22 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                 });
             }
             if let Some(child) = child {
-                visit(def, child, active, done)?;
+                let target = interfaces
+                    .get(&child)
+                    .ok_or_else(|| error("function is missing"))?;
+                calls.record(export, node, target);
             }
         }
-        active.remove(&id);
-        done.insert(id);
-        Ok(())
     }
-    let mut done = BTreeSet::new();
-    for export in &definition.interfaces {
-        if matches!(
-            export.kind,
-            InterfaceKind::Function | InterfaceKind::Command
-        ) {
-            visit(definition, export.id, &mut BTreeSet::new(), &mut done)?;
-        }
+    if let Some((export, node, target)) = calls.restricted_cycle() {
+        return Err(ProgramCompileError {
+            graph: export.graph,
+            node: Some(node),
+            message: format!(
+                "recursive synchronous function cycle through command or ForEach: {} → {}",
+                export.name, target.name
+            ),
+        });
     }
     Ok(())
 }

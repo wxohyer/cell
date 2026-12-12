@@ -1213,3 +1213,33 @@ fn faulted_run_keeps_other_owner_history_readable_but_refuses_execution_and_cont
             .is_err()
     );
 }
+
+#[test]
+fn execution_limit_pause_is_opt_in_and_resume_never_replays_the_fault() {
+    for pause in [false, true] {
+        let mut fixture = Fixture::new(true, 1, Default::default());
+        fixture.session.execution_limits.steps = 1;
+        if pause {
+            fixture.session.set_pause_on_execution_limit(true);
+        }
+        let task = fixture.start();
+        fixture.drain();
+        assert_eq!(fixture.session.state() == RunState::Paused, pause);
+        let history = fixture.session.debug_history(1).unwrap();
+        assert_eq!(history[0].lease.scope.task, task);
+        assert_eq!(
+            history[0].fault_message.as_deref(),
+            Some("execution step budget exhausted")
+        );
+        if pause {
+            assert!(fixture.session.debug_selection().is_none());
+            fixture.session.resume().unwrap();
+            fixture.drain();
+            assert_eq!(
+                fixture.session.debug_history(1).unwrap()[0].lease,
+                history[0].lease
+            );
+            assert_eq!(fixture.session.observe().tasks, 0);
+        }
+    }
+}

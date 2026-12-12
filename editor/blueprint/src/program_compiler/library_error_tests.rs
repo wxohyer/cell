@@ -5,7 +5,6 @@ use super::*;
 use blueprint_definition::function_library::*;
 use blueprint_definition::{LibraryErrorMode, library_error_port_id};
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SequenceIdGenerator};
-use cell_project::ProjectDomainAdapter;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test;
 #[cfg(target_arch = "wasm32")]
@@ -30,12 +29,8 @@ impl Fixture {
         let mut ids = SequenceIdGenerator::new(96_200_000);
         let asset: db::AssetId = ids.generate();
         let project: db::ProjectId = ids.generate();
-        let document = crate::decode_program(
-            &crate::BlueprintProjectAdapter::new()
-                .create_document(asset)
-                .unwrap(),
-        )
-        .unwrap();
+        let document =
+            crate::decode_program(&crate::program_adapter::empty(asset).unwrap()).unwrap();
         let mut definition = document.attachment.inline_definition().unwrap().clone();
         let graph = document.main_graph;
         let entry = definition.handlers[0].entry;

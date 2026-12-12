@@ -87,8 +87,8 @@ Host Query、Command、Task 仍使用冻结的类型化规格和原 HostDispatch
 调用内部。Query 和 Command 返回前没有可供观察的成功结果；Task 接受后必须等待
 其确切一次性回执。结构效果在 borrow 外安装，原 sealed permit 与匹配回执规则保持。
 
-公开同步 Function 和同步生命周期清理都禁止安装 UI mount/close、Scene replace
-及 Prefab destroy 边界。异步平台工作不能通过同步 Function 的 begin 方法发出。
+公开同步 Function 和同步生命周期清理都禁止通过命令排队安装 Blueprint start/close、
+UI mount/close 或 Prefab destroy。同步 Function 也禁止启动包括 Scene replace 在内的异步平台工作。
 
 Host entry、效果或 leave 抛异常时，故障现场先有界保留，临时单步与分配许可必须
 收口。取消本身再次抛异常也不能遗留可执行许可；取消只尝试一次，未知平台效果结果

@@ -492,6 +492,21 @@ mod author_publication_quiet_tests {
 }
 
 impl CellEditor {
+    pub(super) fn has_blueprint_member_draft(&self) -> bool {
+        let scene = self.declarative.runtime().scene();
+        self.variable_tree
+            .as_ref()
+            .is_some_and(|tree| tree.has_draft(scene))
+            || self
+                .function_tree
+                .as_ref()
+                .is_some_and(|tree| tree.has_draft(scene))
+            || [&self.blueprint_variables, &self.blueprint_functions]
+                .into_iter()
+                .flatten()
+                .any(|form| form.has_draft(scene))
+    }
+
     pub(super) fn sync_author_interaction_hint(&mut self) {
         let active = self.author_interaction_active(HierarchyKind::Blueprint)
             || self.author_interaction_active(HierarchyKind::Ui)
@@ -505,14 +520,7 @@ impl CellEditor {
             || self
                 .behavior_reuse
                 .has_unconfirmed_draft(self.declarative.runtime().scene())
-            || self
-                .blueprint_variables
-                .as_ref()
-                .is_some_and(|form| form.has_draft(self.declarative.runtime().scene()))
-            || self
-                .blueprint_functions
-                .as_ref()
-                .is_some_and(|form| form.has_draft(self.declarative.runtime().scene()));
+            || self.has_blueprint_member_draft();
         self.project_controller
             .set_author_interaction_active(self.author_publication_quiet.blocks(active));
     }

@@ -73,6 +73,23 @@ pub enum HostOperationKind {
     Task,
 }
 impl HostOperation {
+    /// The platform installs these operations at a lifecycle safe point outside the VM.
+    pub fn queues_lifecycle_boundary(self) -> bool {
+        matches!(
+            self,
+            Self::BlueprintCreate
+                | Self::BlueprintStart
+                | Self::BlueprintClose
+                | Self::UiCreate
+                | Self::UiMount
+                | Self::UiClose
+                | Self::SceneLoad
+                | Self::SceneReplace
+                | Self::SceneInstantiatePrefab
+                | Self::SceneDestroyPrefab
+        )
+    }
+
     pub fn kind(self) -> HostOperationKind {
         match self {
             Self::UiPlotGetViewport

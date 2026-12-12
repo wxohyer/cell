@@ -59,6 +59,7 @@
             </SubMenu>
             <SubMenu key="menu.run" label="运行">
               <MenuItem key="run.project" label="运行项目" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.debug-project" label="调试项目"/>
               <MenuItem key="run.preview-resource" label="预览当前资源" icon-ref="cell/actions/play"/>
               <MenuItem key="run.test-ui" label="测试当前界面" icon-ref="cell/actions/play"/>
               <MenuItem key="run.pause" label="暂停运行" icon-ref="cell/actions/pause"/>
@@ -134,8 +135,10 @@
       </EditorArea>
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" render-surface="cached" selected-key="properties">
-          <SideBarPage key="blueprint-functions" title="函数" movable="true" icon-ref="cell/editor/function"><OverlayPanel id="blueprint-functions-panel"/></SideBarPage>
           <SideBarPage key="blueprint-variables" title="变量" movable="true" icon-ref="cell/editor/instance-variable"><OverlayPanel id="blueprint-variables-panel"/></SideBarPage>
+          <SideBarPage key="blueprint-functions" title="函数" movable="true" icon-ref="cell/editor/function"><OverlayPanel id="blueprint-functions-panel"/></SideBarPage>
+          <SideBarPage key="variable-declarations" title="变量声明" movable="false"><OverlayPanel id="variable-declarations-panel"/></SideBarPage>
+          <SideBarPage key="function-declarations" title="函数声明" movable="false"><OverlayPanel id="function-declarations-panel"/></SideBarPage>
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">

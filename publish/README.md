@@ -11,6 +11,8 @@
 App 的 `PreparedRunInput` 只是 `CompiledRunInput` 的包装，额外拥有会话函数执行准备、场景准备
 与编辑器试跑上下文；这些不进入公共编译输出。设备无关 `TrialSelection` 保留 Project、Asset、
 作者 Revision、Definition、Graph 与选中节点的完整来源校验，仍使用唯一 compile 内部路径。
+独立蓝图试跑零入参函数或任务时，只将当前实现图的入口设为临时启动项，不触发主图事件。
+单次触发事件仍限零参数事件，正式发行的启动项不受试跑选择影响。
 `FrozenAssetKey` 与 `RunEntryKind` 分别重导出中立资源模块类型，避免与 Player 重复定义身份。
 
 Host、builtin catalog、实际builtin检查和目标函数profile支持由组合根以只读合同注入。

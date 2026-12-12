@@ -35,7 +35,12 @@ fn fixture() -> (MemberFunctionsPanel, DeclarativeUi, MemberFunctionsAuthor) {
             ..Default::default()
         },
     };
-    for operation in [FUNCTION_CREATE, INTERFACE_DELETE] {
+    for operation in [
+        FUNCTION_CREATE,
+        TASK_CREATE,
+        INTERFACE_SET,
+        INTERFACE_DELETE,
+    ] {
         author.availability.operations.insert(
             operation.into(),
             crate::blueprint_availability::BlueprintOperationState {
@@ -258,7 +263,8 @@ fn create_form_keeps_both_signature_sides_and_commands_reachable() {
     assert_reachable(&ui, apply, "Create with Advanced expanded");
     assert_reachable(&ui, cancel, "Cancel with Advanced expanded");
 
-    for _ in 1..9 {
+    // Signature rows are compact enough for nine to fit in a tall window.
+    for _ in 1..24 {
         click(&mut panel, &mut ui, "member-add-output");
     }
     frame(&mut ui, &mut input);
@@ -269,7 +275,7 @@ fn create_form_keeps_both_signature_sides_and_commands_reachable() {
     input.pointer_moved(pointer);
     input.scroll(Vec2::new(0.0, 1200.0));
     assert!(frame(&mut ui, &mut input).wheel_consumed);
-    let last_output = panel.port_control_id(true, 8, "row-type").unwrap();
+    let last_output = panel.port_control_id(true, 23, "row-type").unwrap();
     assert_reachable(&ui, last_output, "last return value after scrolling");
     assert_eq!(
         assert_reachable(&ui, apply, "Create after scrolling"),
@@ -278,6 +284,368 @@ fn create_form_keeps_both_signature_sides_and_commands_reachable() {
     assert_eq!(
         assert_reachable(&ui, cancel, "Cancel after scrolling"),
         cancel_point
+    );
+}
+
+#[test]
+fn editing_signature_retains_port_identity_and_freezes_the_original_context() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let (id, _) = add_function(&mut author, "Boost");
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    let original = &author.definition.interfaces[0];
+    let speed = original.inputs[0].id;
+    click(&mut panel, &mut ui, "function-add-input");
+    assert!(panel.has_draft(ui.runtime().scene()));
+    let name = panel.port_control_id(false, 1, "row-name").unwrap();
+    text(&mut panel, &mut ui, name, "Enabled");
+    let ty = panel.port_control_id(false, 1, "row-type").unwrap();
+    panel.action(
+        &mut ui,
+        &UiAction::new(ty, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text("0".into())),
+        }),
+    );
+    let delete = panel.port_control_id(true, 0, "row-remove").unwrap();
+    panel.action(&mut ui, &UiAction::new(delete, UiActionKind::Activated));
+    assert_eq!(original.inputs.len(), 1);
+    assert_eq!(original.outputs.len(), 1);
+    let MemberFunctionsEvent::Submit(submission) = click(&mut panel, &mut ui, "member-apply")
+    else {
+        panic!("editing an existing signature must submit one request")
+    };
+    assert_eq!(submission.context, author.context);
+    assert_eq!(submission.request.operation.as_str(), INTERFACE_SET);
+    assert_eq!(
+        submission.request.target,
+        member_ref(
+            author.context.asset.into_raw(),
+            author.context.definition,
+            "interfaces",
+            id
+        )
+    );
+    let args = &submission.request.arguments;
+    assert_eq!(args["behavior.outputs"], SemanticValue::List(vec![]));
+    let SemanticValue::List(inputs) = &args["behavior.inputs"] else {
+        panic!()
+    };
+    assert_eq!(inputs.len(), 2);
+    let SemanticValue::Object(first) = &inputs[0] else {
+        panic!()
+    };
+    assert_eq!(
+        first["behavior.port"],
+        SemanticValue::Reference(Box::new(blueprint_editor::behavior::declaration_port_ref(
+            author.context.asset.into_raw(),
+            author.context.definition,
+            "interfaces",
+            id,
+            speed,
+        )))
+    );
+    let SemanticValue::Object(new) = &inputs[1] else {
+        panic!()
+    };
+    assert_eq!(new["behavior.name"], SemanticValue::Text("Enabled".into()));
+    assert_eq!(new["behavior.type"], pin_type_semantic(PinType::Boolean));
+    assert_eq!(new["behavior.port"], SemanticValue::Null);
+    assert!(!panel.cancel_unconfirmed_draft(&mut ui));
+    panel.finish_submission(&mut ui, &submission, Err("有引用".into()));
+    assert!(panel.has_draft(ui.runtime().scene()));
+    assert!(panel.cancel_unconfirmed_draft(&mut ui));
+    assert!(panel.control_id("member-apply").is_none());
+}
+
+#[test]
+fn replacing_a_port_with_the_same_name_requires_a_fresh_author_identity() {
+    for kind in [InterfaceKind::Function, InterfaceKind::Task] {
+        check_replaced_port(kind);
+    }
+}
+
+fn check_replaced_port(kind: InterfaceKind) {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Boost");
+    Arc::make_mut(&mut author.definition).interfaces[0].kind = kind;
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    click(&mut panel, &mut ui, "function-edit");
+    let delete = panel.port_control_id(true, 0, "row-remove").unwrap();
+    panel.action(&mut ui, &UiAction::new(delete, UiActionKind::Activated));
+    click(&mut panel, &mut ui, "member-add-output");
+    let field = panel.port_control_id(true, 0, "row-name").unwrap();
+    text(&mut panel, &mut ui, field, "Result");
+    let MemberFunctionsEvent::Submit(change) = click(&mut panel, &mut ui, "member-apply") else {
+        panic!("replacing a port is not a no-op");
+    };
+    if kind == InterfaceKind::Task {
+        assert_eq!(change.request.operation.as_str(), INTERFACE_SET);
+        assert_eq!(
+            change.request.arguments["behavior.kind"],
+            SemanticValue::Text("task".into())
+        );
+        assert!(!change.request.arguments.contains_key("behavior.pure"));
+    }
+    let SemanticValue::List(new) = &change.request.arguments["behavior.outputs"] else {
+        panic!()
+    };
+    let SemanticValue::Object(new) = &new[0] else {
+        panic!()
+    };
+    assert_eq!(new["behavior.port"], SemanticValue::Null);
+    let DialogContent::Signature { form, .. } = &mut panel.dialog.as_mut().unwrap().content else {
+        panic!()
+    };
+    form.mark_submitted(&change.request);
+    advance(&mut author);
+    assert!(!form.accept_submission(change.context, author.context, author.definition.clone()));
+    Arc::make_mut(&mut author.definition).interfaces[0].outputs[0].id =
+        SystemIdGenerator.generate();
+    assert!(form.accept_submission(change.context, author.context, author.definition));
+}
+
+#[test]
+fn compact_toolbar_reaches_both_creation_buttons_and_only_functions_expose_purity() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Start");
+    let (task, _) = add_function(&mut author, "Fetch");
+    Arc::make_mut(&mut author.definition).interfaces[1].kind = InterfaceKind::Task;
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    let mut input = UiInputCollector::default();
+    let mut frame = |ui: &mut DeclarativeUi| {
+        ui.runtime_mut().update_with_input(
+            Vec2::new(328., 420.),
+            &input.next_frame_with_delta(None, 0.0),
+        );
+    };
+    frame(&mut ui);
+    for key in ["function-add", "function-add-task", "function-pure"] {
+        assert_reachable(&ui, panel.id(key), key);
+    }
+    let row = panel.row_id(task).unwrap();
+    grid_action(&mut panel, &mut ui, row, UiActionKind::SelectionChanged);
+    frame(&mut ui);
+    let tree = ui.runtime().scene().semantics_tree().unwrap();
+    assert!(tree.find(panel.id("function-pure")).is_none());
+    assert_eq!(
+        tree.find(panel.id("function-edit"))
+            .unwrap()
+            .semantics
+            .label
+            .as_deref(),
+        Some("编辑任务")
+    );
+    assert_reachable(&ui, panel.id("function-add-input"), "task input");
+    assert_reachable(&ui, panel.id("function-add-output"), "task output");
+}
+
+#[test]
+fn tasks_use_their_own_permission_and_navigate_and_delete_by_identity() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Existing");
+    author.availability.operations.remove(FUNCTION_CREATE);
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert!(!enabled(&panel, &ui, "function-add"));
+    assert!(enabled(&panel, &ui, "function-add-task"));
+    click(&mut panel, &mut ui, "function-add-task");
+    let name = panel.control_id("member-name").unwrap();
+    text(&mut panel, &mut ui, name, "Fetch");
+    assert_eq!(label(&panel, &ui, "function-dialog-title"), "新建任务");
+    let mut denied = author.clone();
+    denied.availability.operations.remove(TASK_CREATE);
+    panel.set_author(&mut ui, Some(denied)).unwrap();
+    assert!(!enabled(&panel, &ui, "member-apply"));
+    assert!(matches!(
+        click(&mut panel, &mut ui, "member-apply"),
+        MemberFunctionsEvent::Handled
+    ));
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    let MemberFunctionsEvent::Submit(create) = click(&mut panel, &mut ui, "member-apply") else {
+        panic!("task draft should be preserved");
+    };
+    assert_eq!(create.context, author.context);
+    assert_eq!(create.request.operation.as_str(), TASK_CREATE);
+    assert!(!create.request.arguments.contains_key("behavior.pure"));
+    assert_eq!(
+        create.request.arguments["behavior.visibility"],
+        SemanticValue::Text("private".into())
+    );
+    let (task, graph) = add_function(&mut author, "Fetch");
+    let item = &mut Arc::make_mut(&mut author.definition).interfaces[1];
+    item.kind = InterfaceKind::Task;
+    item.inputs.clear();
+    item.outputs.clear();
+    advance(&mut author);
+    panel.finish_submission(&mut ui, &create, Ok(MemberFunctionsOutcome::Changed));
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert_eq!(panel.selected, Some(panel.row_id(task).unwrap()));
+    assert!(matches!(
+        click(&mut panel, &mut ui, "function-open"),
+        MemberFunctionsEvent::Navigate(context, opened) if context == author.context && opened == graph
+    ));
+    let toggle = UiAction::new(panel.id("function-pure"), UiActionKind::ValueChanged)
+        .with_value(UiActionValue::Bool(true));
+    assert!(matches!(
+        panel.action(&mut ui, &toggle),
+        MemberFunctionsEvent::Handled
+    ));
+    assert!(panel.pending.is_none());
+    click(&mut panel, &mut ui, "function-remove");
+    assert_eq!(
+        label(&panel, &ui, "function-delete-description"),
+        "删除任务「Fetch」？"
+    );
+    let MemberFunctionsEvent::Submit(delete) =
+        click(&mut panel, &mut ui, "function-confirm-delete")
+    else {
+        panic!("task deletion must wait for confirmation");
+    };
+    assert_eq!(delete.request.operation.as_str(), INTERFACE_DELETE);
+    assert_eq!(
+        delete.request.target,
+        member_ref(
+            author.context.asset.into_raw(),
+            author.context.definition,
+            "interfaces",
+            task
+        )
+    );
+}
+
+#[test]
+fn public_task_allows_rename_without_purity_or_signature_changes() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Fetch");
+    let item = &mut Arc::make_mut(&mut author.definition).interfaces[0];
+    item.kind = InterfaceKind::Task;
+    item.visibility = InterfaceVisibility::Public;
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert_eq!(
+        label(&panel, &ui, "function-panel-status"),
+        PUBLIC_TASK_LIMIT
+    );
+    for key in [
+        "function-add-input",
+        "function-add-output",
+        "function-remove",
+    ] {
+        assert!(!enabled(&panel, &ui, key));
+    }
+    click(&mut panel, &mut ui, "function-edit");
+    let name = panel.control_id("member-name").unwrap();
+    text(&mut panel, &mut ui, name, "FetchData");
+    assert!(!enabled(&panel, &ui, "member-add-input"));
+    let MemberFunctionsEvent::Submit(rename) = click(&mut panel, &mut ui, "member-apply") else {
+        panic!()
+    };
+    assert_eq!(rename.request.operation.as_str(), INTERFACE_SET);
+    assert!(!rename.request.arguments.contains_key("behavior.pure"));
+    assert_eq!(
+        rename.request.arguments["behavior.name"],
+        SemanticValue::Text("FetchData".into())
+    );
+}
+
+#[test]
+fn public_signature_is_read_only_but_rename_is_available() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Boost");
+    Arc::make_mut(&mut author.definition).interfaces[0].visibility = InterfaceVisibility::Public;
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert_eq!(
+        label(&panel, &ui, "function-panel-status"),
+        PUBLIC_FUNCTION_LIMIT
+    );
+    assert!(enabled(&panel, &ui, "function-edit"));
+    for key in [
+        "function-add-input",
+        "function-add-output",
+        "function-remove",
+    ] {
+        assert!(!enabled(&panel, &ui, key));
+        click(&mut panel, &mut ui, key);
+        assert!(panel.dialog.is_none());
+    }
+    click(&mut panel, &mut ui, "function-edit");
+    for key in ["member-add-input", "member-add-output"] {
+        assert!(!enabled(&panel, &ui, key));
+    }
+    assert!(matches!(
+        click(&mut panel, &mut ui, "member-apply"),
+        MemberFunctionsEvent::Handled
+    ));
+    assert!(panel.dialog.is_none() && panel.pending.is_none());
+
+    click(&mut panel, &mut ui, "function-edit");
+    let name = panel.control_id("member-name").unwrap();
+    text(&mut panel, &mut ui, name, "Raise");
+    let MemberFunctionsEvent::Submit(change) = click(&mut panel, &mut ui, "member-apply") else {
+        panic!()
+    };
+    assert_eq!(change.request.operation.as_str(), INTERFACE_SET);
+    assert_eq!(
+        change.request.arguments["behavior.name"],
+        SemanticValue::Text("Raise".into())
+    );
+    assert_eq!(
+        change.request.arguments["behavior.visibility"],
+        SemanticValue::Text("public".into())
+    );
+}
+
+#[test]
+fn purity_uses_the_selected_interface_and_never_sends_a_duplicate() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Boost");
+    let (second, _) = add_function(&mut author, "Limit");
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    let row = panel.row_id(second).unwrap();
+    grid_action(&mut panel, &mut ui, row, UiActionKind::SelectionChanged);
+    let source = panel.control_id("function-pure").unwrap();
+    let toggle =
+        UiAction::new(source, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true));
+    let MemberFunctionsEvent::Submit(change) = panel.action(&mut ui, &toggle) else {
+        panic!()
+    };
+    assert_eq!(change.request.operation.as_str(), INTERFACE_SET);
+    assert_eq!(
+        change.request.target,
+        member_ref(
+            author.context.asset.into_raw(),
+            author.context.definition,
+            "interfaces",
+            second
+        )
+    );
+    assert_eq!(
+        change.request.arguments["behavior.pure"],
+        SemanticValue::Bool(true)
+    );
+    assert!(matches!(
+        panel.action(&mut ui, &toggle),
+        MemberFunctionsEvent::Handled
+    ));
+    assert_eq!(
+        author.definition.interfaces[1].purity,
+        FunctionPurity::Impure
+    );
+    panel.finish_submission(&mut ui, &change, Ok(MemberFunctionsOutcome::Changed));
+    Arc::make_mut(&mut author.definition).interfaces[1].purity = FunctionPurity::Pure;
+    advance(&mut author);
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert!(matches!(
+        panel.action(&mut ui, &toggle),
+        MemberFunctionsEvent::Handled
+    ));
+    assert!(
+        ui.runtime()
+            .scene()
+            .with_widget(source, |w| w
+                .as_any()
+                .downcast_ref::<eui::Checkbox>()
+                .unwrap()
+                .is_checked())
+            .unwrap()
     );
 }
 
@@ -387,6 +755,118 @@ fn stale_draft_cannot_submit_and_scope_switch_discards_controls() {
     panel.set_author(&mut ui, None).unwrap();
     assert!(panel.control_id("member-name").is_none());
     assert!(!enabled(&panel, &ui, "function-add"));
+}
+
+#[test]
+fn opening_second_implementation_keeps_search_expansion_and_delete_target() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "MoveA");
+    let (second, graph) = add_function(&mut author, "MoveB");
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    click(&mut panel, &mut ui, "function-toggle-search");
+    let search = panel.id("function-search");
+    text(&mut panel, &mut ui, search, "move");
+    let row = panel.row_id(second).unwrap();
+    let grid = panel.id("function-grid");
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(grid, |widget| {
+            let grid = widget.as_any_mut().downcast_mut::<TreeGrid>().unwrap();
+            grid.set_expanded(row, true);
+            grid.set_selected(Some(row));
+        });
+    grid_action(&mut panel, &mut ui, row, UiActionKind::SelectionChanged);
+    assert!(matches!(
+        click(&mut panel, &mut ui, "function-open"),
+        MemberFunctionsEvent::Navigate(context, opened) if context == author.context && opened == graph
+    ));
+    panel.suspend_for_graph_change(&mut ui).unwrap();
+    assert!(!enabled(&panel, &ui, "function-edit"));
+    author.context.graph = Some(graph);
+    author.availability.context = author.context.graph_context();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert!(panel.searching);
+    assert_eq!(panel.query, "move");
+    assert_eq!(panel.selected, Some(row));
+    ui.runtime()
+        .scene()
+        .with_widget(grid, |widget| {
+            let grid = widget.as_any().downcast_ref::<TreeGrid>().unwrap();
+            assert_eq!(grid.selected(), Some(row));
+            assert_eq!(grid.is_expanded(row), Some(true));
+        })
+        .unwrap();
+
+    click(&mut panel, &mut ui, "function-remove");
+    let MemberFunctionsEvent::Submit(submission) =
+        click(&mut panel, &mut ui, "function-confirm-delete")
+    else {
+        panic!("confirmation should target the second function");
+    };
+    assert_eq!(submission.context, author.context);
+    assert_eq!(
+        submission.request.target,
+        member_ref(
+            author.context.asset.into_raw(),
+            author.context.definition,
+            "interfaces",
+            second
+        )
+    );
+    // A delayed receipt cannot dismiss controls opened on a different graph.
+    author.context.graph = author.definition.main_event_graph;
+    author.availability.context = author.context.graph_context();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    click(&mut panel, &mut ui, "function-edit");
+    let name = panel.control_id("member-name").unwrap();
+    panel.finish_submission(&mut ui, &submission, Ok(MemberFunctionsOutcome::Changed));
+    assert_eq!(panel.control_id("member-name"), Some(name));
+    author.context.asset = SystemIdGenerator.generate();
+    author.availability.context = author.context.graph_context();
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert!(!panel.searching && panel.query.is_empty());
+    assert!(panel.control_id("member-name").is_none());
+    assert_ne!(panel.selected, Some(row));
+}
+
+#[test]
+fn searching_reveals_collapsed_parameters_and_removal_preserves_their_owner() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Boost");
+    let (other, _) = add_function(&mut author, "Clamp");
+    Arc::make_mut(&mut author.definition).interfaces[1].inputs[0].name = "Minimum".into();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    let owner = panel.row_id(other).unwrap();
+    let expanded = |ui: &DeclarativeUi, panel: &MemberFunctionsPanel| {
+        ui.runtime()
+            .scene()
+            .with_widget(panel.id("function-grid"), |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TreeGrid>()
+                    .unwrap()
+                    .is_expanded(owner)
+            })
+            .unwrap()
+    };
+    assert_eq!(expanded(&ui, &panel), Some(false));
+    let search = panel.id("function-search");
+    text(&mut panel, &mut ui, search, "minimum");
+    assert_eq!(expanded(&ui, &panel), Some(true));
+    let port = *panel
+        .ports
+        .iter()
+        .find(|(_, position)| **position == (false, 0))
+        .unwrap()
+        .0;
+    grid_action(&mut panel, &mut ui, port, UiActionKind::SelectionChanged);
+    text(&mut panel, &mut ui, search, "");
+    Arc::make_mut(&mut author.definition).interfaces[1]
+        .inputs
+        .clear();
+    advance(&mut author);
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert_eq!(panel.selected, Some(owner));
 }
 
 #[test]

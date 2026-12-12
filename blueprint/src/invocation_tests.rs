@@ -11,6 +11,7 @@ mod function_tests;
 mod public_sync_tests;
 #[derive(Default)]
 struct FakeHost {
+    active_time: Option<std::time::Duration>,
     variables: HashMap<VariableId, Value>,
     epoch: u64,
     commands: usize,
@@ -28,6 +29,10 @@ struct FakeHost {
     last_install: Option<DebugInstallIdentity>,
 }
 impl Host for FakeHost {
+    fn active_time(&self) -> Option<std::time::Duration> {
+        self.active_time
+    }
+
     fn debug_install_identity(
         &self,
         _: &InvocationScope,
@@ -251,6 +256,70 @@ fn double_spec(operation: HostOperation) -> HostOperationSpec {
         ],
     }
 }
+#[test]
+fn cached_and_effect_text_inputs_reserve_payload_before_copying() {
+    let payload_bytes = 32 * 1024;
+    for from_effect in [false, true] {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+        graph.add_node(Node::new("branch", NodeKind::Branch));
+        graph.add_node(Node::new("compare", NodeKind::Equal));
+        constant(&mut graph, "text", Value::Str("a".repeat(payload_bytes)));
+        let source = if from_effect {
+            graph.add_node(Node::new("log", NodeKind::ConsoleLog { prefix: None }));
+            graph.connect("text", "out", "log", "in").unwrap();
+            graph.connect_execution("entry", "then", "log").unwrap();
+            "log"
+        } else {
+            "entry"
+        };
+        graph.connect_execution(source, "then", "branch").unwrap();
+        graph
+            .connect("compare", "out", "branch", "condition")
+            .unwrap();
+        let source = if from_effect { "log" } else { "text" };
+        graph.connect(source, "out", "compare", "lhs").unwrap();
+        graph.connect(source, "out", "compare", "rhs").unwrap();
+        let (program, key) = program(graph, "entry", vec![]);
+        let mut vm = ProgramInvocation::new(
+            Arc::new(program),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let mut host = FakeHost::default();
+        // The cache case first computes one input normally, then copies the same output.
+        let input_index = usize::from(!from_effect);
+        let ready_to_copy = |vm: &ProgramInvocation| {
+            let frame = vm.frames.last().unwrap();
+            frame.result.is_none()
+                && frame.eval.last().is_some_and(|eval| {
+                    eval.node.id == "compare" && eval.index == input_index && eval.waiting.is_none()
+                })
+        };
+        for _ in 0..64 {
+            if ready_to_copy(&vm) {
+                break;
+            }
+            assert_eq!(vm.step(&mut host, 1).state, InvocationState::Yielded);
+        }
+        assert!(ready_to_copy(&vm));
+        vm.budget
+            .retain(vm.budget.remaining_bytes() - (payload_bytes - 1))
+            .unwrap();
+        assert!(matches!(
+            vm.step(&mut host, 1).state,
+            InvocationState::Faulted(message) if message == "execution retained data budget exhausted"
+        ));
+        assert_eq!(
+            vm.frames.last().unwrap().eval.last().unwrap().inputs.len(),
+            input_index
+        );
+    }
+}
+
 #[test]
 fn flow_only_effect_is_executed_once_and_both_outputs_reused() {
     let variable = cell_id::SystemIdGenerator.generate();
@@ -1376,6 +1445,7 @@ fn synchronous_lifecycle_rejects_actual_async_nodes_before_host_effects() {
     for kind in [
         NodeKind::Yield,
         NodeKind::Delay,
+        NodeKind::Timeline(Arc::new(blueprint_definition::TimelineDefinition::default())),
         NodeKind::WaitEvent {
             event,
             outputs: BTreeMap::new(),

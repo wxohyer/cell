@@ -119,7 +119,24 @@ fn reference_ui_v3_capability_uses_real_producers_and_retires_old_cursor() {
             "{operation}: {ready:?}"
         );
     }
-    for operation in ["blueprint.organize", "blueprint.clone", "blueprint.paste"] {
+    assert!(ready.layout_only_organization);
+    for operation in [
+        "blueprint.organize",
+        "blueprint.node_clone",
+        "blueprint.nodes_duplicate",
+        "blueprint.fragment_paste",
+        "behavior.task_create",
+    ] {
+        assert!(
+            ready.reason(context, operation).is_none(),
+            "{operation}: {ready:?}"
+        );
+    }
+    for operation in [
+        "behavior.function_extract",
+        "blueprint.clone",
+        "blueprint.paste",
+    ] {
         assert!(
             ready.reason(context, operation).is_some(),
             "unsupported operation enabled: {operation}"

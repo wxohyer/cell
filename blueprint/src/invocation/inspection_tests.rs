@@ -309,7 +309,10 @@ fn capture_preflight_is_atomic_and_separate_high_waters_are_not_recharged() {
     let growth = vm.debug_capture_policy_growth(&trace_only).unwrap();
     vm.set_debug_capture_policy(trace_only).unwrap();
     assert_eq!(vm.retained_bytes(), initial + growth);
-    assert_eq!(vm.debug_capture_policy_growth(&fault_only).unwrap(), 32768);
+    assert_eq!(
+        vm.debug_capture_policy_growth(&fault_only).unwrap(),
+        2 * fault_only.fault_limits.bytes
+    );
     vm.set_debug_capture_policy(fault_only).unwrap();
     let high_water = vm.retained_bytes();
     for _ in 0..10 {
@@ -1062,6 +1065,11 @@ fn failure_snapshot_accepts_still_paused_install_context_and_bounds_all_rows() {
 
 #[test]
 fn recursive_fault_frames_keep_distinct_identities_and_real_pending_calls() {
+    check_recursive_fault(4);
+    check_recursive_fault(64);
+}
+
+fn check_recursive_fault(depth: usize) {
     let mut ids = cell_id::SystemIdGenerator;
     let export = ids.generate();
     let mut graph = Graph::new();
@@ -1100,7 +1108,7 @@ fn recursive_fault_frames_keep_distinct_identities_and_real_pending_calls() {
         invocation_scope(),
         Default::default(),
         ExecutionLimits {
-            depth: 4,
+            depth,
             ..Default::default()
         },
     )
@@ -1114,7 +1122,7 @@ fn recursive_fault_frames_keep_distinct_identities_and_real_pending_calls() {
     let snapshot = vm
         .debug_failure_snapshot("depth exhausted", Default::default())
         .unwrap();
-    assert_eq!(snapshot.frames.len(), 4);
+    assert_eq!(snapshot.frames.len(), depth);
     assert_eq!(
         snapshot
             .frames
@@ -1122,7 +1130,7 @@ fn recursive_fault_frames_keep_distinct_identities_and_real_pending_calls() {
             .map(|frame| frame.frame)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        4
+        depth
     );
     let node = vm.program.sources.nodes[&(graph, "recurse".into())].node;
     assert!(

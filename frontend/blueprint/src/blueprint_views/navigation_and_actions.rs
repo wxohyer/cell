@@ -444,6 +444,11 @@ impl BlueprintViews {
         edits
             .into_iter()
             .filter(|edit| {
+                if matches!(edit.kind, BlueprintEditKind::CreateVariableAccess { .. })
+                    && !state.variable_access_allowed(edit.context)
+                {
+                    return false;
+                }
                 let op = operation_for_edit(&edit.kind);
                 if state.deny_operation(op) {
                     // 尚未交给 Host 的本地候选才退役；已提交回执不在此队列中。

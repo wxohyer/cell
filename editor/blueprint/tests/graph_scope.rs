@@ -1,5 +1,7 @@
 #[path = "support/current.rs"]
 mod current;
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
@@ -143,7 +145,7 @@ fn foreign_graph_batch_and_connection_are_rejected_atomically() {
 
 #[test]
 fn current_program_roundtrip_and_compile_facade_keep_identity() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let editor = BlueprintEditor::default();
     let bytes = adapter.encode(&editor).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -188,7 +190,7 @@ fn current_graph_operations_reject_foreign_addresses_and_fragment_remains_strict
     let asset: db::AssetId = ids.generate();
     let definition = ids.generate();
     let graph = graph(&mut ids, definition);
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut editor = BlueprintEditor::new();
     let node = editor.add_node(NodeTemplate::Float, Vec2::ZERO);
     let bytes = adapter.encode(&editor).unwrap();
@@ -262,7 +264,7 @@ fn scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget() {
         0,
     );
     session.apply_action(&edit).unwrap();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let GraphTarget::Definition { definition, graph } = a;
     let mut body = BlueprintDefinition::new(definition);
     body.graphs.push(GraphDefinition {

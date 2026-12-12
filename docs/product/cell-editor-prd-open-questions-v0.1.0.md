@@ -76,7 +76,7 @@
 
 ### 9. Blueprint V1 Graph 类型
 
-- **默认建议**：Public Function、Query、Task/Command、Event Handler；V1 禁止递归，编译期拒绝调用环。
+- **默认建议**：Public Function、Query、Task/Command、Event Handler；普通函数支持本地有界递归，跨资源调用仍按[蓝图规则](blueprint-editor-prd-v0.1.0.md#352-v1-产品模型)校验。
 - **影响范围**：Definition schema、节点库、编译器、调用栈与运行时。
 
 ### 10. Blueprint 安全类型转换

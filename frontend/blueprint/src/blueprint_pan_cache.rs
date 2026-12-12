@@ -1,5 +1,6 @@
 //! 可重建的视图局部绘制投影；相机平移不属于作者编辑。
-use crate::blueprint_paint::BlueprintPaint;
+use crate::blueprint_paint::{BlueprintPaint, NodeHeader};
+use crate::blueprint_surface::variable_access::{VariableAccessTitles, variable_access_title};
 use crate::blueprint_surface::wire_feedback::{WirePreview, presented_edges};
 use blueprint_editor::{BlueprintEditor, NodeId};
 use cell_graphics::UiMesh;
@@ -12,6 +13,7 @@ use std::{
 
 /// 视图局部节点/连线 Mesh 缓存，以弱来源和几何证明复用，不保活作者图。
 pub(crate) struct PanCache {
+    expanded_print: BTreeSet<NodeId>,
     node_meshes: BTreeMap<NodeId, NodeSlice>,
     wire_mesh: Arc<UiMesh>,
     pub node_rebuilds: u64,
@@ -24,6 +26,7 @@ pub(crate) struct PanCache {
     scale: f32,
     icons: Option<eui::IconPaintStamp>,
     input_icons: Option<BTreeMap<NodeId, eui::IconRef>>,
+    variable_titles: Option<Arc<VariableAccessTitles>>,
     mesh: Arc<UiMesh>,
     rejected: bool,
     byte_budget: usize,
@@ -36,12 +39,14 @@ struct NodeSlice {
     selected: bool,
     connected: Vec<usize>,
     header_icon: Option<eui::IconRef>,
+    header_title: Option<String>,
     mesh: Arc<UiMesh>,
 }
 
 impl Default for PanCache {
     fn default() -> Self {
         Self {
+            expanded_print: BTreeSet::new(),
             node_meshes: BTreeMap::new(),
             wire_mesh: Arc::default(),
             node_rebuilds: 0,
@@ -54,6 +59,7 @@ impl Default for PanCache {
             scale: 0.,
             icons: None,
             input_icons: None,
+            variable_titles: None,
             mesh: Arc::default(),
             rejected: false,
             byte_budget: 64 * 1024 * 1024,
@@ -64,6 +70,21 @@ impl Default for PanCache {
 }
 
 impl PanCache {
+    pub(crate) fn toggle_print(&mut self, id: NodeId) {
+        if !self.expanded_print.remove(&id) {
+            self.expanded_print.insert(id);
+        }
+        self.document = None;
+        self.node_meshes.remove(&id);
+    }
+
+    pub(crate) fn print_folded(&self, id: NodeId, document: &BlueprintEditor) -> bool {
+        !self.expanded_print.contains(&id)
+            && !document.connections.iter().any(|edge| {
+                edge.to_node == id && BlueprintPaint::PRINT_ADVANCED.contains(&edge.to_pin)
+            })
+    }
+
     #[cfg(test)]
     pub fn paint(
         &mut self,
@@ -134,7 +155,7 @@ impl PanCache {
         selected: &[NodeId],
         scale: f32,
     ) -> bool {
-        self.prepare_selection_with_wires(r, document, epoch, selected, scale, None, None)
+        self.prepare_selection_with_wires(r, document, epoch, selected, scale, None, None, None)
     }
 
     pub(crate) fn prepare_selection_with_wires(
@@ -146,6 +167,7 @@ impl PanCache {
         scale: f32,
         wire_preview: Option<WirePreview>,
         input_icons: Option<&BTreeMap<NodeId, eui::IconRef>>,
+        variable_titles: Option<&Arc<VariableAccessTitles>>,
     ) -> bool {
         // 更大文档沿用仅处理可见内容的路径，不分配无界缓存。
         if document.nodes.len() > 1024
@@ -154,6 +176,11 @@ impl PanCache {
         {
             return false;
         }
+        let same_variable_titles = match (self.variable_titles.as_ref(), variable_titles) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
         let valid = self
             .document
             .as_ref()
@@ -161,6 +188,7 @@ impl PanCache {
             && self.epoch == epoch
             && self.wire_preview == wire_preview
             && self.input_icons.as_ref() == input_icons
+            && same_variable_titles
             && self.selected == selected
             && self.scale == scale
             && self.icons == r.icon_paint_stamp()
@@ -222,18 +250,30 @@ impl PanCache {
                     .map(|(_, pin)| *pin)
                     .collect();
                 let header_icon = input_icons.and_then(|icons| icons.get(&node.id));
+                let header_title =
+                    variable_titles.and_then(|titles| variable_access_title(node, titles));
                 let valid = self.node_meshes.get(&node.id).is_some_and(|cached| {
                     crate::organization_view::same_node_paint(&cached.node, node)
                         && cached.selected == selected
                         && cached.connected == pins
                         && cached.header_icon.as_ref() == header_icon
+                        && cached.header_title.as_deref() == header_title
                         && self.scale == scale
                         && atlas_same
                         && r.mesh_is_reusable(&cached.mesh)
                 });
                 if !valid {
+                    let projected = (node.template == blueprint_editor::NodeTemplate::PrintString)
+                        .then(|| {
+                            let mut copy = node.clone();
+                            let folded = !self.expanded_print.contains(&node.id)
+                                && !BlueprintPaint::PRINT_ADVANCED.clone().any(|i| pins.contains(&i));
+                            copy.size.y = BlueprintPaint::print_height(folded, node.size.y);
+                            copy
+                        });
                     let piece = r.capture_unclipped(|r| {
-                        BlueprintPaint::draw_node_with_pin_state_and_icon(
+                        let node = projected.as_ref().unwrap_or(node);
+                        BlueprintPaint::draw_node_with_pin_state_and_header(
                             r,
                             &connected,
                             all,
@@ -241,7 +281,10 @@ impl PanCache {
                             selected,
                             node.position,
                             (Vec2::ZERO, scale),
-                            header_icon,
+                            NodeHeader {
+                                icon: header_icon,
+                                title: header_title,
+                            },
                         );
                     });
                     self.node_meshes.insert(
@@ -251,6 +294,7 @@ impl PanCache {
                             selected,
                             connected: pins,
                             header_icon: header_icon.cloned(),
+                            header_title: header_title.map(str::to_owned),
                             mesh: Arc::new(piece),
                         },
                     );
@@ -286,6 +330,7 @@ impl PanCache {
             self.epoch = epoch;
             self.wire_preview = wire_preview;
             self.input_icons = input_icons.cloned();
+            self.variable_titles = variable_titles.cloned();
             self.selected = selected.to_vec();
             self.scale = scale;
             self.icons = r.icon_paint_stamp();

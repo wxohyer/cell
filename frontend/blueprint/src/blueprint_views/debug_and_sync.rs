@@ -18,6 +18,7 @@ impl BlueprintViews {
                 });
             }
             state.availability = Some(value);
+            state.retire_variable_access();
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -200,8 +201,10 @@ impl BlueprintViews {
                         || view.interaction.drag.is_some()
                         || view.interaction.marquee.is_some()
                         || view.inline_editor.event_once_menu.is_visible()
+                        || view.variable_access_menu.is_visible()
                         || view.inline_editor.field.is_some();
                     view.close_event_once_menu();
+                    view.close_variable_access_menu();
                     view.cancel_organization_point();
                     view.cancel_organization_region(false);
                     view.state.borrow_mut().org.organization_layout = None;
@@ -264,6 +267,8 @@ impl BlueprintViews {
                     pointer
                         || deferred
                         || text
+                        || (view.variable_access_menu.is_visible()
+                            && view.variable_access_menu_valid())
                         || view.org.organization_point_draft.is_some()
                         || view
                             .org.organization_region_draft

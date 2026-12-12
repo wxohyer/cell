@@ -375,6 +375,17 @@ impl BlueprintViews {
             .as_ref()
             .map(|metadata| input_event_icons(&metadata.definition))
             .unwrap_or_default();
+        let variable_titles = metadata
+            .as_ref()
+            .map(|metadata| {
+                let blueprint_editor::GraphTarget::Definition { graph, .. } =
+                    metadata.context.graph;
+                variable_access::variable_access_titles(&metadata.definition, Some(graph))
+            })
+            .filter(|titles| !titles.is_empty());
+        if state.inspector.variable_access_titles.as_deref() != variable_titles.as_ref() {
+            state.inspector.variable_access_titles = variable_titles.map(Arc::new);
+        }
         state.inspector.inspector_metadata = metadata;
         state.inspector.inspector_metadata_epoch = next_epoch;
         state.epoch = state.epoch.wrapping_add(1);

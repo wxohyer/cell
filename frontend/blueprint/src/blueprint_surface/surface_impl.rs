@@ -42,6 +42,7 @@ impl eui::WidgetSurface for View {
         if self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
+        self.cancel_stale_variable_access_menu();
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
         if matches!(self.kind, Kind::Canvas)
@@ -74,6 +75,7 @@ impl eui::WidgetSurface for View {
             self.visit_organization_properties(visitor);
             self.org.organization_controls.visit(visitor);
             visitor(&self.org.organization_menu);
+            visitor(&self.variable_access_menu);
             visitor(&self.inline_editor.field_input);
             visitor(&self.inline_editor.field_select);
             visitor(&self.inline_editor.field_checkbox);
@@ -86,6 +88,7 @@ impl eui::WidgetSurface for View {
             self.visit_organization_properties_mut(visitor);
             self.org.organization_controls.visit_mut(visitor);
             visitor(&mut self.org.organization_menu);
+            visitor(&mut self.variable_access_menu);
             visitor(&mut self.inline_editor.field_input);
             visitor(&mut self.inline_editor.field_select);
             visitor(&mut self.inline_editor.field_checkbox);

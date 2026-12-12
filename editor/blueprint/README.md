@@ -22,7 +22,8 @@
 正式 JSON 写入使用两空格缩进，保留当前声明和数组次序，检查实际输出字节预算。
 
 `BlueprintProjectAdapter::new/default` 直接创建一个 Inline attachment、共享事件主画布和
-`blueprint.ready` 入口。`decode_program` / `encode_program` 是唯一 standalone codec。
+`blueprint.ready` 入口，以及本地命名结构 Vector2、Quaternion 和 Matrix4x4。三个结构各自使用当前 Definition 派生的类型和字段身份，矩阵按列排列。新建变量的四元数和矩阵预填单位值。旧作品按原有声明读取，同名自定义结构不会因此改变默认值。
+`decode_program` / `encode_program` 是唯一 standalone codec。
 `decode_graph(bytes, requested)` 的省略目标仅从已解析的实际正文选择 main_graph；
 Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作者文档编码入口。
 
@@ -40,17 +41,61 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 以单图为组，大图拓扑修改可能写入该组的多个页。Shared Program 与需要独立授权来源的
 跨资产操作尚未接入此入口。独立 codec 继续提供完整 Program 导出与运行准备。
 
+独立 Program 的 `blueprint.organize` 接受完整图引用和 `blueprint.organization` JSON。
+当前支持没有折叠组的图。自动排版（`auto_arrange`）可指定节点或用空数组整理全图，
+横纵间距各为 16–4096 个画布单位。对齐（`align`）至少选两个节点，
+等距分布（`distribute`）至少选三个节点且须有足够空间。命令只写位置变化的节点，
+保留缺省布局和现有连线。同值不推进版本或历史。批注、折叠组和路径的编辑尚未接入此入口。
+
+`blueprint.node_clone` 接受完整节点引用和副本的绝对画布坐标。
+`blueprint.nodes_duplicate` 以完整图引用和同图节点引用列表产生副本，
+`blueprint.fragment_paste` 接受同一片段格式的剪贴板快照。后两项使用画布偏移。
+一次确认按片段顺序追加节点并重映射本地节点、Pin 与内部连线，保留精确函数库契约及实现。
+同图克隆和生成副本支持已绑定的变量及局部变量读写节点，保留原声明引用。
+剪贴板片段不能携带绑定声明。图入口、返回或需要新增依赖的片段也会被拒绝。片段上限为 1 MiB，
+确认身份还要求序列化后的完整请求不超过 256 KiB。节点、Pin、连线与正文受文档总预算约束。
+批量副本的顺序、连线及其前后锚点随同一命令撤销、重做和保存。
+
 独立 Program 的成员变量使用 `behavior.variable_create`、`behavior.variable_set` 和
 `behavior.variable_delete`。确认通过同一个文档命令提交声明及受影响的图、节点、连线和
 Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒绝删除。成员面板和无窗口调用
 使用同一入口，撤销与重做以整条命令为单位。
 
+独立 Program 的 `blueprint.node_create` 可携带 `blueprint.connect_pin`，指定同图内现有引脚的完整引用。
+创建时按新节点的引脚顺序连接首个方向相反、类型兼容的引脚，冲突时整体拒绝。连接输入时可用
+`blueprint.initial_value` 提供数字、布尔或字符串常量的文本初值。未提供变量引用的 GetVariable
+或 SetVariable 可将输入或输出提升为新实例变量。声明、节点和连线在同一条历史记录中生效。
+输出提升仅连接数据，Set 的执行路径由作者安排。
+
+独立 Program 的 `blueprint.node_create` 可以通过可选的 `blueprint.variable` 参数创建已经
+绑定实例变量的读取或写入节点。参数为当前 Definition 的完整 `blueprint.variable` 成员引用，
+节点类型为 `blueprint.program.get_variable` 或 `blueprint.program.set_variable`。命令从当前作者
+声明解析 Pin 类型，并一次提交节点、绑定、Pin 和位置。位置使用与普通节点创建相同的画布坐标。
+
+独立 Program 的图局部变量使用 `behavior.local_create`、`behavior.local_set` 和
+`behavior.local_delete`。创建以完整图引用为目标，修改和删除以完整 `blueprint.local` 引用为
+目标。局部变量只在所属图内可访问。类型变化在同一次文档命令中重绑该图的 GetLocal 和
+SetLocal，引脚身份及兼容连线保留。删除仍在使用的局部变量或造成连线类型冲突的修改会被拒绝。
+创建 `blueprint.program.get_local` 或 `blueprint.program.set_local` 时，向 `blueprint.node_create`
+的 `blueprint.variable` 传入目标图内的完整 `blueprint.local` 引用可在一次命令中绑定声明。
+
 独立 Program 使用 `behavior.function_create` 创建带类型化输入和输出的函数。命令同时创建
 函数声明、专属实现图、函数入口、返回节点和起始执行连线。无窗口调用可显式传入
-`behavior.visibility=private`，省略时沿用共享命令的公开可见性。`behavior.interface_delete` 在
+`behavior.visibility=private`，省略时沿用共享命令的公开可见性。`behavior.interface_set` 编辑
+已有函数的名称、纯度和输入输出声明，并在同一次确认重绑实现图及当前文档的调用点。
+输入输出行使用完整 `behavior.port` 引用保留端口身份，显式 `null` 分配新身份，省略时按原名
+匹配。重绑保留同一逻辑端口上类型未变的现有 Pin。退休 Pin、关联连线、路径和组暴露引用一起更新。
+现有公开函数支持修改名称和纯度。更改其端口或改为私有需要可验证的跨文档调用范围。
+`behavior.interface_delete` 在
 此入口删除私有函数及专属实现图，保留其它图和声明的顺序。当前文档仍有调用节点时，命令返回
 所在图与节点的身份；公开函数因为缺少可验证的跨文档反向引用范围而拒绝删除。撤销和重做由
 同一文档历史恢复原声明顺序、图、节点、Pin、连线与展示记录。
+
+独立 Program 的 `behavior.task_create` 同时创建任务声明、专属图、BeginPlay、Return 和
+起始执行连线。`behavior.interface_set` 可修改任务名称、可见性和输入输出，
+任务不接受纯度参数，函数与任务不能互相转换。公开任务与公开函数沿用相同的跨文档保护，
+未能核实外部调用时不能改动公开签名、转为私有或删除。私有任务使用 `behavior.interface_delete`
+删除声明和专属实现图。
 
 ## 宿主行为的确认身份与图动作
 
@@ -229,7 +274,10 @@ EditSession 和确认回放显式接收真实图上下文：`BlueprintAuthorPlan
 删除事件入口同时移除其 Handler 并清除事件保留入口，保留 Event/Port 身份和宿主来源；
 默认 ready 节点也走同一路径。完整 Diff、Undo/Redo 与保存重开恢复真实作者状态。
 保存时允许未完成图；编译/运行再报告未绑定声明、类型错误和不可执行控制流。
-图试跑通过 `program_compiler::trial_definition` 从选定零参数事件入口构造临时编译闭包：
+单次事件试跑由 `program_compiler::trial_definition` 选择零参数事件入口。
+独立蓝图的“试跑当前图”和“调试当前图”通过 `graph_run_definition` 也可直接进入零参数函数或任务。
+此时只保留主图身份，不触发主图事件。需要参数时，请在调用图连好参数并从调用方步入。
+两种试跑共用临时编译闭包。
 沿执行边与反向数据依赖保留节点，递归纳入实际调用的本地函数、任务和 ForEach 回调。
 未调用的函数正文不参与试跑的可执行性检查；正式运行与完整定义编译仍检查全部图。
 身份、结构、类型签名及预算检查保持不变，裁剪结果不写回作者文档。

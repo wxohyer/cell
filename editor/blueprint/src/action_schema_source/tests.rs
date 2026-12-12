@@ -104,7 +104,30 @@ fn borrowed_current_descriptions_match_original_utility_factories() {
     let mut old = crate::attachment_authoring::attachment_operation_schema();
     old.operations
         .retain(|op| op.action.operation.as_str() != "behavior.remove");
-    assert_eq!(prepared(&source), old);
+    let mut current = prepared(&source);
+    assert_eq!(
+        measure(&source).json_bytes,
+        serde_json::to_vec(&current).unwrap().len() as u64,
+    );
+    let program_only = [
+        (crate::INPUT_EVENT_CREATE_ACTION, "blueprint.graph"),
+        ("blueprint.key_event_create", "blueprint.graph"),
+        ("blueprint.key_event_set_input", "blueprint.node"),
+        (crate::KEY_EVENT_SET_MODIFIERS_ACTION, "blueprint.node"),
+    ];
+    for (name, target) in program_only {
+        let index = current
+            .operations
+            .iter()
+            .position(|operation| operation.action.operation.as_str() == name)
+            .expect("Program input operation is in the current schema");
+        let operation = current.operations.remove(index);
+        assert_eq!(
+            operation.target_kinds,
+            BTreeSet::from([target.parse::<SemanticName>().unwrap()]),
+        );
+    }
+    assert_eq!(current, old);
 }
 #[test]
 fn labels_and_nested_constraints_change_the_measured_real_schema() {

@@ -180,7 +180,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.inputs",
                     label: "behavior.inputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -195,7 +195,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.outputs",
                     label: "behavior.outputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -264,7 +264,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.inputs",
                     label: "behavior.inputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -279,7 +279,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.outputs",
                     label: "behavior.outputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -928,7 +928,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.inputs",
                     label: "behavior.inputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -971,7 +971,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.inputs",
                     label: "behavior.inputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -1095,7 +1095,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.inputs",
                     label: "behavior.inputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -1110,7 +1110,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.outputs",
                     label: "behavior.outputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -1265,7 +1265,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.inputs",
                     label: "behavior.inputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),
@@ -1280,7 +1280,7 @@ pub(super) const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
                     name: "behavior.outputs",
                     label: "behavior.outputs",
                     description: Some(
-                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
+                        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: a complete existing port Reference preserves identity, explicit Null allocates a fresh identity, and omission matches the old name when available.",
                     ),
                     schema: ValueSchemaSource {
                         kind: Some(SemanticValueKind::List),

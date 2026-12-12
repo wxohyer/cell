@@ -1,16 +1,32 @@
-<VBox spacing="8">
-  <Label id="member-name-label" text="名称"/>
-  <TextInput id="member-name" slot-cross-align="stretch"/>
-  <Label id="member-type-label" text="类型"/>
-  <Select id="member-type"/>
-  <Label id="member-initial-label" text="默认值"/>
-  <Visibility id="member-initial-visible" slot-cross-align="stretch">
-    <TextInput id="member-initial"/>
-  </Visibility>
-  <OverlayPanel id="member-complex-editor" slot-cross-align="stretch"/>
-  <Label id="member-status" slot-cross-align="stretch"/>
-  <HBox spacing="8">
-    <Button id="member-apply" text="确认修改" kind="primary"/>
-    <Button id="member-cancel" text="取消"/>
+<VBox padding="0" spacing="6">
+  <ScrollView id="member-edit-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <VBox padding="0" spacing="6">
+      <HBox padding="0" spacing="6" slot-cross-align="stretch">
+        <Label id="member-name-label" text="名称" width="46" font-size="12" slot-cross-align="center"/>
+        <TextInput id="member-name" placeholder="输入变量名" height="28" font-size="12" slot-grow="1" slot-min-width="0px"/>
+      </HBox>
+      <HBox padding="0" spacing="6" slot-cross-align="stretch">
+        <Label id="member-type-label" text="类型" width="46" font-size="12" slot-cross-align="center"/>
+        <Visibility slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+          <Select id="member-type" height="28" font-size="12"/>
+        </Visibility>
+      </HBox>
+      <HBox padding="0" spacing="6" slot-cross-align="stretch">
+        <Label id="member-initial-label" text="默认值" width="46" font-size="12" slot-cross-align="center"/>
+        <Visibility id="member-initial-visible" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+          <TextInput id="member-initial" height="28" font-size="12"/>
+        </Visibility>
+        <Visibility id="member-object-visible" state="collapsed" slot-grow="1" slot-min-width="0px" slot-cross-align="center">
+          <Label id="member-object" text="None" font-size="12" color="token(color.muted)"/>
+        </Visibility>
+      </HBox>
+      <OverlayPanel id="member-complex-editor" slot-cross-align="stretch"/>
+    </VBox>
+  </ScrollView>
+  <Label id="member-status" font-size="12" color="token(color.muted)" slot-cross-align="stretch"/>
+  <HBox padding="0" spacing="8" slot-cross-align="stretch">
+    <Label slot-grow="1"/>
+    <Button id="member-cancel" text="取消" size="small"/>
+    <Button id="member-apply" text="确认修改" kind="primary" size="small"/>
   </HBox>
 </VBox>

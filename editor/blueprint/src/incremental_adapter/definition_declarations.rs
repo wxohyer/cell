@@ -9,12 +9,14 @@ use blueprint_definition::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "program_fragments.rs"]
+mod program_fragments;
 #[path = "program_functions.rs"]
 mod program_functions;
 
 const MAX_DECLARATION_EDITS: usize = 16_384;
-#[path = "program_variables.rs"]
-mod program_variables;
+#[path = "program_members.rs"]
+mod program_members;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

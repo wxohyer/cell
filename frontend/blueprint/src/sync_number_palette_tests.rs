@@ -2,7 +2,7 @@
 //! sync_number_authoring Project 集成测试覆盖，本层不重复。
 use super::*;
 use blueprint_editor::{
-    BlueprintProjectAdapter, GraphTarget, NodeProperty, PinDirection, PinType,
+    GraphTarget, NodeProperty, PinDirection, PinType,
     author_commands::{BlueprintAuthorPlan, BlueprintEditKind},
     function_library_contract::*,
 };
@@ -82,7 +82,7 @@ fn descriptor() -> LibraryCatalogEntry {
 #[test]
 fn sync_number_palette_uses_original_function_row_and_exact_library_call_command() {
     let asset = SystemIdGenerator.generate::<db::AssetId>();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = crate::test_support::prepared_adapter();
     let bytes = adapter.create_document(asset).unwrap();
     let document = blueprint_editor::decode_program(&bytes).unwrap();
     let definition = document.attachment.inline_definition().unwrap();

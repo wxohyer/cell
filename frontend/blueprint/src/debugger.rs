@@ -1,13 +1,16 @@
 //! 保留式私有调试面板；所有运行租约归 Host 管理。
 pub use crate::debugger_inspection::{DebugInspectionModel, DebugValueRow};
-use crate::debugger_inspection::{bounded_text, grouped_value_nodes, valid_selection};
+use crate::debugger_inspection::{bounded_text, grouped_values, valid_selection};
+use crate::form_projection as projection;
 pub use crate::variable_inspection::redacted_value;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
+use eui::widgets::ScrollView;
 use eui::{
-    Button, DeclarativeUi, Label, Select, SelectOption, Theme, TreeNode, TreeView, UiAction,
-    UiActionKind, UiActionValue, WidgetRef,
+    Button, Collapse, DeclarativeUi, ListItem, ListView, SelectOption, Theme, TreeGrid,
+    TreeGridColumn, UiAction, UiActionKind, UiActionValue, UiScene, WidgetExt, WidgetId, WidgetRef,
+    WidgetVisibility,
 };
-thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",2,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
+thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",3,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebuggerIntent {
     StartProject,
@@ -47,6 +50,7 @@ pub struct BreakpointListModel {
     pub summary: String,
     pub records: Vec<String>,
     pub selected: Option<usize>,
+    pub selected_enabled: Option<bool>,
     pub available: bool,
     pub has_records: bool,
     pub previous: bool,
@@ -69,26 +73,87 @@ pub struct DebuggerModel {
     pub can_toggle_cursor_breakpoint: bool,
     pub inspection: DebugInspectionModel,
 }
+/// Only visual preferences cross a change of debug lease. Widget IDs, values,
+/// target selections and permissions always come from the new projection.
+#[derive(Debug, PartialEq)]
+pub struct DebuggerLayout {
+    groups: [Vec<String>; 2],
+    scroll: f32,
+}
+
+const COLLAPSES: [&str; 2] = ["debug-sections", "debug-more"];
+
 /// 保留式调试模板及上次展示缓存，输出意图而不管理运行租约。
 pub struct DebuggerView {
     template: TemplateInstance,
     presented: std::cell::RefCell<Option<DebuggerModel>>,
+    grid_width: std::cell::Cell<f32>,
+    pending_scroll: std::cell::Cell<f32>,
 }
 impl DebuggerView {
     pub fn new(theme: &Theme) -> (WidgetRef, Self) {
-        let mut template = TEMPLATE.with(|p| {
-            p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
-                .expect("debugger build")
-        });
+        let mut registry = eui::WidgetFactoryRegistry::new();
+        registry
+            .register("DebugVariablesGrid", |_, _| {
+                Ok(Box::new(TreeGrid::new(columns(328.))))
+            })
+            .expect("debug tree grid registration");
+        let mut template =
+            TEMPLATE.with(|p| p.instantiate(&registry, theme).expect("debugger build"));
         let root = template.take_root();
         (
             root,
             Self {
                 template,
                 presented: Default::default(),
+                grid_width: std::cell::Cell::new(328.),
+                pending_scroll: Default::default(),
             },
         )
     }
+    pub fn layout(&self, scene: &UiScene) -> DebuggerLayout {
+        let groups = COLLAPSES.map(|name| {
+            scene
+                .with_widget(self.id(name), |w| {
+                    w.as_any()
+                        .downcast_ref::<Collapse>()
+                        .unwrap()
+                        .active_keys()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        let scroll = scene
+            .with_widget(self.id("debug-scroll"), |w| {
+                w.as_any()
+                    .downcast_ref::<ScrollView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y
+            })
+            .unwrap_or_default();
+        DebuggerLayout {
+            groups,
+            scroll: self.pending_scroll.get().max(scroll),
+        }
+    }
+
+    pub fn restore_layout(&self, scene: &mut UiScene, layout: DebuggerLayout) {
+        for (name, keys) in COLLAPSES.into_iter().zip(layout.groups) {
+            scene.with_widget_mut(self.id(name), |w| {
+                w.as_any_mut()
+                    .downcast_mut::<Collapse>()
+                    .unwrap()
+                    .set_active_keys(keys.iter().map(String::as_str));
+            });
+        }
+        // Reapply after the new content has a measured viewport. ScrollView
+        // clamps to the new range when a step has shortened the stack.
+        self.pending_scroll.set(layout.scroll);
+    }
+
     pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
@@ -97,6 +162,7 @@ impl DebuggerView {
         let local_selection_changed = action.kind == UiActionKind::SelectionChanged
             && [
                 "debug-target",
+                "debug-variables",
                 "debug-breakpoint-list",
                 "debug-frame",
                 "debug-watch-pin",
@@ -107,7 +173,9 @@ impl DebuggerView {
             ]
             .into_iter()
             .any(|id| self.template.id(id) == Some(action.source));
-        if intent.is_some() || local_selection_changed {
+        let collapsed = action.kind == UiActionKind::Collapsed
+            && Some(action.source) == self.template.id("debug-variables");
+        if intent.is_some() || local_selection_changed || collapsed {
             // 本地选择可能已变化；即使 Host 拒绝意图，也必须恢复当前授权投影。
             self.presented.borrow_mut().take();
         }
@@ -115,52 +183,37 @@ impl DebuggerView {
     }
 
     fn decode_intent(&self, action: &UiAction) -> Option<DebuggerIntent> {
-        for (id, intent) in [
-            (
-                "debug-frame",
-                DebuggerIntent::SelectFrame as fn(usize) -> DebuggerIntent,
-            ),
-            ("debug-watch-pin", DebuggerIntent::SelectWatchPin),
-            ("debug-watch-list", DebuggerIntent::SelectWatch),
-            ("debug-trace-list", DebuggerIntent::SelectTrace),
-            ("debug-history-list", DebuggerIntent::SelectHistory),
-            ("debug-causal-list", DebuggerIntent::SelectCausal),
-        ] {
-            if Some(action.source) == self.template.id(id) {
-                return if action.kind == UiActionKind::SelectionChanged {
-                    match &action.value {
-                        UiActionValue::Selection {
-                            key: Some(eui::UiSelectionKey::Text(key)),
-                            ..
-                        } => key.parse::<usize>().ok().map(intent),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-            }
-        }
-        if Some(action.source) == self.template.id("debug-breakpoint-list")
-            && action.kind == UiActionKind::SelectionChanged
-        {
-            if let UiActionValue::Selection {
-                key: Some(eui::UiSelectionKey::Text(key)),
-                ..
-            } = &action.value
-            {
-                return key.parse().ok().map(DebuggerIntent::SelectBreakpoint);
-            }
-            // 清除控件选择不代表请求清除配置。
-            return None;
-        }
-        if Some(action.source) == self.template.id("debug-target")
-            && action.kind == UiActionKind::SelectionChanged
-            && let UiActionValue::Selection {
-                key: Some(eui::UiSelectionKey::Text(key)),
-                ..
-            } = &action.value
-        {
-            return key.parse().ok().map(DebuggerIntent::Select);
+        if action.kind == UiActionKind::SelectionChanged {
+            // ListView 可能另发 Activated。这里只接受一次带稳定键的选择。
+            let (entries, key): (&[(&str, fn(usize) -> DebuggerIntent)], _) = match &action.value {
+                UiActionValue::Item { key: Some(key), .. } => (
+                    &[
+                        ("debug-frame", DebuggerIntent::SelectFrame),
+                        ("debug-breakpoint-list", DebuggerIntent::SelectBreakpoint),
+                        ("debug-watch-list", DebuggerIntent::SelectWatch),
+                    ],
+                    key,
+                ),
+                UiActionValue::Selection {
+                    key: Some(eui::UiSelectionKey::Text(key)),
+                    ..
+                } => (
+                    &[
+                        ("debug-target", DebuggerIntent::Select),
+                        ("debug-watch-pin", DebuggerIntent::SelectWatchPin),
+                        ("debug-trace-list", DebuggerIntent::SelectTrace),
+                        ("debug-history-list", DebuggerIntent::SelectHistory),
+                        ("debug-causal-list", DebuggerIntent::SelectCausal),
+                    ],
+                    key,
+                ),
+                _ => return None,
+            };
+            let index = key.parse().ok()?;
+            return entries
+                .iter()
+                .find(|(id, _)| self.template.id(id) == Some(action.source))
+                .map(|(_, intent)| intent(index));
         }
         if action.kind != UiActionKind::Activated {
             return None;
@@ -173,14 +226,6 @@ impl DebuggerView {
             ("debug-inspect-live", DebuggerIntent::InspectLive),
             ("debug-select-caller", DebuggerIntent::SelectCaller),
             ("debug-reveal-source", DebuggerIntent::RevealSource),
-            ("debug-start-project", DebuggerIntent::StartProject),
-            ("debug-start-graph", DebuggerIntent::StartGraph),
-            ("debug-refresh", DebuggerIntent::Refresh),
-            ("debug-pause", DebuggerIntent::Pause),
-            ("debug-continue", DebuggerIntent::Continue),
-            ("debug-into", DebuggerIntent::Into),
-            ("debug-over", DebuggerIntent::Over),
-            ("debug-out", DebuggerIntent::Out),
             ("debug-breakpoint", DebuggerIntent::ToggleBreakpoint),
             (
                 "debug-breakpoint-toggle",
@@ -205,114 +250,144 @@ impl DebuggerView {
         .find(|(id, _)| self.template.id(id) == Some(action.source))
         .map(|(_, intent)| intent)
     }
+    fn id(&self, key: &str) -> WidgetId {
+        self.template.id(key).expect("debugger control")
+    }
+
+    fn visible(&self, scene: &mut UiScene, key: &str, show: bool) {
+        let state = if show {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        };
+        projection::update::<eui::Visibility>(
+            scene,
+            self.id(key),
+            |w| w.visibility() != state,
+            |w| w.set_visibility(state),
+        );
+    }
+
+    fn caption(&self, scene: &mut UiScene, key: &str, text: &str) {
+        projection::update::<Button>(
+            scene,
+            self.id(key),
+            |w| w.label() != text,
+            |w| w.set_label(text),
+        );
+    }
+
+    fn section_count(&self, scene: &mut UiScene, key: &str, count: usize) {
+        let extra = count.to_string();
+        projection::update::<Collapse>(
+            scene,
+            self.id("debug-sections"),
+            |sections| sections.item(key).unwrap().extra() != Some(&extra),
+            |sections| sections.item_mut(key).unwrap().set_extra(extra.clone()),
+        );
+    }
+
     pub fn sync(&self, ui: &mut DeclarativeUi, model: &DebuggerModel) {
+        // 保持列宽跟随可拖动侧栏，尺寸不变时不使保留控件失效。
+        let scene = ui.runtime_mut().scene_mut();
+        if self.pending_scroll.get() > 0. {
+            scene.with_widget_mut_preserving_structure(self.id("debug-scroll"), |w| {
+                let scroll = w.as_any_mut().downcast_mut::<ScrollView>().unwrap();
+                if scroll.viewport_rect().height() > 0. {
+                    scroll.set_scroll_offset(math::Vec2::new(0., self.pending_scroll.take()));
+                }
+            });
+        }
+        let grid = self.id("debug-variables");
+        let width = scene
+            .with_widget(grid, |widget| widget.bounds().width().round())
+            .unwrap_or_default();
+        if width > 0. && width != self.grid_width.replace(width) {
+            scene.with_widget_mut_preserving_structure(grid, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .unwrap()
+                    .set_columns(columns(width));
+            });
+        }
         if self.presented.borrow().as_ref() == Some(model) {
             return;
         }
-        // 缓存仅用于展示；调用 sync 前仍由 Host 校验运行授权和来源退役。
-        *self.presented.borrow_mut() = Some(model.clone());
-        self.sync_inspection(ui, &model.inspection);
-        let scene = ui.runtime_mut().scene_mut();
-        for (id, text) in [
-            ("debug-run", &model.run),
-            ("debug-status", &model.status),
-            ("debug-breakpoint-summary", &model.breakpoints.summary),
-        ] {
-            scene.with_widget_mut_preserving_structure(self.template.id(id).unwrap(), |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text(bounded_text(text, 240, 3).0);
-            });
+        for (key, text) in [("debug-run", &model.run), ("debug-status", &model.status)] {
+            projection::label(scene, self.id(key), &bounded_text(text, 240, 3).0);
         }
-        scene.with_widget_mut(self.template.id("debug-target").unwrap(), |w| {
-            let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-            let options: Vec<SelectOption> = model
+        self.visible(scene, "debug-status-visible", !model.status.is_empty());
+        self.visible(scene, "debug-target-visible", !model.targets.is_empty());
+        projection::select(
+            scene,
+            self.id("debug-target"),
+            model
                 .targets
                 .iter()
                 .enumerate()
-                .map(|(i, s)| SelectOption::new(i.to_string(), bounded_text(s, 64, 1).0))
-                .collect();
-            if select.options() != options.as_slice() {
-                select.set_option_items(options);
-            }
-            select.set_selected(model.selected);
-        });
-        scene.with_widget_mut(self.template.id("debug-breakpoint-list").unwrap(), |w| {
-            let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-            let options: Vec<SelectOption> = model
-                .breakpoints
-                .records
-                .iter()
-                .enumerate()
-                .map(|(index, text)| {
-                    SelectOption::new(index.to_string(), bounded_text(text, 64, 1).0)
-                })
-                .collect();
-            if select.options() != options.as_slice() {
-                select.set_option_items(options);
-            }
-            select.set_selected(model.breakpoints.selected);
-        });
-        for (id, enabled) in [
-            (
-                "debug-breakpoint-toggle",
-                model.breakpoints.available && model.breakpoints.selected.is_some(),
-            ),
-            (
-                "debug-breakpoint-remove",
-                model.breakpoints.available && model.breakpoints.selected.is_some(),
-            ),
-            (
-                "debug-breakpoint-clear",
-                model.breakpoints.available && model.breakpoints.has_records,
-            ),
-            (
-                "debug-breakpoint-previous",
-                model.breakpoints.available && model.breakpoints.previous,
-            ),
-            (
-                "debug-breakpoint-next",
-                model.breakpoints.available && model.breakpoints.next,
-            ),
-            (
-                "debug-breakpoint-retry",
-                model.breakpoints.available && model.breakpoints.can_retry,
-            ),
+                .map(|(i, text)| SelectOption::new(i.to_string(), bounded_text(text, 64, 1).0))
+                .collect(),
+            model.selected,
+            !model.targets.is_empty(),
+        );
+        self.sync_breakpoints(scene, model);
+        self.sync_inspection(ui, &model.inspection);
+        // 仅缓存展示。Host 仍负责校验授权、来源与租约。
+        *self.presented.borrow_mut() = Some(model.clone());
+    }
+
+    fn sync_breakpoints(&self, scene: &mut UiScene, model: &DebuggerModel) {
+        let page = &model.breakpoints;
+        let selected = valid_selection(page.selected, page.records.len()).is_some();
+        let cursor = model.can_toggle_cursor_breakpoint;
+        let summary = if page.summary.is_empty() {
+            "暂无断点"
+        } else {
+            &page.summary
+        };
+        projection::label(
+            scene,
+            self.id("debug-breakpoint-summary"),
+            &bounded_text(summary, 240, 3).0,
+        );
+        sync_list(
+            scene,
+            self.id("debug-breakpoint-list"),
+            &page.records,
+            page.selected,
+            page.available,
+        );
+        self.caption(
+            scene,
+            "debug-breakpoint-toggle",
+            match page.selected_enabled {
+                Some(true) => "停用",
+                Some(false) => "启用",
+                None => "切换",
+            },
+        );
+        for (key, show) in [
+            ("debug-breakpoints-visible", !page.records.is_empty()),
+            ("debug-breakpoint-tools", page.has_records || cursor),
+            ("debug-breakpoint-current-visible", cursor),
+            ("debug-breakpoint-actions", selected),
+            ("debug-breakpoint-clear-visible", page.has_records),
+            ("debug-breakpoint-pages", page.previous || page.next),
+            ("debug-breakpoint-retry-visible", page.can_retry),
         ] {
-            scene.with_widget_mut(self.template.id(id).unwrap(), |w| {
-                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                button.set_enabled(enabled);
-            });
+            self.visible(scene, key, show);
         }
-        for id in [
-            "debug-start-project",
-            "debug-start-graph",
-            "debug-refresh",
-            "debug-pause",
-            "debug-continue",
-            "debug-into",
-            "debug-over",
-            "debug-out",
-            "debug-breakpoint",
+        for (key, enabled) in [
+            ("debug-breakpoint", cursor),
+            ("debug-breakpoint-toggle", selected),
+            ("debug-breakpoint-remove", selected),
+            ("debug-breakpoint-clear", page.has_records),
+            ("debug-breakpoint-previous", page.previous),
+            ("debug-breakpoint-next", page.next),
+            ("debug-breakpoint-retry", page.can_retry),
         ] {
-            scene.with_widget_mut(self.template.id(id).unwrap(), |w| {
-                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                button.set_enabled(
-                    matches!(
-                        id,
-                        "debug-refresh" | "debug-start-project" | "debug-start-graph"
-                    ) || id == "debug-breakpoint" && model.can_toggle_cursor_breakpoint
-                        || id != "debug-breakpoint"
-                            && model.can_control
-                            && model.selected.is_some()
-                            && (id == "debug-pause"
-                                || id == "debug-continue" && model.can_continue
-                                || model.paused),
-                );
-            });
+            projection::button(scene, self.id(key), page.available && enabled);
         }
     }
 
@@ -324,9 +399,108 @@ impl DebuggerView {
         let trace = valid_selection(model.selected_trace, model.trace.len());
         let history = valid_selection(model.selected_history, model.history.len());
         let causal = valid_selection(model.selected_causal, model.causal.len());
-        let mut truncated = model.truncated;
+        let id = self.id("debug-variables");
+        let selected = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TreeGrid>()
+                    .unwrap()
+                    .selected()
+            })
+            .flatten();
+        let grid = grouped_values(model, selected);
+        self.section_count(scene, "variables", grid.count);
+        self.section_count(scene, "watch", model.watches.len());
+        self.section_count(scene, "stack", model.frames.len());
+        let empty = grid.rows.is_empty();
+        let height = (grid.rows.len().min(9) as f32 * ui.theme().metrics.control_height_compact)
+            + ui.theme().metrics.control_height;
+        let scene = ui.runtime_mut().scene_mut();
+        projection::update::<eui::SizeBox>(
+            scene,
+            self.id("debug-variables-size"),
+            |size| size.height() != Some(height),
+            |size| size.set_height(Some(height)),
+        );
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<TreeGrid>()
+                .unwrap()
+                .set_rows(grid.rows)
+                .expect("grouped debugger rows have unique parent-relative IDs");
+        });
+        projection::label(
+            scene,
+            self.id("debug-value-detail"),
+            grid.detail.as_deref().unwrap_or_default(),
+        );
+        projection::label(
+            scene,
+            self.id("debug-variables-empty"),
+            if frame.is_some() {
+                "当前帧没有可查看的变量"
+            } else if history.is_some() {
+                "此现场未保留变量"
+            } else {
+                "暂停后可查看变量"
+            },
+        );
+        projection::label(
+            scene,
+            self.id("debug-frames-empty"),
+            if history.is_some() {
+                "此现场未保留调用堆栈"
+            } else {
+                "暂停后可查看调用堆栈"
+            },
+        );
+        let show_picker = model.can_watch && !model.pin_choices.is_empty();
+        for (key, show) in [
+            ("debug-variables-visible", !empty),
+            ("debug-variables-empty-visible", empty),
+            ("debug-value-detail-visible", grid.detail.is_some()),
+            (
+                "debug-variables-truncated",
+                grid.truncated || model.truncated,
+            ),
+            ("debug-frames-visible", !model.frames.is_empty()),
+            ("debug-frames-empty-visible", model.frames.is_empty()),
+            (
+                "debug-reveal-visible",
+                model.can_inspect && (frame.is_some() || trace.is_some()),
+            ),
+            ("debug-watch-visible", !model.watches.is_empty()),
+            ("debug-watch-tools", show_picker),
+            ("debug-watch-remove-visible", watch.is_some()),
+            (
+                "debug-watch-empty-visible",
+                !show_picker && model.watches.is_empty(),
+            ),
+            (
+                "debug-watch-detail-visible",
+                watch.is_some() && !model.watch_detail.is_empty(),
+            ),
+        ] {
+            self.visible(scene, key, show);
+        }
+        let mut truncated = model.truncated || grid.truncated;
+        truncated |= sync_list(
+            scene,
+            self.id("debug-frame"),
+            &model.frames,
+            frame,
+            model.can_inspect,
+        );
+        truncated |= sync_list(
+            scene,
+            self.id("debug-watch-list"),
+            &model.watches,
+            watch,
+            model.can_inspect,
+        );
         for (id, items, selected, enabled) in [
-            ("debug-frame", &model.frames, frame, model.can_inspect),
             (
                 "debug-causal-list",
                 &model.causal,
@@ -334,7 +508,6 @@ impl DebuggerView {
                 model.can_inspect,
             ),
             ("debug-watch-pin", &model.pin_choices, pin, model.can_watch),
-            ("debug-watch-list", &model.watches, watch, model.can_inspect),
             ("debug-trace-list", &model.trace, trace, model.can_inspect),
             (
                 "debug-history-list",
@@ -343,7 +516,7 @@ impl DebuggerView {
                 !model.history.is_empty(),
             ),
         ] {
-            let options: Vec<SelectOption> = items
+            let options = items
                 .iter()
                 .enumerate()
                 .map(|(index, text)| {
@@ -352,35 +525,13 @@ impl DebuggerView {
                     SelectOption::new(index.to_string(), text)
                 })
                 .collect();
-            scene.with_widget_mut(self.template.id(id).unwrap(), |widget| {
-                let select = widget.as_any_mut().downcast_mut::<Select>().unwrap();
-                if select.options() != options.as_slice() {
-                    select.set_option_items(options);
-                }
-                select.set_selected(selected);
-                select.set_enabled(enabled && !items.is_empty());
-            });
-        }
-        let (frame_values, frame_clipped) = if frame.is_some() {
-            grouped_value_nodes(&model.frame_values)
-        } else {
-            (
-                vec![TreeNode::new("选择调用帧以查看参数与局部值。").with_key("empty")],
-                false,
-            )
-        };
-        let (instance_values, instance_clipped) = grouped_value_nodes(&model.instance_values);
-        truncated |= frame_clipped || instance_clipped;
-        for (id, roots) in [
-            ("debug-frame-values", frame_values),
-            ("debug-instance-values", instance_values),
-        ] {
-            scene.with_widget_mut(self.template.id(id).unwrap(), |widget| {
-                sync_value_tree(
-                    widget.as_any_mut().downcast_mut::<TreeView>().unwrap(),
-                    roots,
-                );
-            });
+            projection::select(
+                scene,
+                self.id(id),
+                options,
+                selected,
+                enabled && !items.is_empty(),
+            );
         }
         let mut labels = Vec::new();
         for (id, text, empty) in [
@@ -431,13 +582,7 @@ impl DebuggerView {
         }
         labels.push(("debug-inspection-status", status));
         for (id, text) in labels {
-            scene.with_widget_mut_preserving_structure(self.template.id(id).unwrap(), |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text(text);
-            });
+            projection::label(scene, self.id(id), &text);
         }
         for (id, enabled) in [
             ("debug-watch-add", model.can_watch && pin.is_some()),
@@ -454,45 +599,89 @@ impl DebuggerView {
             ),
             ("debug-reveal-source", model.can_inspect),
         ] {
-            scene.with_widget_mut(self.template.id(id).unwrap(), |widget| {
-                let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                button.set_enabled(enabled);
-                if id == "debug-trace-toggle" {
-                    button.set_label(if model.trace_enabled {
-                        "停止记录"
-                    } else {
-                        "开始记录"
-                    });
-                }
-            });
+            projection::button(scene, self.id(id), enabled);
         }
-    }
-}
-/// 这些键和 ID 仅标识视图行；Host 刷新值时保留本地展开与选择，避免替换相同的保留根。
-fn sync_value_tree(tree: &mut TreeView, mut roots: Vec<TreeNode>) {
-    fn retain_state(next: &mut [TreeNode], previous: &[TreeNode]) -> bool {
-        let mut changed = next.len() != previous.len();
-        for (index, node) in next.iter_mut().enumerate() {
-            if let Some(old) = previous.iter().find(|old| old.key == node.key) {
-                node.id = old.id;
-                node.expanded = old.expanded;
-                changed |= previous.get(index).map(|old| old.key.as_str())
-                    != Some(node.key.as_str())
-                    || node.label != old.label
-                    || node.secondary != old.secondary
-                    || node.badge != old.badge;
-                changed |= retain_state(&mut node.children, &old.children);
+        self.caption(
+            scene,
+            "debug-trace-toggle",
+            if model.trace_enabled {
+                "停止记录"
             } else {
-                changed = true;
-            }
-        }
-        changed
-    }
-    if retain_state(&mut roots, tree.roots()) {
-        tree.set_roots(roots);
+                "开始记录"
+            },
+        );
     }
 }
+
+fn columns(width: f32) -> Vec<TreeGridColumn> {
+    // 为 TreeGrid 原生滚动条保留 10 px，避免末列被截掉。
+    let usable = (width - 10.).max(0.);
+    let name = (usable * 0.43).round();
+    let ty = (usable * 0.24).round();
+    vec![
+        TreeGridColumn::new("名称", name),
+        TreeGridColumn::new("类型", ty),
+        TreeGridColumn::new("当前值", usable - name - ty),
+    ]
+}
+
+fn sync_list(
+    scene: &mut UiScene,
+    id: WidgetId,
+    items: &[String],
+    selected: Option<usize>,
+    enabled: bool,
+) -> bool {
+    let mut clipped = false;
+    let labels: Vec<_> = items
+        .iter()
+        .map(|item| {
+            let (text, truncated) = bounded_text(item, 96, 1);
+            clipped |= truncated;
+            text
+        })
+        .collect();
+    let enabled = enabled && !items.is_empty();
+    let selected_id = |list: &ListView| {
+        selected
+            .and_then(|i| list.items().get(i))
+            .map(|item| item.id)
+    };
+    projection::update::<ListView>(
+        scene,
+        id,
+        |list| {
+            list.is_enabled() != enabled
+                || list.selected() != selected_id(list)
+                || list
+                    .items()
+                    .iter()
+                    .map(|item| &item.label)
+                    .ne(labels.iter())
+        },
+        |list| {
+            if list.items().len() != labels.len() {
+                list.clear_items();
+                for (i, label) in labels.iter().enumerate() {
+                    list.add_item(ListItem::new(label).with_key(i.to_string()));
+                }
+            } else if list
+                .items()
+                .iter()
+                .map(|item| &item.label)
+                .ne(labels.iter())
+            {
+                for (item, label) in list.items_mut().iter_mut().zip(&labels) {
+                    item.label.clone_from(label);
+                }
+            }
+            list.set_selected(selected_id(list));
+            list.set_enabled(enabled);
+        },
+    );
+    clipped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,11 +722,17 @@ mod retained_tests {
         let (_, old) = DebuggerView::new(&Theme::default());
         let (_, new) = DebuggerView::new(&Theme::default());
         for name in [
+            "debug-start-project",
+            "debug-start-graph",
             "debug-pause",
             "debug-continue",
             "debug-into",
             "debug-over",
             "debug-out",
+        ] {
+            assert!(old.template.id(name).is_none(), "toolbar owns {name}");
+        }
+        for name in [
             "debug-breakpoint",
             "debug-breakpoint-toggle",
             "debug-breakpoint-remove",
@@ -561,6 +756,12 @@ mod retained_tests {
         assert_eq!(old.intent(&action), Some(DebuggerIntent::Select(0)));
         assert_eq!(new.intent(&action), None);
         action.source = old.template.id("debug-breakpoint-list").unwrap();
+        assert_eq!(old.intent(&action), None);
+        action.value = UiActionValue::Item {
+            index: 0,
+            id: WidgetId::new_v4(),
+            key: Some("0".into()),
+        };
         assert_eq!(
             old.intent(&action),
             Some(DebuggerIntent::SelectBreakpoint(0))
@@ -577,6 +778,7 @@ mod retained_tests {
 #[cfg(test)]
 mod inspection_tests {
     use super::*;
+    use eui::{BoundedSemanticsWidget, Label, Select, Widget};
 
     #[test]
     fn inspection_controls_route_and_reject_every_retired_source() {
@@ -603,10 +805,21 @@ mod inspection_tests {
         ] {
             let source = old.template.id(name).unwrap();
             let mut action = UiAction::new(source, UiActionKind::SelectionChanged);
-            action.value = UiActionValue::Selection {
-                index: 9,
-                key: Some(eui::UiSelectionKey::Text("2".into())),
+            let selection = |key: Option<&str>| {
+                if matches!(name, "debug-frame" | "debug-watch-list") {
+                    UiActionValue::Item {
+                        index: 9,
+                        id: WidgetId::new_v4(),
+                        key: key.map(str::to_owned),
+                    }
+                } else {
+                    UiActionValue::Selection {
+                        index: 9,
+                        key: key.map(|key| eui::UiSelectionKey::Text(key.into())),
+                    }
+                }
             };
+            action.value = selection(Some("2"));
             assert_eq!(old.intent(&action), Some(expected));
             assert_eq!(new.intent(&action), None);
             assert_eq!(
@@ -620,10 +833,7 @@ mod inspection_tests {
                 Some("not-an-index"),
                 Some("999999999999999999999999999999"),
             ] {
-                action.value = UiActionValue::Selection {
-                    index: 0,
-                    key: key.map(|key| eui::UiSelectionKey::Text(key.into())),
-                };
+                action.value = selection(key);
                 assert_eq!(old.intent(&action), None);
                 assert_eq!(new.intent(&action), None);
             }
@@ -653,6 +863,174 @@ mod inspection_tests {
             })
             .unwrap();
         (ui, view)
+    }
+
+    #[test]
+    fn a_new_lease_preserves_section_choices_and_scroll_without_reusing_actions() {
+        let (mut ui, view) = fixture();
+        let model = DebuggerModel::default();
+        let size = math::Vec2::new(320., 160.);
+        view.sync(&mut ui, &model);
+        let scene = ui.runtime_mut().scene_mut();
+        scene.with_widget_mut(view.id("debug-sections"), |w| {
+            w.as_any_mut()
+                .downcast_mut::<Collapse>()
+                .unwrap()
+                .set_expanded("variables", false);
+        });
+        scene.update(size, Default::default());
+        scene.with_widget_mut(view.id("debug-scroll"), |w| {
+            w.as_any_mut()
+                .downcast_mut::<ScrollView>()
+                .unwrap()
+                .set_scroll_offset(math::Vec2::new(0., 24.));
+        });
+        let saved = view.layout(scene);
+        assert!(!saved.groups[0].iter().any(|key| key == "variables"));
+        assert!(saved.scroll > 0.);
+        let (mut next_ui, next) = fixture();
+        next.restore_layout(next_ui.runtime_mut().scene_mut(), view.layout(scene));
+        next.sync(&mut next_ui, &model);
+        next_ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        next.sync(&mut next_ui, &model);
+        assert_eq!(next.layout(next_ui.runtime().scene()), saved);
+        assert_eq!(next.pending_scroll.get(), 0.);
+        assert_ne!(view.id("debug-watch-add"), next.id("debug-watch-add"));
+    }
+
+    #[test]
+    fn four_sections_expose_live_lists_and_route_each_activation_once() {
+        let (mut ui, view) = fixture();
+        let mut model = DebuggerModel {
+            run: "已暂停".into(),
+            targets: vec!["实例 1 · 调用 1".into()],
+            selected: Some(0),
+            can_toggle_cursor_breakpoint: true,
+            breakpoints: BreakpointListModel {
+                available: true,
+                has_records: true,
+                selected: Some(0),
+                selected_enabled: Some(false),
+                records: vec!["BeginPlay".into(), "Print".into()],
+                summary: "共 2 个 · 已启用 1 个".into(),
+                ..Default::default()
+            },
+            inspection: DebugInspectionModel {
+                frames: vec!["Main".into(), "Update".into()],
+                selected_frame: Some(0),
+                frame_values: vec![DebugValueRow {
+                    group: "locals".into(),
+                    name: "count".into(),
+                    type_name: "Int".into(),
+                    value: "5".into(),
+                    ..Default::default()
+                }],
+                pin_choices: vec!["count".into(), "speed".into()],
+                selected_pin: Some(0),
+                watches: vec!["count = 5".into(), "speed = 8".into()],
+                selected_watch: Some(0),
+                watch_detail: "count · Int · 5".into(),
+                can_inspect: true,
+                can_watch: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let size = math::Vec2::new(350., 810.);
+        for _ in 0..3 {
+            view.sync(&mut ui, &model);
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, eui::UiInput::default());
+        }
+        let scene = ui.runtime().scene();
+        scene
+            .with_widget(view.id("debug-sections"), |widget| {
+                let sections = widget.as_any().downcast_ref::<Collapse>().unwrap();
+                assert_eq!(
+                    sections.active_keys(),
+                    ["variables", "watch", "breakpoints", "stack"]
+                );
+                assert_eq!(sections.item("watch").unwrap().extra(), Some("2"));
+            })
+            .unwrap();
+        scene
+            .with_widget(view.id("debug-more"), |widget| {
+                assert!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<Collapse>()
+                        .unwrap()
+                        .active_keys()
+                        .is_empty()
+                );
+            })
+            .unwrap();
+        let bounds = |key| {
+            scene
+                .with_widget(view.id(key), |widget| widget.bounds())
+                .unwrap()
+        };
+        let values = bounds("debug-variables");
+        let watch = bounds("debug-watch-list");
+        let breaks = bounds("debug-breakpoint-list");
+        let frames = bounds("debug-frame");
+        assert!(values.height() > 0. && values.max.y <= watch.min.y);
+        assert!(watch.height() > 0. && watch.max.y <= breaks.min.y);
+        assert!(breaks.height() > 0. && breaks.max.y <= frames.min.y);
+        assert!(frames.height() > 0. && frames.max.y <= size.y);
+        for (name, expected) in [
+            ("debug-frame", DebuggerIntent::SelectFrame(1)),
+            ("debug-breakpoint-list", DebuggerIntent::SelectBreakpoint(1)),
+            ("debug-watch-list", DebuggerIntent::SelectWatch(1)),
+        ] {
+            let id = view.id(name);
+            let actions = ui
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |widget| {
+                    let list = widget.as_any_mut().downcast_mut::<ListView>().unwrap();
+                    list.perform_semantics_action(
+                        list.items()[1].id,
+                        &eui::SemanticsAction::Activate,
+                    )
+                    .unwrap()
+                    .actions
+                })
+                .unwrap();
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter_map(|a| view.intent(a))
+                    .collect::<Vec<_>>(),
+                [expected]
+            );
+            // 被拒绝后恢复 Host 的选择，不能把列表的临时选中当作新的来源。
+            view.sync(&mut ui, &model);
+            ui.runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let list = widget.as_any().downcast_ref::<ListView>().unwrap();
+                    assert_eq!(list.selected(), Some(list.items()[0].id));
+                })
+                .unwrap();
+        }
+        for (enabled, text) in [(false, "启用"), (true, "停用")] {
+            model.breakpoints.selected_enabled = Some(enabled);
+            view.sync(&mut ui, &model);
+            ui.runtime()
+                .scene()
+                .with_widget(view.id("debug-breakpoint-toggle"), |widget| {
+                    assert_eq!(
+                        widget.as_any().downcast_ref::<Button>().unwrap().label(),
+                        text
+                    );
+                })
+                .unwrap();
+        }
     }
 
     #[test]
@@ -754,13 +1132,19 @@ mod inspection_tests {
             ..Default::default()
         };
         view.sync_inspection(&mut ui, &inspection);
-        for name in [
-            "debug-frame",
-            "debug-watch-pin",
-            "debug-watch-list",
-            "debug-trace-list",
-            "debug-history-list",
-        ] {
+        for name in ["debug-frame", "debug-watch-list"] {
+            assert_eq!(
+                ui.runtime().scene().with_widget(view.id(name), |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ListView>()
+                        .unwrap()
+                        .selected()
+                }),
+                Some(None)
+            );
+        }
+        for name in ["debug-watch-pin", "debug-trace-list", "debug-history-list"] {
             assert_eq!(
                 ui.runtime()
                     .scene()
@@ -819,6 +1203,7 @@ mod inspection_tests {
                 type_name: "Int".into(),
                 value: "7".into(),
                 state: "ready".into(),
+                depth: 0,
             }],
             instance_values: vec![DebugValueRow {
                 group: "instance".into(),
@@ -826,6 +1211,7 @@ mod inspection_tests {
                 type_name: "Text".into(),
                 value: "[redacted]".into(),
                 state: "retained".into(),
+                depth: 0,
             }],
             fault: "Host fault scene\n".repeat(100),
             can_inspect: true,
@@ -836,31 +1222,36 @@ mod inspection_tests {
         let before = inspection.clone();
         view.sync_inspection(&mut ui, &inspection);
         assert_eq!(inspection, before);
-        for (name, expected_type, expected_value, expected_state) in [
-            ("debug-frame-values", "Int", "值: 7", "ready"),
-            (
-                "debug-instance-values",
-                "Text",
-                "值: [redacted]",
-                "retained",
-            ),
-        ] {
-            ui.runtime()
-                .scene()
-                .with_widget(view.template.id(name).unwrap(), |widget| {
-                    let tree = widget.as_any().downcast_ref::<TreeView>().unwrap();
-                    let row = &tree.roots()[0].children[0];
-                    assert_eq!(row.secondary.as_deref(), Some(expected_type));
-                    assert_eq!(row.badge.as_deref(), Some(expected_state));
-                    assert_eq!(row.children[1].label, expected_value);
-                })
-                .unwrap();
-        }
+        let grid = view.id("debug-variables");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(grid, |widget| {
+                let tree = widget.as_any_mut().downcast_mut::<TreeGrid>().unwrap();
+                tree.layout(math::Vec2::ZERO, math::Vec2::new(328., 260.));
+                let rows = tree.semantics_children();
+                assert_eq!(rows.len(), 2);
+                let message = &rows[0].children[0].semantics;
+                assert_eq!(message.label.as_deref(), Some("message"));
+                assert!(message.read_only);
+                assert_eq!(
+                    message.value.as_deref(),
+                    Some("类型: Text\n当前值: [redacted]")
+                );
+                let count = &rows[1].children[0];
+                assert_eq!(
+                    count.semantics.value.as_deref(),
+                    Some("类型: Int\n当前值: 7")
+                );
+                tree.perform_semantics_action(count.id, &eui::SemanticsAction::Activate)
+                    .unwrap();
+                tree.perform_semantics_action(rows[0].id, &eui::SemanticsAction::Collapse)
+                    .unwrap();
+            })
+            .unwrap();
         assert!(label(&ui, &view, "debug-inspection-status").contains("截断"));
         assert!(label(&ui, &view, "debug-fault-detail").chars().count() <= 723);
         for name in [
-            "debug-frame-values",
-            "debug-instance-values",
+            "debug-variables",
             "debug-watch-detail",
             "debug-trace-detail",
             "debug-fault-detail",
@@ -889,35 +1280,21 @@ mod inspection_tests {
             ),
             Some("停止记录".into())
         );
-        let frame_values = view.template.id("debug-frame-values").unwrap();
-        let row_id = ui
-            .runtime()
-            .scene()
-            .with_widget(frame_values, |widget| {
-                widget.as_any().downcast_ref::<TreeView>().unwrap().roots()[0].children[0].id
-            })
-            .unwrap();
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(frame_values, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<TreeView>()
-                    .unwrap()
-                    .roots_mut()[0]
-                    .expanded = false;
-            })
-            .unwrap();
         let mut refreshed = inspection.clone();
         refreshed.frame_values[0].value = "8".into();
         view.sync_inspection(&mut ui, &refreshed);
+        assert!(label(&ui, &view, "debug-value-detail").contains("8  ·  ready"));
         ui.runtime()
             .scene()
-            .with_widget(frame_values, |widget| {
-                let tree = widget.as_any().downcast_ref::<TreeView>().unwrap();
-                assert!(!tree.roots()[0].expanded);
-                assert_eq!(tree.roots()[0].children[0].id, row_id);
-                assert_eq!(tree.roots()[0].children[0].children[1].label, "值: 8");
+            .with_widget(grid, |widget| {
+                let tree = widget.as_any().downcast_ref::<TreeGrid>().unwrap();
+                let rows = tree.semantics_children();
+                assert_eq!(rows[0].semantics.expanded, Some(false));
+                assert_eq!(rows[1].children[0].semantics.selected, Some(true));
+                assert_eq!(
+                    rows[1].children[0].semantics.value.as_deref(),
+                    Some("类型: Int\n当前值: 8")
+                );
             })
             .unwrap();
     }

@@ -49,6 +49,10 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 | UI 离屏渲染 | 关闭 | Desktop 和 Web 即时启用静态 UI 层及支持面板的 GPU 纹理复用。与“实时渲染”独立，也不同于 UI 文档中[单个容器或 Plot 的离屏表面属性](../../editor/ui/README.md#作者结构与布局)。 |
 | 模型预览光追 | 关闭（常规） | 有光追能力的构建可为静态网格及支持的暂停姿态启用光追；动画播放仍使用光栅。详见[模型预览器](../../frontend/asset_preview/README.md#模型预览光追)。 |
 
+桌面端找到 Open Image Denoise 2 库后，模型光追面板的「完成帧降噪」默认选择「OIDN 高质量」。完整渲染达到目标样本数后，后台使用 CPU 降噪。选择「保持实时效果」即可关闭这一处理。关闭实时降噪也会停用完成帧处理。等待期间、库加载失败或内存预算不足时，预览保留实时效果。法线、深度和 Web 预览均跳过 OIDN。
+
+可在启动前将 `CELL_OIDN_LIBRARY` 设为可信库文件的绝对路径。显式指定的路径无效时不会改用其他库。未设置时，macOS 应用先检查包内的 `Contents/Frameworks` 和 `Contents/Resources/lib`，各桌面平台再检查可执行文件所在目录。库文件名按平台分别为 `libOpenImageDenoise.dylib`、`OpenImageDenoise.dll` 或 `libOpenImageDenoise.so`。仅 macOS 调试构建还会尝试 `/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib`。编辑器不在工程中搜索库。
+
 桌面诊断可以分别用 `CELL_UI_SURFACE_CACHE=0/1` 覆盖工作台缓存及应用向 Host 提供的保留层偏好，用 `CELL_UI_RETAINED_LAYER=0/1` 单独覆盖 Host 保留合成；两者不修改持久偏好。见[原分栏拖动验收记录（历史）](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/ui-surface-splitter-baseline.md)。
 
 ## 作者工作流
@@ -73,7 +77,7 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 
 - [配方领域命令](../../editor/scene/docs/render-recipe-authoring.md)和[前端表单](../../frontend/asset_preview/docs/render-recipe-authoring.md)：字段、来源、确认和显示限制。
 - [冻结光追输入](docs/trace-recipe-input.md)和[配方任务准入](docs/render-recipe-worker-admission.md)：冻结读取、CPU 预算和安装校验。
-- [无窗口配方命令](docs/render-recipe-cli.md)：Native `cell_render_recipe` 从 Saved 检查或出图（PNG、线性 EXR）；可选 OIDN 需要对应 feature 与显式本机库，GUI 不接入 OIDN 或完整文件输出。
+- [无窗口配方命令](docs/render-recipe-cli.md)支持从 Saved 检查或出图（PNG、线性 EXR）。`cell_render_recipe` 的 OIDN 仍需显式启用 `pathtrace-denoise-oidn` 并传入 `--oidn-library`。模型预览的开关不影响配方预览或导出。
 
 ## 源码与验证
 
@@ -148,4 +152,4 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 | [蓝图读取](docs/blueprint-read-leases.md)、[UI 读取](docs/ui-read-leases.md)、[Scene 读取](docs/scene-read-leases.md) | 授权、版本、读取租约与迟到结果。 |
 | [自动化](docs/automation.md)、[CLI](../cell_editor_cli/README.md) | 连接、授权、操作回执与无窗口模式。 |
 
-默认 feature 为 `memory-first-authoring` 和 `pathtrace`；`memory-authoring-test` 是前者兼容别名，不是运行时测试模式。诊断及验收工具按 [Cargo feature](Cargo.toml) 显式启用，入口见[专题验证](docs/workbench-workflows.md#专题验证)。日常检查按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)执行；Native 窗口、Web 浏览器、GPU 图像与声音分别验收，编译通过不替代实际运行。
+默认 feature 为 `memory-first-authoring`、`pathtrace` 和 `model-preview-oidn`。`memory-authoring-test` 是 `memory-first-authoring` 的兼容别名。诊断及验收工具按 [Cargo feature](Cargo.toml) 显式启用，入口见[专题验证](docs/workbench-workflows.md#专题验证)。日常检查按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)执行。Native 窗口、Web 浏览器、GPU 图像与声音分别验收。

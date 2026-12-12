@@ -23,6 +23,17 @@ impl OidnBackend {
     pub fn worker(&self) -> Result<OidnWorker, String> {
         native::Session::new(self.api.clone()).map(|session| OidnWorker { session })
     }
+
+    /// Consume a private viewport snapshot on a CPU worker. Beauty is filtered
+    /// in place and the consumed guides are omitted from the returned image.
+    /// No additional image-sized Rust buffers are allocated. SDK scratch is external.
+    pub fn denoise_viewport(
+        &self,
+        image: TraceImage,
+        cancel: &AtomicBool,
+    ) -> Result<TraceImage, String> {
+        native::denoise_viewport(self.api.clone(), image, cancel)
+    }
 }
 
 /// A synchronous CPU session with reusable filter/buffers, confined to its owner thread.
@@ -217,6 +228,162 @@ mod native {
         }
     }
 
+    fn validate_snapshot(image: &TraceImage, cancel: &AtomicBool) -> Result<usize, String> {
+        let count = (image.width as usize)
+            .checked_mul(image.height as usize)
+            .filter(|n| *n > 0 && *n <= 16_777_216)
+            .ok_or("OIDN snapshot exceeds the 16 megapixel budget or is empty")?;
+        if image.pixels.len() != count || image.samples.len() != count {
+            return Err("OIDN snapshot dimensions do not match its pixel/sample buffers".into());
+        }
+        if let Some(catcher) = &image.shadow_catcher {
+            if catcher.len() != count || image.background_mode == 0 {
+                return Err("OIDN shadow receiver layout or background mismatch".into());
+            }
+            for (c, p) in catcher.iter().zip(&image.pixels) {
+                crate::pathtrace::tracer::validate_catcher_mean(*c, p[3]).map_err(str::to_owned)?;
+            }
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err("OIDN cancelled".into());
+        }
+        Ok(count)
+    }
+
+    fn condition_color(input: [f32; 4], premultiplied: bool) -> Result<[f32; 3], String> {
+        let mut rgb = [0.; 3];
+        if !input.iter().all(|v| v.is_finite()) {
+            return Err("OIDN input contains non-finite color or coverage".into());
+        }
+        if !(0.0..=1.0).contains(&input[3]) {
+            return Err("OIDN input coverage is outside [0, 1]".into());
+        }
+        let coverage = if premultiplied {
+            input[3].clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        for channel in 0..3 {
+            rgb[channel] = if coverage > 0.0 {
+                (input[channel] / coverage).max(0.0)
+            } else {
+                0.0
+            };
+            if !rgb[channel].is_finite() {
+                return Err("OIDN unpremultiplied color exceeds finite HDR range".into());
+            }
+        }
+        Ok(rgb)
+    }
+
+    fn store_color(
+        pixel: &mut [f32; 4],
+        filtered: [f32; 3],
+        premultiplied: bool,
+    ) -> Result<(), String> {
+        let coverage = if premultiplied {
+            pixel[3].clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        for channel in 0..3 {
+            if !filtered[channel].is_finite() {
+                return Err("OIDN produced non-finite output".into());
+            }
+            pixel[channel] = filtered[channel].max(0.0) * coverage;
+        }
+        Ok(())
+    }
+
+    pub(super) fn denoise_viewport(
+        api: Arc<Api>,
+        mut image: TraceImage,
+        cancel: &AtomicBool,
+    ) -> Result<TraceImage, String> {
+        if image.debug_mode != 0 {
+            return Ok(image);
+        }
+        image.validate_diagnostics()?;
+        let count = validate_snapshot(&image, cancel)?;
+        let premultiplied = image.background_mode != 0;
+        let mut albedo = image.albedo.take().filter(|v| v.len() == count);
+        let mut normals = image
+            .normals
+            .take()
+            .filter(|v| albedo.is_some() && v.len() == count);
+        for (index, pixel) in image.pixels.iter_mut().enumerate() {
+            if index % 16384 == 0 && cancel.load(Ordering::Acquire) {
+                return Err("OIDN cancelled".into());
+            }
+            let rgb = condition_color(*pixel, premultiplied)?;
+            pixel[..3].copy_from_slice(&rgb);
+            let coverage = if premultiplied { pixel[3] } else { 1. };
+            if let Some(values) = &mut albedo {
+                values[index] = condition_guide(values[index], coverage, 0., 1.)?;
+            }
+            if let Some(values) = &mut normals {
+                values[index] = condition_guide(values[index], coverage, -1., 1.)?;
+            }
+        }
+        {
+            // The single-use session drops its filter before any backing Vec
+            // can move or be accessed again, including on cancellation/error.
+            let session = Session::new(api)?;
+            let color = image.pixels.as_mut_ptr().cast::<c_void>();
+            for (name, data, stride) in [
+                (c"color", Some(color), 16),
+                (c"output", Some(color), 16),
+                (
+                    c"albedo",
+                    albedo.as_mut().map(|v| v.as_mut_ptr().cast()),
+                    12,
+                ),
+                (
+                    c"normal",
+                    normals.as_mut().map(|v| v.as_mut_ptr().cast()),
+                    12,
+                ),
+            ] {
+                if let Some(data) = data {
+                    // SAFETY: CPU RT supports aliasing color/output. Float3
+                    // with a 16-byte pixel stride skips the fourth (alpha) lane.
+                    // The checked slices remain exclusive for synchronous execute.
+                    unsafe {
+                        (session.api.set_image)(
+                            session.filter,
+                            name.as_ptr(),
+                            data,
+                            3,
+                            image.width as usize,
+                            image.height as usize,
+                            0,
+                            stride,
+                            0,
+                        );
+                    }
+                }
+            }
+            session.api.check(session.device, "bind viewport images")?;
+            execute(
+                &session.api,
+                session.device,
+                session.filter,
+                cancel,
+                true,
+                "RT viewport",
+            )?;
+        }
+        drop((albedo, normals));
+        for pixel in &mut image.pixels {
+            let [r, g, b, _] = *pixel;
+            store_color(pixel, [r, g, b], premultiplied)?;
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err("OIDN cancelled".into());
+        }
+        Ok(image)
+    }
+
     pub(super) struct Session {
         api: Arc<Api>,
         device: Handle,
@@ -368,28 +535,7 @@ mod native {
             options: OidnOptions,
         ) -> Result<TraceImage, String> {
             let dimensions = (image.width as usize, image.height as usize);
-            let count = dimensions
-                .0
-                .checked_mul(dimensions.1)
-                .filter(|n| *n > 0 && *n <= 16_777_216)
-                .ok_or("OIDN snapshot exceeds the 16 megapixel budget or is empty")?;
-            if image.pixels.len() != count || image.samples.len() != count {
-                return Err(
-                    "OIDN snapshot dimensions do not match its pixel/sample buffers".into(),
-                );
-            }
-            if let Some(catcher) = &image.shadow_catcher {
-                if catcher.len() != count || image.background_mode == 0 {
-                    return Err("OIDN shadow receiver layout or background mismatch".into());
-                }
-                for (c, p) in catcher.iter().zip(&image.pixels) {
-                    crate::pathtrace::tracer::validate_catcher_mean(*c, p[3])
-                        .map_err(str::to_owned)?;
-                }
-            }
-            if cancel.load(Ordering::Acquire) {
-                return Err("OIDN cancelled".into());
-            }
+            let count = validate_snapshot(image, cancel)?;
             grow(&mut self.color, count, &mut self.bindings_dirty)?;
             grow(&mut self.output, count, &mut self.bindings_dirty)?;
             self.color.resize(count, [0.0; 3]);
@@ -432,27 +578,7 @@ mod native {
             }
             let premultiplied = image.background_mode != 0;
             for (input, rgb) in image.pixels.iter().zip(&mut self.color) {
-                if !input.iter().all(|v| v.is_finite()) {
-                    return Err("OIDN input contains non-finite color or coverage".into());
-                }
-                if !(0.0..=1.0).contains(&input[3]) {
-                    return Err("OIDN input coverage is outside [0, 1]".into());
-                }
-                let coverage = if premultiplied {
-                    input[3].clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                for channel in 0..3 {
-                    rgb[channel] = if coverage > 0.0 {
-                        (input[channel] / coverage).max(0.0)
-                    } else {
-                        0.0
-                    };
-                    if !rgb[channel].is_finite() {
-                        return Err("OIDN unpremultiplied color exceeds finite HDR range".into());
-                    }
-                }
+                *rgb = condition_color(*input, premultiplied)?;
             }
             self.ensure_beauty_filter()?;
             let clean_aux = options.prefilter_auxiliary && guide_features.0;
@@ -597,17 +723,7 @@ mod native {
             }
             let mut result = image.clone();
             for (pixel, filtered) in result.pixels.iter_mut().zip(&self.output) {
-                let coverage = if premultiplied {
-                    pixel[3].clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                for channel in 0..3 {
-                    if !filtered[channel].is_finite() {
-                        return Err("OIDN produced non-finite output".into());
-                    }
-                    pixel[channel] = filtered[channel].max(0.0) * coverage;
-                }
+                store_color(pixel, *filtered, premultiplied)?;
             }
             if cancel.load(Ordering::Acquire) {
                 return Err("OIDN cancelled".into());
@@ -694,7 +810,7 @@ mod native {
         thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
         struct Filter {
             device: Handle,
-            images: BTreeMap<String, (*mut [f32; 3], usize)>,
+            images: BTreeMap<String, (*mut [f32; 3], usize, usize)>,
             callback: Option<Progress>,
             user: *mut c_void,
             clean: bool,
@@ -731,7 +847,7 @@ mod native {
             width: usize,
             height: usize,
             _: usize,
-            _: usize,
+            stride: usize,
             _: usize,
         ) {
             let f = unsafe { &mut *filter.cast::<Filter>() };
@@ -739,7 +855,7 @@ mod native {
                 unsafe { CStr::from_ptr(name) }
                     .to_string_lossy()
                     .into_owned(),
-                (data.cast(), width * height),
+                (data.cast(), width * height, stride),
             );
         }
         unsafe extern "C" fn unset_image(filter: Handle, name: *const c_char) {
@@ -787,9 +903,9 @@ mod native {
             if f.callback.is_some_and(|p| !unsafe { p(f.user, 0.5) }) {
                 return;
             }
-            let (output, count) = f.images["output"];
+            let (output, count, output_stride) = f.images["output"];
             let beauty = f.images.contains_key("color");
-            let (input, _) = f.images[if beauty {
+            let (input, _, input_stride) = f.images[if beauty {
                 "color"
             } else if f.images.contains_key("albedo") {
                 "albedo"
@@ -797,10 +913,10 @@ mod native {
                 "normal"
             }];
             for i in 0..count {
-                let mut value = unsafe { *input.add(i) };
+                let mut value = unsafe { *input.byte_add(i * input_stride) };
                 if beauty {
-                    if let Some(&(albedo, _)) = f.images.get("albedo") {
-                        let a = unsafe { *albedo.add(i) };
+                    if let Some(&(albedo, _, stride)) = f.images.get("albedo") {
+                        let a = unsafe { *albedo.byte_add(i * stride) };
                         for c in 0..3 {
                             value[c] += a[c] * if f.clean { 0.2 } else { 0.1 };
                         }
@@ -810,7 +926,10 @@ mod native {
                         *v += 0.01;
                     }
                 }
-                unsafe { *output.add(i) = if nonfinite { [f32::NAN; 3] } else { value } };
+                unsafe {
+                    *output.byte_add(i * output_stride) =
+                        if nonfinite { [f32::NAN; 3] } else { value }
+                };
             }
         }
         unsafe extern "C" fn release_filter(filter: Handle) {
@@ -858,6 +977,28 @@ mod native {
                 background_mode: 4,
             }
         }
+        #[test]
+        fn viewport_reuses_rgba_and_matches_the_immutable_worker_with_transparency() {
+            STATE.with(|s| *s.borrow_mut() = State::default());
+            let cancel = AtomicBool::new(false);
+            let mut raw = image();
+            raw.pixels[2] = [0.; 4];
+            raw.albedo.as_mut().unwrap()[2] = [0.; 3];
+            raw.normals.as_mut().unwrap()[2] = [0.; 3];
+            let pixels = raw.pixels.as_ptr();
+            let reference = backend().worker().unwrap().denoise(&raw, &cancel).unwrap();
+            let result = backend().denoise_viewport(raw, &cancel).unwrap();
+            assert_eq!(result.pixels.as_ptr(), pixels);
+            assert_eq!(result.pixels, reference.pixels);
+            assert_eq!(result.samples, reference.samples);
+            assert_eq!(result.shadow_catcher, reference.shadow_catcher);
+            assert!(result.albedo.is_none() && result.normals.is_none());
+            STATE.with(|s| {
+                assert_eq!(s.borrow().live_filters, 0);
+                assert_eq!(s.borrow().uncleared_releases, 0);
+            });
+        }
+
         #[test]
         fn each_auxiliary_or_beauty_failure_clears_callbacks_and_recovers_from_raw() {
             for phase in 1..=3 {

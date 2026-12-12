@@ -132,7 +132,7 @@ impl From<RecipeDisplayProfile> for TraceDisplayProfile {
     }
 }
 
-/// Display-only filters. Sharpening is applied only to native-size GPU
+/// Display-only filters. Sharpening applies to native-size GPU or CPU
 /// denoised output, leaving raw, diagnostic and resampled views untouched.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TraceResolveFilters {
@@ -487,6 +487,13 @@ fn catcher_alpha(c: [f32; 3]) -> f32 {
     }
 }
 
+/// A private destination until the last copy's tracked batch completes.
+struct DenoisedUpload {
+    image: Arc<TraceImage>,
+    target: Option<ManagedTexture>,
+    next_pixel: u32,
+}
+
 pub struct PathTracer {
     domain: Arc<DeviceResources>,
     consumer: ConsumerLease,
@@ -526,10 +533,10 @@ pub struct PathTracer {
     initial_scene_bytes: u64,
 
     targets: AccumulationTargets,
-    denoised_target: Option<AccumulationTargets>,
+    denoised_target: Option<ManagedTexture>,
     gpu_denoise: Mutex<Option<GpuDenoiseWorkspace>>,
     trace_version: u64,
-    pending_denoised: Option<Arc<TraceImage>>,
+    pending_denoised: Option<DenoisedUpload>,
     pending_refit: Option<Arc<InstanceRefitCandidate>>,
     pending_material_patches: BTreeMap<usize, (f32, f32)>,
 

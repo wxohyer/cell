@@ -88,6 +88,10 @@ impl CellEditor {
         let viewport_mode = model.viewport_mode();
         let mesh_loaded = model.has_loaded_mesh();
         let ray_tracing_preference = model.trace_preference_enabled();
+        #[cfg(feature = "pathtrace")]
+        let final_denoise_available = asset_preview::trace_recipe_preview::model_oidn_available();
+        #[cfg(not(feature = "pathtrace"))]
+        let final_denoise_available = false;
         let stage_parameters: std::collections::BTreeMap<_, _> = ModelStageField::ALL
             .into_iter()
             .filter_map(|field| {
@@ -147,6 +151,7 @@ impl CellEditor {
                 "samples_completed": progress.0,
                 "samples_target": progress.1,
                 "render_size": render_size,
+                "final_denoise_available": final_denoise_available,
                 "settings": {
                     "samples": state.trace_samples(),
                     "bounces": state.trace_bounces,
@@ -156,6 +161,7 @@ impl CellEditor {
                     "sampling": ModelTraceSampling::from_choice(state.trace_choice(TraceField::Sampling)),
                     "diagnostic": ModelTraceDiagnostic::from_choice(state.trace_choice(TraceField::Diagnostic)),
                     "denoise": ModelTraceDenoiseMode::from_choice(state.trace_choice(TraceField::Denoise)),
+                    "final_denoise": state.trace_choice(TraceField::FinalDenoise) == 1,
                     "filter_glossy": state.trace_filter_glossy,
                     "clamp_indirect": ModelTraceClampIndirect::from_choice(state.trace_choice(TraceField::ClampIndirect)),
                     "clamp_indirect_value": state.trace_clamp_indirect(),
@@ -220,6 +226,12 @@ impl CellEditor {
                     }
                     ModelPreviewAction::SetTraceDenoise { mode } => {
                         ModelControlAction::TraceChoice(TraceField::Denoise, mode.choice_index())
+                    }
+                    ModelPreviewAction::SetTraceFinalDenoise { enabled } => {
+                        ModelControlAction::TraceChoice(
+                            TraceField::FinalDenoise,
+                            usize::from(enabled),
+                        )
                     }
                     ModelPreviewAction::SetTraceFilterGlossy { value } => {
                         ModelControlAction::TraceFilterGlossy(value)
@@ -521,6 +533,8 @@ mod tests {
         assert_eq!(initial["mesh_loaded"], true);
         assert_eq!(initial["viewport_mode"], "material");
         assert_eq!(initial["trace"]["settings"]["denoise"], "standard");
+        assert_eq!(initial["trace"]["settings"]["final_denoise"], true);
+        assert_eq!(initial["trace"]["final_denoise_available"], false);
         assert_eq!(initial["trace"]["settings"]["sampling"], "sobol");
         assert_eq!(initial["trace"]["settings"]["clamp_indirect"], "standard");
         assert_eq!(initial["trace"]["settings"]["clamp_indirect_value"], 10.0);
@@ -594,6 +608,19 @@ mod tests {
             })
             .unwrap();
         assert_eq!(denoised["trace"]["settings"]["denoise"], "strong");
+
+        for enabled in [false, true] {
+            let result = app
+                .automation_view_intent(ViewIntent::ModelPreviewControl {
+                    asset,
+                    action: ModelPreviewAction::SetTraceFinalDenoise { enabled },
+                })
+                .unwrap();
+            assert_eq!(result["trace"]["settings"]["final_denoise"], enabled);
+            assert_eq!(result["trace"]["settings"]["denoise"], "strong");
+            assert_eq!(result["trace"]["final_denoise_available"], false);
+            assert_eq!(result["author_content_modified"], false);
+        }
 
         let glossy = app
             .automation_view_intent(ViewIntent::ModelPreviewControl {

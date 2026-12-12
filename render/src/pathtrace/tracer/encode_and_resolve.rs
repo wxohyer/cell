@@ -601,8 +601,15 @@ impl PathTracer {
         pins.retain_resource(&display.lease)
             .map_err(|e| e.to_string())?;
 
-        let active_src = self.denoised_target.as_ref().unwrap_or(&self.targets);
-        active_src.pin_frame(pins)?;
+        let active_src = &self.targets;
+        let source = if let Some(denoised) = &self.denoised_target {
+            pins.retain_resource(&denoised.lease)
+                .map_err(|e| e.to_string())?;
+            denoised
+        } else {
+            active_src.pin_frame(pins)?;
+            &active_src.output_tex
+        };
 
         let run_gpu_denoise = denoise != GpuDenoiseMode::Off
             && self.denoised_target.is_none()
@@ -771,7 +778,7 @@ impl PathTracer {
         let has_catcher = presented.settings.debug_mode == 0
             && presented.settings.background_mode != 0
             && presented.settings.shadow_catcher.is_some()
-            && active_src.layers >= 13;
+            && source.texture.depth_or_array_layers() >= 13;
         let encode_srgb = !target.format.is_srgb()
             && matches!(
                 target.format,
@@ -780,18 +787,18 @@ impl PathTracer {
         let flags =
             u32::from(has_catcher) | (u32::from(encode_srgb) << 1) | (u32::from(use_denoised) << 2);
 
-        let detail = if use_denoised && target.size == (active_src.width, active_src.height) {
+        let source_size = (source.texture.width(), source.texture.height());
+        let detail = if sharpness > 0.0
+            && presented.settings.debug_mode == 0
+            && (use_denoised || self.has_denoised_image())
+            && target.size == source_size
+        {
             sharpness
         } else {
             0.0
         };
         let resolve_u = ResolveParamsGpu {
-            sizes: [
-                active_src.width,
-                active_src.height,
-                target.size.0,
-                target.size.1,
-            ],
+            sizes: [source_size.0, source_size.1, target.size.0, target.size.1],
             modes: [
                 profile_id,
                 presented.settings.background_mode,
@@ -826,7 +833,7 @@ impl PathTracer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&active_src.output_tex.view),
+                    resource: wgpu::BindingResource::TextureView(&source.view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,

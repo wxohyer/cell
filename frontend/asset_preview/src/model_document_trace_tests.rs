@@ -1018,6 +1018,14 @@ fn display_choice_stays_local_while_waiting_for_the_scene() {
         doc.controls.trace_display_profile(),
         TraceDisplayProfile::Filmic
     );
+    assert!(doc.handle_control_action(
+        &mut ui,
+        ModelControlAction::TraceChoice(TraceField::FinalDenoise, 0),
+        &mut port,
+        asset,
+    ));
+    assert_eq!(port.requests, requests);
+    assert_eq!(doc.trace.generation, generation);
     for (index, expected) in [
         (0, RecipeDisplayProfile::NarkowiczFit.into()),
         (1, RecipeDisplayProfile::LinearClamp.into()),
@@ -1117,6 +1125,7 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
     assert_eq!(doc.controls.trace_filter_glossy, 0.5);
     assert_eq!(doc.controls.trace_clamp_indirect(), 10.0);
     assert_eq!(doc.controls.trace_choice(TraceField::Sampling), 1);
+    assert_eq!(doc.controls.trace_choice(TraceField::FinalDenoise), 1);
 
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
@@ -1147,6 +1156,26 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.qualified);
     let request_count = port.requests.len();
+
+    for index in [0, 1] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(TraceField::FinalDenoise, index),
+            &mut port,
+            asset
+        ));
+        assert_eq!(doc.controls.trace_choice(TraceField::FinalDenoise), index);
+        assert_eq!(doc.controls.trace_denoise_mode(), GpuDenoiseMode::Standard);
+        assert_eq!(doc.trace.generation, generation);
+        assert_eq!(
+            doc.trace_parameters(doc.trace.view_size.unwrap()).unwrap(),
+            parameters
+        );
+        assert!(Arc::ptr_eq(
+            doc.trace.view.producer.retained_inputs()[0],
+            &data
+        ));
+    }
 
     for (idx, expected) in [
         (0, GpuDenoiseMode::Off),

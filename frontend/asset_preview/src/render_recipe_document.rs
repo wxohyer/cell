@@ -1227,18 +1227,36 @@ impl RecipeTraceView {
         use render::pathtrace::tracer::TraceImage;
         let owners = self.producer.retained_inputs();
         let mut max_readback = 0u64;
-        for data in &owners {
-            let bytes = TraceImage::readback_layout_bytes_with_catcher(
-                data.output().size[0],
-                data.output().size[1],
-                data.settings().debug_mode,
-                data.settings().shadow_catcher.is_some(),
-            )? as u64;
-            max_readback = max_readback.max(
-                bytes
-                    .checked_add(TRACE_ARC_HEADER)
-                    .ok_or("Trace image upper overflow")?,
-            );
+        // GPU-only model fronts never need an export snapshot. While the
+        // optional pass owns a frame it is charged exactly once in images.
+        if self.producer.model_sample_size().is_none() {
+            for data in &owners {
+                let bytes = TraceImage::readback_layout_bytes_with_catcher(
+                    data.output().size[0],
+                    data.output().size[1],
+                    data.settings().debug_mode,
+                    data.settings().shadow_catcher.is_some(),
+                )? as u64;
+                max_readback = max_readback.max(
+                    bytes
+                        .checked_add(TRACE_ARC_HEADER)
+                        .ok_or("Trace image upper overflow")?,
+                );
+            }
+        }
+        #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+        if let Some([w, h]) = self.producer.final_readback_size() {
+            // Viewport snapshots use device pixels, not the bounded logical
+            // dimensions of the host qualification request.
+            max_readback = TraceImage::readback_layout_bytes_with_catcher(
+                w,
+                h,
+                0,
+                owners
+                    .iter()
+                    .any(|data| data.settings().shadow_catcher.is_some()),
+            )? as u64
+                + TRACE_ARC_HEADER;
         }
         let budget = TraceCpuSnapshot::new(
             owners
@@ -1302,6 +1320,15 @@ impl RecipeTraceView {
             frame.images.unregister(image);
             return Ok(false);
         }
+        #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+        if self.producer.needs_final_admission()
+            && let Ok(budget) = self.cpu_snapshot()
+        {
+            let free = TRACE_CPU_CAP
+                .saturating_sub(budget.peak)
+                .saturating_sub(self.other_document_cpu);
+            self.producer.prepare_final(free);
+        }
         // 暂停 Core 的 needs_encode 仅表示有界收尾，不是新采样。
         let wants_work =
             self.producer.needs_encode() || (!self.paused && self.producer.waiting_for_admission());
@@ -1345,6 +1372,11 @@ impl RecipeTraceView {
             frame.encoder.on_submitted_work_done(move || drop(permit));
         });
         let work = result?;
+        // Other producers can consume the dynamic upload allowance after the
+        // scheduler grants a slot. No batch means no completion wake this frame.
+        if admitted && !work.encoded_batch && self.producer.needs_encode() {
+            self.deferred = true;
+        }
         self.actual_batch = work.sampling_pixels.or(self.actual_batch);
         Ok(work.resolved)
     }

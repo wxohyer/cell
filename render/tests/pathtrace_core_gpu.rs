@@ -1769,3 +1769,250 @@ fn studio_camera_hides_panels_without_removing_their_light() {
         );
     });
 }
+
+#[test]
+fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
+    let domain = pollster::block_on(gpu_domain());
+    let device = domain.device();
+    let scene = TraceScene {
+        meshes: vec![TraceMesh {
+            name: "box".into(),
+            geometry: make_cube_primitive(0.5),
+        }],
+        instances: vec![TraceInstance {
+            mesh: 0,
+            material: 0,
+            world: identity_matrix(),
+        }],
+        materials: vec![TraceMaterial::default()],
+        ..Default::default()
+    };
+    let prepared = Arc::new(prepare(&scene).unwrap());
+    // Seven R32F planes exceed a default host frame, even without padding.
+    let size = (1024, 600);
+    let mut job = RenderJob::new_viewport(
+        domain.clone(),
+        prepared.clone(),
+        prepared.default_camera(),
+        size,
+        1,
+    )
+    .unwrap();
+    job.settings.background_mode = 4;
+    job.settings.shadow_catcher = Some(ShadowCatcher {
+        ground_height: -0.6,
+    });
+    job.settings.max_bounces = 1;
+    pump_job_to_completion(&domain, &mut job);
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let poll = || {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .unwrap();
+    };
+    let step = |job: &mut RenderJob, budget: &mut FrameResourceBudget| {
+        let mut pins = domain.new_frame().unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let Some(batch) = job.encode_next(&mut encoder, &mut pins, budget).unwrap() else {
+            return false;
+        };
+        assert!(batch.sampling_tile().is_none());
+        assert!(job.pending());
+        assert!(!job.needs_encode());
+        encoder.on_submitted_work_done(batch.into_completion());
+        domain.submit_tracked(encoder.finish(), pins).unwrap();
+        true
+    };
+
+    // A viewport can discard private partial arrays only between map batches.
+    job.snapshot();
+    assert!(step(&mut job, &mut FrameResourceBudget::default()));
+    job.discard_viewport_snapshot();
+    poll();
+    job.retire_completed().unwrap();
+    assert!(job.pending_snapshot_cpu_bytes() > 0 && job.needs_encode());
+    job.discard_viewport_snapshot();
+    assert_eq!(job.pending_snapshot_cpu_bytes(), 0);
+    assert!(!job.needs_encode());
+    let serial = job.snapshot();
+    for _ in 0..8 {
+        assert!(step(&mut job, &mut FrameResourceBudget::default()));
+        poll();
+        job.retire_completed().unwrap();
+        if job.snapshot_serial == serial {
+            break;
+        }
+    }
+    let mut image = job.image.clone().unwrap();
+    job.discard_viewport_snapshot();
+    assert!(job.image.is_none() && job.is_complete());
+    let input = Arc::make_mut(&mut image);
+    let middle = input.pixels.len() / 2;
+    input.pixels[..middle].fill([1., 0., 0., 0.5]);
+    input.pixels[middle..].fill([0., 1., 0., 0.5]);
+    input.shadow_catcher.as_mut().unwrap().fill([1., 0.5, 0.5]);
+    // An opaque, low-contrast brightness ramp at the top-left corner has
+    // enough slope for detail without hitting the edge protection threshold.
+    for (row, value) in [0.09, 0.1024, 0.16].into_iter().enumerate() {
+        let start = row * size.0 as usize;
+        input.pixels[start..start + 2].fill([value, value, value, 1.]);
+        input.shadow_catcher.as_mut().unwrap()[start..start + 2].fill([0.; 3]);
+    }
+
+    // Read two pixels from the native ramp or from the two downsampled halves.
+    let sample = |job: &RenderJob, output: (u32, u32), sharpness: f32| {
+        let extent = wgpu::Extent3d {
+            width: 1,
+            height: 2,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: output.0,
+                height: output.1,
+                ..extent
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 512,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut pins = domain.new_frame().unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        job.tracer
+            .encode_resolve_filtered(
+                &mut encoder,
+                &mut pins,
+                &mut FrameResourceBudget::default(),
+                TraceResolveTarget {
+                    view: &texture.create_view(&Default::default()),
+                    format: texture.format(),
+                    size: output,
+                },
+                0.,
+                RecipeDisplayProfile::LinearClamp,
+                TraceResolveFilters {
+                    sharpness,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., |r| r.unwrap());
+        domain.submit_tracked(encoder.finish(), pins).unwrap();
+        poll();
+        let view = buffer.slice(..).get_mapped_range().unwrap();
+        let pixels: [[u8; 4]; 2] = [
+            view[..4].try_into().unwrap(),
+            view[256..260].try_into().unwrap(),
+        ];
+        drop(view);
+        buffer.unmap();
+        pixels
+    };
+    let raw = sample(&job, (1, 2), 0.);
+    job.present_denoised(image.clone()).unwrap();
+    let retained =
+        image.retained_layout_bytes().unwrap() as u64 + 4 * std::mem::size_of::<usize>() as u64;
+    assert_eq!(job.pending_denoised_cpu_bytes(), retained);
+    for exhausted_cpu in [true, false] {
+        let mut frame = FrameResourceBudget::default();
+        if exhausted_cpu {
+            frame
+                .report_cpu_prepared(frame.cpu_prepare_remaining())
+                .unwrap();
+        } else {
+            frame
+                .protect_scheduler_upload(frame.upload_remaining() - 48)
+                .unwrap();
+        }
+        let before = frame.stats();
+        assert!(!step(&mut job, &mut frame));
+        assert_eq!(frame.stats(), before);
+        assert!(job.needs_encode() && !job.pending());
+        assert_eq!(job.pending_denoised_cpu_bytes(), retained);
+    }
+
+    let mut uploaded = 0;
+    for index in 0..16 {
+        let mut frame = FrameResourceBudget::default();
+        if index == 0 {
+            // Only 17 pixels fit before resolve, even though CPU packing is available.
+            frame
+                .protect_scheduler_upload(frame.upload_remaining() - 272 - 17 * 28)
+                .unwrap();
+        }
+        assert!(job.needs_encode() && step(&mut job, &mut frame));
+        let bytes = frame.stats().dynamic_upload_reserved_bytes;
+        assert_eq!(frame.stats().cpu_prepared_bytes, bytes);
+        assert!((1..=4 * 1024 * 1024).contains(&bytes));
+        uploaded += bytes;
+        assert!(frame.upload_remaining() >= 272);
+        poll();
+        assert!(!job.tracer.has_denoised_image());
+        let changed = job.retire_completed().unwrap();
+        assert_eq!(changed, job.tracer.has_denoised_image());
+        if changed {
+            break;
+        }
+        if index == 2 {
+            assert_eq!(sample(&job, (1, 2), 0.), raw);
+        }
+        assert_eq!(job.pending_denoised_cpu_bytes(), retained);
+    }
+    assert_eq!(uploaded, u64::from(size.0 * size.1) * 28);
+    assert_eq!(job.pending_denoised_cpu_bytes(), 0);
+    assert!(job.tracer.has_denoised_image() && !job.needs_encode());
+    let [top, bottom] = sample(&job, (1, 2), 0.);
+    assert!(top[0] > 100 && top[1] == 0 && bottom[0] == 0 && bottom[1] > 100);
+    assert!(top[3].abs_diff(191) <= 1 && bottom[3].abs_diff(191) <= 1);
+    assert_eq!(sample(&job, (1, 2), 1.), [top, bottom]);
+    let original = sample(&job, size, 0.);
+    let detail = sample(&job, size, 1.);
+    assert!(detail[1][0] < original[1][0]);
+    assert_eq!(detail[1][3], original[1][3]);
+    assert_eq!(sample(&job, size, 0.), original);
+    job.restore_raw_presentation();
+    assert_eq!(sample(&job, (1, 2), 0.), raw);
+    assert_eq!(job.completed_spp(), 1);
+
+    Arc::make_mut(&mut image).shadow_catcher = None;
+    for action in 0..3 {
+        job.present_denoised(image.clone()).unwrap();
+        assert!(step(&mut job, &mut FrameResourceBudget::default()));
+        match action {
+            0 => job.restore_raw_presentation(),
+            1 => job.cancel(),
+            _ => job.reset(job.camera, job.settings),
+        }
+        assert_eq!(job.pending_denoised_cpu_bytes(), 0);
+        assert_eq!(Arc::strong_count(&image), 1);
+        poll();
+        job.retire_completed().unwrap();
+        assert!(!job.tracer.has_denoised_image());
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}

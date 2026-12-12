@@ -147,6 +147,13 @@ pub fn run() -> anyhow::Result<()> {
 /// Freeze runtime policy once for this process/page, before opening any Project.
 pub fn run_with_runtime_options(options: runtime_options::RuntimeOptions) -> anyhow::Result<()> {
     options.freeze().map_err(anyhow::Error::msg)?;
+    #[cfg(all(feature = "model-preview-oidn", not(target_arch = "wasm32")))]
+    if let Some(path) = model_oidn_library::select(
+        std::env::var_os("CELL_OIDN_LIBRARY").map(std::path::PathBuf::from),
+        std::env::current_exe().ok().as_deref(),
+    ) {
+        asset_preview::trace_recipe_preview::configure_model_oidn(path);
+    }
     let platform = PlatformCapabilities::current();
     let mut spec = WindowSpec::new(ui::APPLICATION_NAME, (1440, 900)).with_min_size(900, 620);
     #[cfg(not(target_arch = "wasm32"))]
@@ -158,6 +165,92 @@ pub fn run_with_runtime_options(options: runtime_options::RuntimeOptions) -> any
         spec = spec.with_title_bar_overlay();
     }
     run_app::<CellEditor>(spec)
+}
+
+#[cfg(all(feature = "model-preview-oidn", not(target_arch = "wasm32")))]
+mod model_oidn_library {
+    use std::path::{Path, PathBuf};
+
+    #[cfg(target_os = "macos")]
+    const NAME: &str = "libOpenImageDenoise.dylib";
+    #[cfg(target_os = "windows")]
+    const NAME: &str = "OpenImageDenoise.dll";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    const NAME: &str = "libOpenImageDenoise.so";
+
+    // Only select a file here. The preview worker owns loading and all SDK calls.
+    pub(super) fn select(explicit: Option<PathBuf>, executable: Option<&Path>) -> Option<PathBuf> {
+        if let Some(path) = explicit {
+            if path.is_absolute() && path.is_file() {
+                return Some(path);
+            }
+            log::warn!("CELL_OIDN_LIBRARY 必须指向现有库文件的绝对路径，模型预览将保持实时效果");
+            return None;
+        }
+        if let Some(dir) = executable
+            .filter(|p| p.is_absolute())
+            .and_then(Path::parent)
+        {
+            #[cfg(target_os = "macos")]
+            if dir.ends_with("Contents/MacOS")
+                && let Some(contents) = dir.parent()
+            {
+                for folder in ["Frameworks", "Resources/lib"] {
+                    let path = contents.join(folder).join(NAME);
+                    if path.is_file() {
+                        return Some(path);
+                    }
+                }
+            }
+            let path = dir.join(NAME);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        #[cfg(all(target_os = "macos", debug_assertions))]
+        {
+            let path = Path::new("/Applications/Blender.app/Contents/Resources/lib").join(NAME);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn explicit_selection_never_falls_back_to_a_bundled_library() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("cell_editor_desktop");
+        let bundled = root.path().join(NAME);
+        let selected = root.path().join("selected");
+        std::fs::write(&bundled, []).unwrap();
+        std::fs::write(&selected, []).unwrap();
+        let choose = |path| select(path, Some(&executable));
+        assert_eq!(choose(None), Some(bundled));
+        assert_eq!(choose(Some(selected.clone())), Some(selected));
+        for invalid in [
+            PathBuf::from(NAME),
+            root.path().join("missing"),
+            root.path().to_owned(),
+        ] {
+            assert_eq!(choose(Some(invalid)), None);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_bundle_precedes_the_development_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let contents = root.path().join("Editor.app/Contents");
+        let executable = contents.join("MacOS/cell_editor_desktop");
+        for folder in ["MacOS", "Resources/lib", "Frameworks"] {
+            let dir = contents.join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(NAME);
+            std::fs::write(&path, []).unwrap();
+            assert_eq!(select(None, Some(&executable)), Some(path));
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

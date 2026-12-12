@@ -141,7 +141,11 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
     var sum = 0.0;
     let offsets = array(vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1));
     for (var i = 0; i < 4; i++) {
-        let sample = textureLoad(denoised_src, clamp(ip + offsets[i], vec2<i32>(0), last), 0);
+        // The CPU final pass uses the planar HDR source, the interactive
+        // denoiser uses the packed texture. Sample the same source as center.
+        var ignored: vec3<f32>;
+        let sample = load_accum_texel(clamp(ip + offsets[i], vec2<i32>(0), last),
+            false, (resolve_params.modes.w & 4u) != 0u, &ignored);
         if composite && sample.a < 1.0 {
             return rgb;
         }

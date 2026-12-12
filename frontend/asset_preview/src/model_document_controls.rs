@@ -607,9 +607,8 @@ impl ModelDocument {
             #[cfg(not(feature = "pathtrace"))]
             A::TracePause | A::TraceCancel => return false,
             A::TraceFilterGlossy(v) if !v.is_finite() => return false,
-            A::TraceChoice(TraceField::Display, _) => {
-                // Display-only. The viewport reads this choice at resolve time,
-                // including when the scene is still awaiting qualification.
+            A::TraceChoice(TraceField::Display | TraceField::FinalDenoise, _) => {
+                // The viewport reads these display choices each frame without restarting sampling.
                 self.controls.apply(&action);
                 return true;
             }

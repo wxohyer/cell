@@ -637,6 +637,10 @@ impl<'a> Page<'a> {
         });
         self.group("降噪与抗噪", true, |page| {
             page.trace_select(TraceField::Denoise);
+            #[cfg(feature = "pathtrace")]
+            if crate::trace_recipe_preview::model_oidn_available() {
+                page.trace_select(TraceField::FinalDenoise);
+            }
             page.scalar(
                 "高光抗火萤",
                 Scalar::FilterGlossy,

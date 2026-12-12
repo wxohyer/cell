@@ -649,6 +649,35 @@ mod tests {
             (25., "16 / 64 SPP".into(), "400 × 300 px".into())
         );
 
+        let final_denoise = panel.bindings.iter().find_map(|&(id, binding)| {
+            matches!(binding, Binding::Choice(TraceField::FinalDenoise)).then_some(id)
+        });
+        #[cfg(feature = "pathtrace")]
+        assert_eq!(
+            final_denoise.is_some(),
+            crate::trace_recipe_preview::model_oidn_available()
+        );
+        #[cfg(not(feature = "pathtrace"))]
+        assert!(final_denoise.is_none());
+        if let Some(id) = final_denoise {
+            for index in [1, 0, 1] {
+                state.apply(&ModelControlAction::TraceChoice(
+                    TraceField::FinalDenoise,
+                    index,
+                ));
+                panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+                assert_eq!(
+                    scene.with_widget(id, |w| w
+                        .as_any()
+                        .downcast_ref::<eui::Select>()
+                        .unwrap()
+                        .selected()),
+                    Some(Some(index))
+                );
+                assert_eq!(trace_readout(&scene).1, "16 / 64 SPP");
+            }
+        }
+
         state.apply(&ModelControlAction::TraceChoice(TraceField::Samples, 0));
         data.trace_progress = (0, 16);
         data.trace_size = None;

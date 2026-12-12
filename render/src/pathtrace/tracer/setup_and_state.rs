@@ -748,7 +748,20 @@ impl PathTracer {
         {
             return Err("Denoised shadow catcher dimensions mismatch".into());
         }
-        self.pending_denoised = Some(image);
+        let max_dimension = self
+            .domain
+            .device()
+            .limits()
+            .max_texture_dimension_2d
+            .min(8192);
+        if image.width.max(image.height) > max_dimension {
+            return Err("Denoised image exceeds trace target dimensions".into());
+        }
+        self.pending_denoised = Some(DenoisedUpload {
+            image,
+            target: None,
+            next_pixel: 0,
+        });
         Ok(())
     }
 
@@ -757,92 +770,199 @@ impl PathTracer {
         self.denoised_target = None;
     }
 
-    pub(in super::super::super) fn has_pending_denoise(&self) -> bool {
-        self.pending_denoised.is_some()
+    /// Only complete, retired images are visible to resolve.
+    pub fn has_denoised_image(&self) -> bool {
+        self.denoised_target.is_some()
     }
 
-    pub(in super::super::super) fn encode_denoised_image(
+    pub(in super::super) fn pending_denoised_cpu_bytes(&self) -> u64 {
+        self.pending_denoised.as_ref().map_or(0, |upload| {
+            upload
+                .image
+                .retained_layout_bytes()
+                .map_or(u64::MAX, |bytes| {
+                    (bytes as u64).saturating_add(4 * size_of::<usize>() as u64)
+                })
+        })
+    }
+
+    pub(in super::super) fn has_pending_denoise(&self) -> bool {
+        self.pending_denoised
+            .as_ref()
+            .is_some_and(|upload| (upload.next_pixel as usize) < upload.image.pixels.len())
+    }
+
+    pub(in super::super) fn retire_denoised_image(&mut self) -> bool {
+        if let Some(upload) = self
+            .pending_denoised
+            .take_if(|upload| upload.next_pixel as usize == upload.image.pixels.len())
+        {
+            self.denoised_target = upload.target;
+            return true;
+        }
+        false
+    }
+
+    pub(in super::super) fn encode_denoised_image(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
-    ) -> Result<(), String> {
-        let Some(image) = self.pending_denoised.take() else {
-            return Ok(());
+    ) -> Result<bool, String> {
+        let Some(upload) = &mut self.pending_denoised else {
+            return Ok(false);
         };
-        let w = image.width;
-        let h = image.height;
-        let has_catcher = image.shadow_catcher.is_some();
-        let layers = if has_catcher { 13 } else { 4 };
-        let upload_bytes =
-            u64::from(w) * u64::from(h) * u64::from(if has_catcher { 7u32 } else { 4u32 }) * 4;
+        let image = &upload.image;
+        let planes = if image.shadow_catcher.is_some() { 7 } else { 4 };
+        // The previous GPU preview may need all filter passes while the new
+        // image is incomplete. Tiny frames can still run an unfiltered resolve.
+        let limits = budget.limits();
+        let mut reserve = size_of::<ResolveParamsGpu>() as u64;
+        let filters = (GpuDenoiseMode::Strong.steps().len() + 2) as u64
+            * size_of::<DenoiseParamsGpu>() as u64;
+        if limits.upload_bytes >= reserve + filters + u64::from(planes * 4) {
+            reserve += filters;
+        }
+        let cap = budget
+            .cpu_prepare_remaining()
+            .min(budget.upload_remaining().saturating_sub(reserve))
+            .min(4 * 1024 * 1024) as u32;
+        let plane_cap = cap / planes;
+        if plane_cap < 4 {
+            if limits.cpu_prepare_bytes < u64::from(planes * 4)
+                || limits.upload_bytes < reserve + u64::from(planes * 4)
+            {
+                return Err("Frame budget cannot fit a denoised pixel and resolve".into());
+            }
+            return Ok(false);
+        }
+
+        // Multi-row copies include staging padding. A small allowance can still
+        // copy a partial row with no row-stride requirement, even on wide images.
+        let x = upload.next_pixel % image.width;
+        let y = upload.next_pixel / image.width;
+        let stride = (image.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let (width, rows, pitch) = if x == 0 && plane_cap >= stride {
+            (
+                image.width,
+                (plane_cap / stride).min(image.height - y),
+                stride,
+            )
+        } else {
+            let width = (plane_cap / 4).min(image.width - x);
+            (width, 1, width * 4)
+        };
+        let plane_bytes = pitch * rows;
+        let bytes = u64::from(plane_bytes * planes);
         budget
-            .reserve_dynamic_upload(upload_bytes)
+            .reserve_dynamic_upload(bytes)
+            .map_err(|e| e.to_string())?;
+        if upload.target.is_none() {
+            upload.target = Some(denoised_texture(&self.domain, &self.consumer, image)?);
+        }
+        let target = upload.target.as_ref().unwrap();
+        let staging = lease(&self.domain, &self.consumer, ResourceClass::Upload, bytes)?;
+        pins.retain_resources(&[&target.lease, &staging])
             .map_err(|e| e.to_string())?;
 
-        let target = AccumulationTargets::create(&self.domain, &self.consumer, w, h, layers)?;
-        let count = (w * h) as usize;
-        let mut plane = vec![0.0f32; count];
-        let queue = self.domain.queue();
-        for ch in 0..4 {
-            for (dst, px) in plane.iter_mut().zip(&image.pixels) {
-                *dst = px[ch];
+        let mut packed = Vec::new();
+        packed
+            .try_reserve_exact(bytes as usize / 4)
+            .map_err(|_| "Denoised staging allocation failed")?;
+        packed.resize(bytes as usize / 4, 0.0f32);
+        for (channel, plane) in packed
+            .chunks_exact_mut(plane_bytes as usize / 4)
+            .enumerate()
+        {
+            for (row, dst) in plane.chunks_exact_mut(pitch as usize / 4).enumerate() {
+                let start = upload.next_pixel as usize + row * image.width as usize;
+                for (i, value) in dst[..width as usize].iter_mut().enumerate() {
+                    *value = if channel < 4 {
+                        image.pixels[start + i][channel]
+                    } else {
+                        image.shadow_catcher.as_ref().unwrap()[start + i][channel - 4]
+                    };
+                }
             }
-            queue.write_texture(
+        }
+        budget
+            .report_cpu_prepared(bytes)
+            .map_err(|e| e.to_string())?;
+        let buffer = self
+            .domain
+            .device()
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.pathtrace.denoised_upload"),
+                contents: bytemuck::cast_slice(&packed),
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+        // Encode copies on the host encoder so abandoning it cannot leak a
+        // write into the next submission. Resolve reads catcher layers 10..13.
+        for channel in 0..planes {
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: u64::from(channel * plane_bytes),
+                        bytes_per_row: (rows > 1).then_some(pitch),
+                        rows_per_image: None,
+                    },
+                },
                 wgpu::TexelCopyTextureInfo {
-                    texture: &target.output_tex.texture,
+                    texture: &target.texture,
                     mip_level: 0,
                     origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: ch as u32,
+                        x,
+                        y,
+                        z: if channel < 4 { channel } else { channel + 6 },
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                bytemuck::cast_slice(&plane),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(h),
-                },
                 wgpu::Extent3d {
-                    width: w,
-                    height: h,
+                    width,
+                    height: rows,
                     depth_or_array_layers: 1,
                 },
             );
         }
-        if let Some(cat) = &image.shadow_catcher {
-            for ch in 0..3 {
-                for (dst, c) in plane.iter_mut().zip(cat) {
-                    *dst = c[ch];
-                }
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &target.output_tex.texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: 10 + ch as u32,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&plane),
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(w * 4),
-                        rows_per_image: Some(h),
-                    },
-                    wgpu::Extent3d {
-                        width: w,
-                        height: h,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
-        }
-        target.pin_frame(pins)?;
-        self.denoised_target = Some(target);
-        Ok(())
+        upload.next_pixel += width * rows;
+        Ok(true)
     }
+}
+
+fn denoised_texture(
+    domain: &DeviceResources,
+    consumer: &ConsumerLease,
+    image: &TraceImage,
+) -> Result<ManagedTexture, String> {
+    let layers = if image.shadow_catcher.is_some() {
+        13
+    } else {
+        4
+    };
+    let bytes = u64::from(image.width) * u64::from(image.height) * u64::from(layers) * 4;
+    let lease = lease(domain, consumer, ResourceClass::ViewTarget, bytes)?;
+    let texture = domain.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("render.pathtrace.denoised_target"),
+        size: wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R32Float,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    Ok(ManagedTexture {
+        texture,
+        view,
+        lease,
+    })
 }

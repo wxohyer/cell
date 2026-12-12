@@ -1178,12 +1178,21 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
     let recursive = add(&mut ids, &mut def, b, T::CallFunction);
     author_signature::configure_node(&mut def, b, recursive, NodeProperty::Export(Some(ea)), &[])
         .unwrap();
-    assert!(
-        compile(&def, owner, CompileModuleKind::Ui)
-            .unwrap_err()
-            .message
-            .contains("recursive")
-    );
+    let cycle = compile(&def, owner, CompileModuleKind::Ui).unwrap_err();
+    assert_eq!(cycle.graph, Some(b));
+    assert_eq!(cycle.node, Some(recursive));
+    assert!(cycle.message.contains(&format!("{eb} → {ea}")));
+    def.graphs
+        .iter_mut()
+        .find(|g| g.id == b)
+        .unwrap()
+        .data
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == recursive)
+        .unwrap()
+        .enabled = false;
+    compile(&def, owner, CompileModuleKind::Ui).unwrap();
 }
 #[test]
 fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {

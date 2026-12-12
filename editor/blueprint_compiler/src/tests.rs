@@ -602,7 +602,12 @@ fn foreach_body_participates_in_synchronous_function_cycle_validation() {
     });
 
     let error = compile(&definition, owner, source).unwrap_err();
-    assert_eq!(error.message, "recursive synchronous function cycle");
+    assert_eq!(error.graph, Some(graph));
+    assert_eq!(
+        error.node,
+        Some(definition.graphs[1].data.nodes.last().unwrap().id)
+    );
+    assert!(error.message.contains("Iterate → Iterate"));
     definition.graphs[1].data.nodes.last_mut().unwrap().enabled = false;
     compile(&definition, owner, source).unwrap();
 }
@@ -1041,4 +1046,46 @@ fn embedded_hosts_compile_timeline_math_expression_and_flow_control_identically(
             "host {host_event} flow control node count"
         );
     }
+}
+
+#[test]
+fn deep_sync_chain_detects_the_closing_call_and_recovers_when_disabled() {
+    use crate::program_compiler::validate_sync_entries;
+    let mut ids = SequenceIdGenerator::new(99_000_000);
+    let mut def = BlueprintDefinition::new(ids.generate());
+    let exports: Vec<ExportId> = (0..2048).map(|_| ids.generate()).collect();
+    for (i, &id) in exports.iter().enumerate() {
+        let graph = ids.generate();
+        let name = format!("Chain{i}");
+        def.interfaces.push(InterfaceDeclaration {
+            id,
+            name: name.clone(),
+            graph: Some(graph),
+            kind: InterfaceKind::Function,
+            purity: FunctionPurity::Impure,
+            visibility: InterfaceVisibility::Private,
+            inputs: vec![],
+            outputs: vec![],
+            variable: None,
+            event: None,
+        });
+        let mut call = NodeData::new(ids.generate(), NodeTemplate::CallFunction);
+        call.property = NodeProperty::Export(Some(exports[(i + 1) % exports.len()]));
+        def.graphs.push(GraphDefinition {
+            id: graph,
+            name,
+            locals: vec![],
+            data: GraphData {
+                nodes: vec![call],
+                ..Default::default()
+            },
+        });
+    }
+    let error = validate_sync_entries(&def).unwrap_err();
+    let last = def.graphs.last_mut().unwrap();
+    assert_eq!(error.graph, Some(last.id));
+    assert_eq!(error.node, Some(last.data.nodes[0].id));
+    assert!(error.message.contains("Chain2047 → Chain0"));
+    last.data.nodes[0].enabled = false;
+    validate_sync_entries(&def).unwrap();
 }

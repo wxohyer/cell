@@ -1882,31 +1882,43 @@ fn entry_data_closure(graph: &Graph, entry: &str) -> Result<BTreeSet<String>, Pr
 }
 #[doc(hidden)]
 pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), ProgramCompileError> {
-    fn visit(
-        def: &BlueprintDefinition,
-        id: ExportId,
-        active: &mut BTreeSet<ExportId>,
-        done: &mut BTreeSet<ExportId>,
-    ) -> Result<(), ProgramCompileError> {
-        if done.contains(&id) {
-            return Ok(());
-        }
-        if !active.insert(id) {
-            return Err(error("recursive synchronous function cycle"));
-        }
-        let export = def
-            .interfaces
-            .iter()
-            .find(|e| e.id == id)
+    let def = definition;
+    let interfaces: BTreeMap<_, _> = def.interfaces.iter().map(|item| (item.id, item)).collect();
+    let graphs: BTreeMap<_, _> = def
+        .graphs
+        .iter()
+        .map(|item| (item.id, &item.data))
+        .collect();
+    let frame = |id: ExportId| {
+        let export = *interfaces
+            .get(&id)
             .ok_or_else(|| error("function is missing"))?;
-        let graph = def
-            .graph(
-                export
-                    .graph
-                    .ok_or_else(|| error("function graph is missing"))?,
-            )
+        let graph = export
+            .graph
+            .ok_or_else(|| error("function graph is missing"))?;
+        let data = graphs
+            .get(&graph)
             .ok_or_else(|| error("function graph missing"))?;
-        for node in graph.nodes.iter().filter(|n| n.enabled) {
+        Ok::<_, ProgramCompileError>((export, data.nodes.iter()))
+    };
+    // Keep the current path on the heap even for deeply nested user graphs.
+    let mut done = BTreeSet::new();
+    for root in &def.interfaces {
+        if !matches!(root.kind, InterfaceKind::Function | InterfaceKind::Command)
+            || done.contains(&root.id)
+        {
+            continue;
+        }
+        let mut stack = vec![frame(root.id)?];
+        let mut active = BTreeSet::from([root.id]);
+        while let Some((export, nodes)) = stack.last_mut() {
+            let export = *export;
+            let Some(node) = nodes.find(|n| n.enabled) else {
+                active.remove(&export.id);
+                done.insert(export.id);
+                stack.pop();
+                continue;
+            };
             let child = match &node.property {
                 NodeProperty::Export(Some(id)) if node.template == NodeTemplate::CallFunction => {
                     Some(*id)
@@ -1926,7 +1938,7 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     });
                 }
                 if child.is_some_and(|id| {
-                    def.interfaces.iter().find(|i| i.id == id).is_none_or(|i| {
+                    interfaces.get(&id).is_none_or(|i| {
                         i.kind != InterfaceKind::Function || i.purity != FunctionPurity::Pure
                     })
                 }) {
@@ -1975,21 +1987,20 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     message: "synchronous function cannot suspend or start a task".into(),
                 });
             }
-            if let Some(child) = child {
-                visit(def, child, active, done)?;
+            if let Some(child) = child.filter(|id| !done.contains(id)) {
+                if !active.insert(child) {
+                    let target = interfaces[&child];
+                    return Err(ProgramCompileError {
+                        graph: export.graph,
+                        node: Some(node.id),
+                        message: format!(
+                            "recursive synchronous function cycle: {} → {}",
+                            export.name, target.name
+                        ),
+                    });
+                }
+                stack.push(frame(child)?);
             }
-        }
-        active.remove(&id);
-        done.insert(id);
-        Ok(())
-    }
-    let mut done = BTreeSet::new();
-    for export in &definition.interfaces {
-        if matches!(
-            export.kind,
-            InterfaceKind::Function | InterfaceKind::Command
-        ) {
-            visit(definition, export.id, &mut BTreeSet::new(), &mut done)?;
         }
     }
     Ok(())

@@ -303,7 +303,7 @@ fn standard_numbers(value: &str) -> ImportResult<()> {
 }
 fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> ImportResult<Shape> {
     require(bytes.len() >= 9, "truncated EXR signature/version")?;
-    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let version = read_u32_le(&bytes[4..8])?;
     if version & 255 != 2 || version & !(255 | 0x200 | 0x400) != 0 {
         return Err(unsupported(
             "deep, multipart or unknown-version EXR is outside the HDR profile",
@@ -320,7 +320,7 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
             break;
         }
         let kind = cstring(bytes, &mut cursor)?;
-        let count = u32::from_le_bytes(take(bytes, &mut cursor, 4)?.try_into().unwrap()) as usize;
+        let count = read_u32_le(take(bytes, &mut cursor, 4)?)? as usize;
         if count > 1024 * 1024
             || cursor
                 .checked_add(count)
@@ -355,10 +355,11 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
             "EXR data/display windows must coincide; implicit crop is unsupported",
         ));
     }
-    let word = |at| i32::from_le_bytes(window[at..at + 4].try_into().unwrap()) as i64;
-    let width = u32::try_from(word(8) - word(0) + 1).map_err(|_| invalid("EXR width overflow"))?;
+    let word = |at: usize| -> ImportResult<i64> { Ok(read_i32_le(&window[at..at + 4])? as i64) };
+    let width =
+        u32::try_from(word(8)? - word(0)? + 1).map_err(|_| invalid("EXR width overflow"))?;
     let height =
-        u32::try_from(word(12) - word(4) + 1).map_err(|_| invalid("EXR height overflow"))?;
+        u32::try_from(word(12)? - word(4)? + 1).map_err(|_| invalid("EXR height overflow"))?;
     dimensions(width, height, limits)?;
     let channels = attribute(b"channels", b"chlist")?;
     let mut at = 0;
@@ -374,7 +375,7 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
             return Err(unsupported("EXR requires unique unlayered RGB(A) channels"));
         }
         let record = take(channels, &mut at, 16)?;
-        let sample = u32::from_le_bytes(record[..4].try_into().unwrap());
+        let sample = read_u32_le(&record[..4])?;
         if !matches!(sample, 1 | 2)
             || record[4] > 1
             || record[5..8] != [0; 3]
@@ -406,8 +407,8 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
                 "EXR mip/rip levels or inconsistent tile flags are unsupported",
             ));
         }
-        let tw = u32::from_le_bytes(tiles[..4].try_into().unwrap()) as u64;
-        let th = u32::from_le_bytes(tiles[4..8].try_into().unwrap()) as u64;
+        let tw = read_u32_le(&tiles[..4])? as u64;
+        let th = read_u32_le(&tiles[4..8])? as u64;
         if tw == 0 || th == 0 || tw > 8192 || th > 8192 || tw * th > 262_144 {
             return Err(ImportError::Budget("EXR tile pixels"));
         }
@@ -423,16 +424,14 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
     };
     if let Some((kind, count)) = attrs.get(b"chunkCount".as_slice()) {
         require(
-            *kind == b"int"
-                && count.len() == 4
-                && u32::from_le_bytes(count[..].try_into().unwrap()) as u64 == block_count,
+            *kind == b"int" && count.len() == 4 && read_u32_le(count)? as u64 == block_count,
             "EXR chunkCount differs from bounded layout",
         )?;
     }
     let order = attribute(b"lineOrder", b"lineOrder")?;
     require(order.len() == 1 && order[0] <= 2, "invalid EXR line order")?;
     let aspect = attribute(b"pixelAspectRatio", b"float")?;
-    if aspect.len() != 4 || f32::from_le_bytes(aspect.try_into().unwrap()) != 1. {
+    if aspect.len() != 4 || read_f32_le(aspect)? != 1. {
         return Err(unsupported("HDR profile requires square EXR pixels"));
     }
     if let Some((kind, value)) = attrs.get(b"type".as_slice()) {
@@ -483,8 +482,8 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
         let mut at = offset as usize;
         let actual_pixels = if let Some((tw, th)) = tile_size {
             let coordinate = take(bytes, &mut at, 16)?;
-            let x = u32::from_le_bytes(coordinate[..4].try_into().unwrap()) as u64;
-            let y = u32::from_le_bytes(coordinate[4..8].try_into().unwrap()) as u64;
+            let x = read_u32_le(&coordinate[..4])? as u64;
+            let y = read_u32_le(&coordinate[4..8])? as u64;
             let columns = (width as u64).div_ceil(tw);
             require(
                 x == index as u64 % columns
@@ -494,14 +493,14 @@ fn exr(bytes: &[u8], limits: &ImportLimits, control: &ImportControl<'_>) -> Impo
             )?;
             (width as u64 - x * tw).min(tw) * (height as u64 - y * th).min(th)
         } else {
-            let y = i32::from_le_bytes(take(bytes, &mut at, 4)?.try_into().unwrap()) as i64;
+            let y = read_i32_le(take(bytes, &mut at, 4)?)? as i64;
             require(
-                y == word(4) + index as i64 * lines as i64,
+                y == word(4)? + index as i64 * lines as i64,
                 "EXR scanline differs from its offset-table slot",
             )?;
             width as u64 * (height as u64 - index as u64 * lines).min(lines)
         };
-        let length = u32::from_le_bytes(take(bytes, &mut at, 4)?.try_into().unwrap()) as u64;
+        let length = read_u32_le(take(bytes, &mut at, 4)?)? as u64;
         require(
             length > 0 && length <= block_pixels * pixel_bytes,
             "EXR compressed block exceeds bounded channel layout",
@@ -593,8 +592,8 @@ fn validate_attribute_payload(
     match kind {
         b"preview" => {
             require(value.len() >= 8, "truncated EXR preview metadata")?;
-            let width = u32::from_le_bytes(value[..4].try_into().unwrap()) as u64;
-            let height = u32::from_le_bytes(value[4..8].try_into().unwrap()) as u64;
+            let width = read_u32_le(&value[..4])? as u64;
+            let height = read_u32_le(&value[4..8])? as u64;
             let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4));
             require(
                 width != 0 && height != 0 && bytes == Some(value.len() as u64 - 8),
@@ -609,7 +608,7 @@ fn validate_attribute_payload(
                 if *metadata_items > 4096 {
                     return Err(ImportError::Budget("EXR metadata string items"));
                 }
-                let len = i32::from_le_bytes(take(value, &mut at, 4)?.try_into().unwrap());
+                let len = read_i32_le(take(value, &mut at, 4)?)?;
                 require(len >= 0, "negative EXR metadata string length")?;
                 take(value, &mut at, len as usize)?;
             }
@@ -622,6 +621,24 @@ fn validate_attribute_payload(
         _ => {}
     }
     Ok(())
+}
+fn read_u32_le(slice: &[u8]) -> ImportResult<u32> {
+    let bytes: [u8; 4] = slice
+        .try_into()
+        .map_err(|_| invalid("truncated EXR u32 field"))?;
+    Ok(u32::from_le_bytes(bytes))
+}
+fn read_i32_le(slice: &[u8]) -> ImportResult<i32> {
+    let bytes: [u8; 4] = slice
+        .try_into()
+        .map_err(|_| invalid("truncated EXR i32 field"))?;
+    Ok(i32::from_le_bytes(bytes))
+}
+fn read_f32_le(slice: &[u8]) -> ImportResult<f32> {
+    let bytes: [u8; 4] = slice
+        .try_into()
+        .map_err(|_| invalid("truncated EXR f32 field"))?;
+    Ok(f32::from_le_bytes(bytes))
 }
 fn take<'a>(bytes: &'a [u8], cursor: &mut usize, count: usize) -> ImportResult<&'a [u8]> {
     let end = cursor

@@ -483,25 +483,25 @@ impl StaticSceneRenderer {
         // Reserve every candidate before creating a target. Old accepted targets remain intact
         // on any admission failure, including a resize that exceeds the simultaneous peak.
         let transaction = self.resources.allocation_transaction();
-        let mut reservations = Vec::new();
-        for (needed, bytes) in [
-            (replace_hdr, target_bytes[0]),
-            (replace_depth, target_bytes[1]),
-            (replace_outline, target_bytes[2] + 16),
-            (replace_transmission, target_bytes[3]),
-            (replace_overlay_depth, target_bytes[4]),
-        ] {
+        let reserve_target = |needed: bool, bytes: u64| -> Result<Option<Reservation>, ResourceBudgetError> {
             if needed {
-                reservations.push(self.resources.budget().reserve(
+                Ok(Some(self.resources.budget().reserve(
                     self.consumer(),
                     view_key(),
                     ResourceInfo {
                         class: ResourceClass::ViewTarget,
                         bytes,
                     },
-                )?);
+                )?))
+            } else {
+                Ok(None)
             }
-        }
+        };
+        let hdr_reservation = reserve_target(replace_hdr, target_bytes[0])?;
+        let depth_reservation = reserve_target(replace_depth, target_bytes[1])?;
+        let outline_reservation = reserve_target(replace_outline, target_bytes[2] + 16)?;
+        let transmission_reservation = reserve_target(replace_transmission, target_bytes[3])?;
+        let overlay_depth_reservation = reserve_target(replace_overlay_depth, target_bytes[4])?;
         let instance_reservation = if instance_bytes > view.instance_capacity {
             Some(self.resources.budget().reserve(
                 self.consumer(),
@@ -593,8 +593,7 @@ impl StaticSceneRenderer {
                 }
             }
         }
-        let mut reservations = reservations.into_iter();
-        let new_hdr = if replace_hdr {
+        let new_hdr = if let Some(reservation) = hdr_reservation {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("render.three_d.linear-hdr"),
                 size: wgpu::Extent3d {
@@ -622,12 +621,12 @@ impl StaticSceneRenderer {
             });
             Some(charged(
                 (texture, hdr_view, binding, (width, height)),
-                reservations.next().unwrap(),
+                reservation,
             )?)
         } else {
             None
         };
-        let new_depth = if replace_depth {
+        let new_depth = if let Some(reservation) = depth_reservation {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("render.three_d.view.depth"),
                 size: wgpu::Extent3d {
@@ -645,34 +644,34 @@ impl StaticSceneRenderer {
             let depth_view = texture.create_view(&Default::default());
             Some(charged(
                 (texture, depth_view, (width, height)),
-                reservations.next().unwrap(),
+                reservation,
             )?)
         } else {
             None
         };
-        let new_outline = if replace_outline {
+        let new_outline = if let Some(reservation) = outline_reservation {
             Some(charged(
                 outline_renderer
                     .as_ref()
                     .unwrap()
                     .targets(&self.device, (width, height)),
-                reservations.next().unwrap(),
+                reservation,
             )?)
         } else {
             None
         };
-        let new_transmission = if replace_transmission {
+        let new_transmission = if let Some(reservation) = transmission_reservation {
             Some(charged(
                 transmission_shared
                     .as_ref()
                     .unwrap()
                     .targets(&self.device, (width, height)),
-                reservations.next().unwrap(),
+                reservation,
             )?)
         } else {
             None
         };
-        let new_overlay_depth = if replace_overlay_depth {
+        let new_overlay_depth = if let Some(reservation) = overlay_depth_reservation {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("render.three_d.opaque-depth-overlay"),
                 size: wgpu::Extent3d {
@@ -692,7 +691,7 @@ impl StaticSceneRenderer {
             let sampled = texture.create_view(&Default::default());
             Some(charged(
                 (texture, sampled, (width, height)),
-                reservations.next().unwrap(),
+                reservation,
             )?)
         } else {
             None
@@ -709,7 +708,9 @@ impl StaticSceneRenderer {
         } else {
             None
         };
-        let shadow_upload = if let Some(plan) = &shadow_plan {
+        let shadow_upload = if let (Some(plan), Some(reservation)) =
+            (&shadow_plan, shadow_upload_reservation)
+        {
             let shadow_camera = camera_uniform(
                 StaticCamera {
                     view_projection: plan.uniform.matrix,
@@ -730,7 +731,7 @@ impl StaticSceneRenderer {
                         contents: &bytes,
                         usage: wgpu::BufferUsages::COPY_SRC,
                     }),
-                shadow_upload_reservation.unwrap(),
+                reservation,
             )?)
         } else {
             None
@@ -890,7 +891,26 @@ impl StaticSceneRenderer {
         let mut linear_overlay = linear_overlay;
         let mut depth_overlay = depth_overlay;
         let stages: Vec<_> = view.graph.as_ref().unwrap().stages().collect();
-        for stage in stages {
+        let is_hdr_stage = |s: Stage| {
+            matches!(
+                s,
+                Stage::Clear
+                    | Stage::Background
+                    | Stage::Opaque
+                    | Stage::Grid
+                    | Stage::Transparent
+                    | Stage::LinearOverlay
+            )
+        };
+        let is_output_stage = |s: Stage| {
+            matches!(
+                s,
+                Stage::Display | Stage::SelectionComposite | Stage::Gizmo
+            )
+        };
+        let mut stage_index = 0;
+        while stage_index < stages.len() {
+            let stage = stages[stage_index];
             match stage {
                 Stage::DepthSnapshot => {
                     encoder.copy_texture_to_texture(
@@ -912,6 +932,7 @@ impl StaticSceneRenderer {
                             depth_or_array_layers: 1,
                         },
                     );
+                    stage_index += 1;
                 }
                 Stage::DepthOverlay => {
                     if let Some(overlay) = depth_overlay.take() {
@@ -921,6 +942,7 @@ impl StaticSceneRenderer {
                             &view.overlay_depth.as_ref().unwrap().1,
                         );
                     }
+                    stage_index += 1;
                 }
                 Stage::ShadowDepth => {
                     let shadow = view.shadow.as_ref().unwrap();
@@ -959,6 +981,7 @@ impl StaticSceneRenderer {
                         );
                         stats.shadow_draw_calls += 1;
                     }
+                    stage_index += 1;
                 }
                 Stage::Clear
                 | Stage::Background
@@ -966,16 +989,30 @@ impl StaticSceneRenderer {
                 | Stage::Grid
                 | Stage::Transparent
                 | Stage::LinearOverlay => {
-                    let clear_stage = stage == Stage::Clear;
-                    let writes_depth = matches!(stage, Stage::Clear | Stage::Opaque);
+                    let mut run_end = stage_index + 1;
+                    while run_end < stages.len()
+                        && is_hdr_stage(stages[run_end])
+                        && stages[run_end] != Stage::Clear
+                    {
+                        run_end += 1;
+                    }
+                    let run = &stages[stage_index..run_end];
+                    let clear_stage = run[0] == Stage::Clear;
+                    let writes_depth = run
+                        .iter()
+                        .any(|s| matches!(s, Stage::Clear | Stage::Opaque));
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some(match stage {
-                            Stage::Clear => "graph.clear",
-                            Stage::Background => "graph.background",
-                            Stage::Opaque => "graph.opaque",
-                            Stage::Grid => "graph.grid",
-                            Stage::Transparent => "graph.transparent",
-                            _ => "graph.linear-overlay",
+                        label: Some(if run.len() > 1 {
+                            "graph.hdr-coalesced"
+                        } else {
+                            match stage {
+                                Stage::Clear => "graph.clear",
+                                Stage::Background => "graph.background",
+                                Stage::Opaque => "graph.opaque",
+                                Stage::Grid => "graph.grid",
+                                Stage::Transparent => "graph.transparent",
+                                _ => "graph.linear-overlay",
+                            }
                         }),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             view: &view.hdr.as_ref().unwrap().1,
@@ -1011,97 +1048,116 @@ impl StaticSceneRenderer {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
-                    match stage {
-                        Stage::Background => {
-                            if let Some([x, y, width, height]) = content_rect {
-                                pass.set_viewport(x, y, width, height, 0., 1.);
-                            }
-                            if let Some(pipeline) = &studio_background {
-                                pass.set_pipeline(&pipeline.0);
-                                pass.set_bind_group(0, &view.bind_group, &[]);
-                            } else {
-                                pass.set_pipeline(&sky_pipeline.as_ref().unwrap().0);
-                                pass.set_bind_group(0, &view.environment_binding, &[]);
-                            }
-                            pass.draw(0..3, 0..1);
-                            stats.environment_draw_calls += 1;
-                        }
-                        Stage::Grid => {
-                            pass.set_pipeline(&grid_pipeline.as_ref().unwrap().0);
-                            pass.set_bind_group(0, &view.environment_binding, &[]);
-                            pass.draw(0..3, 0..1);
-                            stats.environment_draw_calls += 1;
-                        }
-                        Stage::Opaque | Stage::Transparent => {
-                            if let Some([x, y, width, height]) = content_rect {
-                                pass.set_viewport(x, y, width, height, 0., 1.);
-                            }
-                            pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
-                            let range = if stage == Stage::Opaque {
-                                0..opaque_batches
-                            } else {
-                                transmission_end..batches.len()
-                            };
-                            for batch in &batches[range] {
-                                let geometry = &self.geometries[&batch.key.geometry];
-                                pass.set_pipeline(
-                                    &pipelines[&(
-                                        2,
-                                        batch.key.pipeline
-                                            | if shadow_plan.is_some() { 8 } else { 0 },
-                                    )]
-                                        .0,
-                                );
-                                if let Some(shadow) = &view.shadow {
-                                    pass.set_bind_group(3, &shadow.binding, &[]);
+                    for &sub_stage in run {
+                        match sub_stage {
+                            Stage::Background => {
+                                if let Some([x, y, width, height]) = content_rect {
+                                    pass.set_viewport(x, y, width, height, 0., 1.);
                                 }
-                                pass.set_bind_group(0, &view.bind_group, &[]);
-                                pass.set_bind_group(
-                                    1,
-                                    self.material_bind_group_for_batch(&batch.key),
-                                    &[],
-                                );
-                                pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
-                                pass.set_vertex_buffer(0, geometry.vertices.slice(..));
-                                let (indices, count) =
-                                    if batch.key.pipeline & WIREFRAME_PIPELINE_BIT != 0 {
-                                        (
-                                            geometry
-                                                .wire_indices
-                                                .as_ref()
-                                                .expect("validated wire indices"),
-                                            geometry.index_count * 2,
-                                        )
-                                    } else {
-                                        stats.triangles += u64::from(geometry.index_count / 3)
-                                            * u64::from(batch.count);
-                                        (&geometry.indices, geometry.index_count)
-                                    };
-                                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                                pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
-                                pass.draw_indexed(
-                                    0..count,
-                                    0,
-                                    batch.start..batch.start + batch.count,
-                                );
+                                if let Some(pipeline) = &studio_background {
+                                    pass.set_pipeline(&pipeline.0);
+                                    pass.set_bind_group(0, &view.bind_group, &[]);
+                                } else {
+                                    pass.set_pipeline(&sky_pipeline.as_ref().unwrap().0);
+                                    pass.set_bind_group(0, &view.environment_binding, &[]);
+                                }
+                                pass.draw(0..3, 0..1);
+                                stats.environment_draw_calls += 1;
                             }
-                        }
-                        Stage::LinearOverlay => {
-                            if let Some(pipeline) = &line_pipeline {
-                                pass.set_pipeline(&pipeline.0);
+                            Stage::Grid => {
+                                if content_rect.is_some() {
+                                    pass.set_viewport(0., 0., width as f32, height as f32, 0., 1.);
+                                }
+                                pass.set_pipeline(&grid_pipeline.as_ref().unwrap().0);
+                                pass.set_bind_group(0, &view.environment_binding, &[]);
+                                pass.draw(0..3, 0..1);
+                                stats.environment_draw_calls += 1;
+                            }
+                            Stage::Opaque | Stage::Transparent => {
+                                if let Some([x, y, width, height]) = content_rect {
+                                    pass.set_viewport(x, y, width, height, 0., 1.);
+                                }
                                 pass.set_vertex_buffer(
-                                    0,
-                                    upload.value.slice(CAMERA_BYTES..CAMERA_BYTES + line_bytes),
+                                    1,
+                                    view.instances.as_ref().unwrap().slice(..),
                                 );
-                                pass.draw(0..lines.len() as u32, 0..1);
-                                stats.draw_calls += 1;
+                                let range = if sub_stage == Stage::Opaque {
+                                    0..opaque_batches
+                                } else {
+                                    transmission_end..batches.len()
+                                };
+                                for batch in &batches[range] {
+                                    let geometry = &self.geometries[&batch.key.geometry];
+                                    pass.set_pipeline(
+                                        &pipelines[&(
+                                            2,
+                                            batch.key.pipeline
+                                                | if shadow_plan.is_some() { 8 } else { 0 },
+                                        )]
+                                            .0,
+                                    );
+                                    if let Some(shadow) = &view.shadow {
+                                        pass.set_bind_group(3, &shadow.binding, &[]);
+                                    }
+                                    pass.set_bind_group(0, &view.bind_group, &[]);
+                                    pass.set_bind_group(
+                                        1,
+                                        self.material_bind_group_for_batch(&batch.key),
+                                        &[],
+                                    );
+                                    pass.set_bind_group(
+                                        2,
+                                        &palettes[&batch.key.skin].bind_group,
+                                        &[],
+                                    );
+                                    pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+                                    let (indices, count) =
+                                        if batch.key.pipeline & WIREFRAME_PIPELINE_BIT != 0 {
+                                            (
+                                                geometry
+                                                    .wire_indices
+                                                    .as_ref()
+                                                    .expect("validated wire indices"),
+                                                geometry.index_count * 2,
+                                            )
+                                        } else {
+                                            stats.triangles += u64::from(geometry.index_count / 3)
+                                                * u64::from(batch.count);
+                                            (&geometry.indices, geometry.index_count)
+                                        };
+                                    pass.set_index_buffer(
+                                        indices.slice(..),
+                                        wgpu::IndexFormat::Uint32,
+                                    );
+                                    pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
+                                    pass.draw_indexed(
+                                        0..count,
+                                        0,
+                                        batch.start..batch.start + batch.count,
+                                    );
+                                }
                             }
-                            if let Some(overlay) = linear_overlay.take() {
-                                overlay(&mut pass);
+                            Stage::LinearOverlay => {
+                                if content_rect.is_some() {
+                                    pass.set_viewport(0., 0., width as f32, height as f32, 0., 1.);
+                                }
+                                if let Some(pipeline) = &line_pipeline {
+                                    pass.set_pipeline(&pipeline.0);
+                                    pass.set_vertex_buffer(
+                                        0,
+                                        upload.value.slice(CAMERA_BYTES..CAMERA_BYTES + line_bytes),
+                                    );
+                                    pass.draw(0..lines.len() as u32, 0..1);
+                                    stats.draw_calls += 1;
+                                }
+                                if let Some(overlay) = linear_overlay.take() {
+                                    overlay(&mut pass);
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
                     }
+                    stage_index = run_end;
                 }
                 Stage::OpaqueSnapshot => {
                     transmission_shared.as_ref().unwrap().snapshot(
@@ -1112,6 +1168,7 @@ impl StaticSceneRenderer {
                     );
                     stats.transmission_mip_draw_calls =
                         (31 - width.max(height).leading_zeros()) as usize;
+                    stage_index += 1;
                 }
                 Stage::Transmission(index) | Stage::TransmissionBackface(index) => {
                     let target = view.transmission.as_ref().unwrap();
@@ -1196,6 +1253,7 @@ impl StaticSceneRenderer {
                                 u64::from(geometry.index_count / 3) * u64::from(batch.count);
                         }
                     }
+                    stage_index += 1;
                 }
                 Stage::SelectionMask => {
                     let outline = view.outline.as_ref().unwrap();
@@ -1245,6 +1303,7 @@ impl StaticSceneRenderer {
                         stats.highlight_draw_calls += 1;
                     }
                     drop(pass);
+                    stage_index += 1;
                 }
                 Stage::SelectionFilter => {
                     outline_renderer.as_ref().unwrap().filter(
@@ -1254,20 +1313,33 @@ impl StaticSceneRenderer {
                         environment.unwrap().logical_size,
                     );
                     stats.highlight_draw_calls += 1;
+                    stage_index += 1;
                 }
                 Stage::Display | Stage::SelectionComposite | Stage::Gizmo => {
+                    let mut run_end = stage_index + 1;
+                    while run_end < stages.len()
+                        && is_output_stage(stages[run_end])
+                        && stages[run_end] != Stage::Display
+                    {
+                        run_end += 1;
+                    }
+                    let run = &stages[stage_index..run_end];
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some(match stage {
-                            Stage::Display => "graph.display",
-                            Stage::SelectionComposite => "graph.selection-composite",
-                            _ => "graph.gizmo",
+                        label: Some(if run.len() > 1 {
+                            "graph.output-coalesced"
+                        } else {
+                            match stage {
+                                Stage::Display => "graph.display",
+                                Stage::SelectionComposite => "graph.selection-composite",
+                                _ => "graph.gizmo",
+                            }
                         }),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             view: target.view(),
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                load: if stage == Stage::Display {
+                                load: if run[0] == Stage::Display {
                                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                                 } else {
                                     wgpu::LoadOp::Load
@@ -1280,32 +1352,35 @@ impl StaticSceneRenderer {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
-                    match stage {
-                        Stage::Display => {
-                            pass.set_pipeline(&tonemap.0);
-                            pass.set_bind_group(0, &view.bind_group, &[]);
-                            pass.set_bind_group(1, &view.hdr.as_ref().unwrap().2, &[]);
-                            pass.draw(0..3, 0..1);
+                    for &sub_stage in run {
+                        match sub_stage {
+                            Stage::Display => {
+                                pass.set_pipeline(&tonemap.0);
+                                pass.set_bind_group(0, &view.bind_group, &[]);
+                                pass.set_bind_group(1, &view.hdr.as_ref().unwrap().2, &[]);
+                                pass.draw(0..3, 0..1);
+                            }
+                            Stage::SelectionComposite => {
+                                outline_renderer
+                                    .as_ref()
+                                    .unwrap()
+                                    .composite(view.outline.as_ref().unwrap(), &mut pass);
+                                stats.highlight_draw_calls += 1;
+                            }
+                            Stage::Gizmo => {
+                                pass.set_pipeline(&gizmo_pipeline.as_ref().unwrap().0);
+                                pass.set_vertex_buffer(
+                                    0,
+                                    view.gizmo_vertices.as_ref().unwrap().slice(..gizmo_bytes),
+                                );
+                                pass.draw(0..gizmo.len() as u32, 0..1);
+                                stats.gizmo_draw_calls = 1;
+                                stats.gizmo_triangles = gizmo.len() as u64 / 3;
+                            }
+                            _ => {}
                         }
-                        Stage::SelectionComposite => {
-                            outline_renderer
-                                .as_ref()
-                                .unwrap()
-                                .composite(view.outline.as_ref().unwrap(), &mut pass);
-                            stats.highlight_draw_calls += 1;
-                        }
-                        Stage::Gizmo => {
-                            pass.set_pipeline(&gizmo_pipeline.as_ref().unwrap().0);
-                            pass.set_vertex_buffer(
-                                0,
-                                view.gizmo_vertices.as_ref().unwrap().slice(..gizmo_bytes),
-                            );
-                            pass.draw(0..gizmo.len() as u32, 0..1);
-                            stats.gizmo_draw_calls = 1;
-                            stats.gizmo_triangles = gizmo.len() as u64 / 3;
-                        }
-                        _ => {}
                     }
+                    stage_index = run_end;
                 }
             }
         }

@@ -108,7 +108,11 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     for (index, _) in &selected.nodes {
         crate::transform::node_transform(&parsed.raw["nodes"][*index])?;
     }
-    let scene = parsed.document.scenes().nth(selected.scene).unwrap();
+    let scene = parsed
+        .document
+        .scenes()
+        .nth(selected.scene)
+        .ok_or_else(|| invalid("selected scene index out of bounds"))?;
     let prefab_name = crate::transform::name(scene.name(), "Imported Prefab");
     let prefab_locator = format!("generated/prefab/scene/{}", selected.scene);
     let mut prefab = ImportedPrefab {
@@ -199,7 +203,9 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
                 "animated import currently supports one Skin per Model".into(),
             ));
         }
-        let (mut skeleton, mut binding) = skins.pop().unwrap();
+        let (mut skeleton, mut binding) = skins
+            .pop()
+            .ok_or_else(|| ImportError::Invalid("missing decoded skin".into()))?;
         let skin_index = skeleton
             .id
             .as_str()
@@ -252,7 +258,11 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         }
     }
     for (index, _) in &selected.nodes {
-        let node = parsed.document.nodes().nth(*index).unwrap();
+        let node = parsed
+            .document
+            .nodes()
+            .nth(*index)
+            .ok_or_else(|| invalid("selected node index out of bounds"))?;
         let mut losses = Vec::new();
         if node.camera().is_some() {
             losses.push(loss("camera","Camera data is retained in the source; this Model profile contains static geometry only."));
@@ -280,7 +290,12 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
             &mut mappings,
             &mut outcomes,
         )?;
-        for primitive in parsed.document.meshes().nth(*index).unwrap().primitives() {
+        let mesh = parsed
+            .document
+            .meshes()
+            .nth(*index)
+            .ok_or_else(|| invalid("selected mesh index out of bounds"))?;
+        for primitive in mesh.primitives() {
             let locator = format!("primitive/{index}/{}", primitive.index());
             mapped(
                 &table,
@@ -426,14 +441,16 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
             )?;
         }
     }
-    for material in parsed
-        .document
-        .materials()
-        .filter(|material| !selected.materials.contains(&material.index().unwrap()))
-    {
+    for material in parsed.document.materials() {
+        let Some(material_index) = material.index() else {
+            continue;
+        };
+        if selected.materials.contains(&material_index) {
+            continue;
+        }
         preserved(
             &table,
-            &format!("material/{}", material.index().unwrap()),
+            &format!("material/{material_index}"),
             "scene_selection",
             "Material is unused by selected meshes; its original source is retained.",
             &mut outcomes,

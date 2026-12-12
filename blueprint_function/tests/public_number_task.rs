@@ -422,3 +422,35 @@ fn legacy_animator_task_stays_unavailable_even_with_matching_number_signature() 
     let error = reader_library(spec, reader).err().unwrap();
     assert_eq!(error.kind(), NodeErrorKind::InvalidContract);
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn unaccepted_driver_cannot_take_or_acknowledge_the_factory_result_request() {
+    thread_local! {
+        static OTHER: std::cell::RefCell<Option<NativeTask>> = const { std::cell::RefCell::new(None) };
+    }
+    let reader = NativeInvoker::TaskFactory(|_, ctx| {
+        OTHER.with(|slot| {
+            slot.replace(Some(
+                ctx.clone().public_number_read().into_native(&["value"]),
+            ));
+        });
+        Ok(ctx.public_number_read().into_native(&["value"]))
+    });
+    let mut accepted = start_reader(reader, &["ui.public_property.read"]).unwrap();
+    let mut other = OTHER.with(|slot| slot.take().unwrap());
+    assert!(matches!(
+        accepted.poll(1),
+        NativeTaskPoll::Pending { work_units: 1 }
+    ));
+    assert!(!other.take_public_number_read_request());
+    assert!(accepted.take_public_number_read_request());
+    assert_eq!(
+        other.complete_public_number_read(3.25).unwrap_err().kind(),
+        NodeErrorKind::ContextUnavailable
+    );
+    assert!(
+        matches!(accepted.poll(1), NativeTaskPoll::Ready { result: Err(e), .. }
+        if e.kind() == NodeErrorKind::ContextUnavailable)
+    );
+}

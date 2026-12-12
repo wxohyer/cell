@@ -74,8 +74,7 @@ impl GuestLibrary {
         let NativeInvoker::TaskFactory(f) = c.invoker else {
             return Err(NodeError::invalid_contract("not TaskFactory"));
         };
-        crate::task::start(
-            c.spec.clone(),
+        crate::task::TaskContract::check(&c.spec)?.start(
             args,
             TaskLimits {
                 max_observations: 32,

@@ -380,7 +380,7 @@ impl NativeLibrary {
                 NativeInvoker::TaskFactory(_) => {
                     !typed_profile
                         && !buffer_profile
-                        && crate::task::require_task_spec(&callable.spec).is_ok()
+                        && crate::task::TaskContract::check(&callable.spec).is_ok()
                 }
                 NativeInvoker::TypedCompute(_) => {
                     typed_profile
@@ -477,7 +477,7 @@ impl NativeLibrary {
             ));
         }
         let callable = &self.callables[id];
-        crate::task::require_task_spec(&callable.spec)?;
+        let contract = crate::task::TaskContract::check(&callable.spec)?;
         let NativeInvoker::TaskFactory(factory) = callable.invoker else {
             return Err(NodeError::sdk(
                 NodeErrorKind::UnsupportedCall,
@@ -495,13 +495,7 @@ impl NativeLibrary {
                 "Task capability is not currently granted",
             ));
         }
-        crate::task::start(
-            callable.spec.clone(),
-            arguments,
-            limits,
-            cancellation,
-            factory,
-        )
+        contract.start(arguments, limits, cancellation, factory)
     }
 
     pub fn invoke_buffer_task_exact(

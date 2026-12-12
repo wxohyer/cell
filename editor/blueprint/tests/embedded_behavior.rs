@@ -1,10 +1,13 @@
 #[path = "support/current.rs"]
 mod current;
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::behavior::*;
 use blueprint_editor::*;
 use cell_id::{CellId, IdGenerator, IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
-    ProjectCommandError, ProjectDomainAdapter, ProjectDomainAssetReference, ProjectErrorCode,
+    ProjectCommandError, ProjectDomainAdapter, ProjectDomainAssetReference,
+    ProjectDomainPrepareContext, ProjectEditCursor, ProjectErrorCode,
 };
 use cell_semantics::*;
 use current::*;
@@ -622,10 +625,23 @@ fn full_scoped_graph_actions_discover_containment_and_public_record_pruning() {
         .into(),
         1,
     );
-    body = apply_behavior_request(host.owner, 1, Some(&body), &create, &host)
-        .unwrap()
-        .behavior
-        .unwrap();
+    let mut ids = SequenceIdGenerator::new(750_000);
+    let asset = db::AssetId::from_raw(host.owner);
+    let context = ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        ProjectEditCursor {
+            session: ids.generate(),
+            seq: 1,
+        },
+    );
+    body = author_identity::with_confirmed_behavior_ids(asset, 1, &create, &context, || {
+        apply_behavior_request(host.owner, 1, Some(&body), &create, &host)
+    })
+    .unwrap()
+    .behavior
+    .unwrap();
     let mut snapshot = shared_behavior_snapshot(host.owner, 2, Some(&body), &host).unwrap();
     let def = snapshot
         .nodes
@@ -673,7 +689,7 @@ fn full_scoped_graph_actions_discover_containment_and_public_record_pruning() {
 fn current_program_property_replay_matches_complete_diff_for_all_field_edits() {
     let mut ids = SequenceIdGenerator::new(700_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut document = adapter
         .fixture_decode(&adapter.create_document(asset).unwrap())
         .unwrap();
@@ -755,7 +771,7 @@ fn current_program_property_replay_matches_complete_diff_for_all_field_edits() {
 fn strict_writer_rejects_unknown_fields_and_ui_resource_kind_uses_existing_identity() {
     let mut ids = SequenceIdGenerator::new(800_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let bytes = adapter.create_document(asset).unwrap();
     for path in ["root", "definition", "graph", "slot"] {
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

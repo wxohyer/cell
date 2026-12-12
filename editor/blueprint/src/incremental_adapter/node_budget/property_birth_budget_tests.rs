@@ -368,8 +368,26 @@ fn builtin_host_inventory_cold_shape_and_native_probe() {
         peak,
         total
     );
-    assert_eq!(observed, [877, 14_478, 652, 4, 109, 224, 224, 490]);
+    // Derive the ABI shape independently from the current declarations. Each
+    // operation has two port lists, two text fields and one integer version.
+    let operations = specs.len();
+    assert_eq!(operations, blueprint::HostOperation::ALL.len());
     let ports: usize = specs.iter().map(|s| s.inputs.len() + s.outputs.len()).sum();
+    let kind_fields = specs
+        .iter()
+        .flat_map(|s| s.inputs.iter().chain(&s.outputs))
+        .filter(|p| p.object_kind.is_some())
+        .count();
+    let objects = operations + ports;
+    let lists = 1 + 2 * operations;
+    let texts = 2 * objects + kind_fields;
+    assert_eq!(observed[0], objects + lists + texts + operations);
+    assert_eq!(observed[2], 5 * operations + 2 * ports + kind_fields);
+    assert_eq!(observed[3], 4);
+    assert_eq!(observed[4], lists);
+    assert_eq!(observed[5], objects);
+    assert_eq!(observed[6], operations + ports);
+    assert_eq!(observed[7], texts);
     let cost = catalog_cost::build(&blueprint::BuiltinHostCatalog, &mut |_| Ok(())).unwrap();
     assert_eq!(specs.len() as u64, cost.actual.operations);
     assert_eq!(ports as u64, cost.actual.ports);

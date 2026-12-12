@@ -1,3 +1,5 @@
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_definition::{function_library::*, *};
 use std::collections::BTreeMap;
 fn namespace() -> cell_id::CellId {
@@ -319,7 +321,7 @@ fn call(doc: &BlueprintProgramDocument) -> &NodeData {
 fn authored(only: bool) -> (db::AssetId, Vec<u8>, LibraryCatalogEntry) {
     let mut ids = SequenceIdGenerator::new(354_000_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let bytes = adapter.create_document(asset).unwrap();
     let doc = decode_program(&bytes).unwrap();
     let entry = entry(only);
@@ -428,7 +430,7 @@ fn compound_override_command_and_incremental_delta_normalize_atomically_and_reop
             behavior::author_value_semantic(&value),
             1,
         );
-        let adapter = BlueprintProjectAdapter::new();
+        let adapter = format_environment::prepared_adapter();
         let working = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
         let complete = adapter.apply_action(asset, &bytes, 1, &action).unwrap();
         let delta = working
@@ -512,7 +514,7 @@ fn foreign_and_late_bad_compound_edits_leave_property_and_author_bytes_unchanged
     let doc = decode_program(&bytes).unwrap();
     let import = doc.attachment.inline_definition().unwrap().library_imports[0].id;
     let port = derive_port_id(namespace(), "probe", CallablePortRole::Input, "rows").unwrap();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let accepted = edit(
         asset,
         &doc,

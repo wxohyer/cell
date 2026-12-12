@@ -1,4 +1,6 @@
 //! Same formal author operation for palette plans and headless callers.
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::{author_commands::*, function_library::*, *};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectErrorCode};
@@ -101,7 +103,7 @@ fn library_creation_is_one_complete_author_change_with_exact_scope_and_reopen() 
         ),
         7,
     );
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let schema = behavior::behavior_operation_schema();
     assert!(
         schema
@@ -206,7 +208,7 @@ fn library_creation_is_one_complete_author_change_with_exact_scope_and_reopen() 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn field_commands_match_sparse_delta_and_reject_foreign_fields_or_type_coercion() {
     let (asset, doc) = fixture();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let entry = catalog();
     let action = request(
         plan(
@@ -440,7 +442,7 @@ fn number32_author_override_rounds_before_constraints_and_preserves_ports_on_reo
         min: None,
         max: Some(0.2),
     };
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let create = request(
         plan(
             asset,
@@ -538,7 +540,7 @@ fn number32_author_override_rounds_before_constraints_and_preserves_ports_on_reo
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn clone_and_duplicate_commands_keep_library_dependency_and_allocate_fresh_pins() {
     let (asset, original) = fixture();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let created = adapter
         .apply_action(
             asset,

@@ -770,6 +770,11 @@ impl ProjectDomainWorkingState for Working {
             return Ok(false);
         }
         if self.indexed_definition() {
+            // A real pin-shape change needs a Project birth context. Never
+            // replay it as a no-op merely because both diffs were stripped.
+            if prepared.delta.get("property_noop").is_none() {
+                return Ok(false);
+            }
             return Ok(self
                 .prepare_pin_shape(asset, revision, request, None)?
                 .is_some_and(|verified| {

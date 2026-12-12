@@ -34,7 +34,10 @@ async fn submit(
         .execute_document_command(before.baseline, command)
         .await
         .unwrap();
-    assert_eq!(receipt.result.status, ProjectCommandStatus::Applied);
+    assert_eq!(
+        receipt.result.status,
+        ProjectCommandStatus::AcceptedInSession
+    );
     session.flush_document_recovery().await.unwrap();
 }
 
@@ -147,10 +150,18 @@ async fn lifecycle() {
     let graph = current_graph(&session, asset);
     let switch_node = template_node(&graph, NodeTemplate::SwitchOnString);
     assert_eq!(pin_id(switch_node, "case_1"), second);
-    let renamed_pin = switch_node.pin(switch_node.pin_index(second).unwrap()).unwrap();
+    let renamed_pin = switch_node
+        .pin(switch_node.pin_index(second).unwrap())
+        .unwrap();
     assert_eq!(renamed_pin.label.as_ref(), "继续");
     assert_eq!(graph.connections.len(), 2);
-    let bytes = || session.current_open_document(asset).unwrap().working.encode();
+    let bytes = || {
+        session
+            .current_open_document(asset)
+            .unwrap()
+            .working
+            .encode()
+    };
     let renamed = bytes();
     for enabled in [false, true] {
         let toggle = BlueprintEditKind::SetProperty {
@@ -166,7 +177,12 @@ async fn lifecycle() {
         assert_eq!(toggled.connections, graph.connections);
     }
     assert_eq!(bytes(), renamed);
-    submit(&session, asset, output_change(switch, "remove", Some(0), None)).await;
+    submit(
+        &session,
+        asset,
+        output_change(switch, "remove", Some(0), None),
+    )
+    .await;
     let graph = current_graph(&session, asset);
     let switch_node = template_node(&graph, NodeTemplate::SwitchOnString);
     assert!(switch_node.pin_index(first).is_none());
@@ -184,18 +200,23 @@ async fn lifecycle() {
         (ProjectCommand::Undo, &renamed),
         (ProjectCommand::Redo, &deleted),
     ] {
-        baseline = session
+        let receipt = session
             .execute_document_command(baseline, command)
             .await
-            .unwrap()
-            .baseline;
+            .unwrap();
+        assert_eq!(
+            receipt.result.status,
+            ProjectCommandStatus::AcceptedInSession
+        );
+        baseline = receipt.baseline;
         assert_eq!(&bytes(), expected);
         session.flush_document_recovery().await.unwrap();
     }
-    session
+    let saved = session
         .save_document_project(baseline, SystemIdGenerator.generate())
         .await
         .unwrap();
+    assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
     drop(session);
     drop(provider);
     let provider = backend.provider().await;

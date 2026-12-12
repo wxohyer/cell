@@ -149,7 +149,13 @@ pub fn zoom_shortcut(event: &UiEvent) -> Option<ZoomShortcut> {
     else {
         return None;
     };
-    if !(modifiers.command || modifiers.control) || modifiers.alt {
+    if modifiers.alt {
+        return None;
+    }
+    if !(modifiers.command || modifiers.control) {
+        if (modifiers.shift && ch == "1") || ch == "!" {
+            return Some(ZoomShortcut::FitCanvas);
+        }
         return None;
     }
     match ch.as_str() {

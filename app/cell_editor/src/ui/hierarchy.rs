@@ -358,6 +358,12 @@ impl CellEditor {
                     self.apply_ui_control_reference(context, key, target, point, operation);
                 }
                 HierarchyAction::Select { key, .. } => {
+                    let selected_ui_node = (kind == HierarchyKind::Ui)
+                        .then(|| {
+                            key.as_deref()
+                                .and_then(|s| s.parse::<ui_editor::UiNodeId>().ok())
+                        })
+                        .flatten();
                     let outcome = match kind {
                         HierarchyKind::Scene => key
                             .and_then(|s| s.parse().ok())
@@ -374,9 +380,24 @@ impl CellEditor {
                     if let Some(outcome) = outcome {
                         self.apply_project_outcome(outcome);
                     }
+                    if let Some(node) = selected_ui_node {
+                        self.focus_ui_node_if_outside_viewport(node);
+                    }
                 }
                 HierarchyAction::SelectMany { keys, primary, .. } => {
+                    let selected_ui_node = (kind == HierarchyKind::Ui)
+                        .then(|| {
+                            primary
+                                .as_deref()
+                                .filter(|key| keys.iter().any(|k| k == key))
+                                .or_else(|| keys.last().map(String::as_str))
+                                .and_then(|key| key.parse::<ui_editor::UiNodeId>().ok())
+                        })
+                        .flatten();
                     self.select_author_keys(kind, keys, primary);
+                    if let Some(node) = selected_ui_node {
+                        self.focus_ui_node_if_outside_viewport(node);
+                    }
                 }
                 HierarchyAction::LocateCanvas { key, point, .. } => {
                     if self.editor_area_visible()
@@ -530,6 +551,12 @@ impl CellEditor {
                         {
                             self.apply_project_outcome(crate::scene_ui::status(error));
                         }
+                    } else if kind == HierarchyKind::Ui
+                        && let Ok(node) = key.parse::<ui_editor::UiNodeId>()
+                    {
+                        let outcome = self.project_controller.ui_select_node(node);
+                        self.apply_project_outcome(outcome);
+                        self.focus_ui_node_if_outside_viewport(node);
                     }
                 }
                 HierarchyAction::TreeDrop {
@@ -553,6 +580,13 @@ impl CellEditor {
             }
         }
         changed
+    }
+    fn focus_ui_node_if_outside_viewport(&mut self, node: ui_editor::UiNodeId) {
+        if let Some(views) = self.editor_documents.active_ui_views() {
+            views.focus_node_if_outside_viewport(node);
+        } else {
+            self.author_views.focus_node_if_outside_viewport(node);
+        }
     }
     fn ui_tree_drop(
         &mut self,

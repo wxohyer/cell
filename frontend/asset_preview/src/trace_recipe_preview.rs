@@ -9,7 +9,10 @@ use render::pathtrace::{
     tracer::{PresentedView, TraceImage, TraceResolveTarget},
 };
 use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Host 对新光追任务及单批编码授予的准入额度，不代表剩余全局预算。
@@ -54,6 +57,80 @@ pub struct TraceRecipeFrameWork {
     pub waiting_admission: bool,
     pub sampling_pixels: Option<u32>,
 }
+/// The host qualifies a scene before a GPU frame (and its scale factor) is
+/// available. Only Model overrides sampling in that frame, never an authored recipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModelViewport {
+    pub sample: [u32; 2],
+    pub display: (u32, u32),
+}
+
+impl ModelViewport {
+    pub(crate) fn new(
+        bounds: math::Vec2,
+        dpr: f32,
+        limit: u32,
+        scale: f32,
+        moving: bool,
+    ) -> Option<Self> {
+        let (w, h) = (
+            f64::from(bounds.x) * f64::from(dpr),
+            f64::from(bounds.y) * f64::from(dpr),
+        );
+        if !w.is_finite()
+            || !h.is_finite()
+            || w <= 0.
+            || h <= 0.
+            || limit == 0
+            || !(0. < scale && scale <= 1.)
+        {
+            return None;
+        }
+        // Accumulation and denoising use at least 60 bytes per pixel. Leave
+        // headroom for the previous view, the scene and the displayed texture.
+        const MAX_PIXELS: f64 = 3840. * 2160.;
+        let fit = (f64::from(limit.min(8192)) / w.max(h))
+            .min((MAX_PIXELS / (w * h)).sqrt())
+            .min(1.);
+        let physical = |v: f64| {
+            let px = if fit < 1. {
+                (v * fit).floor()
+            } else {
+                v.ceil()
+            };
+            px.max(1.) as u32
+        };
+        let display = (physical(w), physical(h));
+        let (x, y) = (f64::from(display.0), f64::from(display.1));
+        let mut factor = f64::from(scale);
+        if moving {
+            // Aim for one interactive quantum per moving view. Never increase
+            // the user's chosen sampling scale, even on small viewports.
+            let pixels = render::core::gpu_work::GpuWorkPriority::Interactive.pixel_quantum();
+            factor = (factor * 0.5).min((f64::from(pixels) / (x * y)).sqrt());
+        }
+        let dim = |v: f64| {
+            if moving {
+                (v * factor).floor().max(1.) as u32
+            } else {
+                (v * factor).round().max(1.) as u32
+            }
+        };
+        Some(Self {
+            sample: [dim(x), dim(y)],
+            display,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct ModelResolve {
+    spp: u32,
+    exposure: f32,
+    profile: cell_3d::render_recipe::RecipeDisplayProfile,
+    denoise: render::pathtrace::GpuDenoiseMode,
+}
+
 /// 活动或退役光追 job，保持输入、发布来源及尚待消费批次回执。
 struct Active {
     job: RenderJob,
@@ -63,6 +140,8 @@ struct Active {
     awaiting_batch_receipt: bool,
     /// 从首块采样到整图首次显示，合并期间的相机输入。
     model_sweep_in_progress: bool,
+    sampling_size: [u32; 2],
+    last_model_resolve: Option<(ModelResolve, Arc<AtomicBool>)>,
     _pipeline_ready: TracePipelinePreparation,
 }
 
@@ -72,6 +151,7 @@ impl Active {
         camera: render::pathtrace::input::TraceCamera,
         settings: render::pathtrace::tracer::TraceSettings,
         data: &Arc<TraceRecipePreviewData>,
+        size: [u32; 2],
     ) {
         let tag = self
             .publication
@@ -80,13 +160,11 @@ impl Active {
             .checked_add(1)
             .expect("Trace job view tag exhausted");
         self.model_sweep_in_progress = false;
+        self.sampling_size = size;
+        self.last_model_resolve = None;
         self.publication.working = (tag, data.clone());
         self.job.tracer.set_host_view_tag(tag);
-        self.job.set_view(
-            camera,
-            settings,
-            (data.output().size[0], data.output().size[1]),
-        );
+        self.job.set_view(camera, settings, (size[0], size[1]));
     }
 
     fn current_presentation(&self) -> Option<PresentedView> {
@@ -292,6 +370,7 @@ fn retirement_drained(domain_valid: bool, pending: bool, publication_pending: bo
 pub struct TraceRecipePreview {
     interest: TraceRecipeInterest,
     model_camera: Option<render::pathtrace::input::TraceCamera>,
+    model_viewport: Option<ModelViewport>,
     model_exposure: Option<f32>,
     model_display_profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
     model_denoise: render::pathtrace::GpuDenoiseMode,
@@ -332,13 +411,44 @@ impl TraceRecipePreview {
         settings
     }
 
-    /// Configure the transient Model camera against the authorized producer input.
-    /// Before a job exists, the same camera will be used to create it.
-    pub(crate) fn set_model_camera(&mut self, camera: render::pathtrace::input::TraceCamera) {
-        let Some(data) = self.interest.data().cloned() else {
+    pub(crate) fn model_sample_size(&self) -> Option<[u32; 2]> {
+        self.model_viewport.map(|v| v.sample)
+    }
+
+    pub(crate) fn set_model_viewport(&mut self, viewport: ModelViewport) {
+        self.model_viewport = Some(viewport);
+        let (Some(camera), Some(data)) = (self.model_camera, self.interest.data()) else {
             return;
         };
-        self.model_camera = Some(camera);
+        let settings = self.effective_settings(data);
+        if let Some(active) = &mut self.active
+            && !active.job.cancelled
+            && active.sampling_size != viewport.sample
+        {
+            // Interrupt an unfinished large sweep as soon as navigation starts.
+            // set_view drains in-flight work before resizing. Keep the external
+            // resolved image until the new tag has a complete sweep.
+            active.job.tracer.discard_pending_publication();
+            active.retarget_sampling(camera, settings, data, viewport.sample);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+
+    /// Configure the transient Model camera against the authorized producer input.
+    /// Before a job exists, the same camera will be used to create it.
+    pub(crate) fn set_model_camera(
+        &mut self,
+        camera: render::pathtrace::input::TraceCamera,
+    ) -> bool {
+        let Some(data) = self.interest.data().cloned() else {
+            return false;
+        };
+        let moved = self
+            .model_camera
+            .replace(camera)
+            .is_some_and(|old| old != camera);
         let settings = self.effective_settings(&data);
         if let Some(active) = &mut self.active
             && !active.job.cancelled
@@ -349,8 +459,9 @@ impl TraceRecipePreview {
             // Keep the completed front. An already encoded sweep for an obsolete
             // camera must not replace that front while the GPU receipts drain.
             active.job.tracer.discard_pending_publication();
-            active.retarget_sampling(camera, settings, &data);
+            active.retarget_sampling(camera, settings, &data, active.sampling_size);
         }
+        moved
     }
 
     pub(crate) fn set_model_exposure(&mut self, exposure: f32) {
@@ -385,7 +496,7 @@ impl TraceRecipePreview {
             && active.job.settings != settings
         {
             active.job.tracer.discard_pending_publication();
-            active.retarget_sampling(camera, settings, &data);
+            active.retarget_sampling(camera, settings, &data, active.sampling_size);
             if let Some(wake) = &self.wake {
                 wake();
             }
@@ -407,6 +518,7 @@ impl TraceRecipePreview {
         }
         self.pipelines.unwant_current();
         self.model_camera = None;
+        self.model_viewport = None;
         self.error = None;
         self.cancelled = false;
         self.waiting_admission = false;
@@ -430,7 +542,12 @@ impl TraceRecipePreview {
                         && active.data.same_phase(&data)
                     {
                         if change == TraceRecipeChange::SamplingView {
-                            active.retarget_sampling(data.camera(), settings, &data);
+                            active.retarget_sampling(
+                                data.camera(),
+                                settings,
+                                &data,
+                                data.output().size,
+                            );
                         }
                         active.job.target_spp = data.output().samples_per_pixel;
                         active.job.tile_pixels = data.output().batch_pixels;
@@ -524,6 +641,7 @@ impl TraceRecipePreview {
     pub fn invalidate(&mut self, reason: impl Into<String>) {
         let _ = self.interest.set_data(None);
         self.model_camera = None;
+        self.model_viewport = None;
         self.error = Some(reason.into());
         self.pending_clear = true;
         self.retire_active();
@@ -929,14 +1047,18 @@ impl TraceRecipePreview {
                 work.waiting_admission = self.waiting_admission;
                 return Ok(work);
             }
+            let sampling_size = self.model_sample_size().unwrap_or(data.output().size);
             let mut job = RenderJob::new(
                 frame.context.device_resources().clone(),
                 data.prepared().clone(),
                 self.model_camera.unwrap_or_else(|| data.camera()),
-                data.output().size[0],
-                data.output().size[1],
+                sampling_size[0],
+                sampling_size[1],
                 data.output().samples_per_pixel,
             )?;
+            // Model is presented entirely on the GPU. Do not request a full
+            // resolution CPU export on completion or cancellation.
+            job.set_viewport_presentation(self.model_camera.is_some());
             job.settings = self.effective_settings(&data);
             job.tile_pixels = data.output().batch_pixels;
             job.set_waker(self.wake.clone());
@@ -955,6 +1077,8 @@ impl TraceRecipePreview {
                 publication: PublicationOwners::new(self.interest.generation(), data.clone()),
                 awaiting_batch_receipt: false,
                 model_sweep_in_progress: false,
+                sampling_size,
+                last_model_resolve: None,
                 _pipeline_ready: pipeline_ready.owner,
                 data,
             });
@@ -1036,10 +1160,37 @@ impl TraceRecipePreview {
             return Err("Trace 显示缩放必须为正".into());
         }
         let factor = (max / w.max(h)).min(1.);
-        let dimensions = (
-            (w * factor).ceil().max(1.) as u32,
-            (h * factor).ceil().max(1.) as u32,
+        let dimensions = self.model_viewport.map_or_else(
+            || {
+                (
+                    (w * factor).ceil().max(1.) as u32,
+                    (h * factor).ceil().max(1.) as u32,
+                )
+            },
+            |viewport| viewport.display,
         );
+        // Multiple tiles per physical frame must not trigger a full-resolution
+        // denoise per tile. Display changes still resolve without new samples.
+        let resolve = ModelResolve {
+            spp: active.job.completed_spp(),
+            exposure,
+            profile: display_profile,
+            denoise: self.model_denoise,
+        };
+        if self.model_camera.is_some()
+            && active
+                .last_model_resolve
+                .as_ref()
+                .is_some_and(|(previous, done)| {
+                    *previous == resolve && done.load(Ordering::Acquire)
+                })
+            && frame
+                .images
+                .get(image)
+                .is_some_and(|t| t.size() == dimensions)
+        {
+            return Ok(work);
+        }
         let target = match frame.images.get(image) {
             Some(target) if target.size() == dimensions => target.clone(),
             _ => frame
@@ -1066,6 +1217,15 @@ impl TraceRecipePreview {
             display_profile,
             self.model_denoise,
         )?;
+        if self.model_camera.is_some() {
+            // An encoder may be abandoned before submission. Only a confirmed
+            // resolve is safe to reuse, including display-only updates.
+            let done = Arc::new(AtomicBool::new(false));
+            active.last_model_resolve = Some((resolve, done.clone()));
+            frame
+                .encoder
+                .on_submitted_work_done(move || done.store(true, Ordering::Release));
+        }
         work.resolved = true;
         active.model_sweep_in_progress = false;
         if let Some(camera) = next_camera {

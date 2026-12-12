@@ -175,9 +175,9 @@ impl Default for ModelControlState {
             stage_parameters: Default::default(),
             stage_color: DEFAULT_STAGE_COLOR,
             material_slot: 0,
-            // Samples=64, Scale=65%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
+            // Samples=64, Scale=100%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
             // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0
-            trace_choices: [1, 2, 2, 0, 1, 0, 0, 0, 2, 1, 2],
+            trace_choices: [1, 3, 2, 0, 1, 0, 0, 0, 2, 1, 2],
             trace_bounces: 6,
             trace_filter_glossy: 0.5,
         }

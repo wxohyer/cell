@@ -193,7 +193,12 @@ fn global_preference_automatically_enables_readonly_model_and_pending_blocks_req
     assert_eq!(port.requests.len(), 1);
     assert!(!port.external.is_empty());
     let p = &port.requests[0].0;
-    assert!(p.output.size.iter().all(|v| *v > 0 && *v <= 666));
+    assert_eq!(doc.controls.trace_scale(), 1.);
+    let viewport = doc.trace.view_size.unwrap();
+    assert_eq!(
+        p.output.size,
+        [viewport.x.round() as u32, viewport.y.round() as u32]
+    );
     assert!(matches!(p.lighting, RecipeLighting::Lights { .. }));
     p.validate().unwrap();
     port.setting = Ok(None);
@@ -289,11 +294,21 @@ fn qualified_camera_and_exposure_do_not_request_another_host_input() {
     port.trace_data = Some(data.clone());
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.qualified);
+    assert!(doc.trace.last_motion.is_none());
     let request_count = port.requests.len();
     for dx in [0.5, 1., -0.2] {
         let action = ImageViewportAction::PrimaryDrag(Vec2::new(dx, 0.)).to_ui(doc.viewport);
         assert!(doc.action(&mut ui, &mut port, asset, &action));
     }
+    let last = doc
+        .trace
+        .last_motion
+        .expect("camera drag starts interactive sampling");
+    assert!(
+        doc.trace
+            .moving_at(last + SETTLE_DELAY - Duration::from_millis(1))
+    );
+    assert!(!doc.trace.moving_at(last + SETTLE_DELAY));
     assert!(doc.handle_control_action(
         &mut ui,
         ModelControlAction::Exposure(1.5),
@@ -301,6 +316,7 @@ fn qualified_camera_and_exposure_do_not_request_another_host_input() {
         asset
     ));
     assert_eq!(doc.exposure, 1.5);
+    assert!(doc.trace.last_motion.is_none());
     assert!(doc.handle_control_action(
         &mut ui,
         ModelControlAction::TraceChoice(TraceField::Display, 1),
@@ -1030,7 +1046,7 @@ fn trace_parameters_change_the_submitted_recipe() {
 }
 
 #[test]
-fn trace_scale_applies_to_both_viewport_axes_with_a_bounded_base_size() {
+fn host_qualification_size_remains_bounded_at_every_scale() {
     use crate::model_controls::ModelControlAction;
     let (_, mut doc, _, _) = fixture();
     for (index, expected) in [[256, 128], [512, 256], [666, 333], [1024, 512]]
@@ -1172,4 +1188,51 @@ fn sky_keeps_the_last_complete_map_until_the_latest_parameters_are_ready() {
     );
     assert!(!doc.sky_pending());
     assert!(ModelEnvironment::sky(doc.controls.sky, &|| true).is_err());
+}
+
+#[test]
+fn model_sampling_tracks_physical_pixels_and_restores_the_selected_scale() {
+    let bounds = Vec2::new(960., 600.);
+    for (scale, expected) in [
+        (1., [1920, 1200]),
+        (0.65, [1248, 780]),
+        (0.5, [960, 600]),
+        (0.25, [480, 300]),
+    ] {
+        let viewport = |moving| ModelViewport::new(bounds, 2., 8192, scale, moving).unwrap();
+        let still = viewport(false);
+        assert_eq!(still.display, (1920, 1200));
+        assert_eq!(still.sample, expected);
+        let drag = viewport(true);
+        assert_eq!(drag.display, still.display);
+        assert!(drag.sample[0] * drag.sample[1] <= 262144);
+        assert!(drag.sample[0] <= expected[0] / 2 && drag.sample[1] <= expected[1] / 2);
+        assert_eq!(viewport(false), still);
+    }
+    assert_eq!(
+        ModelViewport::new(bounds, 1.25, 8192, 1., false)
+            .unwrap()
+            .sample,
+        [1200, 750]
+    );
+    assert_eq!(
+        ModelViewport::new(Vec2::new(1280., 720.), 2., 8192, 1., false)
+            .unwrap()
+            .sample,
+        [2560, 1440]
+    );
+    assert_eq!(
+        ModelViewport::new(Vec2::new(3840., 2160.), 2., 8192, 1., false)
+            .unwrap()
+            .sample,
+        [3840, 2160]
+    );
+    assert_eq!(
+        ModelViewport::new(bounds, 2., 1024, 1., false)
+            .unwrap()
+            .sample,
+        [1024, 640]
+    );
+    assert!(ModelViewport::new(Vec2::ZERO, 2., 8192, 1., false).is_none());
+    assert!(ModelViewport::new(bounds, f32::NAN, 8192, 1., false).is_none());
 }

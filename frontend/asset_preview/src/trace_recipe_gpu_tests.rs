@@ -715,3 +715,72 @@ fn model_drag_keeps_complete_pixels_until_the_next_sweep() {
     assert_eq!(preview.status().presented.unwrap().camera, camera);
     assert!(output_pixels(&context, &images) != old);
 }
+
+#[test]
+#[ignore = "requires a real Metal device"]
+fn model_interactive_resize_preserves_complete_front_and_restarts_at_physical_size() {
+    let context = metal_context();
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut images = ui.external_images_mut();
+    let data =
+        Arc::new(TraceRecipePreviewData::new_from_host(tests::fixture(), Arc::new(())).unwrap());
+    let mut preview = TraceRecipePreview::default();
+    preview.set_data(Some(data.clone())).unwrap();
+    let mut camera = data.camera();
+    preview.set_model_camera(camera);
+    preview.set_model_exposure(0.);
+    preview.set_model_denoise(render::pathtrace::GpuDenoiseMode::Standard);
+    let viewport = |moving| ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., moving).unwrap();
+    let allowance = TraceRecipeAllowance {
+        start_job: true,
+        encode_batch: true,
+    };
+    let mut admitted = 0;
+    preview.set_model_viewport(viewport(false));
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    assert_eq!(preview.status().presented.unwrap().size, (64, 64));
+    let original = output_pixels(&context, &images);
+
+    for step in 0..2 {
+        camera.position[0] += 0.2;
+        assert!(preview.set_model_camera(camera));
+        preview.set_model_viewport(viewport(true));
+        pump_complete(&context, &mut images, &mut preview, &mut admitted);
+        let moving = preview.status().presented.unwrap();
+        assert_eq!(moving.size, (32, 32));
+        assert_eq!(moving.camera, camera);
+        let front = output_pixels(&context, &images);
+        assert_ne!(front, original);
+        assert!(front.chunks_exact(4).any(|p| p[..3] != [0; 3]));
+        preview.set_model_viewport(viewport(false));
+        poll(&context);
+        retire(&mut preview, &mut admitted);
+        // Interrupt the first return to full size with an in-flight tile.
+        let work = frame(&context, &mut images, &mut preview, true, allowance);
+        assert_eq!(work.sampling_pixels, Some(512));
+        assert!(!work.resolved);
+        if step == 1 {
+            assert_eq!(output_pixels(&context, &images), front);
+        }
+    }
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    let restored = preview.status().presented.unwrap();
+    assert_eq!(restored.size, (64, 64));
+    assert_eq!(restored.camera, camera);
+    assert_eq!(admitted, 0);
+    assert!(Arc::ptr_eq(
+        preview.active.as_ref().unwrap().data.prepared(),
+        data.prepared()
+    ));
+    poll(&context);
+    assert!(!frame(&context, &mut images, &mut preview, true, allowance).resolved);
+    preview.set_model_exposure(1.);
+    assert!(frame(&context, &mut images, &mut preview, false, allowance).resolved);
+    assert!(frame(&context, &mut images, &mut preview, true, allowance).resolved);
+    poll(&context);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}

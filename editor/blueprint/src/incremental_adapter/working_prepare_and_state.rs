@@ -591,6 +591,11 @@ impl Working {
 }
 
 impl ProjectDomainWorkingState for Working {
+    fn recover_reanchored_identities(&self) -> bool {
+        // Program JSON contains live members only. The typed root also owns
+        // retired identities, ordered slots and accepted insertion proofs.
+        self.schema == PROGRAM_SCHEMA && self.indexed_definition()
+    }
     fn requires_transition_budget(&self) -> bool {
         matches!(self.base.document, Document::Program(_))
     }

@@ -41,6 +41,7 @@ impl UiAuthorViews {
         s.canvas.zoom = new_zoom;
         s.canvas.pan = local - document_point * new_zoom;
         s.canvas.pan_inertia.cancel();
+        s.canvas.pan_bounce_velocity = Vec2::ZERO;
         s.epoch = s.epoch.wrapping_add(1);
         true
     }
@@ -55,30 +56,104 @@ impl UiAuthorViews {
             return false;
         }
         let mut state = self.state.borrow_mut();
-        state.canvas.pan += delta;
-        state.canvas.pan_inertia.push(delta, 1. / 60.);
+        let old_pan = state.canvas.pan;
+        let next_pan = apply_rubber_band_pan_delta(
+            old_pan,
+            delta,
+            state.canvas.bounds,
+            state.canvas.viewport,
+            state.canvas.zoom,
+            state.mode,
+        );
+        let applied = next_pan - old_pan;
+        state.canvas.pan = next_pan;
+        state.canvas.pan_bounce_velocity = Vec2::ZERO;
+        state.canvas.pan_inertia.push(applied, 1. / 60.);
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
 
-    /// 推进设计画布松手后的惯性运动，返回是否仍需下一帧。
+    /// 推进设计画布松手后的惯性运动与越界弹簧回弹，返回是否仍需下一帧。
     pub fn tick_pan_inertia(&self, delta_seconds: f32) -> bool {
         let mut s = self.state.borrow_mut();
         if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
             s.canvas.pan_inertia.cancel();
+            s.canvas.pan_bounce_velocity = Vec2::ZERO;
+            s.canvas.pan_dragging = false;
             return false;
         }
-        let delta = s.canvas.pan_inertia.advance(delta_seconds);
-        if delta == Vec2::ZERO {
-            return s.canvas.pan_inertia.is_active();
+        let mut changed = false;
+        let bounds = s.canvas.bounds;
+        let viewport = s.canvas.viewport;
+        let zoom = s.canvas.zoom;
+        let mode = s.mode;
+        let inertia_delta = s.canvas.pan_inertia.advance(delta_seconds);
+        if inertia_delta != Vec2::ZERO {
+            let old_pan = s.canvas.pan;
+            let next_pan =
+                apply_rubber_band_pan_delta(old_pan, inertia_delta, bounds, viewport, zoom, mode);
+            let applied = next_pan - old_pan;
+            s.canvas.pan = next_pan;
+            if applied != Vec2::ZERO {
+                changed = true;
+            }
+            let overscroll = canvas_pan_overscroll(s.canvas.pan, bounds, viewport, zoom, mode);
+            let pushing_out = (overscroll.x * inertia_delta.x > 0.0)
+                || (overscroll.y * inertia_delta.y > 0.0);
+            if overscroll != Vec2::ZERO && pushing_out {
+                // 惯性冲入越界区时快速制动并平滑转入临界阻尼弹簧回弹。
+                let _ = s.canvas.pan_inertia.advance(delta_seconds * 6.0);
+                if overscroll.length() >= 28.0 || applied.length() < 0.35 {
+                    s.canvas.pan_inertia.cancel();
+                    let dt = delta_seconds.max(1.0 / 240.0);
+                    let v = applied / dt;
+                    s.canvas.pan_bounce_velocity = Vec2::new(
+                        if overscroll.x != 0.0 {
+                            v.x.clamp(-600.0, 600.0)
+                        } else {
+                            0.0
+                        },
+                        if overscroll.y != 0.0 {
+                            v.y.clamp(-600.0, 600.0)
+                        } else {
+                            0.0
+                        },
+                    );
+                }
+            }
         }
-        s.canvas.pan += delta;
-        s.epoch = s.epoch.wrapping_add(1);
-        true
+        if !s.canvas.pan_dragging && !s.canvas.pan_inertia.is_active() {
+            let mut pan = s.canvas.pan;
+            let mut vel = s.canvas.pan_bounce_velocity;
+            if step_pan_bounce_back(&mut pan, &mut vel, bounds, viewport, zoom, mode, delta_seconds)
+            {
+                s.canvas.pan = pan;
+                s.canvas.pan_bounce_velocity = vel;
+                changed = true;
+            }
+        }
+        if changed {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        let overscrolled = !s.canvas.pan_dragging
+            && canvas_pan_overscroll(s.canvas.pan, bounds, viewport, zoom, mode) != Vec2::ZERO;
+        s.canvas.pan_inertia.is_active() || overscrolled
     }
 
     pub fn pan_inertia_active(&self) -> bool {
-        self.state.borrow().canvas.pan_inertia.is_active()
+        let s = self.state.borrow();
+        if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
+            return false;
+        }
+        s.canvas.pan_inertia.is_active()
+            || (!s.canvas.pan_dragging
+                && canvas_pan_overscroll(
+                    s.canvas.pan,
+                    s.canvas.bounds,
+                    s.canvas.viewport,
+                    s.canvas.zoom,
+                    s.mode,
+                ) != Vec2::ZERO)
     }
 
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
@@ -423,6 +498,8 @@ impl UiAuthorViews {
         s.preview_awaits_viewport = false;
         s.inspector_number_preview = None;
         s.canvas.pan_inertia.cancel();
+        s.canvas.pan_bounce_velocity = Vec2::ZERO;
+        s.canvas.pan_dragging = false;
         s.preview_input.reset_for_document();
         s.error = None;
         if let Some(doc) = &document {

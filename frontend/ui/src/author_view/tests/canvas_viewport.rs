@@ -1100,3 +1100,128 @@ fn manual_zoom_cancels_author_drag_candidate_without_submitting_it() {
     }
 }
 
+#[test]
+fn canvas_pan_overscroll_applies_rubber_band_and_bounces_back_smoothly() {
+    let (views, mut scene, _) = canvas_fixture();
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+
+    let (min_pan, max_pan) = {
+        let s = views.state.borrow();
+        canvas_pan_bounds(s.canvas.bounds, s.canvas.viewport, s.canvas.zoom, s.mode)
+            .expect("valid pan bounds")
+    };
+
+    // 先点击画布获取焦点，再模拟空格 + 拖动画布向右下角大幅拉出边界，触发橡皮筋阻尼。
+    scene.update(size, pointer(Vec2::new(100., 100.), true, false));
+    scene.update(size, pointer(Vec2::new(100., 100.), false, true));
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        eui::UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: true,
+            repeat: false,
+            modifiers: eui::UiModifiers::default(),
+        },
+    );
+    scene.update(size, pointer(Vec2::new(100., 100.), true, false));
+    scene.update(size, pointer(Vec2::new(1200., 1000.), false, false));
+
+    let dragged_pan = views.state.borrow().canvas.pan;
+    assert!(
+        dragged_pan.x > max_pan.x && dragged_pan.y > max_pan.y,
+        "rubber-band should allow elastic overscroll past max_pan: {dragged_pan:?} vs {max_pan:?}"
+    );
+    assert!(
+        dragged_pan.x <= max_pan.x + 180.001 && dragged_pan.y <= max_pan.y + 180.001,
+        "rubber-band must cap overscroll distance: {dragged_pan:?}"
+    );
+    // 拖拽按住期间不应自动回弹与用户手势对抗。
+    assert!(!views.pan_inertia_active());
+
+    // 松手后触发临界阻尼弹簧回弹。
+    scene.update(size, pointer(Vec2::new(1200., 1000.), false, true));
+    assert!(views.pan_inertia_active());
+
+    let mut prev_x = dragged_pan.x;
+    let mut settled = false;
+    for _ in 0..120 {
+        let active = views.tick_pan_inertia(1. / 60.);
+        let cur = views.state.borrow().canvas.pan;
+        assert!(
+            cur.x <= prev_x + 0.001,
+            "critically damped bounce-back should return monotonically without oscillating outward"
+        );
+        prev_x = cur.x;
+        if !active {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "bounce-back must settle within 2 seconds");
+    let final_pan = views.state.borrow().canvas.pan;
+    assert!((final_pan.x - max_pan.x).abs() < 0.01);
+    assert!((final_pan.y - max_pan.y).abs() < 0.01);
+    assert!(!views.pan_inertia_active());
+
+    // 反向通过触控板/滚轮大幅甩出左边界后，惯性制动并回弹到 min_pan。
+    assert!(views.pan_canvas_by(Vec2::new(-3000., -3000.)));
+    assert!(views.pan_inertia_active());
+    let mut settled_neg = false;
+    for _ in 0..180 {
+        if !views.tick_pan_inertia(1. / 60.) {
+            settled_neg = true;
+            break;
+        }
+    }
+    assert!(settled_neg, "wheel overscroll inertia + bounce-back must settle");
+    let settled_pan = views.state.borrow().canvas.pan;
+    assert!((settled_pan.x - min_pan.x).abs() < 0.01);
+    assert!((settled_pan.y - min_pan.y).abs() < 0.01);
+    assert!(!views.pan_inertia_active());
+}
+
+#[test]
+fn canvas_ruler_corner_double_click_and_shift_1_fit_canvas() {
+    let (views, mut scene, _) = canvas_fixture();
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+
+    // 先改变缩放与平移位置，再双击左上角标尺交汇处。
+    assert!(views.set_zoom_factor(2.5));
+    assert!(views.pan_canvas_by(Vec2::new(-220., -180.)));
+    let corner = Vec2::new(12., 12.);
+    scene.update(size, pointer(corner, true, false));
+    scene.update(size, pointer(corner, false, true));
+    scene.update(size, pointer(corner, true, false));
+    scene.update(size, pointer(corner, false, true));
+
+    let expected_zoom = ((576.0_f32 - 48.) / 800.).min((376.0_f32 - 48.) / 600.);
+    assert!((views.zoom_factor() - expected_zoom).abs() < 0.001);
+    assert!(!views.pan_inertia_active());
+    assert!(views.drain_actions().is_empty());
+
+    // 再次偏离视口后，按 Shift+1 一键适配并居中。
+    scene.update(size, pointer(Vec2::new(100., 100.), true, false));
+    scene.update(size, pointer(Vec2::new(100., 100.), false, true));
+    views.drain_actions();
+    assert!(views.set_zoom_factor(3.0));
+    assert!(views.pan_canvas_by(Vec2::new(200., 160.)));
+    scene.update_with_event(
+        size,
+        UiInput::default(),
+        eui::UiEventKind::KeyState {
+            key: input::UiInputKey::Character("1".into()),
+            pressed: true,
+            repeat: false,
+            modifiers: eui::UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        },
+    );
+    assert!((views.zoom_factor() - expected_zoom).abs() < 0.001);
+    assert!(views.drain_actions().is_empty());
+}
+

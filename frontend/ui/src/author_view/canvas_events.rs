@@ -78,8 +78,9 @@ impl AuthorView {
             self.space_pan_held = false;
             self.interaction.clear();
             self.alt_measure_held = false;
-            self.interaction.clear();
             self.last_primary_click = None;
+            self.last_ruler_corner_click = None;
+            s.canvas.pan_dragging = false;
             s.canvas.origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
                 s.preview_input.focused = f.kind == UiFocusEventKind::In;
@@ -368,9 +369,10 @@ impl AuthorView {
         if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
             self.interaction.clear();
             self.space_pan_held = false;
-            self.interaction.clear();
             self.alt_measure_held = false;
             self.last_primary_click = None;
+            self.last_ruler_corner_click = None;
+            s.canvas.pan_dragging = false;
             if self.interaction.take_drag().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
                 s.set_inspector_draft(&[]);
             }
@@ -567,8 +569,19 @@ impl AuthorView {
                 Kind::Canvas => {
                     // 编辑画布采用直接操纵：视图跟随手势运动，
                     // 而归一化滚轮增量描述的是滚动方向。
-                    s.canvas.pan -= wheel.delta;
-                    s.canvas.pan_inertia.push(-wheel.delta, 1. / 60.);
+                    let old_pan = s.canvas.pan;
+                    let next_pan = apply_rubber_band_pan_delta(
+                        old_pan,
+                        -wheel.delta,
+                        s.canvas.bounds,
+                        s.canvas.viewport,
+                        s.canvas.zoom,
+                        s.mode,
+                    );
+                    let applied = next_pan - old_pan;
+                    s.canvas.pan = next_pan;
+                    s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                    s.canvas.pan_inertia.push(applied, 1. / 60.);
                     self.interaction.clear();
                     if self.interaction.take_drag().is_some() {
                         s.set_inspector_draft(&[]);
@@ -669,19 +682,24 @@ impl AuthorView {
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
-                ctx.set_cursor_icon(if next_align.is_some() || next_zoom.is_some() {
-                    eui::CursorIcon::Pointer
-                } else {
-                    next_handle.map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon)
-                });
+                let ruler_corner_hovered =
+                    point.is_some_and(|pos| canvas_ruler_corner_contains(self.bounds, pos));
+                ctx.set_cursor_icon(
+                    if next_align.is_some() || next_zoom.is_some() || ruler_corner_hovered {
+                        eui::CursorIcon::Pointer
+                    } else {
+                        next_handle.map_or(eui::CursorIcon::Default, ResizeHandle::cursor_icon)
+                    },
+                );
             }
         }
         if pointer.phase == editor_input::PointerPhase::Cancel {
             self.interaction.clear();
             self.space_pan_held = false;
-            self.interaction.clear();
             self.alt_measure_held = false;
             self.last_primary_click = None;
+            self.last_ruler_corner_click = None;
+            s.canvas.pan_dragging = false;
             if self.interaction.take_drag().is_some() {
                 s.set_inspector_draft(&[]);
             }
@@ -698,6 +716,24 @@ impl AuthorView {
                 && s.mode == UiAuthorMode::Design
                 && !canvas_content_contains(self.bounds, pointer.position)
             {
+                if pointer.button == eui::PointerButton::Primary
+                    && canvas_ruler_corner_contains(self.bounds, pointer.position)
+                {
+                    let now = std::time::Instant::now();
+                    let is_double = self.last_ruler_corner_click.is_some_and(|prev| {
+                        now.saturating_duration_since(prev)
+                            <= std::time::Duration::from_millis(400)
+                    });
+                    if is_double {
+                        self.last_ruler_corner_click = None;
+                        self.interaction.clear();
+                        let _ = fit_canvas_state(&mut s);
+                    } else {
+                        self.last_ruler_corner_click = Some(now);
+                    }
+                } else {
+                    self.last_ruler_corner_click = None;
+                }
                 ctx.stop_propagation();
                 return;
             }
@@ -779,7 +815,9 @@ impl AuthorView {
                             self.interaction.clear();
                             self.last_primary_click = None;
                             self.interaction = CanvasInteraction::PanDrag(pointer.position);
+                            s.canvas.pan_dragging = true;
                             s.canvas.pan_inertia.cancel();
+                            s.canvas.pan_bounce_velocity = Vec2::ZERO;
                             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                             ctx.capture_pointer();
                             ctx.stop_propagation();
@@ -974,8 +1012,16 @@ impl AuthorView {
             if let Some(last) = self.interaction.pan_drag_mut() {
                 let delta = pointer.position - *last;
                 *last = pointer.position;
-                s.canvas.pan += delta;
+                s.canvas.pan = apply_rubber_band_pan_delta(
+                    s.canvas.pan,
+                    delta,
+                    s.canvas.bounds,
+                    s.canvas.viewport,
+                    s.canvas.zoom,
+                    s.mode,
+                );
                 s.canvas.pan_inertia.cancel();
+                s.canvas.pan_bounce_velocity = Vec2::ZERO;
                 ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                 return;
             }
@@ -1107,7 +1153,9 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::End {
             self.guides.clear();
-            if if self.interaction.pan_drag().is_some() { self.interaction.clear(); Some(()) } else { None }.is_some() {
+            if self.interaction.pan_drag().is_some() {
+                self.interaction.clear();
+                s.canvas.pan_dragging = false;
                 ctx.set_cursor_icon(if self.space_pan_held {
                     eui::CursorIcon::Grabbing
                 } else {

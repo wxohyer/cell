@@ -439,36 +439,12 @@ pub(crate) fn canonical_upper(
     // JSON syntax, not native allocations, bounds a canonical byte stream.
     // Existing field names are already included in decoded string bytes.
     let key = |name: &str| -> Result<u64, ProjectCommandError> { compact_count(name) };
-    let empty_fields = |names: &[&str]| -> Result<u64, ProjectCommandError> {
-        names
-            .iter()
-            .try_fold(0u64, |total, name| sum(&[total, key(name)?, 4])) // colon, []/{}, comma
-    };
-    let definition_defaults =
-        empty_fields(&["variables", "events", "interfaces", "handlers", "bindings"])?;
-    let presentation_defaults = sum(&[
-        key("presentation")?,
-        4,
-        empty_fields(&["nodes", "comments", "groups", "group_pins", "routes"])?,
-        2,
-    ])?;
-    let slot_defaults = empty_fields(&["initial_values"])?;
-    let interface_defaults = sum(&[
-        key("purity")?,
-        compact_count(&blueprint_definition::FunctionPurity::default())?,
-        2,
-        key("visibility")?,
-        compact_count(&blueprint_definition::InterfaceVisibility::default())?,
-        2,
-    ])?;
-    let package_default = sum(&[key("package_source")?, 6])?; // colon, null, comma
-    let default_bytes = sum(&[
-        definition_defaults,
-        presentation_defaults,
-        slot_defaults,
-        interface_defaults,
-        package_default,
-    ])?;
+    // Required maps and lists are already in the source. A metadata object
+    // can still emit explicit nulls for absent Option fields. InterfaceDeclaration
+    // has the most (graph, variable, event), and pinned_revision bounds key length.
+    // Charge the same ceiling for each container, including struct sequences.
+    let added_fields = mul(containers, 3)?;
+    let nullable_bytes = mul(added_fields, key("pinned_revision")? + 6)?; // colon, null, comma
     // Node and NodeProperty sequence/default expansion comes from their actual
     // prepared RowSchemaPlan. Metadata struct sequences add at most one field
     // name per original array item. This closed schema key bound also covers
@@ -482,20 +458,14 @@ pub(crate) fn canonical_upper(
         shape.items,
         mul(containers, 2)?,
         mul(shape.items, sequence_key)?,
-        mul(containers, default_bytes)?,
+        nullable_bytes,
         rows.record_canonical,
     ])?;
-    // Default blocks above contain 15 new fields and 12 empty containers in
-    // total. Charging their complete union to each source container also
-    // covers the two row-owned override maps without duplicating their bytes.
-    let added_fields = mul(containers, (5 + 1 + 5 + 1 + 2 + 1) as u64)?;
-    let added_containers = mul(containers, (5 + 1 + 5 + 1) as u64)?;
     let lines = sum(&[
         shape.entries,
         shape.items,
         mul(containers, 2)?,
         added_fields,
-        mul(added_containers, 2)?,
     ])?;
     let indent = mul(shape.max_depth as u64 + 2, 2)?;
     let pretty = sum(&[

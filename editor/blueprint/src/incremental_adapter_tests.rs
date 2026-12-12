@@ -235,6 +235,12 @@ fn move_many_is_one_sparse_reversible_atomic_batch() {
     reset_counts();
     let applied = body.prepare_action(asset, 0, &request).unwrap().unwrap();
     assert_eq!(applied.delta["moves"].as_array().unwrap().len(), 3);
+    let mut incomplete = applied.delta.clone();
+    assert_eq!(
+        incomplete.as_object_mut().unwrap().remove("groups"),
+        Some(serde_json::json!([]))
+    );
+    assert!(body.transition(&incomplete, false).is_err());
     let next = body.transition(&applied.delta, false).unwrap();
     let inverse = next.transition(&applied.delta, true).unwrap();
     assert_eq!(counts(), (0, 0));

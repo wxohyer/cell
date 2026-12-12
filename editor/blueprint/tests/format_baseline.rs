@@ -85,6 +85,33 @@ fn program_and_library_require_exact_schema_one_and_explicit_schema_identity() {
 }
 
 #[test]
+fn current_program_budget_covers_compact_input_and_rejects_truncated_graphs_on_decode() {
+    let adapter = format_environment::prepared_adapter();
+    let mut ids = SequenceIdGenerator::new(4_983_000);
+    let bytes = adapter.create_document(ids.generate()).unwrap();
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    let compact = serde_json::to_vec(&wire).unwrap();
+    let upper = adapter
+        .canonical_document_size_upper_bound(
+            &compact,
+            &mut format_environment::PreparationBudget::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let canonical = encode_program(&decode_program(&compact).unwrap()).unwrap();
+    assert_eq!(canonical, bytes);
+    assert!(canonical.len() <= upper);
+
+    let graph = &mut wire["attachment"]["source"]["definition"]["graphs"][0]["data"];
+    graph
+        .as_object_mut()
+        .unwrap()
+        .remove("presentation")
+        .unwrap();
+    assert!(decode_program(&serde_json::to_vec(&wire).unwrap()).is_err());
+}
+
+#[test]
 fn retired_node_layout_is_rejected_even_with_the_current_version_and_identity() {
     let mut ids = SequenceIdGenerator::new(4_984_000);
     let asset = ids.generate();

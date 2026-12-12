@@ -85,15 +85,15 @@ impl WireRoute {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GraphPresentation {
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    #[serde(deserialize_with = "crate::data::deserialize_unique_map")]
     pub nodes: BTreeMap<NodeId, NodePresentation>,
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    #[serde(deserialize_with = "crate::data::deserialize_unique_map")]
     pub comments: BTreeMap<PresentationId, CommentBox>,
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    #[serde(deserialize_with = "crate::data::deserialize_unique_map")]
     pub groups: BTreeMap<PresentationId, CollapsedGroup>,
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    #[serde(deserialize_with = "crate::data::deserialize_unique_map")]
     pub group_pins: BTreeMap<PresentationId, Vec<GroupPin>>,
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    #[serde(deserialize_with = "crate::data::deserialize_unique_map")]
     pub routes: BTreeMap<PresentationId, WireRoute>,
 }
 impl GraphPresentation {

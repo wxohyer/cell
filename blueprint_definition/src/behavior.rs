@@ -178,9 +178,7 @@ pub struct InterfaceDeclaration {
     pub id: ExportId,
     pub name: String,
     pub kind: InterfaceKind,
-    #[serde(default)]
     pub purity: FunctionPurity,
-    #[serde(default)]
     pub visibility: InterfaceVisibility,
     pub inputs: Vec<PortDeclaration>,
     pub outputs: Vec<PortDeclaration>,

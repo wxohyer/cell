@@ -87,7 +87,7 @@ pub struct LibraryImport {
     pub id: LibraryImportId,
     pub library: LibrarySpec,
     pub callables: Vec<ExactCallableRef>,
-    #[serde(default)]
+    #[serde(deserialize_with = "Option::deserialize")]
     pub package_source: Option<LibraryPackageSource>,
 }
 }
@@ -166,9 +166,9 @@ pub struct LibraryCallProperty {
     pub error_mode: LibraryErrorMode,
     #[serde(default, skip_serializing_if="Option::is_none")]
     pub context_target: Option<LibraryContextTarget>,
-    #[serde(default, with="crate::function_library::author_value_codec::map")]
+    #[serde(with="crate::function_library::author_value_codec::map")]
     pub input_overrides: BTreeMap<PortId, AuthorValue>,
-    #[serde(default, with="crate::function_library::author_value_codec::map")]
+    #[serde(with="crate::function_library::author_value_codec::map")]
     pub parameter_overrides: BTreeMap<FieldId, AuthorValue>,
 }
 }

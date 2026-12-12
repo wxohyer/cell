@@ -171,7 +171,6 @@ pub struct ConnectionData {
 pub struct GraphData {
     pub nodes: Vec<NodeData>,
     pub connections: Vec<ConnectionData>,
-    #[serde(default)]
     pub presentation: GraphPresentation,
 }
 
@@ -319,15 +318,10 @@ pub struct BlueprintDefinition {
     /// Unique event canvas. None is valid only when there are no handlers or retained host entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_event_graph: Option<GraphId>,
-    #[serde(default)]
     pub variables: Vec<VariableDeclaration>,
-    #[serde(default)]
     pub events: Vec<EventDeclaration>,
-    #[serde(default)]
     pub interfaces: Vec<InterfaceDeclaration>,
-    #[serde(default)]
     pub handlers: Vec<EventHandlerDeclaration>,
-    #[serde(default)]
     pub bindings: Vec<BindingDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<InterfaceImport>,
@@ -512,7 +506,7 @@ impl BlueprintDefinition {
     bound(deserialize = "ResourceRef: Deserialize<'de>, LocalTarget: Deserialize<'de>")
 )]
 pub struct BehaviorSlot<ResourceRef, LocalTarget> {
-    #[serde(default, deserialize_with = "deserialize_unique_map")]
+    #[serde(deserialize_with = "deserialize_unique_map")]
     pub initial_values: BTreeMap<VariableId, AuthorValue>,
     #[serde(deserialize_with = "deserialize_unique_map")]
     pub resources: BTreeMap<BindingId, ResourceRef>,

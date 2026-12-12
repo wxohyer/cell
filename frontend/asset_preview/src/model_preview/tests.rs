@@ -175,9 +175,11 @@ fn original_material_and_geometry_identity_survive_ground_composition() {
         rest.draws[0].material,
         snapshot.models[&snapshot.root].material_slots[0].material
     );
-    assert_ne!(rest.model, source.floor_projection.model);
+    assert_eq!(source.stage_parts.len(), 1);
+    let floor = &source.stage_parts[0];
+    assert_ne!(rest.model, floor.projection.model);
     assert!(rest.draws[0].skin_palette.is_some());
-    assert!(source.floor_projection.draws[0].skin_palette.is_none());
+    assert!(floor.projection.draws[0].skin_palette.is_none());
     assert_eq!(
         source.subject_bounds,
         Some(WorldBounds {
@@ -187,7 +189,7 @@ fn original_material_and_geometry_identity_survive_ground_composition() {
     );
     source.model(snapshot.root).unwrap().validate().unwrap();
     source
-        .model(source.floor.model.version)
+        .model(floor.geometry.model.version)
         .unwrap()
         .validate()
         .unwrap();
@@ -200,6 +202,79 @@ fn original_material_and_geometry_identity_survive_ground_composition() {
             .is_none()
     );
 }
+
+#[test]
+fn corner_stage_resolves_all_parts_and_rebinds_only_the_material_on_tint() {
+    let snapshot = mesh_snapshot(false);
+    let mut surface = StageSurface {
+        index: 3,
+        color: math::Color32::from_rgb(100, 100, 100),
+        parameters: Default::default(),
+    };
+    let mut source =
+        PreparedSource::new(ModelPreviewSource::Mesh(&snapshot), true, Some(surface)).unwrap();
+    let versions = source
+        .stage_parts
+        .iter()
+        .map(|p| p.projection.model)
+        .collect::<Vec<_>>();
+    assert_eq!(versions.len(), 3);
+    assert_eq!(
+        versions
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3
+    );
+    let initial_material = source.neutral.version;
+    surface.color = math::Color32::from_rgb(220, 80, 40);
+    source.update_stage(surface).unwrap();
+    assert_ne!(initial_material, source.neutral.version);
+    assert!(source.material(initial_material).is_none());
+    assert_eq!(source.stage_parts.len(), 3);
+    for (part, version) in source.stage_parts.iter().zip(&versions) {
+        let geometry = &part.geometry;
+        assert_eq!(geometry.model.version, *version);
+        assert_eq!(source.model(*version), Some(&geometry.model.document));
+        assert!(source.model_owner(*version).is_none());
+        assert_eq!(part.projection.draws.len(), 1);
+        let draw = &part.projection.draws[0];
+        assert_eq!(draw.geometry.model, *version);
+        assert_eq!(
+            source.resolve(draw.material.as_ref().unwrap()),
+            Some(source.neutral.version)
+        );
+        assert!(Arc::ptr_eq(
+            &source.decoded_primitive(&draw.geometry).unwrap(),
+            &geometry.verified[&draw.geometry.primitive]
+        ));
+        let block = &geometry.model.document.blocks[0];
+        assert_eq!(source.block(block), Some(geometry.bytes.as_ref()));
+    }
+    let tinted_material = source.neutral.version;
+    let wall = source.stage_parts[1].projection.draws[0].world;
+    surface.parameters = surface
+        .parameters
+        .with(crate::model_stage::StageField::Rotation, 15.);
+    source.update_stage(surface).unwrap();
+    assert_eq!(source.stage_parts.len(), 3);
+    assert_ne!(source.stage_parts[1].projection.draws[0].world, wall);
+    assert_eq!(source.neutral.version, tinted_material);
+    assert!(
+        versions
+            .iter()
+            .all(|version| source.model(*version).is_none())
+    );
+    surface.index = 0;
+    surface.parameters = Default::default();
+    source.update_stage(surface).unwrap();
+    assert_eq!(source.stage_parts.len(), 1);
+    assert_eq!(
+        source.model(snapshot.root),
+        Some(snapshot.models[&snapshot.root].as_ref())
+    );
+}
+
 #[test]
 fn node_animation_updates_pose_without_mutating_source_or_identity() {
     let snapshot = mesh_snapshot(false);
@@ -305,7 +380,7 @@ fn hidden_group_filters_instances_and_bounds_without_changing_shared_mesh_or_flo
     });
     let mut prepared =
         PreparedSource::new(ModelPreviewSource::Mesh(&snapshot), true, None).unwrap();
-    let floor = prepared.floor.model.version;
+    let floor = prepared.stage_parts[0].projection.model;
     let mask = crate::model_data::hidden_subtrees(
         &snapshot.models[&root],
         &BTreeSet::from([local("group")]),
@@ -331,5 +406,5 @@ fn hidden_group_filters_instances_and_bounds_without_changing_shared_mesh_or_flo
         unreachable!()
     };
     assert_eq!(rest.draws.len(), 2);
-    assert_eq!(prepared.floor.model.version, floor);
+    assert_eq!(prepared.stage_parts[0].projection.model, floor);
 }

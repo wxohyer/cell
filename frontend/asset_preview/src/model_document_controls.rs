@@ -543,13 +543,15 @@ impl ModelDocument {
                 self.environment_intensity = v.clamp(0., 16.);
             }
             A::Rotation(v) if v.is_finite() => self.environment_rotation = v.to_radians(),
-            A::Stage(index) if index < 3 && index != self.controls.stage => {
-                self.controls.apply(&action)
+            A::Stage(_) | A::StageColor(_) | A::StageParameter(..) | A::ResetStage => {
+                let before = self.controls.stage_surface();
+                if !self.controls.apply_stage(action) {
+                    return false;
+                }
+                if self.controls.stage_surface() == before {
+                    return true;
+                }
             }
-            A::StageColor(color) if color != self.controls.stage_color => {
-                self.controls.apply(&action)
-            }
-            A::Stage(_) | A::StageColor(_) => return true,
             A::SelectClip(index) | A::PlayClip(index) => {
                 let Some(ModelPreviewData::Mesh { animations, .. }) = self.data.as_deref() else {
                     return false;

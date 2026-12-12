@@ -1,12 +1,13 @@
 //! Stage presets and surface colors belong to the current model preview.
 use super::*;
-use eui::{Frame, FrameContainer, Icon, Margin, Tooltip};
+use eui::Tooltip;
 use math::CornerRadii;
 
-const STAGES: [(&str, &str); 3] = [
-    ("圆形展台", "独立底座突出主体"),
-    ("平面地面", "开阔地面承接投影"),
-    ("弧形摄影棚", "背景与地面无缝衔接"),
+// Display order groups related shapes while preserving model.preview.control IDs.
+const STAGES: [[(usize, &str); 3]; 3] = [
+    [(0, "圆形展台"), (4, "方形展台"), (5, "双层圆台")],
+    [(6, "阶梯展台"), (7, "光环展台"), (8, "拱形壁龛")],
+    [(1, "平面地面"), (2, "弧形摄影棚"), (3, "墙角影棚")],
 ];
 const CHECK: IconRef = IconRef::from_static("cell/status/check");
 
@@ -31,11 +32,12 @@ const SWATCHES: [[(&str, Color32); 6]; 2] = [
 
 impl Page<'_> {
     pub(super) fn stage(&mut self) {
-        self.group("表面形状", true, |page| {
-            for (index, (name, description)) in STAGES.into_iter().enumerate() {
-                page.stage_card(index, name, description);
+        self.group("展台形状", true, |page| {
+            for presets in STAGES {
+                page.stage_row(presets);
             }
         });
+        self.stage_parameters();
         self.group("表面外观", true, |page| {
             page.stage_color_field();
             for colors in SWATCHES {
@@ -56,73 +58,70 @@ impl Page<'_> {
         });
     }
 
-    fn stage_card(&mut self, index: usize, name: &str, description: &str) {
-        let selected = self.state.stage == index;
+    fn stage_row(&mut self, presets: [(usize, &str); 3]) {
+        const SAMPLE_HEIGHT: f32 = 58.;
+        const CAPTION_HEIGHT: f32 = 22.;
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
-        row.set_spacing(10.);
-        let mut image = Image::new(self.art.stages[index]);
-        image.style_mut().draw = ImageDrawType::Simple(ImageFit::Cover);
-        image.style_mut().desired_size = Some(Vec2::new(108., 72.));
-        // Keep room for the title and selection mark when the inspector narrows.
-        let mut image_slot = LinearSlot {
-            grow: 0.9,
-            cross_align: Align::Center,
-            ..Default::default()
-        };
-        image_slot.item.limits.max[0] = Some(108.);
-        row.add_child_with_slot(Box::new(sized(image, None, 72.)), image_slot)
-            .expect("stage sample");
-
-        let mut heading = HBox::new();
-        heading.set_padding(Vec2::ZERO);
-        heading.set_spacing(3.);
-        let mut title = label(name, 13., true);
-        title.style_mut().text_color = if selected {
-            WARM_TEXT
-        } else {
-            Color32::from_rgb(223, 229, 237)
-        };
-        flexible(&mut heading, title, 18.);
-        if selected {
-            let mut check = Icon::from_ref(CHECK);
-            let style = check.style_mut();
-            style.color = Color32::from_rgb(43, 32, 20);
-            style.background_color = Some(GOLD);
-            style.corner_radii = CornerRadii::same(8.);
-            heading.push(sized(check, Some(16.), 16.));
+        row.set_spacing(5.);
+        for (index, name) in presets {
+            let selected = self.state.stage == index;
+            let mut card = VBox::new();
+            card.set_padding(Vec2::ZERO);
+            card.set_spacing(0.);
+            let mut image = Image::new(self.art.stages[index]);
+            let style = image.style_mut();
+            // Keep the outline of the whole set visible as the sidebar resizes.
+            style.draw = ImageDrawType::Simple(ImageFit::Contain);
+            style.background = Some(Color32::from_rgb(21, 31, 44));
+            style.desired_size = Some(Vec2::new(512., SAMPLE_HEIGHT));
+            block(&mut card, image, SAMPLE_HEIGHT);
+            let mut caption = label(name, 11., true);
+            let style = caption.style_mut();
+            style.padding.y = 3.;
+            style.text_align = eui::widgets::HorizontalAlignment::Center;
+            set_card_caption(&mut caption, selected);
+            block(&mut card, caption, CAPTION_HEIGHT);
+            let card = self.preset_card(card, name, selected, ModelControlAction::Stage(index));
+            flexible(&mut row, card, SAMPLE_HEIGHT + CAPTION_HEIGHT);
         }
-        let mut note = Typography::text(description);
-        note.set_ellipsis(Some(TypographyEllipsis::default()));
-        let style = note.style_mut();
-        style.font_size = 11.;
-        style.line_height = 1.35;
-        style.color = if selected {
-            Color32::from_rgb(211, 191, 166)
-        } else {
-            Color32::from_rgb(164, 176, 191)
-        };
-        let mut copy = VBox::new();
-        copy.set_padding(Vec2::ZERO);
-        copy.set_spacing(5.);
-        block(&mut copy, heading, 18.);
-        block(&mut copy, note, 16.);
-        flexible(&mut row, copy, 39.);
-        let frame = Frame::none()
-            .with_inner_margin(Margin::new(6., 10., 6., 6.))
-            .with_rounding(6.)
-            .with_fill(if selected {
-                Color32::from_rgb(57, 46, 35)
-            } else {
-                Color32::from_rgb(29, 36, 46)
-            });
-        let card = self.preset_card(
-            FrameContainer::new(frame, Box::new(row)),
-            name,
-            selected,
-            ModelControlAction::Stage(index),
+        block(&mut self.body, row, SAMPLE_HEIGHT + CAPTION_HEIGHT);
+    }
+
+    fn stage_parameters(&mut self) {
+        const GROUP: &str = "形状参数";
+        self.group(GROUP, true, |page| {
+            for &field in crate::model_stage::fields(page.state.stage) {
+                let (title, range, step) = field.spec();
+                let format = if step >= 1. { "0" } else { "0.00" };
+                page.scalar(title, Scalar::Stage(field), range, step, format, true);
+            }
+        });
+
+        let mut actions = HBox::new();
+        actions.set_padding(Vec2::ZERO);
+        actions.set_spacing(8.);
+        let mut units = label("模型最长边 = 1", 11., false);
+        let style = units.style_mut();
+        style.text_color = eui::Theme::default().palette.muted;
+        style.text_align = eui::widgets::HorizontalAlignment::Right;
+        flexible(&mut actions, units, 16.);
+        let mut reset = self.command(
+            "",
+            Some("cell/actions/reset"),
+            false,
+            ModelControlAction::ResetStage,
         );
-        block(&mut self.body, card, 84.);
+        reset.set_semantics_label(Some("重置当前形状参数".into()));
+        actions.push(sized(
+            Tooltip::new(Box::new(reset), "重置当前形状参数"),
+            Some(26.),
+            24.,
+        ));
+        self.groups
+            .item_mut(GROUP)
+            .expect("stage parameters")
+            .set_header_extra(Box::new(actions), 88., 12.);
     }
 
     fn stage_color_field(&mut self) {
@@ -212,6 +211,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preset_art_fits_the_shared_atlas_after_editor_icons() {
+        let (root, _) = ModelControlsPanel::new();
+        let scene = UiScene::from_boxed(root);
+        // The standalone inspector starts with an empty atlas. The editor has
+        // already packed icons and other artwork before opening this panel.
+        scene
+            .image_atlas()
+            .borrow_mut()
+            .insert_rgba8(256, 1024, &vec![0; 256 * 1024 * 4]);
+        let art = Art::load(&scene);
+        assert_eq!(art.lights.len(), 13);
+        assert!(art.stages.iter().all(Option::is_some));
+        assert!(art.cameras.iter().all(Option::is_some));
+    }
+
+    #[test]
     fn stage_cards_and_swatches_are_clickable_across_sidebar_widths() {
         let (root, mut panel) = ModelControlsPanel::new();
         let mut scene = UiScene::from_boxed(root);
@@ -228,26 +243,43 @@ mod tests {
             Default::default(),
         );
         for width in [240., 295., 380.] {
-            scene.update(Vec2::new(width, 700.), eui::UiInput::default());
+            scene.update(Vec2::new(width, 800.), eui::UiInput::default());
             let mut cards = Vec::new();
             let mut colors = Vec::new();
+            let mut row_end = 0.;
+            let mut row_top = 0.;
             for &(id, binding) in &panel.bindings {
                 let bounds = scene.with_widget(id, |w| w.bounds()).unwrap();
                 assert!(bounds.min.x >= 0. && bounds.max.x <= width, "{bounds:?}");
                 let expected = match binding {
                     Binding::Button(ModelControlAction::Stage(index)) => {
-                        cards.push(index);
+                        if cards.len() % 3 == 0 {
+                            assert!(bounds.min.y > row_top);
+                            row_top = bounds.min.y;
+                            row_end = 0.;
+                        }
+                        assert_eq!(bounds.min.y, row_top);
+                        assert!(bounds.min.x >= row_end);
+                        row_end = bounds.max.x;
                         assert!(panel.art.stages[index].is_some());
-                        assert!(bounds.width() > 180. && bounds.height() >= 72.);
+                        assert!(bounds.width() > 55. && bounds.height() >= 72.);
                         assert_eq!(
                             scene.hit_test_widget(bounds.min + Vec2::splat(20.)),
                             Some(id)
                         );
                         assert_eq!(
-                            scene.hit_test_widget(bounds.max - Vec2::splat(20.)),
+                            scene.hit_test_widget(bounds.max - Vec2::splat(10.)),
                             Some(id)
                         );
+                        cards.push(index);
                         ModelControlAction::Stage(index)
+                    }
+                    Binding::Button(ModelControlAction::ResetStage) => {
+                        assert_eq!(
+                            scene.hit_test_widget(bounds.min + bounds.size() * 0.5),
+                            Some(id)
+                        );
+                        ModelControlAction::ResetStage
                     }
                     Binding::StageSwatch(color) => {
                         colors.push(color);
@@ -263,7 +295,7 @@ mod tests {
                 let action = UiAction::new(id, UiActionKind::Activated);
                 assert_eq!(panel.action(&action), Some(expected));
             }
-            assert_eq!(cards, [0, 1, 2]);
+            assert_eq!(cards, [0, 4, 5, 6, 7, 8, 1, 2, 3]);
             assert_eq!(
                 colors,
                 SWATCHES
@@ -272,6 +304,41 @@ mod tests {
                     .map(|(_, color)| color)
                     .collect::<Vec<_>>()
             );
+        }
+    }
+
+    #[test]
+    fn stage_parameters_follow_the_selected_shape_with_a_slider_and_number_per_field() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let document = Some(ExternalImageId::new());
+        let mut state = ModelControlState {
+            tab: ControlTab::Stage,
+            ..Default::default()
+        };
+        for stage in 0..9 {
+            state.apply(&ModelControlAction::Stage(stage));
+            panel.sync_view(&mut scene, document, state.clone(), Default::default());
+            let mut sliders = Vec::new();
+            let mut numbers = Vec::new();
+            for &(id, binding) in &panel.bindings {
+                if let Binding::Scalar(Scalar::Stage(field)) = binding {
+                    scene
+                        .with_widget(id, |widget| {
+                            if widget.as_any().is::<Slider>() {
+                                sliders.push(field);
+                            } else {
+                                assert!(widget.as_any().is::<InputNumber>());
+                                numbers.push(field);
+                            }
+                        })
+                        .unwrap();
+                }
+            }
+            let expected = crate::model_stage::fields(stage);
+            assert!(!expected.is_empty());
+            assert_eq!(sliders, expected);
+            assert_eq!(numbers, expected);
         }
     }
 

@@ -1,5 +1,6 @@
 //! Session-local model preview controls. None of these values author project data.
 use crate::model_lighting::{SkyField, SkySettings, is_builtin_panorama};
+use crate::model_stage::{self, STAGE_COUNT, StageField, StageParameters, StageSurface};
 use cell_3d::{
     asset::{TextureChannels, TextureUsage},
     projection::ResourceVersion,
@@ -77,6 +78,8 @@ pub enum ModelControlAction {
     Sky(SkyField, f32),
     ResetLighting,
     Stage(usize),
+    StageParameter(StageField, f32),
+    ResetStage,
     StageColor(Color32),
     Slot(usize),
     CameraPreset(usize),
@@ -150,6 +153,8 @@ pub struct ModelControlState {
     pub sky: SkySettings,
     pub hdr_name: Option<String>,
     pub stage: usize,
+    pub(crate) round_footprint: f32,
+    pub(super) stage_parameters: [StageParameters; STAGE_COUNT],
     pub stage_color: Color32,
     pub material_slot: usize,
     pub(super) trace_choices: [usize; 11],
@@ -166,6 +171,8 @@ impl Default for ModelControlState {
             sky: SkySettings::default(),
             hdr_name: None,
             stage: 0,
+            round_footprint: model_stage::round_footprint(None),
+            stage_parameters: Default::default(),
             stage_color: DEFAULT_STAGE_COLOR,
             material_slot: 0,
             // Samples=64, Scale=65%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
@@ -177,6 +184,40 @@ impl Default for ModelControlState {
     }
 }
 impl ModelControlState {
+    pub fn stage_parameter(&self, field: StageField) -> Option<f32> {
+        model_stage::fields(self.stage)
+            .contains(&field)
+            .then(|| self.stage_parameters[self.stage].get(self.stage, field, self.round_footprint))
+    }
+
+    pub(crate) fn stage_surface(&self) -> StageSurface {
+        StageSurface {
+            index: self.stage,
+            color: self.stage_color,
+            parameters: self.stage_parameters[self.stage],
+        }
+    }
+
+    pub(crate) fn apply_stage(&mut self, action: ModelControlAction) -> bool {
+        match action {
+            ModelControlAction::Stage(i) if i < STAGE_COUNT => self.stage = i,
+            ModelControlAction::StageParameter(field, value) => {
+                let (_, (lo, hi), _) = field.spec();
+                if !(lo..=hi).contains(&value) || self.stage_parameter(field).is_none() {
+                    return false;
+                }
+                let current = &mut self.stage_parameters[self.stage];
+                *current = current.with(field, value);
+            }
+            ModelControlAction::StageColor(color) => self.stage_color = color,
+            ModelControlAction::ResetStage => {
+                self.stage_parameters[self.stage] = Default::default()
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn trace_choice(&self, field: TraceField) -> usize {
         self.trace_choices[field as usize]
     }
@@ -218,8 +259,12 @@ impl ModelControlState {
             {
                 self.light = i
             }
-            ModelControlAction::Stage(i) if i < 3 => self.stage = i,
-            ModelControlAction::StageColor(color) => self.stage_color = color,
+            ModelControlAction::Stage(_)
+            | ModelControlAction::StageColor(_)
+            | ModelControlAction::StageParameter(..)
+            | ModelControlAction::ResetStage => {
+                self.apply_stage(*action);
+            }
             ModelControlAction::Slot(i) => self.material_slot = i,
             ModelControlAction::TraceChoice(field, index) if index < field.choices().1.len() => {
                 self.trace_choices[field as usize] = index

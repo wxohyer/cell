@@ -371,8 +371,7 @@ impl ModelDocument {
     }
 
     fn apply_settings(&mut self) {
-        self.preview
-            .set_stage(self.controls.stage, self.controls.stage_color);
+        self.preview.set_stage(self.controls.stage_surface());
         self.preview.set_exposure(2_f32.powf(self.exposure));
         // 零强度环境仍可一致地提供黑色背景。
         self.preview.set_environment(Some(StudioEnvironment {
@@ -534,6 +533,13 @@ impl ModelDocument {
             self.render_error = Some(error);
             self.playback.pause();
             self.feedback_pending = true;
+        }
+        let footprint = crate::model_stage::round_footprint(self.preview.rest_bounds());
+        if self.controls.round_footprint != footprint {
+            self.controls.round_footprint = footprint;
+            if self.controls.tab == ControlTab::Stage {
+                self.feedback_pending = true;
+            }
         }
         if fitting && !self.preview.fit_requested {
             let distance = self.preview.orbit.distance() as f32;

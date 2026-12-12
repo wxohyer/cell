@@ -2,6 +2,7 @@
 mod material_images;
 mod pages;
 mod state;
+pub use crate::model_stage::StageField;
 pub use state::*;
 
 use crate::model_document::ModelDocument;
@@ -26,6 +27,7 @@ enum Scalar {
     Intensity,
     StudioFill,
     Sky(SkyField),
+    Stage(StageField),
     Camera(CameraField),
     Bounces,
     FilterGlossy,
@@ -38,6 +40,9 @@ impl Scalar {
             Self::Rotation => d.rotation,
             Self::Intensity => d.intensity,
             Self::StudioFill => state.studio_fill,
+            Self::Stage(field) => state
+                .stage_parameter(field)
+                .expect("applicable shape parameter"),
             Self::Sky(field) => state.sky.get(field),
             Self::Camera(field) => d.camera[field as usize],
             Self::Bounces => state.trace_bounces.into(),
@@ -50,6 +55,7 @@ impl Scalar {
             Self::Rotation => ModelControlAction::Rotation(value),
             Self::Intensity => ModelControlAction::Intensity(value),
             Self::StudioFill => ModelControlAction::StudioFill(value),
+            Self::Stage(field) => ModelControlAction::StageParameter(field, value),
             Self::Sky(field) => ModelControlAction::Sky(field, value),
             Self::Camera(field) => ModelControlAction::Camera(field, value),
             Self::Bounces => ModelControlAction::TraceBounces(value.round().clamp(1., 32.) as u8),
@@ -120,7 +126,7 @@ impl Binding {
 struct Art {
     lights: BTreeMap<usize, ImageSource>,
     cameras: [Option<ImageSource>; CAMERA_PRESETS.len()],
-    stages: [Option<ImageSource>; 3],
+    stages: [Option<ImageSource>; crate::model_stage::STAGE_COUNT],
 }
 
 impl Art {
@@ -135,6 +141,11 @@ impl Art {
                 .ok()
                 .map(|handle| ImageSource::new(handle, Vec2::new(w as f32, h as f32)))
         };
+        // The atlas packs rows and grows horizontally only for a wider image.
+        // Insert the wide sky strip first so two 240px cards fit on each row.
+        if let Some(source) = insert(SkySettings::default().thumbnail()) {
+            art.lights.insert(SKY_PRESET, source);
+        }
         // Identical subjects and framing for all studio rigs.
         for (index, png) in [
             (
@@ -180,9 +191,6 @@ impl Art {
                 art.lights.insert(index, source);
             }
         }
-        if let Some(source) = insert(SkySettings::default().thumbnail()) {
-            art.lights.insert(SKY_PRESET, source);
-        }
         if let Ok(sheet) = image::load_from_memory(include_bytes!("model_controls/presets.png")) {
             let (w, h) = (sheet.width() / 3, sheet.height() / 3);
             for i in 0..3 {
@@ -195,6 +203,12 @@ impl Art {
             include_bytes!("model_controls/stage/podium.png").as_slice(),
             include_bytes!("model_controls/stage/plane.png").as_slice(),
             include_bytes!("model_controls/stage/sweep.png").as_slice(),
+            include_bytes!("model_controls/stage/corner.png").as_slice(),
+            include_bytes!("model_controls/stage/square.png").as_slice(),
+            include_bytes!("model_controls/stage/tiered.png").as_slice(),
+            include_bytes!("model_controls/stage/stepped.png").as_slice(),
+            include_bytes!("model_controls/stage/halo.png").as_slice(),
+            include_bytes!("model_controls/stage/arch.png").as_slice(),
             include_bytes!("model_controls/camera/front.png").as_slice(),
             include_bytes!("model_controls/camera/three-quarter.png").as_slice(),
             include_bytes!("model_controls/camera/right.png").as_slice(),

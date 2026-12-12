@@ -247,11 +247,10 @@ impl ModelDocument {
         p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
         p.output.display_profile = RecipeDisplayProfile::ALL[choice(TraceField::Display)];
         p.stage = RecipeStage::Parts {
-            recipe: crate::model_stage::stage_recipe(
-                self.controls.stage,
-                self.controls.stage_color,
-                self.preview.rest_bounds(),
-            ),
+            recipe: self
+                .controls
+                .stage_surface()
+                .recipe(self.preview.rest_bounds()),
         };
         p.lighting = crate::model_lighting::studio_recipe_with_fill(
             self.controls.light,

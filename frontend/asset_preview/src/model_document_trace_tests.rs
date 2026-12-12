@@ -906,6 +906,9 @@ fn stage_shape_and_color_changes_request_fresh_trace_samples() {
     for action in [
         ModelControlAction::Stage(1),
         ModelControlAction::Stage(2),
+        ModelControlAction::Stage(3),
+        ModelControlAction::StageParameter(crate::model_stage::StageField::WallDistance, 2.),
+        ModelControlAction::ResetStage,
         ModelControlAction::StageColor(color),
         ModelControlAction::Stage(0),
     ] {
@@ -917,11 +920,10 @@ fn stage_shape_and_color_changes_request_fresh_trace_samples() {
         assert_eq!(
             parameters.stage,
             RecipeStage::Parts {
-                recipe: crate::model_stage::stage_recipe(
-                    doc.controls.stage,
-                    doc.controls.stage_color,
-                    doc.preview.rest_bounds(),
-                ),
+                recipe: doc
+                    .controls
+                    .stage_surface()
+                    .recipe(doc.preview.rest_bounds()),
             }
         );
         generation = *next;

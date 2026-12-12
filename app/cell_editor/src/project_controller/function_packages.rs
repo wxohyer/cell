@@ -39,8 +39,12 @@ impl ProjectController {
             None
         };
         let context = OperationContext::default();
+        let prior = self.document_recovery.prior_publication(&session);
         self.dispatch_task(
             move || async move {
+                if let Err(error) = prior.wait(&context).await {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
+                }
                 if session
                     .current_explorer_snapshot()
                     .map(|snapshot| snapshot.generation)
@@ -53,38 +57,6 @@ impl ProjectController {
                             "选择函数包期间项目版本已改变，请重新选择",
                         ),
                     ));
-                }
-                // A newly created document may still be publishing its recovery record.
-                // Wait only for the selected author revision, never retry the import write.
-                if let Some(document) = session.document_session()
-                    && let Err(error) = cell_project::retry_immutable_session_read(
-                        &context,
-                        "wait for document recovery",
-                        || async {
-                            let state = document.state()?;
-                            if state.author != selected.revision.value() {
-                                return Err(ProjectSessionPortError::new(
-                                    ProjectSessionErrorCode::RevisionConflict,
-                                    "import function package",
-                                    "选择函数包期间项目版本已改变，请重新选择",
-                                ));
-                            }
-                            if state.recovery_synced < state.author
-                                || state.save_in_flight
-                                || state.publication_uncertain
-                            {
-                                return Err(ProjectSessionPortError::new(
-                                    ProjectSessionErrorCode::Busy,
-                                    "import function package",
-                                    "文档仍在持久化，请稍后再导入函数包",
-                                ));
-                            }
-                            Ok(())
-                        },
-                    )
-                    .await
-                {
-                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
                 }
                 let candidate = match blueprint_editor::prepare_function_package_import_retained(
                     session.as_ref(),

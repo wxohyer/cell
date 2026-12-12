@@ -425,7 +425,12 @@ impl ProjectController {
                         author.project,
                         author.project_revision,
                         author.document.revision,
-                        match &effect.data { cell_3d::asset::AssetData::Effect(effect) => effect.attachment.as_ref().map(|a| a.slot_id), _ => None },
+                        match &effect.data {
+                            cell_3d::asset::AssetData::Effect(effect) => {
+                                effect.attachment.as_ref().map(|a| a.slot_id)
+                            }
+                            _ => None,
+                        },
                     )
                 } else {
                     let snapshot = self.blueprint_snapshot()?;
@@ -943,6 +948,7 @@ impl ProjectController {
                 trace.point(cell_project::diagnostics::ProjectPerformanceStage::UiCommandDispatch),
             );
         }
+        let prior = self.document_recovery.prior_publication(&session);
         let outcome = self.dispatch_task(
             move || async move {
                 if let Some(trace) = trace {
@@ -973,6 +979,7 @@ impl ProjectController {
                             ))
                         }
                     };
+                    prior.wait(&OperationContext::default()).await?;
                     check()?;
                     #[cfg(not(target_arch = "wasm32"))]
                     let started = Instant::now();
@@ -1248,7 +1255,10 @@ impl ProjectController {
     }
 
     #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn save_blueprint_session_edits(&mut self, label: &str) -> ProjectControllerOutcome {
+    pub(in crate::project_controller) fn save_blueprint_session_edits(
+        &mut self,
+        label: &str,
+    ) -> ProjectControllerOutcome {
         let snapshot = match self.current_blueprint_author() {
             Ok(snapshot) => snapshot,
             Err(outcome) => return outcome,

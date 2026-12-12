@@ -19,6 +19,8 @@ fn settle(controller: &mut ProjectController) {
         }
         if !controller.has_pending_operation()
             && !controller.has_pending_publication()
+            && !controller.document_recovery.needs_poll()
+            && !controller.document_directory.needs_poll()
             && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
         {
             break;

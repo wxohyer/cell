@@ -114,7 +114,10 @@ impl ProjectController {
             label: label.to_owned(),
             effects,
         };
-        if state.recovery_synced < baseline.project_revision().value() || state.save_in_flight {
+        if self.document_recovery.publishing_for(&source)
+            || state.recovery_synced < baseline.project_revision().value()
+            || state.save_in_flight
+        {
             self.pending_document_history = Some(request);
             self.request_document_recovery(source, state.author);
             return outcome(format!("{label}…"));

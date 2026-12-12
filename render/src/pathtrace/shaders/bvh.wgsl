@@ -159,9 +159,6 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
     tlas_stack[0] = 0u;
     tlas_sp = 1u;
 
-    // Coherent per-ray alpha hash mixed with rand1 when needed.
-    var alpha_draws = 0u;
-
     while tlas_sp > 0u {
         tlas_sp -= 1u;
         let tnode = scene_bvh[tlas_stack[tlas_sp]];
@@ -218,9 +215,7 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
                                         continue;
                                     }
                                     if op < 1.0 {
-                                        alpha_draws += 1u;
-                                        let r = fract(rand1(RNG_DIM_ALPHA) + f32(alpha_draws) * 0.61803398875);
-                                        if r >= op {
+                                        if rand_alpha() >= op {
                                             continue;
                                         }
                                     }

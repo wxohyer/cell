@@ -37,17 +37,6 @@ const SOBOL_DIR_3 = array<u32, 32>(
     0x800800f8u, 0xc00c0074u, 0x200200a2u, 0x50050093u
 );
 
-const SOBOL_DIR_4 = array<u32, 32>(
-    0x80000000u, 0x40000000u, 0x20000000u, 0xb0000000u,
-    0xf8000000u, 0xdc000000u, 0x7a000000u, 0x9d000000u,
-    0x5a800000u, 0x2fc00000u, 0xa1600000u, 0xf0b00000u,
-    0xda880000u, 0x6fc40000u, 0x81620000u, 0x40bb0000u,
-    0x22878000u, 0xb3c9c000u, 0xfb65a000u, 0xddb2d000u,
-    0x78022800u, 0x9c0b3c00u, 0x5a0fb600u, 0x2d0ddb00u,
-    0xa2878080u, 0xf3c9c040u, 0xdb65a020u, 0x6db2d0b0u,
-    0x800228f8u, 0x400b3cdcu, 0x200fb67au, 0xb00ddb9du
-);
-
 const RNG_DIM_CAMERA: u32 = 0u;
 const RNG_DIM_ALPHA: u32 = 1u;
 const RNG_DIM_MEDIUM: u32 = 2u;
@@ -60,7 +49,8 @@ const RNG_DIM_ROULETTE: u32 = 7u;
 var<private> rng_pcg_state: vec4<u32>;
 var<private> rng_path_idx: u32;
 var<private> rng_bounce_idx: u32;
-var<private> rng_global_seed: u32;
+var<private> rng_pixel_seed: u32;
+var<private> rng_alpha_used: bool;
 var<private> rng_use_sobol: bool;
 var<private> rng_blue_dither: vec4<f32>;
 
@@ -109,7 +99,7 @@ fn sobol_eval(index: u32, dirs: array<u32, 32>) -> u32 {
 fn rng_init(seed: u32, pixel: vec2<u32>, sample_index: u32, sampling_mode: u32) {
     rng_path_idx = sample_index;
     rng_bounce_idx = 0u;
-    rng_global_seed = seed;
+    rng_alpha_used = false;
     rng_use_sobol = sampling_mode != 0u;
     var s = vec4<u32>(
         pixel.x ^ (seed * 747796405u),
@@ -120,6 +110,9 @@ fn rng_init(seed: u32, pixel: vec2<u32>, sample_index: u32, sampling_mode: u32) 
     _ = pcg4d_step(&s);
     rng_pcg_state = s;
     if rng_use_sobol {
+        // Scramble per pixel, stable across samples and dispatches. The dither
+        // tile alone would repeat every 64 pixels in both screen directions.
+        rng_pixel_seed = murmur_hash(seed ^ murmur_hash(pixel.y * params.dims_tile.x + pixel.x));
         let bn_coord = vec2<i32>(pixel % vec2<u32>(64u));
         rng_blue_dither = textureLoad(blue_noise_tex, bn_coord, 0);
     }
@@ -127,30 +120,51 @@ fn rng_init(seed: u32, pixel: vec2<u32>, sample_index: u32, sampling_mode: u32) 
 
 fn rng_next_bounce() {
     rng_bounce_idx += 1u;
+    rng_alpha_used = false;
+}
+
+fn rng_counter4(effect: u32) -> vec4<f32> {
+    var s = rng_pcg_state ^ vec4<u32>(effect * 0x9e3779b9u, rng_bounce_idx * 0x85ebca6bu, 0u, 0u);
+    let out = pcg4d_step(&s);
+    rng_pcg_state = s;
+    return vec4<f32>(out >> vec4<u32>(8u)) * SOBOL_FACTOR;
 }
 
 fn rng_sample4(effect: u32) -> vec4<f32> {
     if !rng_use_sobol {
-        var s = rng_pcg_state ^ vec4<u32>(effect * 0x9e3779b9u, rng_bounce_idx * 0x85ebca6bu, 0u, 0u);
-        let out = pcg4d_step(&s);
-        rng_pcg_state = s;
-        return vec4<f32>(out >> vec4<u32>(8u)) * SOBOL_FACTOR;
+        return rng_counter4(effect);
     }
     let dim_seed = murmur_hash(
-        murmur_hash(rng_bounce_idx * 31u + effect) ^ murmur_hash(rng_global_seed)
+        murmur_hash(rng_bounce_idx * 31u + effect) ^ rng_pixel_seed
     );
     let shuffled = lk_scramble_u32(rng_path_idx, dim_seed);
-    let s1 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_1), dim_seed ^ 0x1b873593u);
-    let s2 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_2), dim_seed ^ 0xcc9e2d51u);
-    let s3 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_3), dim_seed ^ 0x52dce729u);
-    let s4 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_4), dim_seed ^ 0x38495ab5u);
+    // Dimension one has direction numbers 1/2, 1/4, 1/8, ...
+    let s1 = lk_scramble_u32(reverseBits(shuffled), dim_seed ^ 0x1b873593u);
+    let s2 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_1), dim_seed ^ 0xcc9e2d51u);
+    let s3 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_2), dim_seed ^ 0x52dce729u);
+    let s4 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_3), dim_seed ^ 0x38495ab5u);
     let base = vec4<f32>(vec4<u32>(s1, s2, s3, s4) >> vec4<u32>(8u)) * SOBOL_FACTOR;
+    // A screen-space shift can split the strata at an opacity threshold.
+    // Per-pixel scrambling already decorrelates these one-dimensional tests.
+    if effect == RNG_DIM_ALPHA {
+        return base;
+    }
     let rot = f32(rng_bounce_idx * 8u + effect) * 0.61803398875;
     return fract(base + fract(rng_blue_dither + vec4<f32>(rot)));
 }
 
 fn rand1(effect: u32) -> f32 {
     return clamp(rng_sample4(effect).x, 0.0, 0.99999994);
+}
+
+// Closest-hit and shadow queries can test several Blend surfaces in one
+// bounce. A fixed phase shift of the same Sobol draw biases layer coverage.
+fn rand_alpha() -> f32 {
+    if rng_alpha_used {
+        return rng_counter4(RNG_DIM_ALPHA).x;
+    }
+    rng_alpha_used = true;
+    return rand1(RNG_DIM_ALPHA);
 }
 
 fn rand2(effect: u32) -> vec2<f32> {

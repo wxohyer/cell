@@ -207,6 +207,95 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
 }
 
 #[test]
+fn sobol_blend_coverage_is_independent_across_layers_and_screen_tiles() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // A single triangle per sheet avoids shared-edge ambiguity. The two
+        // sheets should transmit 1/4 of the background, in either traversal order.
+        let mut scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "sheet".into(),
+                geometry: DecodedPrimitive {
+                    positions: vec![[-8., -8., 0.], [8., -8., 0.], [0., 8., 0.]],
+                    normals: None,
+                    tangents: None,
+                    texcoords: vec![],
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                    indices: vec![0, 1, 2],
+                },
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [1., 1., 1., 0.5],
+                alpha_blend: true,
+                ..Default::default()
+            }],
+            default_camera: TraceCamera {
+                position: [0., 0., 2.],
+                target: [0.; 3],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (z, spp, expected) in [(0., 1, 0.5), (0.5, 16, 0.75)] {
+            scene.instances.push(TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: translation_matrix(0., 0., z),
+            });
+            let prepared = Arc::new(prepare(&scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared,
+                camera,
+                128,
+                128,
+                spp,
+                TraceAbi::Compact4,
+            )
+            .unwrap();
+            job.settings.sampling = RecipeSampling::Sobol4;
+            job.settings.background_mode = 4;
+            job.settings.max_bounces = 1;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            let coverage =
+                image.pixels.iter().map(|p| p[3]).sum::<f32>() / image.pixels.len() as f32;
+            assert!(
+                (coverage - expected).abs() < 0.025,
+                "coverage={coverage} expected={expected}"
+            );
+            if spp == 1 {
+                // Independent binary decisions agree about half the time.
+                for offset in [64, 64 * 128] {
+                    let mut same = 0;
+                    for y in 0..64 {
+                        for x in 0..64 {
+                            let i = y * 128 + x;
+                            same += usize::from(image.pixels[i][3] == image.pixels[i + offset][3]);
+                        }
+                    }
+                    assert!(
+                        (1800..2300).contains(&same),
+                        "offset={offset} matches={same}/4096"
+                    );
+                }
+                // A constant 50% sheet must cover exactly half the samples
+                // at each pixel after a full power-of-two Sobol block.
+                job.target_spp = 16;
+                pump_job_to_completion(&domain, &mut job);
+                let accumulated = job.image.as_ref().unwrap();
+                assert!(accumulated.samples.iter().all(|&n| n == 16));
+                assert!(accumulated.pixels.iter().all(|p| (p[3] - 0.5).abs() < 1e-5));
+            }
+        }
+    });
+}
+
+#[test]
 fn normal_map_follows_scaled_and_mirrored_surface_axes() {
     pollster::block_on(async {
         let domain = gpu_domain().await;

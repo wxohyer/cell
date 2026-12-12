@@ -1233,16 +1233,27 @@ impl Widget for View {
                                     origin,
                                     scale,
                                     ..
-                                } => self
-                                    .wire_candidate(
+                                } => {
+                                    let candidate = self.wire_candidate(
                                         &document,
                                         node,
                                         pin,
                                         pointer.position,
                                         origin,
                                         scale,
-                                    )
-                                    .and_then(|candidate| {
+                                    );
+                                    if candidate.is_none()
+                                        && contains(self.bounds, pointer.position)
+                                        && self.blank_canvas_point(&document, pointer.position)
+                                        && self.state.borrow().can_create_connected()
+                                        && let Some(source) = document.node(node)
+                                        && source.pin(pin).is_some_and(|p| p.direction == PinDirection::Output
+                                            || !document.connections.iter().any(|e| e.to_node == node && e.to_pin == pin))
+                                        && self.open_node_search(pointer.position, ctx)
+                                    {
+                                        self.node_search.restrict_to_pin(source, pin);
+                                    }
+                                    candidate.and_then(|candidate| {
                                         if !candidate.compatible {
                                             self.state.borrow_mut().ui_feedback.push(
                                                 "无法连接：请选择方向相反且类型兼容的引脚".into(),
@@ -1317,7 +1328,8 @@ impl Widget for View {
                                             to_node: to.id,
                                             to_pin,
                                         })
-                                    }),
+                                    })
+                                }
                                 Gesture::DisconnectWire { node, pin, .. } => {
                                     let (origin, scale) = self.transform(&document);
                                     (self.hit_wire(&document, pointer.position, origin, scale)

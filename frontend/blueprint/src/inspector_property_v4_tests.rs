@@ -351,6 +351,7 @@ fn property_v4_capability_refresh_retains_focused_unsubmitted_value_buffer() {
         context: Some(context),
         blocked_reason: None,
         layout_only_organization: false,
+        connected_create: false,
         operations: [(
             "blueprint.property_set".into(),
             crate::blueprint_availability::BlueprintOperationState {

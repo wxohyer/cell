@@ -250,6 +250,7 @@ impl ProjectController {
             pending: false,
             blocked_reason: None,
             layout_only_organization: self.standalone_blueprint_document(),
+            connected_create: self.standalone_blueprint_document(),
             operations,
         }
     }

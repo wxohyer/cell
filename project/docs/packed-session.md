@@ -19,6 +19,18 @@ packed 使用 `cell-packed-project/1` 与 `packed_v1`；更早 Reference 阶段�
   导入依赖与真实 SDK 见[引用格式资源导入](../../docs/architecture/reference-resource-import-design.md)和
   [G1 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)。
 
+## 保存后的派生身份恢复
+
+保存可将同一 ImageId 的增量改写为完整正文。独立蓝图的正文只包含存活成员，工作根还记录
+已删除的节点、引脚、处理器及插入证明。领域通过 `recover_reanchored_identities` 声明这种差异。
+[冷打开](../src/reference_format/load/reanchored_identities.rs) 在校验检查点、日志和历史端点后，
+从仍在撤销栈内、首次改写为完整正文的增量前像继续应用已验证操作。后续未保存的日志修改与
+再次保存的修改都按原顺序接续。每次重放使用原有预算，恢复结果须匹配当前资产、镜像、版本、
+引用和正文，且只交给作者会话。独立 Saved 读取及按原始字节复用完整正文的逻辑不继承该根。
+
+这一步只覆盖仍有连续历史证据的身份。它不应用重做栈、猜测已裁剪的记录或跨整份文档替换拼接身份。
+工程格式和历史保留上限不变。当前 v3 文档会话的历史生命周期见[工程入口](../README.md#当前文档会话)。
+
 ## 桌面首次打开的 Saved 视图
 
 `ProjectStoreProvider::read_saved_open_preview` 可在完整恢复前提供主入口的已发布正文。

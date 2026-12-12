@@ -12,7 +12,7 @@ type Completed = (u64, u64, u32, Option<Tree>);
 
 // A root starts at depth zero. A branch at depth 32 is still read and recorded;
 // its child then fails the original depth guard before insertion or storage IO.
-const MAX_FRAMES: usize = 33;
+pub(super) const MAX_FRAMES: usize = 33;
 enum Frame {
     Left {
         parent: ObjectRef,

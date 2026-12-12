@@ -236,7 +236,9 @@ Continue 才恢复普通调度。另一个任务占用同 Owner 同步段时不�
 
 Runtime 的 `DebugCapturePolicy` 缺省完全关闭，不预留历史或捕获预算。应用可在创建 Owner 前
 调用 `set_debug_capture_policy(DebugCapturePolicy::editor(), DebugHistoryLimits::default())`。
-Editor 策略保留每 VM 至多 128 条／32 KiB 轨迹，故障至多 16 帧、64 值／16 KiB；
+采集本身不改变调度。编辑器单独启用 `set_pause_on_execution_limit(true)`，在任务因调用深度或
+步数耗尽而结束后暂停会话。继续时只推进剩余工作。默认运行器不启用这项暂停策略。
+Editor 策略保留每 VM 至多 128 条／32 KiB 轨迹，故障至多 64 帧、256 值／64 KiB。
 `DebugHistoryLimits` 缺省为 32 条／2 MiB。安装策略先预检全部 VM 的已计费捕获增长、
 会话 live-bytes、调试代际与查询 epoch，再统一更新。VM 捕获预留与 Runtime 终态历史
 预留分别计费；历史预留始终计入 `debug_bytes`，故障时不临时申请新的执行预算。

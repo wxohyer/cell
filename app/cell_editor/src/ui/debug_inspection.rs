@@ -16,11 +16,7 @@ const ROW_LIMIT: usize = 128;
 const HISTORY_LIMIT: usize = 32;
 const CALL_LIMIT: usize = 64;
 fn limits() -> DebugSnapshotLimits {
-    DebugSnapshotLimits {
-        frames: 32,
-        values: 128,
-        bytes: 32 * 1024,
-    }
+    DebugSnapshotLimits::default()
 }
 fn caption(text: &str) -> String {
     text.chars()
@@ -38,7 +34,17 @@ pub(super) fn short_id(id: impl std::fmt::Display) -> String {
         .rev()
         .collect()
 }
+fn execution_limit_caption(message: &str) -> Option<&'static str> {
+    use ::blueprint::ExecutionLimitFault;
+    Some(match ExecutionLimitFault::from_message(message)? {
+        ExecutionLimitFault::Depth => "调用深度达到上限，请检查递归退出条件",
+        ExecutionLimitFault::Steps => "执行步数达到上限，请检查循环和递归退出条件",
+    })
+}
 fn diagnostic_caption(message: &str) -> &'static str {
+    if let Some(reason) = execution_limit_caption(message) {
+        return reason;
+    }
     let message = message.to_ascii_lowercase();
     if message.contains("must execute through flow before its data output is read") {
         "读取了未执行节点的输出，请检查执行线或改用 Get 读取变量"
@@ -378,6 +384,21 @@ impl InspectionUi {
             .nodes
             .get(&(target.graph, target.node))
             .map(String::as_str)
+    }
+
+    pub(super) fn limit_status(&self) -> Option<String> {
+        let selected = self.selected_history.as_ref()?;
+        let entry = self.history.iter().find(|entry| &entry.lease == selected)?;
+        let reason = execution_limit_caption(entry.fault_message.as_deref()?)?;
+        let Some(frame) = self.frames.first() else {
+            return Some(reason.into());
+        };
+        let node = frame.source.as_ref().map(|source| self.names.node(source));
+        Some(format!(
+            "{reason} · {} · {} 帧",
+            node.unwrap_or_else(|| self.names.graph(frame.graph)),
+            self.frames.len()
+        ))
     }
 
     pub(super) fn terminal_status(&self) -> Option<&'static str> {

@@ -93,7 +93,7 @@ Pin 查询只观察已有求值输入、当前缓存阶段、已执行副作用�
 栈快照包含参数、帧私有 locals/epoch、输出和已有临时值，父帧来源保留实际待返回调用位置。
 
 `DebugCapturePolicy::default()` 完全关闭 trace 与故障捕获。`editor()` 启用最多 128 条、
-32 KiB trace 和最多 16 帧、64 值、16 KiB 故障快照；`debug_capture_policy_growth`
+32 KiB trace 和最多 64 帧、256 值、64 KiB 故障快照；`debug_capture_policy_growth`
 供 Runtime 预检新增 reservation，`set_debug_capture_policy` 在启用前计入 Invocation
 累计预算，各类容量按高水位预留，重复切换不重复收费。Trace 观察真实可见检查点，
 无需断点策略；同一帧/访问/阶段去重，生成绑定不作为可见执行节点。`debug_trace`

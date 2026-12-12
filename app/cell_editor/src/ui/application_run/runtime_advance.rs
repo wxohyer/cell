@@ -541,6 +541,7 @@ impl CellEditor {
             &mut host,
             breakpoint_bindings.policies.clone(),
         )?;
+        run.session_mut().set_pause_on_execution_limit(true);
         self.breakpoint_binding.installed(
             run.observe().run,
             self.project_controller.application_session_generation(),

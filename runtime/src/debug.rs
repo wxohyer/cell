@@ -75,6 +75,7 @@ pub(crate) struct InstallRecord {
 }
 #[derive(Default)]
 pub(crate) struct RuntimeDebug {
+    pub pause_on_execution_limit: bool,
     pub inspection: crate::debug_inspection::RuntimeInspection,
     pub generation: u64,
     pub host_generation: u64,
@@ -89,6 +90,12 @@ pub(crate) struct RuntimeDebug {
     pub cross_steps: BTreeMap<TaskId, crate::debug_calls::SyncDebugReturn>,
 }
 impl RunSession {
+    /// Editor opt-in. Capture alone never changes scheduling. The failed task
+    /// retires normally; resume only advances the remaining session.
+    pub fn set_pause_on_execution_limit(&mut self, enabled: bool) {
+        self.debug.pause_on_execution_limit = enabled;
+    }
+
     /// The Kernel remains the single policy source; UI adapters change only desired fields.
     pub fn debug_policy(&self, instance: InstanceHandle) -> RuntimeResult<DebugPolicy> {
         let record = self.instance(instance)?;

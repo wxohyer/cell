@@ -782,7 +782,11 @@ impl CellEditor {
                 })
                 .collect(),
             selected: self.debugger_ui.selected,
-            status: self.debugger_ui.status.clone(),
+            status: self
+                .debugger_ui
+                .inspection
+                .limit_status()
+                .unwrap_or_else(|| self.debugger_ui.status.clone()),
             stack: String::new(),
             variables: String::new(),
             inspection,

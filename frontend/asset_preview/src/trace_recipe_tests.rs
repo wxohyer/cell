@@ -24,8 +24,15 @@ use render::{
 
 #[test]
 fn model_detail_fades_in_only_on_native_completed_sweeps() {
-    let view = |scale, moving| {
-        ModelViewport::new(math::Vec2::splat(512.), 2., 8192, scale, moving).unwrap()
+    let view = |scale, moving: bool| {
+        ModelViewport::new(
+            math::Vec2::splat(512.),
+            2.,
+            8192,
+            scale,
+            moving.then_some(262_144),
+        )
+        .unwrap()
     };
     let native = view(1., false);
     assert_eq!(native.detail_strength(0), 0.);

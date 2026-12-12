@@ -279,7 +279,7 @@ impl ModelDocument {
         p.trace.glossy_bounces = p.trace.max_bounces;
         p.trace.roulette_start = p.trace.max_bounces;
         p.output.samples_per_pixel = self.controls.trace_samples();
-        p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
+        p.output.batch_pixels = self.controls.trace_batch_pixels();
         p.stage = RecipeStage::Parts {
             recipe: self
                 .controls
@@ -628,7 +628,7 @@ impl ModelDocument {
             frame.scale_factor,
             frame.context.device().limits().max_texture_dimension_2d,
             self.controls.trace_scale(),
-            moving,
+            moving.then(|| self.controls.trace_batch_pixels()),
         ) else {
             return true;
         };

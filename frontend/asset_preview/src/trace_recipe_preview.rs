@@ -96,7 +96,7 @@ impl ModelViewport {
         dpr: f32,
         limit: u32,
         scale: f32,
-        moving: bool,
+        motion_batch: Option<u32>,
     ) -> Option<Self> {
         let (w, h) = (
             f64::from(bounds.x) * f64::from(dpr),
@@ -128,14 +128,15 @@ impl ModelViewport {
         let display = (physical(w), physical(h));
         let (x, y) = (f64::from(display.0), f64::from(display.1));
         let mut factor = f64::from(scale);
-        if moving {
-            // Aim for one interactive quantum per moving view. Never increase
-            // the user's chosen sampling scale, even on small viewports.
-            let pixels = render::core::gpu_work::GpuWorkPriority::Interactive.pixel_quantum();
+        if let Some(batch) = motion_batch {
+            // Leave room for filtering and UI in a motion frame. At 4K pixels
+            // per batch allow four batches to avoid a postage-stamp preview.
+            let quantum = render::core::gpu_work::GpuWorkPriority::Interactive.pixel_quantum();
+            let pixels = batch.clamp(16_384, quantum / 2);
             factor = (factor * 0.5).min((f64::from(pixels) / (x * y)).sqrt());
         }
         let dim = |v: f64| {
-            if moving {
+            if motion_batch.is_some() {
                 (v * factor).floor().max(1.) as u32
             } else {
                 (v * factor).round().max(1.) as u32

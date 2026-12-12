@@ -803,7 +803,9 @@ fn model_interactive_resize_preserves_complete_front_and_restarts_at_physical_si
     preview.set_model_camera(camera);
     preview.set_model_exposure(0.);
     preview.set_model_denoise(render::pathtrace::GpuDenoiseMode::Standard);
-    let viewport = |moving| ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., moving).unwrap();
+    let viewport = |moving: bool| {
+        ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., moving.then_some(262_144)).unwrap()
+    };
     let allowance = TraceRecipeAllowance {
         start_job: true,
         encode_batch: true,
@@ -890,7 +892,7 @@ fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
     view.producer.set_model_camera(camera);
     // The Host authorizes 32² but the display and readback are 64².
     view.producer
-        .set_model_viewport(ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., false).unwrap());
+        .set_model_viewport(ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., None).unwrap());
     view.producer.set_model_denoise(GpuDenoiseMode::Standard);
     view.producer.set_model_exposure(0.);
     let blocked_upload = std::cell::Cell::new(false);

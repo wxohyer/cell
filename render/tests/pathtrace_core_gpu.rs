@@ -461,6 +461,96 @@ fn normal_map_follows_scaled_and_mirrored_surface_axes() {
 }
 
 #[test]
+fn grazing_metal_preserves_normal_detail_and_reflects_above_the_surface() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let mut sheet = make_cube_primitive(1.);
+        sheet.indices.truncate(6);
+        // On the +Z face +U points along +X and +V along -Y. The texel below
+        // therefore encodes a world-space tilt proportional to (153, 103).
+        let binding = TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: identity_uv(),
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: None,
+            },
+        };
+        let mut scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "metal sheet".into(),
+                geometry: sheet,
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                metallic: 1.,
+                roughness: 0.05,
+                ..Default::default()
+            }],
+            textures: vec![TraceTexture::Authored {
+                mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![204, 76, 157, 255])],
+            }],
+            default_camera: TraceCamera {
+                target: [0., 0., 1.],
+                projection: TraceProjection::Orthographic { half_height: 0.001 },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (mapped, scale, x, z) in [
+            (true, 0., 0., 1.),
+            (true, 0.2, 0., 1.),
+            (true, 3., 0.8, 0.6),
+            (true, 3., -0.8, 0.6),
+            (true, 1e24, 0., 1.), // squaring an unscaled perturbation would overflow f32
+            (false, 3., 0.8, 0.6),
+            (false, 3., -1., 0.005),
+        ] {
+            let unit = |v: [f32; 3]| {
+                let length = v[0].hypot(v[1]).hypot(v[2]);
+                v.map(|c| c / length)
+            };
+            let expected = unit([153. * scale, 103. * scale, 59.]);
+            let normal = if mapped { [0., 0., 1.] } else { expected };
+            scene.meshes[0].geometry.normals.as_mut().unwrap()[..4].fill(normal);
+            scene.materials[0].maps[2] = mapped.then(|| binding.clone());
+            scene.materials[0].normal_scale = scale;
+            scene.default_camera.position = [x, 0., 1. + z];
+            let prepared = Arc::new(prepare(&scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new(domain.clone(), prepared, camera, 8, 8, 1).unwrap();
+            job.settings.debug_mode = 1;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            let [nx, ny, nz, _] = image.pixels[36].map(|c| 2. * c - 1.);
+            if scale < 1. {
+                for (actual, wanted) in [nx, ny, nz].into_iter().zip(expected) {
+                    assert!((actual - wanted).abs() < 0.0002, "scale={scale}");
+                }
+            } else {
+                let [vx, _, vz] = unit([x, 0., z]);
+                let reflected_z = 2. * (nx * vx + nz * vz) * nz - vz;
+                assert!(nx > 0. && ny > 0. && nz > 0.);
+                assert!((nx * expected[1] - ny * expected[0]).abs() < 0.0002);
+                assert!(
+                    (reflected_z - (0.9 * vz).min(0.01)).abs() < 0.0002,
+                    "mapped={mapped}, view=({x},0,{z}), reflected_z={reflected_z}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn furnace_and_turquin_multiscatter_energy_conservation() {
     pollster::block_on(async {
         let domain = gpu_domain().await;

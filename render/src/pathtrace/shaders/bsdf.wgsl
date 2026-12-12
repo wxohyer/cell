@@ -44,25 +44,40 @@ fn sample_turquin_transmissive(cos_theta: f32, roughness: f32, ior: f32, front_f
 
 // --- Shading Normal Regularization (prevents black fringes on normal-mapped grazing edges) ---
 
-fn ensure_valid_reflection_normal(ns: vec3<f32>, ng: vec3<f32>, wo: vec3<f32>) -> vec3<f32> {
-    let r = reflect(-wo, ns);
-    if dot(ng, r) >= 1e-4 {
-        return ns;
+fn mapped_normal(texel: vec3<f32>, scale: f32, t: vec3<f32>, b: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let local = texel * 2.0 - vec3<f32>(1.0);
+    // glTF scales both tangent axes only. Factor out max(1, scale) before
+    // normalization so even large finite scales cannot overflow the squared length.
+    let xy = local.xy * min(1.0, scale);
+    let z = max(local.z, 0.0) / max(1.0, scale);
+    let v = t * xy.x + b * xy.y + n * z;
+    if dot(v, v) <= 1e-20 {
+        return n;
     }
-    let wi = normalize(r - ng * (dot(ng, r) - 1e-4));
-    return normalize(wo + wi);
+    return normalize(v);
 }
 
-fn ensure_valid_view_normal(ns_in: vec3<f32>, ng: vec3<f32>, wo: vec3<f32>) -> vec3<f32> {
-    var ns = ns_in;
-    let n_dot_v = dot(ns, wo);
-    if n_dot_v < 1e-4 {
-        ns = normalize(ns + wo * ((1e-4 - n_dot_v) + 1e-5));
+fn valid_shading_normal(ns: vec3<f32>, ng: vec3<f32>, wo: vec3<f32>) -> vec3<f32> {
+    let z = dot(wo, ng);
+    let cos_n = dot(ns, ng);
+    let limit = min(0.9 * z, 0.01);
+    if cos_n > 0.0 && 2.0 * dot(wo, ns) * cos_n - z >= limit {
+        return ns;
     }
-    if dot(ns, ng) < 0.0 {
-        ns = normalize(ns - ng * dot(ns, ng));
+
+    // Rotate towards ng in the original tilt plane. Projecting the reflected
+    // ray onto the surface instead can rotate the azimuth of a normal-map detail.
+    let tilt = ns - ng * cos_n;
+    if z <= 1e-6 || dot(tilt, tilt) <= 1e-12 {
+        return ng;
     }
-    return ns;
+    let axis = normalize(tilt);
+    let x = dot(wo, axis);
+    // The reflected ray's height is z*cos(2θ) + x*sin(2θ). Solve for
+    // tan(θ) at the limit, rationalizing the positive root when x < 0.
+    let root = sqrt(x * x + (z - limit) * (z + limit));
+    let sin_cos = select(vec2<f32>(z - limit, root - x), vec2<f32>(root + x, z + limit), x >= 0.0);
+    return normalize(axis * sin_cos.x + ng * sin_cos.y);
 }
 
 // --- Surface Record Unpacking & Evaluation ---
@@ -221,12 +236,10 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, roughness_floor: 
     // Normal map perturbation + reflection/view validity clamping.
     var final_n = shading_n;
     if slots_0_3.z >= 0 && m2.w > 0.0 {
-        let nmap = sample_atlas_info(slots_0_3.z, uv01, uv23).rgb * 2.0 - vec3<f32>(1.0);
-        let scaled_n = normalize(vec3<f32>(nmap.xy * m2.w, max(nmap.z, 1e-4)));
-        final_n = normalize(world_t * scaled_n.x + world_b * scaled_n.y + shading_n * scaled_n.z);
-        final_n = ensure_valid_reflection_normal(final_n, hit.geom_normal, world_wo);
+        let nmap = sample_atlas_info(slots_0_3.z, uv01, uv23).rgb;
+        final_n = mapped_normal(nmap, m2.w, world_t, world_b, shading_n);
     }
-    final_n = ensure_valid_view_normal(final_n, hit.geom_normal, world_wo);
+    final_n = valid_shading_normal(final_n, hit.geom_normal, world_wo);
     surf.normal = final_n;
 
     // Re-orthonormalize tangent frame around `final_n` and apply `KHR_materials_anisotropy` rotation/map.
@@ -292,11 +305,10 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, roughness_floor: 
 
         var coat_n = shading_n;
         if slots_8_11.y >= 0 {
-            let cn_tex = sample_atlas_info(slots_8_11.y, uv01, uv23).rgb * 2.0 - vec3<f32>(1.0);
-            coat_n = normalize(world_t * cn_tex.x + world_b * cn_tex.y + shading_n * max(cn_tex.z, 1e-4));
-            coat_n = ensure_valid_reflection_normal(coat_n, hit.geom_normal, world_wo);
+            let cn_tex = sample_atlas_info(slots_8_11.y, uv01, uv23).rgb;
+            coat_n = mapped_normal(cn_tex, 1.0, world_t, world_b, shading_n);
         }
-        coat_n = ensure_valid_view_normal(coat_n, hit.geom_normal, world_wo);
+        coat_n = valid_shading_normal(coat_n, hit.geom_normal, world_wo);
         surf.clearcoat_normal = coat_n;
         surf.clearcoat_basis = build_orthonormal_basis(coat_n);
         surf.clearcoat_inv_basis = transpose(surf.clearcoat_basis);

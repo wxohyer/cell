@@ -691,9 +691,8 @@ impl Widget for ImageViewport {
                         ctx.request_focus();
                         ctx.stop_propagation();
                     }
-                    PointerEventKind::Move if self.press.is_some() => {
+                    PointerEventKind::Move if let Some(press) = self.press => {
                         // The captured press owns the gesture, including motion outside bounds.
-                        let press = self.press.unwrap();
                         if press.emit_gestures {
                             self.emit_gesture(
                                 ctx,
@@ -712,7 +711,9 @@ impl Widget for ImageViewport {
                             .is_some_and(|press| press.button == pointer.button) =>
                     {
                         self.motion(ctx, pointer.position);
-                        let press = self.press.take().unwrap();
+                        let Some(press) = self.press.take() else {
+                            return;
+                        };
                         ctx.release_pointer();
                         if self.emit_transform_keys
                             && press.button == PointerButton::Primary

@@ -484,6 +484,16 @@ impl ResizeHandle {
     }
 }
 
+pub(super) const MIN_ARTBOARD_VISIBLE_MARGIN: f32 = 80.0;
+const RUBBER_BAND_INITIAL_SCALE: f32 = 0.55;
+const RUBBER_BAND_STIFFNESS: f32 = 60.0;
+const RUBBER_BAND_MAX_OVERSCROLL: f32 = 180.0;
+const BOUNCE_SPRING_OMEGA: f32 = 16.0;
+const FOCUS_SPRING_OMEGA: f32 = 14.0;
+const BOUNCE_STOP_EPSILON: f32 = 0.25;
+const BOUNCE_STOP_VELOCITY: f32 = 2.0;
+const NODE_VISIBLE_MIN_PX: f32 = 16.0;
+
 pub(super) fn canvas_ruler_offset(mode: UiAuthorMode) -> Vec2 {
     match mode {
         UiAuthorMode::Design => Vec2::splat(CANVAS_RULER_SIZE),
@@ -496,6 +506,293 @@ pub(super) fn canvas_content_contains(bounds: Rect, point: Vec2) -> bool {
         && point.y >= bounds.min.y + CANVAS_RULER_SIZE
         && point.x < bounds.max.x
         && point.y < bounds.max.y
+}
+
+pub(super) fn canvas_ruler_corner_contains(bounds: Rect, point: Vec2) -> bool {
+    let local = point - bounds.min;
+    local.x >= 0.0
+        && local.y >= 0.0
+        && local.x < CANVAS_RULER_SIZE
+        && local.y < CANVAS_RULER_SIZE
+        && point.x < bounds.max.x
+        && point.y < bounds.max.y
+}
+
+/// 计算画布平移的安全边界 `[min_pan, max_pan]`，保证画板至少保留可见余量在视口内。
+pub(super) fn canvas_pan_bounds(
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> Option<(Vec2, Vec2)> {
+    if !zoom.is_finite() || zoom <= 0.0 || viewport.x <= 0.0 || viewport.y <= 0.0 {
+        return None;
+    }
+    let size = bounds.size();
+    let inset = canvas_ruler_offset(mode);
+    let available = size - inset;
+    if available.x <= 0.0 || available.y <= 0.0 {
+        return None;
+    }
+    let artboard = viewport * zoom;
+    let axis_bounds = |avail: f32, art: f32, inset_a: f32, size_a: f32| -> (f32, f32) {
+        let visible = MIN_ARTBOARD_VISIBLE_MARGIN
+            .min(avail * 0.5)
+            .min(art * 0.5)
+            .max(1.0);
+        let min_p = inset_a + visible - art;
+        let max_p = size_a - visible;
+        if min_p > max_p {
+            let mid = (min_p + max_p) * 0.5;
+            (mid, mid)
+        } else {
+            (min_p, max_p)
+        }
+    };
+    let (min_x, max_x) = axis_bounds(available.x, artboard.x, inset.x, size.x);
+    let (min_y, max_y) = axis_bounds(available.y, artboard.y, inset.y, size.y);
+    Some((Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)))
+}
+
+pub(super) fn clamp_canvas_pan(
+    pan: Vec2,
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> Vec2 {
+    let Some((min_pan, max_pan)) = canvas_pan_bounds(bounds, viewport, zoom, mode) else {
+        return pan;
+    };
+    Vec2::new(pan.x.clamp(min_pan.x, max_pan.x), pan.y.clamp(min_pan.y, max_pan.y))
+}
+
+pub(super) fn canvas_pan_overscroll(
+    pan: Vec2,
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> Vec2 {
+    pan - clamp_canvas_pan(pan, bounds, viewport, zoom, mode)
+}
+
+fn apply_rubber_band_axis(pos: f32, delta: f32, min_p: f32, max_p: f32) -> f32 {
+    if !delta.is_finite() || delta == 0.0 {
+        return pos;
+    }
+    let raw_next = pos + delta;
+    if raw_next >= min_p && raw_next <= max_p {
+        return raw_next;
+    }
+    // 朝向安全区内部返回时保持 1:1 跟手，不施加阻尼。
+    if (pos < min_p && delta > 0.0) || (pos > max_p && delta < 0.0) {
+        return raw_next;
+    }
+    // 先用 1:1 走到边界，再对超出部分施加手机式渐进橡皮筋阻尼。
+    let (boundary, current_over, extra) = if delta < 0.0 {
+        if pos > min_p {
+            (min_p, 0.0, raw_next - min_p)
+        } else {
+            (min_p, min_p - pos, delta)
+        }
+    } else if pos < max_p {
+        (max_p, 0.0, raw_next - max_p)
+    } else {
+        (max_p, pos - max_p, delta)
+    };
+    let ratio = 1.0 + current_over / RUBBER_BAND_STIFFNESS;
+    let scale = RUBBER_BAND_INITIAL_SCALE / (ratio * ratio);
+    let damped = extra * scale;
+    let next_over = (current_over + damped.abs()).min(RUBBER_BAND_MAX_OVERSCROLL);
+    if delta < 0.0 {
+        boundary - next_over
+    } else {
+        boundary + next_over
+    }
+}
+
+/// 对平移增量施加越界橡皮筋阻尼：安全区内 1:1 移动，越界后阻力渐增并设有软上限。
+pub(super) fn apply_rubber_band_pan_delta(
+    pan: Vec2,
+    delta: Vec2,
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> Vec2 {
+    let Some((min_pan, max_pan)) = canvas_pan_bounds(bounds, viewport, zoom, mode) else {
+        return pan + delta;
+    };
+    Vec2::new(
+        apply_rubber_band_axis(pan.x, delta.x, min_pan.x, max_pan.x),
+        apply_rubber_band_axis(pan.y, delta.y, min_pan.y, max_pan.y),
+    )
+}
+
+fn step_critically_damped_axis(
+    pos: &mut f32,
+    vel: &mut f32,
+    target: f32,
+    omega: f32,
+    dt: f32,
+) -> bool {
+    let x = *pos - target;
+    if x.abs() <= BOUNCE_STOP_EPSILON && vel.abs() <= BOUNCE_STOP_VELOCITY {
+        let snapped = *pos != target;
+        *pos = target;
+        *vel = 0.0;
+        return snapped;
+    }
+    let exp = (-omega * dt).exp();
+    let c = *vel + omega * x;
+    let next_x = (x + c * dt) * exp;
+    let next_v = (*vel - c * omega * dt) * exp;
+    if next_x.abs() <= BOUNCE_STOP_EPSILON && next_v.abs() <= BOUNCE_STOP_VELOCITY {
+        *pos = target;
+        *vel = 0.0;
+    } else {
+        *pos = target + next_x;
+        *vel = next_v;
+    }
+    true
+}
+
+/// 使用临界阻尼弹簧将越界画布平滑回弹至安全边界，返回本帧是否发生位移。
+pub(super) fn step_pan_bounce_back(
+    pan: &mut Vec2,
+    velocity: &mut Vec2,
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+    dt: f32,
+) -> bool {
+    if !dt.is_finite() || dt <= 0.0 {
+        return false;
+    }
+    let target = clamp_canvas_pan(*pan, bounds, viewport, zoom, mode);
+    let dt = dt.min(0.05);
+    let moved_x =
+        step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, BOUNCE_SPRING_OMEGA, dt);
+    let moved_y =
+        step_critically_damped_axis(&mut pan.y, &mut velocity.y, target.y, BOUNCE_SPRING_OMEGA, dt);
+    moved_x || moved_y
+}
+
+/// 使用临界阻尼弹簧将画布平滑缓动到指定目标位置，返回 `(本帧是否位移, 是否已到位)`。
+pub(super) fn step_pan_to_target(
+    pan: &mut Vec2,
+    velocity: &mut Vec2,
+    target: Vec2,
+    dt: f32,
+) -> (bool, bool) {
+    if !dt.is_finite() || dt <= 0.0 {
+        let settled = (*pan - target).length() <= BOUNCE_STOP_EPSILON
+            && velocity.length() <= BOUNCE_STOP_VELOCITY;
+        return (false, settled);
+    }
+    let dt = dt.min(0.05);
+    let moved_x =
+        step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, FOCUS_SPRING_OMEGA, dt);
+    let moved_y =
+        step_critically_damped_axis(&mut pan.y, &mut velocity.y, target.y, FOCUS_SPRING_OMEGA, dt);
+    let settled = *pan == target && *velocity == Vec2::ZERO;
+    (moved_x || moved_y, settled)
+}
+
+/// 判断节点在当前画布平移与缩放下是否位于可用视口区域内。
+pub(super) fn node_visible_in_canvas_viewport(
+    node_world: Rect,
+    pan: Vec2,
+    bounds: Rect,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> bool {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return true;
+    }
+    let inset = canvas_ruler_offset(mode);
+    let size = bounds.size();
+    if size.x <= inset.x || size.y <= inset.y {
+        return true;
+    }
+    let node_screen = Rect::from_min_max(pan + node_world.min * zoom, pan + node_world.max * zoom);
+    let overlap_w = node_screen.max.x.min(size.x) - node_screen.min.x.max(inset.x);
+    let overlap_h = node_screen.max.y.min(size.y) - node_screen.min.y.max(inset.y);
+    let min_vis_w = NODE_VISIBLE_MIN_PX.min(node_screen.width() * 0.5).max(1.0);
+    let min_vis_h = NODE_VISIBLE_MIN_PX.min(node_screen.height() * 0.5).max(1.0);
+    overlap_w >= min_vis_w && overlap_h >= min_vis_h
+}
+
+/// 计算将节点居中到可用画布视口中心所需的目标平移值（钳制在安全边界内）。
+pub(super) fn canvas_pan_target_for_node(
+    node_world: Rect,
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> Option<Vec2> {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return None;
+    }
+    let inset = canvas_ruler_offset(mode);
+    let size = bounds.size();
+    if size.x <= inset.x || size.y <= inset.y {
+        return None;
+    }
+    let content_center = (inset + size) * 0.5;
+    let node_center = (node_world.min + node_world.max) * 0.5;
+    let ideal_pan = content_center - node_center * zoom;
+    Some(clamp_canvas_pan(ideal_pan, bounds, viewport, zoom, mode))
+}
+
+/// 若节点当前不在设计画布视口内，则启动平滑缓动将其移动到视口中心。
+pub(super) fn focus_node_if_outside_viewport_state(s: &mut State, node: UiNodeId) -> bool {
+    if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
+        return false;
+    }
+    let Some(preview_node) = s
+        .preview
+        .as_ref()
+        .and_then(|p| p.geometry())
+        .and_then(|g| g.nodes.get(&node))
+        .filter(|n| n.visible)
+    else {
+        return false;
+    };
+    let node_world = preview_node.actual_bounds;
+    if ![node_world.min.x, node_world.min.y, node_world.max.x, node_world.max.y]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return false;
+    }
+    if node_visible_in_canvas_viewport(
+        node_world,
+        s.canvas.pan,
+        s.canvas.bounds,
+        s.canvas.zoom,
+        s.mode,
+    ) {
+        return false;
+    }
+    let Some(target) = canvas_pan_target_for_node(
+        node_world,
+        s.canvas.bounds,
+        s.canvas.viewport,
+        s.canvas.zoom,
+        s.mode,
+    ) else {
+        return false;
+    };
+    if (target - s.canvas.pan).length() <= BOUNCE_STOP_EPSILON {
+        return false;
+    }
+    s.canvas.pan_inertia.cancel();
+    s.canvas.pan_dragging = false;
+    s.canvas.pan_target = Some(target);
+    true
 }
 
 pub(super) fn canvas_grid_step(zoom: f32) -> f32 {
@@ -631,6 +928,9 @@ impl AuthorView {
             0 => {
                 set_view_mode(s, UiAuthorMode::Design);
                 s.canvas.pan_inertia.cancel();
+                s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                s.canvas.pan_target = None;
+                s.canvas.pan_dragging = false;
                 Self::clear_preview_interaction(s);
                 if let Some(preview) = &mut s.preview {
                     preview.reset_clipboard_session();
@@ -639,6 +939,9 @@ impl AuthorView {
             1 => {
                 set_view_mode(s, UiAuthorMode::Preview);
                 s.canvas.pan_inertia.cancel();
+                s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                s.canvas.pan_target = None;
+                s.canvas.pan_dragging = false;
                 Self::clear_preview_interaction(s);
             }
             2 => {
@@ -687,6 +990,7 @@ impl AuthorView {
             state: state.clone(),
             interaction: CanvasInteraction::None,
             last_primary_click: None,
+            last_ruler_corner_click: None,
             palette_controls: matches!(kind, Kind::Palette)
                 .then(|| UiWidgetPalette::new(state.clone())),
             transient: None,

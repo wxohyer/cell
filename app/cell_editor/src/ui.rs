@@ -9,6 +9,8 @@ mod workbench_layout;
 mod host_application;
 mod scene_and_inspector;
 
+#[path = "ui/appearance_card.rs"]
+mod appearance_card;
 #[path = "ui/application_run.rs"]
 mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -241,8 +243,8 @@ mod automation_preview_tests;
 mod preview_clipboard_tests;
 
 use eui::{
-    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, ThemeDefinition, UiActionKind,
-    UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, UiActionKind, UiActionValue, UiFrame,
+    UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 #[cfg(target_arch = "wasm32")]
 use eui::{ListItem, ListItemId, ListView, Modal, TextInput};

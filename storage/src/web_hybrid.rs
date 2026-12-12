@@ -1,5 +1,8 @@
 //! IndexedDB-authoritative Web storage with an OPFS content mirror.
 
+use std::collections::HashSet;
+use std::sync::Mutex;
+
 use js_sys::Uint8Array;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -12,6 +15,8 @@ use crate::{
     AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
     StorageMetadata, StorageMutation, StorageScheme, VirtualPath, WebStorage,
 };
+
+const MAX_VERIFIED_MIRROR_CACHE: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WebStorageTier {
@@ -27,6 +32,7 @@ pub enum WebStorageTier {
 pub struct WebHybridStorage {
     indexed_db: WebStorage,
     opfs: Option<OpfsContentMirror>,
+    verified_mirrors: Mutex<HashSet<VirtualPath>>,
 }
 
 impl WebHybridStorage {
@@ -35,7 +41,11 @@ impl WebHybridStorage {
         let opfs = OpfsContentMirror::open(&sanitize_namespace(name))
             .await
             .ok();
-        Ok(Self { indexed_db, opfs })
+        Ok(Self {
+            indexed_db,
+            opfs,
+            verified_mirrors: Mutex::new(HashSet::new()),
+        })
     }
 
     pub const fn tier(&self) -> WebStorageTier {
@@ -46,6 +56,27 @@ impl WebHybridStorage {
         }
     }
 
+    fn mark_mirror_verified(&self, path: &VirtualPath) {
+        if let Ok(mut cache) = self.verified_mirrors.lock() {
+            if cache.len() >= MAX_VERIFIED_MIRROR_CACHE && !cache.contains(path) {
+                cache.clear();
+            }
+            cache.insert(path.clone());
+        }
+    }
+
+    fn invalidate_mirror(&self, path: &VirtualPath) {
+        if let Ok(mut cache) = self.verified_mirrors.lock() {
+            cache.remove(path);
+        }
+    }
+
+    fn is_mirror_cached(&self, path: &VirtualPath) -> bool {
+        self.verified_mirrors
+            .lock()
+            .is_ok_and(|cache| cache.contains(path))
+    }
+
     async fn mirror_write(&self, path: &VirtualPath, bytes: &[u8]) {
         if let Some(opfs) = &self.opfs {
             if is_immutable_segment_path(path) {
@@ -54,14 +85,19 @@ impl WebHybridStorage {
                 && let Ok(stamp_path) = mirror_stamp_path(path)
             {
                 let stamp = content_stamp(bytes);
-                if opfs.write(path, bytes).await.is_ok() {
-                    let _ = opfs.write(&stamp_path, &stamp).await;
+                if opfs.write(path, bytes).await.is_ok()
+                    && opfs.write(&stamp_path, &stamp).await.is_ok()
+                {
+                    self.mark_mirror_verified(path);
+                } else {
+                    self.invalidate_mirror(path);
                 }
             }
         }
     }
 
     async fn mirror_remove(&self, path: &VirtualPath) {
+        self.invalidate_mirror(path);
         if let Some(opfs) = &self.opfs {
             if is_immutable_segment_path(path) {
                 let _ = opfs.remove(path).await;
@@ -78,6 +114,9 @@ impl WebHybridStorage {
         let Some(opfs) = &self.opfs else {
             return false;
         };
+        if self.is_mirror_cached(path) {
+            return true;
+        }
         let Ok(stamp_path) = mirror_stamp_path(path) else {
             return false;
         };
@@ -85,9 +124,14 @@ impl WebHybridStorage {
         let Ok(authoritative) = self.indexed_db.read_async(&stamp_path, &context).await else {
             return false;
         };
-        opfs.read(&stamp_path, &context)
+        let current = opfs
+            .read(&stamp_path, &context)
             .await
-            .is_ok_and(|mirrored| mirrored == authoritative)
+            .is_ok_and(|mirrored| mirrored == authoritative);
+        if current {
+            self.mark_mirror_verified(path);
+        }
+        current
     }
 
     // 两个整读入口共用 stamp → OPFS → 鲜读 IDB 的顺序；私有 Future 内联，避免再包一层 Box。
@@ -107,10 +151,14 @@ impl WebHybridStorage {
         if is_content_path(path)
             && self.mirror_is_current(path).await
             && let Some(opfs) = &self.opfs
-            && let Ok(bytes) = opfs.read(path, context).await
         {
-            context.check(bytes.len() as u64)?;
-            return Ok(bytes);
+            match opfs.read(path, context).await {
+                Ok(bytes) => {
+                    context.check(bytes.len() as u64)?;
+                    return Ok(bytes);
+                }
+                Err(_) => self.invalidate_mirror(path),
+            }
         }
         self.indexed_db.read_async(path, context).await
     }
@@ -167,9 +215,11 @@ impl AsyncStorage for WebHybridStorage {
             if is_content_path(path)
                 && self.mirror_is_current(path).await
                 && let Some(opfs) = &self.opfs
-                && let Ok(bytes) = opfs.read_range(path, range, context).await
             {
-                return Ok(bytes);
+                match opfs.read_range(path, range, context).await {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(_) => self.invalidate_mirror(path),
+                }
             }
             self.indexed_db.read_range_async(path, range, context).await
         })
@@ -183,6 +233,7 @@ impl AsyncStorage for WebHybridStorage {
     ) -> StorageFuture<'a, ()> {
         Box::pin(async move {
             if is_content_path(path) {
+                self.invalidate_mirror(path);
                 self.indexed_db
                     .apply_batch_atomic_async(
                         &[
@@ -218,6 +269,7 @@ impl AsyncStorage for WebHybridStorage {
             for mutation in mutations {
                 authoritative.push(mutation.clone());
                 if is_content_path(mutation.path()) {
+                    self.invalidate_mirror(mutation.path());
                     authoritative.push(match mutation {
                         StorageMutation::Write { path, bytes } => StorageMutation::Write {
                             path: mirror_stamp_path(path)?,
@@ -287,6 +339,7 @@ impl AsyncStorage for WebHybridStorage {
     fn remove_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
         Box::pin(async move {
             if is_content_path(path) {
+                self.invalidate_mirror(path);
                 self.indexed_db
                     .apply_batch_atomic_async(
                         &[

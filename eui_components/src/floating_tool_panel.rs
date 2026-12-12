@@ -484,7 +484,9 @@ impl Widget for FloatingToolPanel {
                         if pointer.button == PointerButton::Primary && self.drag.is_some() =>
                     {
                         self.motion(ctx, pointer.position);
-                        let drag = self.drag.take().unwrap();
+                        let Some(drag) = self.drag.take() else {
+                            return;
+                        };
                         ctx.release_pointer();
                         if drag.dragging {
                             let offset = self.preview.take().unwrap_or(drag.offset);

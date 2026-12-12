@@ -15,13 +15,30 @@ fn color_paint_rect_valid(rect: Rect) -> bool {
         && rect.height() > 0.0
 }
 
-fn color_paint_contour(rect: Rect, radius: f32) -> Vec<Vec2> {
+const COLOR_PAINT_CONTOUR_MAX: usize = 36;
+
+struct ColorPaintContour {
+    points: [Vec2; COLOR_PAINT_CONTOUR_MAX],
+    len: usize,
+}
+
+impl ColorPaintContour {
+    #[inline]
+    fn as_slice(&self) -> &[Vec2] {
+        &self.points[..self.len]
+    }
+}
+
+fn color_paint_contour(rect: Rect, radius: f32) -> ColorPaintContour {
     let radius = radius
         .max(0.0)
         .min(rect.width() * 0.5)
         .min(rect.height() * 0.5);
+    let mut points = [Vec2::ZERO; COLOR_PAINT_CONTOUR_MAX];
     if radius == 0.0 {
-        return rect.corners().to_vec();
+        let corners = rect.corners();
+        points[..4].copy_from_slice(&corners);
+        return ColorPaintContour { points, len: 4 };
     }
     let corners = [
         (
@@ -38,15 +55,16 @@ fn color_paint_contour(rect: Rect, radius: f32) -> Vec<Vec2> {
             std::f32::consts::FRAC_PI_2,
         ),
     ];
-    let mut points = Vec::with_capacity(36);
+    let mut len = 0;
     for (center, start) in corners {
         for segment in 0..=8 {
             let angle = start + segment as f32 * (std::f32::consts::FRAC_PI_2 / 8.0);
             let (sin, cos) = angle.sin_cos();
-            points.push(center + Vec2::new(cos, sin) * radius);
+            points[len] = center + Vec2::new(cos, sin) * radius;
+            len += 1;
         }
     }
-    points
+    ColorPaintContour { points, len }
 }
 
 fn color_paint_rgba(color: Color32) -> [f32; 4] {
@@ -209,20 +227,21 @@ impl<'a> Renderer<'a> {
             self.push_gradient_quad(rect, mode, data, Vec2::ZERO, Vec2::splat(1.0));
             return;
         }
-        let vertices: Vec<_> = color_paint_contour(rect, radius)
-            .into_iter()
-            .map(|position| {
-                cell_graphics::Vertex::new(position, Color32::white())
-                    .with_uv(Vec2::new(
-                        (position.x - rect.min.x) / rect.width(),
-                        (position.y - rect.min.y) / rect.height(),
-                    ))
-                    .with_mode(mode)
-                    .with_data(data)
-            })
-            .collect();
-        self.builder
-            .add_convex_polygon_with_attributes(&vertices, self.current_clip());
+        let contour = color_paint_contour(rect, radius);
+        let mut vertices = [cell_graphics::Vertex::new(Vec2::ZERO, Color32::white()); COLOR_PAINT_CONTOUR_MAX];
+        for (dst, &position) in vertices.iter_mut().zip(contour.as_slice().iter()) {
+            *dst = cell_graphics::Vertex::new(position, Color32::white())
+                .with_uv(Vec2::new(
+                    (position.x - rect.min.x) / rect.width(),
+                    (position.y - rect.min.y) / rect.height(),
+                ))
+                .with_mode(mode)
+                .with_data(data);
+        }
+        self.builder.add_convex_polygon_with_attributes(
+            &vertices[..contour.len],
+            self.current_clip(),
+        );
     }
 
     /// 程序化棋盘格：用一个四边形绘制全部格子。
@@ -279,17 +298,16 @@ impl<'a> Renderer<'a> {
             );
             return;
         }
-        let vertices: Vec<_> = color_paint_contour(rect, radius)
-            .into_iter()
-            .map(|position| {
-                cell_graphics::Vertex::new(position, light)
-                    .with_uv((position - rect.min) / size)
-                    .with_mode(COLOR_CHECKERBOARD_MODE)
-                    .with_data(data)
-            })
-            .collect();
+        let contour = color_paint_contour(rect, radius);
+        let mut vertices = [cell_graphics::Vertex::new(Vec2::ZERO, light); COLOR_PAINT_CONTOUR_MAX];
+        for (dst, &position) in vertices.iter_mut().zip(contour.as_slice().iter()) {
+            *dst = cell_graphics::Vertex::new(position, light)
+                .with_uv((position - rect.min) / size)
+                .with_mode(COLOR_CHECKERBOARD_MODE)
+                .with_data(data);
+        }
         self.builder
-            .add_convex_polygon_with_attributes(&vertices, clip);
+            .add_convex_polygon_with_attributes(&vertices[..contour.len], clip);
     }
 
     /// 在预乘 sRGB 空间中按精确分段插值绘制最多 16 个已排序色标。
@@ -352,8 +370,14 @@ impl<'a> Renderer<'a> {
             .chain(std::iter::once((1.0, stops[stops.len() - 1].1)))
         {
             if current.0 > previous.0 {
-                let polygon =
-                    color_paint_clip(&contour, direction, center, extent, previous.0, true);
+                let polygon = color_paint_clip(
+                    contour.as_slice(),
+                    direction,
+                    center,
+                    extent,
+                    previous.0,
+                    true,
+                );
                 let polygon =
                     color_paint_clip(&polygon, direction, center, extent, current.0, false);
                 let start = color_paint_premultiplied(previous.1);

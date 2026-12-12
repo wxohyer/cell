@@ -237,6 +237,7 @@
             <Left size="166"><Frame class="ce-global-nav">
               <TreeView id="global-settings-navigation" class="ce-global-tree" compact="true">
                 <TreeNode key="all" label="常用设置" icon-ref="cell/navigation/list-view"/>
+                <TreeNode key="appearance" label="外观" icon-ref="cell/widgets/color-picker"/>
                 <TreeNode key="editor" label="编辑器" expanded="true">
                   <TreeNode key="status" label="状态栏"/>
                   <TreeNode key="accessibility" label="辅助功能"/>
@@ -256,6 +257,31 @@
                     <VBox padding="0" spacing="10">
                       <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
                       <Label id="global-settings-empty" class="ce-global-caption"/>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-appearance-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="14 8 14 0" spacing="10" slot-cross-align="stretch">
+                        <Visibility id="global-settings-appearance-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1" slot-cross-align="center">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-appearance-category-visible"><Label id="global-settings-appearance-category" class="ce-global-category" text="外观"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-appearance-title" class="ce-global-row-title" text="外观"/>
+                          </HBox>
+                          <Typography id="global-settings-appearance-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch" text="选择编辑器的界面主题外观，立即生效。"/>
+                        </VBox>
+                        <HBox padding="0" spacing="12" slot-cross-align="center">
+                          <Visibility id="global-settings-appearance-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-appearance-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <AppearanceCard id="global-settings-appearance-default" variant="default"/>
+                          <AppearanceCard id="global-settings-appearance-light" variant="light"/>
+                          <AppearanceCard id="global-settings-appearance-dark" variant="dark"/>
+                        </HBox>
+                      </HBox>
                     </VBox>
                   </Visibility>
                   <Visibility id="global-settings-fps-row" slot-cross-align="stretch">

@@ -221,20 +221,7 @@ fn shape_rows(
         .environment
         .as_ref()
         .ok_or_else(|| invalid("PinShape row environment missing"))?;
-    let (node, pin, doc) = property_growth::context(state)?;
-    let rows = env
-        .pin_schema()
-        .signature_direction_upper(
-            shape.pins,
-            shape.inputs,
-            shape.outputs,
-            shape.id_bytes,
-            add(shape.label_bytes, shape.id_bytes)?,
-            node,
-            pin,
-            doc,
-        )
-        .map_err(invalid)?;
+    let rows = env.signature_rows(state, shape, cost_math::sum)?;
     let author = env
         .pin_definition_schema()
         .author_upper(shape.pins, shape.id_bytes, shape.label_bytes)

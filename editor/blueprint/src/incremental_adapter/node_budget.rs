@@ -33,8 +33,6 @@ pub(super) fn delete_components_for_test() -> serde_json::Value {
 #[path = "node_budget/pin_shape_budget.rs"]
 mod pin_shape_budget;
 pub(super) use pin_shape_budget::pin_witness_shape;
-#[path = "node_budget/request_cost.rs"]
-mod request_cost;
 #[path = "node_budget/property_growth.rs"]
 mod property_growth;
 #[cfg(test)]
@@ -42,6 +40,8 @@ mod property_growth;
 mod property_relations;
 #[path = "node_budget/property_scope_budget.rs"]
 mod property_scope_budget;
+#[path = "node_budget/request_cost.rs"]
+mod request_cost;
 use property_scope_budget::field as fee_field;
 #[path = "node_budget/catalog_cost.rs"]
 pub(super) mod catalog_cost;
@@ -98,27 +98,27 @@ pub(super) use create_profiles::{
     library_creation_measure_work,
 };
 pub(crate) use native_sizing::schema_allocation_shapes;
-pub(super) use native_sizing::{
-    caller_arc_shallow, compact_count, compact_node_bytes, map, members, native, sum,
-};
 #[cfg(test)]
 use native_sizing::{AUTHOR_VALUE_VIEW, inline_native};
 use native_sizing::{
     Native, RECORD_SCALAR_SCRATCH, SizingError, cache_refresh_work, record_metric_work,
 };
+pub(super) use native_sizing::{
+    caller_arc_shallow, compact_count, compact_node_bytes, map, members, native, sum,
+};
 use opening_shape::{CurrentPlace, Seed, Shape};
+pub(super) use opening_shape::{OpeningRoot, opening_analysis_for, opening_upper_for};
 pub(crate) use opening_shape::{canonical_upper, opening_upper};
 #[cfg(test)]
 pub(super) use opening_shape::{opening_analysis, opening_bound_after_reservation};
-pub(super) use opening_shape::{OpeningRoot, opening_analysis_for, opening_upper_for};
-pub(crate) use transition_and_prepare::{
-    prepare_for_source, resource_create_upper, validate_program_action_source,
-};
 #[cfg(test)]
 pub(super) use transition_and_prepare::registry_native;
 pub(super) use transition_and_prepare::{
     cost_graph, cost_key, fee_id, interface_native, prepare_upper, profiles_native,
     transition_upper, variable_native, witness_created_node_shape,
+};
+pub(crate) use transition_and_prepare::{
+    prepare_for_source, resource_create_upper, validate_program_action_source,
 };
 pub(super) use working_metrics::{
     sequence_nominal_comparison, sequence_shape_native, symbolic_pin_reference_metrics,
@@ -140,4 +140,3 @@ mod type_resolution_cost_tests;
 #[cfg(test)]
 #[path = "node_budget/current_shape_tests.rs"]
 mod current_shape_tests;
-

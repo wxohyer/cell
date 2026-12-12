@@ -734,29 +734,6 @@ impl PinRowMetrics {
     }
 }
 impl PinRowSchema<'_> {
-    pub(crate) fn signature_direction_upper(
-        &self,
-        count: u64,
-        inputs: u64,
-        outputs: u64,
-        total_id_bytes: u64,
-        total_effective_label_bytes: u64,
-        node_ref_per_pin: ReferenceProjection,
-        pin_ref_per_pin: ReferenceProjection,
-        document_json_width: u64,
-    ) -> Result<PinRowMetrics, &'static str> {
-        self.signature_connections_upper(
-            count,
-            inputs,
-            outputs,
-            total_id_bytes,
-            total_effective_label_bytes,
-            node_ref_per_pin,
-            pin_ref_per_pin,
-            document_json_width,
-            0,
-        )
-    }
     pub(crate) fn signature_connections_upper(
         &self,
         count: u64,

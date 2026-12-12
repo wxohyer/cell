@@ -109,20 +109,7 @@ fn pin_rows(
         .environment
         .as_ref()
         .ok_or_else(|| invalid("delete fee row environment absent"))?;
-    let (node, pin, doc) = property_growth::context(state)?;
-    let rows = env
-        .pin_schema()
-        .signature_direction_upper(
-            shape.pins,
-            shape.inputs,
-            shape.outputs,
-            shape.id_bytes,
-            add(shape.id_bytes, shape.label_bytes)?,
-            node,
-            pin,
-            doc,
-        )
-        .map_err(invalid)?;
+    let rows = env.signature_rows(state, shape, cost_math::sum)?;
     Ok((rows.native_bytes, rows.compact_bytes, rows.work_units))
 }
 fn current_node(

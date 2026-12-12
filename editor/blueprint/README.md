@@ -189,6 +189,12 @@ NodeDelta、Move和Diff2保持各自协议，预算预检只读已计量数据�
 [通用计量函数](src/incremental_adapter/cost_math.rs) 计算。各调用方仍按实际布局区分
 键值分列和元组对齐，并分别计入独立树根、空表保留的叶节点及操作所需的额外路径。
 
+节点删除与 PinShape 变更共用[语义请求计量](src/incremental_adapter/node_budget/request_cost.rs)。
+每个顶层参数从深度 0 开始，列表和对象每嵌套一层加 1，超过 64 层拒绝。
+按借用的参数、键名和引用计算原生内存上界，序列化见证与稀疏移动仍按各自的实际布局计量。
+创建、删除、PinShape 变更和图操作序列都通过[已准备的环境](src/incremental_adapter/node_budget/domain_environment.rs)
+计算签名的 Pin 行开销，包含标签回退到 ID 所需的字节。已有连线、作者记录和 JSON 仍由各操作分别计入。
+
 Program 中不含分组联动的单节点／批量移动，可使用独立的
 [局部移动预算](src/incremental_adapter/node_budget/move_budget.rs)。该上界来自实际
 请求和被移动节点的缓存计量，逐项覆盖稀疏规划、当前记录克隆与校验、持久树路径、

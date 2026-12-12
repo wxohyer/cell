@@ -191,10 +191,28 @@ impl PreparedEnvironment {
     ) -> &crate::pin_row_source::PinDefinitionSchema {
         &self.pin_definition_schema
     }
-    pub(in crate::program_adapter::incremental) fn pin_schema(
+    /// Reserve the unconnected rows of a resolved signature. Labels can fall
+    /// back to IDs. Existing outgoing relations are charged by their owner.
+    pub(in crate::program_adapter::incremental) fn signature_rows(
         &self,
-    ) -> &crate::pin_row_source::PinRowSchema<'static> {
-        &self.pin_schema
+        state: &Working,
+        shape: blueprint_definition::SignatureShape,
+        sum_bytes: impl FnOnce(&[u64]) -> Result<u64, ProjectCommandError>,
+    ) -> Result<crate::pin_row_source::PinRowMetrics, ProjectCommandError> {
+        let (node, pin, doc) = property_growth::context(state)?;
+        self.pin_schema
+            .signature_connections_upper(
+                shape.pins,
+                shape.inputs,
+                shape.outputs,
+                shape.id_bytes,
+                sum_bytes(&[shape.label_bytes, shape.id_bytes])?,
+                node,
+                pin,
+                doc,
+                0,
+            )
+            .map_err(invalid)
     }
     pub(in crate::program_adapter::incremental) fn signature_retained_native(
         &self,

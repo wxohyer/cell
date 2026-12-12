@@ -248,7 +248,7 @@ fn model_camera_reuses_uploaded_scene_and_exposure_only_resolves() {
         true,
         Default::default(),
     );
-    assert!(work.resolved && work.sampling_pixels.is_none());
+    assert!(!work.resolved && work.sampling_pixels.is_none());
     assert_eq!(output_pixels(&context, &images), before_move);
 
     preview.set_paused(false);
@@ -259,7 +259,7 @@ fn model_camera_reuses_uploaded_scene_and_exposure_only_resolves() {
         true,
         Default::default(),
     );
-    assert!(work.resolved && !work.encoded_batch);
+    assert!(!work.resolved && !work.encoded_batch);
     assert_eq!(output_pixels(&context, &images), before_move);
     pump_complete(&context, &mut images, &mut preview, &mut admitted);
     let latest = preview.status().presented.unwrap();
@@ -663,4 +663,55 @@ fn trace_recipe_gpu_shared_frame_lifecycle() {
     eprintln!(
         "32x32 / 512-tile completion, pause/resume, hot reset, abandoned encoder, cancel retirement passed; CPU image bytes admitted={admitted}"
     );
+}
+
+#[test]
+#[ignore = "requires a real Metal device"]
+fn model_drag_keeps_complete_pixels_until_the_next_sweep() {
+    let context = metal_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut images = ui.external_images_mut();
+    let data =
+        Arc::new(TraceRecipePreviewData::new_from_host(tests::fixture(), Arc::new(())).unwrap());
+    let mut preview = TraceRecipePreview::default();
+    preview.set_data(Some(data.clone())).unwrap();
+    preview.set_model_camera(data.camera());
+    preview.set_model_exposure(0.);
+    preview.set_model_denoise(render::pathtrace::GpuDenoiseMode::Standard);
+    let mut admitted = 0;
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    let old = output_pixels(&context, &images);
+    let mut camera = data.camera();
+    camera.position[0] += 0.3;
+    preview.set_model_camera(camera);
+    let allowance = TraceRecipeAllowance {
+        start_job: true,
+        encode_batch: true,
+    };
+    // 32 x 32 pixels in two batches, like a full-size model viewport.
+    for _ in 0..2 {
+        poll(&context);
+        retire(&mut preview, &mut admitted);
+        let work = frame(&context, &mut images, &mut preview, true, allowance);
+        assert_eq!(work.sampling_pixels, Some(512));
+        let pixels = output_pixels(&context, &images);
+        let changed = pixels.iter().zip(&old).filter(|(a, b)| a != b).count();
+        assert_eq!(
+            changed, 0,
+            "unpublished camera overwrote the displayed image"
+        );
+        assert!(!work.resolved);
+        camera.position[0] += 0.1;
+        preview.set_model_camera(camera);
+    }
+    poll(&context);
+    retire(&mut preview, &mut admitted);
+    let work = frame(&context, &mut images, &mut preview, true, allowance);
+    assert!(work.resolved && !work.encoded_batch);
+    assert!(output_pixels(&context, &images) != old);
+    assert_eq!(preview.active.as_ref().unwrap().job.camera, camera);
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    assert_eq!(preview.status().presented.unwrap().camera, camera);
+    assert!(output_pixels(&context, &images) != old);
 }

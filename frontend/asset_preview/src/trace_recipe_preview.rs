@@ -61,6 +61,8 @@ struct Active {
     data: Arc<TraceRecipePreviewData>,
     publication: PublicationOwners,
     awaiting_batch_receipt: bool,
+    /// 从首块采样到整图首次显示，合并期间的相机输入。
+    model_sweep_in_progress: bool,
     _pipeline_ready: TracePipelinePreparation,
 }
 
@@ -77,6 +79,7 @@ impl Active {
             .0
             .checked_add(1)
             .expect("Trace job view tag exhausted");
+        self.model_sweep_in_progress = false;
         self.publication.working = (tag, data.clone());
         self.job.tracer.set_host_view_tag(tag);
         self.job.set_view(
@@ -338,6 +341,7 @@ impl TraceRecipePreview {
             && !active.job.cancelled
             && active.data.same_phase(&data)
             && active.job.camera != camera
+            && (!active.model_sweep_in_progress || self.paused)
         {
             // Keep the completed front. An already encoded sweep for an obsolete
             // camera must not replace that front while the GPU receipts drain.
@@ -947,13 +951,20 @@ impl TraceRecipePreview {
                 job,
                 publication: PublicationOwners::new(self.interest.generation(), data.clone()),
                 awaiting_batch_receipt: false,
+                model_sweep_in_progress: false,
                 _pipeline_ready: pipeline_ready.owner,
                 data,
             });
         }
         self.waiting_admission = false;
         let active = self.active.as_mut().unwrap();
-        if allowance.encode_batch && active.job.needs_encode() {
+        // Finish one whole view even under continuous input. Once it is ready,
+        // resolve it before starting the latest camera, without sampling it again.
+        let next_camera = self.model_camera.filter(|camera| {
+            *camera != active.job.camera && active.current_presentation().is_some()
+        });
+        let needs_batch = next_camera.is_none() && active.job.needs_encode();
+        if allowance.encode_batch && needs_batch {
             if batch_cap == 0 {
                 return Err("Trace GPU batch quantum must be positive".into());
             }
@@ -967,6 +978,12 @@ impl TraceRecipePreview {
                 self.last_encoded_batch = true;
                 active.awaiting_batch_receipt = true;
                 work.sampling_pixels = batch.sampling_tile().map(|tile| tile.count);
+                if self.model_camera.is_some()
+                    && work.sampling_pixels.is_some()
+                    && active.job.completed_spp() == 0
+                {
+                    active.model_sweep_in_progress = true;
+                }
                 // 成功完成意味着已经提交；encoder 丢弃时，
                 // 捕获的批次随之丢弃并标记 Abandoned。
                 frame.encoder.on_submitted_work_done(move || {
@@ -974,7 +991,7 @@ impl TraceRecipePreview {
                 });
                 work.encoded_batch = true;
             }
-        } else if active.job.needs_encode() {
+        } else if needs_batch {
             self.waiting_admission = true;
             work.waiting_admission = true;
         }
@@ -987,6 +1004,12 @@ impl TraceRecipePreview {
         active
             .publication
             .encoded(active.job.tracer.publication_pending());
+        // Reset can preserve the old presentation tag while clearing the shared
+        // HDR accumulation. Keep the resolved Model texture untouched until the
+        // GPU confirms a complete sweep for the working view.
+        if self.model_camera.is_some() && active.current_presentation().is_none() {
+            return Ok(work);
+        }
         if !active.job.tracer.has_presentation() {
             // Some transports invalidate the old HDR front on reset. Model can
             // still display its last resolved image until a new sweep is qualified.
@@ -1041,6 +1064,13 @@ impl TraceRecipePreview {
             self.model_denoise,
         )?;
         work.resolved = true;
+        active.model_sweep_in_progress = false;
+        if let Some(camera) = next_camera {
+            self.set_model_camera(camera);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
         Ok(work)
     }
 }

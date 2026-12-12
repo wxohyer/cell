@@ -375,7 +375,7 @@ impl Working {
             .checked_add(changed)
             .map_err(|_| invalid("changed allocation sum overflow"))
     }
-    fn planned_node_insert(
+    pub(in super::super) fn planned_node_insert(
         &self,
         target: GraphTarget,
         request: &SemanticActionRequest,

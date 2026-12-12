@@ -140,6 +140,18 @@ pub(crate) fn describe_graph_action(action: &mut SemanticActionDescriptor) {
 fn describe_variable_access(action: &mut SemanticActionDescriptor) {
     if action.operation.as_str() == "blueprint.node_create" {
         action.parameters.push(SemanticParameter {
+            name: "blueprint.connect_pin".parse().expect("static parameter"),
+            label: "自动接线".into(),
+            description: Some("Connect the first compatible pin to this exact graph pin. Unbound GetVariable/SetVariable promotes a data pin to an instance variable.".into()),
+            schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
+        });
+        action.parameters.push(SemanticParameter {
+            name: "blueprint.initial_value".parse().expect("static parameter"),
+            label: "常量初值".into(),
+            description: Some("Literal for a newly connected constant on an input pin.".into()),
+            schema: SemanticValueSchema::of_kind(SemanticValueKind::Text),
+        });
+        action.parameters.push(SemanticParameter {
             name: NODE_CREATE_VARIABLE_ARGUMENT.parse().expect("static parameter"),
             label: "变量".into(),
             description: Some(
@@ -626,10 +638,16 @@ pub(crate) fn prepare(
             | "behavior.local_delete"
             | "behavior.interface_set"
     );
-    let (result, attachment) = if matches!(
-        request.operation.as_str(),
-        "blueprint.node_clone" | "blueprint.nodes_duplicate" | "blueprint.fragment_paste"
-    ) {
+    let connected = request.operation.as_str() == "blueprint.node_create"
+        && request.arguments.contains_key("blueprint.connect_pin");
+    if !connected && request.arguments.contains_key("blueprint.initial_value") {
+        return Err(invalid("a literal requires a connection"));
+    }
+    let (result, attachment) = if connected
+        || matches!(
+            request.operation.as_str(),
+            "blueprint.node_clone" | "blueprint.nodes_duplicate" | "blueprint.fragment_paste"
+        ) {
         current.prepare_paged_fragment(&root.attachment, revision, request, context)?
     } else if member_edit {
         let (result, attachment) =
@@ -954,7 +972,14 @@ fn effect(
         );
         if reference.kind.as_str() == "blueprint.variable" {
             let id = crate::behavior::member_id(reference, owner, definition, "variables")?;
-            if !variable_edit || effect.variable.is_some_and(|previous| previous != id) {
+            let promotion = request.operation.as_str() == "blueprint.node_create"
+                && request.arguments.contains_key("blueprint.connect_pin")
+                && !request
+                    .arguments
+                    .contains_key(NODE_CREATE_VARIABLE_ARGUMENT);
+            if (!variable_edit && !promotion)
+                || effect.variable.is_some_and(|previous| previous != id)
+            {
                 return Err(invalid(
                     "Program variable effect differs from request scope",
                 ));

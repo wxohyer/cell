@@ -61,6 +61,12 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒绝删除。成员面板和无窗口调用
 使用同一入口，撤销与重做以整条命令为单位。
 
+独立 Program 的 `blueprint.node_create` 可携带 `blueprint.connect_pin`，指定同图内现有引脚的完整引用。
+创建时按新节点的引脚顺序连接首个方向相反、类型兼容的引脚，冲突时整体拒绝。连接输入时可用
+`blueprint.initial_value` 提供数字、布尔或字符串常量的文本初值。未提供变量引用的 GetVariable
+或 SetVariable 可将输入或输出提升为新实例变量。声明、节点和连线在同一条历史记录中生效。
+输出提升仅连接数据，Set 的执行路径由作者安排。
+
 独立 Program 的 `blueprint.node_create` 可以通过可选的 `blueprint.variable` 参数创建已经
 绑定实例变量的读取或写入节点。参数为当前 Definition 的完整 `blueprint.variable` 成员引用，
 节点类型为 `blueprint.program.get_variable` 或 `blueprint.program.set_variable`。命令从当前作者

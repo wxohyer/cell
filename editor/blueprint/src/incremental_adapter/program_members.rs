@@ -114,7 +114,7 @@ struct WireChanges {
     routes: Vec<WireRoute>,
 }
 
-fn member_diffs(
+pub(super) fn member_diffs(
     before: &ProgramAttachment,
     after: &ProgramAttachment,
     payload: &Payload,

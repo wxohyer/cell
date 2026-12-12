@@ -91,7 +91,7 @@ pub(crate) fn operation_for_edit(
 ) -> &'static str {
     use crate::blueprint_actions::BlueprintEditKind::*;
     match kind {
-        Create { .. } | CreateVariableAccess { .. } => NODE_CREATE,
+        Create { .. } | CreateConnected { .. } | CreateVariableAccess { .. } => NODE_CREATE,
         CreateKeyEvent { .. } => "blueprint.key_event_create",
         CreateInputEvent { .. } => INPUT_EVENT_CREATE,
         SetKeyEventInput { .. } => KEY_EVENT_REBIND,

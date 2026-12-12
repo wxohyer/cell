@@ -1,6 +1,8 @@
 //! Append a closed author fragment through the same indexed Definition rows as
 //! callable construction. Project owns the candidate, page history and save.
 use super::*;
+#[path = "connected_create.rs"]
+mod connected_create;
 use crate::{
     attachment_working::AttachmentWorking,
     project_adapter::{argument, argument_number, argument_text},
@@ -19,24 +21,38 @@ impl BlueprintWorkingDefinition {
         request: &SemanticActionRequest,
         context: &ProjectDomainPrepareContext,
     ) -> Result<(ProjectDomainDeltaResult, ProgramAttachment), ProjectCommandError> {
-        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let connected = request.operation.as_str() == "blueprint.node_create";
+        let schema = if connected {
+            crate::document_pages::node_create_schema()
+        } else {
+            behavior::behavior_operation_schema_ref()
+        };
+        cell_project::validate_domain_request(schema, request)?;
+        let mut plan = Builder {
+            original: None,
+            working: self.state.as_ref().clone(),
+            edits: Vec::new(),
+        };
         let (target, mut data) = behavior::author_identity::with_confirmed_behavior_ids(
             self.asset(),
             revision,
             request,
             context,
-            || self.fragment_candidate(request),
+            || {
+                if connected {
+                    self.connected_candidate(request, context, &mut plan)
+                } else {
+                    self.fragment_candidate(request)
+                }
+            },
         )?;
         let GraphTarget::Definition { graph, .. } = target;
         let edit_count = data.nodes.len().saturating_add(data.connections.len());
-        if edit_count > MAX_DECLARATION_EDITS {
+        if edit_count + plan.edits.len() > MAX_DECLARATION_EDITS {
             return Err(fragment_budget());
         }
-        let mut plan = Builder {
-            original: None,
-            working: self.state.as_ref().clone(),
-            edits: Vec::with_capacity(edit_count),
-        };
+        let declarations = plan.edits.len();
+        plan.edits.reserve(edit_count);
         for node in data.nodes {
             let presentation = data.presentation.nodes.remove(&node.id);
             plan.append(
@@ -74,6 +90,7 @@ impl BlueprintWorkingDefinition {
             return Err(fragment_budget());
         }
         let delta = json(&envelope)?;
+        let before = attachment;
         let attachment = attachment.with_definition(next.clone())?;
         let environment = self
             .state
@@ -86,12 +103,27 @@ impl BlueprintWorkingDefinition {
             registry: environment.registry(),
         };
         attachment.validate_affected_host(&host, [], None, Some(&delta))?;
-        let (diff, reverse_diff) = self.fragment_diffs(
+        let (mut diff, mut reverse_diff) = self.fragment_diffs(
             &next,
             target,
-            &envelope.definition_declarations.edits,
+            &envelope.definition_declarations.edits[declarations..],
             revision,
         )?;
+        if declarations != 0 {
+            let payload = Payload {
+                owner: self.asset(),
+                definition: self.id(),
+                edits: envelope.definition_declarations.edits[..declarations].to_vec(),
+            };
+            let (mut members, undo) =
+                program_members::member_diffs(before, &attachment, &payload, revision)?;
+            members.changes.append(&mut diff.changes);
+            diff = members;
+            reverse_diff.changes.extend(undo.changes);
+            if json_len(&diff).saturating_add(json_len(&reverse_diff)) > MAX_MOVE_DIFF_BYTES {
+                return Err(fragment_budget());
+            }
+        }
         Ok((
             ProjectDomainDeltaResult {
                 delta,

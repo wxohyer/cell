@@ -33,6 +33,14 @@ pub enum BlueprintEditKind {
         template: NodeTemplate,
         position: Vec2,
     },
+    /// Create a node and bind its first compatible pin in a single Program edit.
+    CreateConnected {
+        template: NodeTemplate,
+        position: Vec2,
+        node: NodeId,
+        pin: BlueprintPinId,
+        initial: Option<String>,
+    },
     CreateVariableAccess {
         template: NodeTemplate,
         variable: SemanticRef,
@@ -301,13 +309,31 @@ impl BlueprintAuthorPlan {
                 )
             }
             create @ (BlueprintEditKind::Create { template, position }
+            | BlueprintEditKind::CreateConnected {
+                template, position, ..
+            }
             | BlueprintEditKind::CreateVariableAccess {
                 template, position, ..
             }) => {
                 if !position_valid(position) || document.nodes.len() >= 4096 {
                     return Err(invalid("节点位置无效或已超过节点预算"));
                 }
-                if let BlueprintEditKind::CreateVariableAccess { variable, .. } = create {
+                if let BlueprintEditKind::CreateConnected {
+                    node, pin, initial, ..
+                } = create
+                {
+                    if document.node(node).and_then(|n| n.pin_index(pin)).is_none() {
+                        return Err(invalid("原引脚已失效"));
+                    }
+                    arguments.insert(
+                        name("blueprint.connect_pin"),
+                        SemanticValue::Reference(Box::new(pin_ref(node, pin))),
+                    );
+                    if let Some(value) = initial {
+                        arguments
+                            .insert(name("blueprint.initial_value"), SemanticValue::Text(value));
+                    }
+                } else if let BlueprintEditKind::CreateVariableAccess { variable, .. } = create {
                     arguments.insert(
                         name(NODE_CREATE_VARIABLE_ARGUMENT),
                         SemanticValue::Reference(Box::new(variable)),

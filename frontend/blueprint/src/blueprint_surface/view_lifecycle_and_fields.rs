@@ -56,7 +56,14 @@ impl View {
                 scroll: 0.,
                 pan: Vec2::ZERO,
                 pan_inertia: math::PanInertia::default(),
+                pan_bounce_velocity: Vec2::ZERO,
+                pan_target: None,
                 zoom: 1.,
+                zoom_target: None,
+                zoom_velocity: 0.0,
+                focus_pulse: None,
+                drag_velocity_sample: None,
+                hovered_return_pill: false,
                 graph_view_key,
                 graph_navigation: Default::default(),
                 fitted: std::cell::Cell::new(None),
@@ -111,6 +118,9 @@ impl View {
         self.render_caches.reset_on_rebind();
         self.cancel_pointer_intents(true);
         self.state = state;
+        self.camera.cancel_animations();
+        self.camera.focus_pulse = None;
+        self.camera.hovered_return_pill = false;
         self.camera.graph_view_key = None;
         self.camera.graph_navigation.clear();
         self.camera.scroll = 0.;

@@ -29,6 +29,7 @@ pub mod tracer;
 pub use tracer::{GpuDenoiseMode, TraceDiagnosticSummary, validate_scene_settings};
 
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
+    include_str!("shaders/sample_state.wgsl"),
     include_str!("../three_d/grounded_background.wgsl"),
     "\n",
     include_str!("shaders/structs.wgsl"),
@@ -48,9 +49,15 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/megakernel.wgsl"),
 );
 
-pub(super) const UTILITY_SOURCE: &str = include_str!("shaders/tally.wgsl");
+pub(super) const UTILITY_SOURCE: &str = concat!(
+    include_str!("shaders/sample_state.wgsl"),
+    include_str!("shaders/tally.wgsl"),
+);
 pub(super) const TURQUIN_LUT_SOURCE: &str = include_str!("shaders/turquin_lut.wgsl");
-pub(super) const DENOISE_SOURCE: &str = include_str!("shaders/denoise_atrous.wgsl");
+pub(super) const DENOISE_SOURCE: &str = concat!(
+    include_str!("shaders/sample_state.wgsl"),
+    include_str!("shaders/denoise_atrous.wgsl"),
+);
 pub(super) const RESOLVE_SOURCE: &str = concat!(
     include_str!("../shaders/display.wgsl"),
     "\n",

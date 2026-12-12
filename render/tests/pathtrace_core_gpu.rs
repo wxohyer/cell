@@ -1328,6 +1328,72 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         }
         assert!(mixed >= 32, "only {mixed} mixed pixels on diagonal");
 
+        // Parallel unlit surfaces isolate stochastic Blend from illumination
+        // noise. Their combined coverage is one and irradiance is constant,
+        // but the sampled albedo varies between 3 and 4 front hits at 16 SPP.
+        let mut layers = edge;
+        layers.default_camera.projection = TraceProjection::Orthographic { half_height: 1. };
+        let plane = &mut layers.meshes[1].geometry;
+        plane.positions.clear();
+        plane.indices.clear();
+        let mut colors = Vec::new();
+        // Low-contrast, one-pixel stripes on the left have exactly stratified
+        // coverage. Their contrast is real even though it is less than 1/SPP.
+        for x in 0..=16u32 {
+            let left = x as f32 / 32. - 1.;
+            let (right, gray, alpha) = if x == 16 {
+                (1., 0.95, 3.5 / 16.)
+            } else {
+                (left + 1. / 32., 0.05 + 0.12 * (x % 2) as f32, 0.5)
+            };
+            plane.positions.extend([
+                [left, -1., 1.2],
+                [right, -1., 1.2],
+                [right, 1., 1.2],
+                [left, 1., 1.2],
+            ]);
+            plane.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + 4 * x));
+            colors.extend([[gray, gray, gray, alpha]; 4]);
+        }
+        plane.colors = Some(colors);
+        layers.materials[1].alpha_blend = true;
+        layers.materials[1].base_color = [1.; 4];
+        let prepared = Arc::new(prepare(&layers).unwrap());
+        let mut layered = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        layered.settings.sampling = RecipeSampling::Sobol4;
+        pump_job_to_completion(&domain, &mut layered);
+        let image = layered.image.as_ref().unwrap();
+        assert!(image.samples.iter().all(|&spp| spp == 16));
+        let noisy = resolve_and_read(&layered, GpuDenoiseMode::Off);
+        let clean = resolve_and_read(&layered, GpuDenoiseMode::Standard);
+        assert_eq!(noisy, resolve_and_read(&layered, GpuDenoiseMode::Off));
+        assert!(clean.iter().all(|pixel| pixel[3] == 255));
+        let raw_grain = residual(&noisy);
+        let filtered_grain = residual(&clean);
+        assert!(
+            raw_grain > 2. && filtered_grain < raw_grain * 0.35,
+            "layered albedo residual {filtered_grain}, raw {raw_grain}"
+        );
+        assert!((center_stats(&clean).0 - center_stats(&noisy).0).abs() < 2.);
+        let stripe_contrast = |pixels: &[[u8; 4]]| {
+            let row = &pixels[32 * w as usize..];
+            f64::from(row[9][1]) - f64::from(row[8][1])
+        };
+        let stripes = stripe_contrast(&noisy);
+        let preserved = stripe_contrast(&clean);
+        assert!(
+            stripes > 10. && preserved >= stripes * 0.95,
+            "Blend stripe contrast {preserved}, raw {stripes}"
+        );
+
         // A thin bar outside the camera frustum casts a four-pixel stripe on
         // the uniform receiver. Normals and albedo cannot identify this edge.
         let mut shadow = scene;

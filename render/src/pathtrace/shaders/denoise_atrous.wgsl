@@ -41,6 +41,7 @@ struct GuideSample {
     albedo: vec3<f32>,
     normal: vec3<f32>,
     coverage: f32,
+    normal_length: f32,
     is_geom: bool,
 }
 
@@ -65,7 +66,7 @@ fn dn_load_guide(ip: vec2<i32>, premult: bool) -> GuideSample {
     let n_len = length(nrm);
     let is_geom = n_len > 0.1 && (!premult || cov > 1e-4);
     let unit_n = select(vec3<f32>(0.0), nrm / max(n_len, 1e-6), is_geom);
-    return GuideSample(alb, unit_n, cov, is_geom);
+    return GuideSample(alb, unit_n, cov, n_len, is_geom);
 }
 
 fn dn_fg_radiance(raw: vec4<f32>, premult: bool) -> vec3<f32> {
@@ -102,7 +103,7 @@ fn denoise_prepare(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let ip = vec2<i32>(i32(gid.x), i32(gid.y));
-    let spp = textureLoad(sample_count_src, ip, 0).r;
+    let spp = textureLoad(sample_count_src, ip, 0).r & SAMPLE_COUNT_MASK;
     if spp == 0u {
         textureStore(ping_out, ip, vec4<f32>(0.0));
         return;
@@ -294,6 +295,46 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(ping_out, ip, vec4<f32>(out_rgb, center.w));
 }
 
+// Parallel Blend layers can have full coverage yet a noisy first-hit albedo.
+// A 3x3 binomial footprint suppresses that noise without touching irradiance.
+// Only mix fully covered, aligned guides within about one sample of albedo.
+fn dn_layer_albedo(ip: vec2<i32>, guide: GuideSample, spp: f32) -> vec3<f32> {
+    let span = textureLoad(sample_count_src, ip, 0).r >> BLEND_SHIFT;
+    if span == 0u || guide.coverage < 1.0 || guide.normal_length < 0.9999 {
+        return guide.albedo;
+    }
+    var sum = 4.0 * guide.albedo;
+    var weight = 4.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let q = ip + vec2<i32>(dx, dy);
+            if any(q < vec2<i32>(0)) || any(q >= vec2<i32>(denoise_params.dims_step.xy)) {
+                continue;
+            }
+            let other_span = textureLoad(sample_count_src, q, 0).r >> BLEND_SHIFT;
+            if other_span == 0u {
+                continue;
+            }
+            // One pixel may not yet have sampled the rarer layer.
+            let contrast = f32(max(span, other_span) - 1u) / 254.0;
+            let limit = min(0.08, 1.25 * contrast / spp);
+            let neighbor = dn_load_guide(q, false);
+            if neighbor.coverage < 1.0 || neighbor.normal_length < 0.9999 ||
+                dot(guide.normal, neighbor.normal) < 0.9999 ||
+                any(abs(neighbor.albedo - guide.albedo) > vec3<f32>(limit)) {
+                continue;
+            }
+            let w = select(1.0, 2.0, dx == 0 || dy == 0);
+            sum += w * neighbor.albedo;
+            weight += w;
+        }
+    }
+    return sum / weight;
+}
+
 // Final Pass: Remodulate filtered irradiance by albedo and restore coverage/premultiplication.
 @compute @workgroup_size(8, 8, 1)
 fn denoise_remodulate(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -320,14 +361,19 @@ fn denoise_remodulate(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    let demod = dn_demod_factor(guide.albedo);
+    let protect_detail = (denoise_params.dims_step.w & 4u) != 0u;
+    var albedo = guide.albedo;
+    if protect_detail {
+        albedo = dn_layer_albedo(ip, guide, filtered.w);
+    }
+    let demod = dn_demod_factor(albedo);
     let remod = max(filtered.rgb * demod, vec3<f32>(0.0));
     let raw_fg = dn_fg_radiance(raw, premult);
     let blend = clamp(denoise_params.weights.w, 0.0, 1.0);
     // Keep the detail residual within the local filtered irradiance range.
     // Flat areas have no range to reintroduce raw grain or clipped fireflies.
     var detail = raw_fg;
-    if (denoise_params.dims_step.w & 4u) != 0u {
+    if protect_detail {
         var lo = filtered.rgb;
         var hi = filtered.rgb;
         let offsets = array(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(-1, 0), vec2<i32>(0, -1));

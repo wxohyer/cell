@@ -57,7 +57,9 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pixel = vec2<u32>(in_band / band_h, y0 + (in_band % band_h));
     let ipixel = vec2<i32>(i32(pixel.x), i32(pixel.y));
 
-    let prev_samples = textureLoad(sample_count_target, ipixel).r;
+    let state = textureLoad(sample_count_target, ipixel).r;
+    let prev_samples = state & SAMPLE_COUNT_MASK;
+    var blend_span = state >> BLEND_SHIFT;
     let seed = params.sampling_flags.x;
     let sampling_Flags = params.sampling_flags.y;
     let sampling_mode = sampling_Flags & 3u;
@@ -284,6 +286,9 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             // Primary foreground hit: record coverage and first-hit OIDN guides.
             if is_camera_ray {
                 sample_coverage = 1.0;
+                if write_guides && hit.stochastic_blend {
+                    blend_span = max(blend_span, 1u);
+                }
             }
 
             let surf = evaluate_surface_record(hit, ray_dir, max_roughness_seen);
@@ -454,6 +459,14 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             let a0 = textureLoad(output_target, ipixel, 4).x;
             let a1 = textureLoad(output_target, ipixel, 5).x;
             let a2 = textureLoad(output_target, ipixel, 6).x;
+            if blend_span != 0u {
+                // For two constant layers the first change of hit gives the
+                // full albedo difference. Bound the filter by this observed
+                // variation rather than assuming black over white.
+                let d = abs(guide_albedo - vec3<f32>(a0, a1, a2));
+                let span = min(1.0, max(d.x, max(d.y, d.z)));
+                blend_span = max(blend_span, 1u + u32(ceil(span * 254.0)));
+            }
             let n0 = textureLoad(output_target, ipixel, 7).x;
             let n1 = textureLoad(output_target, ipixel, 8).x;
             let n2 = textureLoad(output_target, ipixel, 9).x;
@@ -474,5 +487,6 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    textureStore(sample_count_target, ipixel, vec4<u32>(next_samples, 0u, 0u, 0u));
+    let next_state = next_samples | (blend_span << BLEND_SHIFT);
+    textureStore(sample_count_target, ipixel, vec4<u32>(next_state, 0u, 0u, 0u));
 }

@@ -126,6 +126,7 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
     best.hit = false;
     best.t = t_max_in;
     best.is_catcher = false;
+    var nearest_blend = t_max_in;
 
     // Optional analytic horizontal shadow-catcher ground plane for primary rays.
     if check_catcher && params.shadow_catcher.w > 0.0 && abs(dir.y) > 1e-8 {
@@ -215,6 +216,11 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
                                         continue;
                                     }
                                     if op < 1.0 {
+                                        // Ignore interpolation roundoff at fully opaque vertices
+                                        // for guide classification only. Keep the RNG stream intact.
+                                        if op > 1e-6 && op < 1.0 - 1e-6 {
+                                            nearest_blend = min(nearest_blend, hit_t);
+                                        }
                                         if rand_alpha() >= op {
                                             continue;
                                         }
@@ -310,6 +316,9 @@ fn raycast_closest(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max_in: f32,
         }
         best.geom_normal = world_gn;
     }
+    // Include rejected layers in front of the hit. Traversal can also test
+    // Blend triangles behind a closer opaque surface, which must not count.
+    best.stochastic_blend = nearest_blend < t_max_in && nearest_blend <= best.t;
     return best;
 }
 

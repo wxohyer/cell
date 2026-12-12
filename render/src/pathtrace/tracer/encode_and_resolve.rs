@@ -325,8 +325,14 @@ impl PathTracer {
             .checked_mul(size.1)
             .filter(|&n| n > 0)
             .ok_or("Invalid snapshot dimensions")?;
-        let chunk_cap = total_pixels.min(SNAPSHOT_CHUNK_PIXELS);
-        let bytes = u64::from(chunk_cap) * SNAPSHOT_RECORD_BYTES as u64;
+        let layout = readback::SnapshotLayout::new(settings);
+        if self.targets.layers
+            < AccumulationTargets::required_layers(settings.debug_mode, layout.catcher)
+        {
+            return Err("Snapshot requested before all guide layers were sampled".into());
+        }
+        let chunk_cap = total_pixels.min(layout.chunk_pixels());
+        let bytes = u64::from(chunk_cap) * layout.pixel_bytes as u64;
         let pack_lease = lease(&self.domain, &self.consumer, ResourceClass::Readback, bytes)?;
         let pack_buf = self.domain.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.pathtrace.snapshot_pack_storage"),
@@ -345,6 +351,7 @@ impl PathTracer {
             settings,
             total_pixels,
             next_offset: 0,
+            layout,
             pack_storage: ManagedBuffer {
                 buffer: pack_buf,
                 lease: pack_lease,
@@ -383,8 +390,8 @@ impl PathTracer {
             return Err("Snapshot ticket has no pending chunk to encode".into());
         }
         let offset = ticket.next_offset;
-        let count = (ticket.total_pixels - offset).min(SNAPSHOT_CHUNK_PIXELS);
-        let byte_size = u64::from(count) * SNAPSHOT_RECORD_BYTES as u64;
+        let count = (ticket.total_pixels - offset).min(ticket.layout.chunk_pixels());
+        let byte_size = u64::from(count) * ticket.layout.pixel_bytes as u64;
 
         budget
             .reserve_dynamic_upload(size_of::<UtilityParamsGpu>() as u64)
@@ -411,12 +418,7 @@ impl PathTracer {
             mapped_at_creation: false,
         });
 
-        let has_guides = ticket.settings.debug_mode == 0 && self.targets.layers >= 10;
-        let has_catcher = ticket.settings.debug_mode == 0
-            && ticket.settings.background_mode != 0
-            && ticket.settings.shadow_catcher.is_some()
-            && self.targets.layers >= 13;
-        let flags = u32::from(has_guides) | (u32::from(has_catcher) << 1);
+        let flags = u32::from(ticket.layout.guides) | (u32::from(ticket.layout.catcher) << 1);
         let pack_u = UtilityParamsGpu {
             dims: [ticket.width, ticket.height, self.targets.layers, flags],
             chunk: [offset, count, ticket.epoch, 0],

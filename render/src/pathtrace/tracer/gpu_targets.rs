@@ -116,15 +116,6 @@ impl GpuDenoiseWorkspace {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct SnapshotPixelRecordGpu {
-    pub(super) rgba: [f32; 4],
-    pub(super) albedo_spp: [u32; 4],
-    pub(super) normal_pad: [f32; 4],
-    pub(super) catcher_pad: [f32; 4],
-}
-
 pub(super) struct ManagedBuffer {
     pub(super) buffer: wgpu::Buffer,
     pub(super) lease: ResourceLease,

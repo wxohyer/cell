@@ -2152,12 +2152,17 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
             })
             .unwrap();
     };
+    let readback_bytes = std::cell::Cell::new(0_u64);
     let step = |job: &mut RenderJob, budget: &mut FrameResourceBudget| {
         let mut pins = domain.new_frame().unwrap();
         let mut encoder = device.create_command_encoder(&Default::default());
         let Some(batch) = job.encode_next(&mut encoder, &mut pins, budget).unwrap() else {
             return false;
         };
+        if let Some(readback) = batch.work_summary().readback {
+            assert!(readback.raw_bytes <= 8 * 1024 * 1024);
+            readback_bytes.set(readback_bytes.get() + readback.raw_bytes);
+        }
         assert!(batch.sampling_tile().is_none());
         assert!(job.pending());
         assert!(!job.needs_encode());
@@ -2176,6 +2181,7 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
     job.discard_viewport_snapshot();
     assert_eq!(job.pending_snapshot_cpu_bytes(), 0);
     assert!(!job.needs_encode());
+    readback_bytes.set(0);
     let serial = job.snapshot();
     for _ in 0..8 {
         assert!(step(&mut job, &mut FrameResourceBudget::default()));
@@ -2185,7 +2191,13 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
             break;
         }
     }
+    assert_eq!(readback_bytes.get(), u64::from(size.0 * size.1) * 56);
     let mut image = job.image.clone().unwrap();
+    assert!(image.samples.iter().all(|&spp| spp == 1));
+    assert_eq!(image.pixels.len(), (size.0 * size.1) as usize);
+    for plane in [&image.albedo, &image.normals, &image.shadow_catcher] {
+        assert_eq!(plane.as_ref().unwrap().len(), image.pixels.len());
+    }
     job.discard_viewport_snapshot();
     assert!(job.image.is_none() && job.is_complete());
     let input = Arc::make_mut(&mut image);

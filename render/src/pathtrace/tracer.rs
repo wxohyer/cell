@@ -36,8 +36,11 @@ use wgpu::util::DeviceExt;
 pub const HISTORICAL_PIXEL_BYTES: usize = 80;
 pub const ACCUMULATION_PIXEL_BYTES: usize = 96;
 pub const PRESENTATION_PIXEL_BYTES: usize = 32;
-pub const SNAPSHOT_RECORD_BYTES: usize = 64;
-pub const SNAPSHOT_CHUNK_PIXELS: u32 = 131_072; // 8 MiB per readback chunk max
+/// Maximum bytes per pixel, with both guides and shadow catcher.
+pub const SNAPSHOT_RECORD_BYTES: usize = 56;
+pub const SNAPSHOT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+/// Guaranteed single-chunk pixel count. Smaller layouts fit more pixels.
+pub const SNAPSHOT_CHUNK_PIXELS: u32 = (SNAPSHOT_CHUNK_BYTES / SNAPSHOT_RECORD_BYTES) as u32;
 
 static NEXT_RESOURCE: AtomicU64 = AtomicU64::new(1);
 static NEXT_TRACER_IDENTITY: AtomicU64 = AtomicU64::new(1);
@@ -323,11 +326,7 @@ impl TraceImage {
             .filter(|n| *n > 0 && *n <= 16_777_216)
             .ok_or("invalid CPU readback dimensions")?;
         count
-            .checked_mul(if debug_mode == 0 {
-                44 + if shadow_catcher { 12 } else { 0 }
-            } else {
-                20
-            })
+            .checked_mul(readback::snapshot_pixel_bytes(debug_mode, shadow_catcher))
             .and_then(|n| n.checked_add(size_of::<Self>()))
             .ok_or("CPU image layout overflow".into())
     }
@@ -560,7 +559,7 @@ mod setup_and_state;
 
 use gpu_targets::{
     AccumulationTargets, DenoiseParamsGpu, GpuDenoiseWorkspace, ManagedBuffer, ManagedTexture,
-    ResolveParamsGpu, SnapshotPixelRecordGpu, TraceParamsGpu, UtilityParamsGpu,
+    ResolveParamsGpu, TraceParamsGpu, UtilityParamsGpu,
 };
 pub use readback::ReadbackTicket;
 use readback::{InflightChunk, MapGuard, ReadbackCompletionError};

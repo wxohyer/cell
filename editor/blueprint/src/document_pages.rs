@@ -6,6 +6,7 @@ use crate::{
     GraphData, GraphDefinition, GraphId, GraphPresentation, GraphTarget, INPUT_EVENT_CREATE_ACTION,
     KEY_EVENT_SET_MODIFIERS_ACTION, NoLocalTarget, NodeData, NodeId, NodePresentation, VariableId,
     attachment_working::AttachmentWorking,
+    author_commands::NODE_CREATE_VARIABLE_ARGUMENT,
     parse_graph_target, parse_node_target, parse_pin_target,
     program_adapter::incremental::{self, BlueprintWorkingDefinition},
     standalone_host::PreparedProgramHost,
@@ -17,14 +18,15 @@ use cell_project::{
     ProjectDomainSchema, ProjectDomainWorkingState, ProjectErrorCode,
 };
 use cell_semantics::{
-    SemanticActionDescriptor, SemanticActionRequest, SemanticChange, SemanticQuery, SemanticRef,
-    SemanticSnapshot, SemanticValue,
+    SemanticActionDescriptor, SemanticActionRequest, SemanticChange, SemanticParameter,
+    SemanticQuery, SemanticRef, SemanticSnapshot, SemanticValue, SemanticValueKind,
+    SemanticValueSchema,
 };
 use db::{AssetId, AssetKind, ProjectId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 type Result<T> = std::result::Result<T, ProjectCommandError>;
@@ -95,6 +97,31 @@ pub(crate) fn scope_function_edit(action: &mut SemanticActionDescriptor) {
             kind.schema.allowed = vec![SemanticValue::Text("function".into())];
         }
     }
+}
+
+fn describe_variable_access(action: &mut SemanticActionDescriptor) {
+    if action.operation.as_str() == "blueprint.node_create" {
+        action.parameters.push(SemanticParameter {
+            name: NODE_CREATE_VARIABLE_ARGUMENT.parse().expect("static parameter"),
+            label: "实例变量".into(),
+            description: Some(
+                "Bind a GetVariable or SetVariable node at creation to a variable in the target definition. Supply its complete blueprint.variable reference."
+                    .into(),
+            ),
+            schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
+        });
+    }
+}
+
+pub(crate) fn node_create_schema() -> &'static ProjectDomainSchema {
+    static SCHEMA: LazyLock<ProjectDomainSchema> = LazyLock::new(|| {
+        let mut profile = schema(crate::behavior::behavior_operation_schema_ref().clone());
+        profile
+            .operations
+            .retain(|op| op.action.operation.as_str() == "blueprint.node_create");
+        profile
+    });
+    &SCHEMA
 }
 
 #[derive(Serialize, Deserialize)]
@@ -195,6 +222,7 @@ pub(crate) fn schema(mut schema: ProjectDomainSchema) -> ProjectDomainSchema {
         .retain(|op| supports_operation(op.action.operation.as_str()));
     for operation in &mut schema.operations {
         scope_function_edit(&mut operation.action);
+        describe_variable_access(&mut operation.action);
     }
     schema
 }
@@ -239,6 +267,7 @@ pub(crate) fn query(
     for node in &mut snapshot.nodes {
         node.affordances.retain_mut(|action| {
             scope_function_edit(action);
+            describe_variable_access(action);
             let operation = action.operation.as_str();
             if !matches!(
                 operation,

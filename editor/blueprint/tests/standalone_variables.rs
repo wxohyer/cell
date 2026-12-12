@@ -1,9 +1,12 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use blueprint_editor::{
-    AuthorValue, BehaviorAttachment, BlueprintProgramDocument, BlueprintProjectAdapter, GraphData,
-    GraphDefinition, NodeData, NodeProperty, NodeTemplate, PinType, VariableDeclaration,
-    author_signature, behavior, decode_program, encode_program,
+    AuthorValue, BehaviorAttachment, BlueprintEditor, BlueprintProgramDocument,
+    BlueprintProjectAdapter, GraphData, GraphDefinition, GraphTarget, NodeData, NodeProperty,
+    NodeTemplate, PinDirection, PinType, VariableDeclaration,
+    author_commands::{BlueprintAuthorPlan, BlueprintEditKind},
+    author_signature, behavior, decode_program, encode_program, graph_semantic_ref,
+    pin_semantic_ref,
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
@@ -483,6 +486,320 @@ fn standalone_variable_edits_preserve_identity_history_and_saved_document() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        std::fs::remove_dir_all(location).unwrap();
+    });
+}
+
+#[test]
+fn variable_access_creation_binds_current_declaration_in_one_v3_edit() {
+    pollster::block_on(async {
+        let asset: AssetId = SystemIdGenerator.generate();
+        let location = std::env::temp_dir().join(format!("blueprint-variable-access-{asset}"));
+        std::fs::create_dir_all(&location).unwrap();
+        let behavior = behavior::deterministic_initial_behavior(asset.into_raw());
+        let graph = behavior.definition.graphs[0].id;
+        let document = BlueprintProgramDocument::new(
+            BehaviorAttachment::from_inline(SystemIdGenerator.generate(), behavior),
+            graph,
+        );
+        let store = provider(&location);
+        let session = ProjectLifecycleCommands::trusted_local(&store)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Variables".into(),
+                    locator: Some(locator(&location)),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(asset),
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Blueprint,
+                        path: AssetPath::new("Variables.bp").unwrap(),
+                        display_name: "Variables".into(),
+                        tags: Default::default(),
+                        message: "variable access fixture".into(),
+                        bytes: encode_program(&document).unwrap(),
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        let initial = session.open_document(asset).await.unwrap();
+        let document = decode_program(&initial.working.encode()).unwrap();
+        let definition = document.attachment.inline_definition().unwrap();
+        let graph = document.main_graph;
+        let graph_target = GraphTarget::Definition {
+            definition: definition.id,
+            graph,
+        };
+        let graph_ref = graph_semantic_ref(asset.into_raw(), graph_target);
+        let declaration = edit(
+            &initial,
+            asset,
+            "behavior.variable_create",
+            behavior::definition_ref(asset.into_raw(), definition.id),
+            [
+                ("behavior.name", text("Counter")),
+                ("behavior.type", text("integer")),
+            ],
+        );
+        accept(&session, &initial, declaration, 1, 0).await;
+        let declared = session.current_open_document(asset).unwrap();
+        let declared_document = decode_program(&declared.working.encode()).unwrap();
+        let declaration = &declared_document
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .variables[0];
+        let variable =
+            behavior::member_ref(asset.into_raw(), definition.id, "variables", declaration.id);
+
+        let create_access = |snapshot: &ProjectDocumentSnapshot, kind, reference| {
+            edit(
+                snapshot,
+                asset,
+                "blueprint.node_create",
+                graph_ref.clone(),
+                [
+                    ("blueprint.node_kind", text(kind)),
+                    (
+                        "blueprint.variable",
+                        SemanticValue::Reference(Box::new(reference)),
+                    ),
+                    ("blueprint.position_x", SemanticValue::Number(80.0)),
+                    ("blueprint.position_y", SemanticValue::Number(120.0)),
+                ],
+            )
+        };
+        let mut wrong_kind = variable.clone();
+        wrong_kind.kind = "blueprint.event".parse().unwrap();
+        for (kind, reference) in [
+            ("blueprint.program.get_variable", wrong_kind),
+            (
+                "blueprint.program.get_variable",
+                behavior::member_ref(
+                    SystemIdGenerator.generate::<AssetId>().into_raw(),
+                    definition.id,
+                    "variables",
+                    declaration.id,
+                ),
+            ),
+            (
+                "blueprint.program.get_variable",
+                behavior::member_ref(
+                    asset.into_raw(),
+                    SystemIdGenerator.generate(),
+                    "variables",
+                    declaration.id,
+                ),
+            ),
+            (
+                "blueprint.program.get_variable",
+                behavior::member_ref(
+                    asset.into_raw(),
+                    definition.id,
+                    "variables",
+                    SystemIdGenerator.generate::<blueprint_editor::VariableId>(),
+                ),
+            ),
+            ("blueprint.data.float", variable.clone()),
+        ] {
+            assert!(
+                session
+                    .execute_document_command(
+                        declared.baseline,
+                        create_access(&declared, kind, reference)
+                    )
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            session.current_open_document(asset).unwrap().baseline,
+            declared.baseline
+        );
+        assert_eq!(
+            session
+                .document_history(declared.baseline)
+                .unwrap()
+                .undo_len,
+            1
+        );
+
+        let editor = BlueprintEditor::from_graph_data(definition.graph(graph).unwrap()).unwrap();
+        let plan = BlueprintAuthorPlan::from_kind_for_graph(
+            asset,
+            graph_target,
+            &editor,
+            BlueprintEditKind::CreateVariableAccess {
+                template: NodeTemplate::GetVariable,
+                variable: variable.clone(),
+                position: math::Vec2::new(80., 120.),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let getter_command = create_access(
+            &declared,
+            "blueprint.program.get_variable",
+            variable.clone(),
+        );
+        let ProjectCommand::ApplySemanticAction { request, .. } = &getter_command else {
+            unreachable!();
+        };
+        assert_eq!(plan.operation, request.operation.as_str());
+        assert_eq!(plan.arguments, request.arguments);
+        assert_eq!(plan.target, request.target);
+        let get_receipt = accept(&session, &declared, getter_command, 2, 0).await;
+        let with_getter = session.current_open_document(asset).unwrap();
+        let stale = create_access(
+            &declared,
+            "blueprint.program.set_variable",
+            variable.clone(),
+        );
+        assert!(
+            session
+                .execute_document_command(declared.baseline, stale)
+                .await
+                .is_err()
+        );
+        let setter_command = create_access(
+            &with_getter,
+            "blueprint.program.set_variable",
+            variable.clone(),
+        );
+        let set_receipt = accept(&session, &with_getter, setter_command, 3, 0).await;
+        let with_nodes = session.current_open_document(asset).unwrap();
+        let with_nodes_doc = decode_program(&with_nodes.working.encode()).unwrap();
+        let graph_data = with_nodes_doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        let by_template = |template| {
+            graph_data
+                .nodes
+                .iter()
+                .find(|node| node.template == template)
+                .unwrap()
+        };
+        let getter = by_template(NodeTemplate::GetVariable);
+        let setter = by_template(NodeTemplate::SetVariable);
+        for (node, receipt) in [(getter, get_receipt), (setter, set_receipt)] {
+            assert_eq!(node.property, NodeProperty::Variable(Some(declaration.id)));
+            assert_eq!(
+                graph_data.presentation.nodes[&node.id].position,
+                [80., 120.]
+            );
+            let added = semantic_changes(&receipt, asset);
+            assert!(added.iter().any(|change| matches!(change, SemanticChange::NodeAdded { node: row } if row.reference == blueprint_editor::node_semantic_ref(asset.into_raw(), graph_target, node.id))));
+            for pin in &node.pins {
+                let reference = pin_semantic_ref(asset.into_raw(), graph_target, node.id, *pin);
+                assert!(added.iter().any(|change| matches!(change, SemanticChange::NodeAdded { node } if node.reference == reference)));
+            }
+        }
+        assert_eq!(getter.pins.len(), 1);
+        assert_eq!(getter.dynamic_pins[0].data_type, PinType::Integer);
+        assert_eq!(getter.dynamic_pins[0].direction, PinDirection::Output);
+        assert_eq!(setter.pins.len(), 4);
+        let value_index = setter
+            .dynamic_pins
+            .iter()
+            .position(|pin| pin.id.as_ref() == "value")
+            .unwrap();
+        assert_eq!(setter.dynamic_pins[value_index].data_type, PinType::Integer);
+        assert_eq!(
+            setter.dynamic_pins[value_index].direction,
+            PinDirection::Input
+        );
+
+        let wire = edit(
+            &with_nodes,
+            asset,
+            "blueprint.pin_connect",
+            pin_semantic_ref(asset.into_raw(), graph_target, getter.id, getter.pins[0]),
+            [(
+                "blueprint.target_pin",
+                SemanticValue::Reference(Box::new(pin_semantic_ref(
+                    asset.into_raw(),
+                    graph_target,
+                    setter.id,
+                    setter.pins[value_index],
+                ))),
+            )],
+        );
+        accept(&session, &with_nodes, wire, 4, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let wired_document = decode_program(&wired.working.encode()).unwrap();
+        let connections = &wired_document
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap()
+            .connections;
+        assert!(connections.iter().any(|edge| {
+            edge.from_node == getter.id
+                && edge.from_pin == getter.pins[0]
+                && edge.to_node == setter.id
+                && edge.to_pin == setter.pins[value_index]
+        }));
+        let deletion = edit(
+            &wired,
+            asset,
+            "behavior.variable_delete",
+            variable.clone(),
+            [],
+        );
+        assert!(
+            session
+                .execute_document_command(wired.baseline, deletion)
+                .await
+                .is_err()
+        );
+        accept(&session, &wired, ProjectCommand::Undo, 3, 1).await;
+        let without_wire = session.current_open_document(asset).unwrap();
+        assert_eq!(without_wire.working.encode(), with_nodes.working.encode());
+        accept(&session, &without_wire, ProjectCommand::Undo, 2, 2).await;
+        let without_setter = session.current_open_document(asset).unwrap();
+        assert_eq!(
+            without_setter.working.encode(),
+            with_getter.working.encode()
+        );
+        accept(&session, &without_setter, ProjectCommand::Redo, 3, 1).await;
+        let restored_setter = session.current_open_document(asset).unwrap();
+        assert_eq!(
+            restored_setter.working.encode(),
+            with_nodes.working.encode()
+        );
+        accept(&session, &restored_setter, ProjectCommand::Redo, 4, 0).await;
+        let restored_wire = session.current_open_document(asset).unwrap();
+        assert_eq!(restored_wire.working.encode(), wired.working.encode());
+        let saved = session
+            .save_document_project(restored_wire.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+        drop(session);
+        drop(store);
+
+        let reopened = provider(&location)
+            .open_document_project(locator(&location), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let saved_document = reopened.open_saved_document(asset).await.unwrap();
+        assert_eq!(saved_document.working.encode(), wired.working.encode());
+        let current = reopened.open_document(asset).await.unwrap();
+        assert_eq!(current.working.encode(), wired.working.encode());
+        assert_eq!(
+            reopened
+                .document_history(current.baseline)
+                .unwrap()
+                .undo_len,
+            0
+        );
+        drop(reopened);
         std::fs::remove_dir_all(location).unwrap();
     });
 }

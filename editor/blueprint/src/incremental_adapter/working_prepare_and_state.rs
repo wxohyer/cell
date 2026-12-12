@@ -558,7 +558,14 @@ impl Working {
             let context = context.ok_or_else(|| {
                 invalid("node_create requires the original Project command preparation context")
             })?;
-            return self.prepare_node_insert_capture(asset, revision, request, context, candidate);
+            return self.prepare_node_insert_capture(
+                asset,
+                revision,
+                request,
+                context,
+                candidate,
+                behavior::behavior_operation_schema_ref(),
+            );
         }
         if self.indexed_definition()
             && matches!(

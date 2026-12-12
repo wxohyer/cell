@@ -231,13 +231,24 @@ impl BlueprintWorkingDefinition {
         ProjectCommandError,
     > {
         let mut candidate = None;
-        let result = self.state.prepare_with_context_capture(
-            self.asset(),
-            revision,
-            request,
-            Some(context),
-            Some(&mut candidate),
-        )?;
+        let result = if request.operation.as_str() == "blueprint.node_create" {
+            self.state.prepare_node_insert_capture(
+                self.asset(),
+                revision,
+                request,
+                context,
+                Some(&mut candidate),
+                crate::document_pages::node_create_schema(),
+            )?
+        } else {
+            self.state.prepare_with_context_capture(
+                self.asset(),
+                revision,
+                request,
+                Some(context),
+                Some(&mut candidate),
+            )?
+        };
         Ok(result.map(|result| {
             let candidate =
                 candidate.map(|root| Arc::new(root) as Arc<dyn ProjectDomainWorkingState>);

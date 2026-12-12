@@ -1,6 +1,8 @@
 //! NodeInsert 变更记录、持久化校验与 Working 节点创建/回滚实现。
 
 use super::*;
+use crate::author_commands::NODE_CREATE_VARIABLE_ARGUMENT;
+use cell_id::NamespacedIdGenerator;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,7 +62,6 @@ impl NodeInsert {
             return Err(invalid("insert request binding differs"));
         }
         self.target()?;
-        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
         let node = &self.node_insert.node;
         if node.id != crate::project_adapter::confirmed_create_id(request, &self.node_insert.birth)?
         {
@@ -90,7 +91,11 @@ pub(crate) fn validate_persisted(
     }
     let insert: NodeInsert =
         serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
-    insert.validate(asset)
+    insert.validate(asset)?;
+    cell_project::validate_domain_request(
+        behavior::behavior_operation_schema_ref(),
+        &insert.node_insert.request,
+    )
 }
 
 impl Working {
@@ -370,6 +375,68 @@ impl Working {
             .checked_add(changed)
             .map_err(|_| invalid("changed allocation sum overflow"))
     }
+    fn planned_node_insert(
+        &self,
+        target: GraphTarget,
+        request: &SemanticActionRequest,
+        birth: &NodeCreateBirth,
+    ) -> Result<Option<(NodeData, Option<NodePresentation>)>, ProjectCommandError> {
+        let GraphTarget::Definition { definition, graph } = target;
+        let function_graph = *self
+            .indexes()
+            .function_graphs
+            .get(&graph)
+            .ok_or_else(|| invalid("create graph missing"))?;
+        let planned = crate::project_adapter::planned_create_for_definition(
+            self.schema_source(),
+            &self.base.registry,
+            request,
+            function_graph,
+            birth,
+        )?;
+        let Some(variable) = request.arguments.get(NODE_CREATE_VARIABLE_ARGUMENT) else {
+            return Ok(planned);
+        };
+        let Some((node, presentation)) = planned else {
+            return Err(invalid("variable access requires a variable node template"));
+        };
+        if !matches!(
+            node.template,
+            NodeTemplate::GetVariable | NodeTemplate::SetVariable
+        ) {
+            return Err(invalid(
+                "only GetVariable and SetVariable can bind an instance variable",
+            ));
+        }
+        let SemanticValue::Reference(variable) = variable else {
+            return Err(invalid("complete instance variable reference required"));
+        };
+        let variable = behavior::member_id(
+            variable,
+            self.base.asset.into_raw(),
+            definition,
+            "variables",
+        )?;
+        let property = NodeProperty::Variable(Some(variable));
+        let mut view = blueprint_definition::SignatureNodeView::from(&node);
+        view.property = &property;
+        let expected = self.emit_signature_for(graph, view)?;
+        let ids = NamespacedIdGenerator::new(*node.id.as_raw());
+        let (configured, appearance) = crate::author_signature::configured_target(
+            &node,
+            presentation.as_ref(),
+            property,
+            expected,
+            None,
+            &|_, _| false,
+            &mut |slot| Ok(ids.derive(format!("signature-pin/{slot}"))),
+        )?;
+        Ok(Some((
+            configured,
+            appearance.filter(|_| presentation.is_some()),
+        )))
+    }
+
     pub(in super::super) fn prepare_node_insert_capture(
         &self,
         asset: AssetId,
@@ -377,6 +444,7 @@ impl Working {
         request: &SemanticActionRequest,
         context: &cell_project::ProjectDomainPrepareContext,
         candidate: Option<&mut Option<Working>>,
+        schema: &cell_project::ProjectDomainSchema,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if !self.indexed_definition() {
             return Ok(None);
@@ -399,24 +467,12 @@ impl Working {
         revision
             .checked_add(1)
             .ok_or_else(|| invalid("author revision exhausted"))?;
-        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        cell_project::validate_domain_request(schema, request)?;
         let members = self
             .node_tables
             .get(&graph)
             .ok_or_else(|| invalid("create graph missing"))?;
-        let function_graph = *self
-            .indexes()
-            .function_graphs
-            .get(&graph)
-            .expect("cold graph metadata");
-        let Some((node, presentation)) = crate::project_adapter::planned_create_for_definition(
-            self.schema_source(),
-            &self.base.registry,
-            request,
-            function_graph,
-            &birth,
-        )?
-        else {
+        let Some((node, presentation)) = self.planned_node_insert(target, request, &birth)? else {
             return Ok(None);
         };
         // Prepare is always fresh. Only replay of this exact accepted patch can
@@ -526,7 +582,8 @@ impl Working {
             return Err(invalid("node insert only supports standalone programs"));
         }
         delta.validate(self.base.asset)?;
-        let GraphTarget::Definition { definition, graph } = delta.target()?;
+        let target = delta.target()?;
+        let GraphTarget::Definition { definition, graph } = target;
         if definition != self.base.document.definition().id {
             return Err(invalid("insert definition differs"));
         }
@@ -536,33 +593,18 @@ impl Working {
             .ok_or_else(|| invalid("insert graph missing"))?;
         let image = &delta.node_insert;
         let key = (graph, image.node.id);
-        let planned = crate::project_adapter::planned_create_for_definition(
-            self.schema_source(),
-            &self.base.registry,
-            &image.request,
-            *self
-                .indexes()
-                .function_graphs
-                .get(&graph)
-                .expect("cold graph metadata"),
-            &image.birth,
-        )?
-        .ok_or_else(|| invalid("insert cannot change owning import metadata"))?;
+        let planned = self
+            .planned_node_insert(target, &image.request, &image.birth)?
+            .ok_or_else(|| invalid("insert cannot change owning import metadata"))?;
         if !exact_json_eq(&planned.0, &image.node)
             || !exact_json_eq(&planned.1, &image.presentation)
         {
             return Err(invalid("insert node differs from owning rules"));
         }
-        if image.node.template.has_dynamic_signature()
-            && (image.node.template != NodeTemplate::BeginPlay
-                || !image.node.dynamic_pins.is_empty())
-        {
-            let signature =
-                blueprint_definition::node_signature(self.schema_source(), graph, &image.node, &[])
-                    .map_err(|e| invalid(e.to_string()))?;
-            if signature != image.node.dynamic_pins {
-                return Err(invalid("created node signature NeedsRebind"));
-            }
+        if image.node.template.has_dynamic_signature() {
+            self.current_node_signature_lookup(graph, &image.node)?
+                .validate_node_signature(graph, &image.node)
+                .map_err(|e| invalid(e.to_string()))?;
         }
         self.check_node_raw_domain(&image.node)?;
         let expected_image = NodeImage {
@@ -726,4 +768,3 @@ impl Working {
         Ok(state)
     }
 }
-

@@ -10,6 +10,7 @@ use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, Node
 
 pub const INPUT_EVENT_CREATE_ACTION: &str = "blueprint.input_event_create";
 pub const KEY_EVENT_SET_MODIFIERS_ACTION: &str = "blueprint.key_event_set_modifiers";
+pub(crate) const NODE_CREATE_VARIABLE_ARGUMENT: &str = "blueprint.variable";
 pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
     "blueprint.input_command",
     "blueprint.input_control",
@@ -30,6 +31,11 @@ pub enum BlueprintEditKind {
     },
     Create {
         template: NodeTemplate,
+        position: Vec2,
+    },
+    CreateVariableAccess {
+        template: NodeTemplate,
+        variable: SemanticRef,
         position: Vec2,
     },
     CreateInputEvent {
@@ -294,9 +300,18 @@ impl BlueprintAuthorPlan {
                     "创建函数库节点",
                 )
             }
-            BlueprintEditKind::Create { template, position } => {
+            create @ (BlueprintEditKind::Create { template, position }
+            | BlueprintEditKind::CreateVariableAccess {
+                template, position, ..
+            }) => {
                 if !position_valid(position) || document.nodes.len() >= 4096 {
                     return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                if let BlueprintEditKind::CreateVariableAccess { variable, .. } = create {
+                    arguments.insert(
+                        name(NODE_CREATE_VARIABLE_ARGUMENT),
+                        SemanticValue::Reference(Box::new(variable)),
+                    );
                 }
                 arguments.insert(
                     name("blueprint.node_kind"),

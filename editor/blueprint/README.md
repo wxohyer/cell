@@ -46,6 +46,11 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒绝删除。成员面板和无窗口调用
 使用同一入口，撤销与重做以整条命令为单位。
 
+独立 Program 的 `blueprint.node_create` 可以通过可选的 `blueprint.variable` 参数创建已经
+绑定实例变量的读取或写入节点。参数为当前 Definition 的完整 `blueprint.variable` 成员引用，
+节点类型为 `blueprint.program.get_variable` 或 `blueprint.program.set_variable`。命令从当前作者
+声明解析 Pin 类型，并一次提交节点、绑定、Pin 和位置。位置使用与普通节点创建相同的画布坐标。
+
 独立 Program 使用 `behavior.function_create` 创建带类型化输入和输出的函数。命令同时创建
 函数声明、专属实现图、函数入口、返回节点和起始执行连线。无窗口调用可显式传入
 `behavior.visibility=private`，省略时沿用共享命令的公开可见性。`behavior.interface_set` 编辑

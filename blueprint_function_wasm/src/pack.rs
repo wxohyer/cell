@@ -169,7 +169,7 @@ pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
         .collect::<Result<Vec<_>, ModuleError>>()?;
     let section = ModuleSection {
         schema_version: 1,
-        abi_version: 1,
+        abi_version: cell_blueprint_function::guest::ABI_VERSION,
         profile: raw_profile.into(),
         library: raw.library,
         entries,
@@ -267,7 +267,7 @@ pub fn pack_library(
         }
         declarations.push(PackageModule {
             path: source.path.clone(),
-            abi_version: 1,
+            abi_version: module.section().abi_version,
             profile: module.section().profile.clone(),
         });
         if files.insert(source.path, module.bytes().clone()).is_some() {

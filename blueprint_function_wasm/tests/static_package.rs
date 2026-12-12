@@ -67,6 +67,31 @@ fn package_roundtrip_is_content_addressed_and_has_exact_module_contracts() {
 }
 
 #[test]
+fn v1_package_rejects_unsupported_abi_or_node_profile_before_module_matching() {
+    let package = packed();
+    assert_eq!(package.manifest().modules[0].abi_version, 1);
+    for (profile, abi_version) in [
+        ("cell.scalar.v1", 2),
+        ("cell.node.v2", 1),
+        ("cell.node.v2", 2),
+    ] {
+        let mut forged = files(&package);
+        let file = forged
+            .iter_mut()
+            .find(|f| f.path == "manifest.json")
+            .unwrap();
+        let mut manifest = package.manifest().clone();
+        manifest.modules[0].profile = profile.into();
+        manifest.modules[0].abi_version = abi_version;
+        file.bytes = serde_json_canonicalizer::to_vec(&manifest).unwrap().into();
+        reindex(&mut forged);
+        let error = ValidatedPackage::validate(forged).unwrap_err();
+        assert_eq!(error.kind, PackageErrorKind::Contract);
+        assert_eq!(error.message, "module path/ABI/profile differs");
+    }
+}
+
+#[test]
 fn indexed_byte_closure_and_required_license_are_enforced() {
     let package = packed();
     let mut changed = files(&package);

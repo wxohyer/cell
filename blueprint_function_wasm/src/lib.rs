@@ -9,6 +9,7 @@ pub mod controlled_host;
 pub mod pack;
 pub mod package;
 pub mod profile;
+mod release_profile;
 pub mod section;
 pub mod sync_execution;
 pub mod sync_guest;
@@ -16,6 +17,7 @@ pub mod sync_policy;
 pub mod unified_v2;
 
 pub use profile::{ModuleError, ModuleErrorKind, ValidatedModule, scalar_features};
+pub use release_profile::supports_task_or_node_release_profile;
 pub use section::{ModuleEntry, ModuleSection};
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]

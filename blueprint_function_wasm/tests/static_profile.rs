@@ -22,6 +22,40 @@ fn one_sealed_module_admits_the_exact_same_raw_bytes_for_both_backends() {
 }
 
 #[test]
+fn v1_callable_modules_reject_other_abis_and_unified_node_profiles() {
+    use cell_blueprint_function::node_v2::UNIFIED_NODE_V2_PROFILE;
+    use cell_blueprint_function_wasm::unified_v2::ValidatedNodeV2Module;
+
+    let valid = ValidatedModule::validate(module(Options::default()).into()).unwrap();
+    assert_eq!(valid.section().abi_version, 1);
+    assert_eq!(
+        ValidatedNodeV2Module::validate(valid.bytes().clone())
+            .unwrap_err()
+            .kind,
+        ModuleErrorKind::Section
+    );
+    for (profile, abi_version) in [
+        ("cell.scalar.v1", 0),
+        ("cell.scalar.v1", 2),
+        (UNIFIED_NODE_V2_PROFILE, 1),
+        (UNIFIED_NODE_V2_PROFILE, 2),
+    ] {
+        let mut metadata = section();
+        metadata.profile = profile.into();
+        metadata.abi_version = abi_version;
+        let bytes = module(Options {
+            section_bytes: Some(serde_json_canonicalizer::to_vec(&metadata).unwrap()),
+            ..Default::default()
+        });
+        assert_eq!(
+            ValidatedModule::validate(bytes.into()).unwrap_err().kind,
+            ModuleErrorKind::Section,
+            "{profile} ABI {abi_version}"
+        );
+    }
+}
+
+#[test]
 fn profile_rejects_every_forbidden_boundary_before_any_instance_exists() {
     for vector in profile_rejection_vectors() {
         assert_static_rejection(&vector);

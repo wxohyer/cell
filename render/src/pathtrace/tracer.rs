@@ -182,12 +182,13 @@ pub struct TraceSettings {
     pub background_mode: u32,
     /// Exclude analytic softboxes from camera rays only. Lighting and reflections remain active.
     pub hide_rect_lights_from_camera: bool,
-    /// Secondary-bounce glossy roughness regularization (`0.0` = off, `0.0..=1.0`), matching
-    /// `three-gpu-pathtracer`'s `filterGlossyFactor` to suppress specular-diffuse-specular fireflies.
+    /// Secondary glossy filter strength (`0.0..=1.0`). Sets the glossy PDF threshold
+    /// and the roughness floor after diffuse scattering, capped at 0.5.
+    /// Zero disables filtering unless the normal filter imposes a minimum.
     pub filter_glossy: f32,
-    /// Direct path contribution clamp (`0.0` = disabled), matching `three-gpu-pathtracer`'s `clampDirect`.
+    /// Visible lights and one-scatter contributions (`0.0` = no clamp).
     pub clamp_direct: f32,
-    /// Indirect path contribution clamp (`0.0` = disabled), matching `three-gpu-pathtracer`'s `clampIndirect`.
+    /// Contributions after two or more scatters (`0.0` = no clamp).
     pub clamp_indirect: f32,
 }
 

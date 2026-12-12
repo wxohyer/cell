@@ -1739,6 +1739,121 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
 }
 
 #[test]
+fn secondary_glossy_filter_respects_scatter_density_and_direct_highlights() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // Orthographic camera between two facing metal sheets. The small
+        // sheet behind the eye is visible only in the front sheet's reflection.
+        let mut sheet = make_cube_primitive(1.);
+        sheet.indices.truncate(6);
+        let mut back = translation_matrix(0., 0., 4.);
+        back[0][0] = -0.35;
+        back[1][1] = 0.35;
+        back[2][2] = -1.;
+        let metal = |roughness| TraceMaterial {
+            base_color: [1.; 4],
+            metallic: 1.,
+            roughness,
+            ..Default::default()
+        };
+        let mut scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "sheet".into(),
+                geometry: sheet,
+            }],
+            instances: vec![
+                TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world: identity_matrix(),
+                },
+                TraceInstance {
+                    mesh: 0,
+                    material: 1,
+                    world: back,
+                },
+            ],
+            materials: vec![metal(0.4), metal(0.1)],
+            lights: vec![TraceLight::Point {
+                position: [0., 0., 2.],
+                intensity: [8., 16., 24.],
+                range: None,
+            }],
+            environment: TraceEnvironment {
+                intensity: 0.,
+                ..Default::default()
+            },
+            default_camera: TraceCamera {
+                position: [0., 0., 2.],
+                target: [0., 0., 1.],
+                projection: TraceProjection::Orthographic { half_height: 0.05 },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let render = |scene: &TraceScene, bounces, filter, direct, indirect| {
+            let prepared = Arc::new(prepare(scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new(domain.clone(), prepared, camera, 16, 16, 8).unwrap();
+            job.settings.max_bounces = bounces;
+            job.settings.filter_glossy = filter;
+            job.settings.clamp_direct = direct;
+            job.settings.clamp_indirect = indirect;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            image.pixels.clone()
+        };
+        let peak = |pixels: &[[f32; 4]]| pixels.iter().map(|p| p[1]).fold(0.0, f32::max);
+
+        // Every direction reaching the back sheet is within 16 degrees of
+        // the reflection axis. At roughness 0.4 their GGX PDFs exceed 0.5.
+        let raw = render(&scene, 2, 0., 0., 0.);
+        let filtered = render(&scene, 2, 0.5, 0., 0.);
+        assert!(
+            raw == filtered,
+            "filter broadened a high-density reflection"
+        );
+        let first = render(&scene, 1, 0., 0., 0.);
+        assert!(peak(&raw) > peak(&first) && peak(&first) > 10.);
+        assert!(
+            first == render(&scene, 1, 1., 0., 10.),
+            "direct highlight clipped"
+        );
+        for p in render(&scene, 1, 0., 2., 0.) {
+            for c in 0..3 {
+                assert!((p[c] - (c + 1) as f32).abs() < 1e-4, "direct clamp {p:?}");
+            }
+        }
+        let limited = render(&scene, 2, 0., 0., 1.);
+        assert!(peak(&limited) < peak(&raw) && peak(&limited) <= peak(&first) + 1.001);
+
+        // At roughness 0.85 these directions have PDFs between 0.14 and
+        // 0.16. A threshold of 0.1 leaves them alone, while 0.5 raises the
+        // roughness floor above 0.4 for both rear materials.
+        scene.materials[0].roughness = 0.85;
+        let raw = render(&scene, 2, 0., 0., 0.);
+        let filtered = render(&scene, 2, 0.5, 0., 0.);
+        assert!(raw == render(&scene, 2, 0.1, 0., 0.));
+        scene.materials[1].roughness = 0.4;
+        assert!(raw != render(&scene, 2, 0., 0., 0.));
+        assert!(
+            filtered == render(&scene, 2, 0.5, 0., 0.),
+            "low-density reflections did not share the same roughness floor"
+        );
+
+        // A diffuse first bounce must still suppress sparse caustics. Its
+        // cosine PDF alone would leave the rear highlight too narrow.
+        scene.materials[0].metallic = 0.;
+        scene.materials[0].extensions.specular_weight = 0.;
+        scene.materials[1].roughness = 0.1;
+        let diffuse = render(&scene, 2, 0.5, 0., 0.);
+        scene.materials[1].roughness = 0.5;
+        assert!(diffuse == render(&scene, 2, 0., 0., 0.));
+    });
+}
+
+#[test]
 fn studio_camera_hides_panels_without_removing_their_light() {
     pollster::block_on(async {
         let domain = gpu_domain().await;

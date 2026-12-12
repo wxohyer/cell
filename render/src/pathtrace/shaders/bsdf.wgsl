@@ -67,7 +67,22 @@ fn ensure_valid_view_normal(ns_in: vec3<f32>, ng: vec3<f32>, wo: vec3<f32>) -> v
 
 // --- Surface Record Unpacking & Evaluation ---
 
-fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_seen: f32) -> SurfaceRecord {
+fn glossy_roughness_floor(scatter: ScatterRecord) -> f32 {
+    let threshold = params.light_weights.w;
+    // Cosine-sampled paths (including SSS entry) already span a hemisphere.
+    // Retain their broad filter to suppress sparse caustics at low SPP.
+    if scatter.is_diffuse {
+        return min(threshold, 0.5);
+    }
+    // For glossy paths only broaden after unlikely directions, not merely
+    // because the previous surface was rough. Zero disables the filter.
+    if scatter.pdf >= threshold {
+        return 0.0;
+    }
+    return 0.5 * sqrt(1.0 - scatter.pdf / threshold);
+}
+
+fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, roughness_floor: f32) -> SurfaceRecord {
     var surf: SurfaceRecord;
     let world_wo = -ray_dir;
 
@@ -171,12 +186,9 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
     }
     surf.metallic = clamp(metallic, 0.0, 1.0);
 
-    // FilterGlossy secondary bounce roughness regularization eliminates specular-diffuse-specular fireflies.
-    let filter_glossy = params.light_weights.w;
-    if filter_glossy > 0.0 && max_roughness_seen > 0.0 {
-        roughness = max(roughness, min(max_roughness_seen * filter_glossy, 1.0));
-    }
-    surf.roughness = clamp(roughness, 0.02, 1.0);
+    // Apply the same floor after texture lookup for evaluation, sampling and MIS.
+    let min_ggx = max(0.02, roughness_floor);
+    surf.roughness = clamp(roughness, min_ggx, 1.0);
     // No independent diffuse roughness is authored. Use the Lambert limit of
     // EON so neither the metallic-roughness map nor FilterGlossy alters it.
     surf.diffuse_roughness = 0.0;
@@ -273,11 +285,8 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
         if slots_8_11.x >= 0 {
             cr *= sample_atlas_info(slots_8_11.x, uv01, uv23).g;
         }
-        if filter_glossy > 0.0 && max_roughness_seen > 0.0 {
-            cr = max(cr, min(max_roughness_seen * filter_glossy, 1.0));
-        }
         surf.clearcoat = clamp(cw, 0.0, 1.0);
-        surf.clearcoat_roughness = clamp(cr, 0.02, 1.0);
+        surf.clearcoat_roughness = clamp(cr, min_ggx, 1.0);
         surf.clearcoat_ior = m4.z;
         surf.clearcoat_tint = clamp(vec3<f32>(m4.w, m5.x, m5.y), vec3<f32>(0.0), vec3<f32>(1.0));
 
@@ -308,7 +317,7 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
             sr_val *= sample_atlas_info(slots_8_11.w, uv01, uv23).a;
         }
         surf.sheen = clamp(sw, 0.0, 1.0);
-        surf.sheen_roughness = clamp(sr_val, 0.07, 1.0);
+        surf.sheen_roughness = clamp(sr_val, max(0.07, roughness_floor), 1.0);
         surf.sheen_color = max(sc, vec3<f32>(0.0));
     }
 

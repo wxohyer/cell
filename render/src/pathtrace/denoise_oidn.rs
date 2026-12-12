@@ -228,6 +228,17 @@ mod native {
         }
     }
 
+    fn cpu_threads() -> usize {
+        std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).clamp(1, 8))
+    }
+
+    fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("OIDN cancelled".into());
+        }
+        Ok(())
+    }
+
     fn validate_snapshot(image: &TraceImage, cancel: &AtomicBool) -> Result<usize, String> {
         let count = (image.width as usize)
             .checked_mul(image.height as usize)
@@ -240,13 +251,14 @@ mod native {
             if catcher.len() != count || image.background_mode == 0 {
                 return Err("OIDN shadow receiver layout or background mismatch".into());
             }
-            for (c, p) in catcher.iter().zip(&image.pixels) {
+            for (index, (c, p)) in catcher.iter().zip(&image.pixels).enumerate() {
+                if index % 16384 == 0 {
+                    check_cancelled(cancel)?;
+                }
                 crate::pathtrace::tracer::validate_catcher_mean(*c, p[3]).map_err(str::to_owned)?;
             }
         }
-        if cancel.load(Ordering::Acquire) {
-            return Err("OIDN cancelled".into());
-        }
+        check_cancelled(cancel)?;
         Ok(count)
     }
 
@@ -295,6 +307,77 @@ mod native {
         Ok(())
     }
 
+    fn condition_viewport_chunk(
+        pixels: &mut [[f32; 4]],
+        mut albedo: Option<&mut [[f32; 3]]>,
+        mut normals: Option<&mut [[f32; 3]]>,
+        premultiplied: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        for (index, pixel) in pixels.iter_mut().enumerate() {
+            if index % 16384 == 0 {
+                check_cancelled(cancel)?;
+            }
+            let rgb = condition_color(*pixel, premultiplied)?;
+            pixel[..3].copy_from_slice(&rgb);
+            let coverage = if premultiplied { pixel[3] } else { 1. };
+            if let Some(values) = &mut albedo {
+                values[index] = condition_guide(values[index], coverage, 0., 1.)?;
+            }
+            if let Some(values) = &mut normals {
+                values[index] = condition_guide(values[index], coverage, -1., 1.)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Partition all present planes identically. No image-sized scratch, and no
+    // thread can still access a plane when it is bound to the native filter.
+    fn prepare_viewport(
+        pixels: &mut [[f32; 4]],
+        albedo: Option<&mut [[f32; 3]]>,
+        normals: Option<&mut [[f32; 3]]>,
+        premultiplied: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        const MIN_PIXELS_PER_WORKER: usize = 128 * 1024;
+        let chunks = pixels.len() / MIN_PIXELS_PER_WORKER;
+        let workers = if chunks < 2 {
+            1
+        } else {
+            chunks.min(4).min(cpu_threads())
+        };
+        if workers == 1 {
+            return condition_viewport_chunk(pixels, albedo, normals, premultiplied, cancel);
+        }
+        let size = pixels.len().div_ceil(workers);
+        let mut albedo = albedo.unwrap_or_default().chunks_mut(size);
+        let mut normals = normals.unwrap_or_default().chunks_mut(size);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers - 1);
+            let (first, rest) = pixels.split_at_mut(size);
+            let first_albedo = albedo.next();
+            let first_normals = normals.next();
+            for chunk in rest.chunks_mut(size) {
+                let a = albedo.next();
+                let n = normals.next();
+                let handle = std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        condition_viewport_chunk(chunk, a, n, premultiplied, cancel)
+                    })
+                    .map_err(|e| e.to_string())?;
+                handles.push(handle);
+            }
+            condition_viewport_chunk(first, first_albedo, first_normals, premultiplied, cancel)?;
+            for handle in handles {
+                handle
+                    .join()
+                    .map_err(|_| "OIDN viewport preparation panicked")??;
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn denoise_viewport(
         api: Arc<Api>,
         mut image: TraceImage,
@@ -311,20 +394,14 @@ mod native {
             .normals
             .take()
             .filter(|v| albedo.is_some() && v.len() == count);
-        for (index, pixel) in image.pixels.iter_mut().enumerate() {
-            if index % 16384 == 0 && cancel.load(Ordering::Acquire) {
-                return Err("OIDN cancelled".into());
-            }
-            let rgb = condition_color(*pixel, premultiplied)?;
-            pixel[..3].copy_from_slice(&rgb);
-            let coverage = if premultiplied { pixel[3] } else { 1. };
-            if let Some(values) = &mut albedo {
-                values[index] = condition_guide(values[index], coverage, 0., 1.)?;
-            }
-            if let Some(values) = &mut normals {
-                values[index] = condition_guide(values[index], coverage, -1., 1.)?;
-            }
-        }
+        prepare_viewport(
+            &mut image.pixels,
+            albedo.as_deref_mut(),
+            normals.as_deref_mut(),
+            premultiplied,
+            cancel,
+        )?;
+        check_cancelled(cancel)?;
         {
             // The single-use session drops its filter before any backing Vec
             // can move or be accessed again, including on cancellation/error.
@@ -374,13 +451,14 @@ mod native {
             )?;
         }
         drop((albedo, normals));
-        for pixel in &mut image.pixels {
+        for (index, pixel) in image.pixels.iter_mut().enumerate() {
+            if index % 16384 == 0 {
+                check_cancelled(cancel)?;
+            }
             let [r, g, b, _] = *pixel;
             store_color(pixel, [r, g, b], premultiplied)?;
         }
-        if cancel.load(Ordering::Acquire) {
-            return Err("OIDN cancelled".into());
-        }
+        check_cancelled(cancel)?;
         Ok(image)
     }
 
@@ -435,9 +513,7 @@ mod native {
             if device.is_null() {
                 return Err("OIDN returned a null CPU device".into());
             }
-            let threads = std::thread::available_parallelism()
-                .map_or(1, |n| n.get().saturating_sub(1).clamp(1, 8))
-                as c_int;
+            let threads = cpu_threads() as c_int;
             unsafe {
                 (session.api.set_device_int)(device, c"numThreads".as_ptr(), threads);
                 (session.api.commit_device)(device);
@@ -977,6 +1053,70 @@ mod native {
                 background_mode: 4,
             }
         }
+        #[test]
+        fn viewport_chunks_match_serial_conditioning_with_optional_guides_and_odd_tail() {
+            let cancel = AtomicBool::new(false);
+            let count = 513 * 513;
+            for guides in 0..=2 {
+                let mut pixels = vec![[0.125, 0.25, 0.5, 0.5]; count];
+                let mut albedo = (guides >= 1).then(|| vec![[0.2, 0.3, 0.4]; count]);
+                let mut normals = (guides == 2).then(|| vec![[-0.5, 0., 0.25]; count]);
+                // Vary coverage across the split and at the short final chunk.
+                pixels[count / 2][3] = 0.75;
+                pixels[count - 1][3] = 1.;
+                let mut expected = (pixels.clone(), albedo.clone(), normals.clone());
+                condition_viewport_chunk(
+                    &mut expected.0,
+                    expected.1.as_deref_mut(),
+                    expected.2.as_deref_mut(),
+                    true,
+                    &cancel,
+                )
+                .unwrap();
+                prepare_viewport(
+                    &mut pixels,
+                    albedo.as_deref_mut(),
+                    normals.as_deref_mut(),
+                    true,
+                    &cancel,
+                )
+                .unwrap();
+                assert_eq!(pixels, expected.0);
+                assert_eq!(albedo, expected.1);
+                assert_eq!(normals, expected.2);
+            }
+        }
+
+        #[test]
+        fn invalid_tail_or_cancelled_catcher_never_reaches_native_filter() {
+            STATE.with(|s| *s.borrow_mut() = State::default());
+            let mut raw = image();
+            raw.shadow_catcher.as_mut().unwrap()[0][0] = f32::NAN;
+            assert_eq!(
+                backend()
+                    .denoise_viewport(raw, &AtomicBool::new(true))
+                    .unwrap_err(),
+                "OIDN cancelled"
+            );
+
+            let mut raw = image();
+            raw.width = 513;
+            raw.height = 513;
+            let count = 513 * 513;
+            raw.shadow_catcher = None;
+            raw.pixels.resize(count, [0.; 4]);
+            raw.samples.resize(count, 8);
+            raw.albedo.as_mut().unwrap().resize(count, [0.; 3]);
+            let normals = raw.normals.as_mut().unwrap();
+            normals.resize(count, [0.; 3]);
+            normals[count - 1][1] = f32::NAN;
+            let err = backend()
+                .denoise_viewport(raw, &AtomicBool::new(false))
+                .unwrap_err();
+            assert!(err.contains("auxiliary guide"));
+            STATE.with(|s| assert_eq!(s.borrow().executions, 0));
+        }
+
         #[test]
         fn viewport_reuses_rgba_and_matches_the_immutable_worker_with_transparency() {
             STATE.with(|s| *s.borrow_mut() = State::default());

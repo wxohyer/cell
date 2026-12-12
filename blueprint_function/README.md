@@ -123,9 +123,15 @@ Context clone 保留同 call 身份、累计工作/值/Host-call 预算、取消
 其他 call 的 Task 或提前 poll 未正式接纳的 driver 均拒绝，捕获局部系统错误后返回 Ok 也不成功。
 `TaskCancellation` 只能取消，不能复位；取消使用系统 `NodeErrorKind::Cancelled`。
 
-诊断仅 `cell.diagnostic.log`、`cell.diagnostic.progress`，声明与宿主当前 grants 同时必需。
-`log` 限 4096 UTF-8 字节，`with_progress(label)` 限 256 字节；进度自动从真实成功完成量派生，
-初始零和最多 32 个里程碑，不能提交任意百分比。每 call 最多 64 events / 64 KiB，计费先于复制，
+内置诊断使用 `cell.diagnostic.log`、`cell.diagnostic.progress`，声明与宿主当前 grants 同时必需。
+注册和启动共用 [TaskContract](src/task/contract.rs) 校验声明。启动时将诊断权限和进度上限
+保存在本次调用的上下文中，逐步执行时无需再查找能力名。
+`log` 限 4096 UTF-8 字节，`with_progress(label)` 限 256 字节。进度从实际成功完成量派生，
+不能提交任意百分比。普通诊断可报告初始零和最多 32 个里程碑。声明 `cell.host.progress` 时，
+初始零占用一次 Host 请求，最多再发出 31 个里程碑。内置 Task 同时声明两种进度能力时
+也遵守这一上限，授权仍须覆盖两项声明。外部 Host Task 只接受单独的 `cell.host.progress`。
+
+每 call 最多 64 events / 64 KiB，计费先于复制，
 并与输入/最终输出共用 InvocationLimits 的累计字节和 64 次 Host-call 上限。
 `drain_observations` 只取候选，不退款、重置序号或授予 Source/Run/Owner 权威；Runtime 必须另行
 接纳每个候选。100% 只表示计算步骤已完成，不能替代最终输出接纳。

@@ -1296,18 +1296,22 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                 ..Default::default()
             };
         }
-        let prepared = Arc::new(prepare(&edge).unwrap());
-        let mut diagonal = RenderJob::new(
-            domain.clone(),
-            prepared.clone(),
-            prepared.default_camera(),
-            w,
-            h,
-            16,
-        )
-        .unwrap();
-        diagonal.settings.sampling = RecipeSampling::Sobol4;
-        pump_job_to_completion(&domain, &mut diagonal);
+        let render_diagonal = |scene: &TraceScene| {
+            let prepared = Arc::new(prepare(scene).unwrap());
+            let mut job = RenderJob::new(
+                domain.clone(),
+                prepared.clone(),
+                prepared.default_camera(),
+                w,
+                h,
+                16,
+            )
+            .unwrap();
+            job.settings.sampling = RecipeSampling::Sobol4;
+            pump_job_to_completion(&domain, &mut job);
+            job
+        };
+        let diagonal = render_diagonal(&edge);
         let filmic = |mode, strength| {
             read_profile(&diagonal, mode, strength, w, TraceDisplayProfile::Filmic)
         };
@@ -1331,7 +1335,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         // Parallel unlit surfaces isolate stochastic Blend from illumination
         // noise. Their combined coverage is one and irradiance is constant,
         // but the sampled albedo varies between 3 and 4 front hits at 16 SPP.
-        let mut layers = edge;
+        let mut layers = edge.clone();
         layers.default_camera.projection = TraceProjection::Orthographic { half_height: 1. };
         let plane = &mut layers.meshes[1].geometry;
         plane.positions.clear();
@@ -1498,8 +1502,13 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             "standard denoise lost the narrow shadow: raw={raw}, filtered={filtered}"
         );
 
-        // Detail is display-only. Exercise both bypasses and re-resolve the
-        // same denoised frame after sharpening to catch cache contamination.
+        // The high-contrast shadow is outside the sharpening passband. Use
+        // the same unlit diagonal at medium contrast for the positive check.
+        // Exercise both bypasses and re-resolve to catch cache contamination.
+        for (mat, gray) in edge.materials.iter_mut().zip([0.15, 0.25]) {
+            mat.base_color = [gray, gray, gray, 1.];
+        }
+        let job = render_diagonal(&edge);
         let off = GpuDenoiseMode::Off;
         let mode = GpuDenoiseMode::Standard;
         assert_eq!(
@@ -1512,7 +1521,8 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         );
         let before = resolve_and_read(&job, mode);
         let detail = read_filtered(&job, mode, 0.4, w);
-        assert_ne!(detail, before);
+        let changed = detail.iter().zip(&before).filter(|(a, b)| a != b).count();
+        assert!(changed >= 32, "only {changed} sharpened pixels on diagonal");
         assert_eq!(resolve_and_read(&job, mode), before);
         assert_eq!(job.completed_spp(), 16);
         for (i, pixel) in detail.iter().enumerate() {
@@ -1606,6 +1616,57 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
         };
         scene.materials[0].extensions.ior = 1.;
         let opaque = render_mean(&scene)[0];
+
+        // Matched IOR and zero specular weight isolate the diffuse lobe.
+        // With no authored diffuse roughness, both views must follow Lambert
+        // regardless of the GGX factor or the green channel of its map.
+        let texture_binding = TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: identity_uv(),
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: None,
+            },
+        };
+        let mut diffuse = scene.clone();
+        diffuse.meshes[0].geometry.indices.truncate(6);
+        diffuse.default_camera.target = [0., 0., 1.];
+        diffuse.default_camera.projection = TraceProjection::Orthographic { half_height: 0.1 };
+        let base = [0.5, 0.25, 1., 1.];
+        diffuse.materials[0].base_color = base;
+        diffuse.materials[0].extensions.specular_weight = 0.;
+        diffuse.textures.push(TraceTexture::Authored {
+            mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![255, 128, 0, 255])],
+        });
+        for (position, direction) in [
+            ([0., 0., 3.], [0., 0., -1.]),
+            ([4., 0., 2.], [-0.8, 0., -0.6]),
+        ] {
+            diffuse.default_camera.position = position;
+            diffuse.lights[0] = TraceLight::Directional {
+                direction,
+                radiance: [1.; 3],
+            };
+            for (roughness, mapped) in [(1., false), (0., false), (1., true)] {
+                diffuse.materials[0].roughness = roughness;
+                diffuse.materials[0].maps[1] = mapped.then(|| texture_binding.clone());
+                for pixel in render_pixels(&diffuse, 1) {
+                    for c in 0..3 {
+                        let expected = base[c] * -direction[2] * std::f32::consts::FRAC_1_PI;
+                        assert!(
+                            (pixel[c] - expected).abs() < 1e-4,
+                            "eye {position:?}, GGX {roughness}, mapped {mapped}, channel {c}: {} vs {expected}",
+                            pixel[c]
+                        );
+                    }
+                }
+            }
+        }
+
         // An equally powerful back light doubles the front light's weight
         // when selected. Each two-sample block must visit both half intervals.
         scene.lights.push(TraceLight::Directional {
@@ -1664,18 +1725,7 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
             double_sided: true,
             ..Default::default()
         };
-        emitter.maps[3] = Some(TraceTextureBinding {
-            texture: 0,
-            uv_set: 0,
-            transform: identity_uv(),
-            sampler: Sampler {
-                wrap_u: WrapMode::Repeat,
-                wrap_v: WrapMode::Repeat,
-                min: FilterMode::Linear,
-                mag: FilterMode::Linear,
-                mip: None,
-            },
-        });
+        emitter.maps[3] = Some(texture_binding);
         scene.materials.push(emitter);
         scene.textures.push(TraceTexture::Authored {
             mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![0, 255, 0, 255])],

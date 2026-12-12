@@ -177,7 +177,9 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
         roughness = max(roughness, min(max_roughness_seen * filter_glossy, 1.0));
     }
     surf.roughness = clamp(roughness, 0.02, 1.0);
-    surf.diffuse_roughness = surf.roughness * 0.5;
+    // No independent diffuse roughness is authored. Use the Lambert limit of
+    // EON so neither the metallic-roughness map nor FilterGlossy alters it.
+    surf.diffuse_roughness = 0.0;
 
     let raw_ior = m1.z;
     surf.matched_ior = raw_ior == 0.0 || abs(raw_ior - 1.0) < 1e-4;
@@ -402,7 +404,7 @@ fn thin_wall_transmission_alpha(alpha_b: f32, ior: f32) -> f32 {
     return max(r * r, 0.0004);
 }
 
-// --- Energy-Preserving Oren-Nayar (EON) Diffuse + Cosine-Hemisphere / CLTC ---
+// --- Energy-Preserving Oren-Nayar (EON) diffuse with cosine-hemisphere sampling ---
 
 fn eon_directional_albedo(mu: f32, r: f32, a_coeff: f32) -> f32 {
     let mc = 1.0 - clamp(mu, 0.0, 1.0);

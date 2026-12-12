@@ -8,61 +8,13 @@ use blueprint_definition::{EventHandlerDeclaration, EventId, HandlerId, PortId, 
 use cell_project::{
     ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound as Upper,
 };
-use cell_semantics::SemanticName;
 
-use super::super::cost_math::{
-    add, btree_bytes as tree, mul, semantic_ref_native as reference_native, text_bytes as string,
-};
+use super::super::cost_math::{add, btree_bytes as tree, mul};
 fn width(n: u64) -> Result<usize, ProjectCommandError> {
     usize::try_from(n).map_err(|_| invalid("delete fee count width"))
 }
-fn semantic_value_native(v: &SemanticValue, depth: usize) -> Result<u64, ProjectCommandError> {
-    if depth > 64 {
-        return Err(invalid("delete request depth"));
-    }
-    let more = match v {
-        SemanticValue::Text(text) => string(text.len())?,
-        SemanticValue::Reference(reference) => reference_native(reference)?,
-        SemanticValue::List(items) => {
-            let mut bytes = add(
-                256,
-                mul(items.len() as u64, size_of::<SemanticValue>() as u64)?,
-            )?;
-            for item in items {
-                bytes = add(bytes, semantic_value_native(item, depth + 1)?)?;
-            }
-            bytes
-        }
-        SemanticValue::Object(items) => {
-            let mut bytes = tree::<SemanticName, SemanticValue>(items.len() as u64)?;
-            for (key, item) in items {
-                bytes = sum(&[
-                    bytes,
-                    string(key.as_str().len())?,
-                    semantic_value_native(item, depth + 1)?,
-                ])?;
-            }
-            bytes
-        }
-        _ => 0,
-    };
-    add(size_of::<SemanticValue>() as u64 + 64, more)
-}
-fn request_native(r: &SemanticActionRequest) -> Result<u64, ProjectCommandError> {
-    let mut bytes = sum(&[
-        size_of::<SemanticActionRequest>() as u64 + 256,
-        reference_native(&r.target)?,
-        string(r.operation.as_str().len())?,
-        tree::<SemanticName, SemanticValue>(r.arguments.len() as u64)?,
-    ])?;
-    for (key, value) in &r.arguments {
-        bytes = sum(&[
-            bytes,
-            string(key.as_str().len())?,
-            semantic_value_native(value, 0)?,
-        ])?;
-    }
-    Ok(bytes)
+pub(super) fn request_native(request: &SemanticActionRequest) -> Result<u64, ProjectCommandError> {
+    request_cost::native(request, "delete request depth", sum)
 }
 fn supported(state: &Working) -> bool {
     state.indexed_definition()

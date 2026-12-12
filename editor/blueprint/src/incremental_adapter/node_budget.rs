@@ -33,6 +33,8 @@ pub(super) fn delete_components_for_test() -> serde_json::Value {
 #[path = "node_budget/pin_shape_budget.rs"]
 mod pin_shape_budget;
 pub(super) use pin_shape_budget::pin_witness_shape;
+#[path = "node_budget/request_cost.rs"]
+mod request_cost;
 #[path = "node_budget/property_growth.rs"]
 mod property_growth;
 #[cfg(test)]

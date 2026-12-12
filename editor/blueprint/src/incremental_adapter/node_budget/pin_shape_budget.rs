@@ -1,9 +1,7 @@
 //! PinShape costs come from the actual target, resolved SignatureRecipe, cached
 //! Pin adjacency and exact attachment locators. No candidate/graph is built to
 //! discover fees. The original caller owns the one cumulative budget.
-use super::super::cost_math::{
-    add, btree_bytes, mul, semantic_ref_native as ref_native, text_bytes as text,
-};
+use super::super::cost_math::{add, mul};
 use super::super::node_indexes::AttachmentRef;
 use super::super::wire_state;
 use super::*;
@@ -11,53 +9,8 @@ use blueprint_definition::SignatureShape;
 use cell_project::{
     ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound as Upper,
 };
-use cell_semantics::SemanticName;
-fn tree<K, V>(n: usize) -> Result<u64, ProjectCommandError> {
-    btree_bytes::<K, V>(n as u64)
-}
-fn value_native(value: &SemanticValue, depth: usize) -> Result<u64, ProjectCommandError> {
-    if depth > 64 {
-        return Err(invalid("PinShape request depth"));
-    }
-    let owned = match value {
-        SemanticValue::Null
-        | SemanticValue::Bool(_)
-        | SemanticValue::Integer(_)
-        | SemanticValue::Number(_) => 0,
-        SemanticValue::Text(v) => text(v.len())?,
-        SemanticValue::Reference(r) => ref_native(r)?,
-        SemanticValue::List(v) => {
-            let mut n = add(256, mul(v.len() as u64, size_of::<SemanticValue>() as u64)?)?;
-            for item in v {
-                n = add(n, value_native(item, depth + 1)?)?;
-            }
-            n
-        }
-        SemanticValue::Object(v) => {
-            let mut n = tree::<SemanticName, SemanticValue>(v.len())?;
-            for (k, item) in v {
-                n = add(
-                    n,
-                    add(text(k.as_str().len())?, value_native(item, depth + 1)?)?,
-                )?;
-            }
-            n
-        }
-    };
-    add(size_of::<SemanticValue>() as u64 + 64, owned)
-}
-fn request_native(request: &SemanticActionRequest) -> Result<u64, ProjectCommandError> {
-    let mut n = sum(&[
-        size_of::<SemanticActionRequest>() as u64,
-        256,
-        ref_native(&request.target)?,
-        text(request.operation.as_str().len())?,
-        tree::<SemanticName, SemanticValue>(request.arguments.len())?,
-    ])?;
-    for (k, v) in &request.arguments {
-        n = add(n, add(text(k.as_str().len())?, value_native(v, 0)?)?)?;
-    }
-    Ok(n)
+pub(super) fn request_native(request: &SemanticActionRequest) -> Result<u64, ProjectCommandError> {
+    request_cost::native(request, "PinShape request depth", cost_math::sum)
 }
 fn combined(a: SignatureShape, b: SignatureShape) -> Result<SignatureShape, ProjectCommandError> {
     Ok(SignatureShape {

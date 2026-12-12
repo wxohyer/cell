@@ -61,3 +61,29 @@ cargo test --locked --offline -p cell_player --features native-wasm-runtime --te
 9007199254740993，推进 20° 后校验结果 10°、循环数 9007199254740994 和一次事件。
 Native 测试 `real_object_graph` 需要按[运行器约定](../../../app/cell/README.md)安装并固定助手摘要。
 浏览器测试 `real_object_worker_graph` 需要同源提供两个函数包和 `cell-function-wasm/worker.js`、`host-task.js`。
+
+## 从项目导入到发布验收
+
+先执行上面的构建命令，保留 `CELL_OBJECT_GUESTS`。从仓库根目录运行以下测试。
+
+```sh
+cargo test --locked --offline -p blueprint_editor_frontend --lib object_package_palette -- --ignored
+cargo test --locked --offline -p cell_editor_host --test object_publication -- --ignored --nocapture
+```
+
+[项目测试](../../../editor/host/tests/object_publication.rs) 分别创建 Rust 和 C 示例项目，
+使用项目命令导入归档、创建和连接节点、设置参数，再保存、释放会话并重开。
+重开后会核对蓝图正文、项目资源引用、函数包身份和摘要，再从已保存版本生成两种目标包。
+终端输出的 `Object release directory` 指向本次独立目录。把它赋给 `RELEASE_DIR` 后运行以下测试。
+
+```sh
+for guest in rust c; do
+  CELL_OBJECT_RELEASE="$RELEASE_DIR/$guest.native.cellapp" \
+    cargo test --locked --offline -p cell --lib object_release_tests -- --ignored
+done
+```
+
+[授权回归](../../../app/cell/src/prepare/object_release_tests.rs) 还会尝试调用图中未使用的
+`read_angle`，验证它无法借用另外两个入口的授权。用[独立运行器](../../../app/cell/README.md)
+分别打开对应目标的 `.cellapp`，点击开始运行。该图从 710°、7 个循环开始，推进 25° 后应得到
+15°、8 个循环，并触发一次 `cycle_completed`。

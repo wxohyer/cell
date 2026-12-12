@@ -471,6 +471,55 @@ impl View {
         }
         icons
     }
+    pub(super) fn content_bounds_document(&self, d: &BlueprintEditor) -> Option<Rect> {
+        let group_scope = self.state.borrow().org.group_scope;
+        let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
+        let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for n in &d.nodes {
+            if !crate::organization_view::node_visible(d, group_scope, n.id) {
+                continue;
+            }
+            let rect = self.node_rect(n, Vec2::ZERO, 1.);
+            min.x = min.x.min(rect.min.x);
+            min.y = min.y.min(rect.min.y);
+            max.x = max.x.max(rect.max.x);
+            max.y = max.y.max(rect.max.y);
+        }
+        for group in d
+            .presentation
+            .groups
+            .values()
+            .filter(|g| g.parent == group_scope)
+        {
+            min.x = min.x.min(group.position[0]);
+            min.y = min.y.min(group.position[1]);
+            max.x = max.x.max(group.position[0] + group.size[0]);
+            max.y = max.y.max(group.position[1] + group.size[1]);
+        }
+        for comment in d.presentation.comments.values().filter(|c| {
+            c.members.is_empty()
+                || c.members
+                    .iter()
+                    .any(|id| crate::organization_view::node_visible(d, group_scope, *id))
+        }) {
+            min.x = min.x.min(comment.position[0]);
+            min.y = min.y.min(comment.position[1]);
+            max.x = max.x.max(comment.position[0] + comment.size[0]);
+            max.y = max.y.max(comment.position[1] + comment.size[1]);
+        }
+        if let Some(group) = group_scope.and_then(|id| d.presentation.groups.get(&id)) {
+            for output in [false, true] {
+                let rect =
+                    crate::organization_view::interface_rect(d, group, output, Vec2::ZERO, 1.);
+                min.x = min.x.min(rect.min.x);
+                min.y = min.y.min(rect.min.y);
+                max.x = max.x.max(rect.max.x);
+                max.y = max.y.max(rect.max.y);
+            }
+        }
+        min.x.is_finite().then(|| Rect::from_min_max(min, max))
+    }
+
     pub(super) fn transform(&self, d: &BlueprintEditor) -> (Vec2, f32) {
         if let Some(
             Gesture::Node {
@@ -503,64 +552,11 @@ impl View {
         let (origin, scale) = if d.nodes.is_empty() {
             (Vec2::ZERO, 1.)
         } else {
-            let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
-            let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
-            for n in &d.nodes {
-                if !crate::organization_view::node_visible(d, self.state.borrow().org.group_scope, n.id)
-                {
-                    continue;
-                }
-                let rect = self.node_rect(n, Vec2::ZERO, 1.);
-                min.x = min.x.min(rect.min.x);
-                min.y = min.y.min(rect.min.y);
-                max.x = max.x.max(rect.max.x);
-                max.y = max.y.max(rect.max.y);
-            }
-            for group in d
-                .presentation
-                .groups
-                .values()
-                .filter(|g| g.parent == self.state.borrow().org.group_scope)
-            {
-                min.x = min.x.min(group.position[0]);
-                min.y = min.y.min(group.position[1]);
-                max.x = max.x.max(group.position[0] + group.size[0]);
-                max.y = max.y.max(group.position[1] + group.size[1]);
-            }
-            for comment in d.presentation.comments.values().filter(|c| {
-                c.members.is_empty()
-                    || c.members.iter().any(|id| {
-                        crate::organization_view::node_visible(
-                            d,
-                            self.state.borrow().org.group_scope,
-                            *id,
-                        )
-                    })
-            }) {
-                min.x = min.x.min(comment.position[0]);
-                min.y = min.y.min(comment.position[1]);
-                max.x = max.x.max(comment.position[0] + comment.size[0]);
-                max.y = max.y.max(comment.position[1] + comment.size[1]);
-            }
-            if !min.x.is_finite() {
-                min = Vec2::ZERO;
-                max = Vec2::new(240., 110.);
-            }
-            if let Some(group) = self
-                .state
-                .borrow()
-                .org.group_scope
-                .and_then(|id| d.presentation.groups.get(&id))
-            {
-                for output in [false, true] {
-                    let rect =
-                        crate::organization_view::interface_rect(d, group, output, Vec2::ZERO, 1.);
-                    min.x = min.x.min(rect.min.x);
-                    min.y = min.y.min(rect.min.y);
-                    max.x = max.x.max(rect.max.x);
-                    max.y = max.y.max(rect.max.y);
-                }
-            }
+            let content = self
+                .content_bounds_document(d)
+                .unwrap_or_else(|| Rect::from_min_max(Vec2::ZERO, Vec2::new(240., 110.)));
+            let min = content.min;
+            let max = content.max;
             // 在首节点上方预留图空间开始框选。
             let top = 32.;
             let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
@@ -572,6 +568,192 @@ impl View {
             self.bounds.min + origin * self.camera.zoom + self.camera.pan,
             scale * self.camera.zoom,
         )
+    }
+
+    pub(super) fn canvas_pan_bounds(&self, d: &BlueprintEditor) -> Option<(Vec2, Vec2)> {
+        if !matches!(self.kind, Kind::Canvas) {
+            return None;
+        }
+        let content_doc = self.content_bounds_document(d)?;
+        let (origin, scale) = self.transform(d);
+        let base_rel = origin - self.bounds.min - self.camera.pan;
+        camera_motion::canvas_pan_bounds(self.bounds, content_doc, base_rel, scale)
+    }
+
+    pub(super) fn pan_overscroll(&self, d: &BlueprintEditor) -> Vec2 {
+        camera_motion::pan_overscroll(self.camera.pan, self.canvas_pan_bounds(d))
+    }
+
+    pub(super) fn apply_rubber_band_pan(&mut self, delta: Vec2, d: &BlueprintEditor) -> Vec2 {
+        let before = self.camera.pan;
+        let pan_bounds = self.canvas_pan_bounds(d);
+        self.camera.pan = camera_motion::apply_rubber_band_pan_delta(before, delta, pan_bounds);
+        self.camera.pan - before
+    }
+
+    pub(super) fn return_pill_visible(&self, d: &BlueprintEditor) -> bool {
+        if !matches!(self.kind, Kind::Canvas)
+            || self.bounds.width() < 160.0
+            || self.bounds.height() < 80.0
+            || self.interaction.gesture.is_some()
+            || self.interaction.marquee.is_some()
+            || self.inline_editor.field.is_some()
+        {
+            return false;
+        }
+        let group_scope = self.state.borrow().org.group_scope;
+        let (origin, scale) = self.transform(d);
+        let mut has_any = false;
+        for node in &d.nodes {
+            if !crate::organization_view::node_visible(d, group_scope, node.id) {
+                continue;
+            }
+            has_any = true;
+            if rects_overlap(self.node_rect(node, origin, scale), self.bounds) {
+                return false;
+            }
+        }
+        has_any
+    }
+
+    pub(super) fn smooth_fit_canvas(&mut self, d: &BlueprintEditor) -> bool {
+        if !matches!(self.kind, Kind::Canvas)
+            || self.bounds.width() <= 0.0
+            || self.bounds.height() <= 0.0
+            || d.nodes.is_empty()
+        {
+            return false;
+        }
+        self.state.borrow_mut().viewport.requested_zoom = None;
+        self.camera.pan_inertia.cancel();
+        self.camera.drag_velocity_sample = None;
+        self.camera.hovered_return_pill = false;
+        self.camera.pan_target = Some(Vec2::ZERO);
+        self.camera.zoom_target = Some(1.0);
+        self.state.borrow_mut().viewport.pan_inertia_active = true;
+        self.dirty = true;
+        true
+    }
+
+    pub(super) fn smooth_focus_nodes(&mut self, d: &BlueprintEditor, nodes: &[NodeId]) -> bool {
+        if !matches!(self.kind, Kind::Canvas)
+            || self.bounds.width() <= 0.0
+            || self.bounds.height() <= 0.0
+        {
+            return false;
+        }
+        let group_scope = self.state.borrow().org.group_scope;
+        let (origin, scale) = self.transform(d);
+        let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
+        let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let mut matched = 0usize;
+        let mut single_node = None;
+        for &id in nodes {
+            let Some(node) = d.node(id) else {
+                continue;
+            };
+            if !crate::organization_view::node_visible(d, group_scope, id) {
+                continue;
+            }
+            let rect = self.node_rect(node, origin, scale);
+            min.x = min.x.min(rect.min.x);
+            min.y = min.y.min(rect.min.y);
+            max.x = max.x.max(rect.max.x);
+            max.y = max.y.max(rect.max.y);
+            matched += 1;
+            single_node = Some(id);
+        }
+        if matched == 0 || !min.x.is_finite() {
+            return false;
+        }
+        let visible_center = (self.bounds.min + self.bounds.max) * 0.5;
+        let target_center = (min + max) * 0.5;
+        let raw_target = self.camera.pan + (visible_center - target_center);
+        let clamped_target = camera_motion::clamp_pan(raw_target, self.canvas_pan_bounds(d));
+        self.camera.pan_inertia.cancel();
+        self.camera.zoom_target = None;
+        self.camera.zoom_velocity = 0.0;
+        self.camera.drag_velocity_sample = None;
+        self.camera.hovered_return_pill = false;
+        self.camera.pan_target = Some(clamped_target);
+        if matched == 1 {
+            self.camera.focus_pulse = single_node.map(|id| (id, 0.0));
+        }
+        self.state.borrow_mut().viewport.pan_inertia_active = true;
+        self.dirty = true;
+        true
+    }
+
+    pub(super) fn smooth_focus_node_if_outside(&mut self, d: &BlueprintEditor, node: NodeId) -> bool {
+        if !matches!(self.kind, Kind::Canvas)
+            || self.bounds.width() <= 0.0
+            || self.bounds.height() <= 0.0
+        {
+            return false;
+        }
+        if d.node(node).is_none() {
+            return false;
+        }
+        let mut scope = None;
+        for _ in 0..64 {
+            let Some(group) = crate::organization_view::group_for_node(d, scope, node) else {
+                break;
+            };
+            scope = Some(group.id);
+        }
+        let scope_changed = self.state.borrow().org.group_scope != scope;
+        if scope_changed {
+            self.state.borrow_mut().org.group_scope = scope;
+            self.sync_organization_controls();
+        }
+        let Some(target) = d.node(node) else {
+            return false;
+        };
+        let (origin, scale) = self.transform(d);
+        let rect = self.node_rect(target, origin, scale);
+        if !scope_changed && camera_motion::node_visible_in_viewport(rect, self.bounds) {
+            return false;
+        }
+        let visible_center = (self.bounds.min + self.bounds.max) * 0.5;
+        let node_center = (rect.min + rect.max) * 0.5;
+        let raw_target = self.camera.pan + (visible_center - node_center);
+        let clamped_target = camera_motion::clamp_pan(raw_target, self.canvas_pan_bounds(d));
+        self.camera.pan_inertia.cancel();
+        self.camera.zoom_target = None;
+        self.camera.zoom_velocity = 0.0;
+        self.camera.drag_velocity_sample = None;
+        self.camera.hovered_return_pill = false;
+        self.camera.pan_target = Some(clamped_target);
+        self.camera.focus_pulse = Some((node, 0.0));
+        self.state.borrow_mut().viewport.pan_inertia_active = true;
+        self.dirty = true;
+        true
+    }
+
+    pub(super) fn camera_motion_active(&self) -> bool {
+        if !matches!(self.kind, Kind::Canvas) {
+            return false;
+        }
+        if self.camera.pan_inertia.is_active()
+            || self.camera.pan_target.is_some()
+            || self.camera.zoom_target.is_some()
+            || self.camera.pan_bounce_velocity != Vec2::ZERO
+            || self.camera.focus_pulse.is_some()
+        {
+            return true;
+        }
+        if self.interaction.drag.is_none()
+            && self
+                .state
+                .borrow()
+                .author
+                .document
+                .as_ref()
+                .is_some_and(|d| self.pan_overscroll(d).length_squared() > 0.01)
+        {
+            return true;
+        }
+        false
     }
     pub(super) fn node_rect(&self, n: &BlueprintNode, origin: Vec2, scale: f32) -> Rect {
         if matches!(self.kind, Kind::Canvas)

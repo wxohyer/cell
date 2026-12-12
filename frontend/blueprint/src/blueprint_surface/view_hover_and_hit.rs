@@ -986,7 +986,7 @@ impl View {
         if !factor.is_finite() || factor <= 0. {
             return;
         }
-        self.camera.pan_inertia.cancel();
+        self.camera.cancel_animations();
         if (factor - 1.).abs() <= f32::EPSILON {
             return;
         }
@@ -1033,7 +1033,9 @@ impl View {
             .unwrap_or((Vec2::ZERO, 1.));
         self.camera.graph_view_key = Some(key);
         self.camera.fitted.set(None);
-        self.camera.pan_inertia.cancel();
+        self.camera.cancel_animations();
+        self.camera.focus_pulse = None;
+        self.camera.hovered_return_pill = false;
         self.state.borrow_mut().viewport.pan_inertia_active = false;
         self.cancel_pointer_intents(true);
         self.interaction.release_pointer_pending |= self.interaction.gesture.is_some() || self.interaction.drag.is_some();

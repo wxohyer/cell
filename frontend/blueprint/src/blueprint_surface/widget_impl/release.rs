@@ -10,6 +10,24 @@ impl View {
         document: &Arc<BlueprintEditor>,
     ) {
         if self.interaction.drag.take().is_some() {
+            let sample = self.camera.drag_velocity_sample.take();
+            let overscroll = self.pan_overscroll(document);
+            if overscroll.length_squared() > 0.01 {
+                self.camera.pan_inertia.cancel();
+                self.state.borrow_mut().viewport.pan_inertia_active = true;
+                self.dirty = true;
+                ctx.request_paint();
+            } else if let Some((at, applied)) = sample
+                && Instant::now().duration_since(at).as_millis() <= 60
+                && applied.length_squared() >= 16.0
+            {
+                self.camera.pan_inertia.push(applied, 1. / 60.);
+                if self.camera.pan_inertia.is_active() {
+                    self.state.borrow_mut().viewport.pan_inertia_active = true;
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+            }
             ctx.release_pointer();
             ctx.stop_propagation();
             return;

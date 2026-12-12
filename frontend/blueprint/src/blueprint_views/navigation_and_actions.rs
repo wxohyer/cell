@@ -8,17 +8,21 @@ impl BlueprintViews {
     }
 
     pub fn tick_pan_inertia(&self, scene: &mut eui::UiScene, delta_seconds: f32) {
+        if let Some(node) = self.state.borrow_mut().viewport.pending_focus_node.take() {
+            self.focus_node_if_outside_viewport(scene, node);
+        }
         let ids = self.state.borrow().view_ids.clone();
         let mut active = false;
         for id in ids {
-            let has_inertia = scene
+            let has_motion = scene
                 .with_widget(id, |widget| {
-                    widget.as_any().downcast_ref::<View>().is_some_and(|view| {
-                        matches!(view.kind, Kind::Canvas) && view.camera.pan_inertia.is_active()
-                    })
+                    widget
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .is_some_and(|view| view.camera_motion_active())
                 })
                 .unwrap_or(false);
-            if !has_inertia {
+            if !has_motion {
                 continue;
             }
             if !delta_seconds.is_finite() || delta_seconds <= 0. {
@@ -27,13 +31,91 @@ impl BlueprintViews {
             }
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
-                let delta = view.camera.pan_inertia.advance(delta_seconds);
-                if delta != Vec2::ZERO {
-                    view.camera.pan += delta;
+                let document = view.state.borrow().author.document.clone();
+                let mut moved = false;
+                if view.camera.zoom_target.is_some() || view.camera.pan_target.is_some() {
+                    if let Some(target_zoom) = view.camera.zoom_target {
+                        let (z_moved, z_settled) = camera_motion::step_zoom_to_target(
+                            &mut view.camera.zoom,
+                            &mut view.camera.zoom_velocity,
+                            target_zoom,
+                            delta_seconds,
+                        );
+                        moved |= z_moved;
+                        if z_settled {
+                            view.camera.zoom_target = None;
+                        }
+                    }
+                    if let Some(target_pan) = view.camera.pan_target {
+                        let (p_moved, p_settled) = camera_motion::step_pan_to_target(
+                            &mut view.camera.pan,
+                            &mut view.camera.pan_bounce_velocity,
+                            target_pan,
+                            delta_seconds,
+                        );
+                        moved |= p_moved;
+                        if p_settled {
+                            view.camera.pan_target = None;
+                        }
+                    }
+                    if view.camera.pan_target.is_none()
+                        && view.camera.zoom_target.is_none()
+                        && view.camera.pan == Vec2::ZERO
+                        && (view.camera.zoom - 1.0).abs() <= camera_motion::ZOOM_STOP_EPSILON
+                    {
+                        view.camera.fitted.set(None);
+                    }
+                } else if view.camera.pan_inertia.is_active() {
+                    let delta = view.camera.pan_inertia.advance(delta_seconds);
+                    if delta != Vec2::ZERO {
+                        let applied = if let Some(doc) = document.as_deref() {
+                            view.apply_rubber_band_pan(delta, doc)
+                        } else {
+                            view.camera.pan += delta;
+                            delta
+                        };
+                        if applied != Vec2::ZERO {
+                            moved = true;
+                        }
+                        if let Some(doc) = document.as_deref()
+                            && view.pan_overscroll(doc).length_squared() > 0.25
+                        {
+                            view.camera.pan_inertia.cancel();
+                        }
+                    }
+                } else if view.interaction.drag.is_none() {
+                    if let Some(doc) = document.as_deref() {
+                        let pan_bounds = view.canvas_pan_bounds(doc);
+                        if camera_motion::pan_overscroll(view.camera.pan, pan_bounds)
+                            .length_squared()
+                            > 0.01
+                            || view.camera.pan_bounce_velocity != Vec2::ZERO
+                        {
+                            moved |= camera_motion::step_pan_bounce_back(
+                                &mut view.camera.pan,
+                                &mut view.camera.pan_bounce_velocity,
+                                pan_bounds,
+                                delta_seconds,
+                            );
+                        }
+                    } else {
+                        view.camera.pan_bounce_velocity = Vec2::ZERO;
+                    }
+                }
+                if let Some((node_id, elapsed)) = view.camera.focus_pulse {
+                    let next = elapsed + delta_seconds.min(0.05);
+                    if next >= camera_motion::FOCUS_PULSE_DURATION {
+                        view.camera.focus_pulse = None;
+                    } else {
+                        view.camera.focus_pulse = Some((node_id, next));
+                    }
+                    view.dirty = true;
+                }
+                if moved {
                     view.clear_hover();
                     view.dirty = true;
                 }
-                active |= view.camera.pan_inertia.is_active();
+                active |= view.camera_motion_active();
             });
         }
         self.state.borrow_mut().viewport.pan_inertia_active = active;
@@ -209,16 +291,16 @@ impl BlueprintViews {
         if !visible(scene.root(), canvas) {
             return false;
         }
-        let moved = scene
+        let (moved, motion_active) = scene
             .with_widget_mut_preserving_structure(canvas, |widget| {
                 let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
-                    return false;
+                    return (false, false);
                 };
                 if !matches!(view.kind, Kind::Canvas) || view.bounds != bounds {
-                    return false;
+                    return (false, false);
                 }
                 let Some(document) = view.state.borrow().author.document.clone() else {
-                    return false;
+                    return (false, false);
                 };
                 view.apply_requested_zoom();
                 view.cancel_pointer_intents(false);
@@ -226,19 +308,29 @@ impl BlueprintViews {
                 view.interaction.gesture = None;
                 view.interaction.drag = None;
                 view.clear_hover();
+                view.camera.pan_target = None;
+                view.camera.zoom_target = None;
+                view.camera.zoom_velocity = 0.0;
+                view.camera.pan_bounce_velocity = Vec2::ZERO;
+                view.camera.drag_velocity_sample = None;
+                view.camera.hovered_return_pill = false;
                 view.zoom_by(point, zoom_factor, &document);
-                view.camera.pan += pan;
+                let applied = view.apply_rubber_band_pan(pan, &document);
                 if pan != Vec2::ZERO {
-                    view.camera.pan_inertia.push(pan, 1. / 60.);
+                    if view.pan_overscroll(&document).length_squared() > 0.01 {
+                        view.camera.pan_inertia.cancel();
+                    } else if applied != Vec2::ZERO {
+                        view.camera.pan_inertia.push(applied, 1. / 60.);
+                    }
                 }
                 view.dirty = true;
                 if suppress_wheel {
                     view.state.borrow_mut().viewport.suppress_wheel = true;
                 }
-                true
+                (true, view.camera_motion_active())
             })
-            .unwrap_or(false);
-        if moved && pan != Vec2::ZERO {
+            .unwrap_or((false, false));
+        if moved && motion_active {
             self.state.borrow_mut().viewport.pan_inertia_active = true;
         }
         moved
@@ -275,10 +367,12 @@ impl BlueprintViews {
                     view.camera.pan = Vec2::ZERO;
                     view.camera.zoom = 1.;
                     view.camera.fitted.set(None);
+                    view.camera.cancel_animations();
+                    view.camera.focus_pulse = None;
+                    view.camera.hovered_return_pill = false;
                     view.interaction.gesture = None;
                     view.interaction.drag = None;
                     view.clear_hover();
-                    view.camera.pan_inertia.cancel();
                     view.dirty = true;
                     view.state.borrow_mut().viewport.geometry = None;
                 }
@@ -312,6 +406,9 @@ impl BlueprintViews {
                     return;
                 }
                 view.cancel_pointer_intents(false);
+                view.camera.cancel_animations();
+                view.camera.focus_pulse = None;
+                view.camera.hovered_return_pill = false;
                 view.interaction.release_pointer_pending |= view.interaction.gesture.is_some() || view.interaction.drag.is_some();
                 view.interaction.gesture = None;
                 view.interaction.drag = None;
@@ -347,6 +444,34 @@ impl BlueprintViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
         focused
+    }
+    /// 若节点当前不在画布视口内（或位于其他分组作用域），启动平滑缓动将其移至视口中心；已在视口内则保持静止。
+    pub fn focus_node_if_outside_viewport(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
+        let (document, ids) = {
+            let s = self.state.borrow();
+            (s.author.document.clone(), s.view_ids.clone())
+        };
+        let Some(document) = document else {
+            return false;
+        };
+        if document.node(node).is_none() {
+            return false;
+        }
+        let mut triggered = false;
+        for id in ids {
+            scene.with_widget_mut(id, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return;
+                };
+                if view.smooth_focus_node_if_outside(&document, node) {
+                    triggered = true;
+                }
+            });
+        }
+        if triggered {
+            self.state.borrow_mut().viewport.pan_inertia_active = true;
+        }
+        triggered
     }
     pub fn grid_image(&self) -> eui::ExternalImageId {
         self.state.borrow().viewport.grid.image

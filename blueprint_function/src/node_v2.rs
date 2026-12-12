@@ -10,8 +10,8 @@ use blueprint_definition::function_library::HostContextObjectKind;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-pub const UNIFIED_NODE_V2_PROFILE: &str = "cell.node.v2";
-pub const UNIFIED_NODE_V2_ABI_VERSION: i32 = 2;
+pub use crate::NODE_V2_WASM_PROFILE as UNIFIED_NODE_V2_PROFILE;
+pub const UNIFIED_NODE_V2_ABI_VERSION: i32 = crate::NODE_V2_ABI_VERSION as i32;
 pub const BINARY_FRAME_MAGIC: [u8; 8] = *b"CELLNF\x02\x00";
 
 const TAG_REQUEST: u8 = 0x01;

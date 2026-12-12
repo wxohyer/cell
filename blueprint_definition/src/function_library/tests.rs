@@ -722,3 +722,52 @@ fn number32_declares_rounding_without_a_second_transport_variant() {
         .is_err()
     );
 }
+
+#[test]
+fn object_abi_pairs_only_with_node_v2_and_scalar_slot_tasks() {
+    let mut library = fixture();
+    let mut reference = exact(&library, true);
+    for (abi, profile, accepted) in [
+        (2, NODE_V2_WASM_PROFILE, true),
+        (1, NODE_V2_WASM_PROFILE, false),
+        (2, SCALAR_WASM_PROFILE, false),
+        (3, NODE_V2_WASM_PROFILE, false),
+    ] {
+        let ImplementationRef::Wasm {
+            abi_version,
+            profile: actual,
+            ..
+        } = &mut reference.implementation
+        else {
+            unreachable!()
+        };
+        *abi_version = abi;
+        *actual = profile.into();
+        assert_eq!(reference.validate().is_ok(), accepted);
+    }
+    let function = &mut library.functions[0];
+    function.call_kind = CallableKind::Task;
+    function.determinism = CallableDeterminism::Unspecified;
+    function.inputs.clear();
+    let validate = |function: &CallableSpec| {
+        validation::validate_wasm_callable(function, NODE_V2_WASM_PROFILE)
+    };
+    assert!(validate(function).is_err());
+    function.parameters.push(CallableParameterSpec {
+        key: OBJECT_SLOT_KEY.into(),
+        name: "对象槽".into(),
+        value_type: ScalarType::String,
+        default: Some(AuthorValue::String(OBJECT_SLOT_DEFAULT.into())),
+        constraints: ScalarConstraints::String {
+            max_bytes: OBJECT_SLOT_MAX_BYTES,
+        },
+    });
+    validate(function).unwrap();
+    for ty in [ScalarType::Number32, ScalarType::Bytes, ScalarType::Color] {
+        let mut bad = function.clone();
+        bad.outputs[0].value_type = ty;
+        assert!(validate(&bad).is_err());
+    }
+    function.parameters[0].default = None;
+    assert!(validate(function).is_err());
+}

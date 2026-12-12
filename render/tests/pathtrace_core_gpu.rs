@@ -1255,7 +1255,7 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
             },
             diagnostics: vec![],
         };
-        let render_mean = |scene: &TraceScene| -> [f32; 3] {
+        let render_pixels = |scene: &TraceScene, spp| {
             let prepared = Arc::new(prepare(scene).unwrap());
             let camera = prepared.default_camera();
             let mut job = RenderJob::new_with_abi(
@@ -1264,21 +1264,53 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
                 camera,
                 8,
                 8,
-                16,
+                spp,
                 TraceAbi::Compact4,
             )
             .unwrap();
+            job.settings.background_mode = 4; // Measure the sheet without an opaque backdrop.
             job.settings.max_bounces = 1;
             job.settings.sampling = RecipeSampling::Sobol4;
             pump_job_to_completion(&domain, &mut job);
             let img = job.image.as_ref().unwrap();
             img.validate_diagnostics().unwrap();
-            std::array::from_fn(|c| {
-                img.pixels.iter().map(|p| p[c]).sum::<f32>() / img.pixels.len() as f32
-            })
+            img.pixels.clone()
+        };
+        let render_mean = |scene: &TraceScene| -> [f32; 3] {
+            let pixels = render_pixels(scene, 16);
+            std::array::from_fn(|c| pixels.iter().map(|p| p[c]).sum::<f32>() / pixels.len() as f32)
         };
         scene.materials[0].extensions.ior = 1.;
         let opaque = render_mean(&scene)[0];
+        // An equally powerful back light doubles the front light's weight
+        // when selected. Each two-sample block must visit both half intervals.
+        scene.lights.push(TraceLight::Directional {
+            direction: [0., 0., 1.],
+            radiance: [1.; 3],
+        });
+        for spp in [2, 16] {
+            let pixels = render_pixels(&scene, spp);
+            let misses = pixels
+                .iter()
+                .filter(|p| (p[0] - opaque).abs() > 0.01 * opaque)
+                .count();
+            assert_eq!(misses, 0, "unbalanced light selection at {spp} spp");
+        }
+        // Keep just the front face. With 50% coverage and equal lights, the
+        // four coverage/light combinations must each occur once in four draws.
+        let mut sheet = scene.clone();
+        sheet.meshes[0].geometry.indices.truncate(6);
+        sheet.materials[0].alpha_blend = true;
+        sheet.materials[0].base_color[3] = 0.5;
+        for p in render_pixels(&sheet, 4) {
+            assert!((p[3] - 0.5).abs() < 1e-5);
+            assert!(
+                (p[0] - opaque * 0.5).abs() < 0.01 * opaque,
+                "lit sheet {p:?}, opaque {opaque}"
+            );
+        }
+        scene.lights.pop();
+
         scene.materials[0].extensions.transmission.factor = 0.5;
         let half = render_mean(&scene)[0];
         scene.materials[0].extensions.transmission.factor = 1.;

@@ -26,15 +26,19 @@ const SOBOL_DIR_2 = array<u32, 32>(
     0xe8006868u, 0x5c009c9cu, 0x8e00eeeeu, 0xc5005555u
 );
 
+// Dimension four: x^3 + x + 1, initial numerators (1, 1, 5).
+// The leading bits of the first two direction numbers are (1, 0),
+// versus (1, 1) in dimension three. Four draws cover all four
+// opacity/light quadrants even after nested scrambling.
 const SOBOL_DIR_3 = array<u32, 32>(
-    0x80000000u, 0xc0000000u, 0x20000000u, 0x50000000u,
-    0xf8000000u, 0x74000000u, 0xa2000000u, 0x93000000u,
-    0xd8800000u, 0x25400000u, 0x59e00000u, 0xe6d00000u,
-    0x78080000u, 0xb40c0000u, 0x82020000u, 0xc3050000u,
-    0x208f8000u, 0x51474000u, 0xfbea2000u, 0x75d93000u,
-    0xa0858800u, 0x914e5400u, 0xdbe79e00u, 0x25db6d00u,
-    0x58800080u, 0xe54000c0u, 0x79e00020u, 0xb6d00050u,
-    0x800800f8u, 0xc00c0074u, 0x200200a2u, 0x50050093u
+    0x80000000u, 0x40000000u, 0xa0000000u, 0xd0000000u,
+    0xe8000000u, 0x64000000u, 0x22000000u, 0x91000000u,
+    0x4a800000u, 0xb7400000u, 0xc9a00000u, 0xf4900000u,
+    0x68080000u, 0x24040000u, 0x820a0000u, 0x410d0000u,
+    0xa28e8000u, 0xd3464000u, 0xeba22000u, 0x65991000u,
+    0x228ca800u, 0x934f7400u, 0x4ba69a00u, 0xb5924900u,
+    0xca800080u, 0xf7400040u, 0x69a000a0u, 0x249000d0u,
+    0x800800e8u, 0x40040064u, 0xa00a0022u, 0xd00d0091u
 );
 
 const RNG_DIM_CAMERA: u32 = 0u;
@@ -130,12 +134,9 @@ fn rng_counter4(effect: u32) -> vec4<f32> {
     return vec4<f32>(out >> vec4<u32>(8u)) * SOBOL_FACTOR;
 }
 
-fn rng_sample4(effect: u32) -> vec4<f32> {
-    if !rng_use_sobol {
-        return rng_counter4(effect);
-    }
+fn rng_sobol4(dimension: u32) -> vec4<f32> {
     let dim_seed = murmur_hash(
-        murmur_hash(rng_bounce_idx * 31u + effect) ^ rng_pixel_seed
+        murmur_hash(rng_bounce_idx * 31u + dimension) ^ rng_pixel_seed
     );
     let shuffled = lk_scramble_u32(rng_path_idx, dim_seed);
     // Dimension one has direction numbers 1/2, 1/4, 1/8, ...
@@ -143,12 +144,14 @@ fn rng_sample4(effect: u32) -> vec4<f32> {
     let s2 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_1), dim_seed ^ 0xcc9e2d51u);
     let s3 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_2), dim_seed ^ 0x52dce729u);
     let s4 = lk_scramble_u32(sobol_eval(shuffled, SOBOL_DIR_3), dim_seed ^ 0x38495ab5u);
-    let base = vec4<f32>(vec4<u32>(s1, s2, s3, s4) >> vec4<u32>(8u)) * SOBOL_FACTOR;
-    // A screen-space shift can split the strata at an opacity threshold.
-    // Per-pixel scrambling already decorrelates these one-dimensional tests.
-    if effect == RNG_DIM_ALPHA {
-        return base;
+    return vec4<f32>(vec4<u32>(s1, s2, s3, s4) >> vec4<u32>(8u)) * SOBOL_FACTOR;
+}
+
+fn rng_sample4(effect: u32) -> vec4<f32> {
+    if !rng_use_sobol {
+        return rng_counter4(effect);
     }
+    let base = rng_sobol4(effect);
     let rot = f32(rng_bounce_idx * 8u + effect) * 0.61803398875;
     return fract(base + fract(rng_blue_dither + vec4<f32>(rot)));
 }
@@ -160,11 +163,22 @@ fn rand1(effect: u32) -> f32 {
 // Closest-hit and shadow queries can test several Blend surfaces in one
 // bounce. A fixed phase shift of the same Sobol draw biases layer coverage.
 fn rand_alpha() -> f32 {
-    if rng_alpha_used {
+    if !rng_use_sobol || rng_alpha_used {
         return rng_counter4(RNG_DIM_ALPHA).x;
     }
     rng_alpha_used = true;
-    return rand1(RNG_DIM_ALPHA);
+    return rng_sobol4(RNG_DIM_NEE_UV).z;
+}
+
+// Share one unshifted Sobol point per bounce: xy samples the emitter,
+// z tests the first Blend surface, w selects the light. A screen shift
+// would split the strata at the opacity and light selection thresholds.
+fn rand_light() -> vec3<f32> {
+    if rng_use_sobol {
+        return rng_sobol4(RNG_DIM_NEE_UV).xyw;
+    }
+    let pick = rng_counter4(RNG_DIM_NEE_SELECT).x;
+    return vec3<f32>(rng_counter4(RNG_DIM_NEE_UV).xy, pick);
 }
 
 fn rand2(effect: u32) -> vec2<f32> {

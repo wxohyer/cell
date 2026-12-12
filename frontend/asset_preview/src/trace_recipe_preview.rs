@@ -443,8 +443,15 @@ impl TraceRecipePreview {
     ) -> render::pathtrace::tracer::TraceSettings {
         let mut settings = data.settings();
         // Only the transient model tab owns its source model as the preview asset.
-        // Authored recipe previews keep their normal camera visibility.
-        settings.hide_rect_lights_from_camera = data.key().version.asset == data.key().model.asset;
+        // Leave the authorized input and authored recipe previews unchanged.
+        if data.key().version.asset == data.key().model.asset {
+            settings.hide_rect_lights_from_camera = true;
+            // Keep the first three hits, including the last possible OIDN guide fallback.
+            if settings.max_bounces > 3 {
+                settings.roulette_start = 2;
+                settings.conservative_roulette = true;
+            }
+        }
         if let Some((filter_glossy, clamp_indirect)) = self.model_anti_noise {
             settings.filter_glossy = filter_glossy.clamp(0.0, 1.0);
             settings.clamp_indirect = clamp_indirect.max(0.0);

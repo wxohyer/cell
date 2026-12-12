@@ -10,6 +10,16 @@ use cell_storage::OperationContext;
 const PREPARE: &str = "resource.function_package.prepare";
 const ARCHIVE_BYTES: u64 = 16 * 1024 * 1024;
 
+fn function_revision(source: &SourceLease) -> Result<ProjectRevision, BridgeError> {
+    if source.session.document_session().is_some() {
+        return source
+            .author_cursor
+            .map(|cursor| ProjectRevision::new(cursor.seq))
+            .ok_or_else(|| BridgeError::new("invalid_target", "missing document author cursor"));
+    }
+    Ok(source.published_revision)
+}
+
 impl Automation {
     fn function_request_source(
         &self,
@@ -146,7 +156,7 @@ impl Automation {
                         destination,
                         resource_path,
                         display_name,
-                        revision,
+                        function_revision(&source)?,
                         OperationContext::default(),
                     ))
                     .map_err(|failure| ImportPreparationFailure {
@@ -195,10 +205,24 @@ impl Automation {
                 return OperationState::Failed { error };
             }
         };
-        lease.cleanup = Some(ImportCleanup::FunctionPackage(candidate.run));
-        let plan = PreparedPlan::Import {
-            plan: candidate.prepared,
-            expected_edit: source.author_cursor,
+        let plan = if let Some(run) = candidate.run {
+            lease.cleanup = Some(ImportCleanup::FunctionPackage(run));
+            PreparedPlan::Import {
+                plan: candidate.prepared,
+                expected_edit: source.author_cursor,
+            }
+        } else {
+            lease.cleanup = Some(ImportCleanup::Document);
+            let Some(from) = source.author_cursor else {
+                return OperationState::Failed {
+                    error: BridgeError::new("invalid_target", "missing document author cursor"),
+                };
+            };
+            PreparedPlan::Document {
+                plan: candidate.prepared,
+                from,
+                published_revision: source.published_revision,
+            }
         };
         let checked = (|| {
             source.check(ctx)?;
@@ -209,7 +233,7 @@ impl Automation {
                     "Host became busy while function package was preparing",
                 ));
             }
-            if plan.preview().expected_revision != source.published_revision {
+            if plan.preview().expected_revision != function_revision(&source)? {
                 return Err(BridgeError::new(
                     "revision_conflict",
                     "function plan has a different original revision",
@@ -294,6 +318,12 @@ impl Automation {
                 "execution permission request belongs to a retired session",
             ));
         }
+        // The bridge request binds the published lease. The exact document read
+        // and its delivery proof must bind the author cursor captured with it.
+        let intent = FunctionPackageExecutionIntent {
+            expected_revision: function_revision(&source)?,
+            ..intent
+        };
         self.begin_function_receipt(&id, source.generation, false);
         let generation = source.generation;
         let project = source.project;
@@ -345,7 +375,7 @@ impl Automation {
                         crate::function_library_catalog::read_project_function_catalog(
                             source.session.as_ref(),
                             project,
-                            revision,
+                            function_revision(&source)?,
                             OperationContext::default(),
                         ),
                     )
@@ -448,7 +478,7 @@ mod tests {
             },
             db::AssetPath::new("Probe.cellfunclib").unwrap(),
             "Probe".into(),
-            revision(session),
+            SourceLease::published_revision(session.as_ref()).unwrap(),
             id.clone(),
             &ctx(session),
         )
@@ -675,6 +705,165 @@ mod tests {
         );
     }
     #[test]
+    fn document_function_import_reviews_cancels_and_applies_with_unrelated_dirty_work() {
+        use cell_project::{ProjectCommand, ProjectCommandStatus, ProjectLifecycleCommands};
+        let temp = tempfile::tempdir().unwrap();
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        crate::session_api::configure_product_provider(&provider).unwrap();
+        let documents = pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(&provider).create_empty_document_project(
+                ProjectCreateRequest {
+                    name: "Document functions".into(),
+                    locator: Some(ProjectLocator::DesktopPath(
+                        temp.path().join("Functions.cell"),
+                    )),
+                },
+            ),
+        )
+        .unwrap();
+        let session =
+            crate::session_api::mount_selected_document_session_port(documents.clone(), None, None)
+                .unwrap();
+        let project = session.manifest().project_id;
+        let created = pollster::block_on(session.execute_command(
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Unsaved.bp".into(),
+                kind: db::AssetKind::Blueprint,
+            },
+            "create".into(),
+        ))
+        .unwrap();
+        assert_eq!(created.status, ProjectCommandStatus::AcceptedInSession);
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
+        let before = documents.state().unwrap();
+        assert!(before.dirty && before.author > before.saved_through);
+        let path = temp.path().join("Probe.cellfn");
+        std::fs::write(
+            &path,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+            )),
+        )
+        .unwrap();
+        let path = path.canonicalize().unwrap().to_str().unwrap().to_owned();
+        let mut app = Automation::start(Arc::new(|| {})).unwrap();
+        let handle = prepare(&mut app, &session, path.clone());
+        assert_eq!(documents.state().unwrap().author, before.author);
+        app.cancel_import_for_operation(
+            handle,
+            "cancel".into(),
+            &ctx(&session),
+            "resource.function_package.cancel",
+            PREPARE,
+        )
+        .unwrap();
+        drain(&mut app, &session, &mut |_| panic!("unexpected Host view"));
+        assert!(app.imports.is_empty());
+        assert_eq!(documents.state().unwrap().author, before.author);
+        let handle = prepare(&mut app, &session, path);
+        app.start_project(
+            Request::Apply { prepared: handle },
+            "apply".into(),
+            &ctx(&session),
+            Some(test_author_context(&app, &session)),
+        )
+        .unwrap();
+        drain(&mut app, &session, &mut |_| {
+            panic!("import must not grant execution")
+        });
+        assert!(app.imports.is_empty());
+        let after = documents.state().unwrap();
+        assert_eq!(after.author, before.author + 1);
+        assert!(after.dirty);
+        assert_eq!(after.saved_through, before.saved_through);
+        let catalog = pollster::block_on(
+            crate::function_library_catalog::read_project_function_catalog(
+                session.as_ref(),
+                project,
+                revision(&session),
+                OperationContext::default(),
+            ),
+        )
+        .unwrap();
+        assert_eq!(catalog.len(), 1);
+        assert!(
+            catalog[0]
+                .entries
+                .iter()
+                .any(|entry| entry.reference.identity.function_id == "lerp")
+        );
+        let package = &catalog[0];
+        let intent = FunctionPackageExecutionIntent {
+            action: FunctionPackageExecutionAction::Grant,
+            project,
+            session_generation: 0,
+            expected_revision: SourceLease::published_revision(session.as_ref()).unwrap(),
+            source: package.source,
+            package_digest: package.descriptor.package_digest.clone(),
+        };
+        app.start_function_execution(intent, "grant".into(), &ctx(&session))
+            .unwrap();
+        let mut deliveries = 0;
+        drain(&mut app, &session, &mut |intent| {
+            let ViewIntent::VerifiedFunctionPackageExecution { proof } = intent else {
+                panic!("unexpected Host intent");
+            };
+            proof.recheck(&session, 0).unwrap();
+            assert_eq!(proof.intent().source, package.source);
+            deliveries += 1;
+            Ok(json!({"status":"completed"}))
+        });
+        assert_eq!(deliveries, 1, "{:?}", app.receipts["grant"].state);
+        drop(app);
+        let saved =
+            pollster::block_on(session.execute_command(ProjectCommand::SaveAll, "save".into()))
+                .unwrap();
+        assert_eq!(saved.status, ProjectCommandStatus::Applied);
+        drop(session);
+        drop(documents);
+        let reopened = pollster::block_on(provider.open_document_project(
+            ProjectLocator::DesktopPath(temp.path().join("Functions.cell")),
+            cell_project::ProjectAccessMode::Writable,
+        ))
+        .unwrap();
+        let port =
+            crate::session_api::mount_selected_document_session_port(reopened, None, None).unwrap();
+        let packages = pollster::block_on(
+            crate::function_library_catalog::read_project_function_catalog(
+                port.as_ref(),
+                project,
+                revision(&port),
+                OperationContext::default(),
+            ),
+        )
+        .unwrap();
+        assert_eq!(packages[0].source, package.source);
+        let mut bytes = Vec::new();
+        for chunk in &packages[0].descriptor.chunks {
+            let blob = pollster::block_on(port.read_resource_blob(
+                cell_project::ProjectResourceBlobRequest {
+                    project,
+                    asset: db::AssetId::from_raw(package.source.asset),
+                    revision: db::AssetRevisionId::from_raw(package.source.revision),
+                    role: chunk.role.clone(),
+                    max_bytes: chunk.len,
+                    expected_project_revision: Some(revision(&port)),
+                },
+                OperationContext::default(),
+            ))
+            .unwrap();
+            bytes.extend(blob.bytes);
+        }
+        packages[0].descriptor.validate_archive(&bytes).unwrap();
+        assert_eq!(
+            bytes,
+            std::fs::read(temp.path().join("Probe.cellfn")).unwrap()
+        );
+    }
+
+    #[test]
     fn function_import_prepare_permission_and_cancel_preserve_author_state() {
         let (_temp, session, mut app, path) = fixture();
         let before = session.author_cursor().unwrap();
@@ -778,6 +967,33 @@ mod tests {
                 matches!(&completed[0].result, CompletedProjectOutcome::Command(result) if result.status == cell_project::ProjectCommandStatus::Applied)
             );
             assert!(revision(&session) > rev);
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            use cell_id::{IdGeneratorExt, SystemIdGenerator};
+            // A staged session has accepted the import but has no immutable
+            // source to authorize until the explicit save has published it.
+            assert!(
+                session
+                    .current_catalog()
+                    .unwrap()
+                    .assets
+                    .values()
+                    .all(|asset| asset.current_revision.is_none())
+            );
+            let saved = pollster::block_on(session.save_all_session_edits(
+                SystemIdGenerator.generate(),
+                "save function package".into(),
+                rev,
+                session.edit_cursor().unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(
+                saved.command.status,
+                cell_project::ProjectCommandStatus::Applied,
+                "{:?}",
+                saved.command.diagnostics
+            );
         }
         let packages = pollster::block_on(
             crate::function_library_catalog::read_project_function_catalog(

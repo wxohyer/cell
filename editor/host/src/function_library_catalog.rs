@@ -40,9 +40,8 @@ fn check_context(context: &OperationContext) -> Result<(), ProjectSessionPortErr
     })
 }
 
-/// Accepted imports already have real immutable Revision IDs in the accepted Catalog.
-/// `saved_revision` here is that authority's current revision; it does not assert Head
-/// publication. A dirty/identity-mismatched view cannot stand in for an exact package.
+/// Only a clean descriptor with a matching immutable revision is callable.
+/// Document imports supply one immediately. Staged author imports require a save.
 fn package_source(
     project: db::ProjectId,
     revision: ProjectRevision,
@@ -54,11 +53,16 @@ fn package_source(
         || author.asset != metadata.asset
         || author.saved_revision != metadata.saved_revision
         || metadata.kind != blueprint_editor::function_package_kind()
-        || author.document.dirty
     {
         return Err(error(
             Code::RevisionConflict,
             "函数包身份或作者状态在读取期间发生变化",
+        ));
+    }
+    if author.document.dirty {
+        return Err(error(
+            Code::RevisionConflict,
+            "函数包作者正文尚未形成可验证的不可变版本",
         ));
     }
     let exact = author

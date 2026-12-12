@@ -389,19 +389,18 @@ Runtime 按 request_id 收到 Reply(value | error) → step(continuation, reply)
 
 ### 7.2 从导入到保存、重开和发布
 
-1. **先验证工程入口**。[GUI](../../app/cell_editor/src/project_controller/function_packages.rs) 和[无窗口入口](../../editor/host/src/automation/engine/function_package_engine.rs) 使用的准备路径调用 `begin_import`。当前 [SelectedDocumentPort](../../editor/host/src/document_port.rs) 未见对应覆盖，应对照[默认实现](../../project/src/session_port.rs)在正式 v3 工程复现。此为静态风险，尚未断言 GUI 一定失败。
-2. **一次导入**。将静态校验后的库资源与原始包字节交给现有领域 Adapter。v3 优先走 [ImportDocumentResources](../../project/src/command.rs) 和[通用资源命令入口](../../editor/host/src/session_api.rs)，验证通用 blob 限额、资源身份与来源。按[资源导入语义](../../project/src/document_session_resource_import.rs)，新资源登记到作者与已保存根，不顺带保存其他文档。GUI、CLI、Agent 共享结果及错误。失败不遗留半个库，未知结果查询原 ticket。
+1. **工程入口**。[GUI](../../app/cell_editor/src/project_controller/function_packages.rs) 和[连接编辑器的自动化入口](../../editor/host/src/automation/engine/function_package_engine.rs) 共用[函数包准备](../../editor/blueprint/src/function_package_import.rs)。正式文档项目校验作者版本和目标目录，将 `.cellfn` 规范描述与原始分块封装到 [ImportDocumentResources](../../project/src/command.rs)。仅支持暂存导入的会话使用自己的暂存和取消凭证。独立节点模块可用 `cell-function-pack seal-node` 和 `inspect` 静态封装、检查，当前项目的函数包入口只接收 `.cellfn`。
+2. **一次导入**。按[资源导入语义](../../project/src/document_session_resource_import.rs)，新资源登记到作者与已保存根，其他文档保留原保存状态。准备和取消不改变作者目录。结果未知时[按原票据核实](../../editor/host/src/session_api.rs)，不重发写入。浏览和导入都不授予执行权限。
 3. **一次编辑**。导入后在内存目录显示 API，搜索和查看不写作品。拖入方法、选择目标、连线、调整参数先更新 Draft。确认后经 `ProjectCommand::ApplySemanticAction` 一次事务写入必要的库引用、节点与连线。取消或冲突不改作品。撤销创建节点不删除已经单独导入的包。用真实变更刷新索引，禁止为某个引擎或插件增加存储特判。
 4. **保存和重新打开**。Accepted 后立即回显，RecoverySynced 与 Saved 分开显示，持久化失败保留已接受作品。重开按真实来源、契约摘要和实现重验。缺库时保留节点、稳定引脚和原连线，标明缺失来源并阻止依赖它的运行。编辑器可以展示冻结签名，绝不能仅凭缓存运行代码。
 5. **发布和授权**。发布只读取 Saved 根和依赖闭包。预览按当前作者快照单独冻结。项目允许导入、用户允许执行、当前 Owner 有权访问目标三项单独判定。权限取平台、用户授予、模块声明、节点声明和目标权限的交集。对象所有权另行校验。任何一项缺失默认拒绝。包变化需要重新绑定和确认新增权限。Native 外部包复用隔离进程、fuel、内存限制和超时，Web 限制 Worker 消息和生命周期，超时终止并废弃旧票据。两端保证同一业务规则，不能把 Worker 墙钟超时等同于 Wasmtime fuel。
 
 以上路径遵守[输入与命令](editor-interaction-command-contract.md)、[项目内存与持久化](project-memory-persistence-contract.md)、[存储类型解耦](storage-type-independence-contract.md)和[格式登记](format-baseline.md)。新增跨 crate 依赖要同步检查架构边界。Storage 不理解函数包，Project 不连接具体插件，Blueprint 不依赖编辑器或平台，平台差异留在 Host 与 Adapter。
 
-### 7.3 兼容、升级与回退
+### 7.3 初版格式和显式重绑
 
-- ABI 1 的既有库、调用、项目和已发布作品保留原路径。新版采用新包信封和独立识别分支，首版禁止一个包混装两套 ABI。仍可在同一项目分别导入两个不同版本的包。旧宿主遇到新包时在写入前明确报不支持。
-- 新的对象类型和节点引用涉及作者领域格式，冻结调用涉及发布格式。分别在格式登记中评审和版本化，无需因此升级工程容器。未使用新能力的项目不自动改写。旧自由函数可继续运行，转换为方法必须显式指定目标来源，无法从名称推断。
-- 升级流程为导入新版本、展示稳定 ID 差异、给出映射、试编译、确认重绑。类型变化、成员删除或新权限默认阻断自动迁移。保留原包和引用，先以单文档事务支持安全回退。涉及多文档时要有统一事务能力才允许批量变更。不同实现即使语义摘要相同也不自动替换。回退已用新格式的作品要恢复兼容快照或显式反向迁移，不能把关闭开关当作格式降级。
+- 当前作者数据格式即初版。读取时只接受现行结构，不推测缺失身份，不自动迁移旧数据。独立节点 ABI 和函数包 ABI 是不同的输入契约，各自执行静态检查，禁止混装。
+- 新的对象类型和节点引用涉及作者领域格式，冻结调用涉及发布格式。分别在格式登记中评审。更换库实现时展示稳定 ID 和权限差异，经明确确认、试编译和单文档事务重绑。语义摘要相同也不能自动替换实现。没有统一事务能力时不做跨文档批量重绑。
 - 调试面板显示库和方法、目标类型与实例代次、调用序号、排队时间、执行时间、状态版本、事件和授权结果。默认不显示隐藏状态、凭据或完整私有载荷。建议统一诊断码，如 `api.missing`、`entry.mismatch`、`receiver.stale`、`grant.denied`、`frame.invalid` 和 `event.backpressure`，同时定位到成员 key 与蓝图节点。
 
 ## 8. 分阶段交付与验收

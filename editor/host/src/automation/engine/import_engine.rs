@@ -15,6 +15,8 @@ pub(super) enum ImportStatus {
 }
 #[derive(Clone, Debug)]
 pub(super) enum ImportCleanup {
+    /// Dropping the unconsumed plan releases all in-memory payloads.
+    Document,
     Gltf(Arc<scene_editor::GltfImportCleanup>),
     FunctionPackage(cell_project::ImportRun),
     ResourcePackage(cell_project::ImportRun),
@@ -25,6 +27,7 @@ impl ImportCleanup {
         session: &dyn cell_project::ProjectSessionPort,
     ) -> Result<(), BridgeError> {
         match self {
+            Self::Document => Ok(()),
             Self::Gltf(cleanup) => cleanup.cancel(session).await.map_err(|error| {
                 BridgeError::new(
                     "storage_unavailable",

@@ -54,6 +54,38 @@ impl ProjectController {
                         ),
                     ));
                 }
+                // A newly created document may still be publishing its recovery record.
+                // Wait only for the selected author revision, never retry the import write.
+                if let Some(document) = session.document_session()
+                    && let Err(error) = cell_project::retry_immutable_session_read(
+                        &context,
+                        "wait for document recovery",
+                        || async {
+                            let state = document.state()?;
+                            if state.author != selected.revision.value() {
+                                return Err(ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::RevisionConflict,
+                                    "import function package",
+                                    "选择函数包期间项目版本已改变，请重新选择",
+                                ));
+                            }
+                            if state.recovery_synced < state.author
+                                || state.save_in_flight
+                                || state.publication_uncertain
+                            {
+                                return Err(ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::Busy,
+                                    "import function package",
+                                    "文档仍在持久化，请稍后再导入函数包",
+                                ));
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await
+                {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
+                }
                 let candidate = match blueprint_editor::prepare_function_package_import_retained(
                     session.as_ref(),
                     &selected.bytes,
@@ -83,6 +115,15 @@ impl ProjectController {
                     }
                 };
                 let blueprint_editor::FunctionPackageImportCandidate { run, prepared } = candidate;
+                let Some(run) = run else {
+                    return ProjectTaskEvent::PackageImportCompleted {
+                        project: selected.project,
+                        result: session.apply_prepared(prepared).await,
+                        session,
+                        generation,
+                        label: "导入外部函数包".into(),
+                    };
+                };
                 let cleanup = Arc::new(resource_packages::OriginalImportCleanup::Run(run.clone()));
                 let ticket = match prepared.outcome_ticket() {
                     Ok(ticket) => ticket,

@@ -1,5 +1,6 @@
 //! GUI/Agent/CLI share this bounded preparation path; Project owns acceptance.
 use crate::function_package_document::*;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::*;
 use cell_storage::OperationContext;
 use db::AssetPath;
@@ -8,7 +9,8 @@ use std::collections::BTreeMap;
 /// Keep the cancellation handle with the frozen plan until acceptance resolves.
 /// A dispatched unknown outcome must be reconciled, never cancelled or retried blindly.
 pub struct FunctionPackageImportCandidate {
-    pub run: ImportRun,
+    /// Only staged imports have an external run to cancel. Document plans own their bytes.
+    pub run: Option<ImportRun>,
     pub prepared: ProjectPreparedCommand,
 }
 /// Original staging ownership retained when preparation cleanup did not settle.
@@ -72,6 +74,65 @@ pub async fn prepare_function_package_import_retained(
     }
     let document = FunctionPackageDocument::from_archive(bytes).map_err(convert)?;
     let encoded = encode_function_package_document(&document).map_err(convert)?;
+    if let Some(project) = session.document_session() {
+        // Resolve the selected directory before allocating a plan. The project rechecks
+        // the same author revision at preparation and at acceptance.
+        let location = session.current_browser_snapshot(Some(&destination))?;
+        if location.generation != expected_revision.value() {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                OPERATION,
+                "function package destination changed",
+            )
+            .into());
+        }
+        let path = match destination {
+            ProjectEntryRef::Project { id } if id == location.project_id => path,
+            ProjectEntryRef::Folder { path: folder } => {
+                AssetPath::new(format!("{}/{}", folder.as_str(), path.as_str()))
+                    .map_err(|e| error(e.to_string()))?
+            }
+            _ => return Err(error("expected the current project or a folder").into()),
+        };
+        let blobs = document
+            .blob_references()
+            .into_iter()
+            .zip(bytes.chunks(FUNCTION_PACKAGE_CHUNK_BYTES))
+            .map(|(reference, part)| ProjectDocumentBlobImport {
+                reference,
+                bytes: part.to_vec(),
+            })
+            .collect();
+        let resource = ProjectDocumentResourceImport {
+            asset: db::AssetImport {
+                id: SystemIdGenerator.generate(),
+                kind: function_package_kind(),
+                path,
+                display_name,
+                tags: Default::default(),
+                message: "导入外部函数包".into(),
+                bytes: encoded,
+            },
+            revision: SystemIdGenerator.generate(),
+            blobs,
+        };
+        context
+            .check(bytes.len() as u64)
+            .map_err(|e| error(e.to_string()))?;
+        let prepared = project
+            .prepare_project_command(
+                expected_revision,
+                SystemIdGenerator.generate(),
+                ProjectCommand::ImportDocumentResources {
+                    resources: vec![resource],
+                },
+            )
+            .await?;
+        return Ok(FunctionPackageImportCandidate {
+            run: None,
+            prepared,
+        });
+    }
     let run = session
         .begin_import(
             ImportBudget {
@@ -122,7 +183,10 @@ pub async fn prepare_function_package_import_retained(
     }
     .await;
     match prepared {
-        Ok(prepared) => Ok(FunctionPackageImportCandidate { run, prepared }),
+        Ok(prepared) => Ok(FunctionPackageImportCandidate {
+            run: Some(run),
+            prepared,
+        }),
         Err(failure) => {
             if let Err(cleanup) = session
                 .cancel_import(&run, OperationContext::default())

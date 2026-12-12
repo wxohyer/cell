@@ -311,9 +311,33 @@ pub(crate) fn matches(template: NodeTemplate, query: &str) -> bool {
         _ => "",
     };
     let d = search_registry().definition(template);
-    let text = format!("{} {} {} {:?} {}", template.title(), d.label, d.description, template, d.aliases.join(" ")).to_lowercase();
+    let text = format!(
+        "{} {} {} {:?} {}",
+        template.title(),
+        d.label,
+        d.description,
+        template,
+        d.aliases.join(" ")
+    )
+    .to_lowercase();
     query.split_whitespace().all(|word| {
-        if matches!(word, "+" | "＋" | "-" | "−" | "－" | "*" | "×" | "＊" | "/" | "÷" | "／" | "!" | "！" | "=" | "==") {
+        if matches!(
+            word,
+            "+" | "＋"
+                | "-"
+                | "−"
+                | "－"
+                | "*"
+                | "×"
+                | "＊"
+                | "/"
+                | "÷"
+                | "／"
+                | "!"
+                | "！"
+                | "="
+                | "=="
+        ) {
             aliases.split_whitespace().any(|alias| alias == word)
         } else {
             aliases.contains(word) || text.contains(word)
@@ -343,6 +367,23 @@ fn library_problem(entry: &LibraryCatalogEntry) -> Option<&'static str> {
     }
     None
 }
+fn object_node_kind(entry: &LibraryCatalogEntry) -> Option<&'static str> {
+    match &entry.reference.implementation {
+        ImplementationRef::Wasm {
+            abi_version: 2,
+            profile,
+            entry_key,
+            ..
+        } if profile == blueprint_editor::function_library_contract::NODE_V2_WASM_PROFILE => {
+            Some(if *entry_key == 0 {
+                "构造对象"
+            } else {
+                "对象方法"
+            })
+        }
+        _ => None,
+    }
+}
 fn library_matches(entry: &LibraryCatalogEntry, query: &str) -> bool {
     let function = library_function(entry);
     let mut text = format!(
@@ -356,6 +397,12 @@ fn library_matches(entry: &LibraryCatalogEntry, query: &str) -> bool {
         function.map_or("", |function| function.description.as_str()),
     );
     if let Some(function) = function {
+        if let Some(kind) = object_node_kind(entry) {
+            text.push_str(&format!(" {kind} object"));
+            for output in &function.outputs {
+                text.push_str(&format!(" {} {}", output.key, output.name));
+            }
+        }
         for input in &function.inputs {
             text.push_str(&format!(
                 " {} {} {:?}",
@@ -906,7 +953,7 @@ impl Row {
         let function = library_function(&entry);
         let call = function.map_or("未解析", |function| match function.call_kind {
             CallableKind::Function => "函数",
-            CallableKind::Task => "任务",
+            CallableKind::Task => object_node_kind(&entry).unwrap_or("任务"),
         });
         let source = match &entry.reference.implementation {
             ImplementationRef::Builtin { .. } => "内置",
@@ -1189,7 +1236,11 @@ impl Widget for Row {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
-            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            focus_policy: if true {
+                eui::FocusPolicy::Strong
+            } else {
+                eui::FocusPolicy::None
+            },
             enabled: self.intent().is_some(),
             ..eui::WidgetPolicy::DEFAULT
         }
@@ -1816,5 +1867,47 @@ mod tests {
         assert_eq!(drops[0].point, Some(target));
         assert_eq!(drops[0].geometry, geometry);
         assert_eq!(palette.state.borrow().context, Some(context));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "CELL_OBJECT_GUESTS contains the sealed engine .cellfn fixtures"]
+fn object_package_palette_routes_field_and_event_search_to_exact_nodes() {
+    use cell_id::{IdGenerator, SystemIdGenerator};
+    for language in ["rust", "c"] {
+        let root = std::path::PathBuf::from(std::env::var_os("CELL_OBJECT_GUESTS").unwrap());
+        let archive = std::fs::read(root.join(format!("{language}.cellfn"))).unwrap();
+        let descriptor = blueprint_editor::FunctionPackageDocument::from_archive(&archive).unwrap();
+        let source = blueprint_editor::LibraryPackageSource {
+            project: SystemIdGenerator.next_raw(),
+            asset: SystemIdGenerator.next_raw(),
+            revision: SystemIdGenerator.next_raw(),
+        };
+        let entries = descriptor.catalog_entries(source).unwrap();
+        let palette = BlueprintPalette::new();
+        palette.set_library_catalog(entries);
+        let mut widget = Palette::new(palette.state.clone());
+        for (query, title, kind) in [
+            ("构造对象", "engine.create", "构造对象"),
+            ("对象方法 cycle_completed", "engine.advance", "对象方法"),
+            ("read_angle state_cycles", "engine.read_angle", "对象方法"),
+        ] {
+            widget.filter(query);
+            let rows = widget
+                .collapse()
+                .item("library:engine")
+                .unwrap()
+                .content()
+                .as_any()
+                .downcast_ref::<Rows>()
+                .unwrap();
+            assert_eq!(rows.rows.len(), 1);
+            let row = &rows.rows[0];
+            assert_eq!(row.title(), title);
+            assert!(row.subtitle.as_ref().unwrap().contains(kind));
+            assert_eq!(row.visual_template(), NodeTemplate::CallTask);
+            assert_eq!(row.library.as_ref().unwrap().package_source, Some(source));
+        }
     }
 }

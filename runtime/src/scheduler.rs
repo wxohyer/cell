@@ -397,6 +397,11 @@ impl RunSession {
                 "complete Host event group fanout cannot fit; no partial delivery",
             ));
         }
+        let available = allocation_limit
+            .min(self.limits.live_bytes.saturating_sub(self.live_bytes()))
+            .saturating_sub(bytes);
+        let bytes =
+            bytes + self.route_snapshot_group(candidates.iter().map(|c| &c.event), available)?;
         let wake = candidates
             .iter()
             .flat_map(|candidate| candidate.waiters.iter().map(|(_, task)| *task))
@@ -454,7 +459,6 @@ impl RunSession {
         result: Result<HostValues, LibraryCallError>,
     ) -> RuntimeResult<LibraryTaskCompletionOutcome> {
         self.public_number_completion_allowed(ticket, result.is_ok())?;
-        self.animator_task_completion_allowed(ticket, result.is_ok())?;
         // A Named completion's map/String normalization is a real allocation.
         // Reserve before building PortId projections, using the actual suspended
         // scope and frozen binding; FIFO-full leaves the original ticket intact.
@@ -633,7 +637,6 @@ impl RunSession {
     ) {
         self.public.library_number_tasks.remove(&ticket);
         self.library_observations.remove_ticket(ticket);
-        self.library_animator_tasks.remove_ticket(ticket);
         self.library_bytes_inputs.remove(&ticket);
         self.library_typed_inputs.remove(&ticket);
         self.scheduler.host_tickets.remove(&ticket);
@@ -689,7 +692,6 @@ impl RunSession {
             })?;
         let source = record.vm.source_location();
         self.library_observations.retire_task(scope.task);
-        self.library_animator_tasks.retire_task(scope.task);
         let mut task = self.scheduler.tasks.remove(&scope.task).unwrap();
         self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
         let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
@@ -763,6 +765,7 @@ impl RunSession {
         if self.state == RunState::Paused {
             return Ok(report);
         }
+        self.prune_snapshots();
         let (numeric_steps, numeric_bytes) = self.advance_numeric_slice(
             host,
             self.limits.owner_slice_steps.min(self.limits.frame_steps),
@@ -935,7 +938,6 @@ impl RunSession {
             };
             if self.instance(task.scope.instance).is_err() {
                 self.library_observations.retire_task(task_id);
-                self.library_animator_tasks.retire_task(task_id);
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(task_id, Err("public target is no longer live".into()));
                 continue;
@@ -999,7 +1001,6 @@ impl RunSession {
                     let registration = self.register_suspension(task_id, &task, reason);
                     if let Err(error) = registration {
                         self.library_observations.retire_task(task_id);
-                        self.library_animator_tasks.retire_task(task_id);
                         self.retain_debug_terminal(
                             &task,
                             DebugTargetState::Faulted,
@@ -1021,7 +1022,6 @@ impl RunSession {
                 }
                 InvocationState::Completed(values) => {
                     self.library_observations.retire_task(task_id);
-                    self.library_animator_tasks.retire_task(task_id);
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.library_typed_inputs
@@ -1070,7 +1070,6 @@ impl RunSession {
                 }
                 InvocationState::Cancelled => {
                     self.library_observations.retire_task(task_id);
-                    self.library_animator_tasks.retire_task(task_id);
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.library_typed_inputs
@@ -1083,7 +1082,6 @@ impl RunSession {
                     let pause = self.debug.pause_on_execution_limit
                         && ExecutionLimitFault::from_message(&message).is_some();
                     self.library_observations.retire_task(task_id);
-                    self.library_animator_tasks.retire_task(task_id);
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.library_typed_inputs
@@ -1243,7 +1241,6 @@ impl RunSession {
         // Cancellation uses the still-live scope before invalidating the instance.
         for id in &tasks {
             self.library_observations.retire_task(*id);
-            self.library_animator_tasks.retire_task(*id);
             if let Some(mut task) = self.scheduler.tasks.remove(id) {
                 let mut bridge = RuntimeHost {
                     session: self,
@@ -1269,6 +1266,7 @@ impl RunSession {
         }
         self.events.retain(|event| event.target != instance);
         if let Some(record) = self.instances.get_mut(&instance.instance) {
+            record.snapshots.clear();
             record.faulted = true;
         }
     }
@@ -1282,6 +1280,7 @@ impl RunSession {
             && self.scheduler.tasks.is_empty()
             && self.numeric_batches.active() == 0
             && self.service_count() == 0
+            && self.pending_snapshot_count() == 0
             && self.events.events.is_empty()
         {
             self.state = RunState::Completed;
@@ -1311,7 +1310,7 @@ impl RunSession {
             waiting: self.scheduler.waiters.len()
                 + self.scheduler.timers.len()
                 + self.scheduler.host_tickets.len(),
-            queued_events: self.events.events.len(),
+            queued_events: self.events.events.len() + self.pending_snapshot_count(),
             ready_items: self
                 .scheduler
                 .ready_count()
@@ -1323,7 +1322,6 @@ impl RunSession {
     }
     pub(crate) fn cancel_runtime_task(&mut self, id: TaskId, host: &mut dyn HostDispatcher) {
         self.library_observations.retire_task(id);
-        self.library_animator_tasks.retire_task(id);
         self.retain_debug_task_cancellation(id);
         self.debug.cross_steps.remove(&id);
         self.debug
@@ -1392,7 +1390,6 @@ impl RunSession {
             .completed
             .retain(|completion| !ids.contains(&completion.scope.owner.owner));
         self.library_observations.retire_owners(ids);
-        self.library_animator_tasks.retire_owners(ids);
         self.library_bytes_inputs
             .retain(|_, input| !ids.contains(&input.scope.owner.owner));
         self.library_typed_inputs
@@ -1426,7 +1423,6 @@ impl RunSession {
         );
         for id in tasks {
             self.library_observations.retire_task(id);
-            self.library_animator_tasks.retire_task(id);
             if let Some(mut task) = self.scheduler.tasks.remove(&id) {
                 let mut bridge = RuntimeHost {
                     session: self,
@@ -1492,7 +1488,6 @@ impl RunSession {
         }
         self.numeric_batches = Default::default();
         self.library_observations = Default::default();
-        self.library_animator_tasks = Default::default();
         self.library_types.clear();
         self.bytes.retire();
         self.scheduler.completed.clear();

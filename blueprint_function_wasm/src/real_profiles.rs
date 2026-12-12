@@ -1,4 +1,4 @@
-//! Real three-profile child adapter over the single parent process supervisor.
+//! Real multi-profile child adapter over the single parent process supervisor.
 //! Only the parent validates candidates against its original immutable module.
 use crate::{
     ValidatedModule,
@@ -6,6 +6,7 @@ use crate::{
     process::{self, Admission, ProcessError, ProcessOutput, ProcessTask, Request, Supervisor},
     process_protocol as p,
 };
+use cell_blueprint_function::node_v2::{self, NodeCallOutcome, UNIFIED_NODE_V2_PROFILE};
 use cell_blueprint_function::{
     NodeError, NodeErrorKind, OwnedOutputs,
     buffer::{self, BufferLimits, HostCall},
@@ -19,6 +20,31 @@ use std::{
     thread,
     time::Duration,
 };
+
+fn object_limits() -> node_v2::FrameLimits {
+    node_v2::FrameLimits {
+        max_bytes: p::MAX_CONTROL,
+        max_nodes: 512,
+        max_depth: 4,
+        ..Default::default()
+    }
+}
+
+fn object_inputs(
+    module: &ValidatedModule,
+    entry: u32,
+    bytes: &[u8],
+) -> Result<Vec<node_v2::FrameValue>, &'static str> {
+    let api = module
+        .object_module()
+        .and_then(|m| m.object_api())
+        .ok_or("unverified object")?;
+    let inputs = node_v2::decode_request_frame(bytes, object_limits())
+        .map_err(|_| "invalid object frame")?;
+    api.check_request(entry as usize, &inputs)
+        .map_err(|_| "invalid object inputs")?;
+    Ok(inputs)
+}
 
 fn spec(
     module: &ValidatedModule,
@@ -153,6 +179,13 @@ impl ProcessBackend {
         let callable = spec(&module, entry).map_err(|_| protocol("exact entry missing"))?;
         let (control, payloads, output_bytes, output_slots) =
             match module.section().profile.as_str() {
+                UNIFIED_NODE_V2_PROFILE => {
+                    if !inputs.is_empty() {
+                        return Err(protocol("object payloads forbidden"));
+                    }
+                    object_inputs(&module, entry, &request_wire).map_err(protocol)?;
+                    (request_wire, inputs, 0, 0)
+                }
                 crate::section::HOST_TASK_PROFILE => {
                     if !inputs.is_empty() {
                         return Err(protocol("Host Task payloads forbidden"));
@@ -249,6 +282,7 @@ impl ProcessBackend {
     }
 }
 pub enum CheckedOutcome {
+    Object(NodeCallOutcome),
     Scalar(OwnedOutputs),
     Typed(typed::OwnedOutputs),
     Buffer(buffer::CompletedControl),
@@ -310,6 +344,35 @@ impl ProcessCall {
                     spec(&self.module, self.entry).map_err(|_| protocol("exact entry missing"))?;
                 let status = transport.status();
                 let outcome = match self.module.section().profile.as_str() {
+                    UNIFIED_NODE_V2_PROFILE if transport.payloads().is_empty() => {
+                        let module = self
+                            .module
+                            .object_module()
+                            .ok_or_else(|| protocol("object missing"))?;
+                        let entry = self.entry as usize;
+                        let node = module
+                            .manifest()
+                            .nodes
+                            .get(entry)
+                            .ok_or_else(|| protocol("object entry missing"))?;
+                        let outcome =
+                            node_v2::decode_response_frame(transport.control(), object_limits())
+                                .map_err(|_| protocol("invalid object candidate"))?;
+                        if status != i32::from(matches!(outcome, NodeCallOutcome::BusinessError(_)))
+                        {
+                            return Err(protocol("object candidate status mismatch"));
+                        }
+                        node.validate_outcome(&outcome)
+                            .map_err(|_| protocol("invalid object outcome"))?;
+                        if let NodeCallOutcome::Ok(values) = &outcome {
+                            module
+                                .object_api()
+                                .ok_or_else(|| protocol("object API missing"))?
+                                .check_success(entry, values)
+                                .map_err(|_| protocol("invalid object state or events"))?;
+                        }
+                        CheckedOutcome::Object(outcome)
+                    }
                     crate::section::HOST_TASK_PROFILE if transport.payloads().is_empty() => check(
                         cell_blueprint_function::host_task::decode_response(
                             callable,
@@ -488,6 +551,7 @@ fn run_child(
     }
     let module = Arc::new(ValidatedModule::validate(module.into()).map_err(native_protocol)?);
     let expected = match job.profile {
+        p::Profile::Object => UNIFIED_NODE_V2_PROFILE,
         p::Profile::Scalar => crate::section::PROFILE,
         p::Profile::Typed => crate::section::TYPED_PROFILE,
         p::Profile::Buffer => crate::section::BUFFER_PROFILE,
@@ -547,6 +611,29 @@ fn run_child(
         || payloads.values().values().map(Vec::len).sum::<usize>() != job.input_bytes as usize
     {
         return Err(native_protocol("incomplete input payload"));
+    }
+    if job.profile == p::Profile::Object {
+        use crate::unified_v2::native_executor::{DEFAULT_FUEL, UnifiedV2Executor};
+        let inputs = object_inputs(&module, job.entry, &control).map_err(native_protocol)?;
+        let verified = module
+            .object_module()
+            .ok_or_else(|| native_protocol("object missing"))?;
+        let executor = UnifiedV2Executor::new().map_err(native_protocol)?;
+        executor.prepare_object(verified).map_err(native_protocol)?;
+        send(output, p::Kind::Prepared, nonce, &[])?;
+        let outcome = executor
+            .invoke_host_free(verified, job.entry, &inputs, DEFAULT_FUEL)
+            .map_err(native_protocol)?;
+        let terminal = match outcome {
+            NodeCallOutcome::Ok(_) => p::Kind::Candidate,
+            NodeCallOutcome::BusinessError(_) => p::Kind::CandidateStatus1,
+        };
+        return send(
+            output,
+            terminal,
+            nonce,
+            &node_v2::encode_response_frame(&outcome, object_limits()).map_err(native_protocol)?,
+        );
     }
     let mut payloads = payloads.into_values();
     let backend = NativeBackend::new()?;

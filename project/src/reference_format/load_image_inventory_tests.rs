@@ -507,6 +507,23 @@ impl Fixture {
     }
 }
 
+// Compact field names, UUIDs and digests expand into text. Measure just
+// the typed decode, independently of resolver, cache and storage charges.
+fn image_decode_resident(f: &Fixture, reference: &ObjectRef) -> u64 {
+    let path = crate::publication::resource_object_path(reference.digest).unwrap();
+    let bytes = f.storage.read(&path, &OperationContext::default()).unwrap();
+    assert_eq!(bytes.len() as u64, reference.length);
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance().resident;
+    let _: Image = codec::decode_envelope(&bytes, f.project, Role::Image, &mut b).unwrap();
+    let decoded = before - b.remaining_allowance().resident;
+    assert!(
+        decoded > reference.length,
+        "fixture must exercise compact text"
+    );
+    decoded
+}
+
 fn canonical_key_resident(id: ImageId) -> u64 {
     let mut b = Budget::cold();
     let before = b.remaining_allowance().resident;
@@ -709,7 +726,8 @@ fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallba
             .await
             .unwrap();
         let new = inventory_cost(start, b.remaining_allowance());
-        assert_eq!(old.resident - new.resident, reference.length);
+        let decode = image_decode_resident(&f, reference);
+        assert_eq!(old.resident - new.resident, decode);
         assert_eq!(old.logical_io, new.logical_io);
         assert!(old.logical_io >= 2 * reference.length + f.raw.length);
         assert_eq!(
@@ -732,7 +750,7 @@ fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallba
             source.resolved_images.len(),
             old.resident,
             new.resident,
-            reference.length,
+            decode,
             new.logical_io,
             old.stage,
             new.stage
@@ -1097,8 +1115,13 @@ fn current_resolved_inventory_keeps_fresh_io_and_eliminates_exact_repeated_decod
         }
         let old_spent = old.resident - legacy.remaining_allowance().resident;
         let wire: u64 = f.slots.iter().map(|(_, reference)| reference.length).sum();
+        let decoded: u64 = f
+            .slots
+            .iter()
+            .map(|(_, r)| image_decode_resident(&f, r))
+            .sum();
         assert_eq!(
-            old_spent, wire,
+            old_spent, decoded,
             "original second decode's exact resident charge"
         );
         let keys: u64 = f

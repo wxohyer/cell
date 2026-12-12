@@ -6,6 +6,8 @@ use cell_blueprint_function::{
 use serde::{Deserialize, Deserializer};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
+mod object;
+
 pub const PROFILE: &str = blueprint_definition::function_library::SCALAR_WASM_PROFILE;
 pub const BUFFER_PROFILE: &str = blueprint_definition::function_library::BUFFER_WASM_PROFILE;
 pub const TYPED_PROFILE: &str = blueprint_definition::function_library::TYPED_WASM_PROFILE;
@@ -111,8 +113,26 @@ impl ModuleSection {
         Ok(bytes)
     }
     pub fn validate(&self) -> Result<(), ModuleError> {
+        // A v1 custom section cannot opt into a different ABI by changing its metadata.
+        if !supported_abi_profile(self.abi_version, &self.profile) {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Section,
+                "unsupported section schema, ABI or profile",
+            ));
+        }
+        self.validate_projection()
+    }
+
+    /// Validate a stored descriptor. Only ValidatedModule can establish that the
+    /// descriptor matches the executable bytes, including the v2 object API.
+    pub fn validate_projection(&self) -> Result<(), ModuleError> {
         let invalid = |message| ModuleError::new(ModuleErrorKind::Contract, message);
-        if self.schema_version != 1 || !supported_abi_profile(self.abi_version, &self.profile) {
+        if self.schema_version != 1
+            || !blueprint_definition::function_library::is_callable_abi_profile(
+                self.abi_version,
+                &self.profile,
+            )
+        {
             return Err(ModuleError::new(
                 ModuleErrorKind::Section,
                 "unsupported section schema, ABI or profile",
@@ -134,6 +154,13 @@ impl ModuleSection {
         let mut functions = BTreeSet::new();
         let mut keys = BTreeSet::new();
         for entry in &self.entries {
+            if self.profile == cell_blueprint_function::NODE_V2_WASM_PROFILE
+                && entry.entry_key as usize >= self.entries.len()
+            {
+                return Err(invalid(
+                    "object entry index exceeds the module layout".into(),
+                ));
+            }
             if !functions.insert(&entry.function_id) || !keys.insert(entry.entry_key) {
                 return Err(invalid("duplicate function or entry key".into()));
             }

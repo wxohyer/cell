@@ -5,9 +5,13 @@ use cell_blueprint_function::node_v2::{FrameValue, NodeCallOutcome, NodeContract
 use cell_blueprint_function_wasm::unified_v2::ValidatedNodeV2Module;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod object;
+pub use object::{BoundObject, ObjectRoutes};
+
 /// Immutable, frozen directory of verified `cell.node.v2` modules bound to one Run.
 #[derive(Clone, Default)]
 pub struct PreparedNodeV2Libraries {
+    objects: BTreeMap<String, Arc<ValidatedNodeV2Module>>,
     /// Indexed by `(module_digest, node_id) -> (module, entry_index)`.
     entries: BTreeMap<(String, String), (Arc<ValidatedNodeV2Module>, u32)>,
 }
@@ -15,6 +19,13 @@ pub struct PreparedNodeV2Libraries {
 impl PreparedNodeV2Libraries {
     pub fn register_module(&mut self, module: Arc<ValidatedNodeV2Module>) -> Result<(), String> {
         let digest = module.digest().to_owned();
+        if module.object_api().is_some() {
+            if self.objects.contains_key(&digest) {
+                return Err("duplicate object module".into());
+            }
+            self.objects.insert(digest, module);
+            return Ok(());
+        }
         for (idx, node) in module.manifest().nodes.iter().enumerate() {
             let key = (digest.clone(), node.id.clone());
             if self.entries.contains_key(&key) {
@@ -43,12 +54,15 @@ impl PreparedNodeV2Libraries {
         module.manifest().nodes.get(idx as usize)
     }
 
+    pub fn object_api(&self, digest: &str) -> Option<&cell_blueprint_function::object::ObjectApi> {
+        self.objects.get(digest)?.object_api()
+    }
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + self.objects.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.objects.is_empty()
     }
 }
 
@@ -65,6 +79,7 @@ impl UnifiedNodeV2Host {
         libraries: PreparedNodeV2Libraries,
         grant: FunctionExecutionGrant,
     ) -> Result<Self, String> {
+        grant.validate_node_host()?;
         Ok(Self {
             libraries,
             grant,

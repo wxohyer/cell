@@ -236,8 +236,10 @@ impl Widget for ProjectExplorer {
             if pointer.kind == PointerEventKind::Down && ctx.target() == self.tree().id() {
                 hit = self.tree_key_at_pointer(pointer.position);
             }
-            if self.drag.should_start(pointer) {
-                let key = self.drag.candidate.as_ref().unwrap().key.clone();
+            if self.drag.should_start(pointer)
+                && let Some(candidate) = self.drag.candidate.as_ref()
+            {
+                let key = candidate.key.clone();
                 if !self.selected_keys().contains(&key) {
                     self.select_tree_key(&key);
                 }
@@ -257,8 +259,10 @@ impl Widget for ProjectExplorer {
         match self.drag.event(ctx, event, hit, start_entries, valid) {
             DragUpdate::Started | DragUpdate::Moved => {
                 self.tree_mut().cancel_pointer_interaction();
-                let position = self.drag.candidate.as_ref().unwrap().position;
-                self.update_drag_targets(position);
+                if let Some(candidate) = self.drag.candidate.as_ref() {
+                    let position = candidate.position;
+                    self.update_drag_targets(position);
+                }
                 self.dirty = true;
             }
             DragUpdate::Released { position, copy } => {

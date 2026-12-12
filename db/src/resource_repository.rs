@@ -50,6 +50,7 @@ where
         mut ids: G,
         project_name: impl Into<String>,
     ) -> Result<Self, ResourceError> {
+        ensure_unmanaged_with_schema(&storage).await?;
         let catalog = ResourceCatalog::new(ids.generate::<ProjectId>(), project_name);
         let repository = Self {
             storage,
@@ -503,8 +504,7 @@ where
         catalog: &ResourceCatalog,
         context: &OperationContext,
     ) -> Result<(), ResourceError> {
-        ensure_unmanaged(&self.storage).await?;
-        let mut bytes = serde_json::to_vec_pretty(catalog)?;
+        let mut bytes = serde_json::to_vec(catalog)?;
         bytes.push(b'\n');
         self.storage
             .write_atomic_async(&catalog_path()?, &bytes, context)
@@ -521,9 +521,13 @@ async fn ensure_unmanaged<S: AsyncStorage>(storage: &S) -> Result<(), ResourceEr
                 "managed project writes require ProjectSession".into(),
             ));
         }
-        Err(StorageError::NotFound(_)) => {}
-        Err(error) => return Err(error.into()),
+        Err(StorageError::NotFound(_)) => Ok(()),
+        Err(error) => Err(error.into()),
     }
+}
+
+async fn ensure_unmanaged_with_schema<S: AsyncStorage>(storage: &S) -> Result<(), ResourceError> {
+    ensure_unmanaged(storage).await?;
     match storage
         .read_async(&catalog_path()?, &OperationContext::default())
         .await

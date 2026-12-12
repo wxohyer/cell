@@ -427,7 +427,6 @@ struct MoveBatch {
     asset: AssetId,
     graph: SemanticRef,
     moves: Vec<MoveDelta>,
-    #[serde(default)]
     groups: Vec<GroupMoveDelta>,
 }
 

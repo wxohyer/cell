@@ -305,12 +305,6 @@ fn canonical_image_upper(value: &serde_json::Value) -> Result<u64, ProjectComman
     let mut s = Syntax::default();
     visit(value, &mut s)?;
     let key = |name: &str| compact_count(name);
-    // GraphData's omitted presentation introduces its object and five maps;
-    // an existing presentation may independently omit those same five maps.
-    let presentation_maps = ["nodes", "comments", "groups", "group_pins", "routes"]
-        .iter()
-        .try_fold(2u64, |n, k| sum(&[n, key(k)?, 4]))?;
-    let presentation = sum(&[key("presentation")?, 2, presentation_maps])?;
     // Current NodeProperty defaults/optional fields which may be absent from
     // map/struct-sequence input but have non-skipped compact output. Charging
     // this union per source container is conservative and data-shaped.
@@ -326,17 +320,7 @@ fn canonical_image_upper(value: &serde_json::Value) -> Result<u64, ProjectComman
     ]
     .iter()
     .try_fold(0u64, |n, k| sum(&[n, key(k)?, 6]))?;
-    let override_maps = ["input_overrides", "parameter_overrides"]
-        .iter()
-        .try_fold(0u64, |n, k| sum(&[n, key(k)?, 4]))?;
-    let defaults = sum(&[
-        presentation,
-        presentation_maps,
-        nulls,
-        override_maps,
-        key("version")?,
-        26,
-    ])?;
+    let defaults = sum(&[nulls, key("version")?, 26])?;
     let sequence_key = key("format_text_arguments")? + 1;
     sum(&[
         mul(s.utf8, 6)?,
@@ -371,30 +355,29 @@ mod tests {
     use super::*;
     use crate::program_adapter::incremental::topology::TopologyImage;
     #[test]
-    fn accepted_sequence_structs_and_default_presentation_expand_canonically() {
+    fn sequence_structs_require_presentation_and_expand_canonically() {
         let uuid = "018f4e6a-1234-7abc-8def-123456789abc";
         let node = serde_json::json!([
             format!("bpnode:{uuid}"), "float", "Float", true,
             {"kind":"float","value":0.0}, 1, [format!("bppin:{uuid}")]
         ]);
-        for presentation in [None, Some(serde_json::json!([{}, {}, {}, {}, {}]))] {
-            let mut data = vec![serde_json::json!([node.clone()]), serde_json::json!([])];
-            if let Some(presentation) = presentation {
-                data.push(presentation);
-            }
-            let raw = serde_json::json!({"data": data, "events": [], "handlers": []});
-            let typed: TopologyImage = serde_json::from_value(raw.clone()).unwrap();
-            let counts = image_counts(&raw).unwrap();
-            assert_eq!(counts.before_nodes, typed.data.nodes.len() as u64);
-            assert_eq!(counts.pins, 1);
-            assert_eq!(node_pins(&graph_nodes(&raw["data"])[0]).len(), 1);
-            assert_eq!(
-                node_property(&graph_nodes(&raw["data"])[0]).unwrap()["kind"],
-                "float"
-            );
-            assert!(compact_count(&typed).unwrap() > compact_count(&raw).unwrap());
-            assert!(compact_count(&typed).unwrap() <= canonical_image_upper(&raw).unwrap());
-        }
+        let mut raw = serde_json::json!({"data": [[node], []], "events": [], "handlers": []});
+        assert!(serde_json::from_value::<TopologyImage>(raw.clone()).is_err());
+        raw["data"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!([{}, {}, {}, {}, {}]));
+        let typed: TopologyImage = serde_json::from_value(raw.clone()).unwrap();
+        let counts = image_counts(&raw).unwrap();
+        assert_eq!(counts.before_nodes, typed.data.nodes.len() as u64);
+        assert_eq!(counts.pins, 1);
+        assert_eq!(node_pins(&graph_nodes(&raw["data"])[0]).len(), 1);
+        assert_eq!(
+            node_property(&graph_nodes(&raw["data"])[0]).unwrap()["kind"],
+            "float"
+        );
+        assert!(compact_count(&typed).unwrap() > compact_count(&raw).unwrap());
+        assert!(compact_count(&typed).unwrap() <= canonical_image_upper(&raw).unwrap());
     }
     #[test]
     fn scope_edge_cross_product_is_checked_before_iteration() {

@@ -272,18 +272,7 @@ impl CallableSpec {
             budget.text(text, &path)?;
         }
         if let Some(HostContextSpec::BoundObject { object_kind }) = self.host_context {
-            let animator_task = object_kind == HostContextObjectKind::Animator
-                && self.call_kind == CallableKind::Task
-                && self.effect == CallableEffect::Write
-                && self.parameters.is_empty()
-                && self.errors.is_empty()
-                && ((self.capabilities == ["animator.get_phase"]
-                    && self.inputs.is_empty()
-                    && self.outputs.len() == 1)
-                    || (self.capabilities == ["animator.seek"]
-                        && self.inputs.len() == 1
-                        && self.outputs.is_empty()));
-            if (!animator_task && self.call_kind != CallableKind::Function)
+            if self.call_kind != CallableKind::Function
                 || !matches!(self.effect, CallableEffect::Query | CallableEffect::Write)
                 || self.state_model != CallableStateModel::Invocation
                 || self
@@ -767,7 +756,7 @@ impl ExactCallableRef {
             } => {
                 digest(package_digest, "implementation.package_digest")?;
                 digest(module_digest, "implementation.module_digest")?;
-                if *abi_version != 1 || !is_v1_callable_profile(profile) {
+                if !is_callable_abi_profile(*abi_version, profile) {
                     return Err(reject(
                         LibraryErrorCode::InvalidImplementation,
                         "implementation",
@@ -918,7 +907,35 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
         }
         return Ok(());
     }
-    if !is_v1_task_profile(profile)
+    if profile == NODE_V2_WASM_PROFILE {
+        let slot = matches!(function.parameters.as_slice(), [parameter]
+            if parameter.key == OBJECT_SLOT_KEY
+                && parameter.value_type == ScalarType::String
+                && matches!(&parameter.default, Some(AuthorValue::String(value)) if value == OBJECT_SLOT_DEFAULT)
+                && parameter.constraints == ScalarConstraints::String { max_bytes: OBJECT_SLOT_MAX_BYTES }
+        );
+        if !slot
+            || function.determinism != CallableDeterminism::Unspecified
+            || function.outputs.is_empty()
+            || function.inputs.iter().chain(&function.outputs).any(|port| {
+                port.default.is_some()
+                    || !matches!(
+                        port.value_type,
+                        ScalarType::Boolean
+                            | ScalarType::Integer
+                            | ScalarType::Number
+                            | ScalarType::String
+                    )
+            })
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidImplementation,
+                "implementation.profile",
+                "object Task requires one object_slot parameter and scalar snapshot ports",
+            ));
+        }
+    }
+    if (!is_v1_task_profile(profile) && profile != NODE_V2_WASM_PROFILE)
         || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()

@@ -919,4 +919,59 @@ impl Task {
 mod typed_web_tests;
 #[cfg(test)]
 #[path = "web_task_tests.rs"]
-mod web_task_tests;
+pub(super) mod web_task_tests;
+
+use cell_blueprint_function::node_v2::{NodeCallOutcome, decode_request_frame};
+use cell_blueprint_function_wasm::unified_v2::web_executor::WebNodeTask;
+#[derive(Default)]
+struct ObjectReceipt {
+    result: Option<Result<NodeCallOutcome, LibraryCallError>>,
+    wake: Option<crate::platform::RuntimeWaker>,
+}
+pub(super) struct ObjectTask {
+    worker: std::rc::Rc<WebNodeTask>,
+    receipt: std::rc::Rc<std::cell::RefCell<ObjectReceipt>>,
+}
+impl Backend {
+    pub(super) fn submit_object(
+        &mut self,
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        request: Vec<u8>,
+    ) -> Result<ObjectTask, LibraryCallError> {
+        let verified = module
+            .object_module()
+            .ok_or_else(|| object::protocol("missing object module"))?;
+        let inputs = decode_request_frame(&request, object::limits()).map_err(object::protocol)?;
+        let worker = std::rc::Rc::new(
+            WebNodeTask::start(verified, entry, &inputs).map_err(object::protocol)?,
+        );
+        let task = ObjectTask {
+            worker: worker.clone(),
+            receipt: Default::default(),
+        };
+        let dest = std::rc::Rc::downgrade(&task.receipt);
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = worker.result().await.map_err(object::protocol);
+            if let Some(dest) = dest.upgrade() {
+                dest.borrow_mut().result = Some(result);
+                let wake = dest.borrow().wake.clone();
+                if let Some(wake) = wake {
+                    wake();
+                }
+            }
+        });
+        Ok(task)
+    }
+}
+impl ObjectTask {
+    pub(super) fn poll(&mut self) -> Option<Result<NodeCallOutcome, LibraryCallError>> {
+        self.receipt.borrow_mut().result.take()
+    }
+    pub(super) fn set_completion_waker(&mut self, wake: Option<crate::platform::RuntimeWaker>) {
+        self.receipt.borrow_mut().wake = wake;
+    }
+    pub(super) fn cancel(&self) {
+        self.worker.cancel();
+    }
+}

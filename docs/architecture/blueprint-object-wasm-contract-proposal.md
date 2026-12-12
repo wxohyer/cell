@@ -33,7 +33,7 @@ motor.完成工作循环(snapshot) → 更新循环计数 1 → 播放一次声�
 | Rust SDK | [blueprint_node 宏](../../blueprint_function_macros/src/node_v2.rs) 处理安全、同步、非泛型的自由函数，拒绝 self。[FrameCodec](../../blueprint_function/src/node_v2.rs) 支持复合值，节点描述只标到 Compound | 需要为结构字段、接收者、事件生成静态描述。async_task 说明调度方式，当前宏不接受 Rust async fn |
 | Wasm | [静态校验与执行器](../../blueprint_function_wasm/src/unified_v2.rs) 能封装 cell.node.v2、验证 Core 模块，并在 Native 用 Wasmtime 调用。不同调用创建新 Store 和实例 | 可沿用二进制帧。不能把上一次调用的内存地址当成下一次的对象 |
 | 编译与执行 | [编译器](../../editor/blueprint_compiler/src/function_library.rs) 的 host_context 分支虽在提示中提到 v2，条件仍只接受 Builtin。[CompiledLibraryCall](../../blueprint/src/library.rs) 已有 typed、bound 和 public property 路径 | 扩充同一编译入口，区分宿主绑定与插件对象 |
-| 正式导入与执行 | [实现引用校验](../../blueprint_definition/src/function_library/validation.rs)、[函数包文档](../../editor/blueprint/src/function_package_document.rs)、[Player Task 分发](../../player/src/application_runtime_host/function_tasks.rs) 存在 ABI 1 限制。[v2 Host](../../player/src/functions/unified_v2.rs) 有按摘要和节点查找的目录，wasm32 上的 invoke_host_free 返回错误 | 单独执行器通过与产品闭环分开验收。显式加入新的合法组合，保留旧校验 |
+| 正式导入与执行 | [实现引用校验](../../blueprint_definition/src/function_library/validation.rs)、[函数包文档](../../editor/blueprint/src/function_package_document.rs)、[Player Task 分发](../../player/src/application_runtime_host/function_tasks.rs) 存在 ABI 1 限制。[v2 Host](../../player/src/functions/unified_v2.rs) 有按摘要和节点查找的目录，wasm32 上的 invoke_host_free 返回错误 | 单独执行器通过与产品闭环分开验收。显式加入新的合法组合，分别校验两类输入 |
 | 回调 | [Native 的 on_bound_object_call 桥](../../blueprint_function_wasm/src/unified_v2.rs) 把返回值转成成功或失败状态，未把返回元组写回 guest | 现阶段不能据此宣称支持双向带返回值的 RPC |
 
 **已做的交叉验证**。用现有 Rust SDK 和独立的 C 实现分别编译 Core Wasm。试验程序从 Rust 的 `advance_contract()` 取得同一份节点清单，分别封入两个模块，重新读取后按 `advance` 找入口。Native 用 Cell 的 `UnifiedV2Executor`，Chrome 用单独编写的 Worker。每种语言在两个宿主上都通过以下向量。
@@ -389,19 +389,18 @@ Runtime 按 request_id 收到 Reply(value | error) → step(continuation, reply)
 
 ### 7.2 从导入到保存、重开和发布
 
-1. **先验证工程入口**。[GUI](../../app/cell_editor/src/project_controller/function_packages.rs) 和[无窗口入口](../../editor/host/src/automation/engine/function_package_engine.rs) 使用的准备路径调用 `begin_import`。当前 [SelectedDocumentPort](../../editor/host/src/document_port.rs) 未见对应覆盖，应对照[默认实现](../../project/src/session_port.rs)在正式 v3 工程复现。此为静态风险，尚未断言 GUI 一定失败。
-2. **一次导入**。将静态校验后的库资源与原始包字节交给现有领域 Adapter。v3 优先走 [ImportDocumentResources](../../project/src/command.rs) 和[通用资源命令入口](../../editor/host/src/session_api.rs)，验证通用 blob 限额、资源身份与来源。按[资源导入语义](../../project/src/document_session_resource_import.rs)，新资源登记到作者与已保存根，不顺带保存其他文档。GUI、CLI、Agent 共享结果及错误。失败不遗留半个库，未知结果查询原 ticket。
+1. **工程入口**。[GUI](../../app/cell_editor/src/project_controller/function_packages.rs) 和[连接编辑器的自动化入口](../../editor/host/src/automation/engine/function_package_engine.rs) 共用[函数包准备](../../editor/blueprint/src/function_package_import.rs)。正式文档项目校验作者版本和目标目录，将 `.cellfn` 规范描述与原始分块封装到 [ImportDocumentResources](../../project/src/command.rs)。仅支持暂存导入的会话使用自己的暂存和取消凭证。独立节点模块可用 `cell-function-pack seal-node` 和 `inspect` 静态封装、检查，当前项目的函数包入口只接收 `.cellfn`。
+2. **一次导入**。按[资源导入语义](../../project/src/document_session_resource_import.rs)，新资源登记到作者与已保存根，其他文档保留原保存状态。准备和取消不改变作者目录。结果未知时[按原票据核实](../../editor/host/src/session_api.rs)，不重发写入。浏览和导入都不授予执行权限。
 3. **一次编辑**。导入后在内存目录显示 API，搜索和查看不写作品。拖入方法、选择目标、连线、调整参数先更新 Draft。确认后经 `ProjectCommand::ApplySemanticAction` 一次事务写入必要的库引用、节点与连线。取消或冲突不改作品。撤销创建节点不删除已经单独导入的包。用真实变更刷新索引，禁止为某个引擎或插件增加存储特判。
 4. **保存和重新打开**。Accepted 后立即回显，RecoverySynced 与 Saved 分开显示，持久化失败保留已接受作品。重开按真实来源、契约摘要和实现重验。缺库时保留节点、稳定引脚和原连线，标明缺失来源并阻止依赖它的运行。编辑器可以展示冻结签名，绝不能仅凭缓存运行代码。
 5. **发布和授权**。发布只读取 Saved 根和依赖闭包。预览按当前作者快照单独冻结。项目允许导入、用户允许执行、当前 Owner 有权访问目标三项单独判定。权限取平台、用户授予、模块声明、节点声明和目标权限的交集。对象所有权另行校验。任何一项缺失默认拒绝。包变化需要重新绑定和确认新增权限。Native 外部包复用隔离进程、fuel、内存限制和超时，Web 限制 Worker 消息和生命周期，超时终止并废弃旧票据。两端保证同一业务规则，不能把 Worker 墙钟超时等同于 Wasmtime fuel。
 
 以上路径遵守[输入与命令](editor-interaction-command-contract.md)、[项目内存与持久化](project-memory-persistence-contract.md)、[存储类型解耦](storage-type-independence-contract.md)和[格式登记](format-baseline.md)。新增跨 crate 依赖要同步检查架构边界。Storage 不理解函数包，Project 不连接具体插件，Blueprint 不依赖编辑器或平台，平台差异留在 Host 与 Adapter。
 
-### 7.3 兼容、升级与回退
+### 7.3 初版格式和显式重绑
 
-- ABI 1 的既有库、调用、项目和已发布作品保留原路径。新版采用新包信封和独立识别分支，首版禁止一个包混装两套 ABI。仍可在同一项目分别导入两个不同版本的包。旧宿主遇到新包时在写入前明确报不支持。
-- 新的对象类型和节点引用涉及作者领域格式，冻结调用涉及发布格式。分别在格式登记中评审和版本化，无需因此升级工程容器。未使用新能力的项目不自动改写。旧自由函数可继续运行，转换为方法必须显式指定目标来源，无法从名称推断。
-- 升级流程为导入新版本、展示稳定 ID 差异、给出映射、试编译、确认重绑。类型变化、成员删除或新权限默认阻断自动迁移。保留原包和引用，先以单文档事务支持安全回退。涉及多文档时要有统一事务能力才允许批量变更。不同实现即使语义摘要相同也不自动替换。回退已用新格式的作品要恢复兼容快照或显式反向迁移，不能把关闭开关当作格式降级。
+- 当前作者数据格式即初版。读取时只接受现行结构，不推测缺失身份，不自动迁移旧数据。独立节点 ABI 和函数包 ABI 是不同的输入契约，各自执行静态检查，禁止混装。
+- 新的对象类型和节点引用涉及作者领域格式，冻结调用涉及发布格式。分别在格式登记中评审。更换库实现时展示稳定 ID 和权限差异，经明确确认、试编译和单文档事务重绑。语义摘要相同也不能自动替换实现。没有统一事务能力时不做跨文档批量重绑。
 - 调试面板显示库和方法、目标类型与实例代次、调用序号、排队时间、执行时间、状态版本、事件和授权结果。默认不显示隐藏状态、凭据或完整私有载荷。建议统一诊断码，如 `api.missing`、`entry.mismatch`、`receiver.stale`、`grant.denied`、`frame.invalid` 和 `event.backpressure`，同时定位到成员 key 与蓝图节点。
 
 ## 8. 分阶段交付与验收
@@ -412,7 +411,7 @@ Runtime 按 request_id 收到 Reply(value | error) → step(continuation, reply)
 | --- | --- | --- |
 | P0 · 打通现有路径 | 在默认 v3 工程中用现有 `cell.typed.v1` 完成 `advance(state, delta) → result` 的基准。分别复核 GUI 和无窗口导入，若有阻断先仅修通用导入或装配 | 旧包导入、节点搜索、连线、执行、保存、冷重开、发布和播放均有记录，明确实际阻断位置 |
 | P1 · 静态接口 | 固化语义段、布局、规范化算法和错误码。给出机器 Schema、Rust derive 扩展、C 头文件、生成器及只读 inspect。先不写入项目 | 从密封成品离线列出字段、对象、方法、读写权限、事件。Rust/C 的语义及布局摘要相同，模块摘要允许不同 |
-| P2 · 跨语言任务 | 新版单模块包，先仅开启无宿主导入的自由函数。补齐 v2 包、引用、编译、双端执行及发布编解码 | 在真实 Editor 和发布 Player 分别执行 Rust/C，Native 与 Web 结果一致。以旧包回归证明 ABI 1 兼容 |
+| P2 · 跨语言任务 | 新版单模块包，先仅开启无宿主导入的自由函数。补齐 v2 包、引用、编译、双端执行及发布编解码 | 在真实 Editor 和发布 Player 分别执行 Rust/C，Native 与 Web 结果一致。分别验证函数包和节点模块的契约边界 |
 | P3 · 有状态对象 | 先实现创建、类型化目标、读属性、写方法和释放，再接入有界事件订阅、诊断和调试。未完成的部分按声明拒绝导入执行 | 复现第 1 节全流程。两个实例独立、同一实例连续推进、旧引用不可用、取消和异常无部分更新 |
 | P4 · 宿主互调 | 有具体用例再开只读请求、异步回复、受权写入，逐类接入 Widget、Animator 与公开接口 | 无授权不能调用，错误绑定不串对象，双端能得到真实查询值，取消、迟到和循环等待有明确结果 |
 | 后续可选 | WIT 子集导入、常驻资源对象、更多语言绑定分别评审 | 以明确供应商需求或性能数据决定，避免同时维护多套生命周期 |

@@ -1090,3 +1090,6 @@ fn m6a_real_app_typed_business_capture_uses_original_peak_lease() {
     finished(&mut rig);
     m6a_assert_success_credit_returned(&rig);
 }
+
+#[path = "object_tests.rs"]
+mod object_tests;

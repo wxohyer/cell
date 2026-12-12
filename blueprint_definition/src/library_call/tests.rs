@@ -432,13 +432,15 @@ fn package_sources_are_complete_and_builtin_cannot_claim_one() {
         assert!(serde_json::from_value::<LibraryPackageSource>(value).is_err());
     }
     let mut value = serde_json::to_value(&fixture().library_imports[0]).unwrap();
-    value.as_object_mut().unwrap().remove("package_source");
+    assert!(value["package_source"].is_null());
     assert_eq!(
-        serde_json::from_value::<LibraryImport>(value)
+        serde_json::from_value::<LibraryImport>(value.clone())
             .unwrap()
             .package_source,
         None
     );
+    value.as_object_mut().unwrap().remove("package_source");
+    assert!(serde_json::from_value::<LibraryImport>(value).is_err());
 }
 
 #[test]

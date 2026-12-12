@@ -1246,14 +1246,22 @@ mod tests {
                 ])
             })
             .collect::<Vec<_>>();
-        // GraphData.presentation 与 NodeData.dynamic_pins 缺省；其余尾部 Definition 字段缺省。
+        // 仅省略编码器也可省略的 dynamic_pins 和末尾导入集合。
         serde_json::json!([
             [],
             value["id"],
-            [[[], graph["id"], graph["name"], [nodes, []]]],
+            [[
+                [],
+                graph["id"],
+                graph["name"],
+                [nodes, [], graph["data"]["presentation"]]
+            ]],
             null,
             [],
-            value["events"]
+            value["events"],
+            value["interfaces"],
+            value["handlers"],
+            value["bindings"]
         ])
     }
     fn normalize_uuid_spelling(value: &mut serde_json::Value) {

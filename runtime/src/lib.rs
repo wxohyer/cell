@@ -13,9 +13,7 @@ pub use debug_inspection::{
     DebugVariableSite,
 };
 mod clock;
-mod library_animator_tasks;
 mod library_object_context;
-pub use library_animator_tasks::{LibraryAnimatorTaskOperation, LibraryAnimatorTaskPermit};
 mod library_observations;
 pub use library_object_context::LibraryObjectContext;
 mod library_types;
@@ -62,8 +60,10 @@ mod observation;
 pub use observation::{OwnerObservation, PublicInterfaceObservation};
 mod host;
 mod session;
+mod snapshot;
 pub use host::{HostDispatcher, LibraryHostPolicy, NullHost};
 pub use session::{RunObservation, RunSession, RunState, TickReport};
+pub use snapshot::SnapshotHandle;
 
 mod bridge;
 mod scheduler;

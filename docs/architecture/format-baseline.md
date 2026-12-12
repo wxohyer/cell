@@ -4,23 +4,20 @@
 
 编辑器与本地 CLI 的文档工程入口创建和打开 `cell-document-project` v3。Bootstrap 与
 `cell.document-project.head` 均使用整数 `3`，目录页和文档根使用 `CDP3`，页头版本是独立的
-整数 `1`。当前读取器拒绝 v2 和 packed 工程，不自动转换。Native Provider 保留显式离线
-[v2 → v3 转换 API](../../project/src/store/desktop.rs)，本分支未提供独立 CLI 示例；转换写入独立目标，
-不是普通打开或 Web 导入的一部分。见[文档分区设计](document-scoped-project-storage.md)、
+整数 `1`。现有结构作为文档工程的初始基线。桌面、Web 和 CLI 拒绝其他版本与 packed 工程，
+不提供兼容读取或离线转换。见[文档分区设计](document-scoped-project-storage.md)、
 [Bootstrap codec](../../db/src/document_storage.rs)和[分页 codec](../../project/src/document_storage_pages.rs)。
 
 ### 旧领域迁移接口的退役边界
 
 历史 `ProjectDomainMigration`、`MigrateDomains`、最低 epoch 与旧 opt-in 已退出当前作者接口。
 [历史实现](https://github.com/wxohyer/cell/blob/501b7a09/project/src/domain_migration.rs)只用于追溯。
-这不等于取消当前版本事务恢复、Undo/Redo 或前述 Native v2 → v3 容器转换 API；
-三者分别受 ProjectSession、领域 Adapter 与对应容器版本合同约束。
+当前格式的事务恢复和 Undo/Redo 仍由 ProjectSession 管理。
 
 ### 文档工程的资源导入
 
 资源批量导入复用同一 Bootstrap、HEAD、目录、文档根、索引页和段，正文与附属角色分别进入
 同一文档索引。导入事务一次发布新资源的 Author 和 Saved 根，保留其他文档待保存的状态。
-以下结构源自 v2 的导入机制；不表示 v3 可以直接打开 v2 工程。
 
 原资产元数据增加可选的 `raw_revision`，绑定新导入的不可变资源与目录中保留的 Saved
 revision。分页作者文档和既有单组原始正文省略该字段。多角色资源在现有索引的 role `0` 下
@@ -340,8 +337,7 @@ NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Pr
 Prefab 外层与内嵌 Scene 的版本必须同时为 1；此前的版本 2 不再是当前读取格式。
 
 普通作者 codec 只读取完整现行模型，不调用旧布局迁移，不回写输入，不接受缺失或未知的 metadata。
-普通工程打开不执行历史布局升级，也不删除用户已有项目文件。文档工程的显式 Native 离线
-v2 → v3 转换独立于作者 codec 和已退役的 P1 v1 → v2 项目信封迁移。
+普通工程打开不执行历史布局升级，也不删除用户已有项目文件。
 schema_version 是作者正文根字段；Memory 存储与磁盘存储遵守同一根格式，不能建立影子正文、
 独立持久化或新的历史权威。
 

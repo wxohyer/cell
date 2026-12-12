@@ -14,15 +14,6 @@ pub(crate) struct TaskContract<'a> {
 
 impl<'a> TaskContract<'a> {
     pub(crate) fn check(spec: &'a CallableSpec) -> NodeResult<Self> {
-        if spec.host_context
-            == Some(HostContextSpec::BoundObject {
-                object_kind: HostContextObjectKind::Animator,
-            })
-        {
-            return Err(NodeError::invalid_contract(
-                "legacy animator_host task profile was removed; use cell.node.v2",
-            ));
-        }
         if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
             crate::native::require_scalar_contract(spec)?;
             let invalid = || {
@@ -39,7 +30,7 @@ impl<'a> TaskContract<'a> {
             {
                 return Err(invalid());
             }
-            let operation = match (
+            let exchange = match (
                 spec.capabilities.as_slice(),
                 spec.inputs.as_slice(),
                 spec.outputs.as_slice(),
@@ -48,19 +39,19 @@ impl<'a> TaskContract<'a> {
                     if cap == "ui.public_property.read"
                         && output.value_type == ScalarType::Number =>
                 {
-                    NumberOperation::PublicRead
+                    NumberExchange::ReadRequired
                 }
                 ([cap], [input], [])
                     if cap == "ui.public_property.write"
                         && input.value_type == ScalarType::Number =>
                 {
-                    NumberOperation::PublicWrite
+                    NumberExchange::WriteRequired
                 }
                 _ => return Err(invalid()),
             };
             return Ok(Self {
                 spec,
-                exchange: NumberExchange::Required(operation),
+                exchange,
                 diagnostics: Diagnostics::default(),
             });
         }

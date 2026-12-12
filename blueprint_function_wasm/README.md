@@ -15,21 +15,64 @@
 | `cell.sync-number.v1` / `cell.sync-number-errors.v1` | 独立的同步 Number Function；后者增加声明式业务错误。参见[同步合同](docs/sync-number-function-d2.md)、[错误合同](docs/sync-number-errors-d4.md)和[双端实现](docs/sync-business-backends-d4.md)。 |
 | `cell.node.v2` | 独立的节点清单与二进制调用帧，使用 [NodeContractV2](../blueprint_function/src/node_v2.rs) 声明能力。 |
 
+## 节点清单与调用
+
+`cell.node.v2` 是节点二进制帧的协议标识。节点清单固定物理入口。模块、节点和端口都使用
+具名 JSON 对象，所有字段必填，未知字段、重复键、同方向端口重名、重复能力与重复错误码均拒绝。
+没有声明的能力、输入、输出、错误码写成空数组。不同语言生成的 Wasm 使用同一清单。
+
+使用 `cell-function-pack seal-node INPUT.wasm MANIFEST.json OUTPUT.wasm` 将清单写入
+Core Wasm。输入模块和成品各限 8 MiB，清单限 512 KiB。输出必须是新文件。
+`cell-function-pack inspect OUTPUT.wasm` 按自定义段选择协议。两条命令对统一节点都返回
+包含 `digest` 和完整 `manifest` 的 JSON，不实例化模块，不授予执行权限。
+单独的节点清单可用于执行器测试。项目导入要求完整的 `.cellfn`，其中的 ABI 2 模块必须同时包含下述对象契约。
+
+快照对象使用 `cell-function-pack seal-object INPUT.wasm API.json OUTPUT.wasm`。
+[ObjectApi](../blueprint_function/src/object.rs) 描述一个库中的一个对象类型、公开字段、构造器、
+方法和事件。封装端生成规范 JSON 段 `cell.blueprint.api.v1` 和物理节点段，各限 512 KiB。
+`inspect` 在 `object` 中返回语义描述。加载时逐项重建和比对物理段，禁止所有宿主导入。
+构造器位于索引 0，按字段顺序接收标量并返回状态记录。方法按声明顺序编号，
+第一个输入是状态记录。写方法先返回新状态，然后是业务输出，有事件声明时末尾追加
+最多 32 个 i64 索引组成的数组。索引从 0 开始，对应本方法的 `emits`，每个事件携带提交后的快照。
+读方法只返回业务输出。支持布尔、i64、有限 f64 和最多 4096 字节的有界 UTF-8。
+原生执行器在调用前后核对字段顺序、类型、约束和事件下标，并检查三块 ABI 内存互不重叠。
+
+[静态校验](src/unified_v2.rs) 要求导出本模块的内存和以下三个本地函数。
+所有函数均返回单个 i32，宿主导入还须声明对应能力，同一操作只能导入一次。
+
+| 函数 | 参数 |
+| --- | --- |
+| `cell_node_v2_abi_version` | 无 |
+| `cell_node_v2_alloc` | i32 |
+| `cell_node_v2_invoke` | i32 × 4 |
+| `cell.cap.bytes.read`、`cell.cap.object.call` | i32 × 4 |
+| `cell.cap.bytes.write` | i32 × 2 |
+| `cell.cap.progress.report` | f32、i32、i32 |
+
+[原生执行器](src/unified_v2/native_executor.rs) 在进入客体前核对所选节点的输入数量和类型，
+返回后核对输出或声明的业务错误码。模块的导入集合用于链接，实际宿主回调还要求所选节点声明
+相应能力，并由运行宿主授权。复合值端口只检查顶层类别，内部结构由具体合同处理。
+
 ## Profile 注册与 ABI 边界
 
-作者引用、静态包和发布注册共用 [v1 名称分类](../blueprint_definition/src/function_library.rs)。
+作者引用、静态包和发布注册共用 [ABI 与 profile 分类](../blueprint_definition/src/function_library.rs)。
 只做静态校验的构建无需创建执行器的取消令牌占用状态或进度会话。
 
 | 入口 | Native 与 Web 的判定范围 |
 | --- | --- |
-| [ModuleSection](src/section.rs) 与 [ValidatedPackage](src/package.rs) | `cell.blueprint.functions.v1` 只接收 ABI 1，允许表中四种 v1 Task 和两种同步 Number。 |
+| [ModuleSection](src/section.rs) 与 [ValidatedPackage](src/package.rs) | `cell.blueprint.functions.v1` 只接收 ABI 1，允许表中四种 v1 Task 和两种同步 Number。ABI 2 仅从已验证的双段对象生成 [项目目录](src/section/object.rs)。 |
 | [Editor 发布](../editor/host/src/publication_service.rs) 与 [Player Task](../player/src/application_runtime_host/function_tasks.rs) | 共用 [supports_task_or_node_release_profile](src/release_profile.rs)，注册四种 v1 Task 和 `cell.node.v2`。[发布构建](../publish/src/build.rs) 对程序调用和包内模块分别检查。 |
 | [Player 外层](../player/src/application_runtime_host.rs) | `supports_function_release_profile` 额外注册两种同步 Number，供[独立运行器准备](../app/cell/src/prepare.rs)核对实际调用。 |
 
 注册仅检查目标与名称。v2 节点经 [ValidatedNodeV2Module](src/unified_v2.rs) 校验，
-由 [PreparedNodeV2Libraries](../player/src/functions/unified_v2.rs) 单独登记。
-Native 执行器在调用时要求 ABI 2。v2 名称登记不使 v1 包接受 v2 模块，也不保证当前
-构建具备执行后端或运行授权。
+普通 `seal-node` 的产物可用 [PreparedNodeV2Libraries](../player/src/functions/unified_v2.rs) 显式登记。
+`seal-object` 的产物可以用 `cell-function-pack pack OUT.cellfn --license license.txt=LICENSE_FILE --module code/engine.wasm=SEALED_WASM`
+打包。归档保留原始模块字节，读取时重建并核对目录与物理入口。模块在项目中的可见性和执行授权分开管理。
+
+[对象任务](../player/src/application_runtime_host/function_tasks/object.rs) 使用相同的二进制帧。
+Native 走固定摘要的 [独立助手](src/real_profiles.rs)，Web 走 [同源 Worker](src/unified_v2/web_executor.rs)。
+项目调用的单帧上限为 64 KiB。Worker 不接收宿主导入，只接受至多一张显式限长到 4096 项的表。
+当前页面最多同时持有两次 Worker 调用，准备限时 10 秒，执行和回执校验限时 2 秒。
 
 [公开 UI Number](docs/public-number-host-task.md) 与 [Scene Animator](docs/animator-host-task.md)
 记录旧版独立业务 profile。当前 v1 静态入口和上述产品注册均拒绝这两个旧名称。
@@ -50,7 +93,7 @@ Profile 独立验证，不从旧 profile 推断新能力。同步后端默认 `F
   `cell.blueprint.functions.v1` section，再重验最终模块。全程不实例化、不调用客体。
 - `ValidatedPackage` 校验 manifest、nodes、index 与每一文件的长度和 SHA-256，以及模块间
   唯一函数分布和合同一致性。ZIP 和目录输入都经过同一包校验；许可文件必须被索引。
-- `cell-function-pack` 提供 `seal`、`pack`、`pack-dir`、`inspect`。创建输出使用新路径，
+- `cell-function-pack` 提供 `seal`、`seal-node`、`pack`、`pack-dir`、`inspect`。创建输出使用新路径，
   不覆盖已有发布物。包摘要绑定规范索引，模块摘要绑定最终原始 WASM 字节。
 
 包上限为 128 文件、展开总量 16 MiB、单模块 8 MiB、nodes 1 MiB、index 64 KiB、解压比

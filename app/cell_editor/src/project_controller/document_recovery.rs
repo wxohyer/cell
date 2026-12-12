@@ -3,6 +3,8 @@ use super::*;
 use cell_project::{ProjectCommandResult, ProjectDocumentSessionState};
 
 struct PendingRecovery {
+    // Lives through both the recovery flush and acknowledgement of its receipts.
+    completion: Arc<()>,
     source: ProjectSessionHandle,
     through: u64,
     queued: bool,
@@ -35,7 +37,47 @@ fn recovery_error(
     )
 }
 
+/// A worker waits for the preceding publication from its own source only.
+/// RecoverySynced alone does not cover the subsequent receipt acknowledgement.
+pub(super) struct PriorPublication(std::sync::Weak<()>);
+
+impl PriorPublication {
+    pub(super) async fn wait(
+        &self,
+        context: &OperationContext,
+    ) -> Result<(), ProjectSessionPortError> {
+        if self.0.strong_count() == 0 {
+            return Ok(());
+        }
+        cell_project::retry_immutable_session_read(
+            context,
+            "wait for prior publication",
+            || async {
+                if self.0.upgrade().is_some() {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "wait for prior publication",
+                        "上一笔文档修改仍待确认，请稍后重试",
+                    ));
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+}
+
 impl DocumentRecovery {
+    pub(super) fn prior_publication(&self, source: &ProjectSessionHandle) -> PriorPublication {
+        PriorPublication(
+            self.pending
+                .iter()
+                .find(|entry| ProjectSessionHandle::ptr_eq(&entry.source, source))
+                .map(|entry| Arc::downgrade(&entry.completion))
+                .unwrap_or_default(),
+        )
+    }
+
     pub(super) fn publishing_for(&self, source: &ProjectSessionHandle) -> bool {
         self.in_flight
             .as_ref()
@@ -62,6 +104,7 @@ impl DocumentRecovery {
             }
         } else {
             self.pending.push_back(PendingRecovery {
+                completion: Arc::new(()),
                 source,
                 through,
                 queued: true,

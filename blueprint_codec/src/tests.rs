@@ -872,3 +872,20 @@ fn math_expression_survives_runtime_package_roundtrip_and_executes() {
     assert_eq!(run(&program), run(&decoded));
     assert_eq!(run(&decoded), ["12.5"]);
 }
+
+#[test]
+fn released_string_switch_requires_its_matching_policy() {
+    let mut wire = serde_json::to_value(NodeKindData::SwitchOnString {
+        has_default: false,
+        case_sensitive: false,
+        cases: vec![],
+    })
+    .unwrap();
+    serde_json::from_value::<NodeKindData>(wire.clone()).unwrap();
+    wire["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("case_sensitive")
+        .unwrap();
+    assert!(serde_json::from_value::<NodeKindData>(wire).is_err());
+}

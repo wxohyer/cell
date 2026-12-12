@@ -4,11 +4,88 @@
 use cell_storage::{
     DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
 };
+use eui::{SrgbColor, Theme, ThemeDefinition, ThemeDensity, ThemeMode, ThemePaletteDefinition};
 use serde::{Deserialize, Serialize};
+
+/// 编辑器界面外观主题选项。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Appearance {
+    /// 当前默认深灰蓝工作台外观。
+    #[default]
+    Default,
+    /// 明亮中性浅色工作台外观。
+    Light,
+    /// 更深沉的炭黑高对比度深色外观。
+    Dark,
+}
+
+impl Appearance {
+    pub(crate) const ALL: [Self; 3] = [Self::Default, Self::Light, Self::Dark];
+
+    #[cfg(test)]
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "default" => Some(Self::Default),
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Default => "默认",
+            Self::Light => "浅色",
+            Self::Dark => "深色",
+        }
+    }
+
+    pub(crate) fn theme_definition(self) -> ThemeDefinition {
+        match self {
+            Self::Default => ThemeDefinition::dark(),
+            Self::Light => ThemeDefinition::light(),
+            Self::Dark => ThemeDefinition {
+                mode: ThemeMode::Dark,
+                density: ThemeDensity::Compact,
+                palette: ThemePaletteDefinition {
+                    canvas: SrgbColor::rgb(0x09, 0x0a, 0x0d),
+                    surface: SrgbColor::rgb(0x12, 0x13, 0x18),
+                    elevated: SrgbColor::rgb(0x1b, 0x1d, 0x24),
+                    field: SrgbColor::rgb(0x0d, 0x0e, 0x12),
+                    border: SrgbColor::rgb(0x2b, 0x2e, 0x38),
+                    text: SrgbColor::rgb(0xf0, 0xf2, 0xf6),
+                    muted: SrgbColor::rgb(0x92, 0x98, 0xa6),
+                    accent: SrgbColor::rgb(0x4d, 0x9c, 0xff),
+                    on_accent: SrgbColor::rgb(0x09, 0x0a, 0x0d),
+                    success: SrgbColor::rgb(0x4d, 0xd4, 0x86),
+                    warning: SrgbColor::rgb(0xf0, 0xb4, 0x43),
+                    danger: SrgbColor::rgb(0xf0, 0x5a, 0x65),
+                },
+                ..ThemeDefinition::dark()
+            },
+        }
+    }
+
+    pub(crate) fn theme(self) -> Theme {
+        self.theme_definition()
+            .resolve()
+            .expect("built-in Cell Editor appearance theme must remain valid")
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub(crate) struct GlobalPreferences {
+    pub appearance: Appearance,
     pub native_accessibility: bool,
     pub show_status_fps: bool,
     pub ui_realtime_rendering: bool,
@@ -22,6 +99,7 @@ pub(crate) struct GlobalPreferences {
 impl Default for GlobalPreferences {
     fn default() -> Self {
         Self {
+            appearance: Appearance::Default,
             native_accessibility: true,
             show_status_fps: false,
             ui_realtime_rendering: false,
@@ -205,5 +283,33 @@ mod tests {
                 assert_eq!(saved.mcp_allow_write, mcp_allow_write);
             }
         }
+    }
+
+    #[test]
+    fn appearance_preferences_round_trip_and_resolve_distinct_valid_themes() {
+        let store = cell_storage::MemoryStorage::default();
+        for appearance in Appearance::ALL {
+            let preferences = GlobalPreferences {
+                appearance,
+                ..Default::default()
+            };
+            preferences.write(&store).unwrap();
+            let saved = GlobalPreferences::read(&store).unwrap();
+            assert_eq!(saved.appearance, appearance);
+            assert_eq!(Appearance::from_key(appearance.key()), Some(appearance));
+        }
+
+        let default_theme = Appearance::Default.theme();
+        let light_theme = Appearance::Light.theme();
+        let dark_theme = Appearance::Dark.theme();
+        default_theme.validate().unwrap();
+        light_theme.validate().unwrap();
+        dark_theme.validate().unwrap();
+        assert_eq!(default_theme.mode, ThemeMode::Dark);
+        assert_eq!(light_theme.mode, ThemeMode::Light);
+        assert_eq!(dark_theme.mode, ThemeMode::Dark);
+        assert_ne!(default_theme.palette.canvas, light_theme.palette.canvas);
+        assert_ne!(default_theme.palette.canvas, dark_theme.palette.canvas);
+        assert_ne!(light_theme.palette.canvas, dark_theme.palette.canvas);
     }
 }

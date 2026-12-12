@@ -32,6 +32,13 @@ impl ApprovedImplementation {
             .iter()
             .find(|s| s.id == entry.reference.identity.function_id)
             .ok_or("发行函数合同缺失")?;
+        // Catalog validation checks structure and declared digest shape. Bind
+        // the local lease to the actual ABI, including parameter defaults.
+        let digest = cell_blueprint_function::contract_digest(&entry.library, &spec.id)
+            .map_err(|error| error.to_string())?;
+        if digest != entry.reference.identity.contract_digest {
+            return Err("发行执行许可的实际合同与声明摘要不一致".into());
+        }
         Ok(Self {
             source: entry
                 .package_source
@@ -140,14 +147,13 @@ impl FunctionInstallationLease {
 mod tests {
     use super::*;
     use crate::functions::FunctionExecutionGrant;
-    use cell_blueprint_function::{CallableIdentity, ImplementationRef};
+    use cell_blueprint_function::ImplementationRef;
     fn entry() -> LibraryCatalogEntry {
         let package = cell_blueprint_function_wasm::package::read_zip(include_bytes!(
             "../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
         ))
         .unwrap();
-        let module = package.modules().values().next().unwrap();
-        let function = &module.section().entries[0];
+
         LibraryCatalogEntry {
             library: Arc::new(package.library().clone()),
             package_source: Some(LibraryPackageSource {
@@ -155,21 +161,7 @@ mod tests {
                 asset: cell_id::CellId::from_bytes([2; 16]).unwrap(),
                 revision: cell_id::CellId::from_bytes([3; 16]).unwrap(),
             }),
-            reference: ExactCallableRef {
-                identity: CallableIdentity {
-                    library: package.library().identity(),
-                    function_id: function.function_id.clone(),
-                    contract_version: function.contract_version.clone(),
-                    contract_digest: function.contract_digest.clone(),
-                },
-                implementation: ImplementationRef::Wasm {
-                    package_digest: package.digest().into(),
-                    module_digest: module.digest().into(),
-                    entry_key: function.entry_key,
-                    abi_version: module.section().abi_version,
-                    profile: module.section().profile.clone(),
-                },
-            },
+            reference: package.callable_ref("lerp").unwrap(),
         }
     }
     #[test]
@@ -206,6 +198,40 @@ mod tests {
         first.revoke();
         assert!(!grant.is_active());
         assert!(FunctionExecutionGrant::approved_for_installation(&first, &entry).is_err());
+    }
+
+    #[test]
+    fn changed_entry_or_contract_cannot_borrow_a_valid_grant() {
+        let entry = entry();
+        let lease = FunctionInstallationLease::new([1; 32], std::slice::from_ref(&entry)).unwrap();
+        let grant = FunctionExecutionGrant::approved_for_installation(&lease, &entry).unwrap();
+        assert!(grant.validate_node_host().is_err());
+
+        let mut redirected = entry.clone();
+        let ImplementationRef::Wasm { entry_key, .. } = &mut redirected.reference.implementation
+        else {
+            unreachable!()
+        };
+        *entry_key ^= 1;
+        let mut altered = entry.clone();
+        Arc::make_mut(&mut altered.library)
+            .functions
+            .iter_mut()
+            .find(|spec| spec.id == "lerp")
+            .unwrap()
+            .inputs[0]
+            .key = "different".into();
+
+        for candidate in [redirected, altered] {
+            candidate.validate().unwrap();
+            assert!(
+                grant
+                    .validate_installation(Some(&lease), &candidate)
+                    .is_err()
+            );
+            assert!(FunctionExecutionGrant::approved_for_installation(&lease, &candidate).is_err());
+        }
+        assert!(grant.validate_installation(Some(&lease), &entry).is_ok());
     }
 
     #[test]

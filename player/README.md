@@ -172,3 +172,16 @@ cargo check --locked -p cell_player --features hosts --target wasm32-unknown-unk
 
 共享测试覆盖真实 Blueprint 启动、暂停/恢复、停止、版本冲突和候选失败回滚。运行器与编辑器
 还需分别验证真实 Native/浏览器、输入呈现及音频；见[整合记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。
+
+## Wasm 快照对象
+
+从项目导入的对象经 [FunctionTaskHost](src/application_runtime_host/function_tasks/object.rs) 执行。
+运行实例代次、项目来源和修订、包摘要、模块摘要与对象槽共同定位接收者。同槽按调度顺序串行，
+跨槽可并行。Runtime 持有快照，在同一个任务票据进入完成队列时接纳新状态。队列满时保留回执，
+不重复执行客体。释放 Owner 或关闭本次运行时取消未完成的任务并回收快照。
+Web Worker 与 Native 独立助手均使用原始冻结模块。安装许可不可转成通用本地执行许可。
+
+[对象绑定](src/functions/unified_v2/object.rs) 使用精确模块摘要和本地执行许可，将显式声明的方法
+映射到蓝图事件。对象入口与独立节点分开注册，避免把隐藏状态作为普通参数暴露。
+实例状态和输入队列由 Runtime 持有，Player 负责调用与投递。原生调用要求
+`native-wasm-runtime`。见 [Rust 与 C 的同契约示例及验收](../examples/blueprint/object/README.md)。

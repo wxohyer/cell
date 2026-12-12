@@ -5,43 +5,24 @@ use blueprint_compiler::PortId;
 use cell_blueprint_function::{CallableIdentity, ExactCallableRef};
 use cell_blueprint_function_wasm::{ModuleEntry, ModuleSection, ValidatedModule};
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
-use cell_runtime::{HostDispatcher, OwnerKind, RunLimits};
+use cell_runtime::{OwnerKind, RunLimits};
 use std::time::{Duration, Instant};
 // Reuse the sealed ABI vectors used by both M2 platform backends. Test-only.
 #[allow(dead_code)]
 #[path = "../../../../blueprint_function_wasm/tests/support/native_faults.rs"]
 mod faults;
 
-struct Host {
-    tasks: FunctionTaskHost,
-    calls: usize,
+use super::test_host::Host;
+
+// These fixtures share the process-wide scalar ledger. One exercises its full
+// capacity and must not race another fixture between observing zero and submit.
+// Keep production reservation limits and concurrent calls within a run intact.
+pub(super) fn scalar_fixture_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
-impl HostDispatcher for Host {
-    fn authorize_library_call(
-        &self,
-        _: &InvocationScope,
-        binding: &CompiledLibraryCall,
-    ) -> Result<(), LibraryCallError> {
-        self.tasks.authorize(binding)
-    }
-    fn begin_library_task(
-        &mut self,
-        scope: &InvocationScope,
-        call: &EffectCallId,
-        binding: &CompiledLibraryCall,
-        args: NamedValues,
-    ) -> Result<HostTaskHandle, LibraryCallError> {
-        self.calls += 1;
-        self.tasks.begin(scope, call, binding, args)
-    }
-    fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
-        self.tasks
-            .cancel(scope, ticket, CancelDisposition::CancelWork);
-    }
-    fn retire_owner(&mut self, owner: OwnerHandle) {
-        self.tasks.retire_owner(owner);
-    }
-}
+
 fn fixture(
     fault: faults::Fault,
     limits: RunLimits,
@@ -243,6 +224,7 @@ fn until(mut predicate: impl FnMut() -> bool) {
 }
 #[test]
 fn paused_real_wasm_receipt_queues_once_without_advancing_vm_or_active_clock() {
+    let _ledger = scalar_fixture_guard();
     let (mut session, mut host, _, _, output) = fixture(faults::Fault::None, Default::default());
     let ticket = *host.tasks.pending.keys().next().unwrap();
     session.pause().unwrap();
@@ -295,6 +277,7 @@ fn paused_real_wasm_receipt_queues_once_without_advancing_vm_or_active_clock() {
 }
 #[test]
 fn rejected_tuple_and_business_failure_publish_no_partial_values() {
+    let _ledger = scalar_fixture_guard();
     for (fault, kind) in [
         (faults::Fault::PartialTuple, LibraryCallErrorKind::Output),
         (faults::Fault::Business, LibraryCallErrorKind::Business),
@@ -323,6 +306,7 @@ fn rejected_tuple_and_business_failure_publish_no_partial_values() {
 }
 #[test]
 fn full_runtime_queue_retains_exact_result_without_resubmitting_guest() {
+    let _ledger = scalar_fixture_guard();
     let (mut session, mut host, instance, key, output) = fixture(
         faults::Fault::None,
         RunLimits {
@@ -358,6 +342,7 @@ fn full_runtime_queue_retains_exact_result_without_resubmitting_guest() {
 }
 #[test]
 fn slot_reservation_cancel_scope_and_owner_retirement_are_bounded() {
+    let _ledger = scalar_fixture_guard();
     // Cancelled work in other Runs can still own physical credits until reap.
     // Observe the existing ledger; never reset it or retry a failed invocation.
     #[cfg(unix)]
@@ -438,6 +423,7 @@ fn slot_reservation_cancel_scope_and_owner_retirement_are_bounded() {
 }
 #[test]
 fn revoked_grant_becomes_permission_failure_and_tiny_queue_never_retries_forever() {
+    let _ledger = scalar_fixture_guard();
     let (mut session, mut host, _, _, _) = fixture(faults::Fault::None, Default::default());
     host.tasks.pending.values().next().unwrap().grant.revoke();
     host.tasks.drain(&mut session).unwrap();
@@ -469,6 +455,7 @@ fn revoked_grant_becomes_permission_failure_and_tiny_queue_never_retries_forever
 
 #[test]
 fn grant_revocation_replaces_a_successful_backpressured_receipt_without_reexecuting_guest() {
+    let _ledger = scalar_fixture_guard();
     let (mut session, mut host, instance, key, _) = fixture(
         faults::Fault::None,
         RunLimits {
@@ -548,6 +535,7 @@ fn grant_revocation_replaces_a_successful_backpressured_receipt_without_reexecut
 
 #[test]
 fn real_native_result_cannot_revive_a_stopped_run_or_retired_owner_or_enter_a_new_run() {
+    let _ledger = scalar_fixture_guard();
     for stop_run in [false, true] {
         let (mut session, mut host, instance, _, _) =
             fixture(faults::Fault::None, Default::default());
@@ -613,6 +601,7 @@ fn real_native_result_cannot_revive_a_stopped_run_or_retired_owner_or_enter_a_ne
 
 #[test]
 fn revoking_grant_after_paused_fifo_admission_preserves_the_already_accepted_result() {
+    let _ledger = scalar_fixture_guard();
     let (mut session, mut host, instance, key, output) =
         fixture(faults::Fault::None, Default::default());
     let grant = host.tasks.pending.values().next().unwrap().grant.clone();
@@ -657,6 +646,7 @@ fn revoking_grant_after_paused_fifo_admission_preserves_the_already_accepted_res
 
 #[test]
 fn stop_and_owner_retirement_clear_already_accepted_paused_fifo_receipts() {
+    let _ledger = scalar_fixture_guard();
     for stop_run in [false, true] {
         let (mut session, mut host, instance, _, _) =
             fixture(faults::Fault::None, Default::default());
@@ -699,6 +689,7 @@ fn stop_and_owner_retirement_clear_already_accepted_paused_fifo_receipts() {
 
 #[test]
 fn m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults() {
+    let _ledger = scalar_fixture_guard();
     // Keep the real Business vector declaration/ABI and mutate only its emitted
     // response bytes, with identical length so WASM data offsets remain exact.
     let original = faults::build(faults::Fault::Business);
@@ -766,6 +757,7 @@ fn m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults(
 #[cfg(unix)]
 #[test]
 fn real_process_idle_completion_wakes_host_once_and_paused_receipt_never_steps_vm() {
+    let _ledger = scalar_fixture_guard();
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (mut session, mut host, _, _, _) = fixture(faults::Fault::None, Default::default());
     session.pause().unwrap();

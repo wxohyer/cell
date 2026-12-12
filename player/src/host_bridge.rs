@@ -166,23 +166,6 @@ macro_rules! delegate_host_dispatcher {
                         _policy,
                     )
                 }
-                fn library_animator_task_operation(
-                    &mut self,
-                    _scope: &InvocationScope,
-                    _call: &EffectCallId,
-                    _binding: &CompiledLibraryCall,
-                    _operation: cell_runtime::LibraryAnimatorTaskOperation,
-                    _context: &cell_runtime::LibraryObjectContext<'_>,
-                ) -> std::result::Result<f64, LibraryCallError> {
-                    cell_runtime::HostDispatcher::library_animator_task_operation(
-                        &mut self.$field,
-                        _scope,
-                        _call,
-                        _binding,
-                        _operation,
-                        _context,
-                    )
-                }
                 fn library_public_number_function(
                     &mut self,
                     _scope: &InvocationScope,

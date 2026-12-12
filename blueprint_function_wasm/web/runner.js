@@ -1,7 +1,5 @@
-import {ANIMATOR_TASK_PROFILE,animatorFailure} from "./animator-task.js";
-import {PUBLIC_NUMBER_TASK_PROFILE, numberFailure} from "./number-task.js";
 import {HOST_TASK_PROFILE, HOST_TASK_LIMITS} from "./host-task.js";
-// Browser host for cell.scalar.v1. Importing this module does not start a guest.
+// Browser host for validated Task modules. Importing this module does not start a guest.
 export const SCALAR_PROBE_LIMITS = Object.freeze({
   active: 2, queued: 16, preparing: 1, prepareQueued: 4,
   wallMs: 2000, prepareMs: 10000,
@@ -229,6 +227,9 @@ export class WasmTaskExecutor {
       wrapper = new this.#validator.WebValidatedModule(bytes, approvedDigest);
       descriptor = freezeTree(JSON.parse(wrapper.descriptor_json()));
       if (descriptor.module_digest !== approvedDigest) throw new WasmTaskError("identity_mismatch", "validator digest mismatch");
+      if (!["cell.scalar.v1", "cell.typed.v1", "cell.buffer.v1", HOST_TASK_PROFILE].includes(descriptor.section?.profile)) {
+        throw new WasmTaskError("validation", "unsupported Worker Task profile");
+      }
     } catch (error) {
       wrapper?.free();
       return Promise.reject(bridgeError("validation", error));
@@ -243,12 +244,16 @@ export class WasmTaskExecutor {
       bytesLength: bytes.length, validationMs: clock() - validationStarted }, signal);
   }
 
-  invoke(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,false);}
-  invokeTyped(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,true);}
-  invokeHost(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,false,true);}
-  invokePublicNumber(handle,functionId,request,options={}){return this.#invokeData(handle,functionId,request,options,false,false,true);}
-  invokeAnimator(handle,functionId,request,options={}){return this.#invokeData(handle,functionId,request,options,false,false,false,true);}
-  #invokeData(handle, functionId, request, { signal, onStarted, hostContext } = {}, typed, host = false, number = false, animator = false) {
+  invoke(handle, functionId, request, options = {}) {
+    return this.#invokeData(handle, functionId, request, options, "cell.scalar.v1");
+  }
+  invokeTyped(handle, functionId, request, options = {}) {
+    return this.#invokeData(handle, functionId, request, options, "cell.typed.v1");
+  }
+  invokeHost(handle, functionId, request, options = {}) {
+    return this.#invokeData(handle, functionId, request, options, HOST_TASK_PROFILE);
+  }
+  #invokeData(handle, functionId, request, { signal, onStarted, hostContext } = {}, profile) {
     if (this.#closed) return Promise.reject(new WasmTaskError("unavailable", "executor is closed"));
     if (signal?.aborted) return Promise.reject(new WasmTaskError("cancelled", "task cancelled"));
     if (this.#active.size >= this.#limits.active && this.#taskQueue.length >= this.#limits.queued) {
@@ -259,38 +264,27 @@ export class WasmTaskExecutor {
     if (!entry || entry.token !== token.token) {
       return Promise.reject(new WasmTaskError("unavailable", "module handle belongs to another executor or was evicted"));
     }
-    let bytes, entryKey, hostSession, hostContextBytes, onProgress, numberSession, onNumberRequest, numberOp, animatorSession, onAnimatorRequest, animatorOp;
+    const typed = profile === "cell.typed.v1";
+    let bytes, entryKey, hostSession, hostContextBytes, onProgress;
     const validationStarted = clock();
     try {
-      if (entry.descriptor.section.profile !== (animator?ANIMATOR_TASK_PROFILE:number?PUBLIC_NUMBER_TASK_PROFILE:host ? HOST_TASK_PROFILE : typed ? "cell.typed.v1" : "cell.scalar.v1")) throw new WasmTaskError("input", "invocation profile differs from frozen module");
+      if (entry.descriptor.section.profile !== profile) throw new WasmTaskError("input", "invocation profile differs from frozen module");
       bytes = requestBytes(request, typed ? TYPED_TASK_LIMITS.messageBytes : this.#limits.messageBytes);
-      entryKey = animator?entry.wrapper.validate_animator_request(functionId,bytes):number?entry.wrapper.validate_number_request(functionId,bytes):host ? entry.wrapper.validate_host_request(functionId,bytes) : typed ? entry.wrapper.validate_typed_request(functionId, bytes) : entry.wrapper.validate_request(functionId, bytes);
-      if(number){
-        if(typeof hostContext?.onNumberRequest!=="function")throw new WasmTaskError("unavailable","trusted Number context required");
-        hostContextBytes=ownedBytes(hostContext.token,32,"Number context");if(hostContextBytes.length!==32)throw new WasmTaskError("input","Number context must be 32 bytes");
-        numberSession=entry.wrapper.number_session(functionId,hostContextBytes);onNumberRequest=hostContext.onNumberRequest;
-        const spec=entry.descriptor.section.library.functions.find(spec=>spec.id===functionId);
-        numberOp=spec.capabilities[0]==="ui.public_property.read"?2:3;
-      }
-      if(animator){
-        if(typeof hostContext?.onAnimatorRequest!=="function")throw new WasmTaskError("unavailable","trusted Animator context required");
-        hostContextBytes=ownedBytes(hostContext.token,32,"Animator context");if(hostContextBytes.length!==32)throw new WasmTaskError("input","Animator context must be 32 bytes");
-        animatorSession=entry.wrapper.animator_session(functionId,hostContextBytes);onAnimatorRequest=hostContext.onAnimatorRequest;
-        const spec=entry.descriptor.section.library.functions.find(spec=>spec.id===functionId);
-        animatorOp=spec.capabilities[0]==="animator.get_phase"?4:5;
-      }
-      if (host) {
+      if (profile === HOST_TASK_PROFILE) {
+        entryKey = entry.wrapper.validate_host_request(functionId, bytes);
         if (typeof hostContext?.onProgress !== "function") throw new WasmTaskError("unavailable", "trusted progress context required");
         hostContextBytes = ownedBytes(hostContext.token, HOST_TASK_LIMITS.tokenBytes, "Host context");
         if (hostContextBytes.length !== HOST_TASK_LIMITS.tokenBytes) throw new WasmTaskError("input", "Host context must be 32 bytes");
         hostSession = entry.wrapper.host_session(functionId, hostContextBytes);
         onProgress = hostContext.onProgress;
+      } else {
+        entryKey = typed ? entry.wrapper.validate_typed_request(functionId, bytes) : entry.wrapper.validate_request(functionId, bytes);
       }
     } catch (error) { return Promise.reject(bridgeError("input", error)); }
     entry.users += 1; // queued calls also pin their exact contract/module
     this.#touch(entry);
     return this.#admit("invoke", { entry, functionId, entryKey, bytes, onStarted, typed,
-      hostSession, hostContextBytes, onProgress, numberSession, onNumberRequest, numberOp, animatorSession, onAnimatorRequest, animatorOp,
+      hostSession, hostContextBytes, onProgress,
       requestValidationMs: clock() - validationStarted }, signal);
   }
 
@@ -384,7 +378,7 @@ export class WasmTaskExecutor {
       job.abort = () => this.#finish(job, null, new WasmTaskError("cancelled", `${type} cancelled`));
       signal?.addEventListener("abort", job.abort, { once: true });
       (type === "prepare" ? this.#prepareQueue : this.#taskQueue).push(job);
-      if (type === "prepare" || job.hostSession || job.numberSession || job.animatorSession) {
+      if (type === "prepare" || job.hostSession) {
         // Admission, queue wait, compile and acceptance share one preparation
         // deadline. Expired queued work releases its sealed Rust wrapper too.
         this.#arm(job, job.queuedAt + this.#limits.prepareMs, "module preparation deadline exceeded");
@@ -403,7 +397,7 @@ export class WasmTaskExecutor {
 
   #start(job) {
     if (job.done) return;
-    if ((job.type === "prepare" || job.hostSession || job.numberSession || job.animatorSession) && clock() >= job.deadline) {
+    if ((job.type === "prepare" || job.hostSession) && clock() >= job.deadline) {
       this.#finish(job, null, new WasmTaskError("timeout", "queued module preparation expired"));
       return;
     }
@@ -411,7 +405,7 @@ export class WasmTaskExecutor {
     job.dispatchedAt = clock();
     // Preparation/instantiation is separate from the guest's execution budget.
     if (job.type === "invoke") {
-      this.#arm(job, (job.hostSession||job.numberSession||job.animatorSession) ? job.queuedAt + this.#limits.prepareMs : job.dispatchedAt + this.#limits.prepareMs, "worker instantiation deadline exceeded");
+      this.#arm(job, job.hostSession ? job.queuedAt + this.#limits.prepareMs : job.dispatchedAt + this.#limits.prepareMs, "worker instantiation deadline exceeded");
     }
     try {
       job.worker = new Worker(this.#workerUrl, { type: "module", name: `cell-scalar-${job.type}-${job.id}` });
@@ -426,11 +420,9 @@ export class WasmTaskExecutor {
       } else {
         job.worker.postMessage({ type: "invoke", id: job.id, module: job.entry.module,
           entry_key: job.entryKey, request: job.bytes.buffer,
-          ...(job.typed ? {profile: "cell.typed.v1"} : {}),
-          ...(job.hostSession ? {profile:HOST_TASK_PROFILE,host_context:job.hostContextBytes.buffer} : {}),
-          ...(job.numberSession ? {profile:PUBLIC_NUMBER_TASK_PROFILE,host_context:job.hostContextBytes.buffer,number_op:job.numberOp}:{}),
-          ...(job.animatorSession?{profile:ANIMATOR_TASK_PROFILE,host_context:job.hostContextBytes.buffer,animator_op:job.animatorOp}:{}),
-          ...(job.buffers ? {profile: "cell.buffer.v1", inputs: job.buffers, output_capacity: job.outputCapacity} : {}) },
+          profile: job.entry.descriptor.section.profile,
+          ...(job.hostSession ? {host_context: job.hostContextBytes.buffer} : {}),
+          ...(job.buffers ? {inputs: job.buffers, output_capacity: job.outputCapacity} : {}) },
           [job.bytes.buffer, ...(job.hostContextBytes ? [job.hostContextBytes.buffer] : []), ...(job.buffers ?? []).map(b => b.bytes)]);
         job.hostContextBytes = null;
         job.buffers = null;
@@ -487,7 +479,7 @@ export class WasmTaskExecutor {
         // and instantiation used the separate preparation window; delivery of
         // go, guest execution and result acceptance now share this fixed one.
         job.executionIssuedAt = receivedAt;
-        this.#arm(job, (job.hostSession||job.numberSession||job.animatorSession) ? Math.min(job.queuedAt+this.#limits.prepareMs+this.#limits.wallMs, receivedAt+this.#limits.wallMs) : receivedAt + this.#limits.wallMs, "guest wall-clock deadline exceeded");
+        this.#arm(job, job.hostSession ? Math.min(job.queuedAt+this.#limits.prepareMs+this.#limits.wallMs, receivedAt+this.#limits.wallMs) : receivedAt + this.#limits.wallMs, "guest wall-clock deadline exceeded");
         job.worker.postMessage({ type: "go", id: job.id });
       } else if (data.type === "started") {
         const receivedAt = clock();
@@ -501,28 +493,6 @@ export class WasmTaskExecutor {
         job.onStarted?.(Object.freeze({ id: job.id, started: job.started,
           clock_domain: "worker.performance.now", host_go_ms: job.executionIssuedAt,
           module_digest: job.entry.digest }));
-      } else if(data.type==="number_request"){
-        if(!job.numberSession||job.executionIssuedAt===null||job.started===null||job.hostAwaiting||!exactKeys(data,["type","id","request"]))throw new WasmTaskError("protocol","unordered/foreign Number request");
-        const bytes=actualByteView(data.request);if(bytes.byteLength!==56)throw new WasmTaskError("protocol","Number request length differs");
-        const request=freezeTree(JSON.parse(job.numberSession.accept_request(bytes)));job.hostAwaiting=true;
-        Promise.resolve().then(()=>job.done?undefined:job.onNumberRequest(request)).then(answer=>{
-          if(job.done)return;if(clock()>=job.deadline)throw new WasmTaskError("timeout","late Number reply rejected");
-          if(!exactKeys(answer,["status","value"])||!Number.isInteger(answer.status)||answer.status<0||answer.status>6||!Number.isFinite(answer.value))throw new WasmTaskError("protocol","typed Number parent reply required");
-          const reply=job.numberSession.reply(answer.status,answer.value);
-          const kind=numberFailure(answer.status);if(kind)job.parentNumberFailure=new WasmTaskError(kind,"parent public Number Host refusal");
-          job.hostAwaiting=false;job.worker.postMessage({type:"host_reply",id:job.id,reply:reply.buffer},[reply.buffer]);
-        }).catch(error=>{if(!job.done)this.#finish(job,null,bridgeError("protocol",error));});
-      } else if(data.type==="animator_request"){
-        if(!job.animatorSession||job.executionIssuedAt===null||job.started===null||job.hostAwaiting||!exactKeys(data,["type","id","request"]))throw new WasmTaskError("protocol","unordered/foreign Animator request");
-        const bytes=actualByteView(data.request);if(bytes.byteLength!==56)throw new WasmTaskError("protocol","Animator request length differs");
-        const request=freezeTree(JSON.parse(job.animatorSession.accept_request(bytes)));job.hostAwaiting=true;
-        Promise.resolve().then(()=>job.done?undefined:job.onAnimatorRequest(request)).then(answer=>{
-          if(job.done)return;if(clock()>=job.deadline)throw new WasmTaskError("timeout","late Animator reply rejected");
-          if(!exactKeys(answer,["status","value"])||!Number.isInteger(answer.status)||answer.status<0||answer.status>6||!Number.isFinite(answer.value))throw new WasmTaskError("protocol","typed Animator parent reply required");
-          const reply=job.animatorSession.reply(answer.status,answer.value);
-          const kind=animatorFailure(answer.status);if(kind)job.parentAnimatorFailure=new WasmTaskError(kind,"parent public Animator Host refusal");
-          job.hostAwaiting=false;job.worker.postMessage({type:"host_reply",id:job.id,reply:reply.buffer},[reply.buffer]);
-        }).catch(error=>{if(!job.done)this.#finish(job,null,bridgeError("protocol",error));});
       } else if (data.type === "host_request") {
         if (!job.hostSession || job.executionIssuedAt === null || job.started === null || job.hostAwaiting ||
             !exactKeys(data,["type","id","request"])) throw new WasmTaskError("protocol","unordered or foreign Host request");
@@ -610,14 +580,16 @@ export class WasmTaskExecutor {
         }
         buffers = data.buffers;
       }
-      if (bufferProfile || typed || job.hostSession || job.numberSession || job.animatorSession) {
+      if (bufferProfile || typed || job.hostSession) {
         // The synchronous guest returned and its Worker is terminated before
         // acceptance/Promise completion. No input table or guest memory survives.
         job.worker.onmessage = null; job.worker.onerror = null; job.worker.onmessageerror = null;
         job.worker.terminate(); job.worker = null;
       }
       const validated = bufferProfile ? job.entry.wrapper.validate_buffer_response(job.functionId, data.status, bytes, buffers) :
-        (job.animatorSession?job.entry.wrapper.validate_animator_response(job.functionId,data.status,bytes):job.numberSession?job.entry.wrapper.validate_number_response(job.functionId,data.status,bytes):job.hostSession ? job.entry.wrapper.validate_host_response(job.functionId,data.status,bytes) : typed ? job.entry.wrapper.validate_typed_response(job.functionId, data.status, bytes) : job.entry.wrapper.validate_response(job.functionId, data.status, bytes));
+        job.hostSession ? job.entry.wrapper.validate_host_response(job.functionId, data.status, bytes) :
+        typed ? job.entry.wrapper.validate_typed_response(job.functionId, data.status, bytes) :
+        job.entry.wrapper.validate_response(job.functionId, data.status, bytes);
       const wire = freezeTree(JSON.parse(validated));
       if (clock() >= job.deadline) throw new WasmTaskError("timeout", "validated response arrived too late");
       const outputCapacity = (buffers ?? []).reduce((n,b) => n+b.bytes.byteLength,0);
@@ -652,8 +624,6 @@ export class WasmTaskExecutor {
 
   #finish(job, result, failure = null) {
     if (job.done) return;
-    if(job.parentAnimatorFailure&&failure?.kind!=="cancelled"){failure=job.parentAnimatorFailure;result=null;}
-    if(job.parentNumberFailure&&failure?.kind!=="cancelled"){failure=job.parentNumberFailure;result=null;}
     job.done = true; // seal before terminate, abort removal, Promise callbacks or queue drain
     clearTimeout(job.timer);
     job.signal?.removeEventListener("abort", job.abort);
@@ -672,8 +642,6 @@ export class WasmTaskExecutor {
     if (job.entry) job.entry.users -= 1;
     job.wrapper?.free();
     job.wrapper = null;
-    job.animatorSession?.free();job.animatorSession=null;job.onAnimatorRequest=null;
-    job.numberSession?.free();job.numberSession=null;job.onNumberRequest=null;
     job.hostSession?.free(); job.hostSession = null; job.hostContextBytes = null; job.onProgress = null;
     if (job.buffers && job.bytes?.buffer?.byteLength) job.bytes.buffer.transfer(0);
     job.bytes = null;

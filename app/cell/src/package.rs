@@ -470,6 +470,7 @@ fn decode_program_chunk<S: RangeSource>(
 impl<S: RangeSource> LoadedPackage<S> {
     fn validate_cross_references(&self, context: &OperationContext) -> Result<(), String> {
         let mut actual_hosts = BTreeSet::new();
+        let mut checked_programs = BTreeSet::new();
         for resource in self.resources.values() {
             context.check(0).map_err(|e| e.to_string())?;
             if let LoadedDomain::Ui(data) = &resource.domain {
@@ -544,6 +545,11 @@ impl<S: RangeSource> LoadedPackage<S> {
                 }
             }
             if let Some(behavior) = &resource.behavior {
+                // Shared programs have the same frozen package references. Check
+                // them once during inspection too, before any execution policy.
+                if checked_programs.insert(Arc::as_ptr(&behavior.program)) {
+                    self.validate_external_calls(&behavior.program)?;
+                }
                 self.require_definition_source(behavior.plan.definition_source)?;
                 let code = source_key(behavior.plan.definition_source.resource)?;
                 if code != resource.record.key {
@@ -608,6 +614,41 @@ impl<S: RangeSource> LoadedPackage<S> {
                 .collect()
         {
             return Err("Manifest Host 合同集合与实际程序不同".into());
+        }
+        Ok(())
+    }
+    fn validate_external_calls(&self, program: &CompiledProgram) -> Result<(), String> {
+        for call in &program.required_library_calls {
+            let reference = call.reference();
+            if !matches!(
+                reference.implementation,
+                cell_blueprint_function::ImplementationRef::Wasm { .. }
+            ) {
+                continue;
+            }
+            let source = call.package_source().ok_or("外部调用缺少精确函数包来源")?;
+            let key = ResourceKey {
+                source_project: db::ProjectId::from_raw(source.project),
+                asset: db::AssetId::from_raw(source.asset),
+                revision: db::AssetRevisionId::from_raw(source.revision),
+            };
+            let Some(LoadedDomain::FunctionPackage(archive)) =
+                self.resources.get(&key).map(|r| &r.domain)
+            else {
+                return Err("外部调用的精确函数包不在发行闭包中".into());
+            };
+            if archive
+                .callable_ref(&reference.identity.function_id)
+                .as_ref()
+                != Some(reference)
+                || !archive
+                    .library()
+                    .functions
+                    .iter()
+                    .any(|spec| spec == call.spec())
+            {
+                return Err("外部调用与发行归档中的实现或合同不一致".into());
+            }
         }
         Ok(())
     }

@@ -10,6 +10,32 @@ The standalone `instance-baseline.html?plan=fixtures/scalar/plan.json` harness o
 checks exact oracle bytes and preserves actual timing limits; it does not enable a pool. See the
 [baseline contract](../docs/instance-baseline-e1.md) for staging and Native cross-checks.
 
+The v1 runner accepts four Task profiles. The parent checks the validated descriptor before
+compilation and sends its explicit profile on each invocation. The Worker rejects missing and
+unknown profiles before instantiating a guest. The only cooperative Host operation is progress.
+
+## Binary nodes and snapshot objects
+
+On wasm32 with `web-backend`, [WebNodeTask](../src/unified_v2/web_executor.rs) accepts a
+`ValidatedNodeV2Module`, entry index and `FrameValue` inputs. Call `WebNodeTask::start` after
+checking the Run grant, await `task.result()` once, then recheck the grant before accepting the
+`NodeCallOutcome`. Cancellation and Drop terminate the Worker and discard pending replies.
+The [supervisor](node-task.js) uses the same-origin `cell-function-wasm/worker.js` deployed
+by both applications. Each call compiles the validated bytes in a fresh Worker and instance.
+Two calls may be outstanding per supervisor module, including replies awaiting acceptance.
+Admission at capacity fails immediately. Preparation has 10 seconds. The 2-second execution
+deadline starts before the execution permit and includes Rust response validation.
+
+`cell.node.v2` uses ABI 2. Status zero carries either a complete tuple or a declared business
+error. The Worker accepts no imports. The browser requires at most one table with an explicit
+maximum of 4096 entries, up to 32 MiB of linear memory and 16 MiB per binary frame. Rust validates
+the node contract, snapshot fields and event indices with the same SDK checks as Native.
+
+For [real browser tests](../tests/unified_v2_web.rs), serve `worker.js` and `host-task.js` under
+`cell-function-wasm/` and the sealed [Rust and C fixtures](../../examples/blueprint/object/)
+as `rust.sealed.wasm` and `c.sealed.wasm` beside the test page. Run `unified_v2_web` with
+ignored tests enabled. Use the browser's native Worker constructor for module scripts.
+
 ## Invocation contract
 
 Initialize the generated wasm-bindgen module and pass its exports as `validator` to the constructor,
@@ -312,22 +338,7 @@ scalar 的 64 KiB 门不扩大。integer 保留十进制字符串，名义候选
 
 新增 `invokeHost` 显式处理 `cell.host.task.v1` 的真实诊断进度。Worker 在 status2 返回事件
 循环，父 Rust `WebHostSession` 核验并等待原安全点 async ACK 后恢复同一实例；无同步父调用、
-SharedArrayBuffer 或新增 COOP/COEP 前置。旧三 profile 保持原合同。
+SharedArrayBuffer 或新增 COOP/COEP 前置。
 完整 API、原截止/取消与真实 SDK browser probe 在
 [受控进度 Host Task](../docs/controlled-host-task.md)。`host-probe.html` 消费同字节真实
 SDK guest、直接 Rust oracle 和独立故障模块，Node doubles 不代替实际 Chrome 验收。
-
-## Public Number Host Task
-
-`invokePublicNumber` 显式处理 `cell.host.public_number.task.v1`，父
-`WebNumberSession` 冻结原 callable，只准一次 read/write 请求并等待原 App typed FIFO ACK，
-再恢复同一 Worker。新 `number-task.js` 随 `runner.js`/`worker.js` 发布；旧进度 Wire 不变。
-[完整合同与中心配方](../docs/public-number-host-task.md)区分真实 SDK 平台参考 Host 与正式
-Runtime endpoint/FIFO/授权验收，`number-probe.html` 不将前者冒称后者。
-
-## Scene Animator Host Task
-
-显式 `invokeAnimator` 使用父冻结 `WebAnimatorSession`，每 Task 一次 read/seek，请求等
-原 SceneHost 安全点和 typed ACK 后恢复同一 Worker；原 deadline/取消边界不变。
-发布须复制 `animator-task.js`；[Animator 平台与实际验收配方](../docs/animator-host-task.md)
-区分 `animator-probe.html` 平台参考值与真实 SceneHost/Prefab/短借用授权验证。

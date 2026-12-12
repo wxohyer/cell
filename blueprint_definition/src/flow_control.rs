@@ -32,7 +32,6 @@ pub struct FlowOutputLayout {
     pub has_default: bool,
     pub outputs: Vec<FlowOutput>,
     /// 仅 Switch on String 使用；默认 false（忽略大小写），与 UE 5.5 行为一致。
-    #[serde(default)]
     pub case_sensitive: bool,
 }
 

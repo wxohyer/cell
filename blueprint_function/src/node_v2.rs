@@ -10,8 +10,8 @@ use blueprint_definition::function_library::HostContextObjectKind;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-pub const UNIFIED_NODE_V2_PROFILE: &str = "cell.node.v2";
-pub const UNIFIED_NODE_V2_ABI_VERSION: i32 = 2;
+pub use crate::NODE_V2_WASM_PROFILE as UNIFIED_NODE_V2_PROFILE;
+pub const UNIFIED_NODE_V2_ABI_VERSION: i32 = crate::NODE_V2_ABI_VERSION as i32;
 pub const BINARY_FRAME_MAGIC: [u8; 8] = *b"CELLNF\x02\x00";
 
 const TAG_REQUEST: u8 = 0x01;
@@ -65,25 +65,25 @@ pub enum PortValueKind {
     Compound,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PortDescriptor {
-    pub name: String,
-    pub kind: PortValueKind,
+crate::wire::envelope! {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub PortDescriptor {
+        name: String,
+        kind: PortValueKind,
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeContractV2 {
-    pub id: String,
-    pub category: String,
-    pub mode: ExecutionMode,
-    #[serde(default)]
-    pub capabilities: Vec<Capability>,
-    #[serde(default)]
-    pub inputs: Vec<PortDescriptor>,
-    #[serde(default)]
-    pub outputs: Vec<PortDescriptor>,
-    #[serde(default)]
-    pub error_codes: Vec<String>,
+crate::wire::envelope! {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub NodeContractV2 {
+        id: String,
+        category: String,
+        mode: ExecutionMode,
+        capabilities: Vec<Capability>,
+        inputs: Vec<PortDescriptor>,
+        outputs: Vec<PortDescriptor>,
+        error_codes: Vec<String>,
+    }
 }
 
 impl NodeContractV2 {
@@ -109,8 +109,74 @@ impl NodeContractV2 {
                 "error_codes cannot exceed 64 entries",
             ));
         }
+        for ports in [&self.inputs, &self.outputs] {
+            validate_names(ports.iter().map(|port| port.name.as_str()))?;
+        }
+        validate_names(self.error_codes.iter().map(String::as_str))?;
+        validate_capabilities(&self.capabilities)
+    }
+
+    pub fn validate_inputs(&self, values: &[FrameValue]) -> Result<(), FrameError> {
+        if !ports_match(&self.inputs, values) {
+            return Err(FrameError::TypeMismatch(
+                "inputs differ from declared ports",
+            ));
+        }
         Ok(())
     }
+
+    pub fn validate_outcome(&self, result: &NodeCallOutcome) -> Result<(), FrameError> {
+        match result {
+            NodeCallOutcome::Ok(values) if !ports_match(&self.outputs, values) => Err(
+                FrameError::TypeMismatch("outputs differ from declared ports"),
+            ),
+            NodeCallOutcome::BusinessError(error) if !self.error_codes.contains(&error.code) => {
+                Err(FrameError::TypeMismatch("undeclared business error"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+fn validate_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), FrameError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names {
+        if name.trim().is_empty() || !seen.insert(name) {
+            return Err(FrameError::InvalidContract(
+                "empty or duplicate port name or error code",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_capabilities(caps: &[Capability]) -> Result<(), FrameError> {
+    // Stop at the first duplicate. The capability alphabet is closed.
+    for (index, cap) in caps.iter().enumerate() {
+        if caps[..index].contains(cap) {
+            return Err(FrameError::InvalidContract("duplicate capability"));
+        }
+    }
+    Ok(())
+}
+
+fn ports_match(ports: &[PortDescriptor], values: &[FrameValue]) -> bool {
+    ports.len() == values.len()
+        && ports.iter().zip(values).all(|(port, value)| {
+            port.kind
+                == match value {
+                    FrameValue::Bool(_) => PortValueKind::Bool,
+                    FrameValue::Int(_) => PortValueKind::Int,
+                    FrameValue::Float(_) => PortValueKind::Float,
+                    FrameValue::String(_) => PortValueKind::String,
+                    FrameValue::Color(_) => PortValueKind::Color,
+                    FrameValue::Vector(_) => PortValueKind::Vector,
+                    FrameValue::BytesHandle(_) => PortValueKind::Bytes,
+                    FrameValue::Array(_) | FrameValue::Struct(_) | FrameValue::Enum { .. } => {
+                        PortValueKind::Compound
+                    }
+                }
+        })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -890,6 +956,14 @@ macro_rules! export_node_v2_guest {
             )+
         ];
 
+        $crate::export_node_v2_abi!();
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! export_node_v2_abi {
+    () => {
         #[cfg(target_arch = "wasm32")]
         #[unsafe(no_mangle)]
         pub extern "C" fn cell_node_v2_abi_version() -> i32 {

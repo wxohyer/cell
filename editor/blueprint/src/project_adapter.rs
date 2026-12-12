@@ -321,6 +321,26 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         crate::document_pages::open(self.environment.require()?, asset, kind, pages)
     }
 
+    fn prepare_document_resource_page_changes(
+        &self,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
+        crate::document_pages::prepare_library_call(
+            self.environment.require()?,
+            revision,
+            source,
+            pages,
+            request,
+            context,
+            sources,
+        )
+    }
+
     fn prepare_document_page_changes(
         &self,
         asset: AssetId,

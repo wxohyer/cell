@@ -39,6 +39,20 @@ pub const TYPED_WASM_PROFILE: &str = "cell.typed.v1";
 pub const SYNC_NUMBER_WASM_PROFILE: &str = "cell.sync-number.v1";
 /// Direct Number Function with an indexed, declared business-failure channel.
 pub const SYNC_NUMBER_ERRORS_WASM_PROFILE: &str = "cell.sync-number-errors.v1";
+pub const NODE_V2_WASM_PROFILE: &str = "cell.node.v2";
+pub const NODE_V2_ABI_VERSION: u32 = 2;
+pub const OBJECT_SLOT_KEY: &str = "object_slot";
+pub const OBJECT_SLOT_DEFAULT: &str = "default";
+pub const OBJECT_SLOT_MAX_BYTES: u32 = 64;
+
+/// Descriptor shape only. Admission must compare the projection with the actual module.
+pub fn is_callable_abi_profile(abi_version: u32, profile: &str) -> bool {
+    match abi_version {
+        1 => is_v1_callable_profile(profile),
+        NODE_V2_ABI_VERSION => profile == NODE_V2_WASM_PROFILE,
+        _ => false,
+    }
+}
 
 /// Name classification only. Call shape, ABI and execution grants are checked separately.
 pub fn is_v1_task_profile(profile: &str) -> bool {

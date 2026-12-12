@@ -1485,7 +1485,7 @@ impl Widget for TreeView {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: crate::widgets::widget::FocusPolicy::Strong,
             needs_frame: self.motion.is_active(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }

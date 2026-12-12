@@ -1,8 +1,6 @@
 //! Release DTOs to the sole shared Player. No author decoding or compilation.
 use crate::package::{LoadedDomain, LoadedPackage, asset_kind as kind};
-use cell_blueprint_function::{
-    CallableIdentity, ExactCallableRef, ImplementationRef, LibraryCatalogEntry,
-};
+use cell_blueprint_function::{ImplementationRef, LibraryCatalogEntry};
 use cell_player::functions::*;
 use cell_player::prepared::*;
 use cell_release::{RangeSource, ResourceKey};
@@ -411,22 +409,13 @@ impl<S: RangeSource> LoadedPackage<S> {
             let library = Arc::new(package.library().clone());
             for module in package.modules().values() {
                 context.check(0).map_err(|e| e.to_string())?;
+                // Several object methods can share one executable. Keep their
+                // individual grants, but retain the validated module only once.
+                let mut executable = None;
                 for entry in &module.section().entries {
-                    let reference = ExactCallableRef {
-                        identity: CallableIdentity {
-                            library: package.library().identity(),
-                            function_id: entry.function_id.clone(),
-                            contract_version: entry.contract_version.clone(),
-                            contract_digest: entry.contract_digest.clone(),
-                        },
-                        implementation: ImplementationRef::Wasm {
-                            package_digest: package.digest().into(),
-                            module_digest: module.digest().into(),
-                            entry_key: entry.entry_key,
-                            abi_version: module.section().abi_version,
-                            profile: module.section().profile.clone(),
-                        },
-                    };
+                    let reference = package
+                        .callable_ref(&entry.function_id)
+                        .ok_or("已校验的函数包缺少精确实现")?;
                     let catalog = LibraryCatalogEntry {
                         library: library.clone(),
                         reference,
@@ -449,7 +438,9 @@ impl<S: RangeSource> LoadedPackage<S> {
                         }
                         execution_entries.push((
                             package.clone(),
-                            Arc::new(module.clone()),
+                            executable
+                                .get_or_insert_with(|| Arc::new(module.clone()))
+                                .clone(),
                             catalog,
                         ));
                     }
@@ -578,3 +569,7 @@ mod cpu_candidate_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "prepare/plot_lesson_tests.rs"]
 mod plot_lesson_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "prepare/object_release_tests.rs"]
+mod object_release_tests;

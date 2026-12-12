@@ -55,6 +55,14 @@ impl FunctionExecutionGrant {
                 .as_ref()
                 .is_none_or(|(lease, _)| lease.is_active())
     }
+    pub(crate) fn validate_node_host(&self) -> Result<(), String> {
+        if !self.is_active() || self.0.installation.is_some() {
+            return Err(
+                "node execution requires an active local grant, not a package lease".into(),
+            );
+        }
+        Ok(())
+    }
     pub(crate) fn validate_installation(
         &self,
         expected: Option<&FunctionInstallationLease>,

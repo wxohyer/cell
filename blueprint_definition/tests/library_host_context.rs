@@ -469,6 +469,17 @@ fn animator_stays_number_function_only_and_all_guest_profiles_remain_closed() {
         );
         assert!(validate_wasm_callable_in_library(&write, &write.functions[0], profile).is_err());
     }
+    // Both shapes used to bypass the Function-only rule for bound objects.
+    for mut task in [library.clone(), write.clone()] {
+        let function = &mut task.functions[0];
+        function.call_kind = CallableKind::Task;
+        function.effect = CallableEffect::Write;
+        function.query_epoch = QueryEpoch::None;
+        assert_eq!(
+            task.validate(Default::default()).unwrap_err().code,
+            LibraryErrorCode::InvalidSemantics
+        );
+    }
     let mut task = library.clone();
     task.functions[0].call_kind = CallableKind::Task;
     assert!(task.validate(Default::default()).is_err());

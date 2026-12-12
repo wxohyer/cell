@@ -574,8 +574,14 @@ SDK 终态失败退役尚未执行的 setter，即使最终 completion FIFO 满�
 Target 退役给原 SDK Task 结构化失败。原公共节点仅在旧 Host 完成边界转换为文本；内部
 公共回执、Number FIFO 和 LibraryTask 完成保留错误分类，不解析 Display 还原权限或预算。
 
-M6C3d Animator外部Task使用原allocation/ticket签发的私有owned identity capture。完整plan
-在预算预留后复制，原program Arc/BindingId/source/object/作用域冻结；opaque permit无构造器、
-Clone或serde。每次safe point重验原VM悬挂后构造短借用对象context，仅Scene可用；并等待
-同Owner其它同步段释放。seek预留checked caller/global epoch，callback后失败也失效。
-完成、取消、调试退休及 Owner/Run 关闭均沿原 Task 生命周期清理捕获身份和信用。
+Animator 绑定对象只在同步 Query 或 Write 函数调用期间借用。Task 不接受绑定对象上下文。
+
+## 实例内的快照对象
+
+[快照接口](src/snapshot.rs) 将有限状态与订阅放在所属行为实例中。宿主在 Ready 后安装，
+以不可序列化的句柄访问。只接收安装后新排入的声明事件，按实例和事件序号取队首。
+事件组完整通过预算检查后才投递。等待宿主处理的请求计入会话负载，阻止提前完成。
+VM 和事件分发期间不运行插件。宿主在调度间隙处理请求，提交前自行验证模块授权和业务契约。
+`complete_snapshot` 要求原句柄和队首序号匹配，将新状态与全部输出事件一起接纳。
+失败时保留请求，宿主可重交同一候选，或提交空结果放弃。暂停禁止处理，释放、实例故障和
+Owner 关闭清理状态与未处理请求。宿主丢弃绑定后，下一次正常 tick 会清理失去接收方的请求。已经提交的普通蓝图事件沿用原有 FIFO 生命周期。

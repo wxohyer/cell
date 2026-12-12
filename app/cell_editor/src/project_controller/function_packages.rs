@@ -39,8 +39,12 @@ impl ProjectController {
             None
         };
         let context = OperationContext::default();
+        let prior = self.document_recovery.prior_publication(&session);
         self.dispatch_task(
             move || async move {
+                if let Err(error) = prior.wait(&context).await {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
+                }
                 if session
                     .current_explorer_snapshot()
                     .map(|snapshot| snapshot.generation)
@@ -83,6 +87,15 @@ impl ProjectController {
                     }
                 };
                 let blueprint_editor::FunctionPackageImportCandidate { run, prepared } = candidate;
+                let Some(run) = run else {
+                    return ProjectTaskEvent::PackageImportCompleted {
+                        project: selected.project,
+                        result: session.apply_prepared(prepared).await,
+                        session,
+                        generation,
+                        label: "导入外部函数包".into(),
+                    };
+                };
                 let cleanup = Arc::new(resource_packages::OriginalImportCleanup::Run(run.clone()));
                 let ticket = match prepared.outcome_ticket() {
                     Ok(ticket) => ticket,

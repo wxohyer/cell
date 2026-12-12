@@ -387,8 +387,6 @@ fn reader_rejects_fabricated_result_and_wrong_operations_even_with_extra_grants(
                 .into_native(&["value"]))
         }),
         NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.public_number_write(3.25).into_native(&[]))),
-        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.animator_read().into_native(&["value"]))),
-        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.animator_seek(3.25).into_native(&[]))),
     ] {
         let mut task = start_reader(
             invoker,
@@ -441,14 +439,14 @@ fn extra_grants_do_not_enable_diagnostics_on_number_tasks() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn legacy_animator_task_stays_unavailable_even_with_matching_number_signature() {
+fn bound_animator_task_is_rejected_even_with_matching_number_signature() {
     let mut spec = read_task_spec();
     spec.host_context = Some(HostContextSpec::BoundObject {
         object_kind: HostContextObjectKind::Animator,
     });
     spec.capabilities = vec!["animator.get_phase".into()];
     let reader =
-        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.animator_read().into_native(&["value"])));
+        NativeInvoker::TaskFactory(|_, ctx| Ok(ctx.public_number_read().into_native(&["value"])));
     let error = reader_library(spec, reader).err().unwrap();
     assert_eq!(error.kind(), NodeErrorKind::InvalidContract);
 }

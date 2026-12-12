@@ -848,7 +848,6 @@ impl Host for RuntimeHost<'_> {
         self.session
             .cancel_library_public_number_task(ticket, self.dispatcher);
         self.session.library_observations.remove_ticket(ticket);
-        self.session.library_animator_tasks.remove_ticket(ticket);
         self.session.library_bytes_inputs.remove(&ticket);
         self.session.library_typed_inputs.remove(&ticket);
         if self

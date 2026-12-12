@@ -9,7 +9,6 @@ pub mod automation;
 pub mod builtin_function_libraries;
 pub mod debug_breakpoints;
 pub mod document_port;
-pub mod document_upgrade_compactor;
 pub mod function_library_catalog;
 pub mod function_package_execution;
 pub mod gltf_source;

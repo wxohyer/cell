@@ -2,7 +2,7 @@
 use cell_project::ProjectDomainAdapter;
 
 #[derive(Default)]
-struct PreparationBudget([u64; 3]);
+pub(super) struct PreparationBudget([u64; 3]);
 impl cell_project::ProjectDomainPreparationBudget for PreparationBudget {
     fn reserve(
         &mut self,

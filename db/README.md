@@ -10,7 +10,7 @@
 | [`DocumentStorageBootstrap`](src/document_storage.rs) | `cell-document-project` v3 | 当前编辑器及本地 CLI 的文档分区工程。只接受规范 JSON，最多 512 字节；拒绝 v1、v2 和 packed。`DocumentStorageRecordRef` 在读段前约束非零长度、有界范围和 64 位偏移。 |
 | [`ProjectBootstrap` / `ProjectWorkspace`](src/project_layout.rs) | `cell-packed-project` v1 | 独立旧会话使用，不能读取 v3 文档。Bootstrap 最多 64 KiB，仅存格式、版本和工程身份；合成的 Manifest 不保留创建参数中的名称、时间和扩展，不替代会话设置。 |
 
-`db` 不自动升级或在入口间回退。v2 → v3 的显式桌面离线流程由 [Project](../project/README.md#当前工程格式与兼容边界) 负责；
+两个入口独立校验各自的格式，不转换或回退。见 [Project 工程格式](../project/README.md#当前工程格式与兼容边界)。
 格式外壳的版本不等于领域正文或资源修订版本。单独创建 `ProjectWorkspace` 只准备目录拓扑，
 不等于已发布完整可打开项目。`open_with_manifest_reader` 允许调用方提供原始字节 reader，
 但原字节缓冲准入不覆盖解析器或校验临时对象的堆分配。

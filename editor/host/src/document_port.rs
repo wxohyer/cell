@@ -328,14 +328,16 @@ impl SelectedDocumentPort {
     }
 
     async fn project_created_entries(&self, result: &ProjectCommandResult) {
-        if result.status != ProjectCommandStatus::AcceptedInSession {
+        if !matches!(
+            result.status,
+            ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
+        ) {
             return;
         }
         for change in &result.diff.changes {
             if let cell_project::ProjectChange::EntryCreated { entry } = change
                 && let ProjectEntryRef::Asset { id } = entry.key
             {
-                // The accepted author record is resident while publication is pending.
                 // Seed only this entry so browser refresh can show it immediately.
                 // Projection failure leaves the accepted receipt and page refresh intact.
                 let _ = self
@@ -655,6 +657,62 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         self.session.read_execution_document(request, None, context)
     }
 
+    fn read_saved_author_document(
+        &self,
+        request: cell_project::ProjectSavedAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSavedAuthorDocument> {
+        Box::pin(async move {
+            let cell_project::ProjectSavedAuthorDocumentRequest {
+                project,
+                asset,
+                revision,
+                expected_project_revision,
+                max_bytes,
+            } = request;
+            // Metadata also seeds the entry for the synchronous authorization
+            // recheck. Only a pinned read can supply the immutable body.
+            let metadata = self
+                .read_asset_metadata(project, asset, expected_project_revision)
+                .await?;
+            let source = self
+                .session
+                .read_execution_document(
+                    ProjectAuthorDocumentRequest {
+                        project,
+                        asset,
+                        expected_project_revision,
+                        max_bytes,
+                    },
+                    Some(revision),
+                    context,
+                )
+                .await?;
+            if source.asset != asset
+                || source.project != project
+                || source.project_revision != expected_project_revision
+                || source.saved_revision != Some(revision)
+                || source.document.dirty
+            {
+                return Err(error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "保存版本与请求不匹配",
+                ));
+            }
+            let bytes = source.document.bytes.to_vec();
+            Ok(cell_project::ProjectSavedAuthorDocument {
+                project,
+                asset,
+                revision,
+                project_revision: source.project_revision,
+                kind: metadata.kind,
+                hash: db::BlobId::for_bytes(&bytes),
+                bytes,
+                references: source.references,
+            })
+        })
+    }
+
     fn read_resource_blob(
         &self,
         request: cell_project::ProjectResourceBlobRequest,
@@ -770,17 +828,15 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 };
                 // Undo and Redo are document commands. History availability is
                 // checked separately against the active document's live stacks.
-                commands.extend(
-                    ["apply_semantic_action", "undo", "redo"].map(|tag| {
-                        ProjectEffectiveCommandCapability {
-                            tag: tag.into(),
-                            implemented: true,
-                            authorized: failure.is_none(),
-                            supported: failure.is_none(),
-                            reason: reason.map(str::to_owned),
-                        }
-                    }),
-                );
+                commands.extend(["apply_semantic_action", "undo", "redo"].map(|tag| {
+                    ProjectEffectiveCommandCapability {
+                        tag: tag.into(),
+                        implemented: true,
+                        authorized: failure.is_none(),
+                        supported: failure.is_none(),
+                        reason: reason.map(str::to_owned),
+                    }
+                }));
                 let schema = self
                     .session
                     .query_projected_document(
@@ -877,10 +933,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             let saved = self.session.open_saved_document(request.asset).await?;
             self.session.recheck_saved_document(saved.baseline).await?;
             let state = self.session.state()?;
-            let mut view = self
-                .session
-                .query_document(saved.baseline, request)
-                .await?;
+            let mut view = self.session.query_document(saved.baseline, request).await?;
             view.project_revision = ProjectRevision::new(state.author);
             Ok(view)
         })
@@ -986,8 +1039,26 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
         plan: ProjectPreparedCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
-            if plan.is_document_project_command() {
-                let result = self.session.apply_prepared_project_command(plan).await?;
+            if let Some(ticket) = plan.document_project_result_ticket() {
+                let result = self.session.apply_prepared_project_command(plan).await;
+                let result = crate::session_api::resolve_document_result(
+                    self.session.as_ref(),
+                    &ticket,
+                    result,
+                )
+                .await
+                .map_err(|failure| match failure.ticket {
+                    None => failure.error,
+                    Some(ticket) => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::RecoveryRequired,
+                        "apply document project command",
+                        format!(
+                            "{}；请按原票据查询结果：{}",
+                            failure.error,
+                            serde_json::to_string(&ticket).expect("typed result ticket")
+                        ),
+                    ),
+                })?;
                 self.project_created_entries(&result).await;
                 return Ok(result);
             }

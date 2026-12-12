@@ -1,11 +1,13 @@
 use super::*;
-use crate::global_preferences::GlobalPreferences;
+use crate::global_preferences::{Appearance, GlobalPreferences};
+use crate::ui::appearance_card::AppearanceCard;
 use eui::{Button, Checkbox, Label, Modal, Switch, TextInput, TreeView, Typography, UiScene};
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum Category {
     #[default]
     All,
+    Appearance,
     Editor,
     Status,
     Accessibility,
@@ -17,6 +19,7 @@ impl Category {
     fn from_key(key: &str) -> Option<Self> {
         match key {
             "all" => Some(Self::All),
+            "appearance" => Some(Self::Appearance),
             "editor" => Some(Self::Editor),
             "status" => Some(Self::Status),
             "accessibility" => Some(Self::Accessibility),
@@ -29,6 +32,7 @@ impl Category {
     fn key(self) -> &'static str {
         match self {
             Self::All => "all",
+            Self::Appearance => "appearance",
             Self::Editor => "editor",
             Self::Status => "status",
             Self::Accessibility => "accessibility",
@@ -40,6 +44,7 @@ impl Category {
     fn title(self) -> &'static str {
         match self {
             Self::All => "常用设置",
+            Self::Appearance => "外观",
             Self::Editor => "编辑器",
             Self::Status => "状态栏",
             Self::Accessibility => "辅助功能",
@@ -53,6 +58,14 @@ impl Category {
             || self == category
             || (self == Self::Editor && matches!(category, Self::Status | Self::Accessibility))
     }
+}
+
+const APPEARANCE_SEARCH_TEXT: &str =
+    "外观 主题 浅色 深色 默认 配色 颜色 界面风格 appearance theme light dark default color";
+
+fn appearance_matches_query(query: &str) -> bool {
+    let contents = APPEARANCE_SEARCH_TEXT.to_lowercase();
+    query.split_whitespace().all(|part| contents.contains(part))
 }
 
 #[derive(Clone, Copy)]
@@ -234,6 +247,16 @@ struct RowIds {
 }
 
 #[derive(Clone, Copy)]
+struct AppearanceRowIds {
+    row: WidgetId,
+    modified_marker: WidgetId,
+    category_visibility: WidgetId,
+    restore_visibility: WidgetId,
+    restore: WidgetId,
+    cards: [WidgetId; 3],
+}
+
+#[derive(Clone, Copy)]
 struct McpInfoIds {
     visibility: WidgetId,
     status: WidgetId,
@@ -255,6 +278,7 @@ pub(super) struct GlobalSettingsIds {
     empty: WidgetId,
     message: WidgetId,
     close: WidgetId,
+    appearance: AppearanceRowIds,
     rows: [RowIds; SETTINGS.len()],
     mcp_info: McpInfoIds,
 }
@@ -311,6 +335,18 @@ impl GlobalSettingsIds {
             empty: id("empty")?,
             message: id("message")?,
             close: id("close")?,
+            appearance: AppearanceRowIds {
+                row: id("appearance-row")?,
+                modified_marker: id("appearance-modified-marker")?,
+                category_visibility: id("appearance-category-visible")?,
+                restore_visibility: id("appearance-restore-visible")?,
+                restore: id("appearance-restore")?,
+                cards: [
+                    id("appearance-default")?,
+                    id("appearance-light")?,
+                    id("appearance-dark")?,
+                ],
+            },
             rows: [
                 row(first)?,
                 row(second)?,
@@ -332,6 +368,9 @@ impl GlobalSettingsIds {
     }
 
     fn prepare_rows(&self, scene: &mut UiScene) {
+        update::<Button>(scene, self.appearance.restore, |button| {
+            button.set_semantics_label(Some("恢复默认 · 外观".into()));
+        });
         for (setting, row) in SETTINGS.iter().zip(self.rows) {
             let unavailable = setting.preference.unavailable_reason();
             label(scene, row.category, setting.category.title());
@@ -427,11 +466,46 @@ impl GlobalSettingsState {
         }
     }
 
+    fn shows_appearance(&self, modified: bool) -> bool {
+        if self.filtering() {
+            (!self.modified_only || modified) && appearance_matches_query(&self.query)
+        } else {
+            self.category.includes(Category::Appearance)
+        }
+    }
+
     fn render(&self, ids: GlobalSettingsIds, scene: &mut UiScene, mcp_info: &McpRuntimeInfo) {
         let defaults = GlobalPreferences::default();
         let mut total_modified = 0;
         let mut total_visible = 0;
         let mut mcp_rows_visible = false;
+
+        let appearance_modified = self.preferences.appearance != defaults.appearance;
+        total_modified += usize::from(appearance_modified);
+        let appearance_shown = self.shows_appearance(appearance_modified);
+        total_visible += usize::from(appearance_shown);
+        visible(scene, ids.appearance.row, appearance_shown);
+        set_visibility(
+            scene,
+            ids.appearance.modified_marker,
+            if appearance_modified {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Hidden
+            },
+        );
+        visible(
+            scene,
+            ids.appearance.category_visibility,
+            self.filtering() || self.category == Category::All,
+        );
+        visible(scene, ids.appearance.restore_visibility, appearance_modified);
+        for (appearance, card_id) in Appearance::ALL.into_iter().zip(ids.appearance.cards) {
+            update::<AppearanceCard>(scene, card_id, |card| {
+                card.set_selected(self.preferences.appearance == appearance);
+            });
+        }
+
         for (setting, row) in SETTINGS.iter().zip(ids.rows) {
             let checked = setting.preference.get(&self.preferences);
             let modified = checked != setting.preference.get(&defaults);
@@ -524,6 +598,8 @@ impl GlobalSettingsState {
         label(scene, ids.heading, heading);
         let summary = if self.filtering() {
             format!("{total_visible} 项设置")
+        } else if self.category == Category::Appearance {
+            "自定义编辑器的界面主题与视觉风格，更改立即生效。".into()
         } else if self.category == Category::Render {
             "控制此设备上编辑器的渲染方式。".into()
         } else if self.category == Category::Mcp {
@@ -669,6 +745,22 @@ impl CellEditor {
                 );
             }
             _ => {
+                if action.kind == UiActionKind::Activated {
+                    for (appearance, card_id) in Appearance::ALL.into_iter().zip(ids.appearance.cards)
+                    {
+                        if action.source == card_id {
+                            self.change_global_appearance(appearance, None);
+                            return true;
+                        }
+                    }
+                    if action.source == ids.appearance.restore {
+                        self.change_global_appearance(
+                            GlobalPreferences::default().appearance,
+                            Some(ids.appearance.cards[0]),
+                        );
+                        return true;
+                    }
+                }
                 for (setting, row) in SETTINGS.iter().zip(ids.rows) {
                     if setting.preference.unavailable_reason().is_some() {
                         continue;
@@ -692,6 +784,57 @@ impl CellEditor {
         self.render_global_settings();
         self.reset_global_settings_scroll();
         true
+    }
+
+    fn apply_global_appearance_preference(&mut self, appearance: Appearance) {
+        if let Err(error) = self.set_theme(appearance.theme()) {
+            log::warn!("切换编辑器外观主题失败：{error}");
+        }
+    }
+
+    fn change_global_appearance(
+        &mut self,
+        appearance: Appearance,
+        restored_card: Option<WidgetId>,
+    ) {
+        let result = GlobalPreferences::load().and_then(|mut preferences| {
+            if preferences.appearance != appearance {
+                preferences.appearance = appearance;
+                preferences.save()?;
+            }
+            Ok(preferences)
+        });
+        match result {
+            Ok(preferences) => {
+                self.apply_global_appearance_preference(preferences.appearance);
+                self.global_settings.preferences = preferences;
+                self.global_settings.notice = if self.global_settings.restart_pending() {
+                    "已保存 · 有更改将在重启后生效"
+                } else if restored_card.is_some() {
+                    "已恢复默认值"
+                } else {
+                    "已自动保存"
+                }
+                .into();
+                let focused_widget = if self.global_settings.modified_only
+                    && GlobalPreferences::default().appearance == appearance
+                {
+                    Some(self.ids.global_settings.filter)
+                } else {
+                    restored_card
+                };
+                if let Some(focused_widget) = focused_widget {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(focused_widget);
+                }
+            }
+            Err(error) => {
+                self.global_settings.notice = format!("保存失败：{error}");
+            }
+        }
+        self.render_global_settings();
     }
 
     fn change_global_setting(
@@ -970,5 +1113,80 @@ mod tests {
     fn ui_offscreen_setting_is_available_and_live_on_desktop_and_web() {
         assert!(Preference::UiOffscreen.unavailable_reason().is_none());
         assert!(!Preference::UiOffscreen.requires_restart());
+    }
+
+    #[test]
+    fn global_settings_appearance_category_search_selection_and_live_theme() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences {
+            appearance: Appearance::Light,
+            ..GlobalPreferences::default()
+        });
+        let ids = app.ids.global_settings;
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+
+        // 选中状态与修改标记同步
+        {
+            let scene = app.declarative.runtime().scene();
+            assert_eq!(
+                scene.with_widget(ids.appearance.row, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
+            );
+            assert_eq!(
+                scene.with_widget(ids.appearance.restore_visibility, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
+            );
+            for (expected, card_id) in [false, true, false].into_iter().zip(ids.appearance.cards) {
+                let selected = scene
+                    .with_widget(card_id, |w| {
+                        w.as_any()
+                            .downcast_ref::<AppearanceCard>()
+                            .unwrap()
+                            .is_selected()
+                    })
+                    .unwrap();
+                assert_eq!(selected, expected);
+            }
+        }
+
+        // 切换到外观分类只展示外观设置行
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("appearance".into())),
+                }
+            )
+        ));
+        assert!(visible_settings(&app).is_empty());
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.appearance.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+
+        // 搜索关键词可命中外观行
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.search, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("深色".into()))
+        ));
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.appearance.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+
+        // 三套外观实时切换主题生效
+        for appearance in Appearance::ALL {
+            app.apply_global_appearance_preference(appearance);
+            assert_eq!(
+                app.declarative.theme().palette.canvas,
+                appearance.theme().palette.canvas
+            );
+        }
     }
 }

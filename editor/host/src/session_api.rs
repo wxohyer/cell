@@ -68,15 +68,25 @@ pub async fn execute_document_resource_command(
     ),
     DocumentResourceCommandError,
 > {
-    use cell_project::ProjectDocumentCommandOutcome;
     let ticket = session
         .project_command_result_ticket(revision, id, &command)
         .map_err(|error| DocumentResourceCommandError {
             error,
             ticket: None,
         })?;
-    let result = match session.execute_project_command(revision, id, command).await {
-        Ok(result) => result,
+    let result = session.execute_project_command(revision, id, command).await;
+    let result = resolve_document_result(session, &ticket, result).await?;
+    Ok((result, ticket))
+}
+
+pub(crate) async fn resolve_document_result(
+    session: &dyn cell_project::ProjectDocumentSessionPort,
+    ticket: &cell_project::ProjectDocumentCommandTicket,
+    result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+) -> Result<cell_project::ProjectCommandResult, DocumentResourceCommandError> {
+    use cell_project::ProjectDocumentCommandOutcome;
+    match result {
+        Ok(result) => Ok(result),
         Err(error) => {
             let mut outcome = session.query_command_result(ticket.clone()).await;
             if matches!(outcome, Ok(ProjectDocumentCommandOutcome::AwaitingRecovery))
@@ -85,7 +95,7 @@ pub async fn execute_document_resource_command(
                 outcome = session.query_command_result(ticket.clone()).await;
             }
             match outcome {
-                Ok(ProjectDocumentCommandOutcome::Synced { result }) => result,
+                Ok(ProjectDocumentCommandOutcome::Synced { result }) => Ok(result),
                 Ok(ProjectDocumentCommandOutcome::NotCommitted) => {
                     return Err(DocumentResourceCommandError {
                         error,
@@ -95,13 +105,12 @@ pub async fn execute_document_resource_command(
                 _ => {
                     return Err(DocumentResourceCommandError {
                         error,
-                        ticket: Some(Box::new(ticket)),
+                        ticket: Some(Box::new(ticket.clone())),
                     });
                 }
             }
         }
-    };
-    Ok((result, ticket))
+    }
 }
 
 /// Product policy for the `main` entrypoint, shared with the GUI selection gate.

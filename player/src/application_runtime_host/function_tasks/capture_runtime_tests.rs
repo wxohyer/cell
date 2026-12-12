@@ -1,5 +1,7 @@
 //! Real sealed Rust pair guest through the App platform backend and RunSession.
 //! Shared by Native and the explicit actual-browser test (no Promise doubles).
+#[cfg(not(target_arch = "wasm32"))]
+use super::tests::scalar_fixture_guard;
 use super::*;
 use crate::functions::PreparedFunctionImplementation;
 use blueprint_compiler::{LibraryErrorMode, PortId, library_error_port_id};
@@ -285,6 +287,7 @@ fn finish(rig: &mut Rig) {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn m6a_real_app_task_capture_and_propagate_use_original_receipt() {
+    let _ledger = scalar_fixture_guard();
     for value in [7, i64::MAX] {
         let mut rig = fixture(value, LibraryErrorMode::CaptureBusiness);
         finish(&mut rig);
@@ -297,6 +300,7 @@ fn m6a_real_app_task_capture_and_propagate_use_original_receipt() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn m6a_real_app_capture_does_not_catch_revoked_execution_permission() {
+    let _ledger = scalar_fixture_guard();
     let mut rig = fixture(i64::MAX, LibraryErrorMode::CaptureBusiness);
     rig.grant.revoke();
     finish(&mut rig);

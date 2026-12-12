@@ -28,7 +28,7 @@ type Session = ProjectResourceSession<GatedFs, SystemIdGenerator>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Point {
-    PreparingObjectRead,
+    PreparingSegmentRead,
     BeforeHeadWrite,
     AfterHeadDelegate,
 }
@@ -117,9 +117,6 @@ impl Storage for GatedFs {
         self.fs.capabilities(s)
     }
     fn read(&self, p: &VirtualPath, c: &OperationContext) -> Result<Vec<u8>, StorageError> {
-        if p.path().starts_with(".cell/objects/") {
-            self.gate.boundary(Point::PreparingObjectRead, p);
-        }
         self.fs.read(p, c)
     }
     fn read_range(
@@ -128,6 +125,11 @@ impl Storage for GatedFs {
         r: ByteRange,
         c: &OperationContext,
     ) -> Result<Vec<u8>, StorageError> {
+        // The current physical store resolves frozen objects from packed
+        // segments during prepare_selected, before the publisher seals the tail.
+        if p.path().starts_with(".cell/segments/") {
+            self.gate.boundary(Point::PreparingSegmentRead, p);
+        }
         self.fs.read_range(p, r, c)
     }
     fn write_atomic(
@@ -458,8 +460,8 @@ impl Fixture {
         let n = session.edit_cursor();
         assert_eq!(session.flush_recovery().await.unwrap(), n.seq);
         drop(session);
-        // Cold backend state ensures Preparing must actually fetch its frozen
-        // source from Fs, not just inspect an already-resident object cache.
+        // Start from a recovered dirty image. Opening may already resolve its
+        // bytes, so a subsequent save is allowed to publish without a reread.
         let session = guarded_open(&root, project, storage.clone()).await;
         assert!(session.state().working_copies[&a].dirty);
         Self {
@@ -669,7 +671,7 @@ fn real_preparing_frozen_n_tail_m_keeps_exact_saved_content() {
             .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
             .await;
         let frozen_plan = f.session.freeze_prepared_session_save(plan).unwrap();
-        f.storage.gate.arm(Point::PreparingObjectRead);
+        f.storage.gate.arm(Point::PreparingSegmentRead);
         let storage = f.storage.clone();
         let worker = Worker::spawn(storage.gate.clone(), move || {
             pollster::block_on(frozen_plan.publish(&storage))
@@ -741,11 +743,15 @@ fn real_preparing_frozen_n_tail_m_keeps_exact_saved_content() {
         assert_eq!(content.role, "content");
         assert_eq!(content.blob, db::BlobId::for_bytes(&expected_n));
         assert_eq!(content.len, expected_n.len() as u64);
-        let hash = content.blob.hex();
-        assert_eq!(
-            fs::read(f.root.join(".cell/objects").join(&hash[..2]).join(hash)).unwrap(),
-            expected_n
-        );
+        let raw = cell_project::read_packed_object_for_test(
+            &f.storage,
+            project,
+            content.blob,
+            content.len,
+        )
+        .await
+        .unwrap();
+        assert_eq!(raw, expected_n);
         assert_eq!(actual.hash, content.blob);
         let image = indexed_image(&f.root, &h, project, &image_id);
         assert_eq!(image["id"], image_id);

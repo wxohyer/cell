@@ -21,6 +21,7 @@ pub mod guest;
 pub mod host_task;
 mod native;
 pub mod node_v2;
+pub mod object;
 mod scalar;
 mod static_author;
 #[cfg(target_arch = "wasm32")]
@@ -55,6 +56,6 @@ pub use scalar::{BlueprintOutputs, BlueprintScalar};
 
 #[cfg(feature = "macros")]
 pub use cell_blueprint_function_macros::{
-    BlueprintData, blueprint_function, blueprint_library, blueprint_node, blueprint_sync_number,
-    blueprint_sync_number_try,
+    BlueprintData, BlueprintSnapshot, blueprint_function, blueprint_library, blueprint_node,
+    blueprint_object, blueprint_sync_number, blueprint_sync_number_try,
 };

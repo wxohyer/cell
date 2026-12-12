@@ -284,31 +284,20 @@ impl TimelineEasingType {
     }
 }
 
-fn default_back_overshoot() -> f64 {
-    DEFAULT_BACK_OVERSHOOT
-}
-
 /// 标量曲线关键帧（对标 Blender `BezTriple`，用于 Float / Vector 分量 / Color 分量）。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineFloatKey {
     pub time: f64,
     pub value: f64,
-    #[serde(default)]
     pub interp: TimelineInterpMode,
-    #[serde(default)]
     pub easing: TimelineEasingType,
     pub handle_left: [f64; 2],
-    #[serde(default)]
     pub handle_left_type: TimelineHandleType,
     pub handle_right: [f64; 2],
-    #[serde(default)]
     pub handle_right_type: TimelineHandleType,
-    #[serde(default = "default_back_overshoot")]
     pub back: f64,
-    #[serde(default)]
     pub amplitude: f64,
-    #[serde(default)]
     pub period: f64,
 }
 
@@ -577,29 +566,20 @@ pub struct TimelineEventKey {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TimelineTrackKind {
     Float {
-        #[serde(default)]
         keys: Vec<TimelineFloatKey>,
     },
     Vector {
-        #[serde(default)]
         x: Vec<TimelineFloatKey>,
-        #[serde(default)]
         y: Vec<TimelineFloatKey>,
-        #[serde(default)]
         z: Vec<TimelineFloatKey>,
     },
     Color {
-        #[serde(default)]
         r: Vec<TimelineFloatKey>,
-        #[serde(default)]
         g: Vec<TimelineFloatKey>,
-        #[serde(default)]
         b: Vec<TimelineFloatKey>,
-        #[serde(default)]
         a: Vec<TimelineFloatKey>,
     },
     Event {
-        #[serde(default)]
         keys: Vec<TimelineEventKey>,
     },
 }
@@ -658,9 +638,8 @@ impl TimelineTrackKind {
     }
 }
 
-/// 单条时间轴轨道定义。
+/// 单条时间轴轨道定义。展开后的其余字段由 TimelineTrackKind 校验，外层重复拒绝未知字段会误拒合法曲线。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TimelineTrack {
     /// 稳定引脚 ID（重命名轨道时不破坏已有连线）。
     pub id: String,
@@ -770,15 +749,10 @@ impl TimelineTrack {
 #[serde(deny_unknown_fields)]
 pub struct TimelineDefinition {
     pub length: f64,
-    #[serde(default)]
     pub use_last_keyframe: bool,
-    #[serde(default)]
     pub auto_play: bool,
-    #[serde(default)]
     pub looping: bool,
-    #[serde(default)]
     pub ignore_time_dilation: bool,
-    #[serde(default)]
     pub tracks: Vec<TimelineTrack>,
 }
 
@@ -866,33 +840,29 @@ impl TimelineDefinition {
         let auto_play = parse_flag(flags.next())?;
         let looping = parse_flag(flags.next())?;
         let ignore_time_dilation = parse_flag(flags.next())?;
+        if flags.next().is_some() || header_parts.next().is_some() {
+            return Err("Timeline 头信息存在多余字段".into());
+        }
         let mut tracks = Vec::new();
         for section in sections {
-            if section.is_empty() {
-                continue;
+            if tracks.len() >= MAX_TIMELINE_TRACKS {
+                return Err(format!("时间轴轨道不能超过 {MAX_TIMELINE_TRACKS} 条"));
             }
             let mut parts = section.splitn(4, ':');
             let tag = parts.next().ok_or("缺少轨道类型")?;
             let id = parts.next().ok_or("缺少轨道 ID")?.to_owned();
             let name = unescape_name(parts.next().ok_or("缺少轨道名称")?)?;
-            let payload = parts.next().unwrap_or("");
+            let payload = parts.next().ok_or("缺少轨道数据")?;
             let kind = match tag {
                 "F" => TimelineTrackKind::Float {
                     keys: parse_float_keys(payload)?,
                 },
                 "V" => {
-                    let mut curves = payload.split('/');
-                    let x = parse_float_keys(curves.next().unwrap_or(""))?;
-                    let y = parse_float_keys(curves.next().unwrap_or(""))?;
-                    let z = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let [x, y, z] = parse_channels(payload)?;
                     TimelineTrackKind::Vector { x, y, z }
                 }
                 "C" => {
-                    let mut curves = payload.split('/');
-                    let r = parse_float_keys(curves.next().unwrap_or(""))?;
-                    let g = parse_float_keys(curves.next().unwrap_or(""))?;
-                    let b = parse_float_keys(curves.next().unwrap_or(""))?;
-                    let a = parse_float_keys(curves.next().unwrap_or(""))?;
+                    let [r, g, b, a] = parse_channels(payload)?;
                     TimelineTrackKind::Color { r, g, b, a }
                 }
                 "E" => TimelineTrackKind::Event {
@@ -1072,14 +1042,26 @@ fn parse_f64(part: Option<&str>, err: &str) -> Result<f64, String> {
         .map_err(|_| err.to_owned())
 }
 
+fn parse_channels<const N: usize>(payload: &str) -> Result<[Vec<TimelineFloatKey>; N], String> {
+    let mut channels = std::array::from_fn(|_| Vec::new());
+    let mut curves = payload.split('/');
+    for channel in &mut channels {
+        *channel = parse_float_keys(curves.next().ok_or("轨道缺少分量")?)?;
+    }
+    if curves.next().is_some() {
+        return Err("轨道存在多余分量".into());
+    }
+    Ok(channels)
+}
+
 fn parse_float_keys(payload: &str) -> Result<Vec<TimelineFloatKey>, String> {
     if payload.trim().is_empty() {
         return Ok(Vec::new());
     }
     let mut keys = Vec::new();
     for item in payload.split(';') {
-        if item.is_empty() {
-            continue;
+        if keys.len() >= MAX_TIMELINE_KEYS {
+            return Err(format!("单条曲线关键帧不能超过 {MAX_TIMELINE_KEYS} 个"));
         }
         let fields: Vec<&str> = item.split(',').collect();
         if fields.len() != 10 && fields.len() != 13 {
@@ -1153,8 +1135,8 @@ fn parse_event_keys(payload: &str) -> Result<Vec<TimelineEventKey>, String> {
     }
     let mut keys = Vec::new();
     for item in payload.split(';') {
-        if item.is_empty() {
-            continue;
+        if keys.len() >= MAX_TIMELINE_KEYS {
+            return Err(format!("单条曲线关键帧不能超过 {MAX_TIMELINE_KEYS} 个"));
         }
         let time = item
             .trim()

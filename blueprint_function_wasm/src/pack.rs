@@ -10,8 +10,8 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 use wasm_encoder::{CustomSection, Module, RawSection};
 use wasmparser::{Parser, Payload};
 
-/// Replace exactly one SDK raw record with canonical final metadata. The sole
-/// decoder lives in the SDK, where actual Rust type aliases resolve in consts.
+/// Seal exactly one SDK raw record or verify an already sealed callable or object
+/// module. The SDK owns raw decoding, including actual Rust type aliases.
 pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
     if bytes.len() > MAX_MODULE_BYTES {
         return Err(ModuleError::new(
@@ -34,6 +34,15 @@ pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
             }
         }
         if let Payload::CustomSection(section) = &payload {
+            if matches!(
+                section.name(),
+                crate::unified_v2::NODE_V2_SECTION_NAME
+                    | cell_blueprint_function::object::OBJECT_SECTION
+            ) {
+                // The entire original module must pass strict v2 validation, including
+                // rejection of mixed v1 records. Never rewrite its sealed sections.
+                return ValidatedModule::validate(Arc::from(bytes));
+            }
             if section.name() == cell_blueprint_function::host_task::RAW_SECTION_NAME {
                 if raw.is_some() {
                     return Err(ModuleError::new(

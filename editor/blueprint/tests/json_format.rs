@@ -1,5 +1,7 @@
 #[path = "support/current.rs"]
 mod current;
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::{
     BlueprintEditor, BlueprintProjectAdapter, NodeTemplate, decode_program, encode_program,
 };
@@ -51,8 +53,8 @@ fn current_blueprint_compact_input_writes_readable_json_without_changing_identit
 fn definition_and_program_compact_inputs_keep_schema_and_all_author_fields() {
     let mut ids = SequenceIdGenerator::new(500);
     let asset = ids.generate();
-    let old_adapter = BlueprintProjectAdapter::new();
-    let original = old_adapter.create_document(asset).unwrap();
+    let adapter = format_environment::prepared_adapter();
+    let original = adapter.create_document(asset).unwrap();
     let value: Value = serde_json::from_slice(&original).unwrap();
     let compact = serde_json::to_vec(&value).unwrap();
     let definition = fixture_decode(&compact).unwrap();
@@ -65,10 +67,6 @@ fn definition_and_program_compact_inputs_keep_schema_and_all_author_fields() {
         formatted
     );
 
-    let adapter = BlueprintProjectAdapter::new();
-    let original = adapter.create_document(asset).unwrap();
-    let value: Value = serde_json::from_slice(&original).unwrap();
-    let compact = serde_json::to_vec(&value).unwrap();
     let program = decode_program(&compact).unwrap();
     let formatted = encode_program(&program).unwrap();
     assert_readable(&formatted);

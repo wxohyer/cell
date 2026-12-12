@@ -307,8 +307,11 @@ impl ProjectBrowser {
                     .entry_at_pointer(pointer.position)
                     .filter(|entry| self.drag_entry_valid(entry));
             }
-            if self.drag_state.drag.should_start(pointer) {
-                start_entries = self.entries_for_drag(&self.drag_state.drag.candidate.as_ref().unwrap().key);
+            if self.drag_state.drag.should_start(pointer)
+                && let Some(candidate) = self.drag_state.drag.candidate.as_ref()
+            {
+                let key = candidate.key.clone();
+                start_entries = self.entries_for_drag(&key);
             }
         }
         let valid = self.drag_payload_valid();
@@ -320,8 +323,10 @@ impl ProjectBrowser {
                 self.asset_view_mut().pressed_index = None;
                 self.asset_view_mut().last_click = None;
                 self.source_tree_mut().cancel_pointer_interaction();
-                let position = self.drag_state.drag.candidate.as_ref().unwrap().position;
-                self.update_drag_targets(position);
+                if let Some(candidate) = self.drag_state.drag.candidate.as_ref() {
+                    let position = candidate.position;
+                    self.update_drag_targets(position);
+                }
                 self.dirty = true;
                 true
             }

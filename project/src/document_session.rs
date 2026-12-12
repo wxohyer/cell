@@ -18,34 +18,6 @@ use crate::{
 mod runtime;
 pub(crate) use runtime::PreparedProjectDocumentCommand;
 
-// Payload conversion is portable. Only the desktop provider can read a v2 mount
-// and publish a new project; these payload types do not grant Web that capability.
-/// Owned raw resource payload supplied to the offline upgrade's converter.
-pub struct RawResourceUpgradeInput {
-    pub asset: AssetId,
-    pub kind: AssetKind,
-    pub path: AssetPath,
-    pub content: Vec<u8>,
-    pub auxiliary: Vec<(String, Vec<u8>)>,
-}
-
-/// Replacement bytes produced by the offline upgrade's payload converter.
-pub struct RawResourceUpgradeOutput {
-    pub content: Vec<u8>,
-    pub auxiliary: Vec<(String, Vec<u8>)>,
-}
-
-/// Summary returned by the desktop offline upgrade operation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocumentProjectUpgradeReport {
-    pub project: ProjectId,
-    pub author_assets: usize,
-    pub saved_assets: usize,
-    pub sequence: u64,
-    pub saved_through: u64,
-    pub output_segments: usize,
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "document_session_native.rs"]
 pub(crate) mod native;
@@ -164,7 +136,7 @@ pub struct ProjectDocumentInitialState {
     pub assets: Vec<db::AssetImport>,
 }
 
-/// A new v2 asset with canonical content and an allocated exact revision.
+/// A new asset with canonical content and an allocated exact revision.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectDocumentResourceImport {

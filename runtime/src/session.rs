@@ -59,7 +59,6 @@ pub(crate) struct ObjectRecord {
 pub struct RunSession {
     pub(crate) numeric_batches: crate::numeric_batch::NumericBatches,
     pub(crate) numeric_inflight_reservation: usize,
-    pub(crate) library_animator_tasks: crate::library_animator_tasks::AnimatorTasks,
     pub(crate) library_observations: crate::library_observations::LibraryObservations,
     pub(crate) debug: crate::debug::RuntimeDebug,
     pub(crate) public_slots: crate::public_slot::PublicSlots,
@@ -151,7 +150,6 @@ impl RunSession {
             numeric_batches: Default::default(),
             numeric_inflight_reservation: 0,
             library_observations: Default::default(),
-            library_animator_tasks: Default::default(),
             bytes,
             library_typed_inputs: Default::default(),
             library_bytes_inputs: Default::default(),
@@ -307,7 +305,7 @@ impl RunSession {
         kind: ObjectKind,
     ) -> RuntimeResult<RuntimeObjectHandle> {
         self.owners.get(self.run, owner)?;
-        if self.objects.len() >= self.limits.objects {
+        if self.snapshot_count() >= self.limits.objects {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
                 "object registry capacity exceeded",
@@ -769,6 +767,7 @@ impl RunSession {
                     .values()
                     .map(|i| {
                         i.variable_bytes
+                            .saturating_add(i.snapshots.values().map(|s| s.bytes()).sum::<usize>())
                             .saturating_add(i.plan_bytes)
                             .saturating_add(BehaviorInstance::flow_state_bytes(i.flow_states.len()))
                             .saturating_add(

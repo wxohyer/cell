@@ -1,9 +1,27 @@
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from document_read_audit import Inventory, Record
 
 
 class ReadSpanTest(unittest.TestCase):
+    def test_rejects_obsolete_bootstrap_or_head_before_traversal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".cell").mkdir()
+            for bootstrap, head in [(1, 1), (2, 2), (2, 3), (3, 2)]:
+                with self.subTest(bootstrap=bootstrap, head=head):
+                    (root / "project.json").write_text(json.dumps({
+                        "format": "cell-document-project", "version": bootstrap,
+                    }))
+                    (root / ".cell/HEAD.json").write_text(json.dumps({
+                        "schema": "cell.document-project.head", "version": head,
+                    }))
+                    with self.assertRaisesRegex(ValueError, "document-project/3"):
+                        Inventory().scan(root, "unused")
+
     def test_whole_mixed_segment_includes_other_document_and_unclassified_gap(self):
         inventory = Inventory()
         def add(start, length, owner):

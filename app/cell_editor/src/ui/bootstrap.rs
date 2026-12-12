@@ -86,6 +86,8 @@ impl CellEditor {
             .expect("UI author view factories");
         crate::ui_test_layer::UiTestLayer::register(&mut factories).expect("UI test layer factory");
         recovery_layer::RecoveryLayer::register(&mut factories).expect("recovery overlay layer");
+        appearance_card::AppearanceCard::register(&mut factories)
+            .expect("appearance card factory");
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
@@ -100,9 +102,10 @@ impl CellEditor {
         blueprint_views
             .register_factories(&mut factories)
             .expect("Blueprint view factories");
-        let theme = ThemeDefinition::dark()
-            .resolve()
-            .expect("Cell Editor theme must remain valid");
+        let preferences = crate::global_preferences::GlobalPreferences::load()
+            .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
+            .unwrap_or_default();
+        let theme = preferences.appearance.theme();
         let shell_layout = if platform.kind == eui_winit::PlatformKind::Web {
             LAYOUT_XML.to_owned()
         } else {
@@ -201,9 +204,6 @@ impl CellEditor {
         );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
-        let preferences = crate::global_preferences::GlobalPreferences::load()
-            .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
-            .unwrap_or_default();
         // 保留环境变量作为桌面单次性能诊断覆盖；桌面与 Web 均读取并应用持久化偏好。
         #[cfg(not(target_arch = "wasm32"))]
         let surface_cache_enabled = preferences

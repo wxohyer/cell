@@ -845,7 +845,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
         ProjectCommand::ImportDocumentResources { .. } => {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
-                "resolved document resource import requires a v2 document session",
+                "resolved document resource import requires a document session",
             ));
         }
         ProjectCommand::CreateFolder { parent, name } => {

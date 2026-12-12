@@ -96,6 +96,50 @@ fn set_library_input(
 }
 
 #[test]
+fn consecutive_library_calls_and_undo_need_no_manual_recovery_wait() {
+    let (_temp, mut controller, _) = fixture();
+    let entry = crate::builtin_function_libraries::catalog()
+        .iter()
+        .find(|entry| entry.reference.identity.function_id == "lerp")
+        .unwrap();
+    let count = |controller: &ProjectController| {
+        controller.blueprint_snapshot().map(|snapshot| {
+            snapshot
+                .document
+                .nodes
+                .iter()
+                .filter(|node| node.template == blueprint_editor::NodeTemplate::LibraryCall)
+                .count()
+        })
+    };
+    for index in 0..2 {
+        let context = controller.blueprint_edit_context().unwrap();
+        let submitted = controller.apply_blueprint_edit(BlueprintEditAction {
+            context,
+            kind: BlueprintEditKind::CreateLibraryCall {
+                entry: entry.clone(),
+                position: math::Vec2::new(220., 120. + index as f32 * 200.),
+            },
+        });
+        assert!(submitted.error_code.is_none(), "{}", submitted.status);
+        // Submit the next action as soon as the accepted graph is visible.
+        // Waiting for the recovery queue here would hide the receipt race.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.has_pending_operation() || count(&controller) != Some(index + 1) {
+            if let Some(outcome) = controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{}", outcome.status);
+            }
+            assert!(Instant::now() < deadline, "accepted graph did not appear");
+            std::thread::yield_now();
+        }
+    }
+    let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    assert!(undo.error_code.is_none(), "{}", undo.status);
+    settle(&mut controller);
+    assert_eq!(count(&controller), Some(1));
+}
+
+#[test]
 fn production_library_call_command_undo_save_reopen_and_real_application_execution() {
     let (temp, mut controller, asset) = fixture();
     let project = controller.current_project_id().unwrap();
@@ -316,7 +360,8 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
     ));
     assert!(opened.error_code.is_none());
     settle(&mut reopened);
-    reopened.open_document(project, asset);
+    let opening = reopened.open_document(project, asset);
+    assert!(opening.error_code.is_none(), "{}", opening.status);
     settle(&mut reopened);
     assert_eq!(
         reopened
@@ -591,7 +636,8 @@ fn external_function_package_command_and_actual_rust_guest_save_cold_reopen() {
     ));
     assert!(opened.error_code.is_none(), "{opened:?}");
     settle(&mut reopened);
-    reopened.open_document(project, asset);
+    let opening = reopened.open_document(project, asset);
+    assert!(opening.error_code.is_none(), "{}", opening.status);
     settle(&mut reopened);
     assert_eq!(
         reopened

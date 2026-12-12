@@ -543,7 +543,6 @@ pub(crate) enum NodeKindData {
     },
     SwitchOnString {
         has_default: bool,
-        #[serde(default)]
         case_sensitive: bool,
         cases: Vec<(String, String)>,
     },

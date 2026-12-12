@@ -1,5 +1,3 @@
-import {ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply} from "./animator-task.js";
-import {PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply} from "./number-task.js";
 // ABI host checks with controlled memory/function doubles. These do not replace
 // the same-byte Rust WASM execution cases in the actual browser probe page.
 import test from "node:test";
@@ -9,12 +7,15 @@ import vm from "node:vm";
 import {BUFFER_TASK_LIMITS} from "./runner.js";
 import {HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply} from "./host-task.js";
 
-const hostApiBindings={HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,PUBLIC_NUMBER_TASK_PROFILE,numberRequest,validateNumberReply,ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply};
+const hostApiBindings={HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply};
 const source = (await readFile(new URL("./worker.js", import.meta.url), "utf8")).replace(/^import .*\n/gm, "");
 const module = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
 const reply = new TextEncoder().encode('{"wire_version":1,"outputs":{}}');
 
-async function run({ version = 1, allocation, invocation, grow = false, hostMemoryFailure = false, autoGo = true, profile } = {}) {
+async function run(options = {}) {
+  const { version = 1, allocation, invocation, grow = false, hostMemoryFailure = false, autoGo = true } = options;
+  const profile = Object.hasOwn(options, "profile") ? options.profile : "cell.scalar.v1";
+  const node = profile === "cell.node.v2";
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 512 });
   let calls = 0;
   let exportCalls = 0;
@@ -39,22 +40,53 @@ async function run({ version = 1, allocation, invocation, grow = false, hostMemo
       return 0;
     },
   };
+  if (node) {
+    for (const op of ["abi_version", "alloc", "invoke"]) {
+      exports["cell_node_v2_" + op] = exports["cell_" + op];
+      delete exports["cell_" + op];
+    }
+  }
   if (hostMemoryFailure) Object.defineProperty(exports, "memory", {
     get() { throw new RangeError("host memory projection failed"); },
   });
   const self = { postMessage: message => messages.push(message) };
-  const realm = vm.createContext({...hostApiBindings, self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply, PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply,
-    WebAssembly: { ...WebAssembly, Module: WebAssembly.Module, Memory: WebAssembly.Memory,
+  const realm = vm.createContext({...hostApiBindings, self, performance, ArrayBuffer, Uint8Array, DataView, RangeError,
+    WebAssembly: { ...WebAssembly, Module: WebAssembly.Module, Memory: WebAssembly.Memory, compile: WebAssembly.compile,
       RuntimeError: WebAssembly.RuntimeError, CompileError: WebAssembly.CompileError,
       Instance: class { constructor() { this.exports = exports; } },
     },
   });
   vm.runInContext(source, realm, { filename: "worker.js" });
-  await self.onmessage({ data: { id: 1, type: "invoke", module, entry_key: 0, profile,
+  const sourceModule = node ? {bytes: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer} : {module};
+  await self.onmessage({ data: { id: 1, type: "invoke", ...sourceModule, entry_key: 0, profile,
     request: new TextEncoder().encode('{"wire_version":1,"inputs":{},"parameters":{}}').buffer } });
   if (autoGo && messages.at(-1)?.type === "ready") await self.onmessage({ data: { type: "go", id: 1 } });
   return { messages, memory, self, exportCalls: () => exportCalls };
 }
+
+test("node v2 requires ABI 2, status 0, a permit and disjoint binary frames", async () => {
+  const options = { profile: "cell.node.v2", version: 2 };
+  const task = await run({ ...options, autoGo: false, grow: true });
+  assert.deepEqual(task.messages.map(m => m.type), ["ready"]);
+  assert.equal(task.exportCalls(), 0);
+  await task.self.onmessage({ data: { type: "go", id: 1 } });
+  assert.deepEqual(task.messages.map(m => m.type), ["ready", "started", "result"]);
+  for (const fault of [
+    { version: 1 },
+    { allocation: () => 128 },
+    { invocation: () => 1 },
+    { invocation: (memory, descriptor) => {
+      const view = new DataView(memory.buffer);
+      view.setUint32(descriptor, 128, true);
+      view.setUint32(descriptor + 4, 1, true);
+      return 0;
+    } },
+  ]) {
+    const { messages } = await run({ ...options, ...fault });
+    assert.equal(messages.at(-1).kind, "protocol");
+    assert.ok(messages.every(message => message.type !== "result"));
+  }
+});
 
 test("memory.grow during both alloc and invoke refreshes every view before copy", async () => {
   const { messages, memory } = await run({ grow: true });
@@ -135,9 +167,9 @@ test("real WebAssembly recursion exhaustion is a trap at the guest export bounda
     error => error instanceof RangeError || error instanceof WebAssembly.RuntimeError);
   const messages = [];
   const self = { postMessage: message => messages.push(message) };
-  const realm = vm.createContext({...hostApiBindings, self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply, PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply, WebAssembly });
+  const realm = vm.createContext({...hostApiBindings, self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, WebAssembly });
   vm.runInContext(source, realm, { filename: "worker.js" });
-  await self.onmessage({ data: { id: 1, type: "invoke", module: recursive, entry_key: 0,
+  await self.onmessage({ data: { id: 1, type: "invoke", profile: "cell.scalar.v1", module: recursive, entry_key: 0,
     request: new TextEncoder().encode('{"wire_version":1,"inputs":{},"parameters":{}}').buffer } });
   assert.deepEqual(messages.map(message => message.type), ["ready"], "recursive guest is not entered before go");
   await self.onmessage({ data: { type: "go", id: 1 } });
@@ -155,7 +187,7 @@ async function runBuffer(body, input = new Uint8Array([1,2,3]), outputCapacity=B
   const memory = new WebAssembly.Memory({initial:1, maximum:512});
   const messages = [];
   const self = {postMessage: message => messages.push(message)};
-  const realm = vm.createContext({...hostApiBindings,self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply, PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
+  const realm = vm.createContext({...hostApiBindings,self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,
     WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,
       RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,
       Instance:class {constructor(_module,imports) {this.exports={memory,cell_buffer_abi_version:()=>1,
@@ -249,7 +281,6 @@ test("typed data Worker has explicit 1 MiB response ceiling and keeps scalar cei
   const {messages}=await run({profile,invocation:(memory,descriptor)=>{memory.grow(20);const view=new DataView(memory.buffer);view.setUint32(descriptor,1024,true);view.setUint32(descriptor+4,length,true);return 0;}});
   assert.equal(messages.at(-1).type,accepted?"result":"host_error");if(!accepted)assert.equal(messages.at(-1).kind,"budget");
  }
- const {messages}=await run({profile:"unknown"});assert.equal(messages.at(-1).type,"host_error");
 });
 
 async function hostWorker({badSequence=false,deny=false}={}){
@@ -261,7 +292,7 @@ async function hostWorker({badSequence=false,deny=false}={}){
    new Uint8Array(memory.buffer).set(reply,2048);view.setUint32(desc,2048,true);view.setUint32(desc+4,reply.byteLength,true);return 0;
   }};
  const self={postMessage:value=>messages.push(value)};
- const realm=vm.createContext({...hostApiBindings,self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply, PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
+ const realm=vm.createContext({...hostApiBindings,self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,
   WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,Instance:class{constructor(){this.exports=exports;}}}});
  vm.runInContext(source,realm,{filename:"worker.js"});
  await self.onmessage({data:{type:"invoke",id:1,module,entry_key:0,profile:HOST_TASK_PROFILE,request:new TextEncoder().encode('{}').buffer,host_context:new Uint8Array(32).fill(8).buffer}});
@@ -279,34 +310,11 @@ test("Host Worker rejects counter sequence and denial before another guest step"
  for(const options of[{badSequence:true},{deny:true}]){const{messages,steps}=await hostWorker(options);assert.equal(messages.at(-1).type,"host_error");assert.equal(steps,1);assert.ok(messages.every(value=>value.type!=="result"));}
 });
 
-async function numberWorker({op=2,repeat=false,status=0}={}){
- const memory=new WebAssembly.Memory({initial:1,maximum:512}),messages=[];let allocations=0,steps=0,observedStatus=null;
- const exports={memory,cell_abi_version:()=>1,cell_alloc:()=>[128,512,768][allocations++],cell_host_step:(_entry,_input,_len,replyPtr,_replyLen,desc)=>{
- steps++;const view=new DataView(memory.buffer);
- if(steps===1||repeat){view.setUint32(1024,1,true);view.setUint32(1028,op,true);view.setFloat64(1032,op===2?0:0.75,true);view.setBigUint64(1040,0n,true);view.setUint32(desc,1024,true);view.setUint32(desc+4,24,true);return 2;}
- observedStatus=view.getUint32(replyPtr+4,true);new Uint8Array(memory.buffer).set(reply,2048);view.setUint32(desc,2048,true);view.setUint32(desc+4,reply.byteLength,true);return 0;
- }};
- const self={postMessage:value=>messages.push(value)};
- const realm=vm.createContext({...hostApiBindings,self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply, PUBLIC_NUMBER_TASK_PROFILE,numberRequest,validateNumberReply,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,Instance:class{constructor(){this.exports=exports;}}}});
- vm.runInContext(source,realm,{filename:"worker.js"});await self.onmessage({data:{type:"invoke",id:1,module,entry_key:0,profile:PUBLIC_NUMBER_TASK_PROFILE,number_op:2,request:new TextEncoder().encode('{}').buffer,host_context:new Uint8Array(32).fill(8).buffer}});await self.onmessage({data:{type:"go",id:1}});
- if(messages.at(-1)?.type==="number_request"){const bytes=new Uint8Array(16),view=new DataView(bytes.buffer);view.setUint32(0,1,true);view.setUint32(4,status,true);view.setFloat64(8,status===0?42.25:0,true);await self.onmessage({data:{type:"host_reply",id:1,reply:bytes.buffer}});}
- return{messages,steps,observedStatus};
-}
-test("Number Worker retains instance and passes typed failure to real SDK step before terminal",async()=>{for(const status of[0,1,2,3,4,5,6]){const{messages,steps,observedStatus}=await numberWorker({status});assert.deepEqual(messages.map(value=>value.type),["ready","started","number_request","result"]);assert.equal(steps,2);assert.equal(observedStatus,status);}});
-test("Number Worker rejects a second operation and an operation outside its frozen spec",async()=>{for(const options of[{op:3},{repeat:true}]){const{messages}=await numberWorker(options);assert.equal(messages.at(-1).type,"host_error");assert.equal(messages.filter(value=>value.type==="number_request").length,options.repeat?1:0);}});
-
-async function animatorWorker({op=4,repeat=false,status=0}={}){
- const memory=new WebAssembly.Memory({initial:1,maximum:512}),messages=[];let allocations=0,steps=0,observedStatus=null;
- const exports={memory,cell_abi_version:()=>1,cell_alloc:()=>[128,512,768][allocations++],cell_host_step:(_entry,_input,_len,replyPtr,_replyLen,desc)=>{
- steps++;const view=new DataView(memory.buffer);
- if(steps===1||repeat){view.setUint32(1024,1,true);view.setUint32(1028,op,true);view.setFloat64(1032,op===4?0:0.75,true);view.setBigUint64(1040,0n,true);view.setUint32(desc,1024,true);view.setUint32(desc+4,24,true);return 2;}
- observedStatus=view.getUint32(replyPtr+4,true);new Uint8Array(memory.buffer).set(reply,2048);view.setUint32(desc,2048,true);view.setUint32(desc+4,reply.byteLength,true);return 0;
- }};
- const self={postMessage:value=>messages.push(value)};
- const realm=vm.createContext({...hostApiBindings,self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply, ANIMATOR_TASK_PROFILE,numberRequest,validateNumberReply,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,Instance:class{constructor(){this.exports=exports;}}}});
- vm.runInContext(source,realm,{filename:"worker.js"});await self.onmessage({data:{type:"invoke",id:1,module,entry_key:0,profile:ANIMATOR_TASK_PROFILE,animator_op:4,request:new TextEncoder().encode('{}').buffer,host_context:new Uint8Array(32).fill(8).buffer}});await self.onmessage({data:{type:"go",id:1}});
- if(messages.at(-1)?.type==="animator_request"){const bytes=new Uint8Array(16),view=new DataView(bytes.buffer);view.setUint32(0,1,true);view.setUint32(4,status,true);view.setFloat64(8,status===0?42.25:0,true);await self.onmessage({data:{type:"host_reply",id:1,reply:bytes.buffer}});}
- return{messages,steps,observedStatus};
-}
-test("Animator Worker retains instance and passes typed failure to real SDK step before terminal",async()=>{for(const status of[0,1,2,3,4,5,6]){const{messages,steps,observedStatus}=await animatorWorker({status});assert.deepEqual(messages.map(value=>value.type),["ready","started","animator_request","result"]);assert.equal(steps,2);assert.equal(observedStatus,status);}});
-test("Animator Worker rejects a second operation and an operation outside its frozen spec",async()=>{for(const options of[{op:5},{repeat:true}]){const{messages}=await animatorWorker(options);assert.equal(messages.at(-1).type,"host_error");assert.equal(messages.filter(value=>value.type==="animator_request").length,options.repeat?1:0);}});
+test("Worker rejects retired and unknown profiles before issuing a guest permit", async () => {
+  for (const profile of ["cell.host.public_number.task.v1", "cell.host.animator.task.v1", "unknown", null, undefined]) {
+    const { messages, exportCalls } = await run({ profile });
+    assert.deepEqual(messages.map(message => message.type), ["host_error"]);
+    assert.equal(messages[0].kind, "protocol");
+    assert.equal(exportCalls(), 0);
+  }
+});

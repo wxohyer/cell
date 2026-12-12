@@ -6,9 +6,8 @@
 - 部分替代：[ADR-0034](0034-large-document-roots-and-chunk-storage.md)中的旧项目兼容读取、
   旧恢复转换、双版本能力升级和兼容迁移退出要求；其作者权威、共享根、预算与故障保护不变。
 
-> **现行范围：** 本决策的历史兼容取舍不等于所有后续容器永远使用版本 1，也不禁止另行批准的
-> 显式离线工具。现在正式文档工程为 `cell-document-project` v3；普通打开不迁移，独立 Native
-> v2 → v3 路径见[格式基线](../architecture/format-baseline.md)。
+> **现行范围**见[格式基线](../architecture/format-baseline.md)。当前文档工程以
+> `cell-document-project` v3 结构作为初始基线，不提供旧格式读取或迁移。
 
 ## 2026-11-06 补充：全部文档格式重置为 1.0
 

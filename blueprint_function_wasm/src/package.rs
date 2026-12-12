@@ -1,7 +1,9 @@
 //! Closed, content-addressed packages. No paths are followed during validation.
 use crate::profile::{MAX_MODULE_BYTES, ModuleError, ValidatedModule, sha256};
 use crate::section::object_struct;
-use cell_blueprint_function::{LibraryIdentity, LibrarySpec};
+use cell_blueprint_function::{
+    CallableIdentity, ExactCallableRef, ImplementationRef, LibraryIdentity, LibrarySpec,
+};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
@@ -221,7 +223,10 @@ impl ValidatedPackage {
             validate_path(&module.path)?;
             if !module.path.starts_with("code/")
                 || !module.path.ends_with(".wasm")
-                || !crate::section::supported_abi_profile(module.abi_version, &module.profile)
+                || !cell_blueprint_function::is_callable_abi_profile(
+                    module.abi_version,
+                    &module.profile,
+                )
             {
                 return Err(failure(
                     PackageErrorKind::Contract,
@@ -237,9 +242,13 @@ impl ValidatedPackage {
                     .ok_or_else(|| failure(PackageErrorKind::Integrity, "module file absent"))?
                     .clone(),
             )?;
-            if module.profile != verified.section().profile
-                || module.abi_version != verified.section().abi_version
-            {
+            if module.abi_version != verified.section().abi_version {
+                return Err(failure(
+                    PackageErrorKind::Contract,
+                    "module path/ABI/profile differs",
+                ));
+            }
+            if module.profile != verified.section().profile {
                 return Err(failure(
                     PackageErrorKind::Contract,
                     "manifest module profile differs from actual module",
@@ -319,6 +328,29 @@ impl ValidatedPackage {
     }
     pub fn modules(&self) -> &BTreeMap<String, ValidatedModule> {
         &self.modules
+    }
+    /// Resolve only from the verified module entry. Package catalog order is
+    /// independent of dispatch order, and a reference alone grants no access.
+    pub fn callable_ref(&self, function_id: &str) -> Option<ExactCallableRef> {
+        let (module, entry) = self
+            .modules
+            .values()
+            .find_map(|module| module.entry(function_id).map(|entry| (module, entry)))?;
+        Some(ExactCallableRef {
+            identity: CallableIdentity {
+                library: self.library.identity(),
+                function_id: entry.function_id.clone(),
+                contract_version: entry.contract_version.clone(),
+                contract_digest: entry.contract_digest.clone(),
+            },
+            implementation: ImplementationRef::Wasm {
+                package_digest: self.digest.clone(),
+                module_digest: module.digest().into(),
+                entry_key: entry.entry_key,
+                abi_version: module.section().abi_version,
+                profile: module.section().profile.clone(),
+            },
+        })
     }
     pub fn files(&self) -> &BTreeMap<String, Arc<[u8]>> {
         &self.files

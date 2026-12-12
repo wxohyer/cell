@@ -504,10 +504,17 @@ pub(in super::super) fn record_diff(
     }
     let mut forward = SemanticDiff::default();
     let mut reverse = SemanticDiff::default();
+    static AUTHORING_RECORD_NAME: std::sync::OnceLock<cell_semantics::SemanticName> =
+        std::sync::OnceLock::new();
+    let record_name = AUTHORING_RECORD_NAME.get_or_init(|| {
+        "ui.authoring_record"
+            .parse()
+            .expect("static semantic name must be valid")
+    });
     for p in patches {
         let path = serde_json::to_vec(&p.path).map_err(invalid)?;
         let target = cell_semantics::SemanticRef::document_path(
-            "ui.authoring_record".parse().unwrap(),
+            record_name.clone(),
             asset.into_raw(),
             cell_semantics::SemanticPath::new(format!(
                 "ui/authoring-records/{}",
@@ -534,7 +541,7 @@ pub(in super::super) fn record_diff(
             .changes
             .push(cell_semantics::SemanticChange::PropertyChanged {
                 target: target.clone(),
-                property: "ui.authoring_record".parse().unwrap(),
+                property: record_name.clone(),
                 before: Some(old.clone()),
                 after: Some(new.clone()),
             });
@@ -542,7 +549,7 @@ pub(in super::super) fn record_diff(
             .changes
             .push(cell_semantics::SemanticChange::PropertyChanged {
                 target,
-                property: "ui.authoring_record".parse().unwrap(),
+                property: record_name.clone(),
                 before: Some(new),
                 after: Some(old),
             });

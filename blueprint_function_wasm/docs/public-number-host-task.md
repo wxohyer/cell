@@ -1,5 +1,7 @@
 # 公开 UI Number 业务 Host 平台（M6C3c）
 
+> 历史设计。该独立业务 Task 已退役，文中的 Web 脚本、探针与部署步骤已失效。当前可用接口见 [WASM 函数包](../README.md)。
+
 日期：2026-10-16。平台基线 `18b0dd59`，依赖 Definition/SDK 合同 `f1cac0dc`。
 本文记录源码合同与中心配方；原候选实测保留原source，当前Main正式Web r2仍待新运行收证。
 正式父 Runtime endpoint/目标 FIFO/授权由独立 App 切片接入，平台参考 Host 测试不冒充它。

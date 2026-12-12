@@ -202,7 +202,10 @@ impl FunctionPackageDocument {
                 || !digest_valid(&module.sha256)
                 || module.len == 0
                 || module.len > cell_blueprint_function_wasm::profile::MAX_MODULE_BYTES as u64
-                || module.abi_version != 1
+                || !blueprint_definition::function_library::is_callable_abi_profile(
+                    module.abi_version,
+                    &module.profile,
+                )
             {
                 return Err(invalid("invalid function package module descriptor"));
             }
@@ -220,7 +223,7 @@ impl FunctionPackageDocument {
                 profile: module.profile.clone(),
                 entries: module.entries.clone(),
             }
-            .validate()
+            .validate_projection()
             .map_err(|e| invalid(e.to_string()))?;
             for entry in &module.entries {
                 if !functions.insert(entry.function_id.as_str()) {
@@ -300,6 +303,17 @@ pub fn encode_function_package_document(
     document: &FunctionPackageDocument,
 ) -> Result<Vec<u8>, ProjectCommandError> {
     document.validate()?;
+    encode_validated(document)
+}
+
+/// Decode and validate once. No mutable alias escapes between validation and encoding.
+pub(crate) fn canonical_function_package_document(
+    bytes: &[u8],
+) -> Result<Vec<u8>, ProjectCommandError> {
+    encode_validated(&decode_function_package_document(bytes)?)
+}
+
+fn encode_validated(document: &FunctionPackageDocument) -> Result<Vec<u8>, ProjectCommandError> {
     let bytes = serde_json::to_vec_pretty(document).map_err(|e| invalid(e.to_string()))?;
     if bytes.len() > FUNCTION_PACKAGE_DOCUMENT_BYTES {
         return Err(invalid("function package descriptor exceeds 2 MiB"));

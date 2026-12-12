@@ -416,9 +416,8 @@ pub fn resolve_call(
         overrides.insert(parameter.key.clone(), local);
     }
     let call = if actual.host_context.is_some() {
-        // Entry validation already closes the exact profile contract; only this
         if !matches!(reference.implementation, ImplementationRef::Builtin { .. }) {
-            return Err("绑定对象上下文仅支持可信内置函数或 cell.node.v2 扩展节点".into());
+            return Err("函数库宿主上下文仅支持可信内置实现".into());
         }
         definition
             .validate_library_context_target(property)

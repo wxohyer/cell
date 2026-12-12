@@ -1001,21 +1001,6 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
 
-    fn library_animator_task_operation(
-        &mut self,
-        _scope: &InvocationScope,
-        _call: &EffectCallId,
-        _binding: &CompiledLibraryCall,
-        _operation: cell_runtime::LibraryAnimatorTaskOperation,
-        _context: &cell_runtime::LibraryObjectContext<'_>,
-    ) -> Result<f64, LibraryCallError> {
-        Err(LibraryCallError::new(
-            LibraryCallErrorKind::Unavailable,
-            "cell.node.v2.required",
-            "legacy animator_host WASM profile was removed; use cell.node.v2 Capability::BoundObject(Animator)",
-        ))
-    }
-
     fn library_public_number_function(
         &mut self,
         scope: &InvocationScope,

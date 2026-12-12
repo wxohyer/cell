@@ -32,9 +32,11 @@ export function appBufferDiag(task){return JSON.stringify({phase:task.phase,runn
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name=appBufferModule)]
-    pub(super) fn load_module(url: &str) -> js_sys::Promise;
+    pub(in crate::application_runtime_host::function_tasks) fn load_module(
+        url: &str,
+    ) -> js_sys::Promise;
     #[wasm_bindgen(js_name=appBufferYield)]
-    pub(super) fn yield_browser() -> js_sys::Promise;
+    pub(in crate::application_runtime_host::function_tasks) fn yield_browser() -> js_sys::Promise;
     #[wasm_bindgen(js_name=appBufferDiag)]
     fn diagnostics(task: &JsValue) -> String;
     #[wasm_bindgen(js_name=appBufferWorkerDiagnostic)]

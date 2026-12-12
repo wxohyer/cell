@@ -186,7 +186,6 @@ enum EntryDeltaProof<'a> {
     Checkpoint(&'a transition_reuse::VerifiedDeltaTransition),
 }
 
-
 // 核心拆分模块
 mod entry_validation;
 mod frame_verification;
@@ -195,9 +194,9 @@ mod image_resolution;
 mod open_flow;
 mod topology_and_saved_entry;
 
+pub(super) use history_and_endpoints::read_folders;
 pub(crate) use image_resolution::verify_resource_archive_context;
 pub(crate) use open_flow::{open, open_with_budget};
-pub(super) use history_and_endpoints::read_folders;
 
 // 子模块共享内部辅助函数
 use frame_verification::verify_frame;
@@ -214,7 +213,6 @@ use image_resolution::{open_verified_baseline, reserve_shared_baseline};
 #[path = "load_shared_bytes_tests.rs"]
 mod shared_bytes_tests;
 
-
 pub(crate) struct Loaded {
     pub state: ProjectResourceState,
     pub published: ProjectResourceState,
@@ -229,7 +227,6 @@ pub(crate) struct Loaded {
         crate::ProjectSessionEditResult,
     )>,
 }
-
 
 type AuthorReceipt = (
     crate::ProjectSessionEditRequest,

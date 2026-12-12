@@ -53,6 +53,30 @@ pub(super) fn restore(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     b: &mut Budget,
 ) -> Result<()> {
+    let copies = &current.state.working_copies;
+    let participates = |copy: &crate::ProjectWorkingCopy| {
+        copy.bytes
+            .working_state()
+            .is_some_and(|root| root.recover_reanchored_identities())
+    };
+    if current.history.undo_len() == 0 || !copies.values().any(participates) {
+        return Ok(());
+    }
+    // The stack and owner set have already passed the cold history and
+    // catalog limits. Pay for the additional ordered walk before starting it.
+    // HistoryIter owns two stacks of borrowed pointers. Allow for geometric
+    // growth through the maximum tree depth accepted by the history walker.
+    let stacks = (8 * history_walk::MAX_FRAMES * std::mem::size_of::<usize>() + 128) as u64;
+    b.work(stacks)?;
+    b.stage(stacks)?;
+    b.resident(stacks)?;
+    let levels = u64::from(usize::BITS - copies.len().leading_zeros()) + 2;
+    let step = std::mem::size_of::<Effect>() as u64
+        + levels * std::mem::size_of::<(AssetId, Endpoint)>() as u64;
+    b.work(
+        step.checked_mul(current.history.undo_len() as u64)
+            .ok_or_else(|| budget("history identity traversal"))?,
+    )?;
     let mut pending = BTreeMap::<AssetId, Endpoint>::new();
     for change in current.history.iter_undo() {
         let effect = &change
@@ -76,17 +100,9 @@ pub(super) fn restore(
             }
             continue;
         };
-        let Some(copy) = current.state.working_copies.get(owner) else {
-            continue;
-        };
-        if !copy
-            .bytes
-            .working_state()
-            .is_some_and(|root| root.recover_reanchored_identities())
-        {
+        if !copies.get(owner).is_some_and(participates) {
             continue;
         }
-        b.work((std::mem::size_of::<Effect>() + 2 * std::mem::size_of::<Endpoint>()) as u64)?;
         let source = match pending.get(owner) {
             Some(prior) if prior.image == *before && prior.revision == *before_revision => {
                 &prior.root
@@ -180,24 +196,34 @@ pub(super) fn restore(
         b.work(shell)?;
         b.stage(shell)?;
         b.resident(shell)?;
-        let candidate = ProjectDocumentBytes::from_working_state(endpoint.root);
+        let candidate = ProjectDocumentBytes::from_working_state(endpoint.root.clone());
         let canonical = canonical_typed_body(adapter.as_ref(), owner, &candidate, b)?;
         if !copy.bytes.is_materialized() {
-            // A WAL tail may still be a lazy Delta. Prepay its projection.
-            canonical_typed_body(adapter.as_ref(), owner, &copy.bytes, b)?;
+            // A WAL tail may still be a lazy Delta. Check its canonical
+            // projection under the same budget before borrowing its bytes.
+            let current_canonical = canonical_typed_body(adapter.as_ref(), owner, &copy.bytes, b)?;
+            b.work(2 * canonical.len() as u64)?;
+            require(
+                current_canonical == canonical,
+                "history identity WAL projection mismatch",
+            )?;
         }
-        b.work(2 * canonical.len() as u64)?;
-        require(
-            canonical.as_slice() == copy.bytes.materialize(canonical.len())?,
-            "history identity author projection mismatch",
-        )?;
-        copy.bytes = if candidate.materialize(candidate.size_upper_bound())? == canonical {
+        let original = copy.bytes.materialize(copy.bytes.size_upper_bound())?;
+        let replayed = candidate.materialize(candidate.size_upper_bound())?;
+        b.work(4 * original.len() as u64)?;
+        copy.bytes = if original == replayed {
             candidate
         } else {
+            // A reanchored Full may have canonicalized its old source. Only
+            // install that baseline when it matches the exact opened bytes.
+            require(
+                original == canonical,
+                "history identity author projection mismatch",
+            )?;
             b.work(shell)?;
             b.stage(shell)?;
             b.resident(shell)?;
-            ProjectDocumentBytes::with_baseline(candidate.working_state().unwrap().clone(), canonical)
+            ProjectDocumentBytes::with_baseline(endpoint.root, canonical)
         };
     }
     Ok(())

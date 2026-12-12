@@ -855,4 +855,3 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         receipts,
     })
 }
-

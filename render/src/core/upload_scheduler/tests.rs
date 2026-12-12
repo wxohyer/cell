@@ -1,6 +1,8 @@
 //! UploadScheduler 分块上传、预算背压与取消恢复单元测试。
 
+use super::scheduler::{Copy, chunk};
 use super::*;
+
 fn pattern(len: usize) -> Arc<[u8]> {
     (0..len)
         .map(|i| (i.wrapping_mul(37) % 251) as u8)

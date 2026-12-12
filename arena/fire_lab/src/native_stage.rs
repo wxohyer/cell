@@ -157,6 +157,7 @@ pub(crate) struct NativeStage {
     batches: Vec<Batch>,
     animated_nodes: Vec<usize>,
     animated_instances: Vec<Instance>,
+    animated_instances_dirty: bool,
     animated_tick: Option<u64>,
     active: Option<(PresetRecipe, bool)>,
     frame: wgpu::Buffer,
@@ -396,6 +397,7 @@ impl NativeStage {
             batches: Vec::new(),
             animated_nodes: Vec::new(),
             animated_instances: Vec::new(),
+            animated_instances_dirty: false,
             animated_tick: None,
             active: None,
             frame,
@@ -481,6 +483,7 @@ impl NativeStage {
             })
         });
         self.animated_instances = if animated { instances } else { Vec::new() };
+        self.animated_instances_dirty = false;
         self.batches = batches;
         self.active = Some((recipe, animated));
         Ok(())
@@ -503,10 +506,14 @@ impl NativeStage {
             && let Some(buffer) = &self.instances
         {
             for (&node, instance) in self.animated_nodes.iter().zip(&mut self.animated_instances) {
-                *instance =
-                    instance_at(*worlds.get(node).context("舞台节点缺少预览变换")?, [0.; 4])?;
+                let world = *worlds.get(node).context("舞台节点缺少预览变换")?;
+                self.animated_instances_dirty |= update_animated_instance(instance, world)?;
             }
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.animated_instances));
+            if self.animated_instances_dirty {
+                // 如果前一帧在更新中途失败，保留尚未上传的实例修改。
+                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.animated_instances));
+                self.animated_instances_dirty = false;
+            }
             self.animated_tick = Some(tick);
         }
         let mut point_lights = [PointLight::zeroed(); FIXED_LIGHTS];
@@ -630,6 +637,38 @@ fn gather<'a>(
         gather(child, world, pivot, grouped)?;
     }
     Ok(())
+}
+
+fn update_animated_instance(instance: &mut Instance, world: Mat4) -> Result<bool> {
+    if instance.world != world.to_cols_array_2d() {
+        *instance = instance_at(world, [0.; 4])?;
+        return Ok(true);
+    }
+    // 动画节点不使用静态舞台的枢轴标记。
+    let pivot_changed = instance.pivot != [0.; 4];
+    instance.pivot = [0.; 4];
+    Ok(pivot_changed)
+}
+
+#[cfg(test)]
+#[test]
+fn animated_instance_only_changes_for_a_new_world_or_static_pivot() {
+    let mut instance = instance_at(Mat4::IDENTITY, [1., 2., 3., 4.]).unwrap();
+    assert!(update_animated_instance(&mut instance, Mat4::IDENTITY).unwrap());
+    assert_eq!(instance.pivot, [0.; 4]);
+    assert!(!update_animated_instance(&mut instance, Mat4::IDENTITY).unwrap());
+
+    let world = matrix([
+        [2., 0., 0., 0.],
+        [0., 3., 0., 0.],
+        [0., 0., 4., 0.],
+        [1., 2., 3., 1.],
+    ]);
+    let expected = instance_at(world, [0.; 4]).unwrap();
+    assert!(update_animated_instance(&mut instance, world).unwrap());
+    assert_eq!(instance.world, expected.world);
+    assert_eq!(instance.normal, expected.normal);
+    assert!(!update_animated_instance(&mut instance, world).unwrap());
 }
 
 fn instance_at(world: Mat4, pivot: [f32; 4]) -> Result<Instance> {

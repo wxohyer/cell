@@ -400,7 +400,7 @@ impl SparseDemo {
         scene: &mut FireSimulation,
         turn: Option<Turn>,
         recipe: &mut RecipeRuntime,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if self.encoded_unconfirmed
             && let Some(timing) = &mut self.timing
         {
@@ -408,6 +408,7 @@ impl SparseDemo {
         }
         self.preview.submitted();
         self.encoded_unconfirmed = false;
+        let initializing_solver = !self.preview.is_prepared();
         self.preview.prepare(scene)?;
         let error = self
             .preview
@@ -431,6 +432,7 @@ impl SparseDemo {
                     .step_with(scene, |scene, solver| recipe.step(scene, solver))?,
             }
         }
-        Ok(())
+        // 空闲帧的光照更新不代表上次仿真推进已经恢复。
+        Ok(initializing_solver || turn.is_some())
     }
 }

@@ -10,6 +10,10 @@ pub const BRICKS_PER_TILE: i32 = 4;
 pub const TILE_BRICK_COUNT: u32 = 64;
 pub const RECORD_WORDS: usize = 32;
 pub const HASH_ROW: usize = 256;
+pub(super) fn hash_capacity(tile_capacity: usize) -> usize {
+    (tile_capacity * 2).max(HASH_ROW).next_power_of_two()
+}
+
 const LINGER_STEPS: u64 = 60;
 type Coord = [i32; 3];
 
@@ -187,8 +191,21 @@ impl TileDirectory {
         }
     }
 
-    pub fn take_created(&mut self) -> impl Iterator<Item = usize> {
+    pub fn take_created(&mut self) -> impl Iterator<Item = usize> + use<> {
         std::mem::take(&mut self.created).into_iter()
+    }
+
+    /// 合并本次新建的相邻槽位，跳过仍持有烟火数据的槽位。
+    pub(super) fn take_created_ranges(&mut self) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let mut slots = self.take_created().peekable();
+        std::iter::from_fn(move || {
+            let first = slots.next()?;
+            let mut end = first + 1;
+            while slots.next_if_eq(&end).is_some() {
+                end += 1;
+            }
+            Some((first, end - first))
+        })
     }
 
     pub fn tables(&mut self, capacity: usize) -> Result<TileTables> {
@@ -198,7 +215,8 @@ impl TileDirectory {
         );
         let (clusters, cluster_of) = self.clusters();
         let mut records = vec![-1; capacity * RECORD_WORDS];
-        let hash_len = (self.entries.len() * 2).max(HASH_ROW).next_power_of_two();
+        // GPU 用整张哈希纹理的容量作为掩码，直接生成对应的哈希表。
+        let hash_len = hash_capacity(capacity);
         let mut hash = vec![[-1; 4]; hash_len];
         let mut tiles = vec![[0, 0, 0, -1]; capacity];
         for (slot, record) in records.chunks_exact_mut(RECORD_WORDS).enumerate() {
@@ -329,6 +347,40 @@ fn union((a, b): (Coord, Coord), (c, d): (Coord, Coord)) -> (Coord, Coord) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tables_hash_against_texture_capacity() {
+        let mut directory = TileDirectory::new(false);
+        directory.need([1, 0, 0], [1, 0, 0], 0, 512).unwrap();
+        let tables = directory.tables(512).unwrap();
+        assert_eq!(tables.hash.len(), 1024);
+        assert_eq!(
+            tables.hash[tile_hash([1, 0, 0]) as usize & 1023],
+            [1, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn new_slot_ranges_do_not_clear_resident_tiles() {
+        let mut directory = TileDirectory::new(false);
+        for tile in [[0, -1, 0], [1, 0, 0], [2, -1, 0], [3, 0, 0]] {
+            directory.need(tile, tile, 0, 4).unwrap();
+        }
+        assert_eq!(
+            directory.take_created_ranges().collect::<Vec<_>>(),
+            [(0, 4)]
+        );
+        directory.set_ground(true);
+        directory.retire(1);
+        directory.need([4, 0, 0], [5, 0, 0], 1, 4).unwrap();
+        assert_eq!(
+            directory.take_created_ranges().collect::<Vec<_>>(),
+            [(0, 1), (2, 1)]
+        );
+        assert_eq!(directory.slot([1, 0, 0]), Some(1));
+        assert_eq!(directory.slot([3, 0, 0]), Some(3));
+        assert!(directory.take_created_ranges().next().is_none());
+    }
 
     #[test]
     fn capacity_rejection_keeps_tile_slots_and_allows_smaller_retries() {

@@ -1,6 +1,6 @@
 //! 从稀疏火焰接收 GPU 光照归约，为场景生成点光源。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use anyhow::{Context, Result, ensure};
@@ -41,6 +41,13 @@ struct Buffers {
     readback: wgpu::Buffer,
 }
 
+struct LightGroup {
+    textures: [wgpu::Texture; 3],
+    buffers: [wgpu::Buffer; 4],
+    sampler: wgpu::Sampler,
+    group: wgpu::BindGroup,
+}
+
 struct Pending {
     anchors: Vec<LightAnchor>,
     sample_volume: f32,
@@ -53,6 +60,7 @@ pub struct SceneLights {
     device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
     buffers: Option<Buffers>,
+    groups: VecDeque<LightGroup>,
     pending: Option<Pending>,
     measured: HashMap<u64, Measured>,
     generation: u64,
@@ -77,6 +85,7 @@ impl SceneLights {
             device: device.clone(),
             pipeline,
             buffers: None,
+            groups: VecDeque::new(),
             pending: None,
             measured: HashMap::new(),
             generation: 0,
@@ -216,6 +225,7 @@ impl SceneLights {
                 ),
                 readback: make("光源回读", sum_bytes, U::COPY_DST | U::MAP_READ),
             });
+            self.groups.clear();
         }
         let buffers = self.buffers.as_ref().expect("已分配光源缓冲");
         let tiles = lighting.tiles().context("光照瓦片目录尚未初始化")?;
@@ -226,33 +236,59 @@ impl SceneLights {
             }))
             .collect::<Vec<_>>();
         queue.write_buffer(&buffers.anchors, 0, bytemuck::cast_slice(&data));
-        let [field, smoke, spectrum] = [source.field, source.smoke, &lighting.spectrum]
-            .map(|texture| texture.create_view(&Default::default()));
-        let resources = [
-            (0, lighting.parameters.as_entire_binding()),
-            (1, wgpu::BindingResource::TextureView(&field)),
-            (2, wgpu::BindingResource::Sampler(&lighting.sampler)),
-            (8, wgpu::BindingResource::TextureView(&smoke)),
-            (11, wgpu::BindingResource::TextureView(&spectrum)),
-            (12, source.brick_pages.as_entire_binding()),
-            (13, tiles.as_entire_binding()),
-            (14, source.active.as_entire_binding()),
-            (15, buffers.anchors.as_entire_binding()),
-            (16, buffers.sums.as_entire_binding()),
+        let textures = [source.field, source.smoke, &lighting.spectrum];
+        let input_buffers = [
+            &lighting.parameters,
+            source.brick_pages,
+            tiles,
+            source.active,
         ];
-        let entries =
-            resources.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("场景光照绑定"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &entries,
+        let sampler = &lighting.sampler;
+        // 标量场在两套纹理之间交替。按实际资源复用绑定，扩容或重建时重新匹配。
+        let cached = self.groups.iter().position(|group| {
+            group.textures.each_ref() == textures
+                && group.buffers.each_ref() == input_buffers
+                && &group.sampler == sampler
         });
+        let group = if let Some(index) = cached {
+            self.groups.remove(index).expect("场景光照绑定存在")
+        } else {
+            let [field, smoke, spectrum] =
+                textures.map(|texture| texture.create_view(&Default::default()));
+            let resources = [
+                (0, lighting.parameters.as_entire_binding()),
+                (1, wgpu::BindingResource::TextureView(&field)),
+                (2, wgpu::BindingResource::Sampler(sampler)),
+                (8, wgpu::BindingResource::TextureView(&smoke)),
+                (11, wgpu::BindingResource::TextureView(&spectrum)),
+                (12, source.brick_pages.as_entire_binding()),
+                (13, tiles.as_entire_binding()),
+                (14, source.active.as_entire_binding()),
+                (15, buffers.anchors.as_entire_binding()),
+                (16, buffers.sums.as_entire_binding()),
+            ];
+            let entries =
+                resources.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("场景光照绑定"),
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            });
+            self.groups.truncate(1);
+            LightGroup {
+                textures: textures.map(Clone::clone),
+                buffers: input_buffers.map(Clone::clone),
+                sampler: sampler.clone(),
+                group,
+            }
+        };
+        self.groups.push_front(group);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.clear_buffer(&buffers.sums, 0, Some(sum_bytes));
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, &self.groups[0].group, &[]);
             pass.dispatch_workgroups_indirect(source.dispatch, offset);
         }
         encoder.copy_buffer_to_buffer(&buffers.sums, 0, &buffers.readback, 0, sum_bytes);
@@ -342,5 +378,6 @@ impl SceneLights {
     pub fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.measured.clear();
+        self.groups.clear();
     }
 }

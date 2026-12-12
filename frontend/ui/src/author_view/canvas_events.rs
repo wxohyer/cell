@@ -464,6 +464,9 @@ impl AuthorView {
                         && let Some((_, node)) = self.rows(&s).get(row)
                     {
                         Self::select(&mut s, *node, key_modifiers);
+                        if let Some(node) = *node {
+                            focus_node_if_outside_viewport_state(&mut s, node);
+                        }
                     }
                     self.reveal_row(row);
                     ctx.stop_propagation();
@@ -581,6 +584,7 @@ impl AuthorView {
                     let applied = next_pan - old_pan;
                     s.canvas.pan = next_pan;
                     s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                    s.canvas.pan_target = None;
                     s.canvas.pan_inertia.push(applied, 1. / 60.);
                     self.interaction.clear();
                     if self.interaction.take_drag().is_some() {
@@ -748,6 +752,9 @@ impl AuthorView {
                         self.keyboard_revision = Some(s.revision);
                         if let Some((_, id)) = rows.get(row as usize) {
                             Self::select(&mut s, *id, pointer.modifiers);
+                            if let Some(node) = *id {
+                                focus_node_if_outside_viewport_state(&mut s, node);
+                            }
                         } else if !s.read_only && !s.busy {
                             let index = row as usize;
                             if index < rows.len() + 3
@@ -818,6 +825,7 @@ impl AuthorView {
                             s.canvas.pan_dragging = true;
                             s.canvas.pan_inertia.cancel();
                             s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                            s.canvas.pan_target = None;
                             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                             ctx.capture_pointer();
                             ctx.stop_propagation();
@@ -1022,6 +1030,7 @@ impl AuthorView {
                 );
                 s.canvas.pan_inertia.cancel();
                 s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                s.canvas.pan_target = None;
                 ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                 return;
             }

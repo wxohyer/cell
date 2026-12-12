@@ -218,6 +218,7 @@ pub(super) fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
         state.canvas.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);
         state.mode = mode;
         state.canvas.pan_bounce_velocity = Vec2::ZERO;
+        state.canvas.pan_target = None;
         state.canvas.pan_dragging = false;
         state.inspector_number_preview = None;
         state.set_inspector_draft(&[]);
@@ -248,6 +249,7 @@ pub(super) fn fit_canvas_state(state: &mut State) -> bool {
     state.canvas.pan = inset + (available - state.canvas.viewport * zoom) * 0.5;
     state.canvas.pan_inertia.cancel();
     state.canvas.pan_bounce_velocity = Vec2::ZERO;
+    state.canvas.pan_target = None;
     state.canvas.pan_dragging = false;
     AuthorView::clear_preview_interaction(state);
     state.epoch = state.epoch.wrapping_add(1);
@@ -419,6 +421,7 @@ pub(super) fn set_view_zoom(state: &mut State, zoom: f32) {
     state.canvas.zoom = zoom;
     state.canvas.pan_inertia.cancel();
     state.canvas.pan_bounce_velocity = Vec2::ZERO;
+    state.canvas.pan_target = None;
     AuthorView::clear_preview_interaction(state);
     state.epoch = state.epoch.wrapping_add(1);
 }
@@ -473,6 +476,7 @@ pub(super) fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     state.canvas.viewport = viewport;
     state.canvas.pan_inertia.cancel();
     state.canvas.pan_bounce_velocity = Vec2::ZERO;
+    state.canvas.pan_target = None;
     state.preview_input.pointer = None;
     state.preview_input.focused = false;
     state.chrome.canvas_paint_epoch = state.chrome.canvas_paint_epoch.wrapping_add(1);

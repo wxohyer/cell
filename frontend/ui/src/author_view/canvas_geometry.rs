@@ -489,8 +489,10 @@ const RUBBER_BAND_INITIAL_SCALE: f32 = 0.55;
 const RUBBER_BAND_STIFFNESS: f32 = 60.0;
 const RUBBER_BAND_MAX_OVERSCROLL: f32 = 180.0;
 const BOUNCE_SPRING_OMEGA: f32 = 16.0;
+const FOCUS_SPRING_OMEGA: f32 = 14.0;
 const BOUNCE_STOP_EPSILON: f32 = 0.25;
 const BOUNCE_STOP_VELOCITY: f32 = 2.0;
+const NODE_VISIBLE_MIN_PX: f32 = 16.0;
 
 pub(super) fn canvas_ruler_offset(mode: UiAuthorMode) -> Vec2 {
     match mode {
@@ -628,7 +630,13 @@ pub(super) fn apply_rubber_band_pan_delta(
     )
 }
 
-fn step_critically_damped_axis(pos: &mut f32, vel: &mut f32, target: f32, dt: f32) -> bool {
+fn step_critically_damped_axis(
+    pos: &mut f32,
+    vel: &mut f32,
+    target: f32,
+    omega: f32,
+    dt: f32,
+) -> bool {
     let x = *pos - target;
     if x.abs() <= BOUNCE_STOP_EPSILON && vel.abs() <= BOUNCE_STOP_VELOCITY {
         let snapped = *pos != target;
@@ -636,7 +644,6 @@ fn step_critically_damped_axis(pos: &mut f32, vel: &mut f32, target: f32, dt: f3
         *vel = 0.0;
         return snapped;
     }
-    let omega = BOUNCE_SPRING_OMEGA;
     let exp = (-omega * dt).exp();
     let c = *vel + omega * x;
     let next_x = (x + c * dt) * exp;
@@ -666,9 +673,126 @@ pub(super) fn step_pan_bounce_back(
     }
     let target = clamp_canvas_pan(*pan, bounds, viewport, zoom, mode);
     let dt = dt.min(0.05);
-    let moved_x = step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, dt);
-    let moved_y = step_critically_damped_axis(&mut pan.y, &mut velocity.y, target.y, dt);
+    let moved_x =
+        step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, BOUNCE_SPRING_OMEGA, dt);
+    let moved_y =
+        step_critically_damped_axis(&mut pan.y, &mut velocity.y, target.y, BOUNCE_SPRING_OMEGA, dt);
     moved_x || moved_y
+}
+
+/// 使用临界阻尼弹簧将画布平滑缓动到指定目标位置，返回 `(本帧是否位移, 是否已到位)`。
+pub(super) fn step_pan_to_target(
+    pan: &mut Vec2,
+    velocity: &mut Vec2,
+    target: Vec2,
+    dt: f32,
+) -> (bool, bool) {
+    if !dt.is_finite() || dt <= 0.0 {
+        let settled = (*pan - target).length() <= BOUNCE_STOP_EPSILON
+            && velocity.length() <= BOUNCE_STOP_VELOCITY;
+        return (false, settled);
+    }
+    let dt = dt.min(0.05);
+    let moved_x =
+        step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, FOCUS_SPRING_OMEGA, dt);
+    let moved_y =
+        step_critically_damped_axis(&mut pan.y, &mut velocity.y, target.y, FOCUS_SPRING_OMEGA, dt);
+    let settled = *pan == target && *velocity == Vec2::ZERO;
+    (moved_x || moved_y, settled)
+}
+
+/// 判断节点在当前画布平移与缩放下是否位于可用视口区域内。
+pub(super) fn node_visible_in_canvas_viewport(
+    node_world: Rect,
+    pan: Vec2,
+    bounds: Rect,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> bool {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return true;
+    }
+    let inset = canvas_ruler_offset(mode);
+    let size = bounds.size();
+    if size.x <= inset.x || size.y <= inset.y {
+        return true;
+    }
+    let node_screen = Rect::from_min_max(pan + node_world.min * zoom, pan + node_world.max * zoom);
+    let overlap_w = node_screen.max.x.min(size.x) - node_screen.min.x.max(inset.x);
+    let overlap_h = node_screen.max.y.min(size.y) - node_screen.min.y.max(inset.y);
+    let min_vis_w = NODE_VISIBLE_MIN_PX.min(node_screen.width() * 0.5).max(1.0);
+    let min_vis_h = NODE_VISIBLE_MIN_PX.min(node_screen.height() * 0.5).max(1.0);
+    overlap_w >= min_vis_w && overlap_h >= min_vis_h
+}
+
+/// 计算将节点居中到可用画布视口中心所需的目标平移值（钳制在安全边界内）。
+pub(super) fn canvas_pan_target_for_node(
+    node_world: Rect,
+    bounds: Rect,
+    viewport: Vec2,
+    zoom: f32,
+    mode: UiAuthorMode,
+) -> Option<Vec2> {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return None;
+    }
+    let inset = canvas_ruler_offset(mode);
+    let size = bounds.size();
+    if size.x <= inset.x || size.y <= inset.y {
+        return None;
+    }
+    let content_center = (inset + size) * 0.5;
+    let node_center = (node_world.min + node_world.max) * 0.5;
+    let ideal_pan = content_center - node_center * zoom;
+    Some(clamp_canvas_pan(ideal_pan, bounds, viewport, zoom, mode))
+}
+
+/// 若节点当前不在设计画布视口内，则启动平滑缓动将其移动到视口中心。
+pub(super) fn focus_node_if_outside_viewport_state(s: &mut State, node: UiNodeId) -> bool {
+    if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
+        return false;
+    }
+    let Some(preview_node) = s
+        .preview
+        .as_ref()
+        .and_then(|p| p.geometry())
+        .and_then(|g| g.nodes.get(&node))
+        .filter(|n| n.visible)
+    else {
+        return false;
+    };
+    let node_world = preview_node.actual_bounds;
+    if ![node_world.min.x, node_world.min.y, node_world.max.x, node_world.max.y]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return false;
+    }
+    if node_visible_in_canvas_viewport(
+        node_world,
+        s.canvas.pan,
+        s.canvas.bounds,
+        s.canvas.zoom,
+        s.mode,
+    ) {
+        return false;
+    }
+    let Some(target) = canvas_pan_target_for_node(
+        node_world,
+        s.canvas.bounds,
+        s.canvas.viewport,
+        s.canvas.zoom,
+        s.mode,
+    ) else {
+        return false;
+    };
+    if (target - s.canvas.pan).length() <= BOUNCE_STOP_EPSILON {
+        return false;
+    }
+    s.canvas.pan_inertia.cancel();
+    s.canvas.pan_dragging = false;
+    s.canvas.pan_target = Some(target);
+    true
 }
 
 pub(super) fn canvas_grid_step(zoom: f32) -> f32 {
@@ -805,6 +929,7 @@ impl AuthorView {
                 set_view_mode(s, UiAuthorMode::Design);
                 s.canvas.pan_inertia.cancel();
                 s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                s.canvas.pan_target = None;
                 s.canvas.pan_dragging = false;
                 Self::clear_preview_interaction(s);
                 if let Some(preview) = &mut s.preview {
@@ -815,6 +940,7 @@ impl AuthorView {
                 set_view_mode(s, UiAuthorMode::Preview);
                 s.canvas.pan_inertia.cancel();
                 s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                s.canvas.pan_target = None;
                 s.canvas.pan_dragging = false;
                 Self::clear_preview_interaction(s);
             }

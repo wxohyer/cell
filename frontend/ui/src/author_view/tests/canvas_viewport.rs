@@ -1225,3 +1225,80 @@ fn canvas_ruler_corner_double_click_and_shift_1_fit_canvas() {
     assert!(views.drain_actions().is_empty());
 }
 
+#[test]
+fn focus_offscreen_node_eases_smoothly_to_viewport_center_and_visible_node_stays_put() {
+    let (views, mut scene, node) = canvas_fixture();
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+
+    // 初始状态下节点位于视口内，调用 focus_node_if_outside_viewport 不应移动画布。
+    let initial_pan = views.state.borrow().canvas.pan;
+    assert!(!views.focus_node_if_outside_viewport(node));
+    assert_eq!(views.state.borrow().canvas.pan, initial_pan);
+    assert!(!views.pan_inertia_active());
+
+    // 将画布放大并平移，使节点完全移出当前视口。
+    assert!(views.set_zoom_factor(2.0));
+    views.state.borrow_mut().canvas.pan = Vec2::new(-500., -400.);
+    let offscreen_pan = views.state.borrow().canvas.pan;
+
+    assert!(views.focus_node_if_outside_viewport(node));
+    assert!(views.pan_inertia_active());
+
+    // 推进帧循环，验证画布单调平滑地缓动到节点居中位置并自然停止。
+    let mut prev_dist = f32::INFINITY;
+    let target = views.state.borrow().canvas.pan_target.expect("pan_target set");
+    let mut settled = false;
+    for _ in 0..180 {
+        let active = views.tick_pan_inertia(1. / 60.);
+        let cur = views.state.borrow().canvas.pan;
+        let dist = (cur - target).length();
+        assert!(
+            dist <= prev_dist + 0.001,
+            "focus ease should move monotonically toward target without overshoot"
+        );
+        prev_dist = dist;
+        if !active {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "focus ease must settle within 3 seconds");
+    assert!(!views.pan_inertia_active());
+
+    let final_pan = views.state.borrow().canvas.pan;
+    assert_ne!(final_pan, offscreen_pan);
+    assert!((final_pan - target).length() < 0.01);
+
+    // 到位后节点中心应位于可用画布视口中心（扣除 24px 标尺）。
+    let (node_center, zoom) = {
+        let s = views.state.borrow();
+        let bounds = s.preview.as_ref().unwrap().geometry().unwrap().nodes[&node].actual_bounds;
+        ((bounds.min + bounds.max) * 0.5, s.canvas.zoom)
+    };
+    let screen_center = final_pan + node_center * zoom;
+    let viewport_center = (Vec2::splat(24.) + size) * 0.5;
+    assert!(
+        (screen_center - viewport_center).length() < 0.5,
+        "node should be centered in usable viewport: {screen_center:?} vs {viewport_center:?}"
+    );
+}
+
+#[test]
+fn manual_pan_cancels_in_flight_focus_ease() {
+    let (views, mut scene, node) = canvas_fixture();
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+
+    assert!(views.set_zoom_factor(2.0));
+    views.state.borrow_mut().canvas.pan = Vec2::new(-500., -400.);
+    assert!(views.focus_node_if_outside_viewport(node));
+    assert!(views.tick_pan_inertia(1. / 60.));
+    assert!(views.state.borrow().canvas.pan_target.is_some());
+
+    // 用户手动平移画布应立即取消进行中的自动居中缓动。
+    assert!(views.pan_canvas_by(Vec2::new(10., 0.)));
+    assert!(views.state.borrow().canvas.pan_target.is_none());
+}
+
+

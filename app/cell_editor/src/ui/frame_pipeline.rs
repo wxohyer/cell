@@ -151,6 +151,8 @@ impl CellEditor {
         self.editor_documents
             .sync_scene_display_widgets(&mut self.declarative);
         self.author_views.tick_pan_inertia(delta_seconds);
+        self.author_views
+            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
         if graph_visible && let Some(trial) = &self.application_run_ui.graph_trial_canvas {

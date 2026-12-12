@@ -1,4 +1,5 @@
 //! Private application debugger state. Runtime leases remain the only control authority.
+use super::debug_inspection::short_id;
 use super::*;
 use crate::debug_breakpoints::{
     BreakpointConfiguration, BreakpointPage, BreakpointRecord, BreakpointTarget, MAX_PAGE_RECORDS,
@@ -200,6 +201,9 @@ impl CellEditor {
                     && bindings.generation == page.generation
                     && self.breakpoint_binding.error.is_none()
             });
+        let author = (!live_matches)
+            .then(|| self.project_controller.blueprint_snapshot())
+            .flatten();
         let records = page
             .records
             .iter()
@@ -211,57 +215,78 @@ impl CellEditor {
                         .find(|bound| bound.target == record.target)
                 });
                 let state = if !record.enabled {
-                    "已禁用".to_owned()
+                    "已停用"
                 } else if let Some(binding) = binding {
-                    format!(
-                        "已绑定 {} 个冻结版本 / 未绑定 {} 个",
-                        binding.bound_sources.len(),
-                        binding.unbound_sources.len()
-                    )
+                    if binding.bound_sources.is_empty() {
+                        "未绑定"
+                    } else if binding.unbound_sources.is_empty() {
+                        "已绑定"
+                    } else {
+                        "部分绑定"
+                    }
                 } else if self.breakpoint_binding.error.is_some() && live_matches {
-                    "绑定失败".into()
+                    "绑定失败"
                 } else if live_matches {
-                    "待绑定".into()
+                    "待绑定"
                 } else {
-                    "离线，待运行绑定".into()
+                    "已启用"
                 };
-                format!(
-                    "{} / {} / {} / {} · {}",
-                    record.target.asset,
-                    record.target.definition,
-                    record.target.graph,
-                    record.target.node,
-                    state
-                )
+                let target = record.target;
+                // A frozen location must never borrow a label from a newer author graph.
+                let name = if live_matches {
+                    self.debugger_ui.inspection.breakpoint_name(target)
+                } else {
+                    author
+                        .filter(|snapshot| {
+                            snapshot.project == target.project
+                                && snapshot.asset == target.asset
+                                && snapshot.graph
+                                    == blueprint_editor::GraphTarget::Definition {
+                                        definition: target.definition,
+                                        graph: target.graph,
+                                    }
+                        })
+                        .and_then(|snapshot| snapshot.document.node(target.node))
+                        .map(|node| node.title.as_str())
+                };
+                let label = name
+                    .filter(|name| !name.is_empty())
+                    .map(|name| {
+                        name.chars()
+                            .filter(|ch| !ch.is_control())
+                            .take(24)
+                            .collect::<String>()
+                    })
+                    .unwrap_or_else(|| format!("图 {}", short_id(target.graph)));
+                format!("{state} · {label} · {}", short_id(target.node))
             })
             .collect();
-        let first = if page.records.is_empty() {
-            0
+        let mut summary = if page.total == page.records.len() {
+            let enabled = page.records.iter().filter(|r| r.enabled).count();
+            format!("共 {} 个 · 已启用 {enabled} 个", page.total)
         } else {
-            page.offset + 1
+            format!(
+                "共 {} 个 · 第 {}–{} 个",
+                page.total,
+                page.offset + 1,
+                page.offset + page.records.len()
+            )
         };
-        let mut summary = format!(
-            "共 {} 个 · 显示 {}–{} · 期望代际 {} · 已保存 {:?} · 保存状态 {:?}",
-            page.total,
-            first,
-            page.offset + page.records.len(),
-            page.generation,
-            status.saved_generation,
-            status.phase
-        );
         if let Some(error) = &status.error {
             summary.push_str(&format!("\n保存错误：{error}"));
         }
         if live_matches && let Some(error) = &self.breakpoint_binding.error {
             summary.push_str(&format!("\n运行绑定错误：{error}"));
         }
+        let selected = page
+            .records
+            .iter()
+            .position(|record| Some(record.target) == self.debugger_ui.selected_breakpoint);
         BreakpointListModel {
             summary,
             records,
-            selected: page
-                .records
-                .iter()
-                .position(|record| Some(record.target) == self.debugger_ui.selected_breakpoint),
+            selected,
+            selected_enabled: selected.map(|index| page.records[index].enabled),
             available: self.validate_breakpoint_list().is_ok(),
             has_records: page.total > 0,
             previous: page.offset > 0,
@@ -446,8 +471,7 @@ impl CellEditor {
             self.show_runtime_debugger_panel();
         }
         if self.application_run_ui.shared.borrow().is_none() {
-            self.debugger_ui.status =
-                "选择调试项目主入口或当前作者图。短调用将在首个真实节点前暂停。".into();
+            self.debugger_ui.status = "从顶部工具栏启动调试，或选择「运行 → 调试项目」。".into();
             if self.debugger_ui.view.is_none() {
                 self.mount_runtime_debugger()?;
             }
@@ -542,6 +566,11 @@ impl CellEditor {
     }
     fn mount_runtime_debugger(&mut self) -> Result<(), String> {
         self.refresh_breakpoint_page();
+        let layout = self
+            .debugger_ui
+            .view
+            .as_ref()
+            .map(|view| view.layout(self.declarative.runtime().scene()));
         let (root, view) = DebuggerView::new(&self.declarative.theme());
         let mut result = Ok(());
         self.declarative
@@ -562,6 +591,9 @@ impl CellEditor {
                     .map_err(|e| e.to_string());
             });
         result?;
+        if let Some(layout) = layout {
+            view.restore_layout(self.declarative.runtime_mut().scene_mut(), layout);
+        }
         self.debugger_ui.view = Some(view);
         self.debugger_ui.projection_stale = false;
         self.debugger_ui.start_graph = self.project_controller.blueprint_edit_context();
@@ -617,12 +649,69 @@ impl CellEditor {
             && self.authorize_debug_access(DebugAccess::Control).is_ok()
     }
 
-    pub(super) fn control_graph_trial_debugger(
+    pub(super) fn titlebar_debugger_control_enabled(&self, intent: DebuggerIntent) -> bool {
+        match intent {
+            DebuggerIntent::StartGraph => {
+                self.explicit_run_command_enabled(CellEditorCommand::TryCurrentGraph) == Some(true)
+            }
+            DebuggerIntent::StartProject => {
+                self.project_controller.current_project_id().is_some()
+                    && !self.application_run_ui.running()
+                    && !self.application_run_ui.tasks.is_pending()
+            }
+            DebuggerIntent::Pause => {
+                self.debugger_ui.lease.is_none()
+                    && self
+                        .debugger_ui
+                        .selected
+                        .and_then(|index| self.debugger_ui.targets.get(index))
+                        .is_some_and(|target| {
+                            matches!(
+                                target.state,
+                                cell_runtime::DebugTargetState::Active
+                                    | cell_runtime::DebugTargetState::Yielded
+                            )
+                        })
+                    && self.runtime_debugger_can_control()
+            }
+            DebuggerIntent::Continue
+            | DebuggerIntent::Into
+            | DebuggerIntent::Over
+            | DebuggerIntent::Out => {
+                let selection = self
+                    .application_run_ui
+                    .shared
+                    .borrow()
+                    .as_ref()
+                    .and_then(|live| live.run.session().debug_selection());
+                selection.is_some_and(|lease| {
+                    (intent == DebuggerIntent::Continue || lease.core_pause_generation.is_some())
+                        && self.runtime_debugger_can_control()
+                })
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn execute_titlebar_debugger_intent(
         &mut self,
         intent: DebuggerIntent,
     ) -> Result<(), String> {
-        if self.application_run_ui.graph_trial_canvas.is_none() {
-            return Err("图试跑调试已结束".into());
+        if !self.titlebar_debugger_control_enabled(intent) {
+            return Err("调试目标或运行状态已变化，请重新选择。".into());
+        }
+        // The toolbar validates its own document/run owner. Starting must not
+        // depend on the last document presented by a hidden debugger panel.
+        match intent {
+            DebuggerIntent::StartProject => return self.start_application_run_debug(),
+            DebuggerIntent::StartGraph => {
+                let graph = self
+                    .project_controller
+                    .blueprint_edit_context()
+                    .ok_or("当前没有可调试的逻辑图")?;
+                return self.start_application_graph_debug(graph);
+            }
+            _ => {}
         }
         // Resolve the current runtime selection even when the debugger panel is hidden.
         self.refresh_runtime_debugger(false)?;
@@ -632,15 +721,14 @@ impl CellEditor {
     }
 
     pub(super) fn continue_from_titlebar(&mut self) -> Result<(), String> {
-        let has_debug_selection = self.application_run_ui.graph_trial_canvas.is_some()
-            && self
-                .application_run_ui
-                .shared
-                .borrow()
-                .as_ref()
-                .is_some_and(|live| live.run.session().debug_selection().is_some());
+        let has_debug_selection = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .is_some_and(|live| live.run.session().debug_selection().is_some());
         if has_debug_selection {
-            self.control_graph_trial_debugger(DebuggerIntent::Continue)
+            self.execute_titlebar_debugger_intent(DebuggerIntent::Continue)
         } else {
             self.resume_application_run()
         }
@@ -664,13 +752,22 @@ impl CellEditor {
         let inspect_current = self.authorize_debug_access(DebugAccess::Inspect).ok()
             == self.debugger_ui.proof
             && self.debugger_ui.proof.is_some();
-        let stack = String::new();
-        let variables = String::new();
+        let run = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .map(|live| live.run.observe().state);
         let model = DebuggerModel {
-            run: self.debugger_ui.proof.map_or_else(
-                || "运行已退休".into(),
-                |p| format!("运行 {} · 文本默认隐藏", p.run),
-            ),
+            run: match run {
+                Some(cell_runtime::RunState::Preparing) => "准备中",
+                Some(cell_runtime::RunState::Running) => "运行中",
+                Some(cell_runtime::RunState::Paused) => "已暂停",
+                Some(cell_runtime::RunState::Completed) => "已完成",
+                Some(cell_runtime::RunState::Faulted) => "运行故障",
+                Some(cell_runtime::RunState::Stopped) | None => "未运行",
+            }
+            .into(),
             targets: self
                 .debugger_ui
                 .targets
@@ -678,15 +775,20 @@ impl CellEditor {
                 .filter(|_| inspect_current)
                 .map(|t| {
                     format!(
-                        "Owner {} / 实例 {} / 调用 {} · {:?}",
-                        t.scope.owner.owner, t.scope.instance.instance, t.scope.invocation, t.state
+                        "实例 {} · 调用 {}",
+                        short_id(t.scope.instance.instance),
+                        short_id(t.scope.invocation)
                     )
                 })
                 .collect(),
             selected: self.debugger_ui.selected,
-            status: self.debugger_ui.status.clone(),
-            stack,
-            variables,
+            status: self
+                .debugger_ui
+                .inspection
+                .limit_status()
+                .unwrap_or_else(|| self.debugger_ui.status.clone()),
+            stack: String::new(),
+            variables: String::new(),
             inspection,
             can_control: self.runtime_debugger_can_control(),
             can_continue: self.debugger_ui.lease.is_some(),
@@ -724,12 +826,6 @@ impl CellEditor {
         };
         let result = self.execute_debugger_intent(intent);
         if let Err(error) = result {
-            if matches!(
-                intent,
-                DebuggerIntent::StartProject | DebuggerIntent::StartGraph
-            ) {
-                self.show_application_prompt(error.clone());
-            }
             self.debugger_ui.status = error;
             self.sync_runtime_debugger();
         }
@@ -764,23 +860,6 @@ impl CellEditor {
         if intent == DebuggerIntent::Refresh && self.application_run_ui.shared.borrow().is_none() {
             self.sync_runtime_debugger();
             return Ok(());
-        }
-        if matches!(
-            intent,
-            DebuggerIntent::StartProject | DebuggerIntent::StartGraph
-        ) {
-            if self.debugger_ui.start_session
-                != self.project_controller.application_session_generation()
-            {
-                return Err("调试启动来源项目已变化".into());
-            }
-            return if intent == DebuggerIntent::StartProject {
-                self.start_application_run_debug()
-            } else {
-                self.start_application_graph_debug(
-                    self.debugger_ui.start_graph.ok_or("当前没有可试跑作者图")?,
-                )
-            };
         }
         let proof = self.authorize_debug_access(
             if matches!(intent, DebuggerIntent::Refresh | DebuggerIntent::Select(_)) {

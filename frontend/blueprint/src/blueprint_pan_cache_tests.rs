@@ -122,7 +122,8 @@ fn input_device_change_refreshes_only_its_node_mesh() {
         &[],
         1.,
         None,
-        Some(&keyboard)
+        Some(&keyboard),
+        None,
     ));
     assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (2, 1));
     assert!(cache.prepare_selection_with_wires(
@@ -132,9 +133,54 @@ fn input_device_change_refreshes_only_its_node_mesh() {
         &[],
         1.,
         None,
-        Some(&mouse)
+        Some(&mouse),
+        None,
     ));
     assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (3, 1));
+}
+
+#[test]
+fn variable_rename_refreshes_only_the_bound_node_meshes() {
+    use blueprint_editor::{
+        AuthorValue, BlueprintDefinition, NodeProperty, PinType, VariableDeclaration,
+    };
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    let variable = SequenceIdGenerator::new(875_000).generate();
+    let mut graph = BlueprintEditor::new();
+    graph.add_node(NodeTemplate::GetVariable, Vec2::ZERO);
+    graph.add_node(NodeTemplate::SetVariable, Vec2::new(250., 0.));
+    for node in &mut graph.nodes {
+        node.property = NodeProperty::Variable(Some(variable));
+    }
+    graph.add_node(NodeTemplate::PrintString, Vec2::new(520., 0.));
+    let graph = Arc::new(graph);
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    let mut cache = PanCache::default();
+    for (name, rebuilds) in [("Health", 3), ("MaxHealth", 5)] {
+        let mut definition = BlueprintDefinition::new(SequenceIdGenerator::new(876_000).generate());
+        definition.variables.push(VariableDeclaration {
+            id: variable,
+            name: name.into(),
+            data_type: PinType::Integer,
+            default: AuthorValue::Integer(0),
+        });
+        let titles = Arc::new(
+            crate::blueprint_surface::variable_access::variable_access_titles(&definition, None),
+        );
+        assert!(cache.prepare_selection_with_wires(
+            &mut renderer,
+            &graph,
+            0,
+            &[],
+            1.,
+            None,
+            None,
+            Some(&titles),
+        ));
+        assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (rebuilds, 1));
+    }
 }
 
 #[test]

@@ -15,6 +15,12 @@ impl CellEditor {
             mounted_rows.push(output);
         }
         mounted_rows.extend(self.behavior_reuse.outputs_mut());
+        if let Some(tree) = &mut self.variable_tree {
+            mounted_rows.extend(tree.outputs_mut());
+        }
+        if let Some(tree) = &mut self.function_tree {
+            mounted_rows.extend(tree.outputs_mut());
+        }
         if let Some(form) = &mut self.blueprint_variables {
             mounted_rows.extend(form.outputs_mut());
         }
@@ -354,8 +360,11 @@ impl CellEditor {
             breakpoint_binding: Default::default(),
             breakpoint_canvas: Default::default(),
             behavior_reuse: Default::default(),
+            variable_tree: None,
+            function_tree: None,
             blueprint_variables: None,
             blueprint_functions: None,
+            detached_declarations: Vec::new(),
             blueprint_member_submission: None,
             #[cfg(feature = "memory-first-authoring")]
             recovery_prompt: session_recovery::RecoveryPrompt::new(),
@@ -481,6 +490,28 @@ impl CellEditor {
                 }
             },
         );
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.ids.secondary_side_bar,
+            |widget| {
+                let host = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::SideBarHost>()
+                    .unwrap();
+                let functions = host
+                    .take_page("blueprint-functions")
+                    .expect("functions view");
+                host.merge_page_into(
+                    "blueprint-variables",
+                    functions,
+                    eui_components::SideBarViewPlacement::Bottom,
+                );
+                // Declaration editors are only mounted by explicit View commands.
+                for key in ["variable-declarations", "function-declarations"] {
+                    app.detached_declarations
+                        .push(host.remove_page(key).expect("declaration page"));
+                }
+            },
+        );
         app.scene_ui.hierarchy = app
             .hierarchy_views
             .tree_id(crate::hierarchy_views::HierarchyKind::Scene)
@@ -586,6 +617,8 @@ impl CellEditorIds {
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,
             blueprint_functions_panel: id("blueprint-functions-panel")?,
+            variable_declarations_panel: id("variable-declarations-panel")?,
+            function_declarations_panel: id("function-declarations-panel")?,
             function_library_panel: id("function-library-panel")?,
             #[cfg(feature = "memory-first-authoring")]
             session_recovery_panel: id("session-recovery-panel")?,

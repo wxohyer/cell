@@ -7,6 +7,7 @@ impl Widget for View {
         self.inline_editor.event_once_theme = *theme;
         self.inline_editor.event_once_menu.apply_theme(theme);
         self.node_search.apply_theme(theme);
+        self.variable_access_menu.apply_theme(theme);
     }
     fn id(&self) -> WidgetId {
         self.id
@@ -21,7 +22,9 @@ impl Widget for View {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.organization_layout_pending() {
+        if self.organization_layout_pending()
+            || (self.variable_access_menu.is_visible() && !self.variable_access_menu_valid())
+        {
             return eui::WidgetInvalidation::Layout;
         }
         let dirty = self.dirty
@@ -158,16 +161,23 @@ impl Widget for View {
                         && release.is_none()
                         && !has_retracting_wires
                         && self.inline_editor.field.is_none()
-                        && self.render_caches.pan_cache.borrow_mut().prepare_selection_with_wires(
-                            r,
-                            d,
-                            // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
-                            0,
-                            selection,
-                            scale,
-                            self.wire_preview(d),
-                            s.input_event_icons(),
-                        )
+                        && !s.pin_effects.manual
+                        && s.pin_effects.preview.is_none()
+                        && self
+                            .render_caches
+                            .pan_cache
+                            .borrow_mut()
+                            .prepare_selection_with_wires(
+                                r,
+                                d,
+                                // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
+                                0,
+                                selection,
+                                scale,
+                                self.wire_preview(d),
+                                s.input_event_icons(),
+                                s.variable_access_titles(),
+                            )
                     {
                         self.render_caches.cache_presented.set(true);
                         if self.hover.pin_hover.has_connected_wire(d, self.wire_preview(d)) {
@@ -330,7 +340,13 @@ impl Widget for View {
                         let is_boundary = BlueprintPaint::is_method_boundary(node.template);
                         if marker.current {
                             // 暂停态直接将原节点自身圆角边框着色为黄色（不再外加直角框），并重绘引脚保持层序。
-                            let corner_radius = if is_boundary { 6.0 * scale } else { 7.0 * scale };
+                            let corner_radius = if BlueprintPaint::is_get(node) {
+                                rect.height() * 0.5
+                            } else if is_boundary {
+                                6.0 * scale
+                            } else {
+                                7.0 * scale
+                            };
                             let border_width = (if is_boundary { 1.5 } else { 2.0 }) * scale;
                             r.draw_rounded_rect(
                                 rect,
@@ -341,6 +357,9 @@ impl Widget for View {
                             if let Some(connected) = connected_for_paused.as_ref() {
                                 let pos = self.node_position(node);
                                 for pin_index in 0..node.pin_count() {
+                                    if self.hidden_pin(node, pin_index) {
+                                        continue;
+                                    }
                                     BlueprintPaint::draw_pin_with_pin_state(
                                         r,
                                         connected,
@@ -632,6 +651,9 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties(visitor);
             self.org.organization_controls.visit(visitor);
+            if self.variable_access_menu.is_visible() && self.variable_access_menu_valid() {
+                visitor(&self.variable_access_menu);
+            }
             if self.org.organization_menu.is_visible() && self.organization_menu_valid() {
                 visitor(&self.org.organization_menu);
             }
@@ -662,6 +684,9 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties_mut(visitor);
             self.org.organization_controls.visit_mut(visitor);
+            if self.variable_access_menu.is_visible() && self.variable_access_menu_valid() {
+                visitor(&mut self.variable_access_menu);
+            }
             if self.org.organization_menu.is_visible() && self.organization_menu_valid() {
                 visitor(&mut self.org.organization_menu);
             }
@@ -723,7 +748,9 @@ impl Widget for View {
                 return;
             }
         }
-        if ctx.target() == self.inline_editor.event_once_menu.id() || ctx.target() == self.org.organization_menu.id()
+        if ctx.target() == self.inline_editor.event_once_menu.id()
+            || ctx.target() == self.org.organization_menu.id()
+            || ctx.target() == self.variable_access_menu.id()
         {
             return;
         }
@@ -1167,9 +1194,11 @@ impl Widget for View {
                                         })
                                     } else {
                                         if let Some(click) = value_click {
-                                            if click.double_click {
+                                            if click.activate {
                                                 if let Some(target) = document.node(node) {
-                                                    if target.template
+                                                    if let Some(index) = click.input {
+                                                        self.begin_numeric_input(target, index, context, click.anchor, ctx);
+                                                    } else if target.template
                                                         == blueprint_editor::NodeTemplate::Timeline
                                                     {
                                                         let mut s = self.state.borrow_mut();
@@ -1206,16 +1235,27 @@ impl Widget for View {
                                     origin,
                                     scale,
                                     ..
-                                } => self
-                                    .wire_candidate(
+                                } => {
+                                    let candidate = self.wire_candidate(
                                         &document,
                                         node,
                                         pin,
                                         pointer.position,
                                         origin,
                                         scale,
-                                    )
-                                    .and_then(|candidate| {
+                                    );
+                                    if candidate.is_none()
+                                        && contains(self.bounds, pointer.position)
+                                        && self.blank_canvas_point(&document, pointer.position)
+                                        && self.state.borrow().can_create_connected()
+                                        && let Some(source) = document.node(node)
+                                        && source.pin(pin).is_some_and(|p| p.direction == PinDirection::Output
+                                            || !document.connections.iter().any(|e| e.to_node == node && e.to_pin == pin))
+                                        && self.open_node_search(pointer.position, ctx)
+                                    {
+                                        self.node_search.restrict_to_pin(source, pin);
+                                    }
+                                    candidate.and_then(|candidate| {
                                         if !candidate.compatible {
                                             self.state.borrow_mut().ui_feedback.push(
                                                 "无法连接：请选择方向相反且类型兼容的引脚".into(),
@@ -1290,7 +1330,8 @@ impl Widget for View {
                                             to_node: to.id,
                                             to_pin,
                                         })
-                                    }),
+                                    })
+                                }
                                 Gesture::DisconnectWire { node, pin, .. } => {
                                     let (origin, scale) = self.transform(&document);
                                     (self.hit_wire(&document, pointer.position, origin, scale)
@@ -1449,14 +1490,29 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
             let scope = self.state.borrow().org.group_scope;
-            if let Some(node) = document
+            let hit = document
                 .nodes
                 .iter()
                 .rev()
                 .find(|node| {
                     crate::organization_view::node_visible(&document, scope, node.id)
                         && contains(self.node_rect(node, origin, scale), pointer.position)
+                });
+            if let Some(node) = hit
+                && node.template == blueprint_editor::NodeTemplate::PrintString
+                && contains(BlueprintPaint::print_toggle(self.node_rect(node, origin, scale), scale), pointer.position)
+                && !document.connections.iter().any(|edge| {
+                    edge.to_node == node.id && BlueprintPaint::PRINT_ADVANCED.contains(&edge.to_pin)
                 })
+            {
+                self.render_caches.pan_cache.get_mut().toggle_print(node.id);
+                self.dirty = true;
+                ctx.request_focus();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            if let Some(node) = hit
                 .filter(|node| {
                     let painted = {
                         let state = self.state.borrow();
@@ -1497,7 +1553,7 @@ impl Widget for View {
         let previous_value_click = self.inline_editor.last_value_click.take();
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
-            if let Some((node, value_rect)) = document
+            if let Some((node, value_rect, input)) = document
                 .nodes
                 .iter()
                 .rev()
@@ -1506,7 +1562,16 @@ impl Widget for View {
                     if node.template == blueprint_editor::NodeTemplate::Timeline
                         && self.hit_pin(&document, pointer.position, origin, scale).is_none()
                     {
-                        return Some((node.id, self.node_rect(node, origin, scale)));
+                        return Some((node.id, self.node_rect(node, origin, scale), None));
+                    }
+                    if (node.template == blueprint_editor::NodeTemplate::PrintString || BlueprintPaint::compact_size(node).is_some())
+                        && let Some(hit) = (0..node.pin_count()).find_map(|index| {
+                            self.input_chip(&document, node, index, origin, scale)
+                                .filter(|rect| contains(*rect, pointer.position))
+                                .map(|rect| (node.id, rect, Some(index)))
+                        })
+                    {
+                        return Some(hit);
                     }
                     let painted = {
                         let state = self.state.borrow();
@@ -1515,13 +1580,14 @@ impl Widget for View {
                     let drawn = painted.as_ref().unwrap_or(node);
                     BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
                         .filter(|rect| contains(*rect, pointer.position))
-                        .map(|rect| (node.id, rect))
+                        .map(|rect| (node.id, rect, None))
                 })
             {
                 value_target = Some(node);
                 value_click = Some(NodeValueClick {
+                    input,
                     anchor: value_rect,
-                    double_click: self.state.borrow().selection.selected == Some(node)
+                    activate: input.is_some() || self.state.borrow().selection.selected == Some(node)
                         && previous_value_click.is_some_and(|(last, at, point)| {
                             last == node
                                 && Instant::now().duration_since(at).as_millis() <= 450

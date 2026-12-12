@@ -37,6 +37,7 @@ pub(crate) enum ToolbarOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrimaryAction {
     BlueprintRun,
+    BlueprintDebug,
     BlueprintStop,
     BlueprintSave,
     BlueprintUndo,
@@ -186,6 +187,7 @@ pub(crate) struct ActionPresentation {
     pub enabled: bool,
     pub selected: bool,
     pub icon_only: bool,
+    pub visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -256,7 +258,8 @@ impl ActionButton {
         style.hover.background = self.theme.palette.elevated;
         style.disabled.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
         style.disabled.text_color = self.theme.palette.muted;
-        self.button.set_enabled(self.presentation.enabled);
+        self.button
+            .set_enabled(self.presentation.visible && self.presentation.enabled);
         if let Some(dropdown) = &mut self.dropdown {
             dropdown.apply_theme(&self.theme);
             dropdown.set_disabled(!self.presentation.enabled);
@@ -354,7 +357,16 @@ impl Widget for ActionButton {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
-            focus_policy: if self.button.is_focusable() { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            visibility: if self.presentation.visible {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Collapsed
+            },
+            focus_policy: if self.button.is_focusable() {
+                eui::FocusPolicy::Strong
+            } else {
+                eui::FocusPolicy::None
+            },
             layout_support: eui::LayoutSupport::Slot,
             activation_focus_policy: {
 
@@ -525,12 +537,16 @@ impl TitlebarToolbar {
             }
         }
         assert_eq!(self.zoom_input.is_some(), model.zoom.is_some());
-        self.layout_dirty |= self
+        let layout_changed = self
             .model
             .actions
             .iter()
             .zip(&model.actions)
-            .any(|(a, b)| a.group != b.group);
+            .any(|(a, b)| a.group != b.group || a.visible != b.visible);
+        if layout_changed {
+            self.layout_dirty = true;
+            self.tooltip = None;
+        }
         self.model = model;
         self.dirty = true;
         self.layout_dirty |= previous_size != self.preferred_size();
@@ -619,7 +635,10 @@ impl TitlebarToolbar {
             }
             return None;
         }
-        let button = self.buttons.iter().find(|b| b.id() == action.source)?;
+        let button = self
+            .buttons
+            .iter()
+            .find(|b| b.id() == action.source && b.presentation.visible)?;
         match (&action.kind, &action.value) {
             (UiActionKind::Activated, UiActionValue::Text(key))
                 if button.presentation.enabled
@@ -656,7 +675,9 @@ impl TitlebarToolbar {
             if index == zoom_position && self.zoom_input.is_some() {
                 items.push((RowItem::Zoom, ToolbarGroup::View));
             }
-            items.push((RowItem::Action(index), button.presentation.group));
+            if button.presentation.visible {
+                items.push((RowItem::Action(index), button.presentation.group));
+            }
         }
         if zoom_position == self.buttons.len() && self.zoom_input.is_some() {
             items.push((RowItem::Zoom, ToolbarGroup::View));
@@ -747,7 +768,7 @@ impl Widget for TitlebarToolbar {
                 None,
             );
         }
-        for button in &self.buttons {
+        for button in self.buttons.iter().filter(|b| b.presentation.visible) {
             renderer.render_widget(button);
         }
         if let Some(input) = &self.zoom_input {
@@ -814,7 +835,7 @@ impl Widget for TitlebarToolbar {
             {
                 self.buttons
                     .iter()
-                    .find(|b| contains(b.bounds(), pointer.position))
+                    .find(|b| b.presentation.visible && contains(b.bounds(), pointer.position))
                     .map(|b| b.presentation.label.clone())
                     .or_else(|| {
                         self.zoom_input
@@ -979,6 +1000,11 @@ impl eui::WidgetSurface for TitlebarToolbar {
         );
         let width = bounds.width().max(0.);
         let items = self.row_items();
+        let button_count = self
+            .buttons
+            .iter()
+            .filter(|b| b.presentation.visible)
+            .count() as f32;
         let labeled = self.row_width(false);
         // Spend the document-name space before removing mode labels.
         let compact = width < labeled;
@@ -993,18 +1019,18 @@ impl eui::WidgetSurface for TitlebarToolbar {
             .map(|pair| if pair[0].1 == pair[1].1 { 4. } else { 17. })
             .sum::<f32>();
         let gap_scale = if gaps > 0. {
-            ((width - zoom_width - self.buttons.len() as f32).max(0.) / gaps).min(1.)
+            ((width - zoom_width - button_count).max(0.) / gaps).min(1.)
         } else {
             1.
         };
         let button_budget = (width - zoom_width - gaps * gap_scale).max(0.);
         let button_scale = if compact && desired > width {
-            (button_budget / (self.buttons.len().max(1) as f32 * 28.)).min(1.)
+            (button_budget / (button_count.max(1.) * 28.)).min(1.)
         } else {
             1.
         };
         let action_width = if compact {
-            self.buttons.len() as f32 * 28. * button_scale + zoom_width + gaps * gap_scale
+            button_count * 28. * button_scale + zoom_width + gaps * gap_scale
         } else {
             desired
         };
@@ -1244,6 +1270,7 @@ mod tests {
             enabled: true,
             selected: false,
             icon_only: action != PrimaryAction::UiPreview,
+            visible: true,
         })
         .collect();
         model
@@ -1568,6 +1595,7 @@ mod tests {
                         enabled: true,
                         selected: surface == UiAuthorSurface::Logic,
                         icon_only: false,
+                        visible: true,
                         group: ToolbarGroup::Runtime,
                     },
                 );
@@ -1637,6 +1665,7 @@ mod tests {
                 enabled: true,
                 selected: false,
                 icon_only: false,
+                visible: true,
             })
             .collect(),
         }
@@ -1661,6 +1690,51 @@ mod tests {
                 assert_eq!(toolbar.status_width, 0.);
             }
         }
+    }
+
+    #[test]
+    fn runtime_pause_and_resume_share_a_slot_without_reusing_the_action_identity() {
+        let mut model = model(3);
+        for (button, action) in model.actions.iter_mut().zip([
+            PrimaryAction::ApplicationPause,
+            PrimaryAction::ApplicationResume,
+            PrimaryAction::ApplicationStop,
+        ]) {
+            button.action = action;
+            button.icon_only = true;
+        }
+        model.actions[1].enabled = false;
+        model.actions[1].visible = false;
+        let mut toolbar = TitlebarToolbar::new(model.clone());
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(400., 35.));
+        toolbar.arrange_in_slot(bounds);
+        let pause_bounds = toolbar.buttons[0].bounds();
+        let stop_bounds = toolbar.buttons[2].bounds();
+        let pause = toolbar.buttons[0].id();
+        let resume = toolbar.buttons[1].id();
+        assert_ne!(pause, resume);
+
+        model.actions[0].enabled = false;
+        model.actions[0].visible = false;
+        model.actions[1].enabled = true;
+        model.actions[1].visible = true;
+        assert!(toolbar.sync(model));
+        assert_eq!(toolbar.invalidation(), WidgetInvalidation::Layout);
+        toolbar.arrange_in_slot(bounds);
+        assert_eq!(toolbar.buttons[1].bounds(), pause_bounds);
+        assert_eq!(toolbar.buttons[2].bounds(), stop_bounds);
+        assert!(!toolbar.buttons[0].visibility().is_visible());
+        assert_eq!(
+            toolbar.action(&UiAction::new(pause, UiActionKind::Activated)),
+            None
+        );
+        assert_eq!(
+            toolbar
+                .action(&UiAction::new(resume, UiActionKind::Activated))
+                .unwrap()
+                .0,
+            ToolbarCommand::Primary(PrimaryAction::ApplicationResume)
+        );
     }
     #[test]
     fn titlebar_status_update_preserves_identities_but_new_owner_replaces_them() {

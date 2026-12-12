@@ -67,8 +67,8 @@ pub use author_commands::{
     BlueprintEditKind, INPUT_EVENT_CREATE_ACTION, KEY_EVENT_SET_MODIFIERS_ACTION,
 };
 pub use fragment::{
-    copy_blueprint_fragment, copy_blueprint_fragment_for_definition,
-    copy_blueprint_fragment_with_context,
+    can_copy_fragment_node, can_duplicate_node, copy_blueprint_fragment,
+    copy_blueprint_fragment_for_definition, copy_blueprint_fragment_with_context,
 };
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
@@ -163,7 +163,9 @@ pub use library_project_adapter::BlueprintLibraryProjectAdapter;
 
 pub mod local_authoring;
 
+mod math_structs;
 pub mod program_document;
+pub use math_structs::initial_math_value;
 pub use program_document::{BlueprintProgramDocument, decode_program, encode_program};
 
 mod document_pages;

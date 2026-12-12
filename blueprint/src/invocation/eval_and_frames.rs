@@ -124,7 +124,7 @@ impl ProgramInvocation {
                 )?;
                 self.frames[index].route(node, "completed");
                 if !duration.is_zero() {
-                    if self.defer_delay(index, node, duration)? {
+                    if self.defer_delay(index, node, call.ordinal, duration, host)? {
                         return Ok(());
                     }
                     self.state = InvocationState::Suspended(Suspension::Delay(duration));

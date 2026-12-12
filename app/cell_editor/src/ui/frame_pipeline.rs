@@ -32,6 +32,8 @@ impl CellEditor {
         self.poll_function_libraries();
         self.poll_behavior_reuse();
         self.poll_blueprint_declarations();
+        self.sync_variable_tree(self.ids.blueprint_variables_panel);
+        self.sync_function_tree(self.ids.blueprint_functions_panel);
         self.sync_run_output();
         self.poll_ui_resource_author();
         self.poll_plot_author();
@@ -41,6 +43,7 @@ impl CellEditor {
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
+        self.sync_variable_drop_geometry(focused);
         let run_view_bounds = self.application_run_ui.view.and_then(|id| {
             self.declarative
                 .runtime()
@@ -652,6 +655,7 @@ impl CellEditor {
             self.open_blueprint_timeline(request.context, request.node);
             changed = true;
         }
+        changed |= self.process_blueprint_variable_drops();
         for message in self.blueprint_views.take_ui_feedback() {
             self.show_project_message(
                 "blueprint-input",
@@ -864,36 +868,19 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if (action.source == self.ids.activity_bar
-                || action.source == self.ids.primary_side_bar
-                || self.is_blueprint_member_tab_source(action.source))
-                && matches!(
-                    action.kind,
-                    UiActionKind::SelectionChanged | UiActionKind::Expanded
-                )
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "blueprint-variables")
-            {
-                if let Err(error) = self.open_blueprint_variables() {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-                }
-                changed = true;
-            }
-            if self.is_blueprint_member_tab_source(action.source)
-                && matches!(
-                    action.kind,
-                    UiActionKind::SelectionChanged | UiActionKind::Expanded
-                )
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "blueprint-functions")
-            {
-                if let Err(error) = self.open_blueprint_functions() {
-                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
-                }
-                changed = true;
-            }
             #[cfg(feature = "memory-first-authoring")]
             if self.recovery_prompt.handle_action(action) {
                 self.project_controller
                     .set_recovery_pending(self.recovery_prompt.blocks_authoring());
+                changed = true;
+                continue;
+            }
+            if self
+                .blueprint_views
+                .handle_variable_drop_action(action, self.declarative.runtime_mut().scene_mut())
+                || self.handle_variable_tree_action(action)
+                || self.handle_function_tree_action(action)
+            {
                 changed = true;
                 continue;
             }
@@ -1367,6 +1354,10 @@ impl CellEditor {
                     action.kind,
                     UiActionKind::SelectionChanged | UiActionKind::Expanded
                 ) {
+                    if value == "blueprint-variables" {
+                        self.show_blueprint_sidebar_view(value);
+                        changed = true;
+                    }
                     self.structure_editor = match value.as_str() {
                         "scene-hierarchy-view" => Some(crate::editor_registry::EditorKind::Scene),
                         "model-hierarchy-view" => Some(EditorKind::Model),

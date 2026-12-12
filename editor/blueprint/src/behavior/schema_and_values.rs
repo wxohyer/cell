@@ -425,38 +425,40 @@ pub(crate) fn ports(
             let ty = fields
                 .get(&name("behavior.type"))
                 .ok_or_else(|| failure("port type required"))?;
-            let retained = if let Some(value) = fields.get(&name("behavior.port")) {
-                let SemanticValue::Reference(reference) = value else {
-                    return Err(failure("complete port Ref required"));
-                };
-                let SemanticIdentity::DocumentPath { document, path } = &request.target.identity
-                else {
-                    return Err(failure("port owner path required"));
-                };
-                let id = old
-                    .iter()
-                    .find(|port| {
-                        **reference
-                            == SemanticRef::document_path(
-                                name("blueprint.interface_port"),
-                                *document,
-                                SemanticPath::new(format!("{}/ports/{}", path.as_str(), port.id))
+            let id = match fields.get(&name("behavior.port")) {
+                Some(SemanticValue::Reference(reference)) => {
+                    let SemanticIdentity::DocumentPath { document, path } =
+                        &request.target.identity
+                    else {
+                        return Err(failure("port owner path required"));
+                    };
+                    old.iter()
+                        .find(|port| {
+                            **reference
+                                == SemanticRef::document_path(
+                                    name("blueprint.interface_port"),
+                                    *document,
+                                    SemanticPath::new(format!(
+                                        "{}/ports/{}",
+                                        path.as_str(),
+                                        port.id
+                                    ))
                                     .unwrap(),
-                            )
-                    })
+                                )
+                        })
+                        .map(|port| port.id)
+                        .ok_or_else(|| failure("foreign/stale port"))?
+                }
+                Some(SemanticValue::Null) => author_identity::fresh("behavior"),
+                Some(_) => return Err(failure("complete port Ref or explicit Null required")),
+                None => old
+                    .iter()
+                    .find(|port| port.name == *port_name)
                     .map(|port| port.id)
-                    .ok_or_else(|| failure("foreign/stale port"))?;
-                Some(id)
-            } else {
-                None
+                    .unwrap_or_else(|| author_identity::fresh("behavior")),
             };
             Ok(PortDeclaration {
-                id: retained.unwrap_or_else(|| {
-                    old.iter()
-                        .find(|port| port.name == *port_name)
-                        .map(|port| port.id)
-                        .unwrap_or_else(|| author_identity::fresh("behavior"))
-                }),
+                id,
                 name: port_name.clone(),
                 data_type: crate::public_interface::parse_pin_type_semantic(ty)?,
             })

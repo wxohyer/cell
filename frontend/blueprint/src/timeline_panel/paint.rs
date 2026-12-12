@@ -123,6 +123,8 @@ impl BlueprintTimelinePanel {
             x += 24.0;
         }
 
+        // auto_play and ignore_time_dilation round-trip in saved curves, but
+        // the VM has no host activation or dilation hook for these flags.
         for (label, active, action, w) in [
             (
                 "末帧",
@@ -131,22 +133,10 @@ impl BlueprintTimelinePanel {
                 38.0,
             ),
             (
-                "自动",
-                s.definition.auto_play,
-                ToolbarAction::ToggleAutoPlay,
-                38.0,
-            ),
-            (
                 "循环",
                 s.definition.looping,
                 ToolbarAction::ToggleLooping,
                 38.0,
-            ),
-            (
-                "忽略膨胀",
-                s.definition.ignore_time_dilation,
-                ToolbarAction::ToggleIgnoreDilation,
-                58.0,
             ),
         ] {
             if x + w + 120.0 > tb.max.x {

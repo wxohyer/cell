@@ -414,6 +414,7 @@ pub(super) fn dispatch_capture_phase(
         scratch.focus_visible,
         scratch.motion_theme,
     );
+    ctx.set_scene_translation(translation);
     ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
     ctx.set_semantic_activation_target(scratch.semantic_activation_target);
     let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
@@ -492,6 +493,7 @@ pub(super) fn dispatch_target_phase(
         scratch.focus_visible,
         scratch.motion_theme,
     );
+    ctx.set_scene_translation(translation);
     ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
     ctx.set_semantic_activation_target(scratch.semantic_activation_target);
     let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
@@ -554,6 +556,7 @@ pub(super) fn dispatch_bubble_phase(
         scratch.focus_visible,
         scratch.motion_theme,
     );
+    ctx.set_scene_translation(translation);
     ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
     ctx.set_semantic_activation_target(scratch.semantic_activation_target);
     let semantic_activation = scratch.semantic_activation_target == Some(widget.id());

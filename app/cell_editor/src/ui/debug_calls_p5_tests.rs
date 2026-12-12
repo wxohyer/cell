@@ -9,6 +9,7 @@ use crate::debug_breakpoints::{BreakpointRecord, BreakpointTarget};
 use crate::project_controller::ProjectAssetTemplate;
 use ::blueprint::{DebugCommand, DebugSnapshotLimits, RuntimeMessageChannel};
 use blueprint_editor::*;
+use blueprint_editor_frontend::debugger::DebuggerIntent;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectDomainAssetReference,
@@ -1046,20 +1047,15 @@ fn pause_at_call(app: &mut CellEditor, ids: &FixtureIds) -> DebugTaskLease {
 
 fn advance(app: &mut CellEditor, command: DebugCommand) {
     app.authorize_debug_access(DebugAccess::Control).unwrap();
-    let button = match command {
-        DebugCommand::StepInto => "debug-into",
-        DebugCommand::StepOver => "debug-over",
-        DebugCommand::StepOut => "debug-out",
-        DebugCommand::Continue => "debug-continue",
+    let intent = match command {
+        DebugCommand::StepInto => DebuggerIntent::Into,
+        DebugCommand::StepOver => DebuggerIntent::Over,
+        DebugCommand::StepOut => DebuggerIntent::Out,
+        DebugCommand::Continue => DebuggerIntent::Continue,
         _ => panic!("P5 fixture only uses formal GUI stepping/continue"),
     };
-    let source = app
-        .debugger_ui
-        .template_output_mut()
-        .unwrap()
-        .id(button)
-        .unwrap();
-    assert!(app.handle_debugger_action(&eui::UiAction::new(source, eui::UiActionKind::Activated)));
+    assert!(app.titlebar_debugger_control_enabled(intent));
+    app.execute_titlebar_debugger_intent(intent).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut reported_wait = false;
     loop {
@@ -1692,7 +1688,6 @@ fn p5_caption_runtime_proof(app: &CellEditor) -> String {
 
 #[test]
 fn p5_current_format_public_pin_captions_and_cached_watch_are_read_only() {
-    use blueprint_editor_frontend::debugger::DebuggerIntent;
     for kind in [FixtureKind::Function, FixtureKind::Task] {
         let Fixture {
             directory: _directory,
@@ -1735,7 +1730,8 @@ fn p5_current_format_public_pin_captions_and_cached_watch_are_read_only() {
         let watched = app.debug_inspection_model();
         assert_eq!(watched.watches.len(), 1);
         assert!(
-            watched.watches[0].starts_with("P5 public call.result · 帧 "),
+            watched.watches[0].starts_with("P5 public call.result = ")
+                && watched.watch_detail.contains("\n帧 "),
             "{watched:?}"
         );
         assert!(!watched.watch_detail.contains("bpport:"), "{watched:?}");
@@ -1747,16 +1743,11 @@ fn p5_current_format_public_pin_captions_and_cached_watch_are_read_only() {
         // model without rendering. Their changed choices retire the old GUI
         // projection; a queued action from those Widgets must remain rejected.
         assert!(app.debugger_ui.inspection.retire_widgets);
-        let button = match kind {
-            FixtureKind::Function => "debug-over",
-            FixtureKind::Task => "debug-continue",
-            FixtureKind::NestedFunction => unreachable!(),
-        };
         let retired = app
             .debugger_ui
             .template_output_mut()
             .unwrap()
-            .id(button)
+            .id("debug-watch-add")
             .unwrap();
         assert!(
             !app.handle_debugger_action(&eui::UiAction::new(retired, eui::UiActionKind::Activated))
@@ -1834,13 +1825,11 @@ fn p5_current_format_public_pin_captions_and_cached_watch_are_read_only() {
                 "{watched:?}"
             );
             assert!(
-                watched.watches[0].starts_with("P5 public call.result · 帧 "),
+                watched.watches[0].starts_with("P5 public call.result = ")
+                    && watched.watch_detail.contains("\n帧 "),
                 "{watched:?}"
             );
-            assert!(
-                watched.watches[0].ends_with("Number · 已缓存 · 42"),
-                "{watched:?}"
-            );
+            assert!(watched.watches[0].ends_with("42 · 已缓存"), "{watched:?}");
             assert!(
                 watched.watch_detail.contains("P5 public call.result"),
                 "{watched:?}"

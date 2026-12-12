@@ -68,10 +68,31 @@ mod pin_position_tests {
             pin_position_slot_growth() as usize,
             std::mem::size_of::<PinIdentitySlot>() - std::mem::size_of::<IdentitySlot<NodeKey>>()
         );
-        let upper = empty.insertion_paths_upper(graph, node.pins.len(), false, None, false);
-        // This lower-level identity root has no graph tail; it must not pretend
-        // a known-present graph update is valid merely to obtain a cheaper fee.
-        assert!(upper.is_err());
+        let upper = empty
+            .insertion_paths_upper(graph, node.pins.len(), false, None, false)
+            .unwrap();
+        assert!(upper.branch_allocations >= first.edit_work().branch_nodes_created);
+        assert!(upper.owned_value_allocations >= first.edit_work().payload_entries_replaced);
+        // Identity indexes require a pre-existing graph count for a presentation.
+        // The ordered member table (including the tail) lives on Working.
+        assert!(
+            empty
+                .insertion_paths_upper(graph, node.pins.len(), true, None, false)
+                .is_err()
+        );
+        let asset = ids.generate();
+        let bytes = crate::program_adapter::empty(asset).unwrap();
+        let main = decode_program(&bytes).unwrap().main_graph;
+        let body = open_program(asset, &bytes).unwrap().unwrap();
+        let source = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
+        source
+            .node_insert_paths_upper(main, node.pins.len(), false, None, false)
+            .unwrap();
+        assert!(
+            source
+                .node_insert_paths_upper(graph, node.pins.len(), false, None, false)
+                .is_err()
+        );
         let pin_upper = empty.pins.insert_values_upper(node.pins.len()).unwrap();
         let mut pin_map = empty.pins.clone();
         let mut observed = CollectionEditStats::default();
@@ -99,7 +120,6 @@ mod pin_position_tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod parameter_consumer_tests {

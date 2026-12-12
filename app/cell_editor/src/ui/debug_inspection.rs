@@ -16,11 +16,7 @@ const ROW_LIMIT: usize = 128;
 const HISTORY_LIMIT: usize = 32;
 const CALL_LIMIT: usize = 64;
 fn limits() -> DebugSnapshotLimits {
-    DebugSnapshotLimits {
-        frames: 32,
-        values: 128,
-        bytes: 32 * 1024,
-    }
+    DebugSnapshotLimits::default()
 }
 fn caption(text: &str) -> String {
     text.chars()
@@ -28,7 +24,7 @@ fn caption(text: &str) -> String {
         .take(64)
         .collect()
 }
-fn short_id(id: impl std::fmt::Display) -> String {
+pub(super) fn short_id(id: impl std::fmt::Display) -> String {
     id.to_string()
         .chars()
         .rev()
@@ -38,9 +34,21 @@ fn short_id(id: impl std::fmt::Display) -> String {
         .rev()
         .collect()
 }
+fn execution_limit_caption(message: &str) -> Option<&'static str> {
+    use ::blueprint::ExecutionLimitFault;
+    Some(match ExecutionLimitFault::from_message(message)? {
+        ExecutionLimitFault::Depth => "调用深度达到上限，请检查递归退出条件",
+        ExecutionLimitFault::Steps => "执行步数达到上限，请检查循环和递归退出条件",
+    })
+}
 fn diagnostic_caption(message: &str) -> &'static str {
+    if let Some(reason) = execution_limit_caption(message) {
+        return reason;
+    }
     let message = message.to_ascii_lowercase();
-    if message.contains("division by zero") || message.contains("divide by zero") {
+    if message.contains("must execute through flow before its data output is read") {
+        "读取了未执行节点的输出，请检查执行线或改用 Get 读取变量"
+    } else if message.contains("division by zero") || message.contains("divide by zero") {
         "除零故障"
     } else if message.contains("budget") || message.contains("limit") {
         "资源预算或执行限制触发"
@@ -323,9 +331,76 @@ pub(super) struct InspectionUi {
     stamp: Option<ChoiceStamp>,
     pub(super) retire_widgets: bool,
     surfaced_fault: Option<cell_runtime::DebugHistoryLease>,
+    automatic_fault: bool,
+    changes: VariableChanges,
     source_view: Option<SourceView>,
 }
+/// Compare only bounded, display-authorized values. Never retain VM values or hidden text.
+#[derive(Default)]
+struct VariableChanges {
+    instance: Option<::blueprint::InstanceHandle>,
+    last: BTreeMap<String, String>,
+    changes: BTreeMap<String, (String, Option<u64>, web_time::Instant)>,
+}
+
+impl VariableChanges {
+    fn update(&mut self, key: String, row: &mut DebugValueRow, pause: Option<u64>) {
+        if row.state != "已捕获" {
+            self.last.remove(&key);
+            self.changes.remove(&key);
+            return;
+        }
+        if let Some(old) = self.last.insert(key.clone(), row.value.clone())
+            && old != row.value
+        {
+            self.changes
+                .insert(key.clone(), (old, pause, web_time::Instant::now()));
+        }
+        if let Some((before, at_pause, time)) = self.changes.get(&key) {
+            if *at_pause != pause || (pause.is_none() && time.elapsed().as_secs() >= 2) {
+                self.changes.remove(&key);
+                return;
+            }
+            row.state = "已改变".into();
+            row.value = format!("{before} → {}", row.value);
+        }
+    }
+}
+
 impl InspectionUi {
+    pub(super) fn breakpoint_name(
+        &self,
+        target: crate::debug_breakpoints::BreakpointTarget,
+    ) -> Option<&str> {
+        let source = self.code?;
+        if self.names_key != Some((self.proof?.run, source))
+            || db::ProjectId::from_raw(source.resource.project) != target.project
+            || db::AssetId::from_raw(source.resource.resource) != target.asset
+            || source.definition != target.definition
+        {
+            return None;
+        }
+        self.names
+            .nodes
+            .get(&(target.graph, target.node))
+            .map(String::as_str)
+    }
+
+    pub(super) fn limit_status(&self) -> Option<String> {
+        let selected = self.selected_history.as_ref()?;
+        let entry = self.history.iter().find(|entry| &entry.lease == selected)?;
+        let reason = execution_limit_caption(entry.fault_message.as_deref()?)?;
+        let Some(frame) = self.frames.first() else {
+            return Some(reason.into());
+        };
+        let node = frame.source.as_ref().map(|source| self.names.node(source));
+        Some(format!(
+            "{reason} · {} · {} 帧",
+            node.unwrap_or_else(|| self.names.graph(frame.graph)),
+            self.frames.len()
+        ))
+    }
+
     pub(super) fn terminal_status(&self) -> Option<&'static str> {
         let selected = self.selected_history.as_ref()?;
         let entry = self.history.iter().find(|entry| &entry.lease == selected)?;
@@ -338,9 +413,14 @@ impl InspectionUi {
     }
 
     pub(super) fn needs_frame(&self) -> bool {
-        self.source_view
-            .as_ref()
-            .is_some_and(|view| view.pending_focus)
+        self.changes
+            .changes
+            .values()
+            .any(|(_, pause, time)| pause.is_none() && time.elapsed().as_secs() < 2)
+            || self
+                .source_view
+                .as_ref()
+                .is_some_and(|view| view.pending_focus)
     }
 }
 
@@ -369,6 +449,7 @@ fn value_rows(
         _ => redacted_value(value),
     };
     rows.push(DebugValueRow {
+        depth,
         group: group.into(),
         name: caption(name),
         type_name: type_name(ty).into(),
@@ -503,6 +584,30 @@ impl CellEditor {
             state.selected_history = None;
         }
         state.pause = session.debug_selection();
+        let trial = self.application_run_ui.graph_trial_canvas.as_ref();
+        let latest = trial.and_then(|canvas| {
+            state
+                .history
+                .iter()
+                .rev()
+                .find(|entry| entry.code_source == Some(canvas.source))
+                .map(|entry| entry.lease)
+        });
+        if state.automatic_fault
+            && (state.pause.is_some()
+                || latest.is_some_and(|lease| {
+                    state.selected_history.is_some_and(|old| {
+                        old.scope.instance == lease.scope.instance && old != lease
+                    })
+                }))
+        {
+            state.selected_history = None;
+            state.automatic_fault = false;
+            state.selected_frame = None;
+            state.selected_trace = None;
+            self.debugger_ui.status = "已返回实时现场".into();
+        }
+        let mut instance = state.pause.as_ref().map(|lease| lease.scope.instance);
         state.calls.clear();
         state.wait_source = None;
         let mut fault = None;
@@ -671,7 +776,38 @@ impl CellEditor {
             state.frames.clear();
             state.trace.clear();
             state.code = None;
+            // Input events can finish entirely between two UI frames. Follow the live
+            // trial instance, never substitute these values for a selected history row.
+            if let Some(lease) = latest
+                && matches!(
+                    live.run.observe().state,
+                    cell_runtime::RunState::Running
+                        | cell_runtime::RunState::Paused
+                        | cell_runtime::RunState::Completed
+                )
+                && let Ok((values, next, _)) =
+                    session.debug_instance_variables(lease.scope.instance, 0, 64, 16 * 1024)
+            {
+                instance = Some(lease.scope.instance);
+                state.code = trial.map(|canvas| canvas.source);
+                model.truncated |= next.is_some();
+                instance_values = values;
+            }
         }
+        let pause = state
+            .pause
+            .as_ref()
+            .and_then(|lease| lease.core_pause_generation);
+        let track = state.selected_history.is_none() && instance.is_some();
+        if (track && state.changes.instance != instance)
+            || (state.selected_history.is_some() && !state.automatic_fault)
+        {
+            state.changes = VariableChanges {
+                instance,
+                ..Default::default()
+            };
+        }
+        let mut visible_keys = std::collections::BTreeSet::new();
         if let Some(source) = state.code {
             let key = (proof.run, source);
             if state.names_key != Some(key) {
@@ -810,6 +946,7 @@ impl CellEditor {
                 }
             }
             for value in &frame.locals {
+                let first = model.frame_values.len();
                 value_rows(
                     &mut model.frame_values,
                     "locals",
@@ -819,6 +956,16 @@ impl CellEditor {
                     &state.types,
                     0,
                 );
+                if track && let Some(lease) = &state.pause {
+                    for (index, row) in model.frame_values[first..].iter_mut().enumerate() {
+                        let key = format!(
+                            "{:?}/{:?}/{:?}/{index}",
+                            lease.scope.invocation, frame.frame, value.id
+                        );
+                        visible_keys.insert(key.clone());
+                        state.changes.update(key, row, pause);
+                    }
+                }
             }
             model.truncated |= frame.truncated || model.frame_values.len() >= ROW_LIMIT;
             let instance = state
@@ -863,6 +1010,7 @@ impl CellEditor {
             .iter()
             .position(|pin| Some(&pin.source) == state.selected_pin.as_ref());
         for variable in instance_values {
+            let first = model.instance_values.len();
             let name = state
                 .names
                 .variables
@@ -878,6 +1026,23 @@ impl CellEditor {
                 &state.types,
                 0,
             );
+            if track {
+                for (index, row) in model.instance_values[first..].iter_mut().enumerate() {
+                    let key = format!("{}/{index}", variable.id);
+                    visible_keys.insert(key.clone());
+                    state.changes.update(key, row, pause);
+                }
+            }
+        }
+        if track {
+            state
+                .changes
+                .last
+                .retain(|key, _| visible_keys.contains(key));
+            state
+                .changes
+                .changes
+                .retain(|key, _| visible_keys.contains(key));
         }
         for (index, watch) in state.watches.iter().enumerate() {
             let captured = if let Some(fault) = &fault {
@@ -912,7 +1077,17 @@ impl CellEditor {
                 .as_ref()
                 .map(pin_description)
                 .unwrap_or_else(|| "不可用 · 此帧已返回或未保留该值".into());
-            model.watches.push(format!("{} · {value}", watch.label));
+            let summary = captured.as_ref().map_or_else(
+                || "不可用".into(),
+                |pin| {
+                    format!(
+                        "{} · {}",
+                        redacted_value(pin.value.as_ref()),
+                        pin_state(pin)
+                    )
+                },
+            );
+            model.watches.push(format!("{} = {summary}", watch.label));
             if state.selected_watch == Some(index) {
                 model.watch_detail =
                     format!("{}\n帧 {}\n{value}", watch.label, short_id(watch.frame));
@@ -1210,9 +1385,14 @@ impl CellEditor {
                         .or_else(|| state.pause.as_ref().map(|lease| lease.scope))
                         .ok_or("没有可观察调用")?;
                     let code = state.code.ok_or("缺少冻结代码版本")?;
-                    if !state.watches.iter().any(|watch| {
-                        watch.scope == scope && watch.frame == frame && watch.source == source
+                    if let Some(index) = state.watches.iter().position(|watch| {
+                        watch.scope == scope
+                            && watch.code == code
+                            && watch.frame == frame
+                            && watch.source == source
                     }) {
+                        state.selected_watch = Some(index);
+                    } else {
                         if state.watches.len() >= WATCH_LIMIT {
                             return Err("Pin 监视已达 64 项上限".into());
                         }
@@ -1222,12 +1402,7 @@ impl CellEditor {
                             .find(|pin| pin.source == source)
                             .map(|pin| state.names.pin_name(&pin.source, &pin.pin))
                             .unwrap_or_default();
-                        let label = format!(
-                            "{}.{} · 帧 {}",
-                            state.names.node(&source),
-                            name,
-                            short_id(frame)
-                        );
+                        let label = format!("{}.{name}", state.names.node(&source));
                         state.watches.push(Watch {
                             scope,
                             code,
@@ -1235,8 +1410,8 @@ impl CellEditor {
                             source,
                             label,
                         });
+                        state.selected_watch = state.watches.len().checked_sub(1);
                     }
-                    state.selected_watch = state.watches.len().checked_sub(1);
                 }
                 DebuggerIntent::SelectWatch(index) => {
                     if index >= state.watches.len() {
@@ -1258,6 +1433,7 @@ impl CellEditor {
                         Some(state.trace.get(index).ok_or("轨迹项已退休")?.sequence);
                 }
                 DebuggerIntent::SelectHistory(index) => {
+                    state.automatic_fault = false;
                     state.reveal_trace = false;
                     state.selected_history =
                         Some(state.history.get(index).ok_or("保留现场已退休")?.lease);
@@ -1266,6 +1442,7 @@ impl CellEditor {
                     state.selected_pin = None;
                 }
                 DebuggerIntent::InspectLive => {
+                    state.automatic_fault = false;
                     state.reveal_trace = false;
                     state.selected_history = None;
                     state.selected_frame = None;
@@ -1374,6 +1551,7 @@ impl CellEditor {
         let _ = self.debug_inspection_model();
         self.debugger_ui.inspection.surfaced_fault = Some(fault.lease);
         self.debugger_ui.inspection.selected_history = Some(fault.lease);
+        self.debugger_ui.inspection.automatic_fault = true;
         self.debugger_ui.proof = Some(proof);
         self.show_runtime_debugger_panel();
         if let Err(error) = self.open_runtime_debugger() {

@@ -420,6 +420,13 @@ fn assert_wire_replacement_drag(start_direction: PinDirection) {
             )));
         }
         assert!(view(&runtime).interaction.gesture.is_none());
+        if case == 1 && start_direction == PinDirection::Output {
+            assert!(views.node_search_open());
+            input.key_input(input::UiInputKey::Escape, true, false);
+            input.key_input(input::UiInputKey::Escape, false, false);
+            frame(&mut runtime, &mut input);
+        }
+        assert!(!views.node_search_open());
         assert!(views.take_edit_actions().is_empty(), "case {case}");
         assert_eq!(graph.connections, [original_wire]);
         assert!(views.state.borrow().pending.pending_wire.is_none());

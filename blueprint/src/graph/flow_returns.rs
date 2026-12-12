@@ -1,5 +1,5 @@
 //! 带返回值的入口必须在结束前经过 Return。序列的一条支路结束后还会执行下一条支路。
-use crate::{FlowControl, Graph, NodeKind};
+use crate::{FlowControl, Graph, Node, NodeKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 enum Fallthrough<'a> {
@@ -65,11 +65,52 @@ fn routes(kind: &NodeKind) -> Fallthrough<'_> {
 
 /// 从能自然结束的叶子逆推，环和共享后继都只按实际连线计算，不展开执行路径。
 pub fn nodes_with_implicit_exit(graph: &Graph) -> BTreeSet<&str> {
+    implicit_exits(graph, |node| routes(&node.kind))
+}
+
+/// A literal inclusive range is the only ForLoop for which a nonempty first
+/// pass can be proven without evaluating user data. Dynamic bounds may be empty.
+pub fn literal_loop_nonempty(graph: &Graph, node: &Node) -> Option<bool> {
+    let integer = |key: &str| {
+        let (source, _) = node.inputs.get(key)?;
+        match graph.nodes.get(source)?.kind {
+            NodeKind::Const {
+                value: Value::Int(n),
+            } => Some(n),
+            _ => None,
+        }
+    };
+    Some(integer("first_index")? <= integer("last_index")?)
+}
+
+/// Determine which paths can hand control back to a surrounding Sequence
+/// without first visiting `stop`. A pending Delay hands control back immediately.
+pub fn implicit_exits_before<'a>(graph: &'a Graph, stop: &str) -> BTreeSet<&'a str> {
+    implicit_exits(graph, |node| {
+        if node.id == stop {
+            return Fallthrough::Never;
+        }
+        match &node.kind {
+            NodeKind::Delay => Fallthrough::Always,
+            NodeKind::FlowControl(FlowControl::ForLoop | FlowControl::ForLoopWithBreak)
+                if literal_loop_nonempty(graph, node) == Some(true) =>
+            {
+                Fallthrough::AllOf(vec!["loop_body", "completed"])
+            }
+            _ => routes(&node.kind),
+        }
+    })
+}
+
+fn implicit_exits<'a>(
+    graph: &'a Graph,
+    rule_for: impl Fn(&'a Node) -> Fallthrough<'a>,
+) -> BTreeSet<&'a str> {
     let mut waiting = BTreeMap::new();
     let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut queue = Vec::new();
     for (id, node) in &graph.nodes {
-        let rule = routes(&node.kind);
+        let rule = rule_for(node);
         let sequence = matches!(rule, Fallthrough::AllOf(_));
         let pins = match rule {
             Fallthrough::Never => continue,

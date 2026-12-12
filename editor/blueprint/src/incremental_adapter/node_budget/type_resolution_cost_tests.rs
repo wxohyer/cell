@@ -2,11 +2,11 @@
 use super::*;
 fn build(
     definition: &BlueprintDefinition,
+    specs: &[blueprint::HostOperationSpec],
 ) -> Result<type_resolution_cost::TypeResolutionMetrics, ProjectCommandError> {
-    let specs = blueprint::builtin_operation_specs();
     type_resolution_cost::build(
         definition,
-        &specs,
+        specs,
         record_metric_work(native(definition, true)?)?,
         |_| Ok(()),
     )
@@ -55,10 +55,13 @@ mod tests {
             cell_blueprint_function::library_type_contract_digest(library).unwrap(),
             blueprint::plot_protocol::TYPE_DIGEST
         );
+        // The owning catalog has a separate cold allocation probe. Measure
+        // only the visitors borrowing that catalog and the author records.
+        let specs = blueprint::builtin_operation_specs();
         let ((typed, shape), visitor_peak, _) =
             super::super::super::wire_patch::tests::noalloc_wire_hooks::measured_peak_bytes(|| {
                 (
-                    build(definition).unwrap(),
+                    build(definition, &specs).unwrap(),
                     json_owning::measure(library).unwrap(),
                 )
             });
@@ -94,7 +97,11 @@ mod tests {
     #[test]
     fn raw_predecode_covers_existing_struct_sequence_spellings() {
         let (_, document) = fixture();
-        let typed = build(document.attachment.inline_definition().unwrap()).unwrap();
+        let typed = build(
+            document.attachment.inline_definition().unwrap(),
+            &blueprint::builtin_operation_specs(),
+        )
+        .unwrap();
         let original = serde_json::to_value(&document).unwrap();
         let mut variants = Vec::new();
         let definition = &original["attachment"]["source"]["definition"];

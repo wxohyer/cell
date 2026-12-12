@@ -1,6 +1,7 @@
 //! 全局命令上下文与执行、快捷导航、Web 项目弹窗、字体失败回退及导出文件轮询。
 
 use super::*;
+use blueprint_editor_frontend::debugger::DebuggerIntent;
 
 impl CellEditor {
     pub(super) fn handle_project_activity_action(&mut self, kind: UiActionKind) -> bool {
@@ -194,14 +195,18 @@ impl CellEditor {
         if matches!(
             command,
             CellEditorCommand::RunProject
+                | CellEditorCommand::DebugProject
                 | CellEditorCommand::PauseProject
                 | CellEditorCommand::ResumeProject
                 | CellEditorCommand::StopProject
         ) {
             let result = match command {
                 CellEditorCommand::RunProject => self.start_application_run(),
+                CellEditorCommand::DebugProject => {
+                    self.execute_titlebar_debugger_intent(DebuggerIntent::StartProject)
+                }
                 CellEditorCommand::PauseProject => self.pause_application_run(),
-                CellEditorCommand::ResumeProject => self.resume_application_run(),
+                CellEditorCommand::ResumeProject => self.continue_from_titlebar(),
                 CellEditorCommand::StopProject => {
                     self.stop_application_run();
                     Ok(())
@@ -396,49 +401,11 @@ impl CellEditor {
             return true;
         }
         if execution == CellEditorCommandExecution::OpenFunctions {
-            match self.open_blueprint_functions() {
-                Ok(()) => {
-                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                        self.ids.secondary_side_bar,
-                        |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui_components::SideBarHost>()
-                                .unwrap()
-                                .set_active_key("blueprint-functions");
-                        },
-                    );
-                    self.with_workbench_mut(|workbench| {
-                        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
-                    });
-                }
-                Err(error) => {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-                }
-            }
+            self.show_declaration_editor(blueprint_functions::MemberPage::Functions);
             return true;
         }
         if execution == CellEditorCommandExecution::OpenVariables {
-            match self.open_blueprint_variables() {
-                Ok(()) => {
-                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                        self.ids.secondary_side_bar,
-                        |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui_components::SideBarHost>()
-                                .unwrap()
-                                .set_active_key("blueprint-variables");
-                        },
-                    );
-                    self.with_workbench_mut(|workbench| {
-                        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
-                    });
-                }
-                Err(error) => {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-                }
-            }
+            self.show_declaration_editor(blueprint_functions::MemberPage::Variables);
             return true;
         }
         if let CellEditorCommandExecution::OpenHierarchy(kind) = execution {
@@ -549,13 +516,14 @@ impl CellEditor {
         if matches!(
             command,
             CellEditorCommand::RunProject
+                | CellEditorCommand::DebugProject
                 | CellEditorCommand::PauseProject
                 | CellEditorCommand::ResumeProject
                 | CellEditorCommand::StopProject
         ) {
             let shared = self.application_run_ui.shared.borrow();
             return match command {
-                CellEditorCommand::RunProject => {
+                CellEditorCommand::RunProject | CellEditorCommand::DebugProject => {
                     self.project_controller.current_project_id().is_some()
                         && !self.application_run_ui.running()
                         && !self.application_run_ui.tasks.is_pending()
@@ -1156,6 +1124,12 @@ impl CellEditor {
                         toolbar.cancel_unconfirmed_draft();
                     }
                 });
+        }
+        if let Some(tree) = self.variable_tree.as_mut() {
+            tree.cancel_unconfirmed_draft(&mut self.declarative);
+        }
+        if let Some(tree) = self.function_tree.as_mut() {
+            tree.cancel_unconfirmed_draft(&mut self.declarative);
         }
         for form in [&mut self.blueprint_variables, &mut self.blueprint_functions]
             .into_iter()

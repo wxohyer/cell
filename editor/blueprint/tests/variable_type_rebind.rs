@@ -1,3 +1,5 @@
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
@@ -101,7 +103,7 @@ fn typed_nodes(
 
 #[test]
 fn instance_variable_integer_to_number_rebinds_get_set_without_losing_pins_or_wires() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut ids = SequenceIdGenerator::new(99_300_000);
     let asset = ids.generate();
     let mut document = decode_program(&adapter.create_document(asset).unwrap()).unwrap();
@@ -210,7 +212,7 @@ fn instance_variable_integer_to_number_rebinds_get_set_without_losing_pins_or_wi
 
 #[test]
 fn graph_local_integer_to_number_rebinds_get_set_and_rejects_connected_boolean() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut ids = SequenceIdGenerator::new(99_400_000);
     let asset = ids.generate();
     let mut document = decode_program(&adapter.create_document(asset).unwrap()).unwrap();

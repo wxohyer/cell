@@ -8,8 +8,9 @@ use input::UiInputCollector;
 use std::sync::Arc;
 
 const SIZE: Vec2 = Vec2::new(1440.0, 1000.0);
-const FUNCTIONS: &str = "blueprint-functions";
-const VARIABLES: &str = "blueprint-variables";
+const FUNCTIONS: &str = "function-declarations";
+const VARIABLES: &str = "variable-declarations";
+const MEMBERS: &str = "blueprint-variables";
 
 #[derive(Debug, PartialEq)]
 struct AuthorState {
@@ -53,14 +54,31 @@ fn active_key(app: &CellEditor) -> String {
         .unwrap()
 }
 
-fn assert_uninitialized(app: &CellEditor) {
+fn assert_member_trees(app: &CellEditor) {
+    assert!(app.variable_tree.is_some());
+    assert!(app.function_tree.is_some());
     assert!(app.blueprint_functions.is_none());
     assert!(app.blueprint_variables.is_none());
-    assert_eq!(active_key(app), "properties");
-    for id in [
-        app.ids.blueprint_functions_panel,
-        app.ids.blueprint_variables_panel,
-    ] {
+    assert_eq!(active_key(app), MEMBERS);
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.secondary_side_bar, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            assert_eq!(
+                host.view_keys(MEMBERS).unwrap(),
+                [MEMBERS, "blueprint-functions"]
+            );
+            let top = host.view_content_bounds(MEMBERS, MEMBERS).unwrap();
+            let bottom = host
+                .view_content_bounds(MEMBERS, "blueprint-functions")
+                .unwrap();
+            assert!(top.height() > 0.0 && bottom.height() > 0.0);
+            assert!(top.max.y <= bottom.min.y);
+        })
+        .unwrap();
+    for name in ["blueprint-functions-panel", "blueprint-variables-panel"] {
+        let id = app.declarative.output().id(name).unwrap();
         app.declarative
             .runtime()
             .scene()
@@ -72,7 +90,7 @@ fn assert_uninitialized(app: &CellEditor) {
                         .unwrap()
                         .children()
                         .count(),
-                    0
+                    1
                 );
             })
             .unwrap();
@@ -136,11 +154,11 @@ fn panel_projection(app: &CellEditor, key: &str) -> (DeclarationContext, Vec<Wid
     let (form, slot) = match key {
         FUNCTIONS => (
             app.blueprint_functions.as_ref().unwrap(),
-            app.ids.blueprint_functions_panel,
+            app.ids.function_declarations_panel,
         ),
         VARIABLES => (
             app.blueprint_variables.as_ref().unwrap(),
-            app.ids.blueprint_variables_panel,
+            app.ids.variable_declarations_panel,
         ),
         _ => panic!("not a declaration page: {key}"),
     };
@@ -189,32 +207,42 @@ fn open_from_menu(app: &mut CellEditor, key: &str) {
 }
 
 #[test]
-fn secondary_functions_pointer_initializes_a_new_blueprint_form() {
+fn blueprint_opens_with_stacked_member_trees_and_tab_switching_preserves_them() {
     let (_temporary, mut app, _) = fixture();
-    assert_uninitialized(&app);
+    assert_member_trees(&app);
     let before = author_state(&app);
-    click_secondary_tab(&mut app, FUNCTIONS);
-    panel_projection(&app, FUNCTIONS);
-    assert!(app.blueprint_variables.is_none());
+    for key in ["properties", "debugger"] {
+        click_secondary_tab(&mut app, key);
+        click_secondary_tab(&mut app, MEMBERS);
+        assert_member_trees(&app);
+    }
     assert_eq!(author_state(&app), before);
 }
 
 #[test]
-fn secondary_variables_pointer_initializes_a_new_blueprint_form() {
-    let (_temporary, mut app, _) = fixture();
-    assert_uninitialized(&app);
-    let before = author_state(&app);
-    click_secondary_tab(&mut app, VARIABLES);
-    panel_projection(&app, VARIABLES);
-    assert!(app.blueprint_functions.is_none());
-    assert_eq!(author_state(&app), before);
+fn switching_documents_selects_members_only_for_blueprints() {
+    use super::blueprint_tests::{create_asset, open};
+    use crate::project_controller::ProjectAssetTemplate;
+    let (_temporary, mut app, blueprint) = fixture();
+    app.declarative.runtime_mut().scene_mut().with_widget_mut(
+        app.ids.secondary_side_bar,
+        |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            assert!(host.set_view_expanded(MEMBERS, MEMBERS, false));
+        },
+    );
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    assert_eq!(active_key(&app), "properties");
+    open(&mut app, blueprint);
+    assert_member_trees(&app);
 }
 
 #[test]
 fn sidebar_menu_and_pointer_keep_the_same_form_and_author_state() {
     for key in [FUNCTIONS, VARIABLES] {
         let (_temporary, mut app, _) = fixture();
-        assert_uninitialized(&app);
+        assert_member_trees(&app);
         let before = author_state(&app);
         open_from_menu(&mut app, key);
         let menu = panel_projection(&app, key);
@@ -243,14 +271,14 @@ fn sidebar_switching_preserves_dirty_author_revision_and_history() {
         },
     });
     settle(&mut app, None);
-    assert_uninitialized(&app);
+    assert_member_trees(&app);
     let before = author_state(&app);
     assert!(before.dirty);
     assert!(before.history.2 > 0);
-    for key in [FUNCTIONS, VARIABLES, "properties", VARIABLES, FUNCTIONS] {
+    for key in ["properties", MEMBERS, "debugger", MEMBERS] {
         click_secondary_tab(&mut app, key);
-        if key != "properties" {
-            panel_projection(&app, key);
+        if key == MEMBERS {
+            assert_member_trees(&app);
         }
         assert_eq!(author_state(&app), before);
     }

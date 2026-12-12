@@ -1,0 +1,7 @@
+<HBox padding="0" spacing="3" height="28">
+  <TextInput id="row-name" height="26" font-size="12" placeholder="参数名" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+  <Select id="row-type" width="88" height="26" font-size="12"/>
+  <Button id="row-up" text="↑" semantics-label="上移参数" size="small" width="24" height="24" padding="0" slot-cross-align="center"/>
+  <Button id="row-down" text="↓" semantics-label="下移参数" size="small" width="24" height="24" padding="0" slot-cross-align="center"/>
+  <Button id="row-remove" text="−" semantics-label="移除参数" size="small" width="24" height="24" padding="0" slot-cross-align="center"/>
+</HBox>

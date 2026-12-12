@@ -105,6 +105,35 @@ impl ProjectController {
         self.blueprint_capabilities.retire();
     }
 
+    /// Embedded Logic and standalone documents have different command parameters
+    /// even when they advertise the same operation name.
+    pub(crate) fn standalone_blueprint_document(&self) -> bool {
+        self.active_document().is_some_and(|(asset, kind)| {
+            kind == EditorKind::Blueprint
+                && self
+                    .blueprint_edit_context()
+                    .is_some_and(|context| context.asset == asset)
+        }) && self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.document_session().is_some())
+    }
+
+    /// The v3 document command port rejects preparation during publication.
+    /// Keep projecting the accepted definition while the same writer is busy.
+    pub(crate) fn blueprint_member_availability(&mut self) -> BlueprintAvailability {
+        let mut availability = self.blueprint_operation_availability();
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|source| self.document_recovery.publishing_for(source))
+        {
+            availability.pending = true;
+            availability.blocked_reason = Some("正在同步上一笔修改…".into());
+        }
+        availability
+    }
+
     /// 只读能力按完整来源只派发一次；每帧仅比较缓存键，不同步查询文档或能力。
     pub(crate) fn blueprint_operation_availability(&mut self) -> BlueprintAvailability {
         let context = self.blueprint_edit_context();
@@ -220,6 +249,8 @@ impl ProjectController {
             context,
             pending: false,
             blocked_reason: None,
+            layout_only_organization: self.standalone_blueprint_document(),
+            connected_create: self.standalone_blueprint_document(),
             operations,
         }
     }

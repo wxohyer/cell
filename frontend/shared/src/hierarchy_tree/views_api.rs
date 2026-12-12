@@ -94,6 +94,57 @@ impl HierarchyViews {
         context: Option<HierarchyContext>,
         reasons: BTreeMap<String, String>,
     ) {
+        self.set_fragment_disabled_reasons(scene, kind, context, reasons, true);
+    }
+
+    /// 剪切与复制都需要生成剪贴板片段，独立于生成副本和写权限。
+    pub fn set_copy_disabled_reasons(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: Option<HierarchyContext>,
+        reasons: BTreeMap<String, String>,
+    ) {
+        self.set_fragment_disabled_reasons(scene, kind, context, reasons, false);
+    }
+
+    /// 查询与右键菜单一致的首个选区限制。duplicate 为真时查询生成副本，
+    /// 否则查询剪切和复制。没有投影原因不代表已获得操作权限。
+    pub fn fragment_disabled_reason(
+        &self,
+        scene: &eui::UiScene,
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        keys: &[String],
+        duplicate: bool,
+    ) -> Option<String> {
+        self.shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(candidate, ..)| *candidate == kind)
+            .find_map(|(_, id, ..)| {
+                scene
+                    .with_widget(*id, |widget| {
+                        let view = widget.as_any().downcast_ref::<Hierarchy>()?;
+                        if view.context != Some(context) {
+                            return None;
+                        }
+                        view.fragment_disabled_reason(keys, duplicate)
+                            .map(str::to_owned)
+                    })
+                    .flatten()
+            })
+    }
+
+    fn set_fragment_disabled_reasons(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: Option<HierarchyContext>,
+        reasons: BTreeMap<String, String>,
+        duplicate: bool,
+    ) {
         let ids: Vec<_> = self
             .shared
             .borrow()
@@ -109,7 +160,8 @@ impl HierarchyViews {
                         .as_any()
                         .downcast_ref::<Hierarchy>()
                         .is_some_and(|view| {
-                            view.context == context && view.duplicate_disabled_reasons != reasons
+                            view.context == context
+                                && view.fragment_disabled_reasons(duplicate) != &reasons
                         })
                 })
                 .unwrap_or(false);
@@ -119,9 +171,14 @@ impl HierarchyViews {
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 if let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>()
                     && view.context == context
-                    && view.duplicate_disabled_reasons != reasons
+                    && view.fragment_disabled_reasons(duplicate) != &reasons
                 {
-                    view.duplicate_disabled_reasons = reasons.clone();
+                    let slot = if duplicate {
+                        &mut view.duplicate_disabled_reasons
+                    } else {
+                        &mut view.copy_disabled_reasons
+                    };
+                    slot.clone_from(&reasons);
                     if view.context_menu.is_visible() {
                         view.rebuild_context_menu(
                             view.paste_targets

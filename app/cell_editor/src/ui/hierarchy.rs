@@ -232,10 +232,14 @@ impl CellEditor {
                             });
                     }
                     HierarchyKind::Blueprint => {
-                        roots = self
-                            .project_controller
-                            .blueprint_snapshot()
-                            .map(|s| blueprint_editor_frontend::hierarchy::roots(&s.document));
+                        roots = self.project_controller.blueprint_snapshot().map(|s| {
+                            let blueprint_editor::GraphTarget::Definition { graph, .. } = s.graph;
+                            blueprint_editor_frontend::hierarchy::canvas_roots_for_graph(
+                                &s.document,
+                                s.author_definition.as_deref(),
+                                Some(graph),
+                            )
+                        });
                     }
                 }
             }
@@ -291,6 +295,27 @@ impl CellEditor {
                 &selected_keys,
                 selected.as_deref(),
             );
+            if kind == HierarchyKind::Blueprint {
+                let mut copy = std::collections::BTreeMap::new();
+                let mut duplicate = std::collections::BTreeMap::new();
+                if self.project_controller.standalone_blueprint_document()
+                    && let Some(snapshot) = self.project_controller.blueprint_snapshot()
+                {
+                    for node in &snapshot.document.nodes {
+                        if !blueprint_editor::can_copy_fragment_node(node) {
+                            copy.insert(node.id.to_string(), "节点依赖当前图".into());
+                            if !blueprint_editor::can_duplicate_node(node) {
+                                duplicate.insert(node.id.to_string(), "不支持生成副本".into());
+                            }
+                        }
+                    }
+                }
+                let scene = self.declarative.runtime_mut().scene_mut();
+                self.hierarchy_views
+                    .set_copy_disabled_reasons(scene, kind, context, copy);
+                self.hierarchy_views
+                    .set_duplicate_disabled_reasons(scene, kind, context, duplicate);
+            }
             self.hierarchy_tree_cache[index] = cache_key;
             #[cfg(test)]
             {

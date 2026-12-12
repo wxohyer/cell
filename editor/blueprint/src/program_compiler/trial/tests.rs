@@ -1,17 +1,11 @@
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_project::ProjectDomainAdapter;
 
 fn fixture() -> (BlueprintDefinition, GraphId, ExportId, SourceOwner) {
     let mut ids = SequenceIdGenerator::new(89_000_000);
     let asset: db::AssetId = ids.generate();
     let project: db::ProjectId = ids.generate();
-    let document = crate::decode_program(
-        &crate::BlueprintProjectAdapter::new()
-            .create_document(asset)
-            .unwrap(),
-    )
-    .unwrap();
+    let document = crate::decode_program(&crate::program_adapter::empty(asset).unwrap()).unwrap();
     let mut definition = document.attachment.inline_definition().unwrap().clone();
     let graph = ids.generate();
     let export = ids.generate();

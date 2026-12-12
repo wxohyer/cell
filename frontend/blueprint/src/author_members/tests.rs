@@ -29,7 +29,7 @@ fn fixture() -> (
     SequenceIdGenerator,
 ) {
     let mut ids = SequenceIdGenerator::new(9900100);
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = crate::test_support::prepared_adapter();
     let asset = ids.generate();
     let bytes = adapter.create_document(asset).unwrap();
     let doc = decode_program(&bytes).unwrap();
@@ -710,6 +710,7 @@ fn local_default_edit_keeps_id_and_rejects_invalid_scalar() {
 fn function_form_builds_one_formal_command_and_port_rename_keeps_identity() {
     let (adapter, bytes, mut form, mut ids) = fixture();
     form.draft.name = "calculate".into();
+    form.draft.visibility = InterfaceVisibility::Private;
     form.draft.inputs.push(RowDraft {
         name: "input".into(),
         ty: PinType::Integer,
@@ -722,6 +723,7 @@ fn function_form_builds_one_formal_command_and_port_rename_keeps_identity() {
     });
     let intent = form.request(false).unwrap();
     assert_eq!(intent.operation.as_str(), "behavior.function_create");
+    form.mark_submitted(&intent);
     let request = cell_semantics::SemanticActionRequest {
         request_id: ids.generate(),
         target: intent.target,
@@ -739,11 +741,15 @@ fn function_form_builds_one_formal_command_and_port_rename_keeps_identity() {
     let doc = decode_program(&result.bytes).unwrap();
     let definition = doc.attachment.inline_definition().unwrap().clone();
     assert_eq!(definition.interfaces.len(), 1);
+    assert_eq!(definition.interfaces[0].inputs.len(), 1);
+    assert_eq!(definition.interfaces[0].outputs.len(), 1);
     let port = definition.interfaces[0].inputs[0].id;
     let context = DeclarationContext {
         document_revision: 1,
         ..form.context
     };
+    let definition = Arc::new(definition);
+    assert!(form.accept_submission(form.context, context, definition.clone()));
     let (_, mut edited) =
         BlueprintAuthorForm::new_declaration(context, definition, &Theme::default());
     edited.refresh_choices();
@@ -762,6 +768,10 @@ fn function_form_builds_one_formal_command_and_port_rename_keeps_identity() {
         .apply_action(context.asset, &result.bytes, 1, &request)
         .unwrap();
     let changed = decode_program(&changed.bytes).unwrap();
+    assert_eq!(
+        changed.attachment.inline_definition().unwrap().interfaces[0].inputs[0].name,
+        "renamed"
+    );
     assert_eq!(
         changed.attachment.inline_definition().unwrap().interfaces[0].inputs[0].id,
         port
@@ -875,6 +885,7 @@ fn function_form_flags_are_typed_and_task_cannot_be_pure() {
 fn function_tree_navigation_and_reordering_keep_exact_graph_and_port_identity() {
     let (adapter, bytes, mut form, mut ids) = fixture();
     form.draft.name = "organized".into();
+    form.draft.visibility = InterfaceVisibility::Private;
     for label in ["first", "second"] {
         form.draft.inputs.push(RowDraft {
             name: label.into(),
@@ -910,6 +921,8 @@ fn function_tree_navigation_and_reordering_keep_exact_graph_and_port_identity() 
         graph: interface.graph.unwrap(),
     };
     let ports: Vec<_> = interface.inputs.iter().map(|port| port.id).collect();
+    assert_eq!(ports.len(), 2);
+    assert_ne!(ports[0], ports[1]);
     let next = DeclarationContext {
         document_revision: 1,
         ..form.context

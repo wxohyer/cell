@@ -152,22 +152,28 @@ pub(crate) fn configured_target(
             original.pins[index],
         );
     }
+    // Declaration edits retire incompatible caller and implementation Pins
+    // together. A task reads its input through an EventParameter node.
+    let retire_incompatible = matches!(
+        next.template,
+        NodeTemplate::FunctionEntry
+            | NodeTemplate::Return
+            | NodeTemplate::CallFunction
+            | NodeTemplate::CallTask
+            | NodeTemplate::MathExpression
+            | NodeTemplate::Timeline
+    ) || (next.template == NodeTemplate::EventParameter
+        && next.property == original.property);
     let mut ids = Vec::with_capacity(expected.len());
     for (index, pin) in expected.iter().enumerate() {
         let retained = old_indices
             .get(&(pin.direction, pin.id.clone(), pin.port))
             .filter(|id| {
-                !matches!(
-                    next.template,
-                    NodeTemplate::FunctionEntry
-                        | NodeTemplate::Return
-                        | NodeTemplate::CallFunction
-                        | NodeTemplate::MathExpression
-                        | NodeTemplate::Timeline
-                ) || original
-                    .pin_index(**id)
-                    .and_then(|index| original.pin(index))
-                    .is_some_and(|old| old.data_type == pin.data_type)
+                !retire_incompatible
+                    || original
+                        .pin_index(**id)
+                        .and_then(|index| original.pin(index))
+                        .is_some_and(|old| old.data_type == pin.data_type)
             })
             .copied();
         ids.push(match retained {
@@ -180,14 +186,7 @@ pub(crate) fn configured_target(
         .iter()
         .any(|pin| !ids.contains(pin) && has_connection(original.id, *pin))
         && !next.template.has_editable_flow_outputs()
-        && !matches!(
-            next.template,
-            NodeTemplate::FunctionEntry
-                | NodeTemplate::Return
-                | NodeTemplate::CallFunction
-                | NodeTemplate::MathExpression
-                | NodeTemplate::Timeline
-        )
+        && !retire_incompatible
     {
         return Err(failure(
             "NeedsRebind: remove affected connections before changing the declaration signature",

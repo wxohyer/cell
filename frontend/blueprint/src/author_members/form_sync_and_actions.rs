@@ -46,22 +46,32 @@ impl BlueprintAuthorForm {
             self.member_tree
                 .retain(|root| allowed.contains(&root.label.as_str()));
         }
-        self.types = [
-            ("布尔", PinType::Boolean),
-            ("整数", PinType::Integer),
-            ("数值", PinType::Number),
-            ("字符串", PinType::String),
-            ("文本", PinType::Text),
-            ("名称", PinType::Name),
-            ("颜色", PinType::Color),
-            ("向量", PinType::Vector),
-            ("对象", PinType::Object),
-            ("运行句柄", PinType::Handle),
-            ("资源", PinType::Resource),
-        ]
-        .into_iter()
-        .map(|(s, t)| (s.into(), t))
-        .collect();
+        self.types = if matches!(
+            self.layout,
+            FormLayout::MemberVariable | FormLayout::MemberFunction
+        ) {
+            PANEL_TYPES
+                .iter()
+                .map(|&(name, ty)| (name.into(), ty))
+                .collect()
+        } else {
+            [
+                ("布尔", PinType::Boolean),
+                ("整数", PinType::Integer),
+                ("数值", PinType::Number),
+                ("字符串", PinType::String),
+                ("文本", PinType::Text),
+                ("名称", PinType::Name),
+                ("颜色", PinType::Color),
+                ("向量", PinType::Vector),
+                ("对象", PinType::Object),
+                ("运行句柄", PinType::Handle),
+                ("资源", PinType::Resource),
+            ]
+            .into_iter()
+            .map(|(s, t)| (s.into(), t))
+            .collect()
+        };
         self.types.extend(
             self.definition
                 .types
@@ -137,9 +147,6 @@ impl BlueprintAuthorForm {
             }
         }
         self.choices.clear();
-        if self.layout == FormLayout::MemberFunction {
-            return;
-        }
         let doc = self.context.asset.into_raw();
         let def = self.definition.id;
         match self.category {
@@ -460,6 +467,7 @@ impl BlueprintAuthorForm {
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
         use crate::form_projection as projection;
+        let signature_enabled = enabled && !self.public_function_signature();
         let scene = ui.runtime_mut().scene_mut();
         if let Some(id) = self.template.id("member-open-graph") {
             projection::button(scene, id, self.selected_member_graph().is_some());
@@ -516,7 +524,7 @@ impl BlueprintAuthorForm {
                 Some(usize::from(
                     self.draft.visibility == InterfaceVisibility::Private,
                 )),
-                enabled
+                signature_enabled
                     && matches!(
                         self.category,
                         MemberCategory::Function | MemberCategory::Task
@@ -627,7 +635,12 @@ impl BlueprintAuthorForm {
             } else {
                 &self.draft.inputs[*index]
             };
-            projection::input(scene, row.id("row-name").unwrap(), &draft.name, !enabled);
+            projection::input(
+                scene,
+                row.id("row-name").unwrap(),
+                &draft.name,
+                !signature_enabled,
+            );
             let options = self
                 .types
                 .iter()
@@ -639,9 +652,9 @@ impl BlueprintAuthorForm {
                 row.id("row-type").unwrap(),
                 options,
                 self.types.iter().position(|(_, t)| *t == draft.ty),
-                enabled && self.category != MemberCategory::Enum,
+                signature_enabled && self.category != MemberCategory::Enum,
             );
-            projection::button(scene, row.id("row-remove").unwrap(), enabled);
+            projection::button(scene, row.id("row-remove").unwrap(), signature_enabled);
             for (key, allowed) in [
                 ("row-up", *index > 0),
                 (
@@ -655,7 +668,7 @@ impl BlueprintAuthorForm {
                 ),
             ] {
                 if let Some(id) = row.id(key) {
-                    projection::button(scene, id, enabled && allowed);
+                    projection::button(scene, id, signature_enabled && allowed);
                 }
             }
         }
@@ -673,19 +686,23 @@ impl BlueprintAuthorForm {
                 && match key {
                     "member-delete" => self.draft.target.is_some(),
                     "member-add-output" => {
-                        matches!(
-                            self.category,
-                            MemberCategory::Function | MemberCategory::Task
-                        ) && self.draft.outputs.len() < 256
+                        signature_enabled
+                            && matches!(
+                                self.category,
+                                MemberCategory::Function | MemberCategory::Task
+                            )
+                            && self.draft.outputs.len() < 256
                     }
                     "member-add-input" => {
-                        matches!(
-                            self.category,
-                            MemberCategory::Function
-                                | MemberCategory::Task
-                                | MemberCategory::Struct
-                                | MemberCategory::Enum
-                        ) && self.draft.inputs.len() < 256
+                        signature_enabled
+                            && matches!(
+                                self.category,
+                                MemberCategory::Function
+                                    | MemberCategory::Task
+                                    | MemberCategory::Struct
+                                    | MemberCategory::Enum
+                            )
+                            && self.draft.inputs.len() < 256
                     }
                     _ => true,
                 };
@@ -933,28 +950,7 @@ impl BlueprintAuthorForm {
         }
         for (key, output) in [("member-add-input", false), ("member-add-output", true)] {
             if self.template.id(key) == Some(action.source) {
-                let rows = if output {
-                    &mut self.draft.outputs
-                } else {
-                    &mut self.draft.inputs
-                };
-                if rows.len() >= 256 {
-                    return Err("成员最多 256 项".into());
-                }
-                let mut index = rows.len() + 1;
-                let mut default_name = format!("value{index}");
-                if self.layout == FormLayout::MemberFunction {
-                    while rows.iter().any(|row| row.name == default_name) {
-                        index += 1;
-                        default_name = format!("value{index}");
-                    }
-                }
-                rows.push(RowDraft {
-                    name: default_name,
-                    ty: self.draft.ty,
-                    reference: None,
-                });
-                self.dirty = true;
+                self.append_member_row(output)?;
                 return Ok(Some(MemberFormEvent::Rebuild));
             }
         }
@@ -968,6 +964,52 @@ impl BlueprintAuthorForm {
         }
         Ok(None)
     }
+    /// Operation for the selected declaration only. Unsupported categories must
+    /// not disable other drafts in the same panel.
+    pub fn declaration_operation(&self, delete: bool) -> &'static str {
+        let exists = self.draft.target.is_some();
+        match self.category {
+            MemberCategory::Function | MemberCategory::Task => {
+                if delete {
+                    INTERFACE_DELETE
+                } else if exists {
+                    "behavior.interface_set"
+                } else if self.category == MemberCategory::Task {
+                    TASK_CREATE
+                } else {
+                    FUNCTION_CREATE
+                }
+            }
+            MemberCategory::Variable => {
+                if delete {
+                    VARIABLE_DELETE
+                } else if exists {
+                    VARIABLE_SET
+                } else {
+                    VARIABLE_CREATE
+                }
+            }
+            MemberCategory::Local => {
+                if delete {
+                    LOCAL_DELETE
+                } else if exists {
+                    LOCAL_SET
+                } else {
+                    LOCAL_CREATE
+                }
+            }
+            _ => {
+                if delete {
+                    "behavior.type_delete"
+                } else if exists {
+                    "behavior.type_set"
+                } else {
+                    "behavior.type_create"
+                }
+            }
+        }
+    }
+
     pub(crate) fn request(&self, delete: bool) -> Result<AuthorMemberRequest, String> {
         if self.category == MemberCategory::Local && self.context.graph.is_none() {
             return Err("局部变量需要选择真实图".into());
@@ -988,46 +1030,7 @@ impl BlueprintAuthorForm {
                 blueprint_editor::behavior::definition_ref(doc, def)
             }
         });
-        let operation = match self.category {
-            MemberCategory::Function | MemberCategory::Task => {
-                if delete {
-                    INTERFACE_DELETE
-                } else if exists {
-                    "behavior.interface_set"
-                } else if self.category == MemberCategory::Task {
-                    "behavior.task_create"
-                } else {
-                    FUNCTION_CREATE
-                }
-            }
-            MemberCategory::Variable => {
-                if delete {
-                    VARIABLE_DELETE
-                } else if exists {
-                    VARIABLE_SET
-                } else {
-                    VARIABLE_CREATE
-                }
-            }
-            MemberCategory::Local => {
-                if delete {
-                    "behavior.local_delete"
-                } else if exists {
-                    "behavior.local_set"
-                } else {
-                    "behavior.local_create"
-                }
-            }
-            _ => {
-                if delete {
-                    "behavior.type_delete"
-                } else if exists {
-                    "behavior.type_set"
-                } else {
-                    "behavior.type_create"
-                }
-            }
-        };
+        let operation = self.declaration_operation(delete);
         if delete {
             if !exists {
                 return Err("请先选择现有声明".into());
@@ -1050,10 +1053,9 @@ impl BlueprintAuthorForm {
             self.category,
             MemberCategory::Function | MemberCategory::Task
         ) {
-            arguments.insert(
-                name("behavior.pure"),
-                SemanticValue::Bool(self.category == MemberCategory::Function && self.draft.pure),
-            );
+            if self.category == MemberCategory::Function {
+                arguments.insert(name("behavior.pure"), SemanticValue::Bool(self.draft.pure));
+            }
             arguments.insert(
                 name("behavior.visibility"),
                 SemanticValue::Text(
@@ -1079,6 +1081,15 @@ impl BlueprintAuthorForm {
                     name(reference_key),
                     SemanticValue::Reference(Box::new(reference.clone())),
                 );
+            } else if exists
+                && matches!(
+                    self.category,
+                    MemberCategory::Function | MemberCategory::Task
+                )
+            {
+                // Omitted references support older callers that update by name.
+                // A freshly added row must not inherit a deleted same-name port.
+                value.insert(name(reference_key), SemanticValue::Null);
             }
             SemanticValue::Object(value)
         };
@@ -1097,20 +1108,20 @@ impl BlueprintAuthorForm {
                         ),
                     );
                 }
-                if exists || self.layout == FormLayout::MemberFunction {
-                    for (key, rows) in [
-                        ("behavior.inputs", &self.draft.inputs),
-                        ("behavior.outputs", &self.draft.outputs),
-                    ] {
-                        arguments.insert(
-                            name(key),
-                            SemanticValue::List(
-                                rows.iter()
-                                    .map(|r| row_value(r, "behavior.port", true))
-                                    .collect(),
-                            ),
-                        );
-                    }
+                // Every declaration layout submits the whole signature, including
+                // empty lists. The acceptance check verifies both sides by identity.
+                for (key, rows) in [
+                    ("behavior.inputs", &self.draft.inputs),
+                    ("behavior.outputs", &self.draft.outputs),
+                ] {
+                    arguments.insert(
+                        name(key),
+                        SemanticValue::List(
+                            rows.iter()
+                                .map(|r| row_value(r, "behavior.port", true))
+                                .collect(),
+                        ),
+                    );
                 }
             }
             MemberCategory::Variable => {

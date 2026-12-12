@@ -36,6 +36,7 @@ impl View {
             painted_pin_effects: Cell::new(0),
             dirty: true,
             node_search,
+            variable_access_menu: eui::ContextMenu::themed(),
             blocked_search_secondary: None,
             org: ViewOrganizationState {
                 organization_properties_controls: None,
@@ -69,6 +70,7 @@ impl View {
                 event_once_theme: eui::Theme::default(),
                 field: None,
                 field_inline: None,
+                literal_pin: None,
                 field_selection: Vec::new(),
                 field_error: None,
                 last_value_click: None,
@@ -84,6 +86,7 @@ impl View {
             return;
         }
         self.close_event_once_menu();
+        self.close_variable_access_menu();
         {
             let mut old = self.state.borrow_mut();
             old.selection.actions.clear();
@@ -253,6 +256,7 @@ impl View {
         }
         self.inline_editor.field = None;
         self.inline_editor.field_inline = None;
+        self.inline_editor.literal_pin = None;
         self.inline_editor.field_input
             .update_interaction(eui::EventState::default());
         self.inline_editor.field_input.set_enabled(false);
@@ -273,6 +277,12 @@ impl View {
             .author.document
             .as_ref()
             .and_then(|document| document.node(field.node))?;
+        if let Some(pin) = self.inline_editor.literal_pin {
+            return Some(match node.pin(node.pin_index(pin)?)?.data_type {
+                blueprint_editor::PinType::Integer => FieldEditorKind::Integer,
+                _ => FieldEditorKind::Decimal,
+            });
+        }
         Some(field_editor_kind(node, field.field))
     }
 
@@ -363,6 +373,7 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     pub(super) fn cancel_stale(&mut self) {
+        self.cancel_stale_variable_access_menu();
         if let Some(geometry) = self.node_search.geometry {
             let current = self.capture_gesture_geometry(geometry.context);
             if !self.node_search.retains_admission()
@@ -750,7 +761,9 @@ impl View {
             self.cancel_field();
             return false;
         }
-        let result = {
+        let result = if let Some(pin) = self.inline_editor.literal_pin {
+            self.literal_edit(field, pin, self.inline_editor.field_input.text()).map(|kind| (kind, false))
+        } else {
             let s = self.state.borrow();
             s.author.document
                 .as_ref()
@@ -774,7 +787,9 @@ impl View {
         });
         match result {
             Ok((kind, unchanged)) => {
-                if !unchanged {
+                if self.inline_editor.literal_pin.is_some() {
+                    self.state.borrow_mut().edits.push(BlueprintEditAction { context: field.context, kind });
+                } else if !unchanged {
                     self.state.borrow_mut().queue_field(
                         field,
                         self.inline_editor.field_input.text().to_owned(),
@@ -826,7 +841,9 @@ impl View {
             self.dirty = true;
             return;
         }
-        let valid = {
+        let valid = if let Some(pin) = self.inline_editor.literal_pin {
+            self.literal_template(field, pin, &filtered).is_some()
+        } else {
             let state = self.state.borrow();
             state
                 .author.document

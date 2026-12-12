@@ -32,6 +32,7 @@ pub enum CellEditorCommand {
     TestCurrentUi,
     TryCurrentGraph,
     RunProject,
+    DebugProject,
     PauseProject,
     ResumeProject,
     StopProject,
@@ -94,6 +95,7 @@ impl CellEditorCommand {
             Self::TestCurrentUi => "run.test-ui",
             Self::TryCurrentGraph => "run.try-graph",
             Self::RunProject => "run.project",
+            Self::DebugProject => "run.debug-project",
             Self::PauseProject => "run.pause",
             Self::ResumeProject => "run.resume",
             Self::StopProject => "run.stop",
@@ -156,6 +158,7 @@ impl CellEditorCommand {
             Self::TestCurrentUi => "测试当前界面",
             Self::TryCurrentGraph => "试跑当前图",
             Self::RunProject => "运行项目",
+            Self::DebugProject => "调试项目",
             Self::PauseProject => "暂停运行",
             Self::ResumeProject => "继续运行",
             Self::StopProject => "终止运行",
@@ -225,6 +228,7 @@ impl CellEditorCommand {
             | Self::PreviewCurrentResource
             | Self::TestCurrentUi
             | Self::TryCurrentGraph
+            | Self::DebugProject
             | Self::PauseProject
             | Self::ResumeProject
             | Self::StopProject
@@ -293,6 +297,7 @@ impl CellEditorCommand {
             | Self::PreviewCurrentResource
             | Self::TestCurrentUi
             | Self::TryCurrentGraph
+            | Self::DebugProject
             | Self::PauseProject
             | Self::ResumeProject
             | Self::StopProject
@@ -380,6 +385,7 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
 
 pub const RUN_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::RunProject,
+    CellEditorCommand::DebugProject,
     CellEditorCommand::ManageFunctionLibraries,
     CellEditorCommand::PreviewCurrentResource,
     CellEditorCommand::TestCurrentUi,
@@ -558,6 +564,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::TryCurrentGraph
             | CellEditorCommand::TestCurrentUi => project.active_document().is_some(),
             CellEditorCommand::RunProject
+            | CellEditorCommand::DebugProject
             | CellEditorCommand::PauseProject
             | CellEditorCommand::ResumeProject
             | CellEditorCommand::StopProject => project.current_project_id().is_some(),
@@ -666,6 +673,7 @@ impl CellEditorCommandRegistry {
                 return CellEditorCommandExecution::ApplicationRuntime(command);
             }
             CellEditorCommand::RunProject
+            | CellEditorCommand::DebugProject
             | CellEditorCommand::PauseProject
             | CellEditorCommand::ResumeProject
             | CellEditorCommand::StopProject => {

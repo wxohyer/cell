@@ -9,6 +9,7 @@ use crate::debug_breakpoints::{BreakpointRecord, BreakpointTarget};
 use crate::project_controller::ProjectAssetTemplate;
 use ::blueprint::{DebugCommand, DebugSnapshotLimits, RuntimeMessageChannel};
 use blueprint_editor::*;
+use blueprint_editor_frontend::debugger::DebuggerIntent;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectDomainAssetReference,
@@ -957,20 +958,15 @@ fn finish_child_ready_before_call(app: &mut CellEditor, ids: &FixtureIds) {
 
 fn advance(app: &mut CellEditor, command: DebugCommand) {
     app.authorize_debug_access(DebugAccess::Control).unwrap();
-    let button = match command {
-        DebugCommand::StepInto => "debug-into",
-        DebugCommand::StepOver => "debug-over",
-        DebugCommand::StepOut => "debug-out",
-        DebugCommand::Continue => "debug-continue",
+    let intent = match command {
+        DebugCommand::StepInto => DebuggerIntent::Into,
+        DebugCommand::StepOver => DebuggerIntent::Over,
+        DebugCommand::StepOut => DebuggerIntent::Out,
+        DebugCommand::Continue => DebuggerIntent::Continue,
         _ => panic!("P6 fixture only uses formal GUI stepping/continue"),
     };
-    let source = app
-        .debugger_ui
-        .template_output_mut()
-        .unwrap()
-        .id(button)
-        .unwrap();
-    assert!(app.handle_debugger_action(&eui::UiAction::new(source, eui::UiActionKind::Activated)));
+    assert!(app.titlebar_debugger_control_enabled(intent));
+    app.execute_titlebar_debugger_intent(intent).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut reported_wait = false;
     loop {
@@ -3057,13 +3053,9 @@ fn p6_equal_count_task_replacement_retires_selection_and_preserves_terminal_hist
     let proof = app.authorize_debug_access(DebugAccess::Control).unwrap();
     app.debug_pause_task(proof, first.task).unwrap();
     app.open_runtime_debugger().unwrap();
-    let source = app
-        .debugger_ui
-        .template_output_mut()
-        .unwrap()
-        .id("debug-continue")
+    assert!(app.titlebar_debugger_control_enabled(DebuggerIntent::Continue));
+    app.execute_titlebar_debugger_intent(DebuggerIntent::Continue)
         .unwrap();
-    assert!(app.handle_debugger_action(&eui::UiAction::new(source, eui::UiActionKind::Activated)));
     assert!(app.debugger_ui.lease.is_none());
     assert!(app.debugger_ui.status.contains("等待"));
 
@@ -3074,7 +3066,7 @@ fn p6_equal_count_task_replacement_retires_selection_and_preserves_terminal_hist
         .debugger_ui
         .template_output_mut()
         .unwrap()
-        .id("debug-continue")
+        .id("debug-target")
         .unwrap();
     tick(&mut app, WAIT);
     for _ in 0..32 {
@@ -3121,7 +3113,7 @@ fn p6_equal_count_task_replacement_retires_selection_and_preserves_terminal_hist
         .debugger_ui
         .template_output_mut()
         .unwrap()
-        .id("debug-continue")
+        .id("debug-target")
         .unwrap();
     assert_ne!(
         refreshed_widget, cached_widget,
@@ -3134,7 +3126,7 @@ fn p6_equal_count_task_replacement_retires_selection_and_preserves_terminal_hist
             app.debugger_ui
                 .template_output_mut()
                 .unwrap()
-                .id("debug-continue"),
+                .id("debug-target"),
             Some(refreshed_widget)
         );
         assert_eq!(history_readonly_observation(&app, &terminal), before_poll);
@@ -3193,7 +3185,7 @@ fn p6_equal_count_task_replacement_retires_selection_and_preserves_terminal_hist
         .debugger_ui
         .template_output_mut()
         .unwrap()
-        .id("debug-continue")
+        .id("debug-target")
         .unwrap();
     for _ in 0..3 {
         app.poll_runtime_debugger();
@@ -3202,7 +3194,7 @@ fn p6_equal_count_task_replacement_retires_selection_and_preserves_terminal_hist
             app.debugger_ui
                 .template_output_mut()
                 .unwrap()
-                .id("debug-continue"),
+                .id("debug-target"),
             Some(terminal_widget)
         );
         assert_eq!(history_readonly_observation(&app, &terminal), before_poll);
@@ -3283,16 +3275,10 @@ fn p6_completed_host_wait_automatically_retires_status_without_explicit_refresh(
     }
     app.open_runtime_debugger().unwrap();
     assert!(app.debugger_ui.status.contains("等待"));
-    let continue_button = app
-        .debugger_ui
-        .template_output_mut()
-        .unwrap()
-        .id("debug-continue")
+    assert!(app.titlebar_debugger_control_enabled(DebuggerIntent::Continue));
+    assert!(!app.titlebar_debugger_control_enabled(DebuggerIntent::Over));
+    app.execute_titlebar_debugger_intent(DebuggerIntent::Continue)
         .unwrap();
-    assert!(app.handle_debugger_action(&eui::UiAction::new(
-        continue_button,
-        eui::UiActionKind::Activated
-    )));
     assert!(app.debugger_ui.lease.is_none());
     assert!(
         app.application_run_ui
@@ -3370,26 +3356,19 @@ fn p6_completed_host_wait_automatically_retires_status_without_explicit_refresh(
         before_poll,
         "retirement projection must not advance Run/clock/queue/history or author state"
     );
-    for name in ["debug-continue", "debug-into", "debug-over", "debug-out"] {
-        let id = app
-            .debugger_ui
-            .template_output_mut()
-            .unwrap()
-            .id(name)
-            .unwrap();
-        assert_eq!(
-            app.declarative
-                .runtime()
-                .scene()
-                .with_widget(id, |widget| widget.is_enabled()),
-            Some(false)
-        );
+    for intent in [
+        DebuggerIntent::Continue,
+        DebuggerIntent::Into,
+        DebuggerIntent::Over,
+        DebuggerIntent::Out,
+    ] {
+        assert!(!app.titlebar_debugger_control_enabled(intent));
     }
     let idle_widget = app
         .debugger_ui
         .template_output_mut()
         .unwrap()
-        .id("debug-continue")
+        .id("debug-target")
         .unwrap();
     for _ in 0..3 {
         app.poll_runtime_debugger();
@@ -3398,7 +3377,7 @@ fn p6_completed_host_wait_automatically_retires_status_without_explicit_refresh(
             app.debugger_ui
                 .template_output_mut()
                 .unwrap()
-                .id("debug-continue"),
+                .id("debug-target"),
             Some(idle_widget),
             "an unchanged empty directory must not rebuild the debugger on idle frames"
         );

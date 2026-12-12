@@ -289,6 +289,95 @@ fn captured_pointer_release_in_the_same_row_outside_ancestor_clip_does_not_selec
 }
 
 #[test]
+fn row_drag_uses_scene_coordinates_through_a_scrolled_ancestor() {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::TreeGridRowDragHandler;
+    use crate::{OverlayKind, OverlayPointerPolicy, UiModifiers};
+
+    type DropReceipt = (TreeGridRowId, Vec2, UiModifiers);
+
+    struct DragHandler(Rc<Cell<Option<DropReceipt>>>);
+
+    impl TreeGridRowDragHandler for DragHandler {
+        fn drag_label(&self, row: TreeGridRowId) -> Option<&str> {
+            (row == id(4)).then_some("Fourth")
+        }
+
+        fn drop_row(&mut self, row: TreeGridRowId, position: Vec2, modifiers: UiModifiers) {
+            self.0.set(Some((row, position, modifiers)));
+        }
+    }
+
+    let mut tree = TreeGrid::with_style(
+        vec![TreeGridColumn::new("Name", 180.0)],
+        TreeGridStyle {
+            header_height: 28.0,
+            row_height: 24.0,
+            ..TreeGridStyle::default()
+        },
+    );
+    tree.set_rows((1..=25).map(|number| member(number, "Sample")).collect())
+        .unwrap();
+    let receipt = Rc::new(Cell::new(None));
+    tree.set_row_drag_handler(Some(Box::new(DragHandler(receipt.clone()))));
+    let tree_id = tree.id;
+    let mut scroll = ScrollView::with_content(Box::new(tree));
+    scroll.set_allow_horizontal_scroll(false);
+    let mut runtime = UiRuntime::new(UiScene::new(scroll));
+    let mut input = UiInputCollector::default();
+    update(&mut runtime, &mut input);
+    let scroll_id = runtime.scene().root().id();
+    runtime.scene_mut().with_widget_mut(scroll_id, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .unwrap()
+            .set_scroll_offset(Vec2::new(0.0, 37.0));
+    });
+    update(&mut runtime, &mut input);
+    let scroll = runtime
+        .scene()
+        .root()
+        .as_any()
+        .downcast_ref::<ScrollView>()
+        .unwrap();
+    let tree = scroll
+        .content()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TreeGrid>()
+        .unwrap();
+    let offset = scroll.scroll_offset();
+    assert!(offset.y > 0.0);
+    let start = center(tree.row_bounds(id(4)).unwrap()) - offset;
+    let end = Vec2::new(VIEWPORT.x - 5.0, start.y + 10.0);
+    input.pointer_moved(start);
+    input.primary_pressed();
+    input.pointer_moved(end);
+    update(&mut runtime, &mut input);
+    let overlay = runtime
+        .scene()
+        .overlay_manager()
+        .entries()
+        .iter()
+        .find(|entry| entry.owner == tree_id && entry.kind == OverlayKind::DragPreview)
+        .expect("drag preview leaves the scrolled viewport");
+    assert_eq!(overlay.bounds.min, end + Vec2::splat(14.0));
+    assert_eq!(overlay.pointer_policy, OverlayPointerPolicy::PassThrough);
+
+    let modifiers = UiModifiers {
+        alt: true,
+        ..Default::default()
+    };
+    input.modifiers_input(modifiers);
+    input.primary_released();
+    let frame = update(&mut runtime, &mut input);
+    assert_eq!(receipt.take(), Some((id(4), end, modifiers)));
+    assert!(action_rows(&frame, UiActionKind::SelectionChanged).is_empty());
+}
+
+#[test]
 fn replacing_reordered_and_renamed_rows_preserves_selection_and_focus_by_id() {
     let (mut runtime, mut input) = mount(vec![
         member(1, "First"),

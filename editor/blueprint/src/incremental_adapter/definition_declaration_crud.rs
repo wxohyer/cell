@@ -103,6 +103,7 @@ impl Builder<'_> {
             &mut |_| crate::behavior::author_identity::confirmed_fresh("signature-pin"),
         )?;
         let mut edges = BTreeSet::new();
+        let mut groups = BTreeSet::new();
         for p in node.pins.iter().filter(|p| !after.pins.contains(p)) {
             for table in [&graph.incoming, &graph.outgoing] {
                 if let Some(a) = table.get(&(n, *p)) {
@@ -111,6 +112,9 @@ impl Builder<'_> {
                         Ok::<_, ProjectCommandError>(())
                     })?;
                 }
+            }
+            if let Some(refs) = self.working.current_members.references.pin_refs(g, n, *p) {
+                groups.extend(refs.iter().map(|(group, _)| *group));
             }
         }
         for edge in edges {
@@ -133,6 +137,22 @@ impl Builder<'_> {
                 edge.to_node,
                 edge.to_pin,
             ))?;
+        }
+        for group in groups {
+            let mut pins = self
+                .working
+                .current_members
+                .group_pins(g)
+                .get(&group)
+                .ok_or_else(|| invalid("exposed pin group missing"))?
+                .clone();
+            crate::author_signature::retain_group_pin_row(&mut pins, n, &after.pins);
+            let key = DeclKey::GroupPins(g, group);
+            if pins.is_empty() {
+                self.remove(key)?;
+            } else {
+                self.replace(key, DeclValue::GroupPins(pins))?;
+            }
         }
         self.replace(
             key,
@@ -216,39 +236,18 @@ impl Builder<'_> {
             && let Some(((caller_graph, caller_node), _)) =
                 users.iter().find(|((owner, _), _)| *owner != graph)
         {
+            let kind = if function.kind == InterfaceKind::Task {
+                "任务"
+            } else {
+                "函数"
+            };
             return Err(invalid(format!(
-                "函数仍被调用，图 {caller_graph} 中的节点 {caller_node} 引用了它"
+                "{kind}仍被调用，图 {caller_graph} 中的节点 {caller_node} 引用了它"
             )));
         }
         self.remove(key)?;
         self.remove_graph(graph)
     }
-}
-fn local_target(
-    document: cell_id::CellId,
-    definition: DefinitionId,
-    r: &SemanticRef,
-) -> Result<(GraphId, LocalVariableId), ProjectCommandError> {
-    let cell_semantics::SemanticIdentity::DocumentPath { path, .. } = &r.identity else {
-        return Err(invalid("complete graph/local identity required"));
-    };
-    let (prefix, local) = path
-        .as_str()
-        .rsplit_once("/locals/")
-        .ok_or_else(|| invalid("graph/local path missing"))?;
-    let (_, graph) = prefix
-        .rsplit_once("/graphs/")
-        .ok_or_else(|| invalid("graph/local owner missing"))?;
-    let g = graph
-        .parse()
-        .map_err(|_| invalid("invalid graph identity"))?;
-    let id = local
-        .parse()
-        .map_err(|_| invalid("invalid local identity"))?;
-    if crate::local_authoring::local_ref(document, definition, g, id) != *r {
-        return Err(invalid("foreign graph/local"));
-    }
-    Ok((g, id))
 }
 impl BlueprintWorkingDefinition {
     fn actual_variable_type(
@@ -400,7 +399,7 @@ impl BlueprintWorkingDefinition {
                         crate::local_authoring::local_value(self.state.schema_source(), r, None)?;
                     b.append(DeclKey::Local(g, row.id), DeclValue::Local(row))?;
                 } else {
-                    let (g, id) = local_target(owner, did, &r.target)?;
+                    let (g, id) = crate::local_authoring::local_target(owner, did, &r.target)?;
                     let k = DeclKey::Local(g, id);
                     let Some(DeclValue::Local(old)) = b.working.declaration(&k)? else {
                         return Err(invalid("current local missing"));
@@ -507,17 +506,21 @@ impl BlueprintWorkingDefinition {
                             .get(&g)
                             .and_then(|v| v.get(&n))
                             .ok_or_else(|| invalid("stale interface consumer"))?;
-                        let title = if d.kind == InterfaceKind::Function && d.graph == Some(g) {
-                            match node.node.template {
-                                NodeTemplate::FunctionEntry => {
-                                    Some(format!("函数入口：{}", d.name))
-                                }
-                                NodeTemplate::Return => Some(format!("函数返回：{}", d.name)),
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
+                        let title = current
+                            .filter(|old| {
+                                old.name != d.name
+                                    && d.kind == InterfaceKind::Function
+                                    && d.graph == Some(g)
+                            })
+                            .and_then(|old| {
+                                let label = match node.node.template {
+                                    NodeTemplate::FunctionEntry => "函数入口",
+                                    NodeTemplate::Return => "函数返回",
+                                    _ => return None,
+                                };
+                                (node.node.title == format!("{label}：{}", old.name))
+                                    .then(|| format!("{label}：{}", d.name))
+                            });
                         b.rebind(g, n, title)?;
                     }
                     if let Some(g) = d.graph {

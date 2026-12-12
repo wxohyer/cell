@@ -242,7 +242,7 @@ impl Working {
                 .prepare_topology_with_birth_capture(asset, revision, request, birth, candidate);
         }
         if request.operation.as_str() == "blueprint.organize" {
-            return self.prepare_organization(asset, revision, request);
+            return self.prepare_organization(asset, revision, request, candidate);
         }
         if request.operation.as_str() == "blueprint.library_error_mode" {
             if self.indexed_definition() {
@@ -558,7 +558,14 @@ impl Working {
             let context = context.ok_or_else(|| {
                 invalid("node_create requires the original Project command preparation context")
             })?;
-            return self.prepare_node_insert_capture(asset, revision, request, context, candidate);
+            return self.prepare_node_insert_capture(
+                asset,
+                revision,
+                request,
+                context,
+                candidate,
+                behavior::behavior_operation_schema_ref(),
+            );
         }
         if self.indexed_definition()
             && matches!(
@@ -763,6 +770,11 @@ impl ProjectDomainWorkingState for Working {
             return Ok(false);
         }
         if self.indexed_definition() {
+            // A real pin-shape change needs a Project birth context. Never
+            // replay it as a no-op merely because both diffs were stripped.
+            if prepared.delta.get("property_noop").is_none() {
+                return Ok(false);
+            }
             return Ok(self
                 .prepare_pin_shape(asset, revision, request, None)?
                 .is_some_and(|verified| {

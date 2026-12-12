@@ -473,10 +473,16 @@ impl ProgramInvocation {
     }
     fn snapshot_frames(&self, budget: &mut SnapshotBudget) -> Vec<DebugFrameSnapshot> {
         let mut frames = Vec::new();
-        for frame in self.frames.iter().rev().take(budget.limits.frames) {
-            if !budget.take(std::mem::size_of::<DebugFrameSnapshot>()) {
-                break;
-            }
+        // Reserve the stack first. A large local in the innermost frame
+        // must not crowd its callers out of a bounded snapshot.
+        let header = std::mem::size_of::<DebugFrameSnapshot>();
+        let count = self
+            .frames
+            .len()
+            .min(budget.limits.frames)
+            .min(budget.limits.bytes.saturating_sub(budget.bytes) / header);
+        budget.take(count * header);
+        for frame in self.frames.iter().rev().take(count) {
             let start_rows = budget.rows;
             let mut truncated = false;
             let mut arguments = Vec::new();
@@ -695,6 +701,13 @@ impl ProgramInvocation {
             .min(limits.frames)
             .saturating_mul(std::mem::size_of::<DebugFrameSnapshot>());
         budget.limits.bytes = limits.bytes.saturating_sub(frame_headers);
+        // Repeated call sites can exhaust the whole budget on pins alone.
+        // Keep room for the selected frame's arguments and locals as well.
+        if self.frames.len() > 1 {
+            budget.limits.values = limits.values.div_ceil(2);
+            budget.limits.bytes =
+                budget.bytes + budget.limits.bytes.saturating_sub(budget.bytes).div_ceil(2);
+        }
         for frame in self.frames.iter().rev().take(limits.frames) {
             if !self
                 .program
@@ -717,7 +730,7 @@ impl ProgramInvocation {
                 }
             }
         }
-        budget.limits.bytes = limits.bytes;
+        budget.limits = limits;
         let frames = self.snapshot_frames(&mut budget);
         Ok(DebugFaultSnapshot {
             scope: self.scope,

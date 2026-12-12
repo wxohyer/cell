@@ -55,7 +55,13 @@ impl CellEditor {
                     )),
             selected,
             icon_only: false,
+            visible: true,
             group: ToolbarGroup::Runtime,
+        };
+        let runtime_button = |kind, label: &str, icon, enabled| {
+            let mut item = action(kind, label, icon, enabled, false);
+            item.icon_only = true;
+            item
         };
         let ui_test_author = self.ui_behavior_test_asset().is_some()
             && self
@@ -85,12 +91,11 @@ impl CellEditor {
                 description: "正在读取并冻结正式运行目标".into(),
                 icon: "cell/actions/play",
                 status: self.application_run_ui.status.clone(),
-                actions: vec![action(
+                actions: vec![runtime_button(
                     PrimaryAction::ApplicationStop,
                     "终止准备",
                     "cell/actions/stop",
                     true,
-                    false,
                 )],
             });
         }
@@ -114,89 +119,85 @@ impl CellEditor {
                 .unwrap_or(source.path.as_str());
             let state = live.run.observe().state;
             let graph_trial = self.application_run_ui.graph_trial_canvas.is_some();
-            let debug_lease = graph_trial
-                .then(|| live.run.session().debug_selection())
-                .flatten();
-            let can_control = debug_lease.is_some() && self.runtime_debugger_can_control();
+            let paused = state == cell_runtime::RunState::Paused;
+            let debug_lease = live.run.session().debug_selection();
+            let can_step = self.titlebar_debugger_control_enabled(DebuggerIntent::Over);
+            let mut pause = runtime_button(
+                PrimaryAction::ApplicationPause,
+                "暂停运行",
+                "cell/actions/pause",
+                state == cell_runtime::RunState::Running,
+            );
+            let mut resume = runtime_button(
+                PrimaryAction::ApplicationResume,
+                "继续运行",
+                "cell/actions/play",
+                paused
+                    && (debug_lease.is_none()
+                        || self.titlebar_debugger_control_enabled(DebuggerIntent::Continue)),
+            );
+            // The two commands keep separate widget identities so a delayed Pause
+            // activation cannot be interpreted as Continue after the state changes.
+            pause.visible = !paused;
+            resume.visible = paused;
             let mut actions = vec![
-                action(
-                    PrimaryAction::ApplicationPause,
-                    "暂停运行",
-                    "cell/actions/pause",
-                    state == cell_runtime::RunState::Running,
-                    false,
+                runtime_button(
+                    PrimaryAction::ApplicationStop,
+                    "终止运行",
+                    "cell/actions/stop",
+                    true,
                 ),
-                action(
-                    PrimaryAction::ApplicationResume,
-                    "继续运行",
-                    "cell/actions/play",
-                    state == cell_runtime::RunState::Paused
-                        && (debug_lease.is_none() || can_control),
-                    false,
+                pause,
+                resume,
+                runtime_button(
+                    PrimaryAction::GraphTrialStepInto,
+                    "步入",
+                    "cell/navigation/chevron-down",
+                    can_step,
+                ),
+                runtime_button(
+                    PrimaryAction::GraphTrialStepOver,
+                    "步过",
+                    "cell/actions/step-over",
+                    can_step,
+                ),
+                runtime_button(
+                    PrimaryAction::GraphTrialStepOut,
+                    "步出",
+                    "cell/navigation/up",
+                    can_step,
                 ),
             ];
             if graph_trial {
-                let can_step = can_control
-                    && debug_lease.is_some_and(|lease| lease.core_pause_generation.is_some());
-                actions.extend([
-                    action(
-                        PrimaryAction::GraphTrialStepOver,
-                        "步过",
-                        "cell/actions/step-over",
-                        can_step,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::GraphTrialStepInto,
-                        "步入",
-                        "cell/navigation/chevron-down",
-                        can_step,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::GraphTrialStepOut,
-                        "步出",
-                        "cell/navigation/up",
-                        can_step,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::GraphTrialReset,
-                        "重置",
-                        "cell/actions/reset",
-                        self.restartable_graph_trial().is_some(),
-                        false,
-                    ),
-                ]);
+                actions.push(runtime_button(
+                    PrimaryAction::GraphTrialReset,
+                    "重置",
+                    "cell/actions/reset",
+                    self.restartable_graph_trial().is_some(),
+                ));
                 if self
                     .application_run_ui
                     .graph_trial_canvas
                     .as_ref()
                     .is_some_and(|canvas| canvas.alternate_view.is_some())
                 {
-                    let (command, label, icon) = if self.application_run_ui.graph_trial_canvas_visible() {
-                        (
-                            PrimaryAction::GraphTrialShowRuntime,
-                            "显示运行画面",
-                            "cell/editor/preview",
-                        )
-                    } else {
-                        (
-                            PrimaryAction::GraphTrialShowCanvas,
-                            "显示调试画布",
-                            "cell/resources/blueprint-scene",
-                        )
-                    };
-                    actions.push(action(command, label, icon, true, false));
+                    let (command, label, icon) =
+                        if self.application_run_ui.graph_trial_canvas_visible() {
+                            (
+                                PrimaryAction::GraphTrialShowRuntime,
+                                "显示运行画面",
+                                "cell/editor/preview",
+                            )
+                        } else {
+                            (
+                                PrimaryAction::GraphTrialShowCanvas,
+                                "显示调试画布",
+                                "cell/resources/blueprint-scene",
+                            )
+                        };
+                    actions.push(runtime_button(command, label, icon, true));
                 }
             }
-            actions.push(action(
-                PrimaryAction::ApplicationStop,
-                "终止运行",
-                "cell/actions/stop",
-                true,
-                false,
-            ));
             return Some(ToolbarModel {
                 owner: ToolbarOwner::ApplicationRun {
                     project: input.frozen.project,
@@ -243,7 +244,7 @@ impl CellEditor {
                 let writable = ready && self.project_controller.can_modify_project();
                 let item = |kind, label: &str, icon, enabled, group| {
                     let mut a = action(kind, label, icon, enabled, false);
-                    a.icon_only = group != ToolbarGroup::Runtime;
+                    a.icon_only = true;
                     a.group = group;
                     a
                 };
@@ -255,21 +256,6 @@ impl CellEditor {
                         "当前图".into()
                     },
                     vec![
-                        item(
-                            PrimaryAction::BlueprintRun,
-                            "试跑当前图",
-                            "cell/actions/play",
-                            self.explicit_run_command_enabled(CellEditorCommand::TryCurrentGraph)
-                                == Some(true),
-                            ToolbarGroup::Runtime,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintStop,
-                            "停止试跑",
-                            "cell/actions/stop",
-                            visible && self.current_graph_trial().is_some(),
-                            ToolbarGroup::Runtime,
-                        ),
                         item(
                             PrimaryAction::BlueprintSave,
                             "保存蓝图",
@@ -865,22 +851,34 @@ impl CellEditor {
                     .map_or("尚未创建逻辑".into(), |name| format!("图：{name}"))
             };
         }
-        // 所有内嵌蓝图（场景、预制体、UI）在逻辑视图下统一提供当前图试跑控制
-        if kind != EditorKind::Blueprint && self.author_surface_is_blueprint() {
-            actions.push(action(
-                PrimaryAction::BlueprintRun,
-                "试跑当前图",
-                "cell/actions/play",
-                self.explicit_run_command_enabled(CellEditorCommand::TryCurrentGraph) == Some(true),
-                false,
-            ));
-            actions.push(action(
-                PrimaryAction::BlueprintStop,
-                "停止试跑",
-                "cell/actions/stop",
-                self.current_graph_trial().is_some(),
-                false,
-            ));
+        if self.author_surface_is_blueprint() {
+            let runtime = [
+                runtime_button(
+                    PrimaryAction::BlueprintRun,
+                    "试跑当前图",
+                    "cell/actions/play",
+                    self.explicit_run_command_enabled(CellEditorCommand::TryCurrentGraph)
+                        == Some(true),
+                ),
+                runtime_button(
+                    PrimaryAction::BlueprintDebug,
+                    "调试当前图",
+                    "cell/status/bug",
+                    visible && self.titlebar_debugger_control_enabled(DebuggerIntent::StartGraph),
+                ),
+                runtime_button(
+                    PrimaryAction::BlueprintStop,
+                    "停止试跑",
+                    "cell/actions/stop",
+                    visible && self.current_graph_trial().is_some(),
+                ),
+            ];
+            let index = if kind == EditorKind::Blueprint {
+                0
+            } else {
+                actions.len()
+            };
+            actions.splice(index..index, runtime);
         }
         if kind == EditorKind::Ui && self.ui_behavior_test_asset().is_some() {
             status = self.application_run_ui.status.clone();
@@ -1144,7 +1142,7 @@ impl CellEditor {
         if !current
             .actions
             .iter()
-            .any(|a| a.action == command && a.enabled)
+            .any(|a| a.action == command && a.visible && a.enabled)
         {
             return true;
         }
@@ -1154,20 +1152,26 @@ impl CellEditor {
                 self.stop_application_run();
                 Ok(())
             }
-            PrimaryAction::ApplicationPause => self.pause_application_run(),
+            PrimaryAction::ApplicationPause => {
+                if self.titlebar_debugger_control_enabled(DebuggerIntent::Pause) {
+                    self.execute_titlebar_debugger_intent(DebuggerIntent::Pause)
+                } else {
+                    self.pause_application_run()
+                }
+            }
             PrimaryAction::ApplicationResume => self.continue_from_titlebar(),
             PrimaryAction::ApplicationStop => {
                 self.stop_application_run();
                 Ok(())
             }
             PrimaryAction::GraphTrialStepOver => {
-                self.control_graph_trial_debugger(DebuggerIntent::Over)
+                self.execute_titlebar_debugger_intent(DebuggerIntent::Over)
             }
             PrimaryAction::GraphTrialStepInto => {
-                self.control_graph_trial_debugger(DebuggerIntent::Into)
+                self.execute_titlebar_debugger_intent(DebuggerIntent::Into)
             }
             PrimaryAction::GraphTrialStepOut => {
-                self.control_graph_trial_debugger(DebuggerIntent::Out)
+                self.execute_titlebar_debugger_intent(DebuggerIntent::Out)
             }
             PrimaryAction::GraphTrialReset => self.reset_graph_trial(),
             PrimaryAction::GraphTrialShowCanvas => self.set_graph_trial_canvas_visible(true),
@@ -1194,6 +1198,9 @@ impl CellEditor {
             PrimaryAction::BlueprintRun => {
                 self.handle_blueprint_command("blueprint-run");
                 Ok(())
+            }
+            PrimaryAction::BlueprintDebug => {
+                self.execute_titlebar_debugger_intent(DebuggerIntent::StartGraph)
             }
             PrimaryAction::BlueprintStop => {
                 self.handle_blueprint_command("blueprint-stop");
@@ -1357,6 +1364,7 @@ impl CellEditor {
             if matches!(
                 command,
                 PrimaryAction::UiTest
+                    | PrimaryAction::BlueprintDebug
                     | PrimaryAction::ApplicationPause
                     | PrimaryAction::ApplicationResume
                     | PrimaryAction::GraphTrialStepOver

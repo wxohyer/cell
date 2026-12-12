@@ -2293,6 +2293,36 @@ mod tests {
             .is_some_and(|c| c.compatible));
     }
 
+    fn expand_print(scene: &mut eui::UiScene, graph: &BlueprintEditor, print: NodeId, geometry: CanvasGeometry) {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let source = graph.node(print).unwrap();
+        let rect = view.node_rect(source, geometry.origin, geometry.scale);
+        assert!(view.hidden_pin(source, 2));
+        assert!(!view.hidden_pin(source, 1));
+        let toggle = BlueprintPaint::print_toggle(rect, geometry.scale);
+        let at = (toggle.min + toggle.max) * 0.5;
+        pointer_event(scene, at, PointerEventKind::Down, false);
+        pointer_event(scene, at, PointerEventKind::Up, false);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(!view.hidden_pin(source, 2));
+        assert!(view.node_rect(source, geometry.origin, geometry.scale).height() > rect.height());
+    }
+
+    #[test]
+    fn wired_print_keeps_advanced_inputs_visible() {
+        let mut graph = BlueprintEditor::new();
+        let source = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let print = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(300., 0.));
+        graph.connect(source, 0, print, 2).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        let view = View::new(Kind::Canvas, views.state.clone());
+        let node = graph.node(print).unwrap();
+        assert!(!view.hidden_pin(node, 2));
+        assert_eq!(view.node_size(node), node.size);
+    }
+
     #[test]
     fn short_wire_drag_at_print_to_screen_pin_stays_between_the_endpoints() {
         let mut graph = BlueprintEditor::new();
@@ -2309,6 +2339,8 @@ mod tests {
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         view.publish_geometry();
         let geometry = views.canvas_geometry().unwrap();
+        expand_print(&mut scene, &graph, print, geometry);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         let print = graph.node(print).unwrap();
         let pin = 2;
         let definition = print.pin(pin).unwrap();
@@ -2927,6 +2959,101 @@ mod tests {
         );
     }
     #[test]
+    fn queued_pin_creation_rechecks_capabilities_before_handoff() {
+        let (views, _scene, graph, _, add) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().author.context.unwrap();
+        views.state.borrow_mut().edits.push(BlueprintEditAction {
+            context,
+            kind: BlueprintEditKind::CreateConnected {
+                template: blueprint_editor::NodeTemplate::Float,
+                node: add,
+                pin: graph.node(add).unwrap().pin_id(0).unwrap(),
+                binding: blueprint_editor::author_commands::ConnectedBinding::Literal("1".into()),
+                position: Vec2::ZERO,
+            },
+        });
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            connected_create: true,
+            operations: [(NODE_CREATE.into(), crate::blueprint_availability::BlueprintOperationState {
+                enabled: true,
+                reason: None,
+            })].into(),
+            ..Default::default()
+        });
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn numeric_pin_cancel_then_confirm_queues_only_one_connected_constant() {
+        let (views, mut scene, graph, first, add) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let node = graph.node(add).unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let chip = view.input_chip(&graph, node, 1, geometry.origin, geometry.scale).unwrap();
+        let point = (chip.min + chip.max) * 0.5;
+        let mut connected = (*graph).clone();
+        connected.connect(first, 0, add, 1).unwrap();
+        assert!(view.input_chip(&connected, node, 1, geometry.origin, geometry.scale).is_none());
+        for key in [eui::UiKey::Escape, eui::UiKey::Enter] {
+            pointer_event(&mut scene, point, PointerEventKind::Down, false);
+            pointer_event(&mut scene, point, PointerEventKind::Up, false);
+            scene.update(Vec2::new(800., 600.), Default::default());
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert_eq!(view.inline_editor.literal_pin, node.pin_id(1));
+            assert_eq!(scene.focused_widget(), Some(view.inline_editor.field_input.id()));
+            scene.update_with_event(
+                Vec2::new(800., 600.),
+                Default::default(),
+                UiEventKind::Text(eui::UiTextEvent { text: "-2.5".into() }),
+            );
+            assert!(views.take_edit_actions().is_empty());
+            key_event(&mut scene, key);
+            if key == eui::UiKey::Escape {
+                assert!(views.take_edit_actions().is_empty());
+            }
+        }
+        assert!(matches!(views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::CreateConnected {
+                template: blueprint_editor::NodeTemplate::Float, node: target, pin,
+                binding: blueprint_editor::author_commands::ConnectedBinding::Literal(value), ..
+            }, .. }] if *target == add && Some(*pin) == node.pin_id(1) && value == "-2.5"));
+        assert!(graph.connections.is_empty());
+        assert_eq!(graph.nodes.len(), 2);
+    }
+
+    #[test]
+    fn expanded_duration_uses_existing_property_without_creating_a_node() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(40., 150.));
+        let graph = Arc::new(graph);
+        let node = graph.node(id).unwrap();
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(id), String::new());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(800., 600.);
+        scene.update(size, Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        assert!(view.input_chip(&graph, node, 5, geometry.origin, geometry.scale).is_none());
+        expand_print(&mut scene, &graph, id, geometry);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let chip = view.input_chip(&graph, node, 5, geometry.origin, geometry.scale).unwrap();
+        let point = (chip.min + chip.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.update(size, Default::default());
+        scene.update_with_event(size, Default::default(),
+            UiEventKind::Text(eui::UiTextEvent { text: "5.25".into() }));
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Number(value) }, .. }]
+                if *node == id && name == "blueprint.duration" && *value == 5.25));
+    }
+
+    #[test]
     fn canvas_value_double_click_edits_a_float_through_the_shared_field_contract() {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();
@@ -3007,6 +3134,7 @@ mod tests {
             .unwrap()
             .publish_geometry();
         let geometry = views.canvas_geometry().unwrap();
+        expand_print(&mut scene, &graph, id, geometry);
         let key_index = (0..node.pin_count())
             .find(|&index| node.pin(index).unwrap().id == "key")
             .unwrap();

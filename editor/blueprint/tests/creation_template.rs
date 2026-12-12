@@ -195,3 +195,56 @@ fn factory_has_no_forced_ab_count_or_profile_normalization() {
     // This is factory configurability only. Core's initial supported owner count
     // and aggregate creation budgets are enforced at the actual create boundary.
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn math_presets_are_local_structs_with_identity_defaults_only_for_their_own_fields() {
+    let _guard = WINDOW.lock().unwrap();
+    let adapter = format_environment::prepared_adapter();
+    let mut doc = decode_program(&adapter.create_document(id(842_020_000)).unwrap()).unwrap();
+    let definition = doc.attachment.inline_definition_mut().unwrap();
+    for (name, count) in [("Vector2", 2), ("Quaternion", 4), ("Matrix4x4", 16)] {
+        let row = definition.types.iter().find(|t| t.name == name).unwrap();
+        let TypeDeclarationKind::Struct { fields } = &row.body else {
+            panic!("expected a structure")
+        };
+        assert_eq!(fields.len(), count);
+        assert!(fields.iter().all(|f| f.data_type == PinType::Number));
+        if count == 2 {
+            continue;
+        }
+        let ty = PinType::NamedType(row.id);
+        let Some(AuthorValue::Struct { fields: values, .. }) = initial_math_value(definition, ty)
+        else {
+            panic!("missing {name} identity")
+        };
+        for (index, field) in fields.iter().enumerate() {
+            let one = if count == 4 {
+                index == 3
+            } else {
+                index % 5 == 0
+            };
+            assert_eq!(
+                values[&field.id],
+                AuthorValue::Number(if one { 1. } else { 0. })
+            );
+        }
+    }
+    let quaternion = definition
+        .types
+        .iter_mut()
+        .find(|row| row.name == "Quaternion")
+        .unwrap();
+    let ty = PinType::NamedType(quaternion.id);
+    let TypeDeclarationKind::Struct { fields } = &mut quaternion.body else {
+        unreachable!()
+    };
+    fields[3].name = "Other".into();
+    assert!(initial_math_value(definition, ty).is_none());
+    // Reopen a document that predates the presets without synthesizing declarations.
+    definition.types.clear();
+    let bytes = encode_program(&doc).unwrap();
+    let old = decode_program(&bytes).unwrap();
+    assert!(old.attachment.inline_definition().unwrap().types.is_empty());
+    assert_eq!(encode_program(&old).unwrap(), bytes);
+}

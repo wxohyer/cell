@@ -464,6 +464,118 @@ fn changed_duplicate_affordances_refresh_the_open_menu_and_clear_back_to_enabled
 }
 
 #[test]
+fn copy_and_duplicate_reasons_refresh_independently_for_the_open_selection() {
+    use HierarchyCommand::{Copy, Cut, Delete, Duplicate, Paste, Rename};
+    let kind = HierarchyKind::Blueprint;
+    let (views, mut scene, context) = fixture(kind);
+    let keys = ["b".into(), "c".into()];
+    views.sync(
+        &mut scene,
+        HierarchyFrame {
+            kind,
+            context: Some(context),
+            roots: roots(),
+            writable: true,
+            paste_targets: ["c".into()].into_iter().collect(),
+        },
+        None,
+    );
+    views.set_selection(&mut scene, kind, &keys, Some("b"));
+    open_menu(&views, &mut scene, "c");
+    views.take_actions();
+    let item = |scene: &eui::UiScene, command| {
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(view.context_menu.is_visible());
+        let item = view
+            .context_menu
+            .items()
+            .iter()
+            .find(|item| view.context_menu_items[&item.id] == command)
+            .unwrap();
+        (item.enabled, item.label.clone())
+    };
+    let before = menu_action(&scene, Copy);
+    views.set_copy_disabled_reasons(
+        &mut scene,
+        kind,
+        Some(context),
+        BTreeMap::from([("b".into(), "不可复制".into())]),
+    );
+    assert_eq!(item(&scene, Cut), (false, "剪切（不可复制）".into()));
+    assert_eq!(item(&scene, Copy), (false, "复制（不可复制）".into()));
+    assert_eq!(item(&scene, Duplicate), (true, "生成副本".into()));
+    views.set_duplicate_disabled_reasons(
+        &mut scene,
+        kind,
+        Some(context),
+        BTreeMap::from([("c".into(), "不可生成副本".into())]),
+    );
+    assert_eq!(
+        item(&scene, Duplicate),
+        (false, "生成副本（不可生成副本）".into())
+    );
+    for command in [Delete, Paste, Rename] {
+        assert!(item(&scene, command).0);
+    }
+    views.handle_action(&before, &scene);
+    for command in [Cut, Copy, Duplicate] {
+        views.handle_action(&menu_action(&scene, command), &scene);
+    }
+    assert!(views.take_actions().is_empty());
+    for (duplicate, reason) in [(true, "不可生成副本"), (false, "不可复制")] {
+        assert_eq!(
+            views
+                .fragment_disabled_reason(&scene, kind, context, &keys, duplicate)
+                .as_deref(),
+            Some(reason)
+        );
+    }
+    views.set_copy_disabled_reasons(&mut scene, kind, Some(context), BTreeMap::new());
+    assert_eq!(item(&scene, Cut), (true, "剪切".into()));
+    assert_eq!(item(&scene, Copy), (true, "复制".into()));
+    assert!(!item(&scene, Duplicate).0);
+}
+
+#[test]
+fn copy_reasons_ignore_stale_context_and_are_retired_on_revision_change() {
+    let kind = HierarchyKind::Blueprint;
+    let (views, mut scene, context) = fixture(kind);
+    let next = HierarchyContext {
+        document_revision: context.document_revision + 1,
+        ..context
+    };
+    let keys = ["c".into(), "b".into()];
+    let reasons = BTreeMap::from([("b".into(), "B".into()), ("c".into(), "C".into())]);
+    views.set_copy_disabled_reasons(&mut scene, kind, Some(context), reasons.clone());
+    let size = Vec2::new(240., 280.);
+    scene.update(size, Default::default());
+    views.set_copy_disabled_reasons(&mut scene, kind, Some(context), reasons);
+    views.set_copy_disabled_reasons(&mut scene, kind, Some(next), BTreeMap::new());
+    let reason = |scene: &eui::UiScene, kind, context| {
+        views.fragment_disabled_reason(scene, kind, context, &keys, false)
+    };
+    assert_eq!(reason(&scene, kind, context).as_deref(), Some("C"));
+    assert_eq!(reason(&scene, kind, next), None);
+    assert_eq!(reason(&scene, HierarchyKind::Scene, context), None);
+    let frame = scene.update(size, Default::default());
+    assert_eq!(frame.timings.layout_passes, 0);
+    assert!(!frame.mesh_changed);
+    views.sync(
+        &mut scene,
+        HierarchyFrame {
+            kind,
+            context: Some(next),
+            roots: roots(),
+            writable: true,
+            paste_targets: Default::default(),
+        },
+        Some("b"),
+    );
+    assert_eq!(reason(&scene, kind, next), None);
+    assert_eq!(reason(&scene, kind, context), None);
+}
+
+#[test]
 fn scene_duplicate_menu_displays_binding_reason_and_retires_old_document_affordance() {
     let (views, mut scene, context) = fixture(HierarchyKind::Scene);
     views.set_duplicate_disabled_reasons(

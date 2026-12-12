@@ -36,6 +36,16 @@ fn recovery_error(
 }
 
 impl DocumentRecovery {
+    pub(super) fn publishing_for(&self, source: &ProjectSessionHandle) -> bool {
+        self.in_flight
+            .as_ref()
+            .is_some_and(|(active, ..)| ProjectSessionHandle::ptr_eq(active, source))
+            || self
+                .pending
+                .iter()
+                .any(|entry| entry.queued && ProjectSessionHandle::ptr_eq(&entry.source, source))
+    }
+
     pub(super) fn needs_poll(&self) -> bool {
         self.in_flight.is_some() || self.pending.iter().any(|entry| entry.queued)
     }

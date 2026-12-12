@@ -119,7 +119,7 @@ Contract，创建独立 Instance，并与其它 Blueprint、UI 和 Scene 组合�
 
 - 不完整复刻 Unreal Blueprint；
 - 不允许访问其它 Definition 的私有节点或变量；
-- 不支持递归调用、任意热重载、无限制循环或动态脚本；
+- 不支持跨资源递归调用、任意热重载、无限制循环或动态脚本；
 - 不把 UI、2D、3D 或 Native 能力拆成不同 Blueprint 语言/执行器；
 - 不允许任意 Rust 引用、Widget/Scene 内部对象、文件系统或 Shell 进入 Value；
 - Agent 真实模型服务和完整聊天体验不作为 V1 上线阻塞项；
@@ -455,14 +455,16 @@ Step/Continue → Complete/Fail/Stop → 回到 Editing。
 - 每个 Runtime Instance 状态独立；调用者只能访问公开 Contract；
 - 复制 Instance Slot 生成新的 Slot ID；Definition 更新按 revision policy 同步，删除时保留 Broken Slot；
 - Stop 清理 Runtime Instance State；Reset 依据 Slot 初始值和课件基线重建，不修改持久 Slot；
-- V1 禁止递归调用，编译期检测跨资源调用环；
+- 同一 Definition 中普通函数支持直接递归和相互递归，每层独立持有参数、局部变量和返回值；
+- 默认单次调用链最多 64 帧，共享 100,000 步执行预算。超过限制时终止当前调用，编辑器保留故障现场；
+- 编译期仍检测跨资源调用环，禁止含 Command 或 ForEach 回调的同步调用环；
 - Contract 破坏性变更保留 Broken Call 占位并产生可定位诊断，不静默删线。
 
 #### 3.5.3 界面、流程与异常
 
 Contract 面板创建端点 → 保存 Definition → 在 Composition 创建 Instance →
 添加 Call/Command/Event 节点 → 类型/版本/环校验 → 运行并显示跨 Definition 调用栈。
-Definition 缺失、端点移除、版本失配或调用环均阻止编译并给出迁移入口。
+Definition 缺失、端点移除、版本失配或违规调用环均阻止编译并给出迁移入口。
 
 #### 3.5.4 数据字典
 

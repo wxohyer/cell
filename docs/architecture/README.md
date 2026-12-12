@@ -10,6 +10,8 @@
 - 涉及历史、保存、回显或恢复时，同时遵守[项目内存权威、异步持久化与可靠恢复契约](project-memory-persistence-contract.md)和[存储与具体类型解耦契约](storage-type-independence-contract.md)。
 - 长期决策、用户授权和替代关系见 [ADR 索引](../adr/README.md)；设计获准与已经实现是不同状态。
 
+待评审的[蓝图对象与跨语言 Wasm 契约](blueprint-object-wasm-contract-proposal.md)说明 Rust 声明、静态发现、对象调用和事件如何接入现有函数库。
+
 ## 从当前实现入手
 
 | 主题 | 入口 |

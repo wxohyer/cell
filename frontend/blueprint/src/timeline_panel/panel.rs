@@ -384,21 +384,9 @@ impl BlueprintTimelinePanel {
                     s.commit();
                 }
             }
-            ToolbarAction::ToggleAutoPlay => {
-                if !s.read_only {
-                    s.definition.auto_play = !s.definition.auto_play;
-                    s.commit();
-                }
-            }
             ToolbarAction::ToggleLooping => {
                 if !s.read_only {
                     s.definition.looping = !s.definition.looping;
-                    s.commit();
-                }
-            }
-            ToolbarAction::ToggleIgnoreDilation => {
-                if !s.read_only {
-                    s.definition.ignore_time_dilation = !s.definition.ignore_time_dilation;
                     s.commit();
                 }
             }

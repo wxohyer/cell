@@ -16,10 +16,29 @@ pub(super) struct RowHit {
     pub(super) disclosure: bool,
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum Press {
-    Row(RowHit),
+    Row { hit: RowHit, drag: Option<RowDrag> },
     Scrollbar { grab_offset: f32 },
+}
+
+pub(super) struct RowDrag {
+    start: Vec2,
+    pub(super) position: Option<Vec2>,
+    pub(super) label: String,
+}
+
+impl RowDrag {
+    fn follow(&mut self, scene_position: Vec2, position: Vec2) -> bool {
+        const DRAG_THRESHOLD: f32 = 4.0;
+        let delta = scene_position - self.start;
+        if self.position.is_none()
+            && delta.x * delta.x + delta.y * delta.y <= DRAG_THRESHOLD * DRAG_THRESHOLD
+        {
+            return false;
+        }
+        self.position = Some(position);
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -146,6 +165,7 @@ impl TreeGrid {
 
     fn handle_pointer(&mut self, ctx: &mut EventContext<'_>, pointer: PointerEvent) {
         let point = pointer.position;
+        let scene_point = ctx.scene_position(point);
         match pointer.kind {
             PointerEventKind::Enter | PointerEventKind::Move => {
                 if pointer.kind == PointerEventKind::Enter {
@@ -154,6 +174,15 @@ impl TreeGrid {
                 if let Some(Press::Scrollbar { grab_offset }) = self.press {
                     self.drag_scrollbar(point.y, grab_offset);
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
+                } else if let Some(Press::Row {
+                    drag: Some(drag), ..
+                }) = &mut self.press
+                    && drag.follow(scene_point, point)
+                {
+                    self.set_hover(None);
+                    self.request_paint();
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                    ctx.stop_propagation();
                 } else if self.pointer_inside {
                     self.set_hover(self.row_hit(point));
                     if self.hover.is_some_and(|hit| hit.disclosure)
@@ -189,7 +218,17 @@ impl TreeGrid {
                     self.drag_scrollbar(point.y, grab_offset);
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
                 } else if let Some(hit) = self.row_hit(point) {
-                    self.press = Some(Press::Row(hit));
+                    let drag = self.row_drag_handler.as_ref().and_then(|handler| {
+                        if hit.disclosure {
+                            return None;
+                        }
+                        Some(RowDrag {
+                            start: scene_point,
+                            position: None,
+                            label: handler.drag_label(hit.id)?.to_owned(),
+                        })
+                    });
+                    self.press = Some(Press::Row { hit, drag });
                 } else {
                     return;
                 }
@@ -206,7 +245,16 @@ impl TreeGrid {
                     Some(Press::Scrollbar { grab_offset }) => {
                         self.drag_scrollbar(point.y, grab_offset)
                     }
-                    Some(Press::Row(hit))
+                    Some(Press::Row {
+                        hit,
+                        drag: Some(drag),
+                    }) if drag.position.is_some() => {
+                        if let Some(handler) = &mut self.row_drag_handler {
+                            handler.drop_row(hit.id, scene_point, pointer.modifiers);
+                        }
+                        ctx.stop_propagation();
+                    }
+                    Some(Press::Row { hit, .. })
                         if self.pointer_inside && Some(hit) == self.row_hit(point) =>
                     {
                         if hit.disclosure {

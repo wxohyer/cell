@@ -1,11 +1,13 @@
 #[path = "support/current.rs"]
 mod current;
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use current::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use blueprint_editor::{
-    BlueprintEditor, BlueprintProjectAdapter, NodeId, NodeProperty, NodeTemplate, PrintStringColor,
-    StandaloneBehaviorHost, attachment_authoring, copy_blueprint_fragment, decode_program,
+    BlueprintEditor, NodeId, NodeProperty, NodeTemplate, PrintStringColor, StandaloneBehaviorHost,
+    attachment_authoring, copy_blueprint_fragment, decode_program,
 };
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectErrorCode};
@@ -70,7 +72,7 @@ fn node_arguments(asset: AssetId, nodes: &[NodeId]) -> BTreeMap<SemanticName, Se
 
 #[test]
 fn fragment_round_trips_every_basic_template_and_format_pin_inventory() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let asset = SequenceIdGenerator::new(100).generate();
     for count in [1, 2, 8] {
         let mut source = BlueprintEditor::new();
@@ -143,7 +145,7 @@ fn fragment_round_trips_every_basic_template_and_format_pin_inventory() {
 
 #[test]
 fn fragment_retains_only_internal_connections_and_remaps_dynamic_output() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let asset = SequenceIdGenerator::new(200).generate();
     let mut source = BlueprintEditor::new();
     let outside = source.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
@@ -196,7 +198,7 @@ fn fragment_retains_only_internal_connections_and_remaps_dynamic_output() {
 
 #[test]
 fn batch_delete_validates_every_full_reference_before_mutation() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut ids = SequenceIdGenerator::new(300);
     let asset = ids.generate();
     let other_asset = ids.generate();
@@ -272,7 +274,7 @@ fn batch_delete_validates_every_full_reference_before_mutation() {
 
 #[test]
 fn batch_duplicate_and_single_clone_generate_fresh_dynamic_pin_identities() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let asset = SequenceIdGenerator::new(400).generate();
     let mut source = BlueprintEditor::new();
     let id = source.add_node(NodeTemplate::FormatText, Vec2::ZERO);
@@ -339,7 +341,7 @@ fn batch_duplicate_and_single_clone_generate_fresh_dynamic_pin_identities() {
 
 #[test]
 fn invalid_fragment_payloads_are_rejected_without_partial_insertion() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let asset = SequenceIdGenerator::new(600).generate();
     let source = BlueprintEditor::default();
     let payload = copy_blueprint_fragment(
@@ -446,7 +448,7 @@ fn move_arguments(
 }
 #[test]
 fn group_move_validates_all_targets_and_changes_only_the_requested_positions() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let asset = SequenceIdGenerator::new(700).generate();
     let mut graph = BlueprintEditor::new();
     let a = graph.add_node(NodeTemplate::Float, Vec2::new(10., 20.));
@@ -556,7 +558,7 @@ fn group_move_validates_all_targets_and_changes_only_the_requested_positions() {
 
 #[test]
 fn flow_merge_fragment_retains_all_incoming_edges_and_rejects_output_fork() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let asset = SequenceIdGenerator::new(950_000).generate();
     let mut graph = BlueprintEditor::new();
     let a = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);

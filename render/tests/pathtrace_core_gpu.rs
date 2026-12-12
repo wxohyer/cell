@@ -612,7 +612,10 @@ fn conservative_roulette_preserves_indirect_energy_and_primary_guides() {
         // Compare just the light after the third hit, without diluting errors with direct light.
         assert!(reference > base * 1.05, "{reference} vs {base}");
         let ratio = (estimate - base) / (reference - base);
-        assert!((0.95..=1.05).contains(&ratio), "indirect energy ratio {ratio}");
+        assert!(
+            (0.95..=1.05).contains(&ratio),
+            "indirect energy ratio {ratio}"
+        );
     });
 }
 

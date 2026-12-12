@@ -24,6 +24,7 @@ impl View {
         }
         let graph_view_key = state.borrow().author.context.map(BlueprintEditContext::view_key);
         let organization_context = state.borrow().author.context;
+        let seen_debug_transition_seq = state.borrow().debug_surface.debug.transition_seq;
         let node_search = NodeSearch::new(state.clone());
         Self {
             id,
@@ -74,6 +75,8 @@ impl View {
             },
             hover: ViewHoverState::default(),
             render_caches: ViewRenderCaches::default(),
+            debug_flow_phase: 0.,
+            seen_debug_transition_seq,
         }
     }
     pub(super) fn rebind(&mut self, state: Rc<RefCell<State>>) {
@@ -99,6 +102,9 @@ impl View {
         }
         self.interaction.released_fusion = None;
         self.interaction.retracting_wires.clear();
+        self.interaction.debug_wire_pulses.clear();
+        self.debug_flow_phase = 0.;
+        self.seen_debug_transition_seq = state.borrow().debug_surface.debug.transition_seq;
         self.render_caches.reset_on_rebind();
         self.cancel_pointer_intents(true);
         self.state = state;

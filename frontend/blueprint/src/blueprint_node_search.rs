@@ -896,6 +896,7 @@ mod tests {
         assert!(!views.node_search_open());
         let context = views.state.borrow().author.context;
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            layout_only_organization: false,
             pending: false,
             context,
             blocked_reason: Some("项目为只读，无法编辑".into()),

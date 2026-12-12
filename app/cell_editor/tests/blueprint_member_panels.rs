@@ -538,6 +538,28 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     });
 }
 
+fn tree_rows(app: &CellEditor, label: &str) -> Vec<SemanticsNode> {
+    let mut items = Vec::new();
+    let mut nodes: Vec<_> = app.accessibility_tree().into_iter().collect();
+    while let Some(mut node) = nodes.pop() {
+        nodes.append(&mut node.children);
+        if node.semantics.role == SemanticsRole::TreeItem
+            && node.semantics.label.as_deref() == Some(label)
+        {
+            items.push(node);
+        }
+    }
+    items
+}
+fn select_tree_row(app: &mut CellEditor, input: &mut UiInputCollector, name: &str) {
+    let row = tree_rows(app, name).pop().unwrap();
+    input.pointer_moved((row.bounds.min + row.bounds.max) * 0.5);
+    input.primary_pressed();
+    frame(app, input);
+    input.primary_released();
+    frame(app, input);
+}
+
 fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector, variable: &str) {
     fn row(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
         find_semantic(app, |node| {
@@ -624,6 +646,17 @@ fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector, varia
                 && row(app, name).is_some()
                 && control(app, "撤销").is_some_and(|node| node.enabled)
         });
+        if modifiers.control {
+            select_tree_row(app, input, name);
+            assert!(app.handle_native_menu_command("edit.duplicate"));
+            wait_for(app, input, "two bound Get nodes", |app| {
+                ready(app) && tree_rows(app, name).len() == 2
+            });
+            click(app, input, "撤销");
+            wait_for(app, input, "undo only the duplicate", |app| {
+                ready(app) && tree_rows(app, name).len() == 1
+            });
+        }
         click(app, input, "撤销");
         wait_for(app, input, "one Undo removes only the new node", clear);
     }
@@ -661,7 +694,10 @@ fn edit_function_text(
             && !node.semantics.read_only
             && node.semantics.value.as_deref() == Some(initial)
             && (!initial.is_empty()
-                || matches!(node.semantics.label.as_deref(), Some("名称" | "输入函数名")))
+                || matches!(
+                    node.semantics.label.as_deref(),
+                    Some("名称" | "输入函数名" | "输入任务名")
+                ))
     })
     .unwrap_or_else(|| {
         panic!(
@@ -672,17 +708,17 @@ fn edit_function_text(
     apply_function_action(app, input, field, SemanticsAction::SetValue(text.into()));
 }
 
-fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
-    fn row(app: &CellEditor, name: &str, kind: &str) -> bool {
-        let expected = format!("类型: {kind}");
-        find_semantic(app, |node| {
-            node.semantics.role == SemanticsRole::TreeItem
-                && node.semantics.label.as_deref() == Some(name)
-                && node.semantics.value.as_deref() == Some(expected.as_str())
-        })
-        .is_some()
-    }
+fn function_row(app: &CellEditor, name: &str, kind: &str) -> bool {
+    let expected = format!("类型: {kind}");
+    find_semantic(app, |node| {
+        node.semantics.role == SemanticsRole::TreeItem
+            && node.semantics.label.as_deref() == Some(name)
+            && node.semantics.value.as_deref() == Some(expected.as_str())
+    })
+    .is_some()
+}
 
+fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     let editable = |app: &CellEditor| control(app, "编辑函数").is_some_and(|node| node.enabled);
     wait_for(app, input, "create function capability", |app| {
         control(app, "新建函数").is_some_and(|node| node.enabled)
@@ -694,7 +730,7 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     edit_function_text(app, input, "", "MoveDistance");
     click(app, input, "创建");
     wait_for(app, input, "new private function projection", |app| {
-        row(app, "MoveDistance", "非纯函数") && editable(app)
+        function_row(app, "MoveDistance", "非纯函数") && editable(app)
     });
 
     // The default new port is Int. Drive the real Select via its stable option key.
@@ -724,7 +760,7 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
         );
         click(app, input, "确认修改");
         wait_for(app, input, name, |app| {
-            row(app, name, kind) && editable(app)
+            function_row(app, name, kind) && editable(app)
         });
     }
 
@@ -739,9 +775,9 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
         input,
         "pure function with both parameter identities",
         |app| {
-            row(app, "MoveDistance", "纯函数")
-                && row(app, "Speed", "Float")
-                && row(app, "Distance", "Float")
+            function_row(app, "MoveDistance", "纯函数")
+                && function_row(app, "Speed", "Float")
+                && function_row(app, "Distance", "Float")
                 && editable(app)
         },
     );
@@ -754,7 +790,9 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     click(app, input, "移除参数");
     click(app, input, "取消");
     wait_for(app, input, "discarded parameter edit", |app| {
-        row(app, "Speed", "Float") && row(app, "Distance", "Float") && editable(app)
+        function_row(app, "Speed", "Float")
+            && function_row(app, "Distance", "Float")
+            && editable(app)
     });
     click(app, input, "编辑函数");
     wait_for(app, input, "signature editor", |app| {
@@ -763,7 +801,9 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     click(app, input, "移除参数");
     click(app, input, "确认修改");
     wait_for(app, input, "remove input parameter", |app| {
-        !row(app, "Speed", "Float") && row(app, "Distance", "Float") && editable(app)
+        !function_row(app, "Speed", "Float")
+            && function_row(app, "Distance", "Float")
+            && editable(app)
     });
     click(app, input, "删除选中函数");
     wait_for(app, input, "delete function confirmation", |app| {
@@ -772,7 +812,145 @@ fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     click(app, input, "确认删除");
     wait_for(app, input, "function removed", |app| {
         label(app, "函数  0").is_some()
-            && !row(app, "MoveDistance", "纯函数")
+            && !function_row(app, "MoveDistance", "纯函数")
             && control(app, "新建函数").is_some_and(|node| node.enabled)
     });
+}
+
+#[test]
+fn async_task_panel_uses_document_history() {
+    if std::env::var_os(CHILD).is_none() {
+        return run_project("async_task_panel_uses_document_history", variable_trial);
+    }
+    let (mut app, mut input) = open_blueprint();
+    let enabled = |app: &CellEditor, name| control(app, name).is_some_and(|node| node.enabled);
+    let task =
+        |app: &CellEditor, name| function_row(app, name, "异步任务") && enabled(app, "编辑任务");
+    wait_for(&mut app, &mut input, "task creation", |app| {
+        enabled(app, "新建任务")
+    });
+    click(&mut app, &mut input, "新建任务");
+    wait_for(&mut app, &mut input, "task form", |app| {
+        control(app, "创建").is_some()
+    });
+    edit_function_text(&mut app, &mut input, "", "WaitForTarget");
+    click(&mut app, &mut input, "创建");
+    wait_for(&mut app, &mut input, "task row", |app| {
+        task(app, "WaitForTarget")
+    });
+    assert!(
+        find_semantic(&app, |node| {
+            node.semantics.role == SemanticsRole::CheckBox
+                && node.semantics.label.as_deref() == Some("纯函数")
+                && node.enabled
+        })
+        .is_none()
+    );
+    for (action, name) in [("添加输入参数", "Target"), ("添加输出参数", "Result")] {
+        click(&mut app, &mut input, action);
+        wait_for(&mut app, &mut input, "task parameter", |app| {
+            control(app, "确认修改").is_some()
+        });
+        edit_function_text(&mut app, &mut input, "value1", name);
+        click(&mut app, &mut input, "确认修改");
+        wait_for(&mut app, &mut input, name, |app| {
+            task(app, "WaitForTarget") && function_row(app, name, "Int")
+        });
+    }
+    for confirm in [false, true] {
+        click(&mut app, &mut input, "编辑任务");
+        wait_for(&mut app, &mut input, "task signature", |app| {
+            enabled(app, "确认修改")
+        });
+        edit_function_text(&mut app, &mut input, "WaitForTarget", "WaitForHit");
+        click(
+            &mut app,
+            &mut input,
+            if confirm { "确认修改" } else { "取消" },
+        );
+        wait_for(&mut app, &mut input, "task rename", |app| {
+            task(
+                app,
+                if confirm {
+                    "WaitForHit"
+                } else {
+                    "WaitForTarget"
+                },
+            ) && control(app, "确认修改").is_none()
+        });
+    }
+    click(&mut app, &mut input, "删除选中任务");
+    wait_for(&mut app, &mut input, "delete task", |app| {
+        enabled(app, "确认删除")
+    });
+    click(&mut app, &mut input, "确认删除");
+    let removed =
+        |app: &CellEditor| !function_row(app, "WaitForHit", "异步任务") && enabled(app, "新建任务");
+    wait_for(&mut app, &mut input, "task removed", removed);
+    click(&mut app, &mut input, "撤销");
+    wait_for(&mut app, &mut input, "task signature restored", |app| {
+        task(app, "WaitForHit")
+            && function_row(app, "Target", "Int")
+            && function_row(app, "Result", "Int")
+    });
+    click(&mut app, &mut input, "重做");
+    wait_for(&mut app, &mut input, "task removed again", removed);
+}
+
+#[test]
+fn node_copy_paste_and_duplicate_use_workbench_commands() {
+    if std::env::var_os(CHILD).is_none() {
+        return run_project(
+            "node_copy_paste_and_duplicate_use_workbench_commands",
+            variable_trial,
+        );
+    }
+    // Use the real clipboard request/response path with an isolated in-memory host.
+    fn clipboard(
+        app: &mut CellEditor,
+        input: &mut UiInputCollector,
+        command: &str,
+        text: Option<String>,
+    ) -> Option<String> {
+        assert!(
+            app.handle_native_menu_command(command),
+            "{command}: {}",
+            visible_labels(app)
+        );
+        for _ in 0..8 {
+            let mut frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            let request = frame.clipboard_requests.pop();
+            app.process_frame(frame, SIZE);
+            app.observe_host_frame(Default::default());
+            if let Some(request) = request {
+                app.complete_clipboard(request.completion(Ok(text)));
+                return request.text;
+            }
+        }
+        panic!(
+            "no clipboard request for {command}: {}",
+            visible_labels(app)
+        );
+    }
+    let (mut app, mut input) = open_blueprint();
+    let count = |app: &CellEditor, n| {
+        tree_rows(app, "整数常量").len() == n
+            && control(app, "新建变量").is_some_and(|node| node.enabled)
+    };
+    wait_for(&mut app, &mut input, "source integer", |app| count(app, 1));
+    select_tree_row(&mut app, &mut input, "整数常量");
+    let fragment = clipboard(&mut app, &mut input, "edit.copy", None).expect("copied fragment");
+    frame(&mut app, &mut input);
+    assert!(count(&app, 1));
+    clipboard(&mut app, &mut input, "edit.paste", Some(fragment));
+    wait_for(&mut app, &mut input, "pasted integer", |app| count(app, 2));
+    click(&mut app, &mut input, "撤销");
+    wait_for(&mut app, &mut input, "undo paste", |app| count(app, 1));
+    select_tree_row(&mut app, &mut input, "整数常量");
+    assert!(app.handle_native_menu_command("edit.duplicate"));
+    wait_for(&mut app, &mut input, "duplicated integer", |app| {
+        count(app, 2)
+    });
+    click(&mut app, &mut input, "撤销");
+    wait_for(&mut app, &mut input, "undo duplicate", |app| count(app, 1));
 }

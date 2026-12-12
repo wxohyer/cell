@@ -38,7 +38,7 @@ impl CellEditor {
         let controller = &self.project_controller;
         if tree.generation != controller.application_session_generation()
             || !self.tool_view_visible("blueprint-variables")
-            || !controller.supports_bound_variable_drop()
+            || !controller.standalone_blueprint_document()
             || !self.editor_area_visible()
             || self.application_run_ui.running()
             || self.application_run_ui.graph_trial_canvas.is_some()

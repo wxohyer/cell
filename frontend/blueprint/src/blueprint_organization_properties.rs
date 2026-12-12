@@ -183,6 +183,7 @@ impl State {
             || self.read_only
             || self.busy
             || self.operation_reason("blueprint.organize").is_some()
+            || self.organization_scope_reason(None).is_some()
             || self.org.organization_region_active
             || self.org.organization_properties.is_some()
             || self.org.organization_point_draft

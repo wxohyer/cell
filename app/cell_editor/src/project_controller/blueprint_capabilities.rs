@@ -105,9 +105,9 @@ impl ProjectController {
         self.blueprint_capabilities.retire();
     }
 
-    /// Only the standalone document adapter accepts a member reference on node_create.
-    /// Embedded Logic views may advertise ordinary node creation without this parameter.
-    pub(crate) fn supports_bound_variable_drop(&self) -> bool {
+    /// Embedded Logic and standalone documents have different command parameters
+    /// even when they advertise the same operation name.
+    pub(crate) fn standalone_blueprint_document(&self) -> bool {
         self.active_document().is_some_and(|(asset, kind)| {
             kind == EditorKind::Blueprint
                 && self
@@ -249,6 +249,7 @@ impl ProjectController {
             context,
             pending: false,
             blocked_reason: None,
+            layout_only_organization: self.standalone_blueprint_document(),
             operations,
         }
     }

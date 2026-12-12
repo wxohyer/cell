@@ -875,6 +875,14 @@ fn direct_trial_isolates_zero_argument_callables_and_requires_real_inputs() {
         let err = graph_run_definition(&definition, graph, None).unwrap_err();
         assert_eq!(err.graph, Some(graph), "{err:?}");
         assert!(err.message.contains("调用方"), "{err:?}");
+        let scope = if kind == InterfaceKind::Task {
+            "异步任务“Work”"
+        } else {
+            "函数“Work”"
+        };
+        let description = err.describe(&definition);
+        assert!(description.starts_with(scope), "{description}");
+        assert_eq!(description.matches("Work").count(), 1);
     }
 }
 

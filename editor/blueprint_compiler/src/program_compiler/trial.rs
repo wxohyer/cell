@@ -115,8 +115,7 @@ fn entry_closure(
                 graph: Some(graph),
                 node: Some(entry),
                 message: format!(
-                    "“{}”需要 {} 个输入参数。请在调用它的图中连接参数，从调用方试跑或调试并步入。",
-                    export.name,
+                    "需要 {} 个输入参数。请在调用方连接参数后试跑，或从调用方启动调试并步入。",
                     export.inputs.len()
                 ),
             });

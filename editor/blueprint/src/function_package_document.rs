@@ -300,6 +300,17 @@ pub fn encode_function_package_document(
     document: &FunctionPackageDocument,
 ) -> Result<Vec<u8>, ProjectCommandError> {
     document.validate()?;
+    encode_validated(document)
+}
+
+/// Decode and validate once. No mutable alias escapes between validation and encoding.
+pub(crate) fn canonical_function_package_document(
+    bytes: &[u8],
+) -> Result<Vec<u8>, ProjectCommandError> {
+    encode_validated(&decode_function_package_document(bytes)?)
+}
+
+fn encode_validated(document: &FunctionPackageDocument) -> Result<Vec<u8>, ProjectCommandError> {
     let bytes = serde_json::to_vec_pretty(document).map_err(|e| invalid(e.to_string()))?;
     if bytes.len() > FUNCTION_PACKAGE_DOCUMENT_BYTES {
         return Err(invalid("function package descriptor exceeds 2 MiB"));

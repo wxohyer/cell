@@ -45,9 +45,8 @@ fn rules(codec: cell_project::ProjectDomainPersistenceDescriptor) -> OpeningRule
         decode: decode_function_package_document
             as fn(&[u8]) -> Result<FunctionPackageDocument, ProjectCommandError>
             as usize,
-        encode: encode_function_package_document
-            as fn(&FunctionPackageDocument) -> Result<Vec<u8>, ProjectCommandError>
-            as usize,
+        encode: canonical_function_package_document
+            as fn(&[u8]) -> Result<Vec<u8>, ProjectCommandError> as usize,
         validate: FunctionPackageDocument::validate
             as fn(&FunctionPackageDocument) -> Result<(), ProjectCommandError>
             as usize,
@@ -124,8 +123,7 @@ pub(super) fn open(
     bytes: &[u8],
     codec: cell_project::ProjectDomainPersistenceDescriptor,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
-    let document = decode_function_package_document(bytes)?;
-    let canonical = encode_function_package_document(&document)?;
+    let canonical = canonical_function_package_document(bytes)?;
     // Project's canonical-image Vec contract also applies to this cached copy.
     let capacity_limit = FUNCTION_PACKAGE_DOCUMENT_BYTES
         .checked_mul(2)
@@ -232,6 +230,7 @@ struct Shape {
     values: u64,
     strings: u64,
     text: u64,
+    escaped_text: u64,
     max_sort_text: u64,
     entries: u64,
     items: u64,
@@ -248,6 +247,16 @@ impl Shape {
     fn text(&mut self, value: &str) -> Result<(), ProjectCommandError> {
         Self::inc(&mut self.strings, 1)?;
         Self::inc(&mut self.text, value.len() as u64)?;
+        // JCS emits UTF-8 directly except for control characters, quotes and backslashes.
+        let escaped = value
+            .bytes()
+            .map(|byte| match byte {
+                0..=31 => 6u64,
+                b'"' | b'\\' => 2,
+                _ => 1,
+            })
+            .sum::<u64>();
+        Self::inc(&mut self.escaped_text, escaped)?;
         Ok(())
     }
 }
@@ -487,14 +496,17 @@ pub(super) fn opening_upper(
     // The contract function wrapper replaces library.functions[index], and the
     // separate type closure removes library's outer wrapper: neither increases
     // the input's nesting. +1 counts the root container, not extra padding.
-    let jcs_buffers = add(mul(mul(canonical, add(s.depth, 1)?)?, 2)?, mul(s.text, 4)?)?;
+    // The digest projection is compact, even when the source is pretty-printed.
+    // Charge 32 bytes per token for a numeric literal or punctuation and quotes,
+    // plus the fixed projection envelope, identity keys and type digest.
+    let compact = add(add(s.escaped_text, mul(count, 32)?)?, 512)?;
+    let jcs_buffers = add(mul(mul(compact, add(s.depth, 1)?)?, 2)?, mul(s.text, 4)?)?;
     // Core's open_canonical_root calls canonical_author_content, which validates
     // original AND canonical around canonical_image_bytes, then opens the root.
-    // This is FOUR descriptor decodes and SIX document.validate calls (the two
-    // encoders each validate once). Count their distinct owners instead of
-    // multiplying the entire allocation peak by every validation.
+    // Each canonicalization uses the validated decode without a second
+    // validation on encode. The two independent boundary checks remain.
     let decodes = 4;
-    let validations = 6;
+    let validations = decodes;
     let library_checks = mul(validations, add(add(s.modules, s.function_entries)?, 1)?)?;
     let validation_scratch = mul(
         add(add(tree, mul(s.text, 2)?)?, mul(s.values, 32)?)?,
@@ -846,6 +858,16 @@ mod tests {
     fn package_opening_measured_allocations_cover_compact_and_default_thresholds() {
         let (_, doc) = fixture();
         measured_opening(&serde_json::to_vec(&doc).unwrap(), "scalar-compact");
+        let mut probe = FunctionPackageDocument::from_archive(include_bytes!(
+            "../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+        ))
+        .unwrap();
+        measured_opening(
+            &encode_function_package_document(&probe).unwrap(),
+            "sdk-probe",
+        );
+        probe.library.description = "引号\"\\\n".repeat(32);
+        measured_opening(&serde_json::to_vec(&probe).unwrap(), "escaped-probe");
         for items in [8, 128, 4096] {
             let doc = typed_default_document(items);
             let compact = serde_json::to_vec(&doc).unwrap();

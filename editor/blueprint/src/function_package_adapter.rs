@@ -103,7 +103,7 @@ impl ProjectDomainAdapter for FunctionPackageProjectAdapter {
     ) -> Result<Vec<u8>, ProjectCommandError> {
         // The body is the domain descriptor, not the retained .cellfn archive.
         // Archive identities/roles stay intact and are validated independently.
-        encode_function_package_document(&decode_function_package_document(bytes)?)
+        canonical_function_package_document(bytes)
     }
     fn canonical_document_size_upper_bound(
         &self,
@@ -294,7 +294,7 @@ impl ProjectDomainAdapter for FunctionPackageProjectAdapter {
     ) -> Result<Vec<u8>, ProjectCommandError> {
         // Library namespace, callable IDs and all digests identify third-party content;
         // only the Project-owned resource identity is remapped by the caller.
-        encode_function_package_document(&decode_function_package_document(bytes)?)
+        canonical_function_package_document(bytes)
     }
     fn begin_import_blob_validation(
         &self,

@@ -801,3 +801,169 @@ fn model_interactive_resize_preserves_complete_front_and_restarts_at_physical_si
     poll(&context);
     assert!(pollster::block_on(scope.pop()).is_none());
 }
+
+#[cfg(feature = "pathtrace-denoise-oidn")]
+#[test]
+#[ignore = "requires Metal and CELL_OIDN_LIBRARY pointing to a trusted OIDN 2 library"]
+fn model_final_oidn_preserves_sampling_and_rejects_late_frames() {
+    use crate::render_recipe_document::RecipeTraceView;
+    use render::pathtrace::GpuDenoiseMode;
+    use std::sync::atomic::AtomicUsize;
+
+    configure_model_oidn(
+        std::env::var_os("CELL_OIDN_LIBRARY")
+            .expect("OIDN library")
+            .into(),
+    );
+    assert!(model_oidn_available());
+    let context = metal_context();
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut images = ui.external_images_mut();
+    let mut view = RecipeTraceView::new();
+    view.enabled = true;
+    view.qualified = true;
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counter = wakes.clone();
+    view.set_host_waker(Arc::new(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }));
+    let data =
+        Arc::new(TraceRecipePreviewData::new_from_host(tests::fixture(), Arc::new(())).unwrap());
+    view.producer.set_data(Some(data.clone())).unwrap();
+    let mut camera = data.camera();
+    view.producer.set_model_camera(camera);
+    // The Host authorizes 32² but the display and readback are 64².
+    view.producer
+        .set_model_viewport(ModelViewport::new(Vec2::splat(32.), 2., 8192, 1., false).unwrap());
+    view.producer.set_model_denoise(GpuDenoiseMode::Standard);
+    view.producer.set_model_exposure(0.);
+    let blocked_upload = std::cell::Cell::new(false);
+    let tick = |v: &mut RecipeTraceView, images: &mut ExternalImageRegistry| {
+        poll(&context);
+        v.retire_after_host_poll().unwrap();
+        let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
+        let mut resources = FrameResourceBudget::new(Default::default());
+        let block = !blocked_upload.get()
+            && v.producer
+                .active
+                .as_ref()
+                .is_some_and(|a| a.job.pending_denoised_cpu_bytes() != 0);
+        if block {
+            resources
+                .reserve_dynamic_upload(resources.upload_remaining())
+                .unwrap();
+        }
+        let resolved = v
+            .encode(
+                &mut UiGpuFrame {
+                    context: &context,
+                    encoder: &mut encoder,
+                    pins: &mut pins,
+                    images,
+                    resources: &mut resources,
+                    logical_size: Vec2::splat(32.),
+                    physical_size: (64, 64),
+                    scale_factor: 2.,
+                },
+                image_id(),
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(32.)),
+                true,
+            )
+            .unwrap();
+        if block {
+            assert!(!resolved && !v.producer.last_encode_had_batch());
+            assert!(resources.should_continue(v.frame_demand(true), false));
+            blocked_upload.set(true);
+        }
+        context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        for signal in resources.take_readback_signals() {
+            let wake = v.wake.clone().unwrap();
+            signal.on_complete(move || wake());
+        }
+        resolved
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let until =
+        |v: &mut RecipeTraceView, images: &mut ExternalImageRegistry, done: fn(&Active) -> bool| {
+            loop {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{:?} {}",
+                    v.producer.status(),
+                    v.producer.final_status()
+                );
+                let resolved = tick(v, images);
+                if v.producer.active.as_ref().is_some_and(done) {
+                    return resolved;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+        };
+    until(&mut view, &mut images, |a| a.job.is_complete());
+    let raw = output_pixels(&context, &images);
+    let original = view.producer.status().presented.unwrap();
+    // A denied optional operation must keep the live frame and avoid retries.
+    view.producer.set_final_denoise(true);
+    view.producer.prepare_final(0);
+    assert!(view.producer.final_status().contains("预算"));
+    assert!(!tick(&mut view, &mut images));
+    assert_eq!(output_pixels(&context, &images), raw);
+    view.producer.set_final_denoise(false);
+    view.producer.set_final_denoise(true);
+    until(&mut view, &mut images, |a| !a.worker_idle());
+    assert!(!view.frame_demand(true).cpu_preparation_pending);
+    assert_eq!(output_pixels(&context, &images), raw);
+    // Move before consuming the result, including when it is already queued.
+    camera.position[0] += 0.4;
+    view.producer.set_model_camera(camera);
+    view.producer.set_final_denoise(false);
+    until(&mut view, &mut images, |a| {
+        a.job.is_complete() && a.worker_idle()
+    });
+    assert_eq!(view.producer.status().presented.unwrap().camera, camera);
+    assert_ne!(view.producer.status().working_epoch, Some(original.epoch));
+    let gpu = output_pixels(&context, &images);
+    assert_ne!(gpu, raw);
+    assert!(
+        !view
+            .producer
+            .active
+            .as_ref()
+            .unwrap()
+            .job
+            .tracer
+            .has_denoised_image()
+    );
+    let epoch = view.producer.status().working_epoch;
+    view.producer.set_final_denoise(true);
+    until(&mut view, &mut images, |a| !a.worker_idle());
+    assert!(until(&mut view, &mut images, |a| a
+        .job
+        .tracer
+        .has_denoised_image()));
+    assert_eq!(view.producer.status().working_epoch, epoch);
+    assert_eq!(view.producer.status().completed_spp, 2);
+    assert!(blocked_upload.get());
+    assert_ne!(output_pixels(&context, &images), gpu);
+    assert_eq!(view.producer.retained_image_cpu_bytes().unwrap(), 0);
+    assert!(!tick(&mut view, &mut images));
+    assert!(!view.producer.needs_encode());
+    view.producer.set_final_denoise(false);
+    assert!(tick(&mut view, &mut images));
+    assert_eq!(output_pixels(&context, &images), gpu);
+    assert_eq!(view.producer.status().working_epoch, epoch);
+    assert_eq!(
+        view.producer.active.as_ref().unwrap().job.snapshot_serial,
+        2
+    );
+    assert!(wakes.load(Ordering::Relaxed) > 0);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}

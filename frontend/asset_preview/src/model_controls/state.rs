@@ -114,6 +114,7 @@ pub enum TraceField {
     Denoise,
     Background,
     ClampIndirect,
+    FinalDenoise,
 }
 
 impl TraceField {
@@ -141,6 +142,7 @@ impl TraceField {
                 "间接火萤钳制",
                 &["关闭", "5.0 · 强抑制", "10.0 · 标准", "20.0 · 宽松"],
             ),
+            Self::FinalDenoise => ("完成帧降噪", &["保持实时效果", "OIDN 高质量"]),
         }
     }
 }
@@ -157,7 +159,7 @@ pub struct ModelControlState {
     pub(super) stage_parameters: [StageParameters; STAGE_COUNT],
     pub stage_color: Color32,
     pub material_slot: usize,
-    pub(super) trace_choices: [usize; 11],
+    pub(super) trace_choices: [usize; 12],
     pub trace_bounces: u8,
     pub trace_filter_glossy: f32,
 }
@@ -177,7 +179,8 @@ impl Default for ModelControlState {
             material_slot: 0,
             // Samples=64, Scale=100%, Batch=262k, Display=Filmic, Sampling=Sobol+BlueNoise,
             // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0
-            trace_choices: [1, 3, 2, 2, 1, 0, 0, 0, 2, 1, 2],
+            // FinalDenoise=OIDN when available.
+            trace_choices: [1, 3, 2, 2, 1, 0, 0, 0, 2, 1, 2, 1],
             trace_bounces: 6,
             trace_filter_glossy: 0.5,
         }

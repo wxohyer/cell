@@ -130,6 +130,12 @@ impl ModelDocument {
                 format!("光追不可用：{error}")
             } else {
                 match state.state {
+                    #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+                    State::Complete => self.trace.view.producer.final_status(),
+                    #[cfg(not(all(
+                        feature = "pathtrace-denoise-oidn",
+                        not(target_arch = "wasm32")
+                    )))]
                     State::Complete => "采样完成",
                     State::Failed => "光追不可用",
                     State::Paused => "已暂停",
@@ -644,8 +650,22 @@ impl ModelDocument {
             self.controls.trace_filter_glossy,
             self.controls.trace_clamp_indirect(),
         );
+        #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+        let previous = {
+            let previous = self.trace.view.producer.final_status();
+            self.trace.view.producer.set_final_denoise(
+                !moving
+                    && self.controls.trace_choice(TraceField::FinalDenoise) == 1
+                    && self.controls.trace_denoise_mode() != GpuDenoiseMode::Off,
+            );
+            previous
+        };
         match self.trace.view.encode(frame, self.image, bounds, true) {
             Ok(resolved) => {
+                #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+                if previous != self.trace.view.producer.final_status() {
+                    self.feedback_pending = true;
+                }
                 self.trace.showing_trace = (resolved || self.trace.showing_trace)
                     && frame.images.get(self.image).is_some();
                 true

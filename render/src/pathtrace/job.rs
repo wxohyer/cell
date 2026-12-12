@@ -443,6 +443,7 @@ impl RenderJob {
     }
 
     pub fn submission_failed(&mut self) {
+        self.tracer.discard_denoised_image();
         self.submission_invalid = true;
         self.cancelled = true;
         if let Some(p) = &self.static_profile {
@@ -568,6 +569,7 @@ impl RenderJob {
     }
 
     pub fn reset(&mut self, camera: TraceCamera, settings: TraceSettings) {
+        self.tracer.discard_denoised_image();
         if let Some(p) = &self.static_profile {
             p.drain();
             self.cancelled = true;
@@ -603,6 +605,7 @@ impl RenderJob {
     }
 
     pub fn cancel(&mut self) {
+        self.tracer.discard_denoised_image();
         if let Some(p) = &self.static_profile {
             p.drain();
             self.cancelled = true;
@@ -624,6 +627,16 @@ impl RenderJob {
         }
         self.snapshot_requested = true;
         self.snapshot_serial + 1 + u64::from(self.readback.is_some())
+    }
+
+    /// Drop optional viewport snapshots between batches, never an in-flight
+    /// map or an export job's required readback. Sampling and serials survive.
+    pub fn discard_viewport_snapshot(&mut self) {
+        if self.viewport_presentation && self.static_profile.is_none() && !self.pending() {
+            self.readback = None;
+            self.snapshot_requested = false;
+            self.clear_image();
+        }
     }
 
     pub fn completed_spp(&self) -> u32 {
@@ -696,6 +709,12 @@ impl RenderJob {
             .map_or(0, ReadbackTicket::retained_snapshot_bytes)
     }
 
+    /// Full CPU image retained for upload, including the preview's Arc allowance.
+    /// A host retaining another reference to this same image should charge it once.
+    pub fn pending_denoised_cpu_bytes(&self) -> u64 {
+        self.tracer.pending_denoised_cpu_bytes()
+    }
+
     pub fn retire_completed(&mut self) -> Result<bool, String> {
         self.retire_completed_with_owned_image_admission(
             |_| Ok(()),
@@ -766,6 +785,13 @@ impl RenderJob {
         let mut changed = self.tracer.poll_publication();
         if !self.ready.load(Ordering::Acquire) {
             return Ok(changed);
+        }
+        if self
+            .batch_outcome
+            .as_ref()
+            .is_some_and(|o| o.load(Ordering::Acquire) == COMPLETED)
+        {
+            changed |= self.tracer.retire_denoised_image();
         }
         if let Some(commit) = self.pending_commit.take() {
             self.tile_start = commit.next_pixel;
@@ -909,8 +935,10 @@ impl RenderJob {
             self.tracer
                 .encode_instance_refit_preparation(encoder, pins, budget, &mut work)?;
         } else if self.tracer.has_pending_denoise() {
+            if !self.tracer.encode_denoised_image(encoder, pins, budget)? {
+                return Ok(None);
+            }
             work.unclassified_work_path = true;
-            self.tracer.encode_denoised_image(pins, budget)?;
         } else if !self.paused && !self.cancelled && self.completed_sweeps < self.target_spp {
             let total_pixels = self.width.saturating_mul(self.height);
             if total_pixels == 0 {

@@ -17,9 +17,10 @@ impl EditorDocuments {
     }
     #[cfg(feature = "pathtrace")]
     pub(crate) fn recipe_trace_cpu_upper_bytes(&self) -> u64 {
+        let retired = asset_preview::trace_recipe_preview::retired_model_oidn_bytes();
         self.records
             .values()
-            .try_fold(0u64, |sum, record| {
+            .try_fold(retired, |sum, record| {
                 let extra = match &record.surface {
                     Surface::Preview(document) => document.trace_external_cpu_upper_bytes(),
                     _ => 0,

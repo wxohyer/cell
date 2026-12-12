@@ -16,6 +16,7 @@ render = { path = "../render", features = ["pathtrace"] }
 - **GPU 实时多散射 LUT（`lut.rs` + `shaders/turquin_lut.wgsl`）**：初始化时在 GPU 计算着色器中实时烘焙 32×32×32 3D Turquin GGX 多散射能量补偿查找表（导体 + 介质透射），替代原有静态 Rust 能量表。
 - **统一 PBR Megakernel（`shaders/`）**：模块化 WGSL（`structs.wgsl`、`rng.wgsl`、`atlas.wgsl`、`bvh.wgsl`、`bsdf.wgsl`、`medium.wgsl`、`lights.wgsl`、`megakernel.wgsl`、`tally.wgsl`、`resolve.wgsl`、`turquin_lut.wgsl`），通过编译期 `override FEAT_*` 常量（Clearcoat / Sheen / Transmission / Volume / Subsurface / Anisotropy / Alpha）按场景实际特征零开销特化。
   - 单一材质支持同时叠加所有物理层：各向异性 GGX 金属/介质 + Turquin 多散射补偿、Clearcoat 清漆层（含独立法线/粗糙度/权重贴图）、Charlie 布料微纤维 Sheen 层、Thin/Solid 介质透射、Beer-Lambert 体积吸收与随机游走次表面散射（Nested Dielectric 介质栈与深度 4 层跟踪）、FilterGlossy 次级反弹粗糙度正则化消除焦散火萤、双采样模式（Sobol / Counter）与 Russian Roulette。
+  - 当前材质没有独立的漫反射粗糙度输入。预览和离线光追都取零，此时 EON 漫反射退化为 Lambert 模型，按余弦分布采样。材质粗糙度、金属粗糙度贴图的绿色通道及次级反弹的 FilterGlossy 调整仍影响 GGX，均不用于推算漫反射粗糙度。
   - 移除一切旧版人为材质互斥限制与 `RecipeRenderPlan` / `RendererManagedPlan` 分叉路径；`Compact4` 与 `Extended8` ABI 共用同一 3 个只读 storage buffer + 2 张 storage texture 的紧凑绑定布局，原生兼容 WebGPU `downlevel_defaults()`。
 - **低差异采样（`shaders/rng.wgsl`）** Sobol 按种子和画面像素索引确定扰动，同一像素跨采样、跨分批保持一致。首维采用位反转，第二维使用第一张方向数表。每次反弹使用同一个四维 Sobol 点联合采样光源位置（xy）、首次半透明覆盖（z）和光源选择（w）。这四维不再叠加屏幕空间偏移，避免打散分层。四个连续对齐样本能覆盖 50% 透明度与两盏等权灯的全部四种组合。后续半透明判定使用独立的 PCG 抽样。相机使用单独的逐像素扰动 Sobol 点，直接以 xy 作为像素内偏移，避免额外平移打散子像素分层。Box 滤波下，每组对齐的 16 个样本在 4 × 4 个子格中各取一次。BSDF 等其余维度保留 64 × 64 抖动纹理的空间偏移。Mask 仍按阈值判断。
 - **渐进累积与零延迟 Resolve（`tracer.rs` + `shaders/resolve.wgsl`）**：`output_target` 使用 `texture_storage_2d_array<r32float, read_write>`（4 层诊断 / 10 层 Beauty+Coverage+OIDN Guides / 13 层 +ShadowCatcher）；曝光 EV 与显示色调映射曲线（`RecipeDisplayProfile`）仅在全屏 `resolve.wgsl` 片段着色器中实时执行，无需重启采样。
@@ -23,7 +24,9 @@ render = { path = "../render", features = ["pathtrace"] }
 - **半透明叠层（`shaders/sample_state.wgsl`）** 主射线在可见命中处或之前遇到随机 Blend 时，GPU 采样计数纹理的高 8 位记录反照率的最大观测变化，中间 7 位记录从首次遇到 Blend 起的单次采样亮度峰值估计，低 17 位保留实际 SPP（上限 65,536）。随机序列、累积权重和快照仅读取计数。标准档还原反照率时，在 3 × 3 邻域内只合并同样经过 Blend、覆盖完整且法线一致的样本。允许的色差随观测变化量增大、随 SPP 增加而收窄，避免在渐变地面上重新引入颗粒，同时保护低对比度细纹。其他档位和原始引导图保持不变。
 - **稀疏反光** 标准档从第 5 个样本开始，在首轮 À-trous 滤波中比较亮度峰值与均值及总量。仅对覆盖完整、法线一致、反照率接近的 Blend 叠层，按两个像素中较亮一侧的峰值占比放宽亮度差限制，让邻域分摊偶发的高亮贡献。持续高光的峰值接近均值，仍受原有边缘保护。后续大步长滤波保持不变。
 - **模型预览输出曲线（`shaders/resolve.wgsl`）** 默认采用 `TraceDisplayProfile::Filmic`。在曝光之后、细节锐化之前，着色器对线性 RGB 做输入矩阵变换、按 0.6 校准曝光、应用 Stephen Hill 的 ACES 拟合曲线，再经输出矩阵转回显示色域。锐化时中心与邻域使用相同曲线。诊断视图跳过色调映射。此选项仅用于 GPU 预览，不扩展序列化的 `RecipeDisplayProfile`。
-- **显示锐化（`shaders/resolve.wgsl`）** 由调用方通过 `TraceResolveFilters` 显式启用，仅在 GPU 降噪输出与显示目标同尺寸时生效。色调映射后按中心和上下左右四点的感知亮度调整 RGB 增益，限制在局部亮度范围内。邻域亮度跨度从 0.025 到 0.10 时逐渐增强锐化，从 0.10 到 0.22 时平滑减弱，更高反差时保留采样得到的过渡色，避免将不透明表面之间的斜边重新锐化成台阶。合成背景时跳过含部分覆盖或透明像素的邻域。该步骤不改变 HDR 累积、降噪缓存或透明度。
+- **原生完成帧降噪** 桌面模型视口可将独占快照传给 `OidnBackend::denoise_viewport`。工作线程原地处理 RGB，保持覆盖率、样本数与接影层，过滤完成后释放反照率和法线。需要保留原始图像的导出流程继续通过 `OidnWorker` 借用输入。
+- **完成帧回传** `RenderJob::present_denoised` 接受线性预乘图像。Host 驱动 `encode_next` 将颜色、覆盖率和可选接影层分批上传，每批最多 4 MiB，遵守共享帧 CPU 准备与动态上传预算。仅在最后一批提交完成并退休后，Resolve 才会改用新纹理。切回实时预览无需重新采样。
+- **显示锐化（`shaders/resolve.wgsl`）** 由调用方通过 `TraceResolveFilters` 显式启用，仅在实时降噪输出或已回传的降噪完成帧与显示目标同尺寸时生效。色调映射后按中心和上下左右四点的感知亮度调整 RGB 增益，限制在局部亮度范围内。邻域亮度跨度从 0.025 到 0.10 时逐渐增强锐化，从 0.10 到 0.22 时平滑减弱，更高反差时保留采样得到的过渡色，避免将不透明表面之间的斜边重新锐化成台阶。合成背景时跳过含部分覆盖或透明像素的邻域。该步骤不改变 HDR 累积、降噪缓存或透明度。
 - **任务与宿主生命周期（`job.rs` + `pipelines.rs`）**：`RenderJob` 管理有界分块采样、首轮与终轮回读、静态配方 profile 校验及取消排空；`PathTracer::prepare_pipeline` 复用设备级异步管线缓存（Native 后台线程 / Web 异步编译）。
 
 ## 几何与贴图准入

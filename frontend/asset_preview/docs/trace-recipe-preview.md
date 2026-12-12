@@ -17,7 +17,7 @@
 `new_from_host` 核实完整小参数、B/P、相机映射、尺寸和结构；
 不重读/重哈希几何来认证 Host，configured/prepared 一致性由授权工厂保证。
 `retained_owned_cpu_upper_bytes` 扣除借用的旧输入 O，保守上界不等于 RSS或授权凭据。
-当前普通输入支持 Stage `None` / `Parts`、Source/None/Lights 照明与 Denoise Off 实时预览；OIDN 降噪由 Native CLI 导出链路执行。
+配方预览支持 Stage `None` / `Parts`、Source/None/Lights 照明与 Denoise Off。配方的 OIDN 降噪由 Native CLI 导出链路执行，桌面模型浏览器另有独立的完成帧开关。
 环境强度/旋转只应用一次，相机复用 Core 的 `(recipe_origin - B) - P`。
 
 ## Host 调用顺序
@@ -57,7 +57,13 @@ working、pending 和 front 各保留真实源 DTO；旧 front 可在热切相�
 状态分别说明来源与 SPP，不用当前 desired/工作样本数给旧图改标签。
 配方预览在最终样本及已准入 CPU 图完成后进入 Complete。稳定空闲不制造回读票据或永久重绘。
 
-模型浏览器复用该生产者，Host 按长边不超过 1024 的逻辑尺寸准备场景输入。GPU 帧提供实际视口与设备比例，决定[模型采样和显示尺寸](../README.md)。相机运动时临时降低采样尺寸，显示目标保持不变。切换尺寸沿用已上传场景，在新视角首轮整图采样完成前保留上一张完整图。模型视口以 GPU 发布为完成条件，无需最终 CPU 回读。相同整图轮次且显示参数不变时，复用已确认的显示结果，避免每个分块都执行全图降噪。
+模型浏览器复用该生产者，Host 按长边不超过 1024 的逻辑尺寸准备场景输入。GPU 帧提供实际视口与设备比例，决定[模型采样和显示尺寸](../README.md)。相机运动时临时降低采样尺寸，显示目标保持不变。切换尺寸沿用已上传场景，在新视角首轮整图采样完成前保留上一张完整图。模型视口以 GPU 发布为采样完成条件，只有启用完成帧降噪时才请求额外快照。相同整图轮次且显示参数不变时，复用已确认的显示结果，避免每个分块都执行全图降噪。
+
+## 模型完成帧降噪
+
+桌面 Host 在打开工程前为 [模型降噪](../src/model_oidn.rs) 指定可信 OIDN 2 库。只有启用了实时降噪、相机已静止且当前视角完整渲染达到目标 SPP 时，生产者才会申请一次快照。每个任务的回读序号、视图标记、采样 epoch、实际采样尺寸与私有结果通道共同隔离不同画面。运动、隐藏、重置、切换模型、修改目标样本数或关闭选项会取消旧处理。曝光与显示曲线直接复用线性结果。
+
+Host 按实际像素尺寸将一张独占快照计入多文档共享的 512 MiB CPU 预算。视口在原有色彩与引导缓冲上就地降噪，保留透明度、样本和阴影信息。取消时保留在途预算，关闭标签页后仍计入共享总额，直到后台工作释放缓冲。SDK 内部分配不含在 Rust 布局上界中。快照按块回读，CPU 线程在原始 HDR、反照率与法线上运行 RT 过滤，完成时唤醒 Host。结果逐批上传，在最后一批 GPU 回执到达后才更新显示。缺库、处理失败或预算不足时保留原有预览。Web 继续使用 GPU 降噪，配方预览不接入此流程。
 
 ## 验证入口
 
@@ -67,4 +73,5 @@ cargo test --locked -p asset_preview --features pathtrace --lib trace_recipe
 
 CPU 生命周期检查完整键、两槽压力、取消/过期 Ready、未知失败和一次进展信号；
 显式 GPU/浏览器检查真实编译、共享帧、完成/放弃、回读与空闲唤醒。
-本生产者不提供 OIDN 执行、文件导出或第二套调度器。文档层集成见[光追模式](trace-recipe-document.md)。
+在 macOS 上设置 `CELL_OIDN_LIBRARY` 为可信动态库绝对路径，运行 `cargo test --locked -p asset_preview --features pathtrace-denoise-oidn --lib model_final_oidn -- --ignored` 复核真实 Metal 回读、取消和切换。
+文档层集成见[光追模式](trace-recipe-document.md)。

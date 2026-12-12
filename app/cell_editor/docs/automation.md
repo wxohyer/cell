@@ -111,7 +111,7 @@ GUI 发现只返回 GUI，独立 `session list` 只返回 headless；headless at
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
 | — | `model.preview.observe` | 可选 `asset`，观察当前模型视口、光追进度、降噪、灯光、展台形状参数与相机 |
-| — | `model.preview.control` | 固定 `asset, action`，纯视图控制模型视口、光追开关、À-Trous 实时降噪与抗噪/灯光/展台/相机参数 |
+| — | `model.preview.control` | 固定 `asset, action`，纯视图控制模型视口、光追开关、À-Trous 实时降噪、OIDN 完成帧降噪与抗噪/灯光/展台/相机参数 |
 | `cancel-prepared` | `command.cancel` | `prepared`；释放尚未消费的普通作者候选计划，不撤销已提交命令 |
 | `project-settings` | `project.settings` | `query: { project, expected_revision }`；正式只读 SettingsView |
 | `run-diagnostics-revoke` | `run.diagnostics.revoke` | `run, expected_grant_generation`，撤销确切当前运行的诊断能力；需要写 grant，不改作者历史 |
@@ -846,9 +846,11 @@ owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退�
 - **单一执行路径**：视口模式切换（`wire` / `clay` / `material` / `trace`）与模型控制页签动作均与 GUI 共用
   `ModelDocument::set_viewport_mode_by_key`、`ModelDocument::handle_control_action` 和 `CellEditor::sync_model_controls`，
   控制完成后自动同步侧边栏 UI 并返回最新观察快照（`author_content_modified: false`）。
-- **实时 GPU 降噪与抗噪覆盖**：
+- **光追预览与降噪控制**
   - `set_viewport_mode`（`wire` / `clay` / `material` / `trace`）、`set_ray_tracing_preference`（`enabled`）
   - `set_trace_denoise`（`off` / `light` / `standard` / `strong`，实时 GPU À-Trous 引导降噪，不重置已累积 SPP）
+  - `{"action":"set_trace_final_denoise","enabled":true}` 开启当前页签的 OIDN 完成帧降噪，传 `false` 保持实时效果。两种选择都保留已累积的 SPP 和实时降噪设置。
+    `trace.settings.final_denoise` 记录页签选择，默认 `true`。`trace.final_denoise_available` 表示桌面应用已[选定库文件](../README.md#系统设置)。只有完整渲染达到目标样本数后才会尝试降噪，实际处理进度和结果见 `trace.status`。缺库或处理失败时保留实时效果。自动化请求不接受库路径。
   - `set_trace_filter_glossy`（`0.0..=1.0`）、`set_trace_clamp_indirect`（`off` / `strong` / `standard` / `relaxed`）
   - `set_trace_sampling`（`pcg` / `sobol`）、`set_trace_samples`（`16 | 64 | 256 | 1024`）、`set_trace_bounces`（`1..=32`）
   - `set_trace_display` 的 `mode` 可选 `filmic`（模型预览默认值）、`highlight_compress`、`linear_inspect`。切换输出曲线不重置已累积的 SPP。

@@ -359,6 +359,7 @@ pub enum ModelPreviewAction {
     SetRayTracingPreference { enabled: bool },
     SetControlTab { tab: ModelControlTab },
     SetTraceDenoise { mode: ModelTraceDenoiseMode },
+    SetTraceFinalDenoise { enabled: bool },
     SetTraceFilterGlossy { value: f32 },
     SetTraceClampIndirect { mode: ModelTraceClampIndirect },
     SetTraceSampling { mode: ModelTraceSampling },
@@ -528,6 +529,7 @@ pub fn action_schema() -> Value {
             object(json!({"action":{"const":"set_ray_tracing_preference"},"enabled":{"type":"boolean"}}), &["action","enabled"]),
             object(json!({"action":{"const":"set_control_tab"},"tab":{"enum":["ray","light","material","stage","camera","animation"]}}), &["action","tab"]),
             object(json!({"action":{"const":"set_trace_denoise"},"mode":{"enum":["off","light","standard","strong"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_final_denoise"},"enabled":{"type":"boolean"}}), &["action","enabled"]),
             object(json!({"action":{"const":"set_trace_filter_glossy"},"value":{"type":"number","minimum":0.0,"maximum":1.0}}), &["action","value"]),
             object(json!({"action":{"const":"set_trace_clamp_indirect"},"mode":{"enum":["off","strong","standard","relaxed"]}}), &["action","mode"]),
             object(json!({"action":{"const":"set_trace_sampling"},"mode":{"enum":["pcg","sobol"]}}), &["action","mode"]),
@@ -564,7 +566,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     vec![
         (
             "model.preview.observe",
-            "Observe the active Model Browser viewport mode, Path Tracing status/progress, real-time GPU À-Trous denoiser and anti-noise parameters (denoise, filter_glossy, clamp_indirect, sampling), lighting (including the active procedural sky), stage, and camera. View-only; never reads unapproved assets or mutates project data.",
+            "Observe the active Model Browser viewport mode, Path Tracing status/progress, real-time GPU À-Trous denoising, final-frame OIDN selection and availability, anti-noise parameters (filter_glossy, clamp_indirect, sampling), lighting (including the active procedural sky), stage, and camera. This view-only operation never reads unapproved assets or mutates project data.",
             object(
                 json!({"asset":{"oneOf":[asset.clone(),{"type":"null"}]}}),
                 &[],
@@ -573,7 +575,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "model.preview.control",
-            "Control transient Model Browser viewport and Path Tracing preview settings (viewport mode, ray tracing preference, GPU denoiser mode, filter_glossy, clamp_indirect, sampling, samples, bounces, scale, batch, display, diagnostic, background, pause/cancel, lighting, procedural sky, stage, camera) on the active open Model document. View-only; never modifies Project author data or Undo history.",
+            "Control transient Model Browser viewport and Path Tracing preview settings (viewport mode, ray tracing preference, GPU denoiser mode, final-frame OIDN, filter_glossy, clamp_indirect, sampling, samples, bounces, scale, batch, display, diagnostic, background, pause/cancel, lighting, procedural sky, stage, camera) on the active open Model document. This view-only operation never modifies Project author data or Undo history.",
             object(
                 json!({"asset":asset,"action":action_schema()}),
                 &["asset", "action"],
@@ -622,6 +624,41 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn final_denoise_accepts_only_a_boolean_and_no_library_selector() {
+        let schema = action_schema();
+        let action = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["properties"]["action"]["const"] == "set_trace_final_denoise")
+            .unwrap();
+        assert_eq!(action["properties"]["enabled"]["type"], "boolean");
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        let request = |action| {
+            tool_request(
+                "model.preview.control",
+                json!({ "asset": asset, "action": action }),
+            )
+        };
+        for enabled in [true, false] {
+            assert!(matches!(
+                request(json!({"action":"set_trace_final_denoise","enabled":enabled})).unwrap(),
+                Request::ModelPreviewControl {
+                    action: ModelPreviewAction::SetTraceFinalDenoise { enabled: value },
+                    ..
+                } if value == enabled
+            ));
+        }
+        for invalid in [
+            json!({"action":"set_trace_final_denoise"}),
+            json!({"action":"set_trace_final_denoise","enabled":1}),
+            json!({"action":"set_trace_final_denoise","enabled":true,"library":"other"}),
+        ] {
+            assert_eq!(request(invalid).unwrap_err().code, "invalid_request");
+        }
+    }
 
     #[test]
     fn trace_display_choices_match_schema_and_control_receipts() {

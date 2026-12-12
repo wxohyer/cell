@@ -16,6 +16,20 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+#[path = "model_oidn.rs"]
+mod model_oidn;
+#[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+pub use model_oidn::{configure_model_oidn, model_oidn_available, retired_model_oidn_bytes};
+#[cfg(not(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32"))))]
+pub fn retired_model_oidn_bytes() -> u64 {
+    0
+}
+#[cfg(not(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32"))))]
+pub fn model_oidn_available() -> bool {
+    false
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 /// Host 对新光追任务及单批编码授予的准入额度，不代表剩余全局预算。
 pub struct TraceRecipeAllowance {
@@ -145,6 +159,8 @@ struct ModelResolve {
 /// 活动或退役光追 job，保持输入、发布来源及尚待消费批次回执。
 struct Active {
     job: RenderJob,
+    #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+    finish: model_oidn::FinalPass,
     /// 当前 resolve 参数和任务目标，可能不同于原始 front 来源。
     data: Arc<TraceRecipePreviewData>,
     publication: PublicationOwners,
@@ -157,6 +173,16 @@ struct Active {
 }
 
 impl Active {
+    fn worker_idle(&self) -> bool {
+        #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+        {
+            self.final_worker_bytes() == 0
+        }
+        #[cfg(not(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32"))))]
+        {
+            true
+        }
+    }
     fn retarget_sampling(
         &mut self,
         camera: render::pathtrace::input::TraceCamera,
@@ -164,6 +190,8 @@ impl Active {
         data: &Arc<TraceRecipePreviewData>,
         size: [u32; 2],
     ) {
+        #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+        self.reset_final();
         let tag = self
             .publication
             .working
@@ -386,6 +414,8 @@ pub struct TraceRecipePreview {
     model_display_profile: Option<TraceDisplayProfile>,
     model_denoise: render::pathtrace::GpuDenoiseMode,
     model_anti_noise: Option<(f32, f32)>,
+    #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+    final_requested: bool,
     active: Option<Active>,
     retiring: Option<Active>,
     paused: bool,
@@ -549,6 +579,13 @@ impl TraceRecipePreview {
                     if let Some(active) = &mut self.active
                         && active.data.same_phase(&data)
                     {
+                        #[cfg(all(
+                            feature = "pathtrace-denoise-oidn",
+                            not(target_arch = "wasm32")
+                        ))]
+                        if active.job.target_spp != data.output().samples_per_pixel {
+                            active.reset_final();
+                        }
                         if change == TraceRecipeChange::SamplingView {
                             active.retarget_sampling(
                                 data.camera(),
@@ -578,6 +615,8 @@ impl TraceRecipePreview {
             return;
         }
         if let Some(active) = self.active.as_mut() {
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            active.reset_final();
             // 强制 reset 使已映射图沿不解码的退休路径排空。
             active.job.reset(active.job.camera, active.job.settings);
             active.job.cancel();
@@ -589,6 +628,10 @@ impl TraceRecipePreview {
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if let Some(active) = &mut self.active {
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            if paused {
+                active.reset_final();
+            }
             active.job.paused = paused;
         }
     }
@@ -685,11 +728,18 @@ impl TraceRecipePreview {
                     old.job.submission_failed();
                 }
             }
-            if retirement_drained(
-                old.job.domain.budget().is_valid(),
-                old.job.pending(),
-                old.job.tracer.publication_pending(),
-            ) {
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            {
+                changed |= old.poll_final();
+            }
+            let worker_done = old.worker_idle();
+            if worker_done
+                && retirement_drained(
+                    old.job.domain.budget().is_valid(),
+                    old.job.pending(),
+                    old.job.tracer.publication_pending(),
+                )
+            {
                 self.retiring = None;
                 changed = true;
             }
@@ -725,12 +775,18 @@ impl TraceRecipePreview {
                 },
             ) {
                 Ok(value) => changed |= value,
+                #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+                Err(_) if active.recover_final_error() => changed = true,
                 Err(error) => {
                     self.error = Some(error.clone());
                     self.pending_clear = true;
                     self.retire_active();
                     return Err(error);
                 }
+            }
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            {
+                changed |= active.poll_final();
             }
             active.publication.retire(
                 active.job.tracer.publication_pending(),
@@ -856,10 +912,9 @@ impl TraceRecipePreview {
             || self.pipeline_preparing()
             || self.pipeline_ready()
             || self.unwanted_pipeline_work()
-            || self
-                .active
-                .as_ref()
-                .is_some_and(|a| a.job.pending() || a.job.tracer.publication_pending())
+            || self.active.as_ref().is_some_and(|a| {
+                !a.worker_idle() || a.job.pending() || a.job.tracer.publication_pending()
+            })
     }
     pub fn retained_job_count(&self) -> usize {
         usize::from(self.active.is_some())
@@ -909,6 +964,13 @@ impl TraceRecipePreview {
             total = total
                 .checked_add(active.job.pending_snapshot_cpu_bytes())
                 .ok_or("Trace pending snapshot residency overflow")?;
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            {
+                total = total
+                    .checked_add(active.final_worker_bytes())
+                    .and_then(|n| n.checked_add(active.job.pending_denoised_cpu_bytes()))
+                    .ok_or("Trace OIDN residency overflow")?;
+            }
         }
         Ok(total)
     }
@@ -1064,8 +1126,8 @@ impl TraceRecipePreview {
                 sampling_size[1],
                 data.output().samples_per_pixel,
             )?;
-            // Model is presented entirely on the GPU. Do not request a full
-            // resolution CPU export on completion or cancellation.
+            // Model normally stays on the GPU. A final filter must explicitly
+            // request an admitted snapshot, never an implicit export on cancel.
             job.set_viewport_presentation(self.model_camera.is_some());
             job.settings = self.effective_settings(&data);
             job.tile_pixels = data.output().batch_pixels;
@@ -1082,6 +1144,8 @@ impl TraceRecipePreview {
                 .ok_or("Trace pipeline Ready owner no longer belongs to this view/domain")?;
             self.active = Some(Active {
                 job,
+                #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+                finish: Default::default(),
                 publication: PublicationOwners::new(self.interest.generation(), data.clone()),
                 awaiting_batch_receipt: false,
                 model_sweep_in_progress: false,
@@ -1109,6 +1173,11 @@ impl TraceRecipePreview {
                 .job
                 .encode_next(frame.encoder, frame.pins, frame.resources);
             active.job.tile_pixels = requested;
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            let encoded = match encoded {
+                Err(_) if active.recover_final_error() => Ok(None),
+                result => result,
+            };
             if let Some(batch) = encoded? {
                 self.last_encoded_batch = true;
                 active.awaiting_batch_receipt = true;

@@ -85,6 +85,7 @@ impl CellEditor {
             },
             "lighting": {
                 "preset": state.light,
+                "studio_fill": state.studio_fill,
                 "exposure": exposure,
                 "rotation_degrees": rotation_degrees,
                 "intensity": intensity,
@@ -225,6 +226,10 @@ impl CellEditor {
                     }
                     ModelPreviewAction::SetEnvironmentIntensity { value } => {
                         ModelControlAction::Intensity(value)
+                    }
+                    ModelPreviewAction::ResetLighting => ModelControlAction::ResetLighting,
+                    ModelPreviewAction::SetStudioFill { value } => {
+                        ModelControlAction::StudioFill(value)
                     }
                     ModelPreviewAction::SetLightPreset { index } => {
                         ModelControlAction::Light(index)

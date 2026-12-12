@@ -71,6 +71,8 @@ impl CameraField {
 pub enum ModelControlAction {
     Tab(ControlTab),
     Light(usize),
+    StudioFill(f32),
+    ResetLighting,
     Stage(usize),
     StageColor(Color32),
     Slot(usize),
@@ -141,6 +143,7 @@ impl TraceField {
 pub struct ModelControlState {
     pub tab: ControlTab,
     pub light: usize,
+    pub studio_fill: f32,
     pub hdr_name: Option<String>,
     pub stage: usize,
     pub stage_color: Color32,
@@ -155,6 +158,7 @@ impl Default for ModelControlState {
         Self {
             tab: ControlTab::Light,
             light: 0,
+            studio_fill: 1.,
             hdr_name: None,
             stage: 0,
             stage_color: Color32::from_rgb(80, 88, 84),
@@ -202,7 +206,11 @@ impl ModelControlState {
     pub fn apply(&mut self, action: &ModelControlAction) {
         match *action {
             ModelControlAction::Tab(tab) => self.tab = tab,
-            ModelControlAction::Light(i) if i < 6 || (i == 6 && self.hdr_name.is_some()) => {
+            ModelControlAction::Light(i)
+                if crate::model_lighting::studio_profile(i).is_some()
+                    || (3..=5).contains(&i)
+                    || (i == 6 && self.hdr_name.is_some()) =>
+            {
                 self.light = i
             }
             ModelControlAction::Stage(i) if i < 3 => self.stage = i,

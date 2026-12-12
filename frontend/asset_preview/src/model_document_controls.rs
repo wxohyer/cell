@@ -463,7 +463,9 @@ impl ModelDocument {
         match action {
             A::Light(index) => {
                 // Panorama presets require their prepared pixels before becoming active.
-                if index <= 2 || (index == 6 && self.custom_environment.is_some()) {
+                if crate::model_lighting::studio_profile(index).is_some()
+                    || (index == 6 && self.custom_environment.is_some())
+                {
                     if self.controls.light != index {
                         self.select_light(ui, _port, _asset, index);
                     }
@@ -496,6 +498,20 @@ impl ModelDocument {
             A::ResetCamera => {
                 self.preview.orbit = Default::default();
                 self.preview.fit_requested = true;
+            }
+            A::ResetLighting => {
+                self.exposure = 0.;
+                self.environment_rotation = 0.;
+                self.environment_intensity = 1.;
+                self.controls.studio_fill = 1.;
+            }
+            A::StudioFill(value) => {
+                if !value.is_finite()
+                    || crate::model_lighting::studio_profile(self.controls.light).is_none()
+                {
+                    return false;
+                }
+                self.controls.studio_fill = value.clamp(0., 2.);
             }
             A::Exposure(v) if v.is_finite() => {
                 self.exposure = v.clamp(-4., 4.);

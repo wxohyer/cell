@@ -1,7 +1,7 @@
 //! Model-relative analytic studio lights. Each pane is expanded into Cell's
 //! bounded area-light approximation once per rig/pose/lighting change.
 use super::*;
-use crate::model_lighting::studio_recipe;
+use crate::model_lighting::studio_recipe_with_fill;
 use cell_3d::render_recipe::StudioLight;
 use math::camera_navigation::{add, cross, mul, normalize};
 
@@ -11,12 +11,19 @@ pub(super) struct RigKey {
     bounds: WorldBounds,
     rotation: f32,
     intensity: f32,
+    fill: f32,
 }
 
 impl RigKey {
-    pub(super) fn new(index: usize, bounds: WorldBounds, environment: StudioEnvironment) -> Self {
+    pub(super) fn new(
+        index: usize,
+        bounds: WorldBounds,
+        environment: StudioEnvironment,
+        fill: f32,
+    ) -> Self {
         Self {
             index,
+            fill,
             bounds,
             rotation: environment.rotation_radians,
             intensity: environment.intensity,
@@ -24,8 +31,8 @@ impl RigKey {
     }
 
     fn prepare(self) -> Result<PreparedPreviewLights, String> {
-        let recipe =
-            studio_recipe(self.index, self.rotation, self.intensity).ok_or("未知工作室布光")?;
+        let recipe = studio_recipe_with_fill(self.index, self.rotation, self.intensity, self.fill)
+            .ok_or("未知工作室布光")?;
         let scale = (0..3)
             .map(|i| self.bounds.max[i] - self.bounds.min[i])
             .fold(0.01f64, f64::max);

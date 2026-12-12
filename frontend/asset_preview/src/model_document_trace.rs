@@ -253,10 +253,11 @@ impl ModelDocument {
                 self.preview.rest_bounds(),
             ),
         };
-        p.lighting = crate::model_lighting::studio_recipe(
+        p.lighting = crate::model_lighting::studio_recipe_with_fill(
             self.controls.light,
             self.environment_rotation,
             self.environment_intensity,
+            self.controls.studio_fill,
         )
         .map_or(RecipeLighting::None, |recipe| RecipeLighting::Lights {
             recipe,
@@ -270,6 +271,11 @@ impl ModelDocument {
             RecipeDiagnostic::Depth,
         ][choice(TraceField::Diagnostic)];
         p.trace.environment_intensity = self.environment_intensity;
+        if let Some(profile) = crate::model_lighting::studio_profile(self.controls.light) {
+            let neutral =
+                cell_3d::render_recipe::RecipeBuiltinEnvironment::NeutralStudio.constant_radiance();
+            p.trace.environment_intensity *= profile.ambient / neutral[0];
+        }
         // Raster samples its cube with R(-angle); the trace shader's world-to-environment
         // lookup uses R(+angle). Preserve the same highlight and horizon direction.
         p.trace.environment_rotation_radians = -self.environment_rotation;

@@ -61,6 +61,7 @@ pub struct ModelPreview {
     light_intensity: f32,
     environment: Option<StudioEnvironment>,
     lighting_index: Option<usize>,
+    studio_fill: f32,
     lighting_image: Option<Arc<ModelEnvironment>>,
     gpu: Option<PreviewGpu>,
     deferred: bool,
@@ -84,6 +85,7 @@ impl Default for ModelPreview {
                 background: true,
             }),
             lighting_index: None,
+            studio_fill: 1.,
             lighting_image: None,
             gpu: None,
             deferred: false,
@@ -185,6 +187,9 @@ impl ModelPreview {
     }
     pub fn set_environment(&mut self, value: Option<StudioEnvironment>) {
         self.environment = value;
+    }
+    pub(crate) fn set_studio_fill(&mut self, fill: f32) {
+        self.studio_fill = fill;
     }
     pub fn set_view_lighting(&mut self, index: usize, image: Option<Arc<ModelEnvironment>>) {
         self.lighting_index = Some(index);
@@ -499,18 +504,19 @@ impl ModelPreview {
                 .map_err(|e| e.to_string())?;
             let mut environment = self.environment;
             let mode = if let Some(index) = self.lighting_index {
-                let rig = match (index, prepared.subject_bounds, environment) {
-                    (0..=2, Some(bounds), Some(settings)) => {
-                        Some(lighting::RigKey::new(index, bounds, settings))
-                    }
+                let studio = crate::model_lighting::studio_profile(index);
+                let rig = match (studio, prepared.subject_bounds, environment) {
+                    (Some(_), Some(bounds), Some(settings)) => Some(lighting::RigKey::new(
+                        index,
+                        bounds,
+                        settings,
+                        self.studio_fill,
+                    )),
                     _ => None,
                 };
                 lighting::update_lights(&mut gpu.rig, &mut gpu.view, rig)?;
-                if index < 3 {
-                    // Leave room for the explicit key, fill and rim lights in the studio.
-                    if let Some(settings) = &mut environment {
-                        settings.intensity *= 0.30;
-                    }
+                if let (Some(profile), Some(settings)) = (studio, &mut environment) {
+                    settings.intensity *= profile.raster_gain;
                 }
                 ShadingMode::Scene
             } else {

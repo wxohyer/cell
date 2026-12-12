@@ -837,7 +837,14 @@ fn selected_studio_rig_and_its_rotation_are_in_the_trace_request() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
-    for (index, rotation, intensity) in [(0, 0., 1.), (1, 0.6, 2.), (2, -0.25, 0.5)] {
+    for (index, rotation, intensity) in [
+        (0, 0., 1.),
+        (1, 0.6, 2.),
+        (2, -0.25, 0.5),
+        (7, 0., 1.),
+        (8, 1., 4.),
+        (9, -1., 0.7),
+    ] {
         doc.controls.light = index;
         doc.environment_rotation = rotation;
         doc.environment_intensity = intensity;
@@ -847,6 +854,44 @@ fn selected_studio_rig_and_its_rotation_are_in_the_trace_request() {
             port.requests.last().unwrap().0.lighting,
             RecipeLighting::Lights { recipe: expected }
         );
+    }
+}
+
+#[test]
+fn studio_fill_only_changes_the_second_panel_and_reset_keeps_the_rig() {
+    use crate::model_controls::ModelControlAction as A;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let defaults = port.requests.last().unwrap().0.clone();
+    assert_eq!(defaults.trace.environment_intensity, 4.);
+    assert_eq!(defaults.output.exposure_ev, 0.);
+    for index in [0, 1, 2, 7, 8, 9] {
+        assert!(doc.handle_control_action(&mut ui, A::Light(index), &mut port, asset));
+        let before = port.requests.last().unwrap().0.clone();
+        assert!(doc.handle_control_action(&mut ui, A::StudioFill(0.), &mut port, asset));
+        let mut expected = before.clone();
+        let RecipeLighting::Lights { recipe } = &mut expected.lighting else {
+            panic!()
+        };
+        let StudioLight::Rectangle { radiance, .. } = &mut recipe.lights[1] else {
+            panic!()
+        };
+        assert!(radiance.iter().all(|v| *v > 0.));
+        *radiance = [0.; 3];
+        assert_eq!(port.requests.last().unwrap().0, expected);
+        for action in [
+            A::Rotation(90.),
+            A::Intensity(2.),
+            A::Exposure(1.),
+            A::ResetLighting,
+        ] {
+            assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
+        }
+        assert_eq!(doc.controls.light, index);
+        assert_eq!(doc.controls.studio_fill, 1.);
+        assert_eq!(doc.lighting_values(), (0., 0., 1.));
+        assert_eq!(port.requests.last().unwrap().0, before);
     }
 }
 

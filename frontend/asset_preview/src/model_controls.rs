@@ -28,6 +28,7 @@ enum Scalar {
     Exposure,
     Rotation,
     Intensity,
+    StudioFill,
     Camera(CameraField),
     Bounces,
     FilterGlossy,
@@ -39,6 +40,7 @@ impl Scalar {
             Self::Exposure => d.exposure,
             Self::Rotation => d.rotation,
             Self::Intensity => d.intensity,
+            Self::StudioFill => state.studio_fill,
             Self::Camera(field) => d.camera[field as usize],
             Self::Bounces => state.trace_bounces.into(),
             Self::FilterGlossy => state.trace_filter_glossy,
@@ -49,6 +51,7 @@ impl Scalar {
             Self::Exposure => ModelControlAction::Exposure(value),
             Self::Rotation => ModelControlAction::Rotation(value),
             Self::Intensity => ModelControlAction::Intensity(value),
+            Self::StudioFill => ModelControlAction::StudioFill(value),
             Self::Camera(field) => ModelControlAction::Camera(field, value),
             Self::Bounces => ModelControlAction::TraceBounces(value.round().clamp(1., 32.) as u8),
             Self::FilterGlossy => ModelControlAction::TraceFilterGlossy(value.clamp(0.0, 1.0)),
@@ -105,26 +108,66 @@ impl Binding {
 
 #[derive(Default)]
 struct Art {
-    presets: Vec<Option<ImageSource>>,
+    lights: BTreeMap<usize, ImageSource>,
+    stages: [Option<ImageSource>; 3],
 }
-fn atlas_cells(scene: &UiScene, png: &[u8], cols: u32, rows: u32) -> Vec<Option<ImageSource>> {
-    let Ok(sheet) = image::load_from_memory(png) else {
-        return Vec::new();
-    };
-    let (width, height) = (sheet.width() / cols, sheet.height() / rows);
-    let atlas = scene.image_atlas();
-    let mut atlas = atlas.borrow_mut();
-    (0..cols * rows)
-        .map(|i| {
-            let pixels = sheet
-                .view((i % cols) * width, (i / cols) * height, width, height)
-                .to_image();
+
+impl Art {
+    fn load(scene: &UiScene) -> Self {
+        let mut art = Self::default();
+        let atlas = scene.image_atlas();
+        let mut atlas = atlas.borrow_mut();
+        let mut insert = |pixels: image::RgbaImage| {
+            let (w, h) = pixels.dimensions();
             atlas
-                .try_insert_icon_rgba8(width, height, pixels.as_raw())
+                .try_insert_icon_rgba8(w, h, pixels.as_raw())
                 .ok()
-                .map(|handle| ImageSource::new(handle, Vec2::new(width as f32, height as f32)))
-        })
-        .collect()
+                .map(|handle| ImageSource::new(handle, Vec2::new(w as f32, h as f32)))
+        };
+        // Identical subjects and framing for all studio rigs.
+        for (index, png) in [
+            (
+                0,
+                include_bytes!("model_controls/studio/softbox.png").as_slice(),
+            ),
+            (
+                1,
+                include_bytes!("model_controls/studio/butterfly.png").as_slice(),
+            ),
+            (
+                2,
+                include_bytes!("model_controls/studio/rim.png").as_slice(),
+            ),
+            (
+                7,
+                include_bytes!("model_controls/studio/strip.png").as_slice(),
+            ),
+            (
+                8,
+                include_bytes!("model_controls/studio/highkey.png").as_slice(),
+            ),
+            (
+                9,
+                include_bytes!("model_controls/studio/rembrandt.png").as_slice(),
+            ),
+        ] {
+            if let Ok(image) = image::load_from_memory(png)
+                && let Some(source) = insert(image.into_rgba8())
+            {
+                art.lights.insert(index, source);
+            }
+        }
+        if let Ok(sheet) = image::load_from_memory(include_bytes!("model_controls/presets.png")) {
+            let (w, h) = (sheet.width() / 3, sheet.height() / 3);
+            for i in 0..3 {
+                if let Some(source) = insert(sheet.view(i * w, h, w, h).to_image()) {
+                    art.lights.insert(3 + i as usize, source);
+                }
+                art.stages[i as usize] = insert(sheet.view(i * w, 2 * h, w, h).to_image());
+            }
+        }
+        art
+    }
 }
 
 pub struct ModelControlsPanel {
@@ -288,11 +331,10 @@ impl ModelControlsPanel {
                 ControlTab::Animation => details.clips != self.details.clips,
             };
         if rebuild {
-            if self.art.presets.is_empty()
+            if self.art.lights.is_empty()
                 && matches!(state.tab, ControlTab::Light | ControlTab::Stage)
             {
-                self.art.presets =
-                    atlas_cells(scene, include_bytes!("model_controls/presets.png"), 3, 3);
+                self.art = Art::load(scene);
             }
             if new_doc {
                 self.expansion = Default::default();
@@ -819,6 +861,7 @@ mod tests {
                 })
                 .unwrap();
             let mut previous = 0.;
+            let mut lights = Vec::new();
             for (id, binding) in &panel.bindings {
                 if let Binding::Button(ModelControlAction::Light(index)) = binding {
                     let bounds = scene.with_widget(*id, |w| w.bounds()).unwrap();
@@ -826,9 +869,11 @@ mod tests {
                         bounds.width() > 55. && bounds.height() > 65.,
                         "card {index} {bounds:?}"
                     );
-                    if index % 3 == 0 {
+                    if lights.len() % 3 == 0 {
                         previous = 0.;
                     }
+                    lights.push(*index);
+                    assert!(panel.art.lights.contains_key(index));
                     assert!(
                         bounds.min.x >= previous && bounds.max.x <= width,
                         "card {index} {bounds:?}"
@@ -842,6 +887,7 @@ mod tests {
                     );
                 }
             }
+            assert_eq!(lights, [0, 1, 2, 7, 8, 9, 3, 4, 5]);
         }
     }
 }

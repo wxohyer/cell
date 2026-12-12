@@ -1,7 +1,7 @@
 //! Native EUI composition for each model control page.
-use eui::BoundedSemanticsWidget;
 use super::*;
 use cell_3d::asset::TextureUsage;
+use eui::BoundedSemanticsWidget;
 use eui::{
     Align, Button, Checkbox, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox,
     Image, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select,
@@ -9,6 +9,20 @@ use eui::{
     layout::LinearDistribution,
     widgets::{Typography, TypographyEllipsis},
 };
+
+// Stable preview IDs are shared with model.preview.control. Slot 6 is local HDR.
+const LIGHTS: [(&str, &str); 10] = [
+    ("柔光三点", "宽幅主光与冷色补光，显出结构层次"),
+    ("蝴蝶光", "上下柔光包围，适合陶瓷与柔和曲面"),
+    ("冷暖轮廓", "琥珀与蓝色逆光，勾勒剪影"),
+    ("阴天柔光", "大面积漫射天光，弱化硬阴影"),
+    ("日出", "低角度暖光与冷色天空"),
+    ("天窗", "顶部窗光与室内反射，突出体积"),
+    ("自定义全景", "使用本地 HDR 或 EXR 环境"),
+    ("金属条光", "窄长高光，适合拉丝金属与倒角"),
+    ("高调白棚", "四面柔光，适合浅色产品展示"),
+    ("伦勃朗", "斜上方暖光，保留深色阴影"),
+];
 
 pub(super) type Bindings = Vec<(WidgetId, Binding)>;
 pub(super) struct Page<'a> {
@@ -218,10 +232,12 @@ impl<'a> Page<'a> {
         let mut body = VBox::new();
         body.set_padding(Vec2::ZERO);
         body.set_spacing(0.);
-        let mut title = label(state.tab.labels().1, 12., false);
-        title.style_mut().padding.x = 12.;
-        title.style_mut().text_color = eui::Theme::default().palette.muted;
-        block(&mut body, title, 30.);
+        if state.tab != ControlTab::Light {
+            let mut title = label(state.tab.labels().1, 12., false);
+            title.style_mut().padding.x = 12.;
+            title.style_mut().text_color = eui::Theme::default().palette.muted;
+            block(&mut body, title, 30.);
+        }
         let mut page = Self {
             state,
             data,
@@ -331,11 +347,15 @@ impl<'a> Page<'a> {
         row.set_spacing(5.);
         for (i, name) in labels.into_iter().enumerate() {
             let index = start + i;
-            let (art_index, selected, action) = if stage {
-                (6 + i, self.state.stage == i, ModelControlAction::Stage(i))
+            let (source, selected, action) = if stage {
+                (
+                    self.art.stages[i],
+                    self.state.stage == i,
+                    ModelControlAction::Stage(i),
+                )
             } else {
                 (
-                    index,
+                    self.art.lights.get(&index).copied(),
                     self.state.light == index,
                     ModelControlAction::Light(index),
                 )
@@ -343,7 +363,7 @@ impl<'a> Page<'a> {
             let mut card = VBox::new();
             card.set_padding(Vec2::ZERO);
             card.set_spacing(0.);
-            let mut image = Image::new(self.art.presets.get(art_index).copied().flatten());
+            let mut image = Image::new(source);
             image.style_mut().draw = ImageDrawType::Simple(if stage {
                 ImageFit::Contain
             } else {
@@ -354,6 +374,21 @@ impl<'a> Page<'a> {
             block(&mut card, image, 51.);
             let mut caption = label(name, 11., false);
             caption.style_mut().padding = Vec2::new(4., 2.);
+            if !stage {
+                let style = caption.style_mut();
+                style.text_align = eui::widgets::HorizontalAlignment::Center;
+                style.font_weight = FontWeight::SEMIBOLD;
+                style.background = Some(if selected {
+                    Color32::from_rgb(68, 52, 34)
+                } else {
+                    Color32::from_rgb(29, 36, 46)
+                });
+                style.text_color = if selected {
+                    Color32::from_rgb(255, 221, 167)
+                } else {
+                    Color32::from_rgb(214, 222, 232)
+                };
+            }
             block(&mut card, caption, 21.);
             let mut overlay = OverlayPanel::new();
             let fill = OverlaySlot {
@@ -376,6 +411,19 @@ impl<'a> Page<'a> {
             style.pressed.background = Color32::from_rgba_unmultiplied(128, 180, 150, 48);
             style.focus.background = Color32::transparent();
             style.shadow = None;
+            if !stage {
+                let gold = Color32::from_rgb(237, 184, 110);
+                let border = if selected {
+                    gold
+                } else {
+                    Color32::from_rgb(55, 65, 78)
+                };
+                style.normal.border_color = Some(border);
+                style.focus.border_color = Some(border);
+                style.hover.border_color = Some(gold);
+                style.hover.background = Color32::from_rgba_unmultiplied(255, 222, 170, 22);
+                style.pressed.background = Color32::from_rgba_unmultiplied(255, 222, 170, 44);
+            }
             overlay.push(hit, fill).expect("card button");
             flexible(&mut row, overlay, 72.);
         }
@@ -383,13 +431,34 @@ impl<'a> Page<'a> {
     }
 
     fn lighting(&mut self) {
-        self.group("工作室布光", true, |page| {
-            page.preset_row(["三点布光", "蝴蝶光", "轮廓光"], 0, false);
+        let (name, description) = LIGHTS[self.state.light];
+        let mut summary = HBox::new();
+        summary.set_padding(Vec2::new(12., 0.));
+        let mut heading = label(name, 15., true);
+        heading.style_mut().text_color = Color32::from_rgb(255, 218, 163);
+        flexible(&mut summary, heading, 28.);
+        let mut reset = self.command(
+            "重置",
+            Some("cell/actions/reset"),
+            false,
+            ModelControlAction::ResetLighting,
+        );
+        reset.set_semantics_label(Some("重置当前布光参数".into()));
+        summary.push(sized(reset, Some(66.), 25.));
+        block(&mut self.body, summary, 36.);
+        let mut note = label(description, 11., false);
+        note.style_mut().padding.x = 12.;
+        note.style_mut().text_color = eui::Theme::default().palette.muted;
+        block(&mut self.body, note, 23.);
+        let names = |start: usize| std::array::from_fn(|i| LIGHTS[start + i].0);
+        self.group("影棚布光", true, |page| {
+            page.preset_row(names(0), 0, false);
+            page.preset_row(names(7), 7, false);
         });
-        self.group("程序化 HDR 环境", true, |page| {
-            page.preset_row(["阴天柔光", "日出", "天窗"], 3, false);
+        self.group("HDR 全景环境", true, |page| {
+            page.preset_row(names(3), 3, false);
             let import = page.command(
-                "导入 HDR 全景图",
+                "导入 HDR / EXR",
                 Some("cell/actions/add"),
                 false,
                 ModelControlAction::ImportHdr,
@@ -409,16 +478,35 @@ impl<'a> Page<'a> {
             }
         });
         self.group("光照调整", true, |page| {
-            page.scalar("曝光（EV）", Scalar::Exposure, (-2., 2.), 0.1, "0.0", true);
+            let studio = crate::model_lighting::studio_profile(page.state.light).is_some();
+            page.scalar("曝光（EV）", Scalar::Exposure, (-4., 4.), 0.1, "0.0", true);
             page.scalar(
-                "环境旋转（°）",
+                if studio {
+                    "灯组强度"
+                } else {
+                    "环境强度"
+                },
+                Scalar::Intensity,
+                (0., 4.),
+                0.05,
+                "0.00",
+                true,
+            );
+            if studio {
+                page.scalar("辅光倍率", Scalar::StudioFill, (0., 2.), 0.05, "0.00", true);
+            }
+            page.scalar(
+                if studio {
+                    "灯组旋转（°）"
+                } else {
+                    "环境旋转（°）"
+                },
                 Scalar::Rotation,
                 (-180., 180.),
                 1.,
                 "0",
                 true,
             );
-            page.scalar("环境强度", Scalar::Intensity, (0., 3.), 0.05, "0.00", true);
         });
     }
 

@@ -158,6 +158,8 @@ pub struct TraceSettings {
     pub debug_mode: u32,
     /// Camera background: 0 environment, 1 white, 2 linear 18% grey, 3 black, 4 transparent.
     pub background_mode: u32,
+    /// Exclude analytic softboxes from camera rays only. Lighting and reflections remain active.
+    pub hide_rect_lights_from_camera: bool,
     /// Secondary-bounce glossy roughness regularization (`0.0` = off, `0.0..=1.0`), matching
     /// `three-gpu-pathtracer`'s `filterGlossyFactor` to suppress specular-diffuse-specular fireflies.
     pub filter_glossy: f32,
@@ -184,6 +186,7 @@ impl Default for TraceSettings {
             environment_intensity: 1.0,
             debug_mode: 0,
             background_mode: 0,
+            hide_rect_lights_from_camera: false,
             filter_glossy: 0.5,
             clamp_direct: 0.0,
             clamp_indirect: 10.0,
@@ -462,7 +465,6 @@ fn catcher_alpha(c: [f32; 3]) -> f32 {
     }
 }
 
-
 pub struct PathTracer {
     domain: Arc<DeviceResources>,
     consumer: ConsumerLease,
@@ -515,7 +517,6 @@ pub struct PathTracer {
     presented: Option<PresentedView>,
     pending_publication: Option<(PresentedView, Arc<AtomicU8>)>,
 }
-
 
 mod encode_and_resolve;
 mod gpu_targets;

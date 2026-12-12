@@ -669,6 +669,14 @@ fn model_lighting_changes_rig_environment_and_surface_without_reloading_geometry
     preview.set_view_lighting(0, None);
     let (_, studio) = pixels(&context, images, &mut preview, image, source, None);
     let generation = preview.resource_update_generation();
+    for index in [0, 1, 2, 7, 8, 9] {
+        preview.set_view_lighting(index, None);
+        preview.set_studio_fill(0.);
+        let (_, no_fill) = pixels(&context, images, &mut preview, image, source, None);
+        preview.set_studio_fill(1.);
+        let (_, with_fill) = pixels(&context, images, &mut preview, image, source, None);
+        assert!(changed(&no_fill, &with_fill) > 200, "rig {index} fill");
+    }
     preview.set_view_lighting(2, None);
     let (_, rim) = pixels(&context, images, &mut preview, image, source, None);
     assert!(

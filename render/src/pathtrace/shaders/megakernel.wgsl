@@ -64,6 +64,7 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mask_box = ((sampling_Flags >> 2u) & 1u) != 0u;
     let bg_mode = params.sampling_flags.z & 7u;
     let debug_mode = (params.sampling_flags.z >> 3u) & 7u;
+    let hide_rect_lights = (params.sampling_flags.z & 64u) != 0u;
     let write_guides = params.sampling_flags.w != 0u;
     let has_catcher = params.shadow_catcher.w > 0.0 && debug_mode == 0u && bg_mode != 0u;
 
@@ -142,7 +143,10 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             var rect_rad = vec3<f32>(0.0);
             var rect_pdf = 0.0;
             var rect_t = max_t;
-            let hit_rect = intersect_analytic_rect_lights(ray_orig, ray_dir, max_t, &rect_rad, &rect_pdf, &rect_t);
+            var hit_rect = false;
+            if !is_camera_ray || !hide_rect_lights {
+                hit_rect = intersect_analytic_rect_lights(ray_orig, ray_dir, max_t, &rect_rad, &rect_pdf, &rect_t);
+            }
 
             let hit = raycast_closest(ray_orig, ray_dir, 0.0, rect_t, check_catcher);
             let travel_dist = select(rect_t, hit.t, hit.hit);

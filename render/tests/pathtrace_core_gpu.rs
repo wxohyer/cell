@@ -983,7 +983,13 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
             let prepared = Arc::new(prepare(scene).unwrap());
             let camera = prepared.default_camera();
             let mut job = RenderJob::new_with_abi(
-                domain.clone(), prepared, camera, 8, 8, 16, TraceAbi::Compact4,
+                domain.clone(),
+                prepared,
+                camera,
+                8,
+                8,
+                16,
+                TraceAbi::Compact4,
             )
             .unwrap();
             job.settings.max_bounces = 1;
@@ -1001,8 +1007,14 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
         let half = render_mean(&scene)[0];
         scene.materials[0].extensions.transmission.factor = 1.;
         let pure_delta = render_mean(&scene)[0];
-        assert!(opaque > 0.05 && half > 0.01 && half < opaque, "{opaque} {half}");
-        assert!(pure_delta < 1e-5, "delta interface gained diffuse light: {pure_delta}");
+        assert!(
+            opaque > 0.05 && half > 0.01 && half < opaque,
+            "{opaque} {half}"
+        );
+        assert!(
+            pure_delta < 1e-5,
+            "delta interface gained diffuse light: {pure_delta}"
+        );
 
         scene.lights.clear();
         scene.materials[0].extensions = PbrExtensions::NEUTRAL;
@@ -1037,6 +1049,91 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
             mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![0, 255, 0, 255])],
         });
         let [r, g, b] = render_mean(&scene);
-        assert!(g > 0.005 && r < 1e-5 && b < 1e-5, "emitter spill RGB: {r} {g} {b}");
+        assert!(
+            g > 0.005 && r < 1e-5 && b < 1e-5,
+            "emitter spill RGB: {r} {g} {b}"
+        );
+    });
+}
+
+#[test]
+fn studio_camera_hides_panels_without_removing_their_light() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let scene = TraceScene {
+            name: "studio_camera".into(),
+            meshes: vec![TraceMesh {
+                name: "subject".into(),
+                geometry: make_cube_primitive(0.4),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                name: "matte".into(),
+                metallic: 0.0,
+                roughness: 0.85,
+                ..Default::default()
+            }],
+            textures: vec![],
+            lights: vec![
+                // Back panel fills the whole background. Front panel lights the subject.
+                TraceLight::Rectangle {
+                    corner: [-2., -2., -1.],
+                    u: [4., 0., 0.],
+                    v: [0., 4., 0.],
+                    radiance: [3.; 3],
+                },
+                TraceLight::Rectangle {
+                    corner: [-1., 1., 1.5],
+                    u: [2., 0., 0.],
+                    v: [0., -2., 0.],
+                    radiance: [8.; 3],
+                },
+            ],
+            environment: TraceEnvironment {
+                width: 2,
+                height: 2,
+                pixels: vec![[0.; 3]; 4],
+                intensity: 1.,
+                rotation: 0.,
+            },
+            default_camera: TraceCamera {
+                position: [0., 0., 3.],
+                target: [0.; 3],
+                up: [0., 1., 0.],
+                fov_y: 40.,
+                ..Default::default()
+            },
+            diagnostics: vec![],
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let sample = |hide| {
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared.clone(),
+                prepared.default_camera(),
+                16,
+                16,
+                8,
+                TraceAbi::Compact4,
+            )
+            .unwrap();
+            if hide {
+                job.settings.hide_rect_lights_from_camera = true;
+            }
+            pump_job_to_completion(&domain, &mut job);
+            let pixels = &job.image.as_ref().unwrap().pixels;
+            (pixels[0][0], pixels[8 * 16 + 8][0])
+        };
+        let (panel, lit) = sample(false);
+        let (background, still_lit) = sample(true);
+        assert!(panel > 2.9 && background < 0.001, "{panel} vs {background}");
+        assert!(
+            lit > 0.01 && (lit - still_lit).abs() < 0.001,
+            "{lit} vs {still_lit}"
+        );
     });
 }

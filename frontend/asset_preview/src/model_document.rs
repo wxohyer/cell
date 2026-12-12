@@ -381,6 +381,7 @@ impl ModelDocument {
             background: true,
         }));
         let environment = self.active_light_environment().cloned();
+        self.preview.set_studio_fill(self.controls.studio_fill);
         self.preview
             .set_view_lighting(self.controls.light, environment);
     }

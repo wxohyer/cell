@@ -278,6 +278,8 @@ pub enum ModelPreviewAction {
     SetEnvironmentRotation { degrees: f32 },
     SetEnvironmentIntensity { value: f32 },
     SetLightPreset { index: usize },
+    SetStudioFill { value: f32 },
+    ResetLighting,
     SetStagePreset { index: usize },
     SetCameraPreset { preset: ModelCameraPreset },
     ResetCamera,
@@ -334,11 +336,19 @@ impl ModelPreviewAction {
                     ));
                 }
             }
-            Self::SetLightPreset { index } => {
-                if index > 5 {
+            Self::SetStudioFill { value } => {
+                if !(0.0..=2.0).contains(&value) {
                     return Err(BridgeError::new(
                         "invalid_request",
-                        "light preset index must be in 0..=5",
+                        "studio fill must be in 0..=2",
+                    ));
+                }
+            }
+            Self::SetLightPreset { index } => {
+                if !matches!(index, 0..=5 | 7..=9) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "light preset index must be in 0..=5 or 7..=9",
                     ));
                 }
             }
@@ -388,7 +398,9 @@ pub fn action_schema() -> Value {
             object(json!({"action":{"const":"set_exposure"},"value":{"type":"number","minimum":-4.0,"maximum":4.0}}), &["action","value"]),
             object(json!({"action":{"const":"set_environment_rotation"},"degrees":{"type":"number","minimum":-180.0,"maximum":180.0}}), &["action","degrees"]),
             object(json!({"action":{"const":"set_environment_intensity"},"value":{"type":"number","minimum":0.0,"maximum":4.0}}), &["action","value"]),
-            object(json!({"action":{"const":"set_light_preset"},"index":{"type":"integer","minimum":0,"maximum":5}}), &["action","index"]),
+            object(json!({"action":{"const":"set_studio_fill"},"value":{"type":"number","minimum":0.0,"maximum":2.0}}), &["action","value"]),
+            object(json!({"action":{"const":"reset_lighting"}}), &["action"]),
+            object(json!({"action":{"const":"set_light_preset"},"index":{"type":"integer","enum":[0,1,2,3,4,5,7,8,9]}}), &["action","index"]),
             object(json!({"action":{"const":"set_stage_preset"},"index":{"type":"integer","minimum":0,"maximum":2}}), &["action","index"]),
             object(json!({"action":{"const":"set_camera_preset"},"preset":{"enum":["front","three_quarter","right"]}}), &["action","preset"]),
             object(json!({"action":{"const":"reset_camera"}}), &["action"])
@@ -459,6 +471,26 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn lighting_controls_keep_the_local_hdr_slot_reserved() {
+        for index in 0..=10 {
+            assert_eq!(
+                ModelPreviewAction::SetLightPreset { index }
+                    .validate()
+                    .is_ok(),
+                matches!(index, 0..=5 | 7..=9)
+            );
+        }
+        for value in [0., 1., 2., 2.1, -0.1, f32::NAN] {
+            assert_eq!(
+                ModelPreviewAction::SetStudioFill { value }
+                    .validate()
+                    .is_ok(),
+                (0.0..=2.0).contains(&value)
+            );
+        }
+    }
 
     #[test]
     fn model_preview_tool_requests_validate_bounds_and_reject_unknown_fields() {

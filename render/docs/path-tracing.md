@@ -12,7 +12,7 @@ render = { path = "../render", features = ["pathtrace"] }
 
 - **加速结构（`bvh.rs`）**：逐 Mesh SAH BLAS（32B 紧凑节点、16-bin SAH、2-tri 叶子、1-based 深度优先索引，无父指针）与场景级 SAH TLAS；支持每帧 <1 ms 的 `prepare_instance_refit` 动态实例变换重建。
 - **统一纹理图集（`atlas.rs`）**：Skyline 装箱将材质贴图打包为 `Rgba16Float` `texture_2d_array`（最大 4096×4096、1px 边缘扩边、精确 UV 变换与色彩空间线性化），支持 14 种 PBR 贴图用途。
-- **统一光源采样（`light_tree.rs` + `prepare.rs`）**：空间功率加权 Emissive LightTree（含包围盒、法线锥与总功率）、解析灯（Directional / Point / Spot / Area Rectangle）与 2D HDR 环境贴图重要性采样 CDF，三族统一按功率混合并与 BSDF 执行 Power Heuristic MIS。
+- **统一光源采样（`light_tree.rs` + `prepare.rs`）**：空间功率加权 Emissive LightTree（含包围盒、法线锥与总功率）、解析灯（Directional / Point / Spot / Area Rectangle）与 2D HDR 环境贴图重要性采样 CDF，三族统一按功率混合并与 BSDF 执行 Power Heuristic MIS。模型浏览器通过临时设置 `TraceSettings::hide_rect_lights_from_camera` 跳过相机射线与矩形灯的相交检测，保留直接照明和次级射线的灯光反射。配方预览和离线渲染默认保持灯板可见。
 - **GPU 实时多散射 LUT（`lut.rs` + `shaders/turquin_lut.wgsl`）**：初始化时在 GPU 计算着色器中实时烘焙 32×32×32 3D Turquin GGX 多散射能量补偿查找表（导体 + 介质透射），替代原有静态 Rust 能量表。
 - **统一 PBR Megakernel（`shaders/`）**：模块化 WGSL（`structs.wgsl`、`rng.wgsl`、`atlas.wgsl`、`bvh.wgsl`、`bsdf.wgsl`、`medium.wgsl`、`lights.wgsl`、`megakernel.wgsl`、`tally.wgsl`、`resolve.wgsl`、`turquin_lut.wgsl`），通过编译期 `override FEAT_*` 常量（Clearcoat / Sheen / Transmission / Volume / Subsurface / Anisotropy / Alpha）按场景实际特征零开销特化。
   - 单一材质支持同时叠加所有物理层：各向异性 GGX 金属/介质 + Turquin 多散射补偿、Clearcoat 清漆层（含独立法线/粗糙度/权重贴图）、Charlie 布料微纤维 Sheen 层、Thin/Solid 介质透射、Beer-Lambert 体积吸收与随机游走次表面散射（Nested Dielectric 介质栈与深度 4 层跟踪）、FilterGlossy 次级反弹粗糙度正则化消除焦散火萤、双采样模式（Sobol / Counter）与 Russian Roulette。

@@ -853,6 +853,8 @@ owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退�
   - `set_trace_sampling`（`pcg` / `sobol`）、`set_trace_samples`（`16 | 64 | 256 | 1024`）、`set_trace_bounces`（`1..=32`）
   - `set_trace_scale` / `set_trace_batch` / `set_trace_display` / `set_trace_diagnostic` / `set_trace_background`、`trace_pause_toggle` / `trace_cancel`
   - `set_control_tab`、`set_exposure` / `set_environment_rotation` / `set_environment_intensity` / `set_light_preset` / `set_stage_preset` / `set_camera_preset` / `reset_camera`
+  - `set_light_preset` 的索引 0、1、2 分别为柔光三点、蝴蝶光、冷暖轮廓，3、4、5 为阴天柔光、日出、天窗，7、8、9 为金属条光、高调白棚、伦勃朗。索引 6 保留给页签内本地导入的全景，不能从该命令选择。
+  - `set_studio_fill` 的 `value` 范围为 0 到 2，仅对影棚灯组有效。观察结果中的 `lighting.studio_fill` 返回该倍率。`reset_lighting` 保留所选预设，重置曝光、旋转、强度和辅光倍率。
 - 完整 JSON Schema 同源发布在 `capabilities.schemas.model_preview` 与 MCP `tools/list`。
 
 ## 模块分层与工具分发结构

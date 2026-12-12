@@ -152,6 +152,11 @@ fn rng_sample4(effect: u32) -> vec4<f32> {
         return rng_counter4(effect);
     }
     let base = rng_sobol4(effect);
+    // The per-pixel scramble already decorrelates camera rays. An additive
+    // screen shift would split the pixel's aligned Sobol subcells.
+    if effect == RNG_DIM_CAMERA {
+        return base;
+    }
     let rot = f32(rng_bounce_idx * 8u + effect) * 0.61803398875;
     return fract(base + fract(rng_blue_dither + vec4<f32>(rot)));
 }

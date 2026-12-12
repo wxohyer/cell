@@ -21,7 +21,7 @@ use render::{
         TraceAbi,
         input::{
             TraceCamera, TraceEnvironment, TraceInstance, TraceLight, TraceMaterial, TraceMesh,
-            TraceScene, TraceTexture, TraceTextureBinding,
+            TraceProjection, TraceScene, TraceTexture, TraceTextureBinding,
         },
         job::RenderJob,
         prepare::{PreparedScene, prepare},
@@ -204,6 +204,72 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
         job.is_complete(),
         "Job did not complete within iteration cap"
     );
+}
+
+#[test]
+fn sobol_camera_preserves_subpixel_edge_and_corner_coverage() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // One world unit per pixel. The lower left corner of the cube covers
+        // the upper right quarter of each axis in pixel (32, 31).
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "corner".into(),
+                geometry: make_cube_primitive(32.),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: translation_matrix(32.75, 32.75, -32.),
+            }],
+            materials: vec![TraceMaterial::default()],
+            default_camera: TraceCamera {
+                position: [0., 0., 2.],
+                target: [0.; 3],
+                projection: TraceProjection::Orthographic { half_height: 32. },
+                far: Some(100.),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let camera = prepared.default_camera();
+        let mut job = RenderJob::new_with_abi(
+            domain.clone(),
+            prepared,
+            camera,
+            64,
+            64,
+            4,
+            TraceAbi::Compact4,
+        )
+        .unwrap();
+        job.settings.sampling = RecipeSampling::Sobol4;
+        job.settings.background_mode = 4;
+        job.settings.max_bounces = 1;
+        job.tile_pixels = 1024;
+        for spp in [4, 16, 64] {
+            job.target_spp = spp;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            let check = |x: usize, y: usize, expected: f32| {
+                let i = y * 64 + x;
+                assert_eq!(image.samples[i], spp);
+                let actual = image.pixels[i][3];
+                assert!(
+                    (actual - expected).abs() < 1e-5,
+                    "({x}, {y}) at {spp} SPP: coverage {actual}, expected {expected}"
+                );
+            };
+            for i in 0..31 {
+                check(32, i, 0.25);
+                check(33 + i, 31, 0.25);
+            }
+            if spp >= 16 {
+                check(32, 31, 1. / 16.);
+            }
+        }
+    });
 }
 
 #[test]

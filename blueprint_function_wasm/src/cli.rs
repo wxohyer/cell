@@ -169,6 +169,22 @@ fn package_report(package: &ValidatedPackage) -> String {
     );
     for (path, module) in package.modules() {
         report.push_str(&format!("module {path} {}\n", module.digest()));
+        if let Some(api) = module
+            .object_module()
+            .and_then(ValidatedNodeV2Module::object_api)
+        {
+            let section = module.section();
+            report.push_str(&format!(
+                "object {} {} ABI {}\n",
+                api.key, section.profile, section.abi_version
+            ));
+            for entry in &section.entries {
+                report.push_str(&format!(
+                    "entry {} {}\n",
+                    entry.entry_key, entry.function_id
+                ));
+            }
+        }
     }
     report
 }

@@ -1,5 +1,6 @@
 //! One platform-independent allowlist for both Native and Web execution.
 use crate::section::{BUFFER_PROFILE, ModuleEntry, ModuleSection, SECTION_NAME};
+use crate::unified_v2::{NODE_V2_SECTION_NAME, ValidatedNodeV2Module};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 use wasmparser::{
@@ -81,15 +82,16 @@ pub struct ValidatedModule {
     bytes: Arc<[u8]>,
     digest: String,
     section: ModuleSection,
+    object: Option<Arc<ValidatedNodeV2Module>>,
 }
 impl ValidatedModule {
     pub fn validate(bytes: Arc<[u8]>) -> Result<Self, ModuleError> {
         if bytes.len() > MAX_MODULE_BYTES {
             return Err(budget("module exceeds 8 MiB"));
         }
-        // Bounded pre-scan to detect sync_number profile and decode the callable
-        // custom section once without re-decoding JSON in the non-sync path.
+        // Select the object or v1 validator once. Never retry another ABI on error.
         let mut predecoded_section: Option<ModuleSection> = None;
+        let mut node_v2 = false;
         let mut custom_bytes = 0usize;
         for payload in Parser::new(0).parse_all(&bytes) {
             let Ok(payload) = payload else {
@@ -105,7 +107,9 @@ impl ValidatedModule {
                 if custom_bytes > 2 * 1024 * 1024 {
                     return Err(budget("custom sections exceed 2 MiB"));
                 }
-                if custom.name() == SECTION_NAME {
+                if custom.name() == NODE_V2_SECTION_NAME {
+                    node_v2 = true;
+                } else if custom.name() == SECTION_NAME {
                     if predecoded_section.is_some() {
                         return Err(ModuleError::new(
                             ModuleErrorKind::Section,
@@ -115,6 +119,16 @@ impl ValidatedModule {
                     predecoded_section = Some(ModuleSection::decode(custom.data())?);
                 }
             }
+        }
+        if node_v2 {
+            let module = ValidatedNodeV2Module::validate(bytes)?;
+            let section = ModuleSection::from_object(&module)?;
+            return Ok(Self {
+                bytes: module.bytes().clone(),
+                digest: module.digest().into(),
+                section,
+                object: Some(Arc::new(module)),
+            });
         }
         let is_sync = predecoded_section
             .as_ref()
@@ -129,7 +143,11 @@ impl ValidatedModule {
             bytes,
             digest,
             section,
+            object: None,
         })
+    }
+    pub fn object_module(&self) -> Option<&ValidatedNodeV2Module> {
+        self.object.as_deref()
     }
     pub fn bytes(&self) -> &Arc<[u8]> {
         &self.bytes

@@ -2968,7 +2968,7 @@ mod tests {
                 template: blueprint_editor::NodeTemplate::Float,
                 node: add,
                 pin: graph.node(add).unwrap().pin_id(0).unwrap(),
-                initial: Some("1".into()),
+                binding: blueprint_editor::author_commands::ConnectedBinding::Literal("1".into()),
                 position: Vec2::ZERO,
             },
         });
@@ -3016,7 +3016,7 @@ mod tests {
         assert!(matches!(views.take_edit_actions().as_slice(),
             [BlueprintEditAction { kind: BlueprintEditKind::CreateConnected {
                 template: blueprint_editor::NodeTemplate::Float, node: target, pin,
-                initial: Some(value), ..
+                binding: blueprint_editor::author_commands::ConnectedBinding::Literal(value), ..
             }, .. }] if *target == add && Some(*pin) == node.pin_id(1) && value == "-2.5"));
         assert!(graph.connections.is_empty());
         assert_eq!(graph.nodes.len(), 2);

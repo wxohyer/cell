@@ -449,8 +449,8 @@ impl BlueprintViews {
                 {
                     return false;
                 }
-                if let BlueprintEditKind::CreateConnected { template, .. } = &edit.kind {
-                    let promotion = matches!(
+                if let BlueprintEditKind::CreateConnected { template, binding, .. } = &edit.kind {
+                    let promotion = !matches!(binding, blueprint_editor::author_commands::ConnectedBinding::Variable(_)) && matches!(
                         template,
                         blueprint_editor::NodeTemplate::GetVariable
                             | blueprint_editor::NodeTemplate::SetVariable

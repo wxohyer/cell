@@ -4,7 +4,7 @@ use blueprint_editor::{
     AuthorValue, BehaviorAttachment, BlueprintEditor, BlueprintProgramDocument,
     BlueprintProjectAdapter, GraphData, GraphDefinition, GraphTarget, LocalVariableDeclaration,
     NodeData, NodeProperty, NodeTemplate, PinDirection, PinType, VariableDeclaration,
-    author_commands::{BlueprintAuthorPlan, BlueprintEditKind},
+    author_commands::{BlueprintAuthorPlan, BlueprintEditKind, ConnectedBinding},
     author_signature, behavior, decode_program, encode_program, graph_semantic_ref,
     local_authoring, node_semantic_ref, pin_semantic_ref,
 };
@@ -1258,7 +1258,9 @@ fn connected_creation_and_promotion_are_atomic_and_survive_reopen() {
                 node: add.id,
                 pin: add.pins[index],
                 position: math::Vec2::new(-280., 100. * index as f32),
-                initial: value.map(str::to_string),
+                binding: value.map_or(ConnectedBinding::FirstCompatible, |s| {
+                    ConnectedBinding::Literal(s.to_owned())
+                }),
             };
         for invalid in [
             create(0, NodeTemplate::Float, Some("NaN")),
@@ -1332,6 +1334,45 @@ fn connected_creation_and_promotion_are_atomic_and_survive_reopen() {
         assert_eq!(
             result.nodes.last().unwrap().property,
             NodeProperty::Variable(Some(after.variables.last().unwrap().id))
+        );
+        let print = |key: &str| {
+            command(
+                &wired,
+                BlueprintEditKind::CreateConnected {
+                    template: NodeTemplate::PrintString,
+                    node: add.id,
+                    pin: add.pins[2],
+                    position: math::Vec2::new(300., 0.),
+                    binding: ConnectedBinding::Pin(key.into()),
+                },
+            )
+        };
+        for key in ["missing", "exec", "then"] {
+            assert!(
+                session
+                    .execute_document_command(wired.baseline, print(key))
+                    .await
+                    .is_err()
+            );
+        }
+        accept(&session, &wired, print("duration"), 5, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&wired.working.encode()).unwrap();
+        let data = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        let target = data.nodes.last().unwrap();
+        let edge = data.connections.last().unwrap();
+        assert_eq!(edge.to_node, target.id);
+        assert_eq!(
+            target
+                .pin(target.pin_index(edge.to_pin).unwrap())
+                .unwrap()
+                .id,
+            "duration"
         );
         session
             .save_document_project(wired.baseline, SystemIdGenerator.generate())

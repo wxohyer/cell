@@ -1,19 +1,42 @@
 //! 画布搜索弹层：标准输入框和按钮，只排版本绑定的 Create，不持有作者正文。
 use super::*;
 use crate::blueprint_availability::INPUT_EVENT_CREATE;
-use blueprint_editor::{BlueprintInput, BlueprintKey, NodeTemplate, PinType};
+use blueprint_editor::{
+    BlueprintInput, BlueprintKey, NodeTemplate, PinDefinition, PinType,
+    author_commands::ConnectedBinding,
+};
 use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Candidate {
     Template(NodeTemplate),
+    Pin(NodeTemplate, &'static str),
     InputEvent,
 }
 
 impl Candidate {
+    fn pin(self) -> Option<&'static PinDefinition> {
+        let Self::Pin(template, key) = self else {
+            return None;
+        };
+        template.pins().iter().find(|p| p.id == key)
+    }
+
     fn matches(self, query: &str) -> bool {
         match self {
             Self::Template(template) => crate::blueprint_palette::matches(template, query),
+            Self::Pin(template, _) => {
+                let Some(pin) = self.pin() else { return false };
+                let label = pin.label.to_lowercase();
+                query.split_whitespace().all(|word| {
+                    if matches!(word, "a" | "b") && matches!(label.as_str(), "a" | "b") {
+                        return label == word;
+                    }
+                    crate::blueprint_palette::matches(template, word)
+                        || label.contains(word)
+                        || pin.id.as_ref() == word
+                })
+            }
             Self::InputEvent => {
                 const ALIASES: &str = "输入事件 按键事件 按键 事件 输入 键盘 鼠标 按下 释放 松开 inputevent keyevent key event input keyboard mouse enter pressed released";
                 query.split_whitespace().all(|word| ALIASES.contains(word))
@@ -23,7 +46,7 @@ impl Candidate {
 
     fn caption(self, registry: &blueprint_editor::BlueprintNodeRegistry) -> String {
         match self {
-            Self::Template(template) => {
+            Self::Template(template) | Self::Pin(template, _) => {
                 let label = &registry.definition(template).label;
                 if label == template.title() {
                     label.clone()
@@ -38,6 +61,7 @@ impl Candidate {
     fn edit(self, position: Vec2) -> BlueprintEditKind {
         match self {
             Self::Template(template) => BlueprintEditKind::Create { template, position },
+            Self::Pin(..) => unreachable!("pin results require the original wire lease"),
             Self::InputEvent => BlueprintEditKind::CreateInputEvent {
                 input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                 position,
@@ -132,49 +156,47 @@ impl WireSource {
         })
     }
 
-    fn fits(self, candidate: Candidate, state: &State, promote: bool) -> bool {
-        let Candidate::Template(template) = candidate else {
-            return false;
-        };
-        match template {
-            NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
-                return promote && self.promotion() == Some(template);
-            }
-            NodeTemplate::GetLocal | NodeTemplate::SetLocal => return false,
-            _ => {}
-        }
-        self.matching_pin(template, state).is_some()
-    }
-
-    fn matching_pin(
-        self,
-        template: NodeTemplate,
-        state: &State,
-    ) -> Option<&'static blueprint_editor::PinDefinition> {
+    fn accepts(self, pin: &PinDefinition, state: &State) -> bool {
         let definition = state
             .qualified_inspector_metadata()
             .map(|m| m.definition.as_ref());
-        template.pins().iter().find(|pin| {
-            let (target, source) = match (self.direction, pin.direction) {
-                (PinDirection::Output, PinDirection::Input) => (pin.data_type, self.ty),
-                (PinDirection::Input, PinDirection::Output) => (self.ty, pin.data_type),
-                _ => return false,
-            };
-            wire_feedback::pin_types_compatible(definition, target, source)
-        })
+        let (target, source) = match (self.direction, pin.direction) {
+            (PinDirection::Output, PinDirection::Input) => (pin.data_type, self.ty),
+            (PinDirection::Input, PinDirection::Output) => (self.ty, pin.data_type),
+            _ => return false,
+        };
+        wire_feedback::pin_types_compatible(definition, target, source)
     }
 
-    fn offset(self, template: NodeTemplate, state: &State) -> Option<Vec2> {
-        if matches!(
-            template,
-            NodeTemplate::GetVariable
-                | NodeTemplate::SetVariable
-                | NodeTemplate::GetLocal
-                | NodeTemplate::SetLocal
-        ) {
-            return Some(BlueprintPaint::variable_data_offset(template));
+    fn results(self, template: NodeTemplate, state: &State, promote: bool) -> Vec<Candidate> {
+        if promote && self.promotion() == Some(template) {
+            return vec![Candidate::Template(template)];
         }
-        let target = self.matching_pin(template, state)?;
+        // The catalog describes all possible Format Text arguments. Only the
+        // pins present on a newly created node may be offered for connection.
+        let sample = (template == NodeTemplate::FormatText)
+            .then(|| BlueprintNode::new(self.endpoint.0, template, Vec2::ZERO));
+        template
+            .pins()
+            .iter()
+            .filter(|pin| self.accepts(pin, state))
+            .filter(|pin| {
+                sample.as_ref().is_none_or(|node| {
+                    (0..node.pin_count()).any(|i| node.pin(i).is_some_and(|p| p.id == pin.id))
+                })
+            })
+            .map(|pin| Candidate::Pin(template, pin.id.as_ref()))
+            .collect()
+    }
+
+    fn offset(self, candidate: Candidate, state: &State) -> Option<Vec2> {
+        let Candidate::Pin(template, _) = candidate else {
+            return self
+                .promotion()
+                .filter(|t| candidate == Candidate::Template(*t))
+                .map(BlueprintPaint::variable_data_offset);
+        };
+        let target = candidate.pin().filter(|p| self.accepts(p, state))?;
         // A transient geometry sample only. No ID is allocated or sent to Project.
         // Dynamic templates can shorten the pin list, so resolve by pin key.
         let sample = BlueprintNode::new(self.endpoint.0, template, Vec2::ZERO);
@@ -312,10 +334,12 @@ impl NodeSearch {
             .into_iter()
             .chain(self.admission.input_graph.then_some(Candidate::InputEvent))
             .chain(templates)
-            .filter(|candidate| {
-                self.wire.is_none_or(|wire| {
-                    wire.fits(*candidate, &self.state.borrow(), self.admission.promote)
-                })
+            .flat_map(|candidate| match (self.wire, candidate) {
+                (Some(wire), Candidate::Template(t)) => {
+                    wire.results(t, &self.state.borrow(), self.admission.promote)
+                }
+                (Some(_), _) => vec![],
+                (None, candidate) => vec![candidate],
             })
             .filter(|candidate| {
                 candidate.matches(&self.query)
@@ -354,7 +378,7 @@ impl NodeSearch {
             .iter()
             .map(|candidate| {
                 let allowed = match candidate {
-                    Candidate::Template(template) => {
+                    Candidate::Template(template) | Candidate::Pin(template, _) => {
                         self.admission.template
                             && !(function_graph
                                 && matches!(
@@ -371,11 +395,10 @@ impl NodeSearch {
                     (Some(_), Candidate::Template(NodeTemplate::SetVariable)) => {
                         "提升为实例变量 · Set（需连接执行线）".into()
                     }
-                    (Some(wire), Candidate::Template(template)) => {
+                    (Some(_), Candidate::Pin(..)) => {
                         let mut title = candidate.caption(registry);
-                        if let Some(pin) = wire.matching_pin(*template, &self.state.borrow())
+                        if let Some(pin) = candidate.pin()
                             && !pin.label.is_empty()
-                            && pin.data_type != PinType::Flow
                         {
                             title.push_str(" · ");
                             title.push_str(&pin.label);
@@ -390,7 +413,7 @@ impl NodeSearch {
                 let mut b = Button::new(caption);
                 b.set_icon_ref(match candidate {
                     Candidate::InputEvent => Some(cell_icons::builtin::editor::INPUT_KEYBOARD),
-                    Candidate::Template(template) => {
+                    Candidate::Template(template) | Candidate::Pin(template, _) => {
                         crate::blueprint_paint::flow_control_icon(*template)
                     }
                 });
@@ -495,12 +518,15 @@ impl NodeSearch {
             return;
         }
         let kind = if let Some(wire) = self.wire {
-            let Candidate::Template(template) = candidate else {
-                return;
+            let (template, binding) = match candidate {
+                Candidate::Pin(t, key) => (t, ConnectedBinding::Pin(key.to_owned())),
+                Candidate::Template(t) if self.admission.promote && wire.promotion() == Some(t) => {
+                    (t, ConnectedBinding::FirstCompatible)
+                }
+                _ => return,
             };
             let (node, pin) = wire.endpoint;
             if !self.admission.connected
-                || !wire.fits(candidate, &s, self.admission.promote)
                 || !s
                     .author
                     .document
@@ -513,7 +539,7 @@ impl NodeSearch {
                 self.close();
                 return;
             }
-            let Some(offset) = wire.offset(template, &s) else {
+            let Some(offset) = wire.offset(candidate, &s) else {
                 drop(s);
                 self.close();
                 return;
@@ -523,7 +549,7 @@ impl NodeSearch {
                 node,
                 pin,
                 position: self.point - offset,
-                initial: None,
+                binding,
             }
         } else {
             candidate.edit(self.point)
@@ -980,34 +1006,51 @@ mod tests {
                 .filter(|t| Candidate::Template(*t).matches(query))
                 .collect();
             assert_eq!(matches, vec![expected]);
-            assert_eq!(wire.offset(expected, &state), Some(Vec2::new(0., 16.)));
+            assert_eq!(
+                wire.offset(Candidate::Pin(expected, "a"), &state),
+                Some(Vec2::new(0., 16.))
+            );
             let reverse = WireSource {
                 direction: PinDirection::Input,
                 ..wire
             };
-            assert_eq!(reverse.offset(expected, &state), Some(Vec2::new(120., 30.)));
+            assert_eq!(
+                reverse.offset(Candidate::Pin(expected, "result"), &state),
+                Some(Vec2::new(120., 30.))
+            );
         }
         // Print String accepts number-to-text conversion before its optional duration.
         assert_eq!(
-            wire.offset(NodeTemplate::PrintString, &state),
+            wire.offset(Candidate::Pin(NodeTemplate::PrintString, "value"), &state),
             Some(Vec2::new(0., 72.))
         );
         assert_eq!(
-            wire.offset(NodeTemplate::Delay, &state),
+            wire.offset(Candidate::Pin(NodeTemplate::Delay, "duration"), &state),
             Some(Vec2::new(0., 72.))
         );
+        let duration = Candidate::Pin(NodeTemplate::PrintString, "duration");
+        assert_eq!(wire.offset(duration, &state), Some(Vec2::new(0., 168.)));
+        assert!(duration.matches("print duration"));
+        assert!(Candidate::Pin(NodeTemplate::Subtract, "b").matches("- b"));
+        assert!(!Candidate::Pin(NodeTemplate::Subtract, "a").matches("- b"));
         let string = WireSource {
             direction: PinDirection::Input,
             ty: PinType::String,
             ..wire
         };
-        assert!(string.offset(NodeTemplate::FormatText, &state).is_some());
+        assert!(
+            string
+                .offset(Candidate::Pin(NodeTemplate::FormatText, "out"), &state)
+                .is_some()
+        );
     }
 
     #[test]
     fn wire_release_filters_search_and_queues_one_connected_edit() {
         for (query_text, expected) in [
             ("浮点 +", NodeTemplate::Add),
+            ("- b", NodeTemplate::Subtract),
+            ("print duration", NodeTemplate::PrintString),
             ("提升", NodeTemplate::SetVariable),
         ] {
             let (views, mut scene) = fixture();
@@ -1047,23 +1090,43 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .node_search;
-            assert!(
-                !popup
-                    .candidates
-                    .contains(&Candidate::Template(NodeTemplate::Boolean))
-            );
-            assert!(
-                !popup
-                    .candidates
-                    .contains(&Candidate::Template(NodeTemplate::Branch))
-            );
-            assert!(popup.candidates.contains(&Candidate::Template(expected)));
+            assert!(!popup.candidates.iter().any(|c| matches!(
+                c,
+                Candidate::Pin(NodeTemplate::Boolean | NodeTemplate::Branch, _)
+            )));
+            assert!(popup.candidates.iter().any(
+                |c| matches!(c,Candidate::Template(t) | Candidate::Pin(t,_) if *t == expected)
+            ));
             query(&mut scene, query_text);
             key(&mut scene, eui::UiKey::Enter);
             assert!(!views.node_search_open());
-            assert!(matches!(views.take_edit_actions().as_slice(),
-                [BlueprintEditAction { kind: BlueprintEditKind::CreateConnected { node, pin, template, .. }, .. }]
-                if *node == source.id && Some(*pin) == source.pin_id(0) && *template == expected));
+            let actions = views.take_edit_actions();
+            let [
+                BlueprintEditAction {
+                    kind:
+                        BlueprintEditKind::CreateConnected {
+                            node,
+                            pin,
+                            template,
+                            binding,
+                            ..
+                        },
+                    ..
+                },
+            ] = actions.as_slice()
+            else {
+                panic!("missing connected edit: {actions:?}")
+            };
+            assert_eq!(
+                (*node, Some(*pin), *template),
+                (source.id, source.pin_id(0), expected)
+            );
+            if query_text == "- b" {
+                assert_eq!(binding, &ConnectedBinding::Pin("b".into()));
+            }
+            if query_text == "print duration" {
+                assert_eq!(binding, &ConnectedBinding::Pin("duration".into()));
+            }
         }
     }
 

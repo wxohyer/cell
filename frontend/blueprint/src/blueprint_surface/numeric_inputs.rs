@@ -200,7 +200,7 @@ impl View {
             node: node.id,
             pin,
             position,
-            initial: Some(value.to_owned()),
+            binding: blueprint_editor::author_commands::ConnectedBinding::Literal(value.to_owned()),
         })
     }
 }

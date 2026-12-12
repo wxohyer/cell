@@ -55,7 +55,16 @@
 | [`blueprint_messages`](src/blueprint_messages.rs) | `BlueprintMessages` | 将 Host 已授权的运行输出投影为消息 |
 | [`geometry_receipt`](src/geometry_receipt.rs)、[`content_receipt`](src/content_receipt.rs) | `BlueprintGeometryReceipt`、`BlueprintContentReceipt` | 校验来源连续性后更新局部展示；失败回退重新投影，不重发已接受命令 |
 
-绘制与缓存位于 `blueprint_paint`、`blueprint_pan_cache`、`blueprint_pan_gpu`；
+画布的 [Widget 入口](src/blueprint_surface/widget_impl.rs) 负责布局、失效和子控件访问。
+[输入路由](src/blueprint_surface/widget_impl/input.rs) 先处理焦点和快捷键，再把指针意图交给
+[指针路由](src/blueprint_surface/widget_impl/pointer.rs)。[按下](src/blueprint_surface/widget_impl/press.rs)
+冻结操作目标和几何，[松手](src/blueprint_surface/widget_impl/release.rs) 复核当前操作并提交意图。
+调用焦点、捕获等外部接口前释放共享状态的可变借用。
+
+[画布绘制](src/blueprint_surface/widget_impl/paint.rs) 决定基础层与反馈层的顺序。
+[绘制入口](src/blueprint_paint.rs) 保留共享 API，整节点和单独引脚的重绘使用相同的
+[可见性与卡片布局](src/blueprint_paint/node.rs) 和 [引脚几何](src/blueprint_paint/pin.rs)。
+平移缓存由 `blueprint_pan_cache` 和 `blueprint_pan_gpu` 管理。
 层级投影位于 [`hierarchy`](src/hierarchy.rs)，图组织界面位于 [`organization_view`](src/organization_view.rs)。
 这些是派生展示，不构成另一份可写作者图。节点族属性 schema 来自 `editor/blueprint`。
 

@@ -215,8 +215,9 @@ fn trim_polyline_by_fraction(points: &[Vec2], progress: f32, from_start: bool) -
 /// 值点击在释放时判定，使快速第二次按下仍可转为拖动。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct NodeValueClick {
+    pub(super) input: Option<usize>,
     pub(super) anchor: Rect,
-    pub(super) double_click: bool,
+    pub(super) activate: bool,
 }
 
 #[derive(Clone, Debug)]

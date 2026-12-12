@@ -1194,9 +1194,11 @@ impl Widget for View {
                                         })
                                     } else {
                                         if let Some(click) = value_click {
-                                            if click.double_click {
+                                            if click.activate {
                                                 if let Some(target) = document.node(node) {
-                                                    if target.template
+                                                    if let Some(index) = click.input {
+                                                        self.begin_numeric_input(target, index, context, click.anchor, ctx);
+                                                    } else if target.template
                                                         == blueprint_editor::NodeTemplate::Timeline
                                                     {
                                                         let mut s = self.state.borrow_mut();
@@ -1551,7 +1553,7 @@ impl Widget for View {
         let previous_value_click = self.inline_editor.last_value_click.take();
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
-            if let Some((node, value_rect)) = document
+            if let Some((node, value_rect, input)) = document
                 .nodes
                 .iter()
                 .rev()
@@ -1560,7 +1562,16 @@ impl Widget for View {
                     if node.template == blueprint_editor::NodeTemplate::Timeline
                         && self.hit_pin(&document, pointer.position, origin, scale).is_none()
                     {
-                        return Some((node.id, self.node_rect(node, origin, scale)));
+                        return Some((node.id, self.node_rect(node, origin, scale), None));
+                    }
+                    if (node.template == blueprint_editor::NodeTemplate::PrintString || BlueprintPaint::compact_size(node).is_some())
+                        && let Some(hit) = (0..node.pin_count()).find_map(|index| {
+                            self.input_chip(&document, node, index, origin, scale)
+                                .filter(|rect| contains(*rect, pointer.position))
+                                .map(|rect| (node.id, rect, Some(index)))
+                        })
+                    {
+                        return Some(hit);
                     }
                     let painted = {
                         let state = self.state.borrow();
@@ -1569,13 +1580,14 @@ impl Widget for View {
                     let drawn = painted.as_ref().unwrap_or(node);
                     BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
                         .filter(|rect| contains(*rect, pointer.position))
-                        .map(|rect| (node.id, rect))
+                        .map(|rect| (node.id, rect, None))
                 })
             {
                 value_target = Some(node);
                 value_click = Some(NodeValueClick {
+                    input,
                     anchor: value_rect,
-                    double_click: self.state.borrow().selection.selected == Some(node)
+                    activate: input.is_some() || self.state.borrow().selection.selected == Some(node)
                         && previous_value_click.is_some_and(|(last, at, point)| {
                             last == node
                                 && Instant::now().duration_since(at).as_millis() <= 450

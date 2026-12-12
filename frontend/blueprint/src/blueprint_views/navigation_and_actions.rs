@@ -449,6 +449,19 @@ impl BlueprintViews {
                 {
                     return false;
                 }
+                if let BlueprintEditKind::CreateConnected { template, .. } = &edit.kind {
+                    let promotion = matches!(
+                        template,
+                        blueprint_editor::NodeTemplate::GetVariable
+                            | blueprint_editor::NodeTemplate::SetVariable
+                    );
+                    if !state.variable_access_allowed(edit.context)
+                        || !state.can_create_connected()
+                        || (promotion && state.deny_operation("behavior.variable_create"))
+                    {
+                        return false;
+                    }
+                }
                 let op = operation_for_edit(&edit.kind);
                 if state.deny_operation(op) {
                     // 尚未交给 Host 的本地候选才退役；已提交回执不在此队列中。

@@ -387,6 +387,7 @@ impl View {
                 )),
             );
         }
+        self.draw_input_chips(renderer, document, state, origin, scale);
         if let Some(node) = self.hover.hovered_value.and_then(|node| document.node(node)) {
             let painted = self.previewed_node(node, state);
             let drawn = painted.as_ref().unwrap_or(node);

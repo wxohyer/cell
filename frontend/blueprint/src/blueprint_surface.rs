@@ -636,6 +636,7 @@ struct ViewInlineEditorState {
     event_once_theme: eui::Theme,
     field: Option<FieldLease>,
     field_inline: Option<Rect>,
+    literal_pin: Option<BlueprintPinId>,
     field_selection: Vec<NodeId>,
     field_error: Option<String>,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
@@ -771,6 +772,7 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
 
 mod surface_impl;
 pub(crate) mod variable_access;
+mod numeric_inputs;
 mod view_canvas_paint;
 mod view_hover_and_hit;
 mod view_lifecycle_and_fields;

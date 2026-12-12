@@ -71,7 +71,7 @@ HDR 全景环境第一排为实拍的林间晨光、水城暮色、纱帘日光�
 
 实拍素材来自 Poly Haven 的 [Forest Slope](https://polyhaven.com/a/forest_slope)、[Venice Sunset](https://polyhaven.com/a/venice_sunset) 和 [Lebombo](https://polyhaven.com/a/lebombo)，采用 [CC0 许可](https://polyhaven.com/license)。[内置资源](../../app/cell_editor/src/ui/model_controls/hdr)使用 1024 × 512 的 Radiance RGBE 版本。林间晨光和纱帘日光移除了全零的 PRIMARIES 占位属性，按项目缺省的线性 Rec.709 解读，像素数据不变。三张预览图从全景取景渲染，应用运行时不联网。
 
-展台页可切换圆形展台、平面地面或弧形摄影棚并实时调色。模型预览将所选表面按完整模型尺寸摆在主体下方。光栅与光追复用同一份展台几何、变换和线性表面色。
+展台页用同一组金属球和瓷球展示圆形展台、平面地面和弧形摄影棚。点击样片或说明即可切换形状。12 枚色样和取色器同步显示当前表面色，复位只恢复默认的岩灰绿，保留展台形状。模型预览按完整模型尺寸摆放展台。光栅与光追复用同一份展台几何、变换和线性表面色。
 
 ### 模型预览光追
 

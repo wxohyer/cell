@@ -18,6 +18,7 @@ use pages::{Bindings, Page};
 use std::collections::BTreeMap;
 
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
+
 fn camera_preset_selected(preset: usize, camera: [f32; 5]) -> bool {
     CAMERA_PRESETS.get(preset).is_some_and(|&(_, yaw, pitch)| {
         (f64::from(camera[1]) - yaw).abs() < 0.5 && (f64::from(camera[2]) - pitch).abs() < 0.5
@@ -77,6 +78,7 @@ enum Binding {
     Speed,
     Loop,
     Color,
+    StageSwatch(Color32),
     MaterialSphere,
     MaterialMap(usize),
 }
@@ -98,6 +100,7 @@ impl Binding {
                 .copied()
                 .map_or(ModelControlAction::Handled, ModelControlAction::Speed),
             (Self::Loop, ValueChanged, UiActionValue::Bool(b)) => ModelControlAction::Loop(*b),
+            (Self::StageSwatch(color), Activated, _) => ModelControlAction::StageColor(color),
             (
                 Self::Color,
                 ValueChanged | EditConfirmed | EditCancelled,
@@ -182,7 +185,15 @@ impl Art {
                 if let Some(source) = insert(sheet.view(i * w, h, w, h).to_image()) {
                     art.lights.insert(3 + i as usize, source);
                 }
-                art.stages[i as usize] = insert(sheet.view(i * w, 2 * h, w, h).to_image());
+            }
+        }
+        for (slot, png) in art.stages.iter_mut().zip([
+            include_bytes!("model_controls/stage/podium.png").as_slice(),
+            include_bytes!("model_controls/stage/plane.png").as_slice(),
+            include_bytes!("model_controls/stage/sweep.png").as_slice(),
+        ]) {
+            if let Ok(image) = image::load_from_memory(png) {
+                *slot = insert(image.into_rgba8());
             }
         }
         art
@@ -394,9 +405,6 @@ impl ModelControlsPanel {
             });
         } else {
             for &(id, binding) in &self.bindings {
-                if state.tab == ControlTab::Animation {
-                    self.sync_animation_widget(scene, id, binding, &details);
-                }
                 if let Binding::Button(ModelControlAction::CameraPreset(index)) = binding {
                     let selected = camera_preset_selected(index, details.camera);
                     if selected != camera_preset_selected(index, self.details.camera) {
@@ -406,6 +414,12 @@ impl ModelControlsPanel {
                             }
                         });
                     }
+                }
+                if state.tab == ControlTab::Stage && state.stage_color != self.state.stage_color {
+                    self.sync_stage_widget(scene, id, binding, state.stage_color);
+                }
+                if state.tab == ControlTab::Animation {
+                    self.sync_animation_widget(scene, id, binding, &details);
                 }
                 if let Binding::Button(
                     action @ (ModelControlAction::TracePause | ModelControlAction::TraceCancel),

@@ -8,6 +8,7 @@ use eui::ExternalImageId;
 use math::Color32;
 
 pub(crate) const MATERIAL_MAP_COUNT: usize = 14;
+pub(super) const DEFAULT_STAGE_COLOR: Color32 = Color32::from_rgb(80, 88, 84);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlTab {
@@ -165,7 +166,7 @@ impl Default for ModelControlState {
             sky: SkySettings::default(),
             hdr_name: None,
             stage: 0,
-            stage_color: Color32::from_rgb(80, 88, 84),
+            stage_color: DEFAULT_STAGE_COLOR,
             material_slot: 0,
             // Samples=64, Scale=65%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
             // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0

@@ -10,6 +10,11 @@ use eui::{
     widgets::{Typography, TypographyEllipsis},
 };
 
+mod stage;
+
+const GOLD: Color32 = Color32::from_rgb(237, 184, 110);
+const WARM_TEXT: Color32 = Color32::from_rgb(255, 221, 167);
+
 // Stable preview IDs are shared with model.preview.control. Slot 6 is local HDR.
 const LIGHTS: [(&str, &str); 14] = [
     ("柔光三点", "宽幅主光与冷色补光，显出结构层次"),
@@ -126,6 +131,38 @@ pub(super) fn set_button_selected(b: &mut Button, selected: bool) {
     }
 }
 
+fn set_card_selected(hit: &mut Button, selected: bool) {
+    let style = hit.style_mut();
+    let border = if selected {
+        GOLD
+    } else {
+        Color32::from_rgb(55, 65, 78)
+    };
+    style.normal.background = Color32::transparent();
+    style.normal.border_color = Some(border);
+    style.border_width = if selected { 2. } else { 1. };
+    style.focus.background = Color32::transparent();
+    style.focus.border_color = Some(border);
+    style.hover.border_color = Some(GOLD);
+    style.hover.background = Color32::from_rgba_unmultiplied(255, 222, 170, 22);
+    style.pressed.background = Color32::from_rgba_unmultiplied(255, 222, 170, 44);
+    style.shadow = None;
+}
+
+fn set_card_caption(caption: &mut Label, selected: bool) {
+    let style = caption.style_mut();
+    style.background = Some(if selected {
+        Color32::from_rgb(68, 52, 34)
+    } else {
+        Color32::from_rgb(29, 36, 46)
+    });
+    style.text_color = if selected {
+        WARM_TEXT
+    } else {
+        Color32::from_rgb(214, 222, 232)
+    };
+}
+
 pub(super) fn clip_playing(details: &ModelControlDetails, index: usize) -> bool {
     details.active_clip == Some(index) && details.playing
 }
@@ -236,7 +273,10 @@ impl<'a> Page<'a> {
         let mut body = VBox::new();
         body.set_padding(Vec2::ZERO);
         body.set_spacing(0.);
-        if state.tab != ControlTab::Light {
+        if matches!(
+            state.tab,
+            ControlTab::Ray | ControlTab::Material | ControlTab::Animation | ControlTab::Camera
+        ) {
             let mut title = label(state.tab.labels().1, 12., false);
             title.style_mut().padding.x = 12.;
             title.style_mut().text_color = eui::Theme::default().palette.muted;
@@ -345,90 +385,49 @@ impl<'a> Page<'a> {
         block(&mut self.body, row, 28.);
     }
 
-    fn preset_row<const N: usize>(&mut self, labels: [&str; N], start: usize, stage: bool) {
+    fn preset_card(
+        &mut self,
+        content: impl Widget + 'static,
+        name: &str,
+        selected: bool,
+        action: ModelControlAction,
+    ) -> OverlayPanel {
+        let mut overlay = OverlayPanel::new();
+        let fill = OverlaySlot {
+            horizontal: Align::Stretch,
+            vertical: Align::Stretch,
+            ..Default::default()
+        };
+        overlay.push(content, fill).expect("card background");
+        let mut hit = self.command("", None, false, action);
+        hit.set_semantics_label(Some(name.to_owned()));
+        set_card_selected(&mut hit, selected);
+        overlay.push(hit, fill).expect("card button");
+        overlay
+    }
+
+    fn light_row<const N: usize>(&mut self, labels: [&str; N], start: usize) {
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(5.);
         for (i, name) in labels.into_iter().enumerate() {
             let index = start + i;
-            let (source, selected, action) = if stage {
-                (
-                    self.art.stages[i],
-                    self.state.stage == i,
-                    ModelControlAction::Stage(i),
-                )
-            } else {
-                (
-                    self.art.lights.get(&index).copied(),
-                    self.state.light == index,
-                    ModelControlAction::Light(index),
-                )
-            };
+            let selected = self.state.light == index;
             let mut card = VBox::new();
             card.set_padding(Vec2::ZERO);
             card.set_spacing(0.);
-            let mut image = Image::new(source);
-            image.style_mut().draw = ImageDrawType::Simple(if stage {
-                ImageFit::Contain
-            } else {
-                ImageFit::Cover
-            });
+            let mut image = Image::new(self.art.lights.get(&index).copied());
+            image.style_mut().draw = ImageDrawType::Simple(ImageFit::Cover);
             image.style_mut().background = Some(Color32::from_rgb(48, 57, 53));
             image.style_mut().desired_size = Some(Vec2::new(512., 51.));
             block(&mut card, image, 51.);
-            let mut caption = label(name, 11., false);
-            caption.style_mut().padding = Vec2::new(4., 2.);
-            if !stage {
-                let style = caption.style_mut();
-                style.text_align = eui::widgets::HorizontalAlignment::Center;
-                style.font_weight = FontWeight::SEMIBOLD;
-                style.background = Some(if selected {
-                    Color32::from_rgb(68, 52, 34)
-                } else {
-                    Color32::from_rgb(29, 36, 46)
-                });
-                style.text_color = if selected {
-                    Color32::from_rgb(255, 221, 167)
-                } else {
-                    Color32::from_rgb(214, 222, 232)
-                };
-            }
+            let mut caption = label(name, 11., true);
+            let style = caption.style_mut();
+            style.padding = Vec2::new(4., 2.);
+            style.text_align = eui::widgets::HorizontalAlignment::Center;
+            set_card_caption(&mut caption, selected);
             block(&mut card, caption, 21.);
-            let mut overlay = OverlayPanel::new();
-            let fill = OverlaySlot {
-                horizontal: Align::Stretch,
-                vertical: Align::Stretch,
-                ..Default::default()
-            };
-            overlay.push(card, fill).expect("card background");
-            let mut hit = self.command("", None, false, action);
-            hit.set_semantics_label(Some(name.to_owned()));
-            let style = hit.style_mut();
-            style.normal.background = Color32::transparent();
-            style.normal.border_color = Some(if selected {
-                Color32::from_rgb(134, 200, 172)
-            } else {
-                Color32::from_rgb(68, 77, 72)
-            });
-            style.border_width = if selected { 2. } else { 1. };
-            style.hover.background = Color32::from_rgba_unmultiplied(128, 180, 150, 25);
-            style.pressed.background = Color32::from_rgba_unmultiplied(128, 180, 150, 48);
-            style.focus.background = Color32::transparent();
-            style.shadow = None;
-            if !stage {
-                let gold = Color32::from_rgb(237, 184, 110);
-                let border = if selected {
-                    gold
-                } else {
-                    Color32::from_rgb(55, 65, 78)
-                };
-                style.normal.border_color = Some(border);
-                style.focus.border_color = Some(border);
-                style.hover.border_color = Some(gold);
-                style.hover.background = Color32::from_rgba_unmultiplied(255, 222, 170, 22);
-                style.pressed.background = Color32::from_rgba_unmultiplied(255, 222, 170, 44);
-            }
-            overlay.push(hit, fill).expect("card button");
+            let overlay = self.preset_card(card, name, selected, ModelControlAction::Light(index));
             flexible(&mut row, overlay, 72.);
         }
         block(&mut self.body, row, 72.);
@@ -456,13 +455,13 @@ impl<'a> Page<'a> {
         block(&mut self.body, note, 23.);
         let names = |start: usize| -> [&str; 3] { std::array::from_fn(|i| LIGHTS[start + i].0) };
         self.group("影棚布光", true, |page| {
-            page.preset_row(names(0), 0, false);
-            page.preset_row(names(7), 7, false);
+            page.light_row(names(0), 0);
+            page.light_row(names(7), 7);
         });
         self.group("HDR 全景环境", true, |page| {
-            page.preset_row(names(10), 10, false);
-            page.preset_row(names(3), 3, false);
-            page.preset_row([LIGHTS[SKY_PRESET].0], SKY_PRESET, false);
+            page.light_row(names(10), 10);
+            page.light_row(names(3), 3);
+            page.light_row([LIGHTS[SKY_PRESET].0], SKY_PRESET);
             let import = page.command(
                 "导入 HDR / EXR",
                 Some("cell/actions/add"),
@@ -529,22 +528,6 @@ impl<'a> Page<'a> {
                 "0",
                 true,
             );
-        });
-    }
-
-    fn stage(&mut self) {
-        self.group("表面形状", true, |page| {
-            page.preset_row(["圆形展台", "平面地面", "弧形摄影棚"], 0, true);
-        });
-        self.group("表面外观", true, |page| {
-            let mut row = field_label("表面颜色");
-            let mut color = ColorPicker::new();
-            color.set_color(page.state.stage_color);
-            color.set_show_alpha(false);
-            color.set_show_text(true);
-            page.bindings.push((color.id(), Binding::Color));
-            flexible(&mut row, color, 28.);
-            block(&mut page.body, row, 28.);
         });
     }
 

@@ -226,3 +226,27 @@ CPU 全段中位数从 123.35 变为 123.58 毫秒。保留每次独立创建和
 cargo test --locked --release -p render --features pathtrace-denoise-oidn --lib metal_cancellation_and_reuse -- --ignored --nocapture
 cargo test --locked --release -p render --features pathtrace-denoise-oidn --lib compare_metal_viewport -- --ignored --nocapture
 ```
+
+## 第 32 阶段 Metal 接入模型视口
+
+模型视口在首张实时结果显示后准备固定尺寸过滤器，复用编辑器的 Metal 命令队列。
+[编辑器调度与回退](../../frontend/asset_preview/docs/trace-recipe-preview.md#模型完成帧降噪)和上阶段的独立实验共用[同一过滤实现](../src/pathtrace/denoise_oidn/native/metal.rs)。
+
+在 Apple M4 上重放上一阶段的 18 份输入，每份四轮，共 72 对。每对线性 RGB
+平均绝对误差的最大值为 0.00015305，单通道绝对差的最大值为 0.01472712。
+所有覆盖率与采样检查通过。本轮使用调试构建，机器同时编译其他项目，耗时不用于性能比较。
+
+[视口回归](../../frontend/asset_preview/src/trace_recipe_gpu_tests.rs)在真实 Metal 设备上验证了预热复用、GPU 繁忙时的 CPU 回退、
+移动相机后丢弃迟到结果、关闭选项后恢复实时画面，以及在上传预算耗尽时等待下一帧。
+另用不含 Metal 插件的 OIDN 运行库复测，最终由 CPU 完成降噪。
+
+桌面实测使用 Perseverance 只读项目，100% 比例，1648 × 1062 像素。完整运行库在 16 和 64 SPP
+均显示 Metal，移除 Metal 插件后在 16 SPP 显示 CPU。关闭再打开完成帧降噪时仍为 16 SPP。
+
+切换目标样本数或快速切换渲染比例时，模型输入准备阶段曾短暂报告 CPU 预算超限，
+申请 555710418 字节，限额 536870912 字节，随后自动恢复采样。关闭完成帧降噪也能复现。
+本阶段未变更模型输入预算或其重试策略。
+
+```bash
+cargo test --locked -p asset_preview --features pathtrace-denoise-oidn --lib model_final_oidn -- --ignored --nocapture --test-threads=1
+```

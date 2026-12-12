@@ -1,5 +1,7 @@
-//! Optional native OIDN 2 CPU snapshots. The host supplies the library and worker thread.
+//! Native OIDN 2 snapshots. The host supplies the library, worker and GPU admission.
 use super::tracer::TraceImage;
+#[cfg(target_os = "macos")]
+pub use native::metal::MetalViewport;
 use std::{
     path::Path,
     sync::{Arc, atomic::AtomicBool},
@@ -869,6 +871,8 @@ mod native {
         !unsafe { &*user.cast::<AtomicBool>() }.load(Ordering::Acquire)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) mod metal;
     #[cfg(all(test, target_os = "macos"))]
     mod metal_probe;
 

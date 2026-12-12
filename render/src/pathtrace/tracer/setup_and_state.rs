@@ -3,6 +3,35 @@
 use super::*;
 
 impl PathTracer {
+    /// Charge the SDK's image buffer and requested scratch space to this view.
+    /// Keep the lease until the synchronous filter and its buffers are destroyed.
+    #[cfg(all(feature = "pathtrace-denoise-oidn", target_os = "macos"))]
+    pub fn reserve_metal_denoise(&self, size: [u32; 2]) -> Result<ResourceLease, String> {
+        use crate::pathtrace::denoise_oidn::MetalViewport;
+        let bytes = MetalViewport::buffer_bytes(size)?
+            .checked_add(u64::from(MetalViewport::MAX_MEMORY_MB) * 1024 * 1024)
+            .ok_or("Metal OIDN allocation overflow")?;
+        // Resizing allocates the replacement accumulation and sample count
+        // before dropping the old targets. Leave room for a same-size swap
+        // while an asynchronous filter is still winding down.
+        let headroom =
+            u64::from(size[0]) * u64::from(size[1]) * (u64::from(self.targets.layers) + 1) * 4;
+        let budget = self.domain.budget();
+        let device = budget.usage_summary();
+        let required = bytes + headroom;
+        if self
+            .consumer
+            .stats()
+            .working_set_bytes
+            .saturating_add(required)
+            > self.consumer.limits().max_working_set_bytes
+            || device.physical_bytes.saturating_add(required) > budget.limits().max_physical_bytes
+        {
+            return Err("Metal OIDN would displace viewport targets".into());
+        }
+        lease(&self.domain, &self.consumer, ResourceClass::Other, bytes)
+    }
+
     pub fn prepare_pipeline(
         domain: Arc<DeviceResources>,
         scene: &PreparedScene,
@@ -486,11 +515,17 @@ impl PathTracer {
         Ok(())
     }
 
-    pub(in super::super) fn attach_static_recipe_profile(&mut self, profile: Arc<StaticRecipeProfile>) {
+    pub(in super::super) fn attach_static_recipe_profile(
+        &mut self,
+        profile: Arc<StaticRecipeProfile>,
+    ) {
         self.static_profile = Some(profile);
     }
 
-    pub(in super::super) fn matches_static_recipe_profile(&self, profile: &StaticRecipeProfile) -> bool {
+    pub(in super::super) fn matches_static_recipe_profile(
+        &self,
+        profile: &StaticRecipeProfile,
+    ) -> bool {
         Arc::ptr_eq(&self.domain, &profile.domain)
             && Arc::ptr_eq(&self.identity, &profile.tracer_identity)
             && (self.targets.width, self.targets.height) == profile.config.size
@@ -712,7 +747,10 @@ impl PathTracer {
         Ok(())
     }
 
-    pub(super) fn flush_material_patches(&mut self, budget: &mut FrameResourceBudget) -> Result<bool, String> {
+    pub(super) fn flush_material_patches(
+        &mut self,
+        budget: &mut FrameResourceBudget,
+    ) -> Result<bool, String> {
         if self.pending_material_patches.is_empty() {
             return Ok(false);
         }

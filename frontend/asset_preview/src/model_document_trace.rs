@@ -652,9 +652,9 @@ impl ModelDocument {
         let previous = {
             let previous = self.trace.view.producer.final_status();
             self.trace.view.producer.set_final_denoise(
-                !moving
-                    && self.controls.trace_choice(TraceField::FinalDenoise) == 1
+                self.controls.trace_choice(TraceField::FinalDenoise) == 1
                     && self.controls.trace_denoise_mode() != GpuDenoiseMode::Off,
+                moving,
             );
             previous
         };

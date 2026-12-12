@@ -8,7 +8,7 @@ render = { path = "../render", features = ["pathtrace"] }
 
 ## 架构与模块布局
 
-入口为 `render::pathtrace::{input, material_input, prepare, bvh, atlas, light_tree, lut, pipelines, tracer, job, model_bridge, model_stage, recipe_input, recipe_lighting, environment_texture}`，Native 可选 `pathtrace-denoise-oidn` 提供 CPU OIDN 降噪适配（`denoise_oidn`）。
+入口为 `render::pathtrace::{input, material_input, prepare, bvh, atlas, light_tree, lut, pipelines, tracer, job, model_bridge, model_stage, recipe_input, recipe_lighting, environment_texture}`，Native 可选 `pathtrace-denoise-oidn` 提供 CPU 及 macOS Metal OIDN 降噪适配（`denoise_oidn`）。
 
 - **加速结构（`bvh.rs`）**：逐 Mesh SAH BLAS（32B 紧凑节点、16-bin SAH、2-tri 叶子、1-based 深度优先索引，无父指针）与场景级 SAH TLAS；支持每帧 <1 ms 的 `prepare_instance_refit` 动态实例变换重建。
 - **统一纹理图集（`atlas.rs`）** 使用 Skyline 将材质贴图装入 `Rgba8Unorm` 二维纹理数组，单层最大 4096 × 4096，最多 256 层。每张贴图选用尺寸限制内分辨率最高的 mip。只有能完整容纳贴图的位置才参与排序。当前层放不下时继续尝试其他层，必要时新增一层，达到层数上限仍放不下则返回错误。着色器按贴图矩形处理 UV 变换、边界采样和颜色空间转换。
@@ -28,7 +28,7 @@ render = { path = "../render", features = ["pathtrace"] }
 - **稀疏反光** 标准档从第 5 个样本开始，在首轮 À-trous 滤波中比较亮度峰值与均值及总量。仅对覆盖完整、法线一致、反照率接近的 Blend 叠层，按两个像素中较亮一侧的峰值占比放宽亮度差限制，让邻域分摊偶发的高亮贡献。持续高光的峰值接近均值，仍受原有边缘保护。后续大步长滤波保持不变。
 - **模型预览输出曲线（`shaders/resolve.wgsl`）** 默认采用 `TraceDisplayProfile::Filmic`。在曝光之后、细节锐化之前，着色器对线性 RGB 做输入矩阵变换、按 0.6 校准曝光、应用 Stephen Hill 的 ACES 拟合曲线，再经输出矩阵转回显示色域。锐化时中心与邻域使用相同曲线。诊断视图跳过色调映射。此选项仅用于 GPU 预览，不扩展序列化的 `RecipeDisplayProfile`。
 - **原生完成帧降噪** 桌面模型视口可将独占快照传给 `OidnBackend::denoise_viewport`。工作线程原地处理 RGB，保持覆盖率、样本数与接影层，过滤完成后释放反照率和法线。视口预处理每 131072 像素允许一个工作分块，受可用 CPU 限制，含当前线程最多四块。颜色、反照率和法线按相同区间拆分，所有分块成功后才绑定原生过滤器。接影层校验、分块预处理和输出写回每 16384 像素检查取消。详见[完成帧分段计时](pathtrace-material-hdr-comparison.md#第-30-阶段完成帧降噪)。需要保留原始图像的导出流程继续通过 `OidnWorker` 借用输入。
-- **Metal 完成帧实验** 仅限 macOS 独立测试，显式绑定 OIDN 的 Metal 缓冲。设备支持、预热前后耗时、取消及画质对照见[第 31 阶段](pathtrace-material-hdr-comparison.md#第-31-阶段-metal-完成帧实验)。编辑器继续使用 CPU 完成帧。
+- **Metal 完成帧** macOS 模型视口在独立工作线程上通过 `OidnBackend::metal_viewport` 绑定 Host 的 Metal 队列。过滤器与固定尺寸的缓冲按视口复用。Host 通过 `PathTracer::reserve_metal_denoise` 为每像素 40 字节的颜色、反照率和法线平面及 128 MiB 的过滤器工作空间申请额度，并检查同尺寸累积目标替换余量。工作空间是给 SDK 的请求值，驱动和 SDK 的实际分配仍可能超出。同步调用期间持有设备调度许可和资源引用。只在所有像素验证成功后写回独占快照，失败时可对原图重试 CPU。详见[视口接入](../../frontend/asset_preview/docs/trace-recipe-preview.md#模型完成帧降噪)与[独立画质对照](pathtrace-material-hdr-comparison.md#第-31-阶段-metal-完成帧实验)。
 - **完成帧回传** `RenderJob::present_denoised` 接受线性预乘图像。Host 驱动 `encode_next` 将颜色、覆盖率和可选接影层分批上传，每批最多 4 MiB，遵守共享帧 CPU 准备与动态上传预算。仅在最后一批提交完成并退休后，Resolve 才会改用新纹理。切回实时预览无需重新采样。
 - **显示锐化（`shaders/resolve.wgsl`）** 由调用方通过 `TraceResolveFilters` 显式启用。仅在降噪输出与目标同尺寸时生效。诊断视图、未降噪图和含部分覆盖或透明像素的合成邻域跳过锐化。色调映射后用中心和上下左右四点的感知亮度计算统一的 RGB 增益，保留透明度、HDR 累积和降噪缓存。
   - 实时预览将增益限制在局部亮度范围内。亮度跨度从 0.025 到 0.10 时逐渐增强，从 0.10 到 0.22 时平滑减弱，避免把高反差斜边的过渡色锐化成台阶。

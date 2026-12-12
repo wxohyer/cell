@@ -49,9 +49,9 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 | UI 离屏渲染 | 关闭 | Desktop 和 Web 即时启用静态 UI 层及支持面板的 GPU 纹理复用。与“实时渲染”独立，也不同于 UI 文档中[单个容器或 Plot 的离屏表面属性](../../editor/ui/README.md#作者结构与布局)。 |
 | 模型预览光追 | 关闭（常规） | 有光追能力的构建可为静态网格及支持的暂停姿态启用光追；动画播放仍使用光栅。详见[模型预览器](../../frontend/asset_preview/README.md#模型预览光追)。 |
 
-桌面端找到 Open Image Denoise 2 库后，模型光追面板的「完成帧降噪」默认选择「OIDN 高质量」。完整渲染达到目标样本数后，后台使用 CPU 降噪。选择「保持实时效果」即可关闭这一处理。关闭实时降噪也会停用完成帧处理。等待期间、库加载失败或内存预算不足时，预览保留实时效果。法线、深度和 Web 预览均跳过 OIDN。
+桌面端找到 Open Image Denoise 2 库后，模型光追面板的「完成帧降噪」默认选择「OIDN 高质量」。macOS 在首帧显示后后台预热 Metal，采满目标样本时优先使用预热好的过滤器。Metal 未就绪、设备繁忙、显存余量不足或执行失败时自动使用 CPU。其他桌面平台使用 CPU。采样状态会标明实际完成降噪的后端。选择「保持实时效果」即可关闭这一处理。关闭实时降噪也会停用完成帧处理。等待期间、库加载失败或内存预算不足时，预览保留实时效果。法线、深度和 Web 预览均跳过 OIDN。
 
-可在启动前将 `CELL_OIDN_LIBRARY` 设为可信库文件的绝对路径。显式指定的路径无效时不会改用其他库。未设置时，macOS 应用先检查包内的 `Contents/Frameworks` 和 `Contents/Resources/lib`，各桌面平台再检查可执行文件所在目录。库文件名按平台分别为 `libOpenImageDenoise.dylib`、`OpenImageDenoise.dll` 或 `libOpenImageDenoise.so`。仅 macOS 调试构建还会尝试 `/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib`。编辑器不在工程中搜索库。
+可在启动前将 `CELL_OIDN_LIBRARY` 设为可信库文件的绝对路径。显式指定的路径无效时不会改用其他库。未设置时，macOS 应用先检查包内的 `Contents/Frameworks` 和 `Contents/Resources/lib`，各桌面平台再检查可执行文件所在目录。库文件名按平台分别为 `libOpenImageDenoise.dylib`、`OpenImageDenoise.dll` 或 `libOpenImageDenoise.so`。仅 macOS 调试构建还会尝试 `/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib`。编辑器不在工程中搜索库。发布 macOS 应用时应同时提供对应版本的 Metal 与 CPU 设备插件及依赖，确保 GPU 不可用时仍能使用 CPU。
 
 桌面诊断可以分别用 `CELL_UI_SURFACE_CACHE=0/1` 覆盖工作台缓存及应用向 Host 提供的保留层偏好，用 `CELL_UI_RETAINED_LAYER=0/1` 单独覆盖 Host 保留合成；两者不修改持久偏好。见[原分栏拖动验收记录（历史）](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/ui-surface-splitter-baseline.md)。
 

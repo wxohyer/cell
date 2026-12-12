@@ -169,6 +169,38 @@ pub(crate) fn changed(
     }
 }
 #[test]
+fn only_deep_model_previews_use_conservative_roulette() {
+    let preview = TraceRecipePreview::default();
+    let source = TraceRecipePreviewData::new_from_host(fixture(), Arc::new(())).unwrap();
+    for depth in [1, 2, 3, 4, 6, 32] {
+        let mut input = changed(&source, |definition| {
+            let trace = &mut definition.settings.trace;
+            trace.max_bounces = depth;
+            trace.diffuse_bounces = depth;
+            trace.glossy_bounces = depth;
+            trace.roulette_start = depth;
+        });
+        input.key.version.asset = input.key.model.asset;
+        let original = input.settings;
+        let model = TraceRecipePreviewData::new_from_host(input, Arc::new(())).unwrap();
+        let mut expected = original;
+        expected.hide_rect_lights_from_camera = true;
+        if depth > 3 {
+            expected.roulette_start = 2;
+            expected.conservative_roulette = true;
+        }
+        assert_eq!(preview.effective_settings(&model), expected);
+        assert_eq!(model.settings(), original);
+    }
+    let authored = changed(&source, |definition| {
+        definition.settings.trace.roulette_start = 1;
+    });
+    let recipe = TraceRecipePreviewData::new_from_host(authored, Arc::new(())).unwrap();
+    assert_eq!(preview.effective_settings(&recipe), recipe.settings());
+    assert!(!recipe.settings().conservative_roulette);
+}
+
+#[test]
 fn handoff_rejects_key_frame_params_and_exposes_denoise_capability() {
     let mut bad = fixture();
     bad.prepared_origin[0] += 1.;

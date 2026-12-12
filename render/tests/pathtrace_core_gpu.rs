@@ -536,6 +536,87 @@ fn furnace_and_turquin_multiscatter_energy_conservation() {
 }
 
 #[test]
+fn conservative_roulette_preserves_indirect_energy_and_primary_guides() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // Enclose the camera and light so continuation rays cannot escape after one hit.
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "room".into(),
+                geometry: make_cube_primitive(1.0),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [0.55, 0.55, 0.55, 1.],
+                metallic: 0.,
+                roughness: 0.9,
+                double_sided: true,
+                ..Default::default()
+            }],
+            lights: vec![TraceLight::Point {
+                position: [0.; 3],
+                intensity: [1.; 3],
+                range: None,
+            }],
+            default_camera: TraceCamera {
+                position: [0.; 3],
+                target: [0., 0., -1.],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let sample = |depth, start, conservative| {
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared.clone(),
+                prepared.default_camera(),
+                32,
+                32,
+                64,
+                TraceAbi::Extended8,
+            )
+            .unwrap();
+            job.settings = TraceSettings {
+                sampling: RecipeSampling::Sobol4,
+                max_bounces: depth,
+                diffuse_bounces: depth,
+                glossy_bounces: depth,
+                roulette_start: start,
+                conservative_roulette: conservative,
+                clamp_indirect: 0.,
+                ..Default::default()
+            };
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.unwrap();
+            image.validate_diagnostics().unwrap();
+            assert_eq!(image.min_spp(), 64);
+            let mean = image.pixels.iter().map(|p| f64::from(p[0])).sum::<f64>()
+                / image.pixels.len() as f64;
+            (image, mean)
+        };
+        let (short, base) = sample(3, 3, false);
+        assert_eq!(short.pixels, sample(3, 2, true).0.pixels);
+        let (full, reference) = sample(6, 6, false);
+        let (preview, estimate) = sample(6, 2, true);
+        assert_ne!(preview.pixels, full.pixels);
+        assert_ne!(preview.pixels, sample(6, 2, false).0.pixels);
+        assert!(full.albedo.is_some() && full.normals.is_some());
+        assert_eq!(preview.albedo, full.albedo);
+        assert_eq!(preview.normals, full.normals);
+        assert!(preview.pixels.iter().all(|p| p[3] == 1.));
+        // Compare just the light after the third hit, without diluting errors with direct light.
+        assert!(reference > base * 1.05, "{reference} vs {base}");
+        let ratio = (estimate - base) / (reference - base);
+        assert!((0.95..=1.05).contains(&ratio), "indirect energy ratio {ratio}");
+    });
+}
+
+#[test]
 fn combined_all_pbr_closures_atlas_lights_and_oidn_guides_work_together() {
     pollster::block_on(async {
         let domain = gpu_domain().await;

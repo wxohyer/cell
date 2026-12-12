@@ -1194,15 +1194,15 @@ fn stage2_lower_graphs(
             }
             if matches!(node.property,NodeProperty::Binding(Some(id)) if !program.required_bindings.contains_key(&id))
             {
-                return Err(error("node binding is unresolved"));
+                return Err(node_error(graph.id, node.id, "node binding is unresolved"));
             }
             if node.template.has_dynamic_signature()
                 && (node.template != NodeTemplate::BeginPlay || !node.dynamic_pins.is_empty())
             {
-                let expected = node_signature(definition, graph.id, node, &signatures)
-                    .map_err(|e| error(e.to_string()))?;
+                let expected = node_signature(definition, graph.id, node, signatures)
+                    .map_err(|e| node_error(graph.id, node.id, e.to_string()))?;
                 if node.dynamic_pins != expected {
-                    return Err(error("node signature NeedsRebind"));
+                    return Err(node_error(graph.id, node.id, "node signature NeedsRebind"));
                 }
             }
             let library_call = if node.template == NodeTemplate::LibraryCall {
@@ -2041,7 +2041,11 @@ fn validate_entry_returns(
                 && node.template == NodeTemplate::Return
                 && !matches!(key,EntryKey::Function(id)|EntryKey::Task(id) if *id==export)
             {
-                return Err(error("return belongs to a different exported entry"));
+                return Err(node_error(
+                    entry.graph,
+                    node.id,
+                    "return belongs to a different exported entry",
+                ));
             }
         }
         if entry.outputs.is_empty() {
@@ -2053,7 +2057,15 @@ fn validate_entry_returns(
             .or_insert_with(|| blueprint::graph::nodes_with_implicit_exit(graph))
             .contains(entry.node.as_str())
         {
-            return Err(error("exported output path ends without a typed Return"));
+            return Err(ProgramCompileError {
+                graph: Some(entry.graph),
+                node: program
+                    .sources
+                    .nodes
+                    .get(&(entry.graph, entry.node.clone()))
+                    .and_then(|source| source.node),
+                message: "exported output path ends without a typed Return".into(),
+            });
         }
     }
     Ok(())

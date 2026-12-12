@@ -2,27 +2,33 @@
   <VBox padding="0" spacing="0" slot-align-x="stretch" slot-align-y="stretch">
     <HBox class="member-tools" spacing="2" slot-cross-align="stretch">
       <Label id="function-count" text="函数  0" font-size="12" font-weight="semibold" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
-      <Tooltip title="搜索函数" slot-cross-align="center">
+      <Tooltip title="搜索函数和任务" slot-cross-align="center">
         <Button id="function-toggle-search" class="member-tool" icon-ref="cell/navigation/search" semantics-label="搜索函数"/>
       </Tooltip>
       <Button id="function-edit" class="member-tool member-edit" text="编辑" semantics-label="编辑函数" disabled="true" slot-cross-align="center"/>
       <Tooltip title="打开实现图" slot-cross-align="center">
         <Button id="function-open" class="member-tool" icon-ref="cell/editor/function" semantics-label="打开实现图" disabled="true"/>
       </Tooltip>
-      <Tooltip title="删除选中函数" slot-cross-align="center">
+      <Tooltip id="function-remove-tip" title="删除选中函数" slot-cross-align="center">
         <Button id="function-remove" class="member-tool" icon-ref="cell/actions/trash" semantics-label="删除选中函数" disabled="true"/>
       </Tooltip>
       <Tooltip title="新建函数" slot-cross-align="center">
-        <Button id="function-add" class="member-tool member-add" icon-ref="cell/actions/add" semantics-label="新建函数" disabled="true"/>
+        <Button id="function-add" class="member-tool member-add member-port" text="+ 函数" semantics-label="新建函数" disabled="true"/>
+      </Tooltip>
+      <Tooltip title="新建异步任务" slot-cross-align="center">
+        <Button id="function-add-task" class="member-tool member-add member-port" text="+ 任务" semantics-label="新建任务" disabled="true"/>
       </Tooltip>
     </HBox>
     <Visibility id="function-search-visible" state="collapsed" slot-cross-align="stretch">
-      <TextInput id="function-search" placeholder="搜索函数、参数名或类型" height="28" font-size="12"/>
+      <TextInput id="function-search" placeholder="搜索函数、任务、参数名或类型" height="28" font-size="12"/>
     </Visibility>
     <MemberFunctionsGrid id="function-grid" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
     <Visibility id="function-signature-visible" state="collapsed" slot-cross-align="stretch">
       <HBox class="member-tools" spacing="2">
-        <Checkbox id="function-pure" text="纯函数" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+        <Visibility id="function-pure-visible" slot-cross-align="center">
+          <Checkbox id="function-pure" text="纯函数"/>
+        </Visibility>
+        <Label slot-grow="1" slot-min-width="0px"/>
         <Button id="function-add-input" class="member-tool member-port" text="输入" icon-ref="cell/actions/add" semantics-label="添加输入参数"/>
         <Button id="function-add-output" class="member-tool member-port" text="输出" icon-ref="cell/actions/add" semantics-label="添加输出参数"/>
       </HBox>

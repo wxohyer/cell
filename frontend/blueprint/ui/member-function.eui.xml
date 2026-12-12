@@ -4,7 +4,9 @@
       <HBox padding="0" spacing="6" slot-cross-align="stretch">
         <Label id="member-name-label" text="名称" font-size="12" slot-cross-align="center"/>
         <TextInput id="member-name" placeholder="输入函数名" height="28" font-size="12" slot-grow="1" slot-min-width="0px"/>
-        <Checkbox id="member-pure" text="纯函数" slot-cross-align="center"/>
+        <Visibility id="member-pure-visible" slot-cross-align="center">
+          <Checkbox id="member-pure" text="纯函数"/>
+        </Visibility>
       </HBox>
       <HBox padding="0" spacing="6" slot-cross-align="stretch">
         <Label text="输入参数" font-size="12" slot-grow="1" slot-cross-align="center"/>

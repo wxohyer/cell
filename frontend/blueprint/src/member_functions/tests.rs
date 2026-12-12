@@ -35,7 +35,12 @@ fn fixture() -> (MemberFunctionsPanel, DeclarativeUi, MemberFunctionsAuthor) {
             ..Default::default()
         },
     };
-    for operation in [FUNCTION_CREATE, INTERFACE_SET, INTERFACE_DELETE] {
+    for operation in [
+        FUNCTION_CREATE,
+        TASK_CREATE,
+        INTERFACE_SET,
+        INTERFACE_DELETE,
+    ] {
         author.availability.operations.insert(
             operation.into(),
             crate::blueprint_availability::BlueprintOperationState {
@@ -354,8 +359,15 @@ fn editing_signature_retains_port_identity_and_freezes_the_original_context() {
 
 #[test]
 fn replacing_a_port_with_the_same_name_requires_a_fresh_author_identity() {
+    for kind in [InterfaceKind::Function, InterfaceKind::Task] {
+        check_replaced_port(kind);
+    }
+}
+
+fn check_replaced_port(kind: InterfaceKind) {
     let (mut panel, mut ui, mut author) = fixture();
     add_function(&mut author, "Boost");
+    Arc::make_mut(&mut author.definition).interfaces[0].kind = kind;
     panel.set_author(&mut ui, Some(author.clone())).unwrap();
     click(&mut panel, &mut ui, "function-edit");
     let delete = panel.port_control_id(true, 0, "row-remove").unwrap();
@@ -366,6 +378,14 @@ fn replacing_a_port_with_the_same_name_requires_a_fresh_author_identity() {
     let MemberFunctionsEvent::Submit(change) = click(&mut panel, &mut ui, "member-apply") else {
         panic!("replacing a port is not a no-op");
     };
+    if kind == InterfaceKind::Task {
+        assert_eq!(change.request.operation.as_str(), INTERFACE_SET);
+        assert_eq!(
+            change.request.arguments["behavior.kind"],
+            SemanticValue::Text("task".into())
+        );
+        assert!(!change.request.arguments.contains_key("behavior.pure"));
+    }
     let SemanticValue::List(new) = &change.request.arguments["behavior.outputs"] else {
         panic!()
     };
@@ -382,6 +402,148 @@ fn replacing_a_port_with_the_same_name_requires_a_fresh_author_identity() {
     Arc::make_mut(&mut author.definition).interfaces[0].outputs[0].id =
         SystemIdGenerator.generate();
     assert!(form.accept_submission(change.context, author.context, author.definition));
+}
+
+#[test]
+fn compact_toolbar_reaches_both_creation_buttons_and_only_functions_expose_purity() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Start");
+    let (task, _) = add_function(&mut author, "Fetch");
+    Arc::make_mut(&mut author.definition).interfaces[1].kind = InterfaceKind::Task;
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    let mut input = UiInputCollector::default();
+    let mut frame = |ui: &mut DeclarativeUi| {
+        ui.runtime_mut().update_with_input(
+            Vec2::new(328., 420.),
+            &input.next_frame_with_delta(None, 0.0),
+        );
+    };
+    frame(&mut ui);
+    for key in ["function-add", "function-add-task", "function-pure"] {
+        assert_reachable(&ui, panel.id(key), key);
+    }
+    let row = panel.row_id(task).unwrap();
+    grid_action(&mut panel, &mut ui, row, UiActionKind::SelectionChanged);
+    frame(&mut ui);
+    let tree = ui.runtime().scene().semantics_tree().unwrap();
+    assert!(tree.find(panel.id("function-pure")).is_none());
+    assert_eq!(
+        tree.find(panel.id("function-edit"))
+            .unwrap()
+            .semantics
+            .label
+            .as_deref(),
+        Some("编辑任务")
+    );
+    assert_reachable(&ui, panel.id("function-add-input"), "task input");
+    assert_reachable(&ui, panel.id("function-add-output"), "task output");
+}
+
+#[test]
+fn tasks_use_their_own_permission_and_navigate_and_delete_by_identity() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Existing");
+    author.availability.operations.remove(FUNCTION_CREATE);
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert!(!enabled(&panel, &ui, "function-add"));
+    assert!(enabled(&panel, &ui, "function-add-task"));
+    click(&mut panel, &mut ui, "function-add-task");
+    let name = panel.control_id("member-name").unwrap();
+    text(&mut panel, &mut ui, name, "Fetch");
+    assert_eq!(label(&panel, &ui, "function-dialog-title"), "新建任务");
+    let mut denied = author.clone();
+    denied.availability.operations.remove(TASK_CREATE);
+    panel.set_author(&mut ui, Some(denied)).unwrap();
+    assert!(!enabled(&panel, &ui, "member-apply"));
+    assert!(matches!(
+        click(&mut panel, &mut ui, "member-apply"),
+        MemberFunctionsEvent::Handled
+    ));
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    let MemberFunctionsEvent::Submit(create) = click(&mut panel, &mut ui, "member-apply") else {
+        panic!("task draft should be preserved");
+    };
+    assert_eq!(create.context, author.context);
+    assert_eq!(create.request.operation.as_str(), TASK_CREATE);
+    assert!(!create.request.arguments.contains_key("behavior.pure"));
+    assert_eq!(
+        create.request.arguments["behavior.visibility"],
+        SemanticValue::Text("private".into())
+    );
+    let (task, graph) = add_function(&mut author, "Fetch");
+    let item = &mut Arc::make_mut(&mut author.definition).interfaces[1];
+    item.kind = InterfaceKind::Task;
+    item.inputs.clear();
+    item.outputs.clear();
+    advance(&mut author);
+    panel.finish_submission(&mut ui, &create, Ok(MemberFunctionsOutcome::Changed));
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert_eq!(panel.selected, Some(panel.row_id(task).unwrap()));
+    assert!(matches!(
+        click(&mut panel, &mut ui, "function-open"),
+        MemberFunctionsEvent::Navigate(context, opened) if context == author.context && opened == graph
+    ));
+    let toggle = UiAction::new(panel.id("function-pure"), UiActionKind::ValueChanged)
+        .with_value(UiActionValue::Bool(true));
+    assert!(matches!(
+        panel.action(&mut ui, &toggle),
+        MemberFunctionsEvent::Handled
+    ));
+    assert!(panel.pending.is_none());
+    click(&mut panel, &mut ui, "function-remove");
+    assert_eq!(
+        label(&panel, &ui, "function-delete-description"),
+        "删除任务「Fetch」？"
+    );
+    let MemberFunctionsEvent::Submit(delete) =
+        click(&mut panel, &mut ui, "function-confirm-delete")
+    else {
+        panic!("task deletion must wait for confirmation");
+    };
+    assert_eq!(delete.request.operation.as_str(), INTERFACE_DELETE);
+    assert_eq!(
+        delete.request.target,
+        member_ref(
+            author.context.asset.into_raw(),
+            author.context.definition,
+            "interfaces",
+            task
+        )
+    );
+}
+
+#[test]
+fn public_task_allows_rename_without_purity_or_signature_changes() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "Fetch");
+    let item = &mut Arc::make_mut(&mut author.definition).interfaces[0];
+    item.kind = InterfaceKind::Task;
+    item.visibility = InterfaceVisibility::Public;
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    assert_eq!(
+        label(&panel, &ui, "function-panel-status"),
+        PUBLIC_TASK_LIMIT
+    );
+    for key in [
+        "function-add-input",
+        "function-add-output",
+        "function-remove",
+    ] {
+        assert!(!enabled(&panel, &ui, key));
+    }
+    click(&mut panel, &mut ui, "function-edit");
+    let name = panel.control_id("member-name").unwrap();
+    text(&mut panel, &mut ui, name, "FetchData");
+    assert!(!enabled(&panel, &ui, "member-add-input"));
+    let MemberFunctionsEvent::Submit(rename) = click(&mut panel, &mut ui, "member-apply") else {
+        panic!()
+    };
+    assert_eq!(rename.request.operation.as_str(), INTERFACE_SET);
+    assert!(!rename.request.arguments.contains_key("behavior.pure"));
+    assert_eq!(
+        rename.request.arguments["behavior.name"],
+        SemanticValue::Text("FetchData".into())
+    );
 }
 
 #[test]

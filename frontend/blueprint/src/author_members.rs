@@ -16,7 +16,7 @@ thread_local! {
  static VARIABLES:ParsedTemplate=ParsedTemplate::parse("blueprint","author-variables",1,include_str!("../ui/author-variables.eui.xml"),"").expect("variables form");
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static MEMBER_VARIABLE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-variable",1,include_str!("../ui/member-variable.eui.xml"),"").expect("member variable form");
- static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",1,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
+ static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",2,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"#row-type { width: 80; }").expect("members row");
  static MEMBER_FUNCTION_ROW: ParsedTemplate = ParsedTemplate::parse(
      "blueprint", "member-function-row", 1, include_str!("../ui/member-function-row.eui.xml"),
@@ -159,6 +159,7 @@ pub(crate) const VARIABLE_CREATE: &str = "behavior.variable_create";
 pub(crate) const VARIABLE_SET: &str = "behavior.variable_set";
 pub(crate) const VARIABLE_DELETE: &str = "behavior.variable_delete";
 pub(crate) const FUNCTION_CREATE: &str = "behavior.function_create";
+pub(crate) const TASK_CREATE: &str = "behavior.task_create";
 pub(crate) const INTERFACE_DELETE: &str = "behavior.interface_delete";
 
 /// The two member panels use the same display names and author types.
@@ -200,9 +201,10 @@ impl FormLayout {
                 MemberCategory::Local,
                 MemberCategory::Function,
             ],
-            Self::Functions => &[MemberCategory::Function, MemberCategory::Task],
+            Self::Functions | Self::MemberFunction => {
+                &[MemberCategory::Function, MemberCategory::Task]
+            }
             Self::MemberVariable => &[MemberCategory::Variable, MemberCategory::Local],
-            Self::MemberFunction => &[MemberCategory::Function],
         }
     }
 }

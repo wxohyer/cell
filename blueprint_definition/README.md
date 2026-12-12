@@ -63,7 +63,7 @@ Definition 校验引用身份、签名、覆盖值和总预算，实际摘要、
 
 公开同步图可使用 `PublicCall` 调用实际导入签名为 Function 的端点；验证依据完整
 `PublicInterfaceProperty.import` 与已登记签名，不按节点标题猜测同步种类。
-Task、公开 setter、Signal 订阅及其他等待仍被拒绝，UI/Scene/Prefab 生命周期安装也不开放。
+Task、公开 setter、Signal 订阅及其他等待仍被拒绝，Blueprint、UI、Scene 和 Prefab 的生命周期安装也不开放。
 纯定义校验不解析存储或运行句柄；正式 Domain relation 与 Runtime 继续核验确切来源、
 签名、冻结版本和实例代际。当前格式没有增加新节点模板或兼容迁移。
 ## 函数库静态契约

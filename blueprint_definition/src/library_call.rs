@@ -861,13 +861,17 @@ pub fn node_semantics(
     }
     let may_suspend = matches!(
         node.template,
-        NodeTemplate::Delay | NodeTemplate::WaitEvent | NodeTemplate::HostTask
+        NodeTemplate::Delay
+            | NodeTemplate::Timeline
+            | NodeTemplate::WaitEvent
+            | NodeTemplate::HostTask
+            | NodeTemplate::SetPublicProperty
     ) || (node.template == NodeTemplate::PublicCall
         && match &node.property {
             NodeProperty::PublicInterface(p) => p
                 .import
                 .and_then(|id| definition.imports.iter().find(|i| i.id == id))
-                .is_none_or(|i| i.signature.kind == InterfaceKind::Task),
+                .is_none_or(|i| i.signature.kind != InterfaceKind::Function),
             _ => true,
         });
     Ok(NodeSemantics {

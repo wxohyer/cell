@@ -1823,8 +1823,9 @@ fn stage4_verify_program(
     validate_sync_entries(definition)?;
     for entry in program.entries.values() {
         let graph = &program.graphs[&entry.graph];
-        let reachable = entry_data_closure(graph, &entry.node)?;
-        for node in graph.nodes.values().filter(|n| reachable.contains(&n.id)) {
+        let reachable = entry_data_closure(graph, entry, &program.sources)?;
+        for id in reachable {
+            let node = &graph.nodes[id];
             if let NodeKind::Input { name, .. } = &node.kind
                 && !entry.inputs.iter().any(|p| p.id.to_string() == *name)
             {
@@ -1853,33 +1854,93 @@ fn stage4_verify_program(
 /// a transitive data dependency, whose flow successors are not executed by that
 /// read. Keep the two walks separate so another handler's unrelated parameters
 /// do not leak into this entry's parameter contract.
-fn entry_data_closure(graph: &Graph, entry: &str) -> Result<BTreeSet<String>, ProgramCompileError> {
+fn entry_data_closure<'a>(
+    graph: &'a Graph,
+    entry: &'a CompiledEntry,
+    sources: &SourceMap,
+) -> Result<BTreeSet<&'a str>, ProgramCompileError> {
     let mut executed = BTreeSet::new();
-    let mut pending = vec![entry.to_owned()];
+    let mut pending = vec![entry.node.as_str()];
     while let Some(id) = pending.pop() {
-        if !executed.insert(id.clone()) {
+        if !executed.insert(id) {
             continue;
         }
         let node = graph
             .nodes
-            .get(&id)
+            .get(id)
             .ok_or_else(|| error("execution entry references a missing node"))?;
-        pending.extend(node.execution_outputs.values().cloned());
+        pending.extend(node.execution_outputs.values().map(String::as_str));
     }
     let mut reachable = BTreeSet::new();
-    pending.extend(executed);
+    let mut unexecuted_calls = BTreeSet::new();
+    pending.extend(executed.iter().copied());
     while let Some(id) = pending.pop() {
-        if !reachable.insert(id.clone()) {
+        if !reachable.insert(id) {
             continue;
         }
         let node = graph
             .nodes
-            .get(&id)
+            .get(id)
             .ok_or_else(|| error("entry data dependency references a missing node"))?;
-        pending.extend(node.inputs.values().map(|(source, _)| source.clone()));
+        if matches!(
+            node.kind,
+            NodeKind::CallFunction {
+                purity: FunctionPurity::Impure,
+                ..
+            }
+        ) && !executed.contains(id)
+        {
+            unexecuted_calls.insert(id);
+        }
+        pending.extend(node.inputs.values().map(|(source, _)| source.as_str()));
+    }
+    if !unexecuted_calls.is_empty()
+        && let Some(call) = unreadable_call(graph, &entry.node, &unexecuted_calls)
+    {
+        return Err(ProgramCompileError {
+            graph: Some(entry.graph),
+            node: sources
+                .nodes
+                .get(&(entry.graph, call.to_owned()))
+                .and_then(|source| source.node),
+            message: "当前入口的执行流无法到达此非纯函数调用，请先连接执行引脚再读取返回值".into(),
+        });
     }
     Ok(reachable)
 }
+
+/// The parameter closure includes control-only visits (Reset, Break, etc.).
+/// Only diagnose reads from ordinary flow inputs, following pure dependencies
+/// up to the first effect. One walk covers all suspect calls for this entry.
+fn unreadable_call<'a>(
+    graph: &'a Graph,
+    entry: &'a str,
+    unexecuted: &BTreeSet<&str>,
+) -> Option<&'a str> {
+    let mut pending = vec![entry];
+    let mut visited = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let node = &graph.nodes[id];
+        for (pin, target) in &node.execution_outputs {
+            if !node.execution_input_pins.contains_key(pin) {
+                pending.push(target);
+            }
+        }
+        for (source, _) in node.inputs.values() {
+            if unexecuted.contains(source.as_str()) {
+                return Some(source);
+            }
+            if !graph.nodes[source].kind.is_effect() {
+                pending.push(source);
+            }
+        }
+    }
+    None
+}
+
 #[doc(hidden)]
 pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), ProgramCompileError> {
     let def = definition;
@@ -1946,25 +2007,10 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     });
                 }
             }
-            let synchronous_public_call = node.template == NodeTemplate::PublicCall
-                && matches!(&node.property, NodeProperty::PublicInterface(property)
-                    if property.import.and_then(|id| def.imports.iter().find(|import| import.id == id))
-                        .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
-            if (blueprint_definition::node_semantics(def, node)
-                .map_err(|e| error(e.to_string()))?
+            if blueprint_definition::node_semantics(def, node)
+                .map_err(|e| node_error(graph, node.id, e.to_string()))?
                 .may_suspend
-                || matches!(
-                    node.template,
-                    NodeTemplate::Delay
-                        | NodeTemplate::Timeline
-                        | NodeTemplate::WaitEvent
-                        | NodeTemplate::HostTask
-                        | NodeTemplate::CallTask
-                        | NodeTemplate::PublicCall
-                        | NodeTemplate::SetPublicProperty
-                        | NodeTemplate::SubscribePublicSignal
-                ))
-                && !synchronous_public_call
+                || node.template == NodeTemplate::SubscribePublicSignal
             {
                 return Err(ProgramCompileError {
                     graph: export.graph,

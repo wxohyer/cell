@@ -193,6 +193,16 @@ fn run_vm(
     program: std::sync::Arc<blueprint::CompiledProgram>,
     entry: blueprint::EntryKey,
 ) -> (blueprint::StepResult, MessageCaptureHost) {
+    let mut vm = invocation(program, entry);
+    let mut host = MessageCaptureHost::default();
+    let result = vm.step(&mut host, 1024);
+    (result, host)
+}
+
+fn invocation(
+    program: std::sync::Arc<blueprint::CompiledProgram>,
+    entry: blueprint::EntryKey,
+) -> blueprint::ProgramInvocation {
     let mut ids = SequenceIdGenerator::new(98_500_000);
     let run = ids.generate();
     let owner = blueprint::OwnerHandle {
@@ -212,17 +222,14 @@ fn run_vm(
         invocation: ids.generate(),
         task: ids.generate(),
     };
-    let mut vm = blueprint::ProgramInvocation::new(
+    blueprint::ProgramInvocation::new(
         program,
         entry,
         scope,
         blueprint::NamedValues::new(),
         blueprint::ExecutionLimits::default(),
     )
-    .unwrap();
-    let mut host = MessageCaptureHost::default();
-    let result = vm.step(&mut host, 1024);
-    (result, host)
+    .unwrap()
 }
 
 #[test]
@@ -510,6 +517,384 @@ fn legacy_released_input_keeps_its_single_entry_and_output() {
         blueprint::InvocationState::Completed(_)
     ));
     assert_eq!(host.console_messages, ["pure compiler output"]);
+}
+
+fn add_void_function(
+    definition: &mut BlueprintDefinition,
+    ids: &mut SequenceIdGenerator,
+) -> (GraphId, ExportId) {
+    add_function(definition, ids, "Work", vec![])
+}
+
+fn add_function(
+    definition: &mut BlueprintDefinition,
+    ids: &mut SequenceIdGenerator,
+    name: &str,
+    outputs: Vec<PortDeclaration>,
+) -> (GraphId, ExportId) {
+    let graph = ids.generate();
+    let export = ids.generate();
+    definition.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: name.into(),
+        kind: InterfaceKind::Function,
+        purity: FunctionPurity::Impure,
+        visibility: InterfaceVisibility::Public,
+        inputs: vec![],
+        outputs,
+        graph: Some(graph),
+        variable: None,
+        event: None,
+    });
+    let nodes = [NodeTemplate::FunctionEntry, NodeTemplate::Return]
+        .map(|template| export_node(definition, ids, graph, template, export));
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: name.into(),
+        locals: vec![],
+        data: GraphData {
+            nodes: nodes.into(),
+            ..Default::default()
+        },
+    });
+    (graph, export)
+}
+
+fn export_node(
+    definition: &BlueprintDefinition,
+    ids: &mut SequenceIdGenerator,
+    graph: GraphId,
+    template: NodeTemplate,
+    export: ExportId,
+) -> NodeData {
+    let mut node = NodeData::new(ids.generate(), template);
+    node.property = NodeProperty::Export(Some(export));
+    node.dynamic_pins = node_signature(definition, graph, &node, &[]).unwrap();
+    node.pins = node.dynamic_pins.iter().map(|_| ids.generate()).collect();
+    node
+}
+
+fn wire(from: &NodeData, output: &str, to: &NodeData, input: &str) -> ConnectionData {
+    let pin = |node: &NodeData, role: &str| {
+        let index = (0..node.pin_count())
+            .find(|&index| node.pin(index).unwrap().id == role)
+            .unwrap();
+        node.pins[index]
+    };
+    ConnectionData {
+        from_node: from.id,
+        from_pin: pin(from, output),
+        to_node: to.id,
+        to_pin: pin(to, input),
+    }
+}
+
+#[test]
+fn impure_call_output_requires_flow_even_through_pure_data_nodes() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_870_000);
+    let main = definition.main_event_graph.unwrap();
+    let mut number_function = |name| {
+        let output = PortDeclaration {
+            id: ids.generate(),
+            name: "result".into(),
+            data_type: PinType::Number,
+        };
+        let pin = output.id.to_string();
+        let (graph, export) = add_function(&mut definition, &mut ids, name, vec![output]);
+        (graph, export, pin)
+    };
+    let (_, producer, output) = number_function("Produce");
+    let (graph, consumer, input) = number_function("Consume");
+    let value = NodeData::new(ids.generate(), NodeTemplate::Float);
+    let body = &mut definition.graphs[1].data;
+    body.connections = vec![
+        wire(&body.nodes[0], "then", &body.nodes[1], "exec"),
+        wire(&value, "value", &body.nodes[1], &output),
+    ];
+    body.nodes.push(value);
+    let invoke = export_node(
+        &definition,
+        &mut ids,
+        main,
+        NodeTemplate::CallFunction,
+        consumer,
+    );
+    let startup = &mut definition.graphs[0].data;
+    startup.connections = vec![wire(&startup.nodes[0], "then", &invoke, "exec")];
+    startup.nodes.push(invoke);
+
+    let call = export_node(
+        &definition,
+        &mut ids,
+        graph,
+        NodeTemplate::CallFunction,
+        producer,
+    );
+    let sum = NodeData::new(ids.generate(), NodeTemplate::Add);
+    let sequence = NodeData::new(ids.generate(), NodeTemplate::Sequence);
+    let range = NodeData::new(ids.generate(), NodeTemplate::ForLoop);
+    let body = &mut definition.graphs[2].data;
+    let entry = &body.nodes[0];
+    let ret = &body.nodes[1];
+    let direct = wire(&call, &output, ret, &input);
+    let indirect = [
+        wire(&call, &output, &sum, "a"),
+        wire(&call, &output, &sum, "b"),
+        wire(&sum, "result", ret, &input),
+    ];
+    let bypass = wire(entry, "then", ret, "exec");
+    let ordered = [
+        wire(entry, "then", &sequence, "exec"),
+        wire(&sequence, "out_0", &call, "exec"),
+        wire(&sequence, "out_1", ret, "exec"),
+    ];
+    let looped = [
+        wire(entry, "then", &range, "exec"),
+        wire(&range, "loop_body", &call, "exec"),
+        wire(&range, "completed", ret, "exec"),
+    ];
+    let id = call.id;
+    body.nodes.extend([call, sum, sequence, range]);
+    // A wire from an unreachable Sequence cannot supply an execution either.
+    let mut disconnected = indirect.to_vec();
+    disconnected.push(ordered[1].clone());
+    for mut connections in [vec![direct], disconnected] {
+        connections.push(bypass.clone());
+        definition.graphs[2].data.connections = connections;
+        for projected in [
+            &definition,
+            &trial_definition(&definition, main, None).unwrap(),
+            &graph_run_definition(&definition, main, None).unwrap(),
+        ] {
+            let error = compile(projected, owner, source).unwrap_err();
+            assert_eq!((error.graph, error.node), (Some(graph), Some(id)));
+            assert!(error.message.contains("执行流"));
+        }
+    }
+
+    // A later Sequence output or loop completion may consume an earlier result.
+    for flow in [ordered, looped] {
+        definition.graphs[2].data.connections = flow.into_iter().chain(indirect.clone()).collect();
+        let (step, _) = run_startup_vm(compile(&definition, owner, source).unwrap());
+        assert!(matches!(
+            step.state,
+            blueprint::InvocationState::Completed(_)
+        ));
+    }
+
+    // The unexecuted call also feeds an unrelated draft and a control-only
+    // visit. Neither reads the value until the ordinary execution pin is wired.
+    let draft = export_node(
+        &definition,
+        &mut ids,
+        main,
+        NodeTemplate::CallFunction,
+        producer,
+    );
+    let limit = NodeData::new(ids.generate(), NodeTemplate::DoN);
+    let startup = &mut definition.graphs[0].data;
+    startup.connections = vec![
+        wire(&startup.nodes[0], "then", &limit, "reset"),
+        wire(&draft, &output, &limit, "n"),
+        wire(&draft, &output, &startup.nodes[1], "value"),
+    ];
+    let enter = wire(&startup.nodes[0], "then", &limit, "exec");
+    let draft_id = draft.id;
+    startup.nodes.extend([draft, limit]);
+    let (step, _) = run_startup_vm(compile(&definition, owner, source).unwrap());
+    assert!(matches!(
+        step.state,
+        blueprint::InvocationState::Completed(_)
+    ));
+    definition.graphs[0].data.connections[0] = enter;
+    let error = compile(&definition, owner, source).unwrap_err();
+    assert_eq!((error.graph, error.node), (Some(main), Some(draft_id)));
+}
+
+#[test]
+fn event_trial_runs_void_function_with_an_unwired_return() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_850_000);
+    let main = definition.main_event_graph.unwrap();
+    let ready = definition.handlers[0].entry;
+    let (function, export) = add_void_function(&mut definition, &mut ids);
+    let call = export_node(
+        &definition,
+        &mut ids,
+        main,
+        NodeTemplate::CallFunction,
+        export,
+    );
+    let data = &mut definition.graphs[0].data;
+    data.connections = vec![
+        wire(&data.nodes[0], "then", &call, "exec"),
+        wire(&call, "then", &data.nodes[1], "exec"),
+    ];
+    data.nodes.push(call);
+
+    for projected in [
+        definition.clone(),
+        trial_definition(&definition, main, Some(ready)).unwrap(),
+        graph_run_definition(&definition, main, Some(ready)).unwrap(),
+    ] {
+        let graph = projected.graph(function).unwrap();
+        assert_eq!(graph.nodes[1].template, NodeTemplate::Return);
+        assert!(graph.connections.is_empty());
+        let (result, host) = run_startup_vm(compile(&projected, owner, source).unwrap());
+        assert!(matches!(
+            result.state,
+            blueprint::InvocationState::Completed(_)
+        ));
+        assert_eq!(host.console_messages, ["pure compiler output"]);
+    }
+}
+
+#[test]
+fn public_signatures_and_compilation_both_reject_suspending_function_nodes() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_860_000);
+    let (function, export) = add_void_function(&mut definition, &mut ids);
+    let qualified = QualifiedInterface {
+        project: owner.project,
+        owner_asset: owner.resource,
+        definition: owner.definition,
+        export,
+    };
+    let task = ids.generate();
+    let task_graph = ids.generate();
+    let array_type = ids.generate();
+    definition.types.push(TypeDeclaration {
+        id: array_type,
+        name: "Items".into(),
+        body: TypeDeclarationKind::Array {
+            element: PinType::Integer,
+            max_items: 1,
+            element_numeric: None,
+        },
+    });
+    definition.interfaces.push(InterfaceDeclaration {
+        id: task,
+        name: "Visit".into(),
+        kind: InterfaceKind::Task,
+        purity: FunctionPurity::Impure,
+        visibility: InterfaceVisibility::Private,
+        inputs: ["item", "index"]
+            .map(|name| PortDeclaration {
+                id: ids.generate(),
+                name: name.into(),
+                data_type: PinType::Integer,
+            })
+            .into(),
+        outputs: vec![],
+        graph: Some(task_graph),
+        variable: None,
+        event: None,
+    });
+    definition.graphs.push(GraphDefinition {
+        id: task_graph,
+        name: "Visit".into(),
+        locals: vec![],
+        data: GraphData {
+            nodes: vec![NodeData::new(ids.generate(), NodeTemplate::BeginPlay)],
+            ..Default::default()
+        },
+    });
+    let mut each = NodeData::new(ids.generate(), NodeTemplate::ForEach);
+    each.property = NodeProperty::Collection(CollectionProperty {
+        ty: Some(PinType::NamedType(array_type)),
+        body: Some(task),
+        ..Default::default()
+    });
+    each.dynamic_pins = node_signature(&definition, function, &each, &[]).unwrap();
+    each.pins = each.dynamic_pins.iter().map(|_| ids.generate()).collect();
+    let mut array = NodeData::new(ids.generate(), NodeTemplate::ArrayMake);
+    array.property = NodeProperty::Collection(CollectionProperty {
+        ty: Some(PinType::NamedType(array_type)),
+        ..Default::default()
+    });
+    array.dynamic_pins = node_signature(&definition, function, &array, &[]).unwrap();
+    array.pins = array.dynamic_pins.iter().map(|_| ids.generate()).collect();
+    let timeline = NodeData::new(ids.generate(), NodeTemplate::Timeline);
+    for (node, input) in [(timeline, "play"), (each, "exec")] {
+        let id = node.id;
+        let data = &mut definition.graphs[1].data;
+        data.connections = vec![wire(&data.nodes[0], "then", &node, input)];
+        if node.template == NodeTemplate::ForEach {
+            data.connections.push(wire(&array, "out", &node, "array"));
+            data.nodes.push(array.clone());
+        }
+        data.nodes.push(node);
+        definition.validate(Default::default()).unwrap();
+        assert!(public_interface_signature(&definition, qualified).is_err());
+        let error = compile(&definition, owner, source).unwrap_err();
+        assert_eq!(error.graph, Some(function));
+        assert_eq!(error.node, Some(id));
+        assert!(error.message.contains("cannot suspend"));
+        definition.graphs[1].data.nodes.truncate(2);
+        definition.graphs[1].data.connections.clear();
+    }
+    assert!(public_interface_signature(&definition, qualified).is_ok());
+}
+
+#[test]
+fn local_function_resumes_explicit_yield_without_exposing_a_public_signature() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_870_000);
+    let (_, export) = add_void_function(&mut definition, &mut ids);
+    let yield_node = NodeData::new(ids.generate(), NodeTemplate::Yield);
+    let data = &mut definition.graphs[1].data;
+    data.connections = vec![
+        wire(&data.nodes[0], "then", &yield_node, "exec"),
+        wire(&yield_node, "then", &data.nodes[1], "exec"),
+    ];
+    data.nodes.push(yield_node);
+
+    let program = compile(&definition, owner, source).unwrap();
+    assert!(!program.public_signatures.contains_key(&export));
+    let mut vm = invocation(
+        std::sync::Arc::new(program),
+        blueprint::EntryKey::Function(export),
+    );
+    let mut host = MessageCaptureHost::default();
+    assert!(matches!(
+        vm.step(&mut host, 1024).state,
+        blueprint::InvocationState::Yielded
+    ));
+    assert!(matches!(
+        vm.step(&mut host, 1024).state,
+        blueprint::InvocationState::Completed(_)
+    ));
+}
+
+#[test]
+fn public_signature_rejects_blueprint_start_and_close() {
+    let (mut definition, owner, _) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_880_000);
+    let (_, export) = add_void_function(&mut definition, &mut ids);
+    let qualified = QualifiedInterface {
+        project: owner.project,
+        owner_asset: owner.resource,
+        definition: owner.definition,
+        export,
+    };
+    let mut command = NodeData::new(ids.generate(), NodeTemplate::HostCommand);
+    for (operation, allowed) in [
+        (HostOperation::BlueprintStart, false),
+        (HostOperation::BlueprintClose, false),
+        (HostOperation::RuntimeLog, true),
+    ] {
+        command.property = NodeProperty::HostCall(HostCallProperty {
+            operation: Some(operation),
+            version: 1,
+        });
+        definition.graphs[1].data.nodes.truncate(2);
+        definition.graphs[1].data.nodes.push(command.clone());
+        assert_eq!(
+            public_interface_signature(&definition, qualified).is_ok(),
+            allowed
+        );
+    }
 }
 
 #[test]

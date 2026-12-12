@@ -734,35 +734,6 @@ fn validate_public_sync_graph(
             .and_then(|id| definition.graph(id))
             .ok_or_else(|| invalid("public entry graph is unbound"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
-            let synchronous_public_call = node.template == NodeTemplate::PublicCall
-                && matches!(&node.property, NodeProperty::PublicInterface(property)
-                if property.import.and_then(|id| definition.imports.iter().find(|import| import.id == id))
-                    .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
-
-            if node.template == NodeTemplate::LibraryCall
-                && node_semantics(definition, node)?.may_suspend
-            {
-                return Err(invalid(
-                    "public synchronous entry cannot call a library Task",
-                ));
-            }
-            if matches!(
-                node.template,
-                NodeTemplate::Delay
-                    | NodeTemplate::Yield
-                    | NodeTemplate::WaitEvent
-                    | NodeTemplate::HostTask
-                    | NodeTemplate::CallTask
-                    | NodeTemplate::PublicCall
-                    | NodeTemplate::SetPublicProperty
-                    | NodeTemplate::SubscribePublicSignal
-            ) && !synchronous_public_call
-                || matches!(&node.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::UiMount|HostOperation::UiClose|HostOperation::SceneReplace|HostOperation::SceneDestroyPrefab)))
-            {
-                return Err(invalid(
-                    "public synchronous entry cannot suspend or invoke an asynchronous interface",
-                ));
-            }
             let child = match &node.property {
                 NodeProperty::Export(child) if node.template == NodeTemplate::CallFunction => {
                     *child
@@ -770,6 +741,24 @@ fn validate_public_sync_graph(
                 NodeProperty::Collection(p) if node.template == NodeTemplate::ForEach => p.body,
                 _ => None,
             };
+            let may_suspend = match (node.template, child) {
+                // Preserve signature discovery for an unfinished local call node.
+                (NodeTemplate::CallFunction | NodeTemplate::ForEach, None) => false,
+                _ => node_semantics(definition, node)?.may_suspend,
+            };
+            let installs_lifecycle = matches!(&node.property, NodeProperty::HostCall(call)
+                if call.operation.is_some_and(HostOperation::queues_lifecycle_boundary));
+            if may_suspend
+                || matches!(
+                    node.template,
+                    NodeTemplate::Yield | NodeTemplate::SubscribePublicSignal
+                )
+                || installs_lifecycle
+            {
+                return Err(invalid(
+                    "public synchronous entry cannot suspend or invoke an asynchronous interface",
+                ));
+            }
             if let Some(child) = child {
                 let target = definition
                     .interfaces

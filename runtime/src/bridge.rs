@@ -728,27 +728,17 @@ impl Host for RuntimeHost<'_> {
         args: HostValues,
     ) -> Result<HostValues, String> {
         self.scope(scope)?;
-        if self.session.public.requests.values().any(|request| {
-            request.target_scope.invocation == scope.invocation && request.lease.is_function()
-        }) && matches!(
-            op,
-            HostOperation::UiClose
-                | HostOperation::UiMount
-                | HostOperation::SceneReplace
-                | HostOperation::SceneDestroyPrefab
-        ) {
-            return Err("public synchronous function cannot queue a lifecycle boundary".into());
-        }
-        if self.session.cleanup_owner.is_some()
-            && matches!(
-                op,
-                HostOperation::UiClose
-                    | HostOperation::UiMount
-                    | HostOperation::SceneReplace
-                    | HostOperation::SceneDestroyPrefab
-            )
-        {
-            return Err("lifecycle operations cannot recurse during synchronous cleanup".into());
+        if op.queues_lifecycle_boundary() {
+            if self.session.public.requests.values().any(|request| {
+                request.target_scope.invocation == scope.invocation && request.lease.is_function()
+            }) {
+                return Err("public synchronous function cannot queue a lifecycle boundary".into());
+            }
+            if self.session.cleanup_owner.is_some() {
+                return Err(
+                    "lifecycle operations cannot recurse during synchronous cleanup".into(),
+                );
+            }
         }
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;

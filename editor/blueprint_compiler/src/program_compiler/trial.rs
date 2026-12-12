@@ -129,6 +129,15 @@ fn entry_closure(
                 queue.extend(dependencies.get(&id).into_iter().flatten().copied());
             }
         }
+        if nodes[&entry].template == NodeTemplate::FunctionEntry {
+            // A void function can fall through, but its definition still owns a Return node.
+            reachable.extend(
+                nodes
+                    .values()
+                    .filter(|node| node.template == NodeTemplate::Return)
+                    .map(|node| node.id),
+            );
+        }
         for id in &reachable {
             let node = nodes[id];
             let callable = match &node.property {

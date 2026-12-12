@@ -190,6 +190,117 @@ fn sequence_dispatches_ready_path_before_a_delay_resumes() {
 }
 
 #[test]
+fn looping_timeline_samples_both_boundaries_and_fires_each_event_once_per_pass() {
+    use blueprint_definition::{
+        TimelineDefinition, TimelineEventKey, TimelineFloatKey, TimelineTrack, TimelineTrackKind,
+    };
+
+    let definition = Arc::new(TimelineDefinition {
+        length: 0.01,
+        use_last_keyframe: false,
+        auto_play: false,
+        looping: true,
+        ignore_time_dilation: false,
+        tracks: vec![
+            TimelineTrack {
+                id: "sample".into(),
+                name: "Sample".into(),
+                kind: TimelineTrackKind::Float {
+                    keys: vec![
+                        TimelineFloatKey::linear(0.0, 0.0),
+                        TimelineFloatKey::linear(0.01, 1.0),
+                    ],
+                },
+            },
+            TimelineTrack {
+                id: "at_zero".into(),
+                name: "At Zero".into(),
+                kind: TimelineTrackKind::Event {
+                    keys: vec![TimelineEventKey { time: 0.0 }],
+                },
+            },
+            TimelineTrack {
+                id: "at_end".into(),
+                name: "At End".into(),
+                kind: TimelineTrackKind::Event {
+                    keys: vec![TimelineEventKey { time: 0.01 }],
+                },
+            },
+        ],
+    });
+    for (input, start, end) in [
+        ("play_from_start", ["0", "at_zero"], ["1", "at_end"]),
+        ("reverse_from_end", ["1", "at_end"], ["0", "at_zero"]),
+    ] {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+        graph.add_node(Node::new(
+            "timeline",
+            NodeKind::Timeline(definition.clone()),
+        ));
+        graph.add_node(Node::new("update", NodeKind::ConsoleLog { prefix: None }));
+        graph
+            .connect_execution_pin("entry", "then", "timeline", input)
+            .unwrap();
+        graph.connect("timeline", "sample", "update", "in").unwrap();
+        graph
+            .connect_execution("timeline", "update", "update")
+            .unwrap();
+        for pin in ["at_zero", "at_end", "finished"] {
+            log_node(&mut graph, pin, pin);
+            graph.connect_execution("timeline", pin, pin).unwrap();
+        }
+
+        let mut vm = vm(graph, "entry");
+        let mut host = FakeHost::default();
+        let mut expected = start.to_vec();
+        let expected_delay = std::time::Duration::from_millis(10);
+        for _ in 0..3 {
+            assert!(matches!(
+                complete(&mut vm, &mut host, 1),
+                InvocationState::Suspended(Suspension::Delay(delay)) if delay == expected_delay
+            ));
+            assert_eq!(messages(&host), expected, "{input}");
+            vm.resume(ResumePayload::DelayElapsed).unwrap();
+            expected.extend(end);
+            expected.extend(start);
+        }
+    }
+}
+
+#[test]
+fn sequence_can_stop_a_timeline_before_its_pending_delay() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "timeline",
+        NodeKind::Timeline(Arc::new(blueprint_definition::TimelineDefinition {
+            looping: true,
+            ..Default::default()
+        })),
+    ));
+    log_node(&mut graph, "update", "sample");
+    log_node(&mut graph, "finished", "finished");
+    graph
+        .connect_execution("timeline", "update", "update")
+        .unwrap();
+    graph
+        .connect_execution("timeline", "finished", "finished")
+        .unwrap();
+    sequence(
+        &mut graph,
+        "seq",
+        &[("timeline", "play_from_start"), ("timeline", "stop")],
+    );
+
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm(graph, "seq"), &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(messages(&host), ["sample"]);
+}
+
+#[test]
 fn gate_can_start_open_and_flipflop_exposes_the_active_side() {
     let mut graph = Graph::new();
     flow(&mut graph, "gate", FlowControl::Gate);

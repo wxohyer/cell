@@ -254,7 +254,17 @@ impl ProgramInvocation {
             self.resume_budget_result(self.budget.process_value(value), captured_business)?;
             self.resume_budget_result(self.budget.retain(value_bytes(value)), captured_business)?;
         }
-        if self.suspended_node.is_some() {
+        // Timeline has already published its current sample. Its timer resumes
+        // playback without replacing those outputs with an empty Delay receipt.
+        let publishes_effect_outputs = self.suspended_node.as_ref().is_some_and(|node| {
+            !matches!(self.state, InvocationState::Suspended(Suspension::Delay(_)))
+                || self
+                    .frames
+                    .last()
+                    .and_then(|frame| frame.graph.nodes.get(node))
+                    .is_none_or(|node| !matches!(node.kind, NodeKind::Timeline(_)))
+        });
+        if publishes_effect_outputs {
             let reservation = (|| {
                 let resume_outputs = failure_outputs.as_ref().unwrap_or(&self.suspended_outputs);
                 let payload_copy = resume_outputs.keys().try_fold(0usize, |sum, pin| {
@@ -282,7 +292,11 @@ impl ProgramInvocation {
             self.resume_budget_result(reservation, captured_business)?;
         }
         let resume_outputs = failure_outputs.as_ref().unwrap_or(&self.suspended_outputs);
-        if let Some(node) = self.suspended_node.take() {
+        if let Some(node) = self
+            .suspended_node
+            .take()
+            .filter(|_| publishes_effect_outputs)
+        {
             let frame = self.frames.last_mut().ok_or("suspended frame is missing")?;
             let mut checked = HostValues::new();
             for (pin, ty) in resume_outputs {
@@ -306,11 +320,12 @@ impl ProgramInvocation {
             frame.effects.insert(
                 node,
                 EffectResult {
-                    ordinal: self.deferred_wait_ordinal.take().unwrap_or(frame.ordinal),
+                    ordinal: self.deferred_wait_ordinal.unwrap_or(frame.ordinal),
                     values: checked,
                 },
             );
         }
+        self.deferred_wait_ordinal = None;
         self.suspended_outputs.clear();
         self.suspended_host_outputs = None;
         self.suspended_library = None;
@@ -598,21 +613,31 @@ impl ProgramInvocation {
                     top.node.id
                 ));
             };
-            if let Some(values) = frame.effects.get(&source) {
+            let cached = if let Some(values) = frame.effects.get(&source) {
                 if values.ordinal > frame.ordinal {
                     return Err("effect result comes from a future execution ordinal".into());
                 }
-                let value = values
-                    .values
-                    .get(&output)
-                    .ok_or("flow result output is missing")?
-                    .clone();
-                top.inputs.insert(pin, cast(value, expected)?);
-                top.index += 1;
-                return Ok(());
-            }
-            if let Some(value) = frame.cache.get(&(source.clone(), output.clone())) {
-                top.inputs.insert(pin, cast(value.clone(), expected)?);
+                Some(
+                    values
+                        .values
+                        .get(&output)
+                        .ok_or("flow result output is missing")?,
+                )
+            } else {
+                frame.cache.get(&(source.clone(), output.clone()))
+            };
+            if let Some(value) = cached {
+                let actual = value.value_type();
+                if !expected.can_cast_from(&actual) {
+                    return Err(format!("runtime value type {actual:?} is not {expected:?}"));
+                }
+                if expected != ValueType::None {
+                    self.budget.retain(clone_payload_bytes(value))?;
+                }
+                let value = value
+                    .cast_to(&expected)
+                    .ok_or("runtime value conversion is incompatible")?;
+                top.inputs.insert(pin, value);
                 top.index += 1;
                 return Ok(());
             }

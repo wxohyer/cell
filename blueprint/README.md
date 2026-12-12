@@ -82,6 +82,11 @@ DoN、DoOnce、FlipFlop、Gate 和 MultiGate 的状态属于当前运行实例�
 同一调用帧内的 Sequence 分支遇到 Delay，后续就绪分支会先执行。WaitEvent、HostTask 和挂起的子任务沿用 Cell 的调用级等待语义，恢复后才继续后续分支。
 如果同一个 Sequence 的前支直接等待某事件、后支才发送该事件，当前调用不能自己唤醒前支。请把发送放在独立事件入口（注册等待之后触发）；提前发送也不会重放。选中 Sequence 时，画布会提示已绑定同一事件的这种直接连线；不会禁止合法的外部发送者，也不推断跨函数或间接控制流。
 
+Timeline 与同一帧内的 Delay 按到期时间推进。启动播放时先执行首个 Update 和起点事件，
+再继续 Sequence 的其他就绪分支。Stop 或重新播放使旧的待推进路径失效。正放或倒放循环到边界时，
+依次发布本轮终点和下一轮起点的采样，每次经过边界触发一次对应事件。等待保留已发布的采样值，
+调试游标指向该等待对应的 Timeline 访问。
+
 ### 调用帧、Pin 检查与有界诊断
 
 `debug_snapshot` 和 `debug_watch` 校验暂停 generation、实际 FrameId 和完整作者
@@ -117,6 +122,7 @@ Runtime 必须在取消/清理调用帧之前捕获，并负责保留终止后�
 - 数据链使用迭代栈，长纯链可跨时间片推进；调用帧深度仍限制为 64。
 - 多数据输出按节点实际输出 pin 读取。执行流副作用结果保留 FrameId、节点、访问 ordinal
   和各 pin；读取第二个输出不会再执行副作用，循环下一次 flow 到达会产生新 ordinal。
+  缓存与执行结果被复制到消费节点输入时，独立文本副本在分配前计入累计预算。
 - Variable/Host 写和恢复使纯数据缓存失效；Host state epoch 变化同样失效。
 - Function 可 Yield，不能 Delay/WaitEvent/HostTask，也不能调用可挂起 Task；
   非法等待在发出 Host 副作用前拒绝。

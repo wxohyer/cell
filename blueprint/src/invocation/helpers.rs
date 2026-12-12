@@ -39,6 +39,7 @@ pub(super) fn requires_asynchronous_execution(kind: &NodeKind) -> bool {
         kind,
         NodeKind::Yield
             | NodeKind::Delay
+            | NodeKind::Timeline(_)
             | NodeKind::WaitEvent { .. }
             | NodeKind::HostTask { .. }
             | NodeKind::LibraryTask { .. }

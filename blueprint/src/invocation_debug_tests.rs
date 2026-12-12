@@ -174,6 +174,111 @@ fn deferred_delay_keeps_original_visit_in_wait_cursor_and_trace() {
         && e.cursor.ordinal == cursor.ordinal && e.cursor.phase == DebugPhase::AfterEffect).count(), 1);
 }
 
+#[test]
+fn timeline_wait_shares_sequence_delays_and_keeps_its_sample_site() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into(), "out_2".into()],
+        }),
+    ));
+    graph.add_node(Node::new(
+        "timeline",
+        NodeKind::Timeline(Arc::new(blueprint_definition::TimelineDefinition {
+            length: 0.01,
+            looping: true,
+            ..Default::default()
+        })),
+    ));
+    graph.add_node(Node::new("delay", NodeKind::Delay));
+    constant(&mut graph, "seconds", Value::Float(0.005));
+    graph
+        .connect("seconds", "out", "delay", "duration")
+        .unwrap();
+    for (id, message) in [
+        ("update", "sample"),
+        ("sibling", "now"),
+        ("delayed", "soon"),
+    ] {
+        graph.add_node(Node::new(id, NodeKind::ConsoleLog { prefix: None }));
+        constant(&mut graph, message, Value::Str(message.into()));
+        graph.connect(message, "out", id, "in").unwrap();
+    }
+    graph
+        .connect_execution_pin("seq", "out_0", "timeline", "play_from_start")
+        .unwrap();
+    graph.connect_execution("seq", "out_1", "sibling").unwrap();
+    graph.connect_execution("seq", "out_2", "delay").unwrap();
+    graph
+        .connect_execution("timeline", "update", "update")
+        .unwrap();
+    graph
+        .connect_execution("delay", "completed", "delayed")
+        .unwrap();
+
+    let (mut program, entry) = program(graph, "seq", vec![]);
+    mark_sources(&mut program);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    vm.set_debug_capture_policy(DebugCapturePolicy::editor())
+        .unwrap();
+    let mut host = FakeHost::default();
+    let first_wait =
+        InvocationState::Suspended(Suspension::Delay(std::time::Duration::from_millis(5)));
+    assert_eq!(complete(&mut vm, &mut host, 1), first_wait);
+    assert_eq!(
+        host.messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        ["sample", "now"]
+    );
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert_eq!(complete(&mut vm, &mut host, 1), first_wait);
+    assert_eq!(host.messages.last().unwrap().text, "soon");
+
+    vm.debug_request_pause().unwrap();
+    let pause = vm.debug_pause().unwrap().clone();
+    assert_eq!(pause.cursor.runtime_node, "timeline");
+    assert_eq!(vm.source_location(), Some(pause.cursor.source.clone()));
+    assert!(pause.cursor.ordinal < host.messages[1].call.ordinal);
+    let trace = vm.debug_trace(128, 32 * 1024).unwrap();
+    assert_eq!(
+        trace
+            .events
+            .iter()
+            .filter(|e| e.cursor == pause.cursor)
+            .count(),
+        1
+    );
+    vm.debug_resume(pause.generation, DebugCommand::Continue)
+        .unwrap();
+    assert_eq!(vm.step(&mut host, 1).state, first_wait);
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert_eq!(
+        vm.frames.last().unwrap().effects["timeline"].values["track_0"],
+        Value::Float(0.0),
+    );
+    assert_eq!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Suspended(Suspension::Delay(std::time::Duration::from_millis(10))),
+    );
+    assert_eq!(
+        host.messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        ["sample", "now", "soon", "sample", "sample"]
+    );
+}
+
 fn mark_sources(program: &mut CompiledProgram) {
     let mut ids = cell_id::SystemIdGenerator;
     for (graph_id, graph) in &program.graphs {

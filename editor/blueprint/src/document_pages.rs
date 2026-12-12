@@ -69,6 +69,7 @@ const OPERATIONS: &[&str] = &[
     "blueprint.property_set",
     "blueprint.pin_connect",
     "blueprint.pin_disconnect",
+    "blueprint.library_call_create",
     "blueprint.library_error_mode",
 ];
 
@@ -493,6 +494,15 @@ pub(crate) fn open(
     }
     let (graphs, next_ordinals) = decode_graph_pages_with_order(asset, graph_order, groups)?;
     inline.graphs = graphs;
+    open_program(environment, asset, program, next_ordinals)
+}
+
+fn open_program(
+    environment: Arc<Environment>,
+    asset: AssetId,
+    program: BlueprintProgramDocument,
+    next_ordinals: BTreeMap<GraphId, u32>,
+) -> Result<Arc<dyn ProjectDomainWorkingState>> {
     let bytes = crate::program_document::encode_program_with_host(&program, &host(&environment))?;
     let bytes = Arc::new(bytes.into_boxed_slice().into_vec());
     environment.require_record_construction_plan()?;
@@ -610,6 +620,86 @@ fn decode_graph_pages_with_order(
         ));
     }
     Ok((output, next_ordinals))
+}
+
+/// A resource edit can change both the retained declaration and the exact
+/// dependency set. Rebuild the indexed root with the same validation as open,
+/// but persist only the shell and the affected stable node group.
+pub(crate) fn prepare_library_call(
+    environment: Arc<Environment>,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+    context: &ProjectDomainPrepareContext,
+    sources: &cell_project::ProjectDomainDescriptors,
+) -> Result<ProjectDocumentPageChanges> {
+    let asset = context.asset();
+    let root = source
+        .as_any()
+        .and_then(|s| s.downcast_ref::<Working>())
+        .ok_or_else(|| invalid("selected Program working root is missing"))?;
+    let (_, target) = parse_graph_target(&request.target)
+        .ok_or_else(|| invalid("library creation requires a graph"))?;
+    let GraphTarget::Definition { graph, .. } = target;
+    let mut ordinals = root.next_ordinals.as_ref().clone();
+    let slot = ordinals
+        .get_mut(&graph)
+        .ok_or_else(|| invalid("Program graph order missing"))?;
+    let ordinal = *slot;
+    *slot = ordinal
+        .checked_add(1)
+        .ok_or_else(|| budget("Program node order exhausted"))?;
+    let applied = crate::program_adapter::create_library_call(
+        asset,
+        &source.encode(),
+        revision,
+        request,
+        sources,
+        context,
+        &host(&environment),
+    )?;
+    let program =
+        crate::program_document::decode_program_with_host(&applied.bytes, &host(&environment))?;
+    let candidate = open_program(environment, asset, program, ordinals)?;
+    let next = candidate
+        .as_any()
+        .and_then(|s| s.downcast_ref::<Working>())
+        .ok_or_else(|| invalid("prepared Program working root is missing"))?;
+    let birth = incremental::node_insert::NodeCreateBirth::from_context(context);
+    let node = crate::project_adapter::confirmed_create_id(request, &birth)?;
+    let mut splices = Vec::new();
+    edit_shell(
+        asset,
+        pages,
+        &root.attachment,
+        &next.attachment,
+        &Effect {
+            library_imports: true,
+            ..Default::default()
+        },
+        &mut splices,
+    )?;
+    edit_nodes(
+        asset,
+        pages,
+        &[GraphNodeEdits {
+            graph,
+            before: root.definition().graph(target),
+            after: next.definition().graph(target),
+            nodes: BTreeMap::from([(node, Some(ordinal))]),
+        }],
+        &mut splices,
+    )?;
+    Ok(ProjectDocumentPageChanges {
+        candidate,
+        result: cell_project::ProjectDomainDeltaResult {
+            delta: serde_json::Value::Null,
+            diff: applied.diff,
+            reverse_diff: applied.reverse_diff,
+        },
+        splices,
+    })
 }
 
 pub(crate) fn prepare(
@@ -899,6 +989,7 @@ fn definition(
 struct Effect {
     graphs: BTreeMap<GraphTarget, GraphEffect>,
     event_declarations: bool,
+    library_imports: bool,
     variable: Option<VariableId>,
     interface: Option<ExportId>,
 }
@@ -1110,6 +1201,18 @@ fn edit_shell(
         return Err(invalid(
             "Program shell definition differs from author state",
         ));
+    }
+    if footprint.library_imports {
+        if !definition
+            .library_imports
+            .iter()
+            .eq(current.current_library_imports())
+        {
+            return Err(invalid(
+                "Program library declarations differ from author state",
+            ));
+        }
+        definition.library_imports = next.current_library_imports().cloned().collect();
     }
     if footprint.event_declarations {
         if definition.main_event_graph != current.main_event_graph()

@@ -138,14 +138,33 @@ impl<S: AsyncStorage> Session<S> {
                                 seq: head.sequence,
                             },
                         );
-                        let change = opened.adapter.prepare_document_page_changes(
-                            asset,
-                            baseline.document_revision,
-                            &opened.working,
-                            opened.body.pages(),
-                            &request,
-                            &domain_context,
-                        )?;
+                        let change = if opened.adapter.supports_resource_action(&request) {
+                            let references = opened
+                                .adapter
+                                .resource_action_sources(opened.working.as_ref(), &request)?;
+                            let reader =
+                                Reader::new(self.publisher.storage(), self.project(), context);
+                            let sources = self
+                                .document_action_sources(&reader, &head, &references, requirements)
+                                .await?;
+                            opened.adapter.prepare_document_resource_page_changes(
+                                baseline.document_revision,
+                                &opened.working,
+                                opened.body.pages(),
+                                &request,
+                                &domain_context,
+                                &sources,
+                            )?
+                        } else {
+                            opened.adapter.prepare_document_page_changes(
+                                asset,
+                                baseline.document_revision,
+                                &opened.working,
+                                opened.body.pages(),
+                                &request,
+                                &domain_context,
+                            )?
+                        };
                         if change.splices.is_empty() {
                             if !Arc::ptr_eq(&opened.working, &change.candidate)
                                 || !change.result.diff.changes.is_empty()
@@ -293,23 +312,21 @@ impl<S: AsyncStorage> Session<S> {
                         &mut budget,
                     )
                     .await?;
-                let dependencies = if working.referenced_assets()
-                    == opened.working.referenced_assets()
-                {
-                    opened.dependencies.clone()
-                } else {
-                    if working
-                        .referenced_assets()
-                        .iter()
-                        .any(|reference| reference.pinned_revision.is_some())
-                    {
-                        return Err(unsupported(
-                            "editing retained exact dependency revisions requires a version index",
-                        ));
-                    }
-                    self.check_dependencies(&reader, &head, &working, false, &mut budget)
-                        .await?
-                };
+                let dependencies =
+                    if working.referenced_assets() == opened.working.referenced_assets() {
+                        opened.dependencies.clone()
+                    } else {
+                        self.check_new_pins(
+                            &reader,
+                            &head,
+                            opened.working.referenced_assets(),
+                            working.referenced_assets(),
+                            &mut budget,
+                        )
+                        .await?;
+                        self.check_dependencies(&reader, &head, &working, false, &mut budget)
+                            .await?
+                    };
                 requirements.extend(dependencies.iter().cloned());
                 let projected = Arc::new(Opened {
                     source,

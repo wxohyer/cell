@@ -38,8 +38,12 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 断开、函数库错误模式。Project 接受后按实际 Diff 回显，只持久化实际变化的声明 shell、
 图拓扑组和节点组。删除保留其它节点的相对顺序，将关联连线、事件入口及处理器的变化
 纳入同一个撤销步骤。当前图拓扑
-以单图为组，大图拓扑修改可能写入该组的多个页。Shared Program 与需要独立授权来源的
-跨资产操作尚未接入此入口。独立 codec 继续提供完整 Program 导出与运行准备。
+以单图为组，大图拓扑修改可能写入该组的多个页。
+
+独立 Program 通过 `blueprint.library_call_create` 创建内置和外部调用。外部来源由 Project
+在同一作者版本上核对读取权限、不可变资源身份和保存版本，Adapter 再校验库声明与实现摘要。
+创建时复用完整领域校验和双向 Diff，重建所选 Program 索引，只替换变化的声明和节点页组。
+撤销移除该次新增的调用与依赖，保留独立导入的函数包。Shared Program 仍未接入此入口。
 
 独立 Program 的 `blueprint.organize` 接受完整图引用和 `blueprint.organization` JSON。
 当前支持没有折叠组的图。自动排版（`auto_arrange`）可指定节点或用空数组整理全图，
@@ -324,7 +328,7 @@ durable Command 返回 `Validated`，memory-first 返回同游标的 `AcceptedIn
 
 外部函数包的 Project 描述由 `FunctionPackageProjectAdapter` 管理，schema 为
 `cell.blueprint_function_package_document`、版本 1，内部资源扩展名 `.cellfunclib`。
-`prepare_function_package_import` 静态验证原 `.cellfn` 后沿 sealed import 保留原归档；
+`prepare_function_package_import` 静态验证原 `.cellfn` 后由 Project 将原归档和描述同事务导入；
 领域聚合校验全部分块，Project Core 不执行 guest。来源由 Project/asset/revision 完整身份绑定。
 正式 `query_domain` 返回严格验证后的单个只读包摘要，根身份包含真实 Project/Asset，
 保留原文档 revision；查询不读 blob 或执行 guest，不产生作者历史或写操作。

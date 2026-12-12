@@ -33,7 +33,7 @@ motor.完成工作循环(snapshot) → 更新循环计数 1 → 播放一次声�
 | Rust SDK | [blueprint_node 宏](../../blueprint_function_macros/src/node_v2.rs) 处理安全、同步、非泛型的自由函数，拒绝 self。[FrameCodec](../../blueprint_function/src/node_v2.rs) 支持复合值，节点描述只标到 Compound | 需要为结构字段、接收者、事件生成静态描述。async_task 说明调度方式，当前宏不接受 Rust async fn |
 | Wasm | [静态校验与执行器](../../blueprint_function_wasm/src/unified_v2.rs) 能封装 cell.node.v2、验证 Core 模块，并在 Native 用 Wasmtime 调用。不同调用创建新 Store 和实例 | 可沿用二进制帧。不能把上一次调用的内存地址当成下一次的对象 |
 | 编译与执行 | [编译器](../../editor/blueprint_compiler/src/function_library.rs) 的 host_context 分支虽在提示中提到 v2，条件仍只接受 Builtin。[CompiledLibraryCall](../../blueprint/src/library.rs) 已有 typed、bound 和 public property 路径 | 扩充同一编译入口，区分宿主绑定与插件对象 |
-| 正式导入与执行 | [实现引用校验](../../blueprint_definition/src/function_library/validation.rs)、[函数包文档](../../editor/blueprint/src/function_package_document.rs)、[Player Task 分发](../../player/src/application_runtime_host/function_tasks.rs) 存在 ABI 1 限制。[v2 Host](../../player/src/functions/unified_v2.rs) 有按摘要和节点查找的目录，wasm32 上的 invoke_host_free 返回错误 | 单独执行器通过与产品闭环分开验收。显式加入新的合法组合，保留旧校验 |
+| 正式导入与执行 | [实现引用校验](../../blueprint_definition/src/function_library/validation.rs)、[函数包文档](../../editor/blueprint/src/function_package_document.rs)、[Player Task 分发](../../player/src/application_runtime_host/function_tasks.rs) 存在 ABI 1 限制。[v2 Host](../../player/src/functions/unified_v2.rs) 有按摘要和节点查找的目录，wasm32 上的 invoke_host_free 返回错误 | 单独执行器通过与产品闭环分开验收。显式加入新的合法组合，分别校验两类输入 |
 | 回调 | [Native 的 on_bound_object_call 桥](../../blueprint_function_wasm/src/unified_v2.rs) 把返回值转成成功或失败状态，未把返回元组写回 guest | 现阶段不能据此宣称支持双向带返回值的 RPC |
 
 **已做的交叉验证**。用现有 Rust SDK 和独立的 C 实现分别编译 Core Wasm。试验程序从 Rust 的 `advance_contract()` 取得同一份节点清单，分别封入两个模块，重新读取后按 `advance` 找入口。Native 用 Cell 的 `UnifiedV2Executor`，Chrome 用单独编写的 Worker。每种语言在两个宿主上都通过以下向量。
@@ -411,7 +411,7 @@ Runtime 按 request_id 收到 Reply(value | error) → step(continuation, reply)
 | --- | --- | --- |
 | P0 · 打通现有路径 | 在默认 v3 工程中用现有 `cell.typed.v1` 完成 `advance(state, delta) → result` 的基准。分别复核 GUI 和无窗口导入，若有阻断先仅修通用导入或装配 | 旧包导入、节点搜索、连线、执行、保存、冷重开、发布和播放均有记录，明确实际阻断位置 |
 | P1 · 静态接口 | 固化语义段、布局、规范化算法和错误码。给出机器 Schema、Rust derive 扩展、C 头文件、生成器及只读 inspect。先不写入项目 | 从密封成品离线列出字段、对象、方法、读写权限、事件。Rust/C 的语义及布局摘要相同，模块摘要允许不同 |
-| P2 · 跨语言任务 | 新版单模块包，先仅开启无宿主导入的自由函数。补齐 v2 包、引用、编译、双端执行及发布编解码 | 在真实 Editor 和发布 Player 分别执行 Rust/C，Native 与 Web 结果一致。以旧包回归证明 ABI 1 兼容 |
+| P2 · 跨语言任务 | 新版单模块包，先仅开启无宿主导入的自由函数。补齐 v2 包、引用、编译、双端执行及发布编解码 | 在真实 Editor 和发布 Player 分别执行 Rust/C，Native 与 Web 结果一致。分别验证函数包和节点模块的契约边界 |
 | P3 · 有状态对象 | 先实现创建、类型化目标、读属性、写方法和释放，再接入有界事件订阅、诊断和调试。未完成的部分按声明拒绝导入执行 | 复现第 1 节全流程。两个实例独立、同一实例连续推进、旧引用不可用、取消和异常无部分更新 |
 | P4 · 宿主互调 | 有具体用例再开只读请求、异步回复、受权写入，逐类接入 Widget、Animator 与公开接口 | 无授权不能调用，错误绑定不串对象，双端能得到真实查询值，取消、迟到和循环等待有明确结果 |
 | 后续可选 | WIT 子集导入、常驻资源对象、更多语言绑定分别评审 | 以明确供应商需求或性能数据决定，避免同时维护多套生命周期 |

@@ -366,6 +366,103 @@ impl<S: AsyncStorage> Session<S> {
         }
     }
 
+    /// The single Saved root can safely acquire pins to immutable imports.
+    /// Editable documents need a version index before new pins can outlive edits.
+    async fn immutable_import(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        asset: AssetId,
+        revision: AssetRevisionId,
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<AssetKind> {
+        let required = requirement(self.project(), Some(asset), "asset.view")?;
+        authorize(&self.metadata.policies, &self.principal, &required)?;
+        let (_, record, raw) = self
+            .selected_resource_metadata(reader, head, asset, Some(revision), limit)
+            .await?;
+        if raw != Some(revision)
+            || !self.domains.iter().any(|domain| {
+                domain.supports(&record.kind) && !domain.supports_document_project_creation()
+            })
+        {
+            return Err(unsupported(
+                "exact input requires an immutable imported resource",
+            ));
+        }
+        Ok(record.kind)
+    }
+
+    pub(super) async fn document_action_sources(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        references: &[crate::ProjectDomainAssetReference],
+        requirements: &mut BTreeSet<AuthorizationRequirement>,
+    ) -> Result<crate::ProjectDomainDescriptors> {
+        if references.len() > MAX_REFERENCE_COUNT {
+            return Err(budget("document action source count"));
+        }
+        let mut limit = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+        let mut saved = Vec::new();
+        for reference in references {
+            let asset = reference.asset;
+            let revision = reference
+                .pinned_revision
+                .ok_or_else(|| invalid("resource action requires an exact input"))?;
+            let kind = self
+                .immutable_import(reader, head, asset, revision, &mut limit)
+                .await?;
+            if reference
+                .expected_kind
+                .as_ref()
+                .is_some_and(|expected| *expected != kind)
+            {
+                return Err(invalid("document action source kind mismatch"));
+            }
+            requirements.insert(requirement(self.project(), Some(asset), "asset.view")?);
+            let request = ProjectAuthorDocumentRequest {
+                project: self.project(),
+                asset,
+                expected_project_revision: ProjectRevision::new(head.sequence),
+                max_bytes: OPEN_BYTES,
+            };
+            let source = self
+                .read_raw_execution_source(reader, head, &request, Some(revision), &mut limit)
+                .await?
+                .ok_or_else(|| invalid("missing immutable action source"))?;
+            let bytes: Arc<[u8]> = source.document.bytes.to_vec().into();
+            saved.push(crate::ProjectDomainDescriptor {
+                asset,
+                revision,
+                kind,
+                hash: BlobId::for_bytes(&bytes),
+                bytes,
+            });
+        }
+        crate::ProjectDomainDescriptors::from_verified_package(self.project(), Vec::new(), saved)
+    }
+
+    pub(super) async fn check_new_pins(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        before: &[crate::ProjectDomainAssetReference],
+        after: &[crate::ProjectDomainAssetReference],
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<()> {
+        let pins = |refs: &[crate::ProjectDomainAssetReference]| {
+            refs.iter()
+                .filter_map(|r| r.pinned_revision.map(|pin| (r.asset, pin)))
+                .collect::<BTreeSet<_>>()
+        };
+        for &(asset, revision) in pins(after).difference(&pins(before)) {
+            self.immutable_import(reader, head, asset, revision, limit)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn read_imported_document_content(
         &self,
         reader: &Reader<'_, S>,

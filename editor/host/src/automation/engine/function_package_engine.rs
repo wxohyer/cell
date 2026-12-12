@@ -704,6 +704,109 @@ mod tests {
             before
         );
     }
+    fn check_document_call_history(
+        documents: &dyn cell_project::ProjectDocumentSessionPort,
+        owner: db::AssetId,
+        entry: &blueprint_editor::LibraryCatalogEntry,
+    ) -> Vec<u8> {
+        use blueprint_editor::author_commands::{BlueprintAuthorPlan, BlueprintEditKind};
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        use cell_project::ProjectCommand;
+        let original = pollster::block_on(documents.open_document(owner)).unwrap();
+        let before = original.working.encode();
+        let program = blueprint_editor::decode_program(&before).unwrap();
+        let definition = program.attachment.inline_definition().unwrap();
+        let graph = blueprint_editor::GraphTarget::Definition {
+            definition: definition.id,
+            graph: program.main_graph,
+        };
+        let editor = blueprint_editor::BlueprintEditor::from_graph_data(
+            definition.graph(program.main_graph).unwrap(),
+        )
+        .unwrap();
+        let plan = BlueprintAuthorPlan::from_kind_for_graph(
+            owner,
+            graph,
+            &editor,
+            BlueprintEditKind::CreateLibraryCall {
+                entry: entry.clone(),
+                position: math::Vec2::new(220., 140.),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let request = cell_semantics::SemanticActionRequest {
+            request_id: SystemIdGenerator.generate(),
+            target: plan.target,
+            operation: plan.operation.parse().unwrap(),
+            arguments: plan.arguments,
+            expected_revision: Some(original.baseline.document_revision()),
+            dry_run: false,
+        };
+        let apply = |request| {
+            pollster::block_on(documents.execute_document_command(
+                original.baseline,
+                ProjectCommand::ApplySemanticAction {
+                    asset: owner,
+                    request,
+                },
+            ))
+        };
+        let source = entry.package_source.unwrap();
+        for foreign_project in [true, false] {
+            let mut wrong = request.clone();
+            let mut other = source;
+            if foreign_project {
+                other.project = SystemIdGenerator.generate::<db::ProjectId>().into_raw();
+            } else {
+                other.revision = SystemIdGenerator
+                    .generate::<db::AssetRevisionId>()
+                    .into_raw();
+            }
+            wrong.arguments.insert(
+                "blueprint.package_source".parse().unwrap(),
+                cell_semantics::SemanticValue::Text(serde_json::to_string(&other).unwrap()),
+            );
+            assert!(apply(wrong).is_err());
+            assert_eq!(
+                documents.current_open_document(owner).unwrap().baseline,
+                original.baseline
+            );
+        }
+        let receipt = apply(request).unwrap();
+        let current = documents.current_open_document(owner).unwrap();
+        assert_eq!(
+            current.baseline.document_revision(),
+            original.baseline.document_revision() + 1
+        );
+        let edited = current.working.encode();
+        let refs = current.working.referenced_assets();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].asset.into_raw(), source.asset);
+        assert_eq!(refs[0].pinned_revision.unwrap().into_raw(), source.revision);
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
+        let undo = pollster::block_on(
+            documents.execute_document_command(receipt.baseline, ProjectCommand::Undo),
+        )
+        .unwrap();
+        let restored = documents.current_open_document(owner).unwrap();
+        assert_eq!(restored.working.encode(), before);
+        assert!(restored.working.referenced_assets().is_empty());
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
+        pollster::block_on(documents.execute_document_command(undo.baseline, ProjectCommand::Redo))
+            .unwrap();
+        assert_eq!(
+            documents
+                .current_open_document(owner)
+                .unwrap()
+                .working
+                .encode(),
+            edited
+        );
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
+        edited
+    }
+
     #[test]
     fn document_function_import_reviews_cancels_and_applies_with_unrelated_dirty_work() {
         use cell_project::{ProjectCommand, ProjectCommandStatus, ProjectLifecycleCommands};
@@ -816,6 +919,25 @@ mod tests {
             Ok(json!({"status":"completed"}))
         });
         assert_eq!(deliveries, 1, "{:?}", app.receipts["grant"].state);
+        let owner = created
+            .diff
+            .changes
+            .iter()
+            .find_map(|change| {
+                if let cell_project::ProjectChange::EntryCreated { entry } = change
+                    && let ProjectEntryRef::Asset { id } = entry.key
+                {
+                    return Some(id);
+                }
+                None
+            })
+            .unwrap();
+        let call = package
+            .entries
+            .iter()
+            .find(|entry| entry.reference.identity.function_id == "lerp")
+            .unwrap();
+        let edited = check_document_call_history(documents.as_ref(), owner, call);
         drop(app);
         let saved =
             pollster::block_on(session.execute_command(ProjectCommand::SaveAll, "save".into()))
@@ -828,6 +950,9 @@ mod tests {
             cell_project::ProjectAccessMode::Writable,
         ))
         .unwrap();
+        let cold = pollster::block_on(reopened.open_document(owner)).unwrap();
+        assert_eq!(cold.working.encode(), edited);
+        assert_eq!(cold.working.referenced_assets().len(), 1);
         let port =
             crate::session_api::mount_selected_document_session_port(reopened, None, None).unwrap();
         let packages = pollster::block_on(

@@ -657,6 +657,21 @@ pub trait ProjectDomainAdapter: Send + Sync {
             "domain has no paged edit producer",
         ))
     }
+    /// Paged resource actions may bind exact, immutable inputs verified by Project.
+    /// Never fall through to the ordinary producer without those descriptors.
+    fn prepare_document_resource_page_changes(
+        &self,
+        _revision: u64,
+        _source: &std::sync::Arc<dyn ProjectDomainWorkingState>,
+        _pages: &crate::ProjectDocumentPages,
+        _request: &SemanticActionRequest,
+        _context: &ProjectDomainPrepareContext,
+        _sources: &crate::ProjectDomainDescriptors,
+    ) -> Result<crate::ProjectDocumentPageChanges, ProjectCommandError> {
+        Err(crate::document_session::unsupported(
+            "domain has no paged resource action producer",
+        ))
+    }
     /// Prepare a single semantic transaction against the original ordered groups.
     fn prepare_document_page_changes(
         &self,

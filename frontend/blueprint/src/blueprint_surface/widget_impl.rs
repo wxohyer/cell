@@ -7,6 +7,7 @@ impl Widget for View {
         self.inline_editor.event_once_theme = *theme;
         self.inline_editor.event_once_menu.apply_theme(theme);
         self.node_search.apply_theme(theme);
+        self.variable_access_menu.apply_theme(theme);
     }
     fn id(&self) -> WidgetId {
         self.id
@@ -21,7 +22,9 @@ impl Widget for View {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.organization_layout_pending() {
+        if self.organization_layout_pending()
+            || (self.variable_access_menu.is_visible() && !self.variable_access_menu_valid())
+        {
             return eui::WidgetInvalidation::Layout;
         }
         let dirty = self.dirty
@@ -158,16 +161,21 @@ impl Widget for View {
                         && release.is_none()
                         && !has_retracting_wires
                         && self.inline_editor.field.is_none()
-                        && self.render_caches.pan_cache.borrow_mut().prepare_selection_with_wires(
-                            r,
-                            d,
-                            // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
-                            0,
-                            selection,
-                            scale,
-                            self.wire_preview(d),
-                            s.input_event_icons(),
-                        )
+                        && self
+                            .render_caches
+                            .pan_cache
+                            .borrow_mut()
+                            .prepare_selection_with_wires(
+                                r,
+                                d,
+                                // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
+                                0,
+                                selection,
+                                scale,
+                                self.wire_preview(d),
+                                s.input_event_icons(),
+                                s.variable_access_titles(),
+                            )
                     {
                         self.render_caches.cache_presented.set(true);
                         if self.hover.pin_hover.has_connected_wire(d, self.wire_preview(d)) {
@@ -632,6 +640,9 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties(visitor);
             self.org.organization_controls.visit(visitor);
+            if self.variable_access_menu.is_visible() && self.variable_access_menu_valid() {
+                visitor(&self.variable_access_menu);
+            }
             if self.org.organization_menu.is_visible() && self.organization_menu_valid() {
                 visitor(&self.org.organization_menu);
             }
@@ -662,6 +673,9 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties_mut(visitor);
             self.org.organization_controls.visit_mut(visitor);
+            if self.variable_access_menu.is_visible() && self.variable_access_menu_valid() {
+                visitor(&mut self.variable_access_menu);
+            }
             if self.org.organization_menu.is_visible() && self.organization_menu_valid() {
                 visitor(&mut self.org.organization_menu);
             }
@@ -723,7 +737,9 @@ impl Widget for View {
                 return;
             }
         }
-        if ctx.target() == self.inline_editor.event_once_menu.id() || ctx.target() == self.org.organization_menu.id()
+        if ctx.target() == self.inline_editor.event_once_menu.id()
+            || ctx.target() == self.org.organization_menu.id()
+            || ctx.target() == self.variable_access_menu.id()
         {
             return;
         }

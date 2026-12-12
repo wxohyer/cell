@@ -1,5 +1,6 @@
 //! 将蓝图作者节点投影到共享层级 Widget。
 use crate::author_members::{AuthorMemberSelection, DeclarationContext, MemberCategory};
+use crate::blueprint_surface::variable_access::{variable_access_title, variable_access_titles};
 use blueprint_editor::{BlueprintDefinition, FunctionPurity, GraphTarget, InterfaceKind};
 use blueprint_editor::{BlueprintEditor, NodeTemplate};
 use eui::{TreeNode, TreeNodeIcon};
@@ -208,7 +209,7 @@ pub fn roots_with_members(
 ) -> Vec<TreeNode> {
     let mut result = member_roots(context, definition);
     let mut canvas = TreeNode::new("当前画布节点").with_key("blueprint.canvas.nodes");
-    for node in roots(document) {
+    for node in canvas_roots(document, Some(definition)) {
         canvas.add_child(node);
     }
     result.push(canvas);
@@ -216,11 +217,24 @@ pub fn roots_with_members(
 }
 
 pub fn roots(document: &BlueprintEditor) -> Vec<TreeNode> {
+    canvas_roots(document, None)
+}
+
+/// Show bound variable names from the same author snapshot as the canvas.
+pub fn canvas_roots(
+    document: &BlueprintEditor,
+    definition: Option<&BlueprintDefinition>,
+) -> Vec<TreeNode> {
+    let names = definition.map(variable_access_titles);
     document
         .nodes
         .iter()
         .map(|node| {
-            TreeNode::new(&node.title)
+            let title = names
+                .as_ref()
+                .and_then(|names| variable_access_title(node, names))
+                .unwrap_or(&node.title);
+            TreeNode::new(title)
                 .with_key(node.id.to_string())
                 .with_secondary(node.template.category().label())
                 .with_icon(TreeNodeIcon::reference(match node.template {

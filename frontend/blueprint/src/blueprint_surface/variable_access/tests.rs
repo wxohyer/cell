@@ -1,0 +1,275 @@
+use super::*;
+use blueprint_editor::{AuthorValue, PinType, VariableDeclaration, behavior::member_ref};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+const SIZE: Vec2 = Vec2::new(800., 600.);
+const DROP_POINT: Vec2 = Vec2::new(400., 280.);
+
+fn fixture() -> (BlueprintViews, UiScene, BlueprintEditContext, VariableId) {
+    let mut ids = SequenceIdGenerator::new(850_000);
+    let graph = Arc::new(BlueprintEditor::new());
+    let context = BlueprintEditContext {
+        project: ids.generate(),
+        asset: ids.generate(),
+        graph: crate::test_support::current_graph(&graph),
+        project_revision: cell_project::ProjectRevision::new(1),
+        document_revision: 1,
+    };
+    let views = BlueprintViews::new();
+    views.set_edit_context(Some(context), false, false);
+    views.sync_author_snapshot(graph, context, None, String::new());
+    let mut scene = UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+    scene.update(SIZE, Default::default());
+    canvas(&scene).publish_geometry();
+    (views, scene, context, ids.generate())
+}
+
+fn canvas(scene: &UiScene) -> &View {
+    scene.root().as_any().downcast_ref::<View>().unwrap()
+}
+
+fn drop_payload(
+    views: &BlueprintViews,
+    variable: VariableId,
+    mode: BlueprintVariableDropMode,
+) -> BlueprintVariableDrop {
+    let geometry = views.canvas_geometry().unwrap();
+    let context = geometry.context;
+    let GraphTarget::Definition { definition, .. } = context.graph;
+    BlueprintVariableDrop {
+        context,
+        geometry,
+        variable: member_ref(context.asset.into_raw(), definition, "variables", variable),
+        label: "Health".into(),
+        point: DROP_POINT,
+        mode,
+    }
+}
+
+fn pointer(scene: &mut UiScene, position: Vec2, kind: eui::PointerEventKind) -> eui::UiFrame {
+    scene.update_with_event(
+        SIZE,
+        Default::default(),
+        UiEventKind::Pointer(eui::PointerEvent {
+            kind,
+            button: eui::PointerButton::Primary,
+            position,
+            pressed: kind == eui::PointerEventKind::Down,
+            modifiers: Default::default(),
+        }),
+    )
+}
+
+fn key(scene: &mut UiScene, key: eui::UiKey) -> eui::UiFrame {
+    scene.update_with_event(
+        SIZE,
+        Default::default(),
+        UiEventKind::Key(eui::UiKeyEvent {
+            key,
+            repeat_count: 1,
+            modifiers: Default::default(),
+        }),
+    )
+}
+
+fn dispatch(views: &BlueprintViews, scene: &mut UiScene, frame: &eui::UiFrame) {
+    for action in &frame.actions {
+        views.handle_variable_drop_action(action, scene);
+    }
+}
+
+fn expect_edit(views: &BlueprintViews, drop: &BlueprintVariableDrop, template: NodeTemplate) {
+    let [action]: [BlueprintEditAction; 1] = views.take_edit_actions().try_into().unwrap();
+    assert_eq!(action.context, drop.context);
+    assert_eq!(
+        action.kind,
+        BlueprintEditKind::CreateVariableAccess {
+            template,
+            variable: drop.variable.clone(),
+            position: drop.geometry.screen_to_document(drop.point).unwrap(),
+        },
+    );
+}
+
+#[test]
+fn direct_drop_uses_the_presented_transform_without_mutating_the_view_document() {
+    let (views, mut scene, _, variable) = fixture();
+    let original = views.canvas_geometry().unwrap();
+    let retired = drop_payload(&views, variable, BlueprintVariableDropMode::Get);
+    let author = views.state.borrow().author.document.clone().unwrap();
+    assert!(views.navigate_canvas(&mut scene, DROP_POINT, Vec2::new(40., 20.), 1.4, false));
+    scene.update(SIZE, Default::default());
+    canvas(&scene).publish_geometry();
+    assert_ne!(views.canvas_geometry(), Some(original));
+    assert!(!views.drop_variable(retired, &mut scene));
+    for (mode, template) in [
+        (BlueprintVariableDropMode::Get, NodeTemplate::GetVariable),
+        (BlueprintVariableDropMode::Set, NodeTemplate::SetVariable),
+    ] {
+        let drop = drop_payload(&views, variable, mode);
+        assert!(views.drop_variable(drop.clone(), &mut scene));
+        assert!(!canvas(&scene).variable_access_menu.is_visible());
+        expect_edit(&views, &drop, template);
+    }
+    assert!(Arc::ptr_eq(
+        &author,
+        views.state.borrow().author.document.as_ref().unwrap(),
+    ));
+}
+
+#[test]
+fn direct_drop_retires_if_busy_before_the_host_drains_the_intent() {
+    let (views, mut scene, context, variable) = fixture();
+    let drop = drop_payload(&views, variable, BlueprintVariableDropMode::Get);
+    assert!(views.drop_variable(drop, &mut scene));
+    views.set_edit_context(Some(context), false, true);
+    views.set_edit_context(Some(context), false, false);
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn menu_uses_the_frozen_drop_anchor_for_pointer_and_keyboard_confirmations() {
+    let (views, mut scene, _, variable) = fixture();
+    let drop = drop_payload(&views, variable, BlueprintVariableDropMode::Choose);
+    assert!(views.drop_variable(drop.clone(), &mut scene));
+    scene.update(SIZE, Default::default());
+    assert!(scene.overlay_keyboard_owned());
+    assert!(views.take_edit_actions().is_empty());
+    let menu = &canvas(&scene).variable_access_menu;
+    assert_eq!(menu.items()[0].label, "Get Health");
+    assert_eq!(menu.items()[1].label, "Set Health");
+    let bounds = menu.item_bounds(1).unwrap();
+    let point = (bounds.min + bounds.max) * 0.5;
+    let down = pointer(&mut scene, point, eui::PointerEventKind::Down);
+    dispatch(&views, &mut scene, &down);
+    assert!(views.take_edit_actions().is_empty());
+    let up = pointer(&mut scene, point, eui::PointerEventKind::Up);
+    dispatch(&views, &mut scene, &up);
+    dispatch(&views, &mut scene, &up);
+    expect_edit(&views, &drop, NodeTemplate::SetVariable);
+
+    scene.update(SIZE, Default::default());
+    assert!(views.drop_variable(drop.clone(), &mut scene));
+    scene.update(SIZE, Default::default());
+    let highlight = key(&mut scene, eui::UiKey::ArrowDown);
+    dispatch(&views, &mut scene, &highlight);
+    let selected = key(&mut scene, eui::UiKey::Enter);
+    dispatch(&views, &mut scene, &selected);
+    expect_edit(&views, &drop, NodeTemplate::GetVariable);
+}
+
+#[test]
+fn dismissing_or_expiring_a_menu_cannot_queue_a_node() {
+    let (views, mut scene, context, variable) = fixture();
+    let drop = drop_payload(&views, variable, BlueprintVariableDropMode::Choose);
+    assert!(views.drop_variable(drop.clone(), &mut scene));
+    scene.update(SIZE, Default::default());
+    let escape = scene.update(
+        SIZE,
+        eui::UiInput {
+            cancel: true,
+            ..Default::default()
+        },
+    );
+    dispatch(&views, &mut scene, &escape);
+    assert!(!canvas(&scene).variable_access_menu.is_visible());
+    assert!(views.take_edit_actions().is_empty());
+
+    scene.update(SIZE, Default::default());
+    assert!(views.drop_variable(drop.clone(), &mut scene));
+    scene.update(SIZE, Default::default());
+    key(&mut scene, eui::UiKey::ArrowDown);
+    let selected = key(&mut scene, eui::UiKey::Enter);
+    assert!(
+        selected
+            .actions
+            .iter()
+            .any(|action| action.kind == UiActionKind::SelectionChanged)
+    );
+    views.set_edit_context(Some(context), false, true);
+    views.set_edit_context(Some(context), false, false);
+    dispatch(&views, &mut scene, &selected);
+    views.invalidate_changed_views(&mut scene);
+    scene.update(SIZE, Default::default());
+    assert!(!canvas(&scene).variable_access_menu.is_visible());
+    assert!(views.take_edit_actions().is_empty());
+
+    let mut outside = drop.clone();
+    outside.point = Vec2::new(-10., -10.);
+    assert!(!views.drop_variable(outside, &mut scene));
+    views.set_edit_context(Some(context), true, false);
+    assert!(!views.drop_variable(drop, &mut scene));
+}
+
+#[test]
+fn window_blur_and_outside_click_close_the_menu() {
+    let (views, mut scene, _, variable) = fixture();
+    let drop = drop_payload(&views, variable, BlueprintVariableDropMode::Choose);
+    assert!(views.drop_variable(drop.clone(), &mut scene));
+    scene.update(SIZE, Default::default());
+    assert_eq!(
+        scene.focused_widget(),
+        Some(canvas(&scene).variable_access_menu.id())
+    );
+    let blur = scene.update(
+        SIZE,
+        eui::UiInput {
+            window_focused: Some(false),
+            ..Default::default()
+        },
+    );
+    dispatch(&views, &mut scene, &blur);
+    assert!(!canvas(&scene).variable_access_menu.is_visible());
+    assert!(views.take_edit_actions().is_empty());
+
+    scene.update(
+        SIZE,
+        eui::UiInput {
+            window_focused: Some(true),
+            ..Default::default()
+        },
+    );
+    assert!(views.drop_variable(drop, &mut scene));
+    scene.update(SIZE, Default::default());
+    let outside = scene.update(
+        SIZE,
+        eui::UiInput {
+            pointer: Some(eui::PointerState {
+                position: Vec2::new(30., 30.),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..Default::default()
+        },
+    );
+    dispatch(&views, &mut scene, &outside);
+    assert!(!canvas(&scene).variable_access_menu.is_visible());
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn bound_titles_follow_declaration_names_and_keep_custom_titles() {
+    let mut ids = SequenceIdGenerator::new(860_000);
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    let variable = ids.generate();
+    definition.variables.push(VariableDeclaration {
+        id: variable,
+        name: "Health".into(),
+        data_type: PinType::Integer,
+        default: AuthorValue::Integer(1),
+    });
+    let mut get = BlueprintNode::new(ids.generate(), NodeTemplate::GetVariable, Vec2::ZERO);
+    get.property = NodeProperty::Variable(Some(variable));
+    let mut set = BlueprintNode::new(ids.generate(), NodeTemplate::SetVariable, Vec2::ZERO);
+    set.property = NodeProperty::Variable(Some(variable));
+    let titles = variable_access_titles(&definition);
+    assert_eq!(variable_access_title(&get, &titles), Some("Get Health"));
+    assert_eq!(variable_access_title(&set, &titles), Some("Set Health"));
+    definition.variables[0].name = "MaxHealth".into();
+    let renamed = variable_access_titles(&definition);
+    assert_eq!(variable_access_title(&get, &renamed), Some("Get MaxHealth"));
+    assert_eq!(get.title, get.template.title());
+    set.title = "Restore Health".into();
+    assert_eq!(variable_access_title(&set, &renamed), None);
+}

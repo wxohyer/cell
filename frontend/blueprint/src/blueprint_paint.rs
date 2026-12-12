@@ -25,6 +25,12 @@ const WIRE_FEATHER_WIDTH: f32 = BlueprintCanvasTheme::DEFAULT.wire_feather_width
 const WIRE_FEATHER_ALPHA_SCALE: f32 = BlueprintCanvasTheme::DEFAULT.wire_feather_alpha_scale;
 const WIRE_RING_WIDTH: f32 = BlueprintCanvasTheme::DEFAULT.wire_ring_width;
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NodeHeader<'a> {
+    pub icon: Option<&'a eui::IconRef>,
+    pub title: Option<&'a str>,
+}
+
 /// 基于距离的形状融合及拖动/释放动画可见连接颈反馈。
 pub(crate) struct WireFusion {
     pub cursor_radius: f32,
@@ -1089,12 +1095,19 @@ impl BlueprintPaint {
         position: Vec2,
         transform: (Vec2, f32),
     ) {
-        Self::draw_node_with_icon(
-            renderer, editor, viewport, node, selected, position, transform, None,
+        Self::draw_node_with_header(
+            renderer,
+            editor,
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            NodeHeader::default(),
         );
     }
 
-    pub(crate) fn draw_node_with_icon(
+    pub(crate) fn draw_node_with_header(
         renderer: &mut Renderer<'_>,
         editor: &BlueprintEditor,
         viewport: Rect,
@@ -1102,7 +1115,7 @@ impl BlueprintPaint {
         selected: bool,
         position: Vec2,
         transform: (Vec2, f32),
-        input_icon: Option<&eui::IconRef>,
+        header: NodeHeader<'_>,
     ) {
         let (origin, scale) = transform;
         Self::draw_node_with_connectivity(
@@ -1118,7 +1131,7 @@ impl BlueprintPaint {
             selected,
             position,
             (origin, scale),
-            input_icon,
+            header,
             None,
         );
     }
@@ -1132,12 +1145,19 @@ impl BlueprintPaint {
         position: Vec2,
         transform: (Vec2, f32),
     ) {
-        Self::draw_node_with_pin_state_and_icon(
-            renderer, connected, viewport, node, selected, position, transform, None,
+        Self::draw_node_with_pin_state_and_header(
+            renderer,
+            connected,
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            NodeHeader::default(),
         );
     }
 
-    pub(crate) fn draw_node_with_pin_state_and_icon(
+    pub(crate) fn draw_node_with_pin_state_and_header(
         renderer: &mut Renderer<'_>,
         connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
         viewport: Rect,
@@ -1145,15 +1165,15 @@ impl BlueprintPaint {
         selected: bool,
         position: Vec2,
         transform: (Vec2, f32),
-        input_icon: Option<&eui::IconRef>,
+        header: NodeHeader<'_>,
     ) {
-        Self::draw_node_with_pin_state_and_icon_skipping(
-            renderer, connected, viewport, node, selected, position, transform, input_icon, None,
+        Self::draw_node_with_pin_state_and_header_skipping(
+            renderer, connected, viewport, node, selected, position, transform, header, None,
         );
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw_node_with_pin_state_and_icon_skipping(
+    pub(crate) fn draw_node_with_pin_state_and_header_skipping(
         renderer: &mut Renderer<'_>,
         connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
         viewport: Rect,
@@ -1161,7 +1181,7 @@ impl BlueprintPaint {
         selected: bool,
         position: Vec2,
         transform: (Vec2, f32),
-        input_icon: Option<&eui::IconRef>,
+        header: NodeHeader<'_>,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
     ) {
         let (origin, scale) = transform;
@@ -1173,7 +1193,7 @@ impl BlueprintPaint {
             selected,
             position,
             (origin, scale),
-            input_icon,
+            header,
             skip_pins,
         );
     }
@@ -1237,7 +1257,7 @@ impl BlueprintPaint {
         selected: bool,
         position: Vec2,
         transform: (Vec2, f32),
-        input_icon: Option<&eui::IconRef>,
+        heading: NodeHeader<'_>,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
     ) {
         let (origin, scale) = transform;
@@ -1327,7 +1347,8 @@ impl BlueprintPaint {
             template_color(node.template, node.enabled),
         );
 
-        let icon_slot = if let Some(icon) = input_icon
+        let icon_slot = if let Some(icon) = heading
+            .icon
             .cloned()
             .or_else(|| default_header_icon(node.template))
         {
@@ -1351,7 +1372,7 @@ impl BlueprintPaint {
                 rect.min.x + 13.0 * scale + icon_slot,
                 rect.min.y + 6.0 * scale,
             ),
-            &node.title,
+            heading.title.unwrap_or(&node.title),
             if node.enabled {
                 Color32::from_rgb(242, 246, 252)
             } else {

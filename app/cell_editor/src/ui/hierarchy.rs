@@ -232,10 +232,12 @@ impl CellEditor {
                             });
                     }
                     HierarchyKind::Blueprint => {
-                        roots = self
-                            .project_controller
-                            .blueprint_snapshot()
-                            .map(|s| blueprint_editor_frontend::hierarchy::roots(&s.document));
+                        roots = self.project_controller.blueprint_snapshot().map(|s| {
+                            blueprint_editor_frontend::hierarchy::canvas_roots(
+                                &s.document,
+                                s.author_definition.as_deref(),
+                            )
+                        });
                     }
                 }
             }

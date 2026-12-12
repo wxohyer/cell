@@ -650,6 +650,7 @@ impl BlueprintViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
         if s.author.context != context || s.read_only != read_only || s.busy != busy {
+            s.retire_variable_access();
             if read_only
                 || s.author.context
                     .zip(context)

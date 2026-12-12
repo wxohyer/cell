@@ -33,6 +33,72 @@ impl VariableTree {
 }
 
 impl CellEditor {
+    fn variable_drop_geometry(&self) -> Option<crate::blueprint_surface::CanvasGeometry> {
+        let tree = self.variable_tree.as_ref()?;
+        let controller = &self.project_controller;
+        if tree.generation != controller.application_session_generation()
+            || !self.tool_view_visible("blueprint-variables")
+            || !controller.supports_bound_variable_drop()
+            || !self.editor_area_visible()
+            || self.application_run_ui.running()
+            || self.application_run_ui.graph_trial_canvas.is_some()
+            || self.has_blueprint_member_draft()
+            || self.blueprint_member_submission.is_some()
+            || !controller.can_modify_project()
+            || controller.blueprint_author_admission_pending()
+        {
+            return None;
+        }
+        let context = controller.blueprint_edit_context()?;
+        self.blueprint_views.canvas_geometry().filter(|geometry| {
+            geometry.context == context
+                && tree
+                    .panel
+                    .context()
+                    .and_then(|source| source.graph_context())
+                    == Some(context)
+        })
+    }
+
+    pub(super) fn sync_variable_drop_geometry(&mut self, focused: bool) {
+        let geometry = if focused {
+            self.variable_drop_geometry()
+        } else {
+            None
+        };
+        if let Some(tree) = &mut self.variable_tree {
+            tree.panel
+                .set_drop_geometry(&mut self.declarative, geometry);
+        }
+    }
+
+    pub(super) fn process_blueprint_variable_drops(&mut self) -> bool {
+        let Some(tree) = &mut self.variable_tree else {
+            return false;
+        };
+        for drop in tree.panel.take_variable_drops() {
+            if self.variable_drop_geometry() == Some(drop.geometry)
+                && self
+                    .editor_documents
+                    .canvas_point_available(&self.declarative, drop.point)
+                && self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .overlay_manager()
+                    .topmost_blocking(drop.point)
+                    .is_none()
+                && self
+                    .blueprint_views
+                    .drop_variable(drop, self.declarative.runtime_mut().scene_mut())
+            {
+                // Only one gesture may start a command or open a chooser per frame.
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn sync_variable_tree(&mut self, slot: WidgetId) {
         let visible = self.tool_view_visible("blueprint-variables");
         let generation = self.project_controller.application_session_generation();

@@ -10,7 +10,7 @@ use cell_project::{
 use eui::{SemanticsAction, SemanticsActionRequest, SemanticsNode, SemanticsRole, Widget};
 use eui_components::{SideBarHost, Workbench};
 use eui_winit::EuiApplication;
-use input::UiInputCollector;
+use input::{UiInputCollector, UiInputKey, UiModifiers};
 use math::Vec2;
 use std::process::Command;
 use std::sync::Arc;
@@ -126,6 +126,7 @@ fn check_workbench() {
 
     check_variable_tree(&mut app, &mut input);
     check_function_tree(&mut app, &mut input);
+    check_variable_drop(&mut app, &mut input);
 
     for (command, key) in [
         ("view.blueprint-variables", "variable-declarations"),
@@ -223,7 +224,7 @@ fn control(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
         node.semantics.label.as_deref() == Some(name)
             && matches!(
                 node.semantics.role,
-                SemanticsRole::Button | SemanticsRole::Tab
+                SemanticsRole::Button | SemanticsRole::Tab | SemanticsRole::MenuItem
             )
     })
 }
@@ -434,6 +435,88 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
             })
             .is_some()
     });
+}
+
+fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector) {
+    fn row(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
+        find_semantic(app, |node| {
+            node.semantics.role == SemanticsRole::TreeItem
+                && node.semantics.label.as_deref() == Some(name)
+        })
+    }
+    fn drag(
+        app: &mut CellEditor,
+        input: &mut UiInputCollector,
+        target: Vec2,
+        modifiers: UiModifiers,
+    ) {
+        let bounds = row(app, "Rotation").expect("instance variable row").bounds;
+        let from = Vec2::new(bounds.min.x + 52., (bounds.min.y + bounds.max.y) * 0.5);
+        input.modifiers_input(modifiers);
+        input.pointer_moved(from);
+        input.primary_pressed();
+        frame(app, input);
+        input.pointer_moved((from + target) * 0.5);
+        frame(app, input);
+        input.pointer_moved(target);
+        frame(app, input);
+        input.primary_released();
+        frame(app, input);
+        input.modifiers_input(Default::default());
+        frame(app, input);
+    }
+    let ready = |app: &CellEditor| control(app, "新建变量").is_some_and(|node| node.enabled);
+    let clear = |app: &CellEditor| {
+        ready(app)
+            && control(app, "Get Rotation").is_none()
+            && row(app, "Get Rotation").is_none()
+            && row(app, "Set Rotation").is_none()
+            && row(app, "Rotation").is_some()
+    };
+    wait_for(app, input, "ready to drag", clear);
+    drag(app, input, Vec2::new(180., 315.), UiModifiers::default());
+    assert!(clear(app), "drop outside the canvas must cancel");
+    let canvas = Vec2::new(695., 315.);
+    drag(app, input, canvas, UiModifiers::default());
+    let menu = |app: &CellEditor| {
+        control(app, "Get Rotation").is_some_and(|node| node.enabled)
+            && control(app, "Set Rotation").is_some_and(|node| node.enabled)
+    };
+    wait_for(app, input, "variable access menu", menu);
+    input.key_input(UiInputKey::Escape, true, false);
+    input.key_input(UiInputKey::Escape, false, false);
+    wait_for(app, input, "dismiss variable access menu", clear);
+
+    for (name, modifiers) in [
+        ("Get Rotation", UiModifiers::default()),
+        (
+            "Set Rotation",
+            UiModifiers {
+                alt: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "Get Rotation",
+            UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        ),
+    ] {
+        drag(app, input, canvas, modifiers);
+        if modifiers == UiModifiers::default() {
+            wait_for(app, input, "reopen variable access menu", menu);
+            click(app, input, name);
+        }
+        wait_for(app, input, name, |app| {
+            ready(app)
+                && row(app, name).is_some()
+                && control(app, "撤销").is_some_and(|node| node.enabled)
+        });
+        click(app, input, "撤销");
+        wait_for(app, input, "one Undo removes only the new node", clear);
+    }
 }
 
 fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {

@@ -215,7 +215,7 @@ impl View {
                 .filter(|p| p.node == node.id && state.author.context == Some(p.context));
             let painted = self.previewed_node(node, &state);
             let drawn = painted.as_ref().unwrap_or(node);
-            BlueprintPaint::draw_node_with_pin_state_and_icon_skipping(
+            BlueprintPaint::draw_node_with_pin_state_and_header_skipping(
                 renderer,
                 &connected,
                 self.bounds,
@@ -223,7 +223,10 @@ impl View {
                 selected.contains(&node.id),
                 position,
                 (origin, scale),
-                state.input_event_icon(node.id),
+                crate::blueprint_paint::NodeHeader {
+                    icon: state.input_event_icon(node.id),
+                    title: state.variable_access_title(drawn),
+                },
                 skip_pins,
             );
             if let Some(preview) = preview.filter(|p| p.field == Field::Value) {
@@ -351,7 +354,7 @@ impl View {
         let position = self.node_position(node);
         let painted = self.previewed_node(node, state);
         let drawn = painted.as_ref().unwrap_or(node);
-        BlueprintPaint::draw_node_with_icon(
+        BlueprintPaint::draw_node_with_header(
             renderer,
             document,
             self.bounds,
@@ -359,7 +362,10 @@ impl View {
             state.selection.selected_nodes.contains(&node.id),
             position,
             (origin, scale),
-            state.input_event_icon(node.id),
+            crate::blueprint_paint::NodeHeader {
+                icon: state.input_event_icon(node.id),
+                title: state.variable_access_title(drawn),
+            },
         );
         if let Some(preview) = state
             .inspector
@@ -595,13 +601,15 @@ impl View {
             let fx = &mut state.pin_effects;
             self.dirty |= fx.dissolve.advance(delta, theme, fx.tuning.dissolve.duration);
         }
-        let popup_was_open = self.node_search.visible();
+        let search_was_open = self.node_search.visible();
+        let variable_menu_was_open = self.variable_access_menu.is_visible();
         let organization_layout_pending = self.organization_layout_pending();
         self.cancel_stale();
         if self.inline_editor.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
         self.apply_requested_zoom();
+        self.cancel_stale_variable_access_menu();
         self.dirty |= self.hover.pin_hover.update(delta, theme);
         if let Some(mut effect) = self.interaction.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
@@ -682,7 +690,8 @@ impl View {
             self.debug_flow_phase = 0.;
         }
         eui::WidgetUpdate {
-            layout_requested: popup_was_open && !self.node_search.visible()
+            layout_requested: search_was_open && !self.node_search.visible()
+                || variable_menu_was_open && !self.variable_access_menu.is_visible()
                 || organization_layout_pending,
             ..Default::default()
         }

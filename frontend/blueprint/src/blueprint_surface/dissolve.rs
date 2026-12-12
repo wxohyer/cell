@@ -14,6 +14,7 @@ pub(super) struct Dissolves {
 struct Ghost {
     node: BlueprintNode,
     icon: Option<eui::IconRef>,
+    title: Option<String>,
     elapsed: f32,
 }
 
@@ -55,6 +56,7 @@ impl State {
             removed.push(Ghost {
                 node: node.clone(),
                 icon: self.input_event_icon(node.id).cloned(),
+                title: self.variable_access_title(node).map(str::to_owned),
                 elapsed: 0.,
             });
             if removed.len() == MAX_GHOSTS {
@@ -77,6 +79,7 @@ impl BlueprintViews {
         let fx = target.and_then(|id| {
             let node = s.author.document.as_ref()?.node(id)?.clone();
             Some(Ghost {
+                title: s.variable_access_title(&node).map(str::to_owned),
                 node,
                 icon: s.input_event_icon(id).cloned(),
                 elapsed: -0.32,
@@ -156,7 +159,7 @@ impl Dissolves {
                 }
                 if clip.max.x > clip.min.x {
                     r.push_clip(clip);
-                    BlueprintPaint::draw_node_with_pin_state_and_icon(
+                    BlueprintPaint::draw_node_with_pin_state_and_header(
                         r,
                         &BTreeSet::new(),
                         viewport,
@@ -164,7 +167,10 @@ impl Dissolves {
                         false,
                         g.node.position,
                         (origin, scale),
-                        g.icon.as_ref(),
+                        crate::blueprint_paint::NodeHeader {
+                            icon: g.icon.as_ref(),
+                            title: g.title.as_deref(),
+                        },
                     );
                     r.pop_clip();
                 }

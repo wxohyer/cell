@@ -1,6 +1,6 @@
 //! Independently mounted author view of a Blueprint's instance variables.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use blueprint_editor::{
     AuthorValue, BlueprintDefinition, NodeProperty, PinType, TypeDeclaration, TypeDeclarationKind,
@@ -20,10 +20,13 @@ use crate::{
         MemberCategory, MemberFormEvent, PANEL_TYPES, VARIABLE_CREATE, VARIABLE_DELETE,
         VARIABLE_SET, scalar_text,
     },
+    blueprint_actions::BlueprintVariableDrop,
     blueprint_availability::BlueprintAvailability,
+    blueprint_surface::CanvasGeometry,
     form_projection as projection,
 };
 
+mod dragging;
 #[cfg(test)]
 mod tests;
 
@@ -119,13 +122,14 @@ struct Pending {
 pub struct MemberVariablesPanel {
     template: TemplateInstance,
     author: Option<MemberVariablesAuthor>,
-    visible: BTreeMap<TreeGridRowId, VariableId>,
+    visible: Rc<BTreeMap<TreeGridRowId, VariableId>>,
     selected: Option<VariableId>,
     query: String,
     searching: bool,
     grid_width: f32,
     dialog: Option<Dialog>,
     pending: Option<Pending>,
+    drag: dragging::DragSource,
 }
 
 impl MemberVariablesPanel {
@@ -146,13 +150,14 @@ impl MemberVariablesPanel {
             Self {
                 template,
                 author: None,
-                visible: BTreeMap::new(),
+                visible: Rc::default(),
                 selected: None,
                 query: String::new(),
                 searching: false,
                 grid_width: 328.,
                 dialog: None,
                 pending: None,
+                drag: dragging::DragSource::default(),
             },
         )
     }
@@ -175,6 +180,20 @@ impl MemberVariablesPanel {
 
     pub fn context(&self) -> Option<DeclarationContext> {
         self.author.as_ref().map(|author| author.context)
+    }
+
+    /// Bind drags to the current editable canvas before routing input. Clear the
+    /// geometry when either view is unavailable or the host input gate closes.
+    pub fn set_drop_geometry(&mut self, ui: &mut DeclarativeUi, geometry: Option<CanvasGeometry>) {
+        if self.drag.set_geometry(geometry) {
+            self.sync_drag_source(ui);
+        }
+    }
+
+    /// Discrete releases that crossed the drag threshold. The host checks the
+    /// live canvas hit and context before passing them to the canvas.
+    pub fn take_variable_drops(&mut self) -> Vec<BlueprintVariableDrop> {
+        self.drag.take_drops()
     }
 
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) {
@@ -512,24 +531,23 @@ impl MemberVariablesPanel {
             })
             .filter(|id| visible.contains_key(id));
         self.selected = selected.and_then(|id| visible.get(&id).copied());
+        let grid_id = self.id("member-grid");
+        self.drag.retire(ui, grid_id);
         ui.runtime_mut()
             .scene_mut()
-            .with_widget_mut_preserving_structure(
-                self.id("member-grid"),
-                |widget| -> Result<(), String> {
-                    let grid = widget
-                        .as_any_mut()
-                        .downcast_mut::<TreeGrid>()
-                        .expect("member grid");
-                    grid.set_rows(rows).map_err(|error| error.to_string())?;
-                    if grid.selected() != selected {
-                        grid.set_selected(selected);
-                    }
-                    Ok(())
-                },
-            )
+            .with_widget_mut_preserving_structure(grid_id, |widget| -> Result<(), String> {
+                let grid = widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .expect("member grid");
+                grid.set_rows(rows).map_err(|error| error.to_string())?;
+                if grid.selected() != selected {
+                    grid.set_selected(selected);
+                }
+                Ok(())
+            })
             .ok_or("请先挂载成员变量面板")??;
-        self.visible = visible;
+        self.visible = Rc::new(visible);
         Ok(())
     }
 
@@ -768,6 +786,7 @@ impl MemberVariablesPanel {
     }
 
     fn sync(&mut self, ui: &mut DeclarativeUi) {
+        self.sync_drag_source(ui);
         let create_reason = self.operation_reason(Operation::Create);
         let edit_reason = self
             .selected
@@ -835,6 +854,17 @@ impl MemberVariablesPanel {
             );
         }
         self.sync_dialog(ui, false);
+    }
+
+    fn sync_drag_source(&mut self, ui: &mut DeclarativeUi) {
+        let grid = self.id("member-grid");
+        let available = self.dialog.is_none() && self.pending.is_none();
+        self.drag.sync(
+            ui,
+            grid,
+            self.author.as_ref().filter(|_| available),
+            &self.visible,
+        );
     }
 
     fn sync_dialog(&mut self, ui: &mut DeclarativeUi, install_rows: bool) {

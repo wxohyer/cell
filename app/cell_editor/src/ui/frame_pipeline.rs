@@ -43,6 +43,7 @@ impl CellEditor {
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
+        self.sync_variable_drop_geometry(focused);
         let run_view_bounds = self.application_run_ui.view.and_then(|id| {
             self.declarative
                 .runtime()
@@ -654,6 +655,7 @@ impl CellEditor {
             self.open_blueprint_timeline(request.context, request.node);
             changed = true;
         }
+        changed |= self.process_blueprint_variable_drops();
         for message in self.blueprint_views.take_ui_feedback() {
             self.show_project_message(
                 "blueprint-input",
@@ -873,7 +875,11 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if self.handle_variable_tree_action(action) || self.handle_function_tree_action(action)
+            if self
+                .blueprint_views
+                .handle_variable_drop_action(action, self.declarative.runtime_mut().scene_mut())
+                || self.handle_variable_tree_action(action)
+                || self.handle_function_tree_action(action)
             {
                 changed = true;
                 continue;

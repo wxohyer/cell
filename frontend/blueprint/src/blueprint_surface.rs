@@ -192,6 +192,7 @@ struct InspectorSurfaceState {
     inspector_draft_grants: Option<(BlueprintEditContext, InspectorEditability)>,
     inspector_metadata: Option<BlueprintInspectorMetadata>,
     input_event_icons: BTreeMap<NodeId, eui::IconRef>,
+    variable_access_titles: Option<Arc<variable_access::VariableAccessTitles>>,
     inspector_validation: Option<InspectorValidation>,
     inspector_metadata_epoch: u64,
     inspector_values_receipt: Option<BlueprintAppliedReceipt>,
@@ -254,6 +255,7 @@ struct State {
     operation_feedback: Option<(Option<BlueprintEditContext>, String)>,
     ui_feedback: Vec<String>,
     node_search_open: bool,
+    variable_access_menu: Option<variable_access::VariableAccessMenuLease>,
     epoch: u64,
     read_only: bool,
     busy: bool,
@@ -682,6 +684,7 @@ struct View {
     painted_pin_effects: Cell<u64>,
     dirty: bool,
     node_search: NodeSearch,
+    variable_access_menu: eui::ContextMenu,
     blocked_search_secondary: Option<Vec2>,
     org: ViewOrganizationState,
     camera: ViewCameraState,
@@ -699,6 +702,13 @@ impl Drop for View {
         state.view_ids.retain(|id| *id != self.id);
         if !state.canvas_ids.remove(&self.id) {
             return;
+        }
+        if state
+            .variable_access_menu
+            .as_ref()
+            .is_some_and(|lease| lease.geometry.widget == self.id)
+        {
+            state.variable_access_menu = None;
         }
         if state.canvas_ids.is_empty() && state.document_lifetime {
             // 此状态仅包含展示数据和未发送 UI 意图；每个已分派作者回执仍由 ProjectSession 保留并消费。
@@ -760,6 +770,7 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
 }
 
 mod surface_impl;
+pub(crate) mod variable_access;
 mod view_canvas_paint;
 mod view_hover_and_hit;
 mod view_lifecycle_and_fields;

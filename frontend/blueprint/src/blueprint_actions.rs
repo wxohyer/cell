@@ -1,8 +1,11 @@
 //! 节点库、画布与项目控制器共用的身份绑定作者意图。
+use crate::blueprint_surface::CanvasGeometry;
 pub use blueprint_editor::organization::{Alignment, OrganizationAxis, OrganizationOperation};
 pub use blueprint_editor::{BlueprintEditKind, GraphTarget};
 use cell_project::ProjectRevision;
+use cell_semantics::SemanticRef;
 use db::{AssetId, ProjectId};
+use math::Vec2;
 
 /// 作者编辑的完整项目、资产、目标图与项目/文档修订基线。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +50,25 @@ pub struct BlueprintAppliedReceipt {
 pub struct BlueprintEditAction {
     pub context: BlueprintEditContext,
     pub kind: BlueprintEditKind,
+}
+
+/// The choice already interpreted by the input adapter when the drag ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlueprintVariableDropMode {
+    Choose,
+    Get,
+    Set,
+}
+
+/// A member variable dropped at a logical screen point under the original canvas lease.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlueprintVariableDrop {
+    pub context: BlueprintEditContext,
+    pub geometry: CanvasGeometry,
+    pub variable: SemanticRef,
+    pub label: String,
+    pub point: Vec2,
+    pub mode: BlueprintVariableDropMode,
 }
 
 /// 每个图的导航键；修订变化不创建新的视图偏好。

@@ -36,6 +36,7 @@ impl View {
             painted_pin_effects: Cell::new(0),
             dirty: true,
             node_search,
+            variable_access_menu: eui::ContextMenu::themed(),
             blocked_search_secondary: None,
             org: ViewOrganizationState {
                 organization_properties_controls: None,
@@ -84,6 +85,7 @@ impl View {
             return;
         }
         self.close_event_once_menu();
+        self.close_variable_access_menu();
         {
             let mut old = self.state.borrow_mut();
             old.selection.actions.clear();
@@ -363,6 +365,7 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     pub(super) fn cancel_stale(&mut self) {
+        self.cancel_stale_variable_access_menu();
         if let Some(geometry) = self.node_search.geometry {
             let current = self.capture_gesture_geometry(geometry.context);
             if !self.node_search.retains_admission()

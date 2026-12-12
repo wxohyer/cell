@@ -6,6 +6,7 @@
 
 use crate::profile::{ModuleError, ModuleErrorKind, scalar_features};
 use cell_blueprint_function::node_v2::{Capability, NodeContractV2, UNIFIED_NODE_V2_PROFILE};
+use cell_blueprint_function::object::{OBJECT_SECTION, ObjectApi};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,6 +28,31 @@ pub const MAX_NODE_V2_MANIFEST_BYTES: usize = 512 * 1024;
 pub fn seal_node_v2_module(
     raw_wasm: &[u8],
     manifest: &NodeModuleManifestV2,
+) -> Result<ValidatedNodeV2Module, ModuleError> {
+    seal(raw_wasm, manifest, None)
+}
+
+fn object_manifest(api: &ObjectApi) -> Result<NodeModuleManifestV2, ModuleError> {
+    Ok(NodeModuleManifestV2 {
+        profile: UNIFIED_NODE_V2_PROFILE.into(),
+        capabilities: vec![],
+        nodes: api
+            .nodes()
+            .map_err(|e| ModuleError::new(ModuleErrorKind::Contract, e.to_string()))?,
+    })
+}
+
+pub fn seal_object_module(
+    raw_wasm: &[u8],
+    api: &ObjectApi,
+) -> Result<ValidatedNodeV2Module, ModuleError> {
+    seal(raw_wasm, &object_manifest(api)?, Some(api))
+}
+
+fn seal(
+    raw_wasm: &[u8],
+    manifest: &NodeModuleManifestV2,
+    api: Option<&ObjectApi>,
 ) -> Result<ValidatedNodeV2Module, ModuleError> {
     if raw_wasm.len() > MAX_NODE_V2_MODULE_BYTES {
         return Err(ModuleError::new(
@@ -56,11 +82,11 @@ pub fn seal_node_v2_module(
         let payload = payload?;
         if let Some((id, range)) = payload.as_section() {
             if let Payload::CustomSection(custom) = &payload
-                && custom.name() == NODE_V2_SECTION_NAME
+                && matches!(custom.name(), NODE_V2_SECTION_NAME | OBJECT_SECTION)
             {
                 return Err(ModuleError::new(
                     ModuleErrorKind::Section,
-                    "input module already contains a cell.node.v2 section",
+                    "input module already contains a cell.node.v2 or object section",
                 ));
             }
             let start = usize::try_from(range.start).map_err(|_| {
@@ -79,6 +105,14 @@ pub fn seal_node_v2_module(
         name: std::borrow::Cow::Borrowed(NODE_V2_SECTION_NAME),
         data: std::borrow::Cow::Owned(manifest_bytes),
     });
+    if let Some(api) = api {
+        let bytes = serde_json_canonicalizer::to_vec(api)
+            .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?;
+        out.section(&CustomSection {
+            name: OBJECT_SECTION.into(),
+            data: bytes.into(),
+        });
+    }
     ValidatedNodeV2Module::validate(Arc::from(out.finish()))
 }
 
@@ -181,6 +215,7 @@ pub struct ValidatedNodeV2Module {
     bytes: Arc<[u8]>,
     digest: String,
     manifest: NodeModuleManifestV2,
+    object: Option<ObjectApi>,
 }
 
 impl ValidatedNodeV2Module {
@@ -192,6 +227,7 @@ impl ValidatedNodeV2Module {
             ));
         }
         let mut manifest: Option<NodeModuleManifestV2> = None;
+        let mut object = None;
         let mut memory_count = 0usize;
         let mut exports = BTreeMap::new();
         let mut imports = Vec::new();
@@ -284,6 +320,26 @@ impl ValidatedNodeV2Module {
                     decoded.validate()?;
                     manifest = Some(decoded);
                 }
+                Payload::CustomSection(custom) if custom.name() == OBJECT_SECTION => {
+                    if object.is_some() || custom.data().len() > MAX_NODE_V2_MANIFEST_BYTES {
+                        return Err(ModuleError::new(
+                            ModuleErrorKind::Section,
+                            "duplicate or oversized object API",
+                        ));
+                    }
+                    let api: ObjectApi = serde_json::from_slice(custom.data())
+                        .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?;
+                    if serde_json_canonicalizer::to_vec(&api)
+                        .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?
+                        != custom.data()
+                    {
+                        return Err(ModuleError::new(
+                            ModuleErrorKind::Section,
+                            "object API must be canonical",
+                        ));
+                    }
+                    object = Some(api);
+                }
                 Payload::CustomSection(custom) if custom.name().starts_with("cell.") => {
                     return Err(ModuleError::new(
                         ModuleErrorKind::Section,
@@ -304,6 +360,14 @@ impl ValidatedNodeV2Module {
                 "missing cell.node.v2 manifest section",
             )
         })?;
+        if let Some(api) = &object
+            && (object_manifest(api)? != manifest || !imports.is_empty())
+        {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Contract,
+                "object API differs from physical node layout or has imports",
+            ));
+        }
         if memory_count != 1 {
             return Err(ModuleError::new(
                 ModuleErrorKind::Profile,
@@ -373,6 +437,7 @@ impl ValidatedNodeV2Module {
             bytes,
             digest,
             manifest,
+            object,
         })
     }
 
@@ -382,6 +447,10 @@ impl ValidatedNodeV2Module {
 
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+
+    pub fn object_api(&self) -> Option<&ObjectApi> {
+        self.object.as_ref()
     }
 
     pub fn manifest(&self) -> &NodeModuleManifestV2 {

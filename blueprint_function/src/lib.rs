@@ -21,6 +21,7 @@ pub mod guest;
 pub mod host_task;
 mod native;
 pub mod node_v2;
+pub mod object;
 mod scalar;
 mod static_author;
 #[cfg(target_arch = "wasm32")]

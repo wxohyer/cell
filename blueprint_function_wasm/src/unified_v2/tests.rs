@@ -807,3 +807,79 @@ fn native_executor_wires_bytes_capability_gate_end_to_end() {
     assert_eq!(outcome, expected);
     assert_eq!(*written.lock().unwrap(), vec![b"CELL".to_vec()]);
 }
+
+fn object_api() -> ObjectApi {
+    use cell_blueprint_function::{LibraryIdentity, ScalarConstraints, ScalarType, object::*};
+    ObjectApi {
+        library: LibraryIdentity {
+            id: "org.test".into(),
+            version: "1.0.0".into(),
+            namespace: "9bfd35be-f288-4be4-8ab9-b4a61a80fc37".parse().unwrap(),
+        },
+        key: "counter".into(),
+        constructor: "create".into(),
+        fields: vec![Field {
+            key: "count".into(),
+            ty: ScalarType::Integer,
+            constraints: ScalarConstraints::Integer {
+                min: Some(0),
+                max: None,
+            },
+        }],
+        events: vec!["changed".into()],
+        methods: vec![Method {
+            id: "increment".into(),
+            receiver: Receiver::Write,
+            inputs: vec![],
+            outputs: vec![],
+            emits: vec!["changed".into()],
+            errors: vec![],
+        }],
+    }
+}
+
+#[test]
+fn object_inspection_matches_exact_slots_without_invoking_guest() {
+    let api = object_api();
+    let raw = minimal_module(None, &[], 999).finish();
+    let sealed = seal_object_module(&raw, &api).unwrap();
+    assert_eq!(sealed.object_api(), Some(&api));
+    assert_eq!(sealed.manifest().nodes[1].inputs[0].name, "state");
+    let mut tampered = sealed.bytes().to_vec();
+    let idx = tampered.windows(9).position(|s| s == b"increment").unwrap();
+    tampered[idx] = b'x';
+    assert!(ValidatedNodeV2Module::validate(tampered.into()).is_err());
+    let mut twice = sealed.bytes().to_vec();
+    let mut extra = Module::new();
+    extra.section(&CustomSection {
+        name: OBJECT_SECTION.into(),
+        data: serde_json_canonicalizer::to_vec(&api).unwrap().into(),
+    });
+    twice.extend_from_slice(&extra.finish()[8..]);
+    assert!(ValidatedNodeV2Module::validate(twice.into()).is_err());
+}
+
+#[test]
+fn object_rejects_invalid_receivers_payloads_and_event_ids() {
+    let mut api = object_api();
+    let state = FrameValue::Struct(vec![("count".into(), FrameValue::Int(1))]);
+    let event = |i| FrameValue::Array(vec![FrameValue::Int(i)]);
+    assert!(api.check_request(0, &[FrameValue::Int(-1)]).is_err());
+    assert!(
+        api.check_request(
+            1,
+            &[FrameValue::Struct(vec![(
+                "other".into(),
+                FrameValue::Int(1)
+            )])]
+        )
+        .is_err()
+    );
+    api.check_success(1, &[state.clone(), event(0)]).unwrap();
+    assert!(api.check_success(1, &[state, event(1)]).is_err());
+    api.methods[0].receiver = cell_blueprint_function::object::Receiver::Read;
+    assert!(api.nodes().is_err());
+    api.methods[0].emits.clear();
+    api.methods[0].id = api.constructor.clone();
+    assert!(api.nodes().is_err());
+}

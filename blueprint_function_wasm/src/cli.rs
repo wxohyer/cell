@@ -22,7 +22,7 @@ fn io(error: impl std::fmt::Display) -> PackageError {
 fn usage() -> PackageError {
     PackageError::new(
         PackageErrorKind::Malformed,
-        "usage: cell-function-pack seal INPUT.wasm OUTPUT.wasm | seal-node INPUT.wasm MANIFEST.json OUTPUT.wasm | pack OUTPUT.cellfn --license license.txt=SOURCE --module code/name.wasm=SOURCE [--module ...] [--file docs/name.txt=SOURCE] | pack-dir OUTPUT_DIR <same options> | inspect PATH",
+        "usage: cell-function-pack seal INPUT.wasm OUTPUT.wasm | seal-object INPUT.wasm API.json OUTPUT.wasm | seal-node INPUT.wasm MANIFEST.json OUTPUT.wasm | pack OUTPUT.cellfn --license license.txt=SOURCE --module code/name.wasm=SOURCE [--module ...] [--file docs/name.txt=SOURCE] | pack-dir OUTPUT_DIR <same options> | inspect PATH",
     )
 }
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, PackageError> {
@@ -174,7 +174,10 @@ fn package_report(package: &ValidatedPackage) -> String {
 }
 
 fn node_report(module: &ValidatedNodeV2Module) -> String {
-    let report = serde_json::json!({"digest": module.digest(), "manifest": module.manifest()});
+    let mut report = serde_json::json!({"digest": module.digest(), "manifest": module.manifest()});
+    if let Some(api) = module.object_api() {
+        report["object"] = serde_json::json!(api);
+    }
     format!("{report}\n")
 }
 
@@ -219,12 +222,18 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<String, PackageErro
                 module.section().library.functions.len()
             ))
         }
-        Some("seal-node") if args.len() == 4 => {
+        Some("seal-node" | "seal-object") if args.len() == 4 => {
             let bytes = read_bounded(Path::new(&args[1]), MAX_NODE_V2_MODULE_BYTES)?;
             let json = read_bounded(Path::new(&args[2]), MAX_NODE_V2_MANIFEST_BYTES)?;
-            let manifest = serde_json::from_slice(&json)
-                .map_err(|e| PackageError::new(PackageErrorKind::Contract, e.to_string()))?;
-            let module = seal_node_v2_module(&bytes, &manifest)?;
+            let module = if args[0] == "seal-object" {
+                let api = serde_json::from_slice(&json)
+                    .map_err(|e| PackageError::new(PackageErrorKind::Contract, e.to_string()))?;
+                crate::unified_v2::seal_object_module(&bytes, &api)?
+            } else {
+                let manifest = serde_json::from_slice(&json)
+                    .map_err(|e| PackageError::new(PackageErrorKind::Contract, e.to_string()))?;
+                seal_node_v2_module(&bytes, &manifest)?
+            };
             write_new(Path::new(&args[3]), module.bytes())?;
             Ok(node_report(&module))
         }

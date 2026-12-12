@@ -95,6 +95,10 @@ impl UnifiedV2Executor {
             .ok_or_else(|| UnifiedExecError("entry_index out of bounds".into()))?;
         node.validate_inputs(inputs)
             .map_err(|e| UnifiedExecError(e.to_string()))?;
+        if let Some(api) = module.object_api() {
+            api.check_request(entry_index as usize, inputs)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+        }
         let limits = FrameLimits::default();
         let request_bytes =
             encode_request_frame(inputs, limits).map_err(|e| UnifiedExecError(e.to_string()))?;
@@ -358,6 +362,15 @@ impl UnifiedV2Executor {
             ));
         }
 
+        let request = req_ptr as usize..req_ptr as usize + request_bytes.len();
+        let descriptor = desc_ptr as usize..desc_ptr as usize + 8;
+        if request.end.max(descriptor.end) > memory.data_size(&store)
+            || (descriptor.start < request.end && request.start < descriptor.end)
+        {
+            return Err(UnifiedExecError(
+                "invalid or overlapping guest allocations".into(),
+            ));
+        }
         memory
             .write(&mut store, req_ptr as usize, &request_bytes)
             .map_err(|e| UnifiedExecError(e.to_string()))?;
@@ -387,6 +400,16 @@ impl UnifiedV2Executor {
                 "response frame length out of bounds".into(),
             ));
         }
+        if resp_ptr == 0
+            || resp_ptr.checked_add(resp_len).is_none_or(|end| {
+                end > memory.data_size(&store)
+                    || [request, descriptor]
+                        .iter()
+                        .any(|r| resp_ptr < r.end && r.start < end)
+            })
+        {
+            return Err(UnifiedExecError("invalid or overlapping response".into()));
+        }
         let mut resp_bytes = vec![0u8; resp_len];
         memory
             .read(&store, resp_ptr, &mut resp_bytes)
@@ -396,6 +419,10 @@ impl UnifiedV2Executor {
             .map_err(|e| UnifiedExecError(e.to_string()))?;
         node.validate_outcome(&outcome)
             .map_err(|e| UnifiedExecError(e.to_string()))?;
+        if let (Some(api), NodeCallOutcome::Ok(values)) = (module.object_api(), &outcome) {
+            api.check_success(entry_index as usize, values)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+        }
         Ok(outcome)
     }
 }

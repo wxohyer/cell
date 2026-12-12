@@ -157,7 +157,7 @@ impl View {
                 _ => {}
             }
         }
-        size
+        BlueprintPaint::compact_size(node).unwrap_or(size)
     }
 
     pub(super) fn previewed_node(

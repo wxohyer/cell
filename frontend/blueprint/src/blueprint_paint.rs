@@ -9,6 +9,7 @@ use math::{Color32, Rect, Vec2};
 use crate::blueprint_theme::BlueprintCanvasTheme;
 use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
 
+mod compact;
 mod repulsion;
 pub(crate) use repulsion::{Contact, Repulsion};
 
@@ -625,6 +626,17 @@ impl BlueprintPaint {
             .filter_map(|index| node.pin(index))
             .filter(|candidate| candidate.direction == pin.direction)
             .count() as f32;
+        if let Some(size) = Self::compact_size(node) {
+            let output = pin.direction == PinDirection::Output;
+            let y = if Self::is_set(node) {
+                if pin.data_type == PinType::Flow { 16. } else { 46. }
+            } else if output || node.template == NodeTemplate::Not {
+                size.y * 0.5
+            } else {
+                16. + 28. * directional_index
+            };
+            return Some(Vec2::new(if output { size.x } else { 0. }, y));
+        }
         let x = match pin.direction {
             PinDirection::Input => 0.0,
             PinDirection::Output => node.size.x,
@@ -1300,7 +1312,7 @@ impl BlueprintPaint {
     ) {
         let (origin, scale) = transform;
         let min = origin + position * scale;
-        let size = node.size * scale;
+        let size = Self::compact_size(node).unwrap_or(node.size) * scale;
         let rect = Rect::from_min_max(min, min + size);
         // 裁剪留出阴影和突出端口的空间，动态与保留绘制共用。
         let margin = 24. * scale + 1.;
@@ -1312,6 +1324,13 @@ impl BlueprintPaint {
             return;
         }
 
+        if Self::compact_size(node).is_some() {
+            Self::draw_compact(renderer, node, rect, heading.title, selected, scale);
+            Self::draw_pins_with_connectivity(
+                renderer, is_connected, viewport, node, position, transform, false, skip_pins,
+            );
+            return;
+        }
         if Self::is_get(node) {
             let rect = Self::get_rect(node, heading.title, min, scale);
             let stroke = if selected {
@@ -1570,7 +1589,7 @@ impl BlueprintPaint {
     ) {
         let (origin, scale) = transform;
         let min = origin + position * scale;
-        let size = node.size * scale;
+        let size = Self::compact_size(node).unwrap_or(node.size) * scale;
         let rect = Rect::from_min_max(min, min + size);
         let margin = 24. * scale + 1.;
         if rect.max.x + margin < viewport.min.x
@@ -1616,7 +1635,7 @@ impl BlueprintPaint {
             skip_marker,
         } = params;
         let min = origin + position * scale;
-        let size = node.size * scale;
+        let size = Self::compact_size(node).unwrap_or(node.size) * scale;
         let rect = Rect::from_min_max(min, min + size);
         let margin = 24. * scale + 1.;
         if rect.max.x + margin < viewport.min.x
@@ -1645,7 +1664,7 @@ impl BlueprintPaint {
             );
         }
 
-        if Self::is_get(node) {
+        if Self::is_get(node) || Self::compact_size(node).is_some() {
             return;
         }
         if draw_label && Self::is_method_boundary(node.template) {

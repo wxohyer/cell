@@ -864,32 +864,6 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if (action.source == self.ids.activity_bar
-                || action.source == self.ids.primary_side_bar
-                || self.is_blueprint_member_tab_source(action.source))
-                && matches!(
-                    action.kind,
-                    UiActionKind::SelectionChanged | UiActionKind::Expanded
-                )
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "blueprint-variables")
-            {
-                if let Err(error) = self.open_blueprint_variables() {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-                }
-                changed = true;
-            }
-            if self.is_blueprint_member_tab_source(action.source)
-                && matches!(
-                    action.kind,
-                    UiActionKind::SelectionChanged | UiActionKind::Expanded
-                )
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "blueprint-functions")
-            {
-                if let Err(error) = self.open_blueprint_functions() {
-                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
-                }
-                changed = true;
-            }
             #[cfg(feature = "memory-first-authoring")]
             if self.recovery_prompt.handle_action(action) {
                 self.project_controller
@@ -1367,6 +1341,10 @@ impl CellEditor {
                     action.kind,
                     UiActionKind::SelectionChanged | UiActionKind::Expanded
                 ) {
+                    if value == "blueprint-variables" {
+                        self.show_blueprint_sidebar_view(value);
+                        changed = true;
+                    }
                     self.structure_editor = match value.as_str() {
                         "scene-hierarchy-view" => Some(crate::editor_registry::EditorKind::Scene),
                         "model-hierarchy-view" => Some(EditorKind::Model),

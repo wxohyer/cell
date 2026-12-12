@@ -300,23 +300,47 @@ impl CellEditor {
             .projection_gate = Some(gate.clone());
         gate
     }
-    pub(super) fn is_blueprint_member_tab_source(&self, source: WidgetId) -> bool {
-        source == self.ids.secondary_side_bar
-            || self
-                .declarative
-                .runtime()
-                .scene()
-                .with_widget(self.ids.secondary_side_bar, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui_components::SideBarHost>()
-                        .map(|host| host.tab_id())
-                })
-                .flatten()
-                == Some(source)
+
+    pub(super) fn attach_declaration_editor(&mut self, key: &str) {
+        if let Some(index) = self
+            .detached_declarations
+            .iter()
+            .position(|item| item.key == key)
+        {
+            let editor = self.detached_declarations.remove(index);
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.secondary_side_bar,
+                |widget| {
+                    let host = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui_components::SideBarHost>()
+                        .unwrap();
+                    host.insert_page(host.pages().len(), editor);
+                },
+            );
+        }
     }
 
-    pub(super) fn open_blueprint_functions(&mut self) -> Result<(), String> {
+    pub(super) fn show_declaration_editor(&mut self, page: MemberPage) {
+        if !self.author_surface_is_blueprint() {
+            self.set_status_left("请先打开蓝图资源或进入资源 Logic 视图".into());
+            return;
+        }
+        let result = match page {
+            MemberPage::Functions => self
+                .open_blueprint_functions()
+                .map(|()| "function-declarations"),
+            MemberPage::Variables => self
+                .open_blueprint_variables()
+                .map(|()| "variable-declarations"),
+        };
+        match result {
+            Ok(key) => self.show_blueprint_sidebar_view(key),
+            Err(error) => self.set_status_left(error),
+        }
+    }
+
+    fn open_blueprint_functions(&mut self) -> Result<(), String> {
         if self.project_controller.blueprint_snapshot().is_some()
             && !self
                 .project_controller
@@ -331,6 +355,7 @@ impl CellEditor {
                     "节点内容已改变；函数草稿保持原样，请先取消草稿再重新打开函数。".into(),
                 );
             }
+            self.attach_declaration_editor("function-declarations");
             self.project_controller.request_blueprint_declaration_read();
             self.sync_blueprint_functions();
             // Keep the explicit open intent in the existing visible-tab state.
@@ -346,7 +371,7 @@ impl CellEditor {
         self.finish_blueprint_member_submission();
         if !force
             && self.blueprint_functions.is_none()
-            && !self.blueprint_declaration_visible("blueprint-functions")
+            && !self.blueprint_declaration_visible("function-declarations")
         {
             return Ok(());
         }
@@ -425,9 +450,10 @@ impl CellEditor {
     }
 
     fn install_blueprint_functions(&mut self, root: eui::WidgetRef) -> Result<(), String> {
+        self.attach_declaration_editor("function-declarations");
         let mut result = Ok(());
         self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.blueprint_functions_panel,
+            self.ids.function_declarations_panel,
             |widget| {
                 let panel = widget
                     .as_any_mut()

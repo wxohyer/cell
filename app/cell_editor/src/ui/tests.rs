@@ -408,7 +408,6 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
     assert_eq!(
         secondary,
         vec![
-            "blueprint-functions".to_owned(),
             "blueprint-variables".to_owned(),
             "properties".to_owned(),
             "debugger".to_owned()

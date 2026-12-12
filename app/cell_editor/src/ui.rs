@@ -292,8 +292,8 @@ struct CellEditorIds {
     project_switch_modal: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
-    blueprint_variables_panel: WidgetId,
-    blueprint_functions_panel: WidgetId,
+    variable_declarations_panel: WidgetId,
+    function_declarations_panel: WidgetId,
     function_library_panel: WidgetId,
     #[cfg(feature = "memory-first-authoring")]
     session_recovery_panel: WidgetId,
@@ -388,6 +388,7 @@ pub struct CellEditor {
     behavior_reuse: behavior_reuse::BehaviorReuseUi,
     blueprint_variables: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
     blueprint_functions: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
+    detached_declarations: Vec<eui_components::SideBarPage>,
     blueprint_member_submission: Option<blueprint_functions::MemberSubmission>,
     #[cfg(feature = "memory-first-authoring")]
     recovery_prompt: session_recovery::RecoveryPrompt,

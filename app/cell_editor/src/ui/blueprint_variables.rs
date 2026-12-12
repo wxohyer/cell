@@ -6,6 +6,48 @@ use blueprint_editor_frontend::author_members::{
 };
 
 impl CellEditor {
+    pub(super) fn show_blueprint_sidebar_view(&mut self, key: &str) {
+        let Some((region, host_id, container)) = self.tool_view_owner(key) else {
+            return;
+        };
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(host_id, |widget| {
+                let host = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::SideBarHost>()
+                    .unwrap();
+                host.set_active_key(&container);
+                host.set_view_expanded(&container, key, true);
+            });
+        self.with_workbench_mut(|workbench| workbench.set_region_visible(region, true));
+    }
+
+    pub(super) fn leave_blueprint_sidebar(&mut self) {
+        // A collapsed view or hidden dock can still own the selected tab.
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.secondary_side_bar,
+            |widget| {
+                let host = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::SideBarHost>()
+                    .unwrap();
+                if matches!(
+                    host.active_key(),
+                    Some(
+                        "blueprint-variables"
+                            | "blueprint-functions"
+                            | "variable-declarations"
+                            | "function-declarations"
+                    )
+                ) {
+                    host.set_active_key("properties");
+                }
+            },
+        );
+    }
+
     pub(super) fn blueprint_declaration_visible(&self, key: &str) -> bool {
         self.tool_view_visible(key)
     }
@@ -13,10 +55,10 @@ impl CellEditor {
     pub(super) fn poll_blueprint_declarations(&mut self) {
         // Receipts belong to the author session, even if both pages are hidden.
         self.finish_blueprint_member_submission();
-        if self.blueprint_declaration_visible("blueprint-variables") {
+        if self.blueprint_declaration_visible("variable-declarations") {
             let _ = self.refresh_blueprint_variables(false);
         }
-        if self.blueprint_declaration_visible("blueprint-functions") {
+        if self.blueprint_declaration_visible("function-declarations") {
             let _ = self.refresh_blueprint_functions(false);
         }
     }
@@ -88,9 +130,10 @@ impl CellEditor {
     }
 
     fn install_blueprint_variables(&mut self, root: eui::WidgetRef) -> Result<(), String> {
+        self.attach_declaration_editor("variable-declarations");
         let mut result = Ok(());
         self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.blueprint_variables_panel,
+            self.ids.variable_declarations_panel,
             |widget| {
                 let panel = widget
                     .as_any_mut()

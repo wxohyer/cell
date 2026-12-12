@@ -197,7 +197,15 @@ impl CellEditor {
             .current_project_id()
             .zip(self.project_controller.active_document())
             .map(|(project, (asset, kind))| (project, asset, kind));
-        if self.presented_document != document {
+        let document_changed = self.presented_document != document;
+        let opening_blueprint =
+            document_changed && matches!(document, Some((_, _, EditorKind::Blueprint)));
+        if document_changed {
+            if !opening_blueprint
+                && matches!(self.presented_document, Some((_, _, EditorKind::Blueprint)))
+            {
+                self.leave_blueprint_sidebar();
+            }
             self.presented_document = document;
             if let Some((_, _, kind)) = document {
                 self.show_author_hierarchy(kind);
@@ -269,6 +277,9 @@ impl CellEditor {
         self.sync_model_hierarchy();
         self.sync_model_controls();
         self.sync_particle_workbench();
+        if opening_blueprint {
+            self.show_blueprint_sidebar_view("blueprint-variables");
+        }
         self.sync_graph_directory();
         self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();

@@ -396,49 +396,11 @@ impl CellEditor {
             return true;
         }
         if execution == CellEditorCommandExecution::OpenFunctions {
-            match self.open_blueprint_functions() {
-                Ok(()) => {
-                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                        self.ids.secondary_side_bar,
-                        |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui_components::SideBarHost>()
-                                .unwrap()
-                                .set_active_key("blueprint-functions");
-                        },
-                    );
-                    self.with_workbench_mut(|workbench| {
-                        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
-                    });
-                }
-                Err(error) => {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-                }
-            }
+            self.show_declaration_editor(blueprint_functions::MemberPage::Functions);
             return true;
         }
         if execution == CellEditorCommandExecution::OpenVariables {
-            match self.open_blueprint_variables() {
-                Ok(()) => {
-                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                        self.ids.secondary_side_bar,
-                        |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui_components::SideBarHost>()
-                                .unwrap()
-                                .set_active_key("blueprint-variables");
-                        },
-                    );
-                    self.with_workbench_mut(|workbench| {
-                        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
-                    });
-                }
-                Err(error) => {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-                }
-            }
+            self.show_declaration_editor(blueprint_functions::MemberPage::Variables);
             return true;
         }
         if let CellEditorCommandExecution::OpenHierarchy(kind) = execution {
